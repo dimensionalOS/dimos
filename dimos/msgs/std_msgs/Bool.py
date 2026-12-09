@@ -15,7 +15,7 @@
 
 """Bool message type."""
 
-from dimos_lcm.std_msgs import Bool as LCMBool
+from dimos.msgs.raw.std_msgs.Bool import Bool as LCMBool
 
 
 class Bool(LCMBool):  # type: ignore[misc]

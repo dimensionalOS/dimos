@@ -12,9 +12,32 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    dir = "../../../messages",
+    geometry_msgs::Point,
+    geometry_msgs::Pose,
+    geometry_msgs::PoseWithCovariance,
+    geometry_msgs::Quaternion,
+    geometry_msgs::Twist,
+    geometry_msgs::TwistWithCovariance,
+    geometry_msgs::Vector3,
+    nav_msgs::Odometry,
+    sensor_msgs::CameraInfo,
+    sensor_msgs::Image,
+    sensor_msgs::Imu,
+    sensor_msgs::JointState,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::Time,
+    tf2_msgs::TFMessage
+);
+
 mod body_usd;
 mod msg_convert;
 
+use crate::lcm_msgs::nav_msgs::Odometry;
+use crate::lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, JointState, PointCloud2};
 use body_usd::{BodyUsds, SessionSettings};
 use dim_slam::usd_point_mask::{Body, BodyMask, Mode as MaskMode, Options, Transform};
 use dim_slam::{
@@ -22,8 +45,6 @@ use dim_slam::{
     LidarConfig, ProcessNoise, SourceConfig, SourceKind,
 };
 use dimos_module::{native_config, run_with_transport, Input, Module, Output, Tf};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, JointState, PointCloud2};
 use msg_convert::{
     tf_lookup, to_camera_model, to_deskewed_cloud_msg, to_estimate, to_image_frame, to_imu_sample,
     to_lidar_scan, to_odometry_msg, to_point_cloud2, to_transform, with_label_field,
@@ -775,7 +796,7 @@ fn lock(slam: &SharedSlam) -> std::sync::MutexGuard<'_, Option<DimSlamCore>> {
 }
 
 /// A message header's stamp, ns.
-fn stamp_of(header: &lcm_msgs::std_msgs::Header) -> i64 {
+fn stamp_of(header: &crate::lcm_msgs::std_msgs::Header) -> i64 {
     header.stamp.sec as i64 * 1_000_000_000 + header.stamp.nsec as i64
 }
 

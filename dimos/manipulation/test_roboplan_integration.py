@@ -43,6 +43,9 @@ from dimos.manipulation.planning.trajectory_generator.config import (
     RoboPlanTOPPRAParametrizationConfig,
     SimpleTrapezoidParametrizationConfig,
 )
+from dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer import (
+    RoboPlanTOPPRAParametrizer,
+)
 from dimos.manipulation.planning.trajectory_generator.simple_parametrizer import (
     SimpleTrapezoidParametrizer,
 )
@@ -68,10 +71,7 @@ pytestmark = pytest.mark.self_hosted
 
 @pytest.fixture
 def roboplan_types() -> tuple[type[Any], type[Any]]:
-    """Reload real bindings after any fake-binding tests in the same pytest process."""
-    world_type = importlib.reload(roboplan_world_module).RoboPlanWorld
-    planner_type = importlib.reload(roboplan_planner_module).RoboPlanPlanner
-    return world_type, planner_type
+    return roboplan_world_module.RoboPlanWorld, roboplan_planner_module.RoboPlanPlanner
 
 
 def _sync_zero_state(
@@ -312,7 +312,47 @@ def test_real_touch_links_and_overlapping_obstacles(scalar_world):
         world.add_obstacle(cube("held", 1.05, touch_links=("hand",)))
 
 
-def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types, monkeypatch):
+def test_real_attach_uses_the_live_state_not_the_last_checked_one(scalar_world):
+    world = scalar_world
+
+    def at(x: float) -> JointState:
+        return JointState(name=["slide"], position=[x])
+
+    def cube(name: str, x: float) -> Obstacle:
+        return Obstacle(
+            name=name,
+            obstacle_type=ObstacleType.BOX,
+            dimensions=(0.1, 0.1, 0.1),
+            pose=PoseStamped(frame_id="world", position=[x, 0, 0]),
+        )
+
+    def scene_q() -> np.ndarray:
+        with world.parametrization_model() as model:
+            return np.asarray(model.scene.getCurrentJointPositions())
+
+    world.add_obstacle(cube("held", 1.2))
+    world.check_edge_collision_free(at(0.5), at(0.6))
+    np.testing.assert_allclose(scene_q(), [0.5])
+    with pytest.raises(ValueError, match="no_such_link"):
+        world.attach_obstacle("held", "no_such_link")
+    assert world.attach_obstacle("held", "arm")
+
+    world.add_obstacle(cube("probe", 1.6))
+    assert world.check_config_collision_free(at(0.0))
+    assert not world.check_config_collision_free(at(0.4))
+    assert world.remove_obstacle("probe")
+
+    world.sync_from_joint_state(at(0.3))
+    world.check_edge_collision_free(at(-0.5), at(-0.4))
+    np.testing.assert_allclose(scene_q(), [-0.5])
+    assert world.get_obstacle_pose("held").position.x == pytest.approx(1.5)
+    world.add_obstacle(cube("probe", 1.9))
+    assert not world.check_config_collision_free(at(0.7))
+    assert world.remove_obstacle("held")
+    assert world.check_config_collision_free(at(0.7))
+
+
+def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types):
     world = scalar_world
     group = world.all_planning_group()
     with world.parametrization_model() as model:
@@ -328,14 +368,7 @@ def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_t
     result = planner.plan_joint_path(world, start, goal, timeout=1.0)
     assert result.status == PlanningStatus.SUCCESS, result.message
     selection = world._planning_groups.select(("arm",))
-    # The integration fixture reloads World after fake bindings. Restore the
-    # parametrizer's type binding after this test so earlier imports stay valid.
-    parameterizer_module = importlib.import_module(
-        "dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer"
-    )
-    monkeypatch.setattr(parameterizer_module, "RoboPlanWorld", type(world))
-    parameterizer_type = parameterizer_module.RoboPlanTOPPRAParametrizer
-    plan = parameterizer_type(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
+    plan = RoboPlanTOPPRAParametrizer(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
         world, selection, result
     )
     np.testing.assert_allclose(plan.trajectory.points[0].positions, [0.0])

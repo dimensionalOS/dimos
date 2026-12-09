@@ -29,12 +29,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dimos_lcm.std_msgs import UInt8MultiArray, UInt32MultiArray
 from pydantic import Field
 
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.std_msgs.UInt8MultiArray import UInt8MultiArray
+from dimos.msgs.raw.std_msgs.UInt32MultiArray import UInt32MultiArray
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32

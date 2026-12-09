@@ -106,13 +106,21 @@ def _pose(
 
 
 @pytest.mark.parametrize("priority, preferred", [("ee", PoseGoal), ("joint", JointGoal)])
-def test_priority_and_fallback(connection, priority, preferred):
+def test_priority_and_fallback(mocker, connection, priority, preferred):
+    clock = _controlled_ingress_clock(mocker, connection)
+
+    def advance():
+        clock.wall += 0.01
+        clock.mono += 0.01
+
     connection.config.priority = priority
     connection.write(_joints())
     joint = connection._selected
     assert isinstance(joint, JointGoal)
-    connection._on_ee_pose(_pose())
+    advance()
+    connection._on_ee_pose(_pose(ts=clock.wall))
     assert isinstance(connection._selected, preferred)
+    advance()
     connection.write(_joints(0.2))
     assert isinstance(connection._selected, preferred)
     if priority == "ee":
@@ -120,7 +128,8 @@ def test_priority_and_fallback(connection, priority, preferred):
         assert now < connection._joint_goal.deadline
     else:
         # Make EE the most recent stream so it remains fresh after joint expiry.
-        connection._on_ee_pose(_pose())
+        advance()
+        connection._on_ee_pose(_pose(ts=clock.wall))
         now = connection._joint_goal.deadline
         assert now < connection._ee_goal.deadline
     connection._select_policy_locked(now)

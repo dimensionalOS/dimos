@@ -22,14 +22,15 @@ from dataclasses import dataclass
 from functools import cache, cached_property
 import threading
 import time
-from typing import TYPE_CHECKING, Any, ClassVar, cast, get_type_hints
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, get_type_hints
 
 from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
+from dimos.core.native_module import NativeModule
 from dimos.core.stream import In, Out
-from dimos.core.tf_module import TfModule, TfModuleConfig
+from dimos.core.tf_module import TfModule, TfModuleConfig, mixed_in
 from dimos.hardware.hardware_files import HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -251,6 +252,8 @@ class HardwareModule(TfModule):
     config: HardwareModuleConfig
     # Frames of this hardware's USD that other hardware can mount onto.
     mounts: ClassVar[Mounts] = Mounts()
+    # A native process gets these in its launch line's hardware section, not its config.
+    native_launch_fields: ClassVar[frozenset[str]] = frozenset(HardwareModuleConfig.model_fields)
     # The uri of a file this hardware provides.
     hardware_file_request: In[String]
     # The whole file (empty for one it does not provide), and root.usda whole, announced once it can answer.
@@ -329,8 +332,31 @@ class HardwareModule(TfModule):
     @rpc
     def start(self) -> None:
         super().start()
+        # A native process serves its files and publishes its static tf itself.
+        if isinstance(self, NativeModule):
+            return
         self.provide_hardware_files()
         self.publish_static_tf()
+
+    def native_launch_section(self) -> dict[str, Any]:
+        """A native process's hardware section (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``): what it reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
+        config = self.config
+        return {
+            "hardware": {
+                "usd": config.usd.usd,
+                "asset_root": None
+                if config.usd.asset_root is None
+                else str(config.usd.asset_root.absolute()),
+                "usd_hashes": config.usd_hashes,
+                "check_usd_skeleton": config.check_usd_skeleton,
+                "static_tf_rate_hz": config.static_tf_rate_hz,
+                "namespace": self.namespace,
+                "attached_to": config.attached_to,
+                # In declaration order: the first role or mount naming a frame is its name on tf.
+                "tf_frames_local": list(config.tf_frames_local.items()),
+                "mounts": list(self.mounts.roles().items()),
+            }
+        }
 
     def publish_static_tf(self) -> None:
         """Publish the edges that never move once on tf_static, then on tf at static_tf_rate_hz; start() does this."""
@@ -488,6 +514,14 @@ class HardwareModule(TfModule):
                 )
             )
         return transforms
+
+
+_NativeClass = TypeVar("_NativeClass", bound=type[NativeModule])
+
+
+def native_hardware_module(cls: _NativeClass) -> _NativeClass:
+    """Make a NativeModule a HardwareModule: its process reads its USD, serves its files and publishes its static tf (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``)."""
+    return mixed_in(cls, HardwareModule, HardwareModuleConfig)
 
 
 def _check_mount_tree(hardware: "list[BlueprintAtom]") -> None:

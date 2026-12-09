@@ -223,6 +223,138 @@
         "type": "github"
       }
     },
+    "lcm-geometry_msgs-Point": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-sza6ZWKyqQp0rQZAHPuiHTWBGGVlvWro5HQKd6Rf6DQ=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"
+      }
+    },
+    "lcm-geometry_msgs-Pose": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-wejSpw8jn9Q2nyS8QAsaHgHoUXhUY86wUSdTblwJuN4=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"
+      }
+    },
+    "lcm-geometry_msgs-PoseWithCovariance": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-jcJbZonFOjlWXFTiRwVUbwAaf+BfWW7SgSpZBAQplj4=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseWithCovariance.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseWithCovariance.lcm"
+      }
+    },
+    "lcm-geometry_msgs-Twist": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-QZdQPMpKoMtyOK99qej/gLtOmTbnP3bZUaKNlVfznHw=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Twist.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Twist.lcm"
+      }
+    },
+    "lcm-geometry_msgs-TwistWithCovariance": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-P4hOVBrScht0oKUOtqKBaN4U+jVzb7scOzwQQWA0Pco=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/TwistWithCovariance.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/TwistWithCovariance.lcm"
+      }
+    },
+    "lcm-nav_msgs-Odometry": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-II7oPa1EYxsADzI1ZhtTNZsh3p7IOi014872HAxInvI=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/Odometry.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/Odometry.lcm"
+      }
+    },
+    "lcm-sensor_msgs-CameraInfo": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-3yhNkI3kI8pRan911rjYPsDfv9Jdia/OhQUGx6poljg=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/CameraInfo.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/CameraInfo.lcm"
+      }
+    },
+    "lcm-sensor_msgs-Image": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-O47PAnTJGRIAe9u4ywhAuFW68Tfb8yT7OOaREpyU0+k=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"
+      }
+    },
+    "lcm-sensor_msgs-Imu": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-NHjqbQnOo+ArgvATWhN+z+zXtkhm0FWnp+2S1eoR/c8=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Imu.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Imu.lcm"
+      }
+    },
+    "lcm-sensor_msgs-JointState": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-XbliHxBP/wx4WEbnO5E103jx1ydGQKzA9IajWgA5RAc=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/JointState.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/JointState.lcm"
+      }
+    },
+    "lcm-sensor_msgs-RegionOfInterest": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-0aaXRTz7r0WAo7LR4Ry9tDcAQ6/GaAk0Ll4O2K1C4tU=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
+      }
+    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -317,6 +449,17 @@
         "crate2nix": "crate2nix",
         "cu-vslam-rs": "cu-vslam-rs",
         "flake-utils": "flake-utils",
+        "lcm-geometry_msgs-Point": "lcm-geometry_msgs-Point",
+        "lcm-geometry_msgs-Pose": "lcm-geometry_msgs-Pose",
+        "lcm-geometry_msgs-PoseWithCovariance": "lcm-geometry_msgs-PoseWithCovariance",
+        "lcm-geometry_msgs-Twist": "lcm-geometry_msgs-Twist",
+        "lcm-geometry_msgs-TwistWithCovariance": "lcm-geometry_msgs-TwistWithCovariance",
+        "lcm-nav_msgs-Odometry": "lcm-nav_msgs-Odometry",
+        "lcm-sensor_msgs-CameraInfo": "lcm-sensor_msgs-CameraInfo",
+        "lcm-sensor_msgs-Image": "lcm-sensor_msgs-Image",
+        "lcm-sensor_msgs-Imu": "lcm-sensor_msgs-Imu",
+        "lcm-sensor_msgs-JointState": "lcm-sensor_msgs-JointState",
+        "lcm-sensor_msgs-RegionOfInterest": "lcm-sensor_msgs-RegionOfInterest",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }

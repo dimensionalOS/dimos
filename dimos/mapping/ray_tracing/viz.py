@@ -39,7 +39,7 @@ PREMAP_POINT_RADIUS = 0.008
 def voxel_map_points(
     pts: NDArray[np.float32], voxel_size: float, height_range: tuple[float, float] | None = None
 ) -> Archetype:
-    """Voxel centers colored by height on the turbo ramp.
+    """Voxel map points colored by height on the turbo ramp.
 
     The ramp spans height_range, or the points' own span when none is given.
     """
