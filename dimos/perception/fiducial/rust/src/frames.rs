@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Grayscale frames from raw `Image`s and from H.264 `CompressedVideo`.
+//! Grayscale frames from raw `Image`s and from H.264 or H.265 `CompressedVideo`.
 
+use ffmpeg_next::codec::{self, Id};
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::{decoder, frame, Packet};
 use lcm_msgs::foxglove_msgs::CompressedVideo;
 use lcm_msgs::sensor_msgs::Image;
-use rusty_h264_decoder::Decoder;
 
 /// One 8-bit grayscale frame, rows packed.
 pub struct Gray {
@@ -73,38 +75,85 @@ pub fn from_image(image: &Image) -> Result<Gray, String> {
     })
 }
 
-/// Decodes an H.264 stream one access unit at a time. Every packet must be fed, in order.
+/// Decodes an H.264 or H.265 stream one access unit at a time. Every packet must be fed, in order.
 pub struct VideoDecoder {
-    decoder: Decoder,
+    /// The decoder for the stream's format, made on its first packet.
+    decoder: Option<(String, decoder::Video)>,
+    frame: frame::Video,
 }
 
 impl VideoDecoder {
     pub fn new() -> Self {
         Self {
-            decoder: Decoder::new(),
+            decoder: None,
+            frame: frame::Video::empty(),
         }
     }
 
     /// The packet's picture as luma, None for a packet without one.
     pub fn decode(&mut self, packet: &CompressedVideo) -> Result<Option<Gray>, String> {
-        if packet.format != "h264" {
-            return Err(format!("unsupported video format {:?}", packet.format));
-        }
-        let Some(frame) = self
+        if self
             .decoder
-            .decode(&packet.data)
-            .map_err(|e| e.to_string())?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(Gray {
-            pixels: frame.y,
-            width: frame.width,
-            height: frame.height,
+            .as_ref()
+            .is_none_or(|(format, _)| *format != packet.format)
+        {
+            self.decoder = Some((packet.format.clone(), open(&packet.format)?));
+        }
+        let (_, decoder) = self.decoder.as_mut().unwrap();
+        decoder
+            .send_packet(&Packet::copy(&packet.data))
+            .map_err(|e| e.to_string())?;
+        let mut luma = None;
+        while decoder.receive_frame(&mut self.frame).is_ok() {
+            luma = Some(luma_of(&self.frame)?);
+        }
+        Ok(luma.map(|(pixels, width, height)| Gray {
+            pixels,
+            width,
+            height,
             stamp: packet.timestamp.sec as f64 + packet.timestamp.nanosec as f64 * 1e-9,
             frame_id: packet.frame_id.clone(),
         }))
     }
+}
+
+fn open(format: &str) -> Result<decoder::Video, String> {
+    let id = match format {
+        "h264" => Id::H264,
+        "h265" | "hevc" => Id::HEVC,
+        other => return Err(format!("unsupported video format {other:?}")),
+    };
+    let found = decoder::find(id).ok_or_else(|| format!("no {format} decoder in FFmpeg"))?;
+    let mut context = codec::Context::new_with_codec(found);
+    context.set_flags(codec::Flags::LOW_DELAY);
+    context.decoder().video().map_err(|e| e.to_string())
+}
+
+/// The frame's 8-bit luma plane, rows packed.
+fn luma_of(frame: &frame::Video) -> Result<(Vec<u8>, usize, usize), String> {
+    match frame.format() {
+        Pixel::YUV420P
+        | Pixel::YUVJ420P
+        | Pixel::YUV422P
+        | Pixel::YUVJ422P
+        | Pixel::YUV444P
+        | Pixel::YUVJ444P
+        | Pixel::NV12
+        | Pixel::NV21
+        | Pixel::GRAY8 => {}
+        other => return Err(format!("unsupported decoded pixel format {other:?}")),
+    }
+    let (width, height, stride) = (
+        frame.width() as usize,
+        frame.height() as usize,
+        frame.stride(0),
+    );
+    let plane = frame.data(0);
+    let mut pixels = Vec::with_capacity(width * height);
+    for row in plane.chunks(stride).take(height) {
+        pixels.extend_from_slice(&row[..width]);
+    }
+    Ok((pixels, width, height))
 }
 
 impl Default for VideoDecoder {

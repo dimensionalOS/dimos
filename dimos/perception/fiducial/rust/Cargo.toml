@@ -33,7 +33,7 @@ dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5eb9e7ae
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 locus-core = { version = "=0.11.0", default-features = false, features = ["non_rectified"] }
 nalgebra = "0.35"
-rusty_h264-decoder = "=0.17.4"
+ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
 tracing = "0.1"
