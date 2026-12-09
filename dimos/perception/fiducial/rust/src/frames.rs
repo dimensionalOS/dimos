@@ -89,6 +89,8 @@ pub fn from_image(image: &Image) -> Result<Gray, String> {
     })
 }
 
+const NANOS_PER_SEC: i64 = 1_000_000_000;
+
 /// Decodes an H.264 or H.265 stream one access unit at a time. Every packet must be fed, in order.
 pub struct VideoDecoder {
     /// The decoder for the stream's format, made on its first packet.
@@ -121,35 +123,48 @@ impl VideoDecoder {
             self.decoder = Some((packet.format.clone(), open(&packet.format)?));
         }
         let (_, decoder) = self.decoder.as_mut().unwrap();
-        decoder
-            .send_packet(&Packet::copy(&packet.data))
-            .map_err(|e| e.to_string())?;
+        let mut input = Packet::copy(&packet.data);
+        // a picture comes out with the stamp of the packet that held it, which a reordered stream completes later
+        let stamp = &packet.timestamp;
+        input.set_pts(Some(
+            stamp.sec as i64 * NANOS_PER_SEC + stamp.nanosec as i64,
+        ));
+        decoder.send_packet(&input).map_err(|e| e.to_string())?;
         let mut decoded = false;
         // a receive that finds no picture clears the frame it was given
         while decoder.receive_frame(&mut self.scratch).is_ok() {
             std::mem::swap(&mut self.picture, &mut self.scratch);
             decoded = true;
         }
-        Ok(decoded.then_some(Decoded {
+        if !decoded {
+            return Ok(None);
+        }
+        let nanos = self
+            .picture
+            .pts()
+            .ok_or("decoded picture has no timestamp")?;
+        Ok(Some(Decoded {
             picture: &self.picture,
-            packet,
+            stamp: Time {
+                sec: nanos.div_euclid(NANOS_PER_SEC) as i32,
+                nsec: nanos.rem_euclid(NANOS_PER_SEC) as i32,
+            },
+            frame_id: &packet.frame_id,
         }))
     }
 }
 
-/// A decoded picture and the packet that gave it.
+/// A decoded picture with its capture time.
 pub struct Decoded<'a> {
     picture: &'a frame::Video,
-    packet: &'a CompressedVideo,
+    stamp: Time,
+    frame_id: &'a str,
 }
 
 impl Decoded<'_> {
     /// Capture time.
     pub fn stamp(&self) -> Time {
-        Time {
-            sec: self.packet.timestamp.sec,
-            nsec: self.packet.timestamp.nanosec,
-        }
+        self.stamp.clone()
     }
 
     pub fn luma(&self) -> Result<Gray, String> {
@@ -159,7 +174,7 @@ impl Decoded<'_> {
             width,
             height,
             stamp: self.stamp(),
-            frame_id: self.packet.frame_id.clone(),
+            frame_id: self.frame_id.to_string(),
         })
     }
 }
@@ -212,6 +227,9 @@ impl Default for VideoDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lcm_msgs::builtin_interfaces::Time as VideoTime;
+    use rusty_h264_common::{Profile, YuvFrame};
+    use rusty_h264_encoder::{Encoder, EncoderConfig};
 
     #[test]
     fn an_image_without_pixels_is_refused() {
@@ -235,6 +253,47 @@ mod tests {
         assert!(from_image(&image("rgb8", 24)).is_ok());
         assert!(from_image(&image("rgb8", 23)).is_err());
         assert!(from_image(&image("yuv422", 24)).is_err());
+    }
+
+    #[test]
+    fn a_reordered_picture_keeps_the_stamp_of_the_packet_that_held_it() {
+        let (width, height) = (64, 48);
+        let mut config = EncoderConfig::new(width, height);
+        config.profile = Profile::Main;
+        config.bframes = 1;
+        // frame n is a flat gray of level 30 + 30 n
+        let frames: Vec<YuvFrame> = (0..7)
+            .map(|n| YuvFrame {
+                width,
+                height,
+                y: vec![30 + 30 * n; width * height],
+                u: vec![128; width * height / 4],
+                v: vec![128; width * height / 4],
+            })
+            .collect();
+        let units = Encoder::new(config).unwrap().encode_all(&frames).unwrap();
+        // each B-frame comes after the later frame it is predicted from
+        let captured = [0, 2, 1, 4, 3, 6, 5];
+        let mut decoder = VideoDecoder::new();
+        let mut shown = Vec::new();
+        for (data, n) in units.into_iter().zip(captured) {
+            let packet = CompressedVideo {
+                timestamp: VideoTime {
+                    sec: 100,
+                    nanosec: n * 33_000_000,
+                },
+                data,
+                format: "h264".into(),
+                ..Default::default()
+            };
+            if let Some(decoded) = decoder.decode(&packet).unwrap() {
+                let frame = decoded.luma().unwrap();
+                let level =
+                    frame.pixels.iter().map(|p| *p as usize).sum::<usize>() / frame.pixels.len();
+                shown.push(((level - 15) / 30, frame.stamp.nsec / 33_000_000));
+            }
+        }
+        assert_eq!(shown, [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
     }
 
     #[test]
