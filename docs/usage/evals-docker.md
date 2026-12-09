@@ -96,6 +96,13 @@ over the container's `target/habitat/data`, so suites find them at their
 default paths. Add it to `COMPOSE_FILE` next to the GPU overlay and set
 `HABITAT_DATA_DIR`; step 8 of the runbook fills it.
 
+## RoboLab
+
+NVIDIA's RoboLab benchmark (Isaac Sim) has its own image and overlay:
+`docker/evals/Dockerfile.robolab` and `docker/evals/compose.robolab.yaml`. See
+[dimos/simulation/robolab/README.md](/dimos/simulation/robolab/README.md) for how it works
+and how to run it.
+
 ## EC2 runbook
 
 Verified on a `g6.8xlarge` (32 vCPU, 128 GB, one L4) with plain Ubuntu 26.04.
