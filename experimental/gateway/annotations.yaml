@@ -937,10 +937,21 @@ robots:
       type: arm
       manufacturer: null
       dirs: [dimos/robot/manipulators/dual_openyam]
+      defaults:
+        recommended_config:
+        - *robot_or_simulator
+        - &dual_openyam_left_can {module: dualopenyamconnection, field: left_can_port, label: Left CAN port or USB serial, placeholder: follower_l, required: true, when: {simulation: ''}}
+        - &dual_openyam_right_can {module: dualopenyamconnection, field: right_can_port, label: Right CAN port or USB serial, placeholder: follower_r, required: true, when: {simulation: ''}}
       blueprints:
         dual-openyam-quest-collection:
           title: Dual OpenYAM demonstration recording
           description: Teleoperate two OpenYAM arms in VR and record demonstrations.
+          recommended_config:
+          - *robot_or_simulator
+          - *dual_openyam_left_can
+          - *dual_openyam_right_can
+          - {module: left_wrist, field: hardware.camera_index, label: Left wrist camera index or /dev path, placeholder: '0'}
+          - {module: right_wrist, field: hardware.camera_index, label: Right wrist camera index or /dev path, placeholder: '1'}
         dual-openyam-planner-coordinator:
           title: Dual OpenYAM motion planning
           description: Motion planning for the two-arm OpenYAM.
@@ -953,12 +964,33 @@ robots:
         dual-openyam-leader-teleop:
           title: Dual OpenYAM leader teleop
           description: Two YAM leader arms drive both OpenYAM arms joint for joint.
+          recommended_config:
+          - *robot_or_simulator
+          - *dual_openyam_left_can
+          - *dual_openyam_right_can
+          - &dual_openyam_left_leader {module: dualopenyamleaderconnection, field: left_serial_port, label: Left leader serial port, placeholder: /dev/ttyACM1}
+          - &dual_openyam_right_leader {module: dualopenyamleaderconnection, field: right_serial_port, label: Right leader serial port, placeholder: /dev/ttyACM0}
         dual-openyam-joycon-leader-teleop:
           title: Dual OpenYAM leader teleop with Joy-Cons
           description: Two YAM leader arms drive both OpenYAM arms; Joy-Cons close the jaws and pause following.
+          recommended_config:
+          - *robot_or_simulator
+          - *dual_openyam_left_can
+          - *dual_openyam_right_can
+          - {module: dualopenyamleaderarmconnection, field: left_serial_port, label: Left leader serial port, placeholder: /dev/ttyACM1}
+          - {module: dualopenyamleaderarmconnection, field: right_serial_port, label: Right leader serial port, placeholder: /dev/ttyACM0}
         learning-collect-leader-dual-openyam:
           title: Dual OpenYAM leader demonstration recording
           description: Drive both OpenYAM arms from the leader arms and record demonstrations.
+          recommended_config:
+          - *robot_or_simulator
+          - *dual_openyam_left_can
+          - *dual_openyam_right_can
+          - *dual_openyam_left_leader
+          - *dual_openyam_right_leader
+          - {module: overhead_camera, field: serial_number, label: Overhead camera serial}
+          - {module: left_wrist_camera, field: serial_number, label: Left wrist camera serial}
+          - {module: right_wrist_camera, field: serial_number, label: Right wrist camera serial}
         dual-openyam-calibrate:
           title: Dual OpenYAM calibration
           description: Gravity and gain calibration on the real arm.
