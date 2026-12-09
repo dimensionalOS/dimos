@@ -158,7 +158,6 @@ modules:
   navigation-skill-container: {abilities: [navigation]}
   object-db-module: {abilities: [object-detection]}
   object-tracker2-d: {abilities: [object-tracking]}
-  object-tracker3-d: {abilities: [object-tracking]}
   object-tracking: {abilities: [object-tracking]}
   osm-skill: {abilities: [outdoor-navigation]}
   patrolling-module: {abilities: [patrolling]}
@@ -570,6 +569,17 @@ robots:
         m20:
           title: 'M20: navigation'
           description: 'Runs on the M20: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer.'
+          recommended_config:
+          - module: m20connection
+            field: basic_server_host
+            label: M20 control host
+            placeholder: 10.21.31.103
+          - module: premapmodule
+            field: map_file
+            label: Premap (.db/.mcap)
+        m20-patrol:
+          title: 'M20: patrol'
+          description: 'M20 navigation run by an orchestration workflow: patrols the named locations, docks to charge when the battery is low, and takes dock/undock requests.'
           recommended_config:
           - module: m20connection
             field: basic_server_host

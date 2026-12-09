@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import cv2
-from dimos_lcm.std_msgs import String as LcmString
 import numpy as np
 import pytest
 
@@ -26,9 +25,10 @@ from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.lz4 import Lz4Codec
-from dimos.memory.store.mcap import McapStore
+from dimos.memory.store.mcap import InvalidMcapError, McapStore
 from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.std_msgs.String import String as LcmString
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -423,7 +423,7 @@ def test_lcm_metadata_does_not_import_payload_module(
     ("encoding", "payload_type"),
     [
         ("lcm", "dimos.msgs.sensor_msgs.Imu.Other"),
-        ("lcm", "dimos_lcm.std_msgs.Unknown.Unknown"),
+        ("lcm", "dimos.msgs.raw.std_msgs.Unknown.Unknown"),
         ("lcm", "dimos_lcm.untrusted_module.Payload.Payload"),
         ("lz4+lcm", "untrusted_module.Payload"),
         ("pickle", "dimos.msgs.sensor_msgs.Imu.Imu"),
@@ -625,6 +625,21 @@ def test_a_name_two_topics_fold_to_fails_only_when_read(tmp_path):
         assert store.stream("imu").count() == 1
         with pytest.raises(ValueError, match="pass streams="):
             store.stream("camera_info")
+
+
+def test_unclosed_mcap_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "recording.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output)
+        writer.start()
+        channel = writer.register_channel(topic="raw", message_encoding="custom", schema_id=0)
+        writer.add_message(channel_id=channel, log_time=1, publish_time=1, data=b"\0" * 64)
+        writer.finish()
+    recording = path.read_bytes()
+    path.write_bytes(recording[: len(recording) * 2 // 3])
+
+    with pytest.raises(InvalidMcapError, match="has no index"):
+        McapStore(path=str(path))
 
 
 def test_lcm_channel_typed_by_its_schema_name(tmp_path: Path) -> None:
