@@ -465,28 +465,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-lcm"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
- "socket2 0.5.10",
- "tokio",
-]
-
-[[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=294473c5908e78de0402e62b5f3c8e6882d7a470#294473c5908e78de0402e62b5f3c8e6882d7a470"
+source = "git+https://github.com/dimensionalOS/dimos?rev=d7c04bf30ba127bb16c49469c94f3adca7d6096f#d7c04bf30ba127bb16c49469c94f3adca7d6096f"
 dependencies = [
  "async-channel",
- "dimos-lcm",
+ "byteorder",
  "dimos-module-macros",
- "lcm-msgs",
  "nalgebra",
  "rayon",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -498,7 +488,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=294473c5908e78de0402e62b5f3c8e6882d7a470#294473c5908e78de0402e62b5f3c8e6882d7a470"
+source = "git+https://github.com/dimensionalOS/dimos?rev=d7c04bf30ba127bb16c49469c94f3adca7d6096f#d7c04bf30ba127bb16c49469c94f3adca7d6096f"
 dependencies = [
  "proc-macro2",
  "quote",
