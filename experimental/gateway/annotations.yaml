@@ -577,6 +577,9 @@ robots:
           - module: premapmodule
             field: map_file
             label: Premap (.db/.mcap)
+        m20-fiducials:
+          title: 'M20: AprilTag detection'
+          description: 'AprilTag detections from the M20 front camera video. Run it alongside m20, or with replay on a recording.'
         m20-patrol:
           title: 'M20: patrol'
           description: 'M20 navigation run by an orchestration workflow: patrols the named locations, docks to charge when the battery is low, and takes dock/undock requests.'
