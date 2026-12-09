@@ -38,17 +38,16 @@ import numpy as np
 import pinocchio as pin
 
 from dimos.robot.assets.model import JointDescription, RobotModel
-from dimos.robot.manipulators.damiao.robot import DamiaoMotor, DamiaoRobot
+from dimos.robot.manipulators.damiao.robot import (
+    DAMIAO_CONTINUOUS_TORQUE_NM,
+    MIT_TORQUE_BITS,
+    DamiaoRobot,
+    motor_torque_limit_nm,
+)
 
 Vector3 = tuple[float, float, float]
 
 CONTINUOUS_RANGE_RAD = (-math.pi, math.pi)
-# Torque range of the stock Damiao MIT frames by motor type (the driver's T_MAX).
-DAMIAO_STOCK_TORQUE_LIMIT_NM: dict[str, float] = {"DM4310": 10.0, "DM4340": 28.0, "DM8009": 54.0}
-# Rated continuous torque by motor type, from the Damiao datasheets: what a pose may hold.
-DAMIAO_CONTINUOUS_TORQUE_NM: dict[str, float] = {"DM4310": 3.0, "DM4340": 9.0, "DM8009": 20.0}
-# Width of the torque field of a Damiao MIT frame (protocol): its resolution is 2 T_MAX / 4095.
-MIT_TORQUE_BITS = 12
 TIP_FRAME_HINTS = ("grasp", "tcp")
 
 _ARM_ID = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")
@@ -419,22 +418,6 @@ def with_midline_keep_outs(specs: Sequence[ArmCalibrationSpec]) -> list[ArmCalib
 def arm_name(bus_name: str) -> str:
     """``left_arm`` -> ``left``; a bus called ``arm`` gives ``arm``."""
     return bus_name.removesuffix("_arm") or bus_name
-
-
-def motor_torque_limit_nm(motor: DamiaoMotor) -> float:
-    """The torque range a Damiao motor's MIT frames encode: its profile's ``t_max``, else stock."""
-    if motor.profile is not None:
-        return float(motor.profile.t_max)
-    if motor.type not in DAMIAO_STOCK_TORQUE_LIMIT_NM:
-        raise ValueError(
-            f"no torque limit known for Damiao motor type {motor.type!r} ({motor.name})"
-        )
-    return DAMIAO_STOCK_TORQUE_LIMIT_NM[motor.type]
-
-
-def motor_rated_torque_nm(motor: DamiaoMotor) -> float | None:
-    """The stock MIT torque range of a motor's type; None for a custom profile, which names no type."""
-    return DAMIAO_STOCK_TORQUE_LIMIT_NM.get(motor.type)
 
 
 def urdf_limits(joint: JointDescription) -> tuple[float, float]:
