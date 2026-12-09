@@ -146,8 +146,10 @@ dependencies = [
     # major bump. See also the opencv-python entry in override-dependencies.
     "opencv-contrib-python>=4.8,<5",
     # 0.20.0 is the first release with cp313/cp314 wheels and official
-    # linux-aarch64 wheels (manylinux_2_35, so glibc 2.35+ there).
-    "open3d>=0.18.0",
+    # linux-aarch64 wheels (manylinux_2_35, so glibc 2.35+ there). Below 3.13 on
+    # linux-aarch64, the unofficial build also covers glibc 2.31 (Jetson/RK3588 on Ubuntu 20.04).
+    "open3d-unofficial-arm>=0.19.0.post9; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
+    "open3d>=0.18.0; platform_system != 'Linux' or platform_machine != 'aarch64' or python_version >= '3.13'",
     # CLI
     "pydantic-settings>=2.11.0,<3",
     "textual==3.7.1",
