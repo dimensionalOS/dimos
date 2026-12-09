@@ -116,7 +116,7 @@ Expected result: the scan includes a verified can, each arm call returns a succe
 Needs the agent credentials and a CUDA or MPS GPU, see [Agentic xArm simulation](../../docs/capabilities/manipulation/agentic.md).
 
 ```bash
-uv run dimos run xarm-perception-sim-agent
+uv run dimos run xarm-grasp-agent --simulation mujoco
 # In another terminal:
 uv run dimos shell
 ```
@@ -129,13 +129,13 @@ Arm.from_app(app).move_linear(dy=0.08)
 ```
 
 ```bash
-uv run dimos mcp call localize --json-args '{"objects": "red cube", "start": -30, "duration": 30}'
+uv run dimos mcp call localize --json-args '{"objects": "gray can", "start": -30, "duration": 30}'
 uv run humancli
 ```
 
 * In `humancli` send "Scan for objects." and then "Move 10 cm to the left."
 
-Expected result: MuJoCo shows the arm on a table with small blocks, balls, two bowls and a basket. The arm moves 8 cm sideways, `localize` reports the red cube with an `id`, the agent lists the objects it found, and it says it cannot move the arm.
+Expected result: MuJoCo shows the arm in the room scene from 3.3. The arm moves 8 cm sideways, `localize` reports the gray can with an `id`, the agent lists the objects it found, and it says it cannot move the arm.
 
 ## 3.5 WebXR headset teleop
 

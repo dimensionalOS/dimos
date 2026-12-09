@@ -17,8 +17,8 @@ dimos run xarm-grasp-graspgenx --simulation mujoco               # the room scen
 
 On hardware the arm is driven through `XArmConnection` and needs its address, from the flag above or `XARMCONNECTION__IP`. With `--simulation` everything runs in MuJoCo.
 `xarm6-grasp` and `xarm6-grasp-graspgenx` are the same stack on an xArm6, on hardware only; its wrist-camera mount reuses the xArm7's calibration.
-`xarm-grasp-agent` and `xarm-grasp-graspgenx-agent` add an MCP agent over the
-top; drive those with `dimos agent-send "..."`. The agent finds objects and adds
+`xarm-grasp-agent` adds an MCP agent over the top, on hardware or with
+`--simulation mujoco`; drive it with `dimos agent-send "..."`. The agent finds objects and adds
 surfaces; it cannot move the arm. Pick through the Python API, as below.
 
 GraspGenX requires Linux x86_64, a CUDA 12.8-compatible GPU, and `uv >=0.9.25`.

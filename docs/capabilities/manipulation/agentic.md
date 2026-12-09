@@ -1,7 +1,9 @@
 # Agentic xArm Simulation
 
-`xarm-perception-sim-agent` runs the xArm perception, planning, MuJoCo
-simulation, MCP server, and built-in agent together. It is **simulation-only**; This guide uses this blueprint to provide a walk-through of dimos's agentic manipulation stack.
+`xarm-grasp-agent` runs the xArm grasping stack (perception, planning and
+control), an MCP server and the built-in agent together. It runs on a real xArm
+by default; this guide runs it in MuJoCo with `--simulation mujoco` to walk
+through dimos's agentic manipulation stack.
 
 The agent's skills find objects and tell the planner about surfaces. It has no
 skills that move the arm or the gripper: drive those through the
@@ -28,13 +30,13 @@ CUDA or MPS device. Robot assets and model weights are downloaded separately.
 Run in the foreground:
 
 ```bash
-uv run dimos run xarm-perception-sim-agent
+uv run dimos run xarm-grasp-agent --simulation mujoco
 ```
 
 Or run it as a daemon:
 
 ```bash
-uv run dimos run xarm-perception-sim-agent --daemon
+uv run dimos run xarm-grasp-agent --simulation mujoco --daemon
 ```
 
 Inspect and control the run from another terminal:
@@ -94,5 +96,5 @@ For example:
 
 ```bash
 # localize confirms an object from two camera poses, so move the arm first (see above)
-uv run dimos mcp call localize --json-args '{"objects": "red cube", "start": -30, "duration": 30}'
+uv run dimos mcp call localize --json-args '{"objects": "gray can", "start": -30, "duration": 30}'
 ```

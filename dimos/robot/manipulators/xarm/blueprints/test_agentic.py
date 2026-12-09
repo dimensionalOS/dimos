@@ -27,19 +27,22 @@ if sys.platform == "linux" and platform.machine() == "aarch64":
 from dimos.agents.agent import Agent
 from dimos.robot.manipulators.common.agent_prompts import MANIPULATION_AGENT_SYSTEM_PROMPT
 from dimos.robot.manipulators.xarm.blueprints import agentic, grasp
-from dimos.robot.manipulators.xarm.blueprints.agentic import xarm_perception_sim_agent
 
 
-def test_perception_sim_scan_has_concrete_scene_queries() -> None:
-    prompt = next(
+def _grasp_prompt(monkeypatch, simulated: bool) -> str:
+    # Evaluate composition without changing the imported blueprint module.
+    monkeypatch.setattr(grasp, "SIMULATED", simulated)
+    blueprints = runpy.run_path(agentic.__file__)
+    return next(
         atom.kwargs["system_prompt"]
-        for atom in xarm_perception_sim_agent.solidify().active_blueprints
+        for atom in blueprints["xarm_grasp_agent"].solidify().active_blueprints
         if atom.module is Agent
     )
-    labels = (
-        "red cube, blue cube, green block, yellow bar, orange cylinder, "
-        "purple ball, teal ball, basket, red bowl, blue bowl"
-    )
+
+
+def test_simulated_grasp_scan_uses_its_own_scene_labels(monkeypatch):
+    prompt = _grasp_prompt(monkeypatch, simulated=True)
+    labels = ", ".join(grasp.XARM_GRASP_PROMPTS)
 
     assert f'localize(objects="{labels}", start=-30, duration=30)' in prompt
     assert '"Scan for objects"' in prompt
@@ -51,31 +54,7 @@ def test_perception_sim_scan_has_concrete_scene_queries() -> None:
     )
 
 
-@pytest.fixture(params=["xarm_grasp_agent", "xarm_grasp_graspgenx_agent"])
-def grasp_agent_name(request):
-    return request.param
-
-
-def _grasp_prompt(monkeypatch, name: str, simulated: bool) -> str:
-    # Evaluate composition without changing the imported blueprint module.
-    monkeypatch.setattr(grasp, "SIMULATED", simulated)
-    blueprints = runpy.run_path(agentic.__file__)
-    return next(
-        atom.kwargs["system_prompt"]
-        for atom in blueprints[name].solidify().active_blueprints
-        if atom.module is Agent
-    )
-
-
-def test_simulated_grasp_scan_uses_its_own_scene_labels(monkeypatch, grasp_agent_name):
-    prompt = _grasp_prompt(monkeypatch, grasp_agent_name, simulated=True)
-    labels = ", ".join(grasp.XARM_GRASP_PROMPTS)
-
-    assert f'localize(objects="{labels}", start=-30, duration=30)' in prompt
-    assert "red cube" not in prompt
-
-
-def test_hardware_grasp_agent_does_not_assume_simulation_objects(monkeypatch, grasp_agent_name):
-    prompt = _grasp_prompt(monkeypatch, grasp_agent_name, simulated=False)
+def test_hardware_grasp_agent_does_not_assume_simulation_objects(monkeypatch):
+    prompt = _grasp_prompt(monkeypatch, simulated=False)
 
     assert prompt == MANIPULATION_AGENT_SYSTEM_PROMPT

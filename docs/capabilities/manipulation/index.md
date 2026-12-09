@@ -522,9 +522,8 @@ planner is locked for its whole native call.
 | `dual-xarm6-planner-coordinator` | Dual XArm6 planning with mock coordinator hardware |
 | `r1pro-planar-preview` | R1 Pro planar-base, torso, and bimanual planning preview with fake hardware |
 | [`xarm-grasp`](/docs/capabilities/manipulation/xarm-grasp.md) | XArm7 grasping stack, on hardware or in MuJoCo |
-| `xarm-grasp-agent` | The grasping stack + LLM agent (perception skills only) |
+| [`xarm-grasp-agent`](/docs/capabilities/manipulation/agentic.md) | The grasping stack + LLM agent (perception skills only), on hardware or in MuJoCo |
 | `xarm-perception-sim` | XArm7 simulation perception stack |
-| [`xarm-perception-sim-agent`](/docs/capabilities/manipulation/agentic.md) | XArm7 simulation perception stack + LLM agent (perception skills only) |
 
 ## Supported Robots
 

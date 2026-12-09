@@ -682,10 +682,6 @@ robots:
           description: Move a real xArm6's end and its gripper from the Desktop Manipulation app, through XArmConnection.
           recommended_config:
           - {module: xarmconnection, field: ip, label: xArm6 IP, placeholder: 192.168.1.185, required: true}
-        xarm-perception-sim-agent:
-          title: xArm perception agent (sim)
-          description: The simulated pick-and-place stack plus an AI agent that finds objects. The agent cannot move the arm.
-          recommended_config: []
         hybrid-teleop-sim:
           title: xArm pick and place with operator hold (sim)
           description: 'Simulated xArm7 pick and place that an operator can hold, jog by hand, release and e-stop: no robot needed.'
@@ -696,17 +692,12 @@ robots:
           recommended_config: []
         xarm-grasp-agent:
           title: xArm perception agent
-          description: Pick-and-place on a real xArm plus an AI agent that finds objects. The agent cannot move the arm.
+          description: The xArm grasping stack, on a real xArm or in MuJoCo, plus an AI agent that finds objects. The agent cannot move the arm.
           recommended_config: *xarm7_connection_config
           choices: *choices_arm
         xarm-grasp-graspgenx:
           title: xArm pick and place (GraspGenX)
           description: The xArm grasping stack with GraspGenX grasp generation.
-          recommended_config: *xarm7_connection_config
-          choices: *choices_arm
-        xarm-grasp-graspgenx-agent:
-          title: xArm GraspGenX agent
-          description: GraspGenX grasping plus an AI agent that finds objects. The agent cannot move the arm.
           recommended_config: *xarm7_connection_config
           choices: *choices_arm
         xarm6-grasp:
