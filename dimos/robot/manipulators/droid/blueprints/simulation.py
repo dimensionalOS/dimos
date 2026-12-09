@@ -17,7 +17,7 @@
 RoboLab runs the scene and the robot; start its runner first
 (dimos/simulation/robolab/runner/run.py), then:
 
-    dimos --simulation run droid-robolab-sim
+    dimos --simulation robolab run droid-robolab-sim
 
 The runner's zenoh endpoint defaults to tcp/127.0.0.1:7448, or ROBOLAB_ENDPOINT; when it
 runs elsewhere, set both ``--robolabconnection.address`` and

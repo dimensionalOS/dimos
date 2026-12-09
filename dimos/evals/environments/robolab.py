@@ -44,6 +44,7 @@ from pydantic import Field
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.environments.sim import Sim, SimConfig
 from dimos.evals.types import RunningEnvironment
+from dimos.simulation.robolab.protocol import DEFAULT_PREFIX, open_session, pack_release
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -167,12 +168,10 @@ class RoboLabEnvironment(Sim):
     def settle(self, budget_s: float) -> None:
         """Let the arm come to rest, then let RoboLab finish the episode and judge it."""
         super().settle(budget_s)
-        from dimos.simulation.robolab.protocol import open_session, pack_release
-
         session = open_session(self._endpoint, timeout_s=10.0)
         if session is not None:
             try:
-                session.declare_publisher("robolab/cmd").put(pack_release())
+                session.declare_publisher(f"{DEFAULT_PREFIX}/cmd").put(pack_release())
                 time.sleep(0.5)
             finally:
                 session.close()

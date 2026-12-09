@@ -125,8 +125,11 @@ class RoboLabConnection(ConnectionModule):
     """RoboLab's DROID robot, driven through the runner at ``config.address``.
 
     Joint targets come in on ``position_command``: the seven Panda joints in rad
-    and ``finger_joint`` in rad, 0 open and pi/4 closed. A joint left out keeps
-    its last target, and a target RoboLab already has is not sent again. RoboLab
+    and ``finger_joint`` in rad, 0 open and pi/4 closed. RoboLab's gripper action
+    is open or closed only: a ``finger_joint`` target past half way closes it, any
+    other opens it, and the measured joint still reads where the fingers are. A
+    joint left out keeps its last target, and a target RoboLab already has is not
+    sent again. RoboLab
     steps toward the latest target it has at 15 Hz of its own clock, which runs
     slower than the wall clock; so the targets of one motion wait here and go out
     on RoboLab's clock (``config.playback_speed``), and the arm follows the motion
