@@ -55,8 +55,9 @@ class FiducialDetectorConfig(NativeModuleConfig):
 class FiducialDetector(NativeModule):
     """tag36h11 detections from ``image`` or ``video``, one ``Detection3DArray`` per processed frame.
 
-    Each detection's ``id`` is the tag id and ``bbox.center`` its pose in the camera optical frame
-    (x right, y up, z out of the tag's face). ``results[0].pose`` carries the same pose with its covariance.
+    Each detection's ``id`` is the tag id and ``bbox.center`` its pose in the camera optical frame.
+    The tag's axes are x right, y up and z out of its face, seen from the front.
+    ``results[0].pose`` carries the same pose with its covariance.
     """
 
     config: FiducialDetectorConfig

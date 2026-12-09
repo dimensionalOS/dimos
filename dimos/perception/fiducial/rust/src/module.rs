@@ -34,7 +34,7 @@ use tracing::{info, warn};
 
 use crate::camera::intrinsics;
 use crate::detect::{Observation, Rejected, Settings, TagDetector};
-use crate::frames::{from_image, image_stamp, video_stamp, Gray, VideoDecoder};
+use crate::frames::{from_image, seconds, Gray, VideoDecoder};
 use crate::tracking::{Region, Tracker};
 
 const STATS_EVERY: Duration = Duration::from_secs(10);
@@ -56,13 +56,13 @@ pub struct Config {
     track_rate_hz: f64,
     /// The quad search runs on the frame shrunk by this factor.
     #[validate(range(min = 1, max = 8))]
-    decimation: i64,
+    decimation: usize,
     /// Threads per frame, 0 uses one per core.
     #[validate(range(min = 0, max = 64))]
-    threads: i64,
+    threads: usize,
     /// Corrected bit errors a tag may have.
     #[validate(range(min = 0, max = 3))]
-    max_hamming: i64,
+    max_hamming: u32,
     /// Tags with a shorter mean side, pixels, are dropped.
     #[validate(range(min = 0.0, max = 10000.0))]
     min_side_px: f64,
@@ -185,9 +185,9 @@ impl Pipeline {
         });
         let settings = Settings {
             tag_size_m: config.tag_size_m,
-            decimation: config.decimation as usize,
-            threads: config.threads as usize,
-            max_hamming: config.max_hamming as u32,
+            decimation: config.decimation,
+            threads: config.threads,
+            max_hamming: config.max_hamming,
             min_side_px: config.min_side_px,
             max_reprojection_px: config.max_reprojection_px,
         };
@@ -203,10 +203,10 @@ impl Pipeline {
                     let mut decoder = VideoDecoder::new();
                     for packet in packets {
                         match decoder.decode(&packet) {
-                            Ok(true) => {
-                                decode_intake.offer(video_stamp(&packet), || decoder.luma(&packet))
+                            Ok(Some(decoded)) => {
+                                decode_intake.offer(seconds(&decoded.stamp()), || decoded.luma())
                             }
-                            Ok(false) => {}
+                            Ok(None) => {}
                             Err(error) => {
                                 warn_throttled!(THROTTLE, %error, "video packet not decoded")
                             }
@@ -227,7 +227,8 @@ impl Pipeline {
     }
 
     pub fn on_image(&self, msg: &Image) {
-        self.intake.offer(image_stamp(msg), || from_image(msg));
+        self.intake
+            .offer(seconds(&msg.header.stamp), || from_image(msg));
     }
 
     pub fn on_video(&self, msg: CompressedVideo) {
@@ -367,7 +368,7 @@ fn run_detector(
     }
 }
 
-/// The frame's detections, None when it has no usable calibration to be searched under.
+/// The frame's detections, None when the frame cannot be searched or detection fails.
 fn detect_frame(
     frame: &Gray,
     camera: Option<&Camera>,
@@ -392,7 +393,7 @@ fn detect_frame(
     let region = tracker
         .lock()
         .unwrap()
-        .region(frame.stamp, frame.width, frame.height);
+        .region(frame.seconds(), frame.width, frame.height);
     let started = Instant::now();
     let found = match region {
         Region::Full => detector.detect(frame, intrinsics),
@@ -409,7 +410,7 @@ fn detect_frame(
     tracker
         .lock()
         .unwrap()
-        .record(frame.stamp, region, &observations);
+        .record(frame.seconds(), region, &observations);
     stats.record(region, observations.len(), rejected, detect);
     let frame_id = if camera.info.header.frame_id.is_empty() {
         &frame.frame_id
@@ -419,7 +420,7 @@ fn detect_frame(
     Some(detections_message(
         &observations,
         frame_id,
-        frame.stamp,
+        &frame.stamp,
         detector.tag_size_m(),
     ))
 }
@@ -428,15 +429,12 @@ fn detect_frame(
 pub fn detections_message(
     observations: &[Observation],
     frame_id: &str,
-    stamp: f64,
+    stamp: &Time,
     tag_size_m: f64,
 ) -> Detection3DArray {
     let header = Header {
         seq: 0,
-        stamp: Time {
-            sec: stamp.floor() as i32,
-            nsec: ((stamp - stamp.floor()) * 1e9) as i32,
-        },
+        stamp: stamp.clone(),
         frame_id: frame_id.to_string(),
     };
     let detections = observations
@@ -500,6 +498,9 @@ mod tests {
     use rusty_h264_common::YuvFrame;
     use rusty_h264_encoder::{Encoder, EncoderConfig};
 
+    /// A capture second of today's size, where an f64 of seconds no longer holds the nanoseconds.
+    const SEC: i32 = 1_765_300_000;
+
     #[test]
     fn h264_packets_and_raw_images_both_come_out_as_tag_detections() {
         let info = pinhole();
@@ -521,20 +522,23 @@ mod tests {
         for i in 0..3 {
             let packet = CompressedVideo {
                 timestamp: VideoTime {
-                    sec: 100,
+                    sec: SEC,
                     nanosec: i * 33_000_000,
                 },
                 frame_id: "front_camera_optical".into(),
                 data: encoder.encode(&picture),
                 format: "h264".into(),
             };
-            assert!(decoder.decode(&packet).unwrap(), "one picture per packet");
-            frames.push(decoder.luma(&packet).unwrap());
+            let decoded = decoder.decode(&packet).unwrap();
+            frames.push(decoded.expect("one picture per packet").luma().unwrap());
         }
         let image = Image {
             header: Header {
                 seq: 0,
-                stamp: Time { sec: 100, nsec: 0 },
+                stamp: Time {
+                    sec: SEC,
+                    nsec: 99_000_000,
+                },
                 frame_id: "front_camera_optical".into(),
             },
             height: HEIGHT as i32,
@@ -548,11 +552,12 @@ mod tests {
 
         let intrinsics = intrinsics(&info).unwrap();
         let mut detector = TagDetector::new(settings());
-        for frame in frames {
-            let (observations, _) = detector.detect(&frame, &intrinsics).unwrap();
-            let msg = detections_message(&observations, &frame.frame_id, frame.stamp, TAG_SIZE_M);
+        for (i, frame) in frames.iter().enumerate() {
+            let (observations, _) = detector.detect(frame, &intrinsics).unwrap();
+            let msg = detections_message(&observations, &frame.frame_id, &frame.stamp, TAG_SIZE_M);
             assert_eq!(msg.header.frame_id, "front_camera_optical");
-            assert_eq!(msg.header.stamp.sec, 100);
+            let nsec = i as i32 * 33_000_000;
+            assert_eq!(msg.header.stamp, Time { sec: SEC, nsec });
             assert_eq!(msg.detections.len(), 1);
             let tag = &msg.detections[0];
             assert_eq!(tag.id, "7");
@@ -602,16 +607,16 @@ mod tests {
             detect_frame(frame, camera, &tracker, &mut detector, &mut stats)
         };
 
-        let first = gray(luma.clone(), 100.0);
+        let first = gray(luma.clone(), 100, 0);
         assert!(detect(&first, None).is_none());
         let other_size = Gray {
             width: WIDTH / 2,
-            ..gray(Vec::new(), 100.0)
+            ..gray(Vec::new(), 100, 0)
         };
         assert!(detect(&other_size, Some(&camera)).is_none());
 
         let found = detect(&first, Some(&camera)).unwrap();
-        let tracked = detect(&gray(luma, 100.033), Some(&camera)).unwrap();
+        let tracked = detect(&gray(luma, 100, 33_000_000), Some(&camera)).unwrap();
         assert_eq!(found.header.frame_id, "calibrated");
         assert_eq!((found.detections.len(), tracked.detections.len()), (1, 1));
         assert_eq!((stats.frames, stats.whole_frames), (2, 1));

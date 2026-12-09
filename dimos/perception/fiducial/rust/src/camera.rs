@@ -73,4 +73,15 @@ mod tests {
             DistortionCoeffs::KannalaBrandt { .. }
         ));
     }
+
+    #[test]
+    fn a_lens_model_it_cannot_project_is_refused() {
+        let info = CameraInfo {
+            distortion_model: "rational_polynomial".into(),
+            D: vec![0.1; 8],
+            K: [600.0, 0.0, 640.0, 0.0, 600.0, 360.0, 0.0, 0.0, 1.0],
+            ..Default::default()
+        };
+        assert!(intrinsics(&info).is_err());
+    }
 }

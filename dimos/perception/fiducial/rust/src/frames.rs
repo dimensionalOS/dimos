@@ -16,6 +16,7 @@
 
 use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
 use crate::lcm_msgs::sensor_msgs::Image;
+use crate::lcm_msgs::std_msgs::Time;
 use ffmpeg_next::codec::{self, Id};
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{decoder, frame, Packet};
@@ -25,19 +26,21 @@ pub struct Gray {
     pub pixels: Vec<u8>,
     pub width: usize,
     pub height: usize,
-    /// Capture time, seconds.
-    pub stamp: f64,
+    /// Capture time.
+    pub stamp: Time,
     pub frame_id: String,
 }
 
-/// Capture time of `image`, seconds.
-pub fn image_stamp(image: &Image) -> f64 {
-    image.header.stamp.sec as f64 + image.header.stamp.nsec as f64 * 1e-9
+impl Gray {
+    /// Capture time, seconds.
+    pub fn seconds(&self) -> f64 {
+        seconds(&self.stamp)
+    }
 }
 
-/// Capture time of `packet`, seconds.
-pub fn video_stamp(packet: &CompressedVideo) -> f64 {
-    packet.timestamp.sec as f64 + packet.timestamp.nanosec as f64 * 1e-9
+/// `stamp` in seconds, for rate arithmetic.
+pub fn seconds(stamp: &Time) -> f64 {
+    stamp.sec as f64 + stamp.nsec as f64 * 1e-9
 }
 
 /// The frame's luma, from a mono8, rgb8, bgr8, rgba8 or bgra8 image.
@@ -81,7 +84,7 @@ pub fn from_image(image: &Image) -> Result<Gray, String> {
         pixels,
         width,
         height,
-        stamp: image_stamp(image),
+        stamp: image.header.stamp.clone(),
         frame_id: image.header.frame_id.clone(),
     })
 }
@@ -105,8 +108,11 @@ impl VideoDecoder {
         }
     }
 
-    /// Whether `packet` gave a picture, which [`Self::luma`] reads until the next packet.
-    pub fn decode(&mut self, packet: &CompressedVideo) -> Result<bool, String> {
+    /// The picture `packet` gave, if it completed one.
+    pub fn decode<'a>(
+        &'a mut self,
+        packet: &'a CompressedVideo,
+    ) -> Result<Option<Decoded<'a>>, String> {
         if self
             .decoder
             .as_ref()
@@ -124,18 +130,36 @@ impl VideoDecoder {
             std::mem::swap(&mut self.picture, &mut self.scratch);
             decoded = true;
         }
-        Ok(decoded)
+        Ok(decoded.then_some(Decoded {
+            picture: &self.picture,
+            packet,
+        }))
+    }
+}
+
+/// A decoded picture and the packet that gave it.
+pub struct Decoded<'a> {
+    picture: &'a frame::Video,
+    packet: &'a CompressedVideo,
+}
+
+impl Decoded<'_> {
+    /// Capture time.
+    pub fn stamp(&self) -> Time {
+        Time {
+            sec: self.packet.timestamp.sec,
+            nsec: self.packet.timestamp.nanosec,
+        }
     }
 
-    /// The last picture's luma, stamped as `packet`, the one that gave it.
-    pub fn luma(&self, packet: &CompressedVideo) -> Result<Gray, String> {
-        let (pixels, width, height) = luma_of(&self.picture)?;
+    pub fn luma(&self) -> Result<Gray, String> {
+        let (pixels, width, height) = luma_of(self.picture)?;
         Ok(Gray {
             pixels,
             width,
             height,
-            stamp: video_stamp(packet),
-            frame_id: packet.frame_id.clone(),
+            stamp: self.stamp(),
+            frame_id: self.packet.frame_id.clone(),
         })
     }
 }
@@ -196,5 +220,29 @@ mod tests {
             ..Default::default()
         };
         assert!(from_image(&image).is_err());
+    }
+
+    #[test]
+    fn a_truncated_image_and_an_unknown_encoding_are_refused() {
+        let image = |encoding: &str, bytes: usize| Image {
+            width: 4,
+            height: 2,
+            step: 12,
+            encoding: encoding.into(),
+            data: vec![0; bytes],
+            ..Default::default()
+        };
+        assert!(from_image(&image("rgb8", 24)).is_ok());
+        assert!(from_image(&image("rgb8", 23)).is_err());
+        assert!(from_image(&image("yuv422", 24)).is_err());
+    }
+
+    #[test]
+    fn a_video_format_other_than_h264_or_h265_is_refused() {
+        let packet = CompressedVideo {
+            format: "vp9".into(),
+            ..Default::default()
+        };
+        assert!(VideoDecoder::new().decode(&packet).is_err());
     }
 }

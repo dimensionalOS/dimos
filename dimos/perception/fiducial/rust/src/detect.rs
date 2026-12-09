@@ -42,7 +42,7 @@ pub struct Observation {
     pub id: u32,
     /// Corners in pixels with centers at integers: top-left, top-right, bottom-right, bottom-left of the tag.
     pub corners_px: [[f64; 2]; 4],
-    /// The tag in the camera optical frame: x right, y up, z out of the tag's face.
+    /// The tag's pose in the camera optical frame. Its axes are x right, y up and z out of its face, seen from the front.
     pub camera_from_tag: Isometry3<f64>,
     /// Pose covariance in the camera frame, ROS order (x, y, z, rotation about x, y, z).
     pub covariance: Option<[[f64; 6]; 6]>,
@@ -247,6 +247,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::camera::intrinsics;
     use crate::lcm_msgs::sensor_msgs::CameraInfo;
+    use crate::lcm_msgs::std_msgs::Time;
 
     /// tag36h11 id 7: its black square, 1 is white, row 0 at the top.
     const TAG_7: [[u8; 8]; 8] = [
@@ -282,12 +283,12 @@ pub(crate) mod tests {
     }
 
     /// `pixels` as a frame of the test camera.
-    pub(crate) fn gray(pixels: Vec<u8>, stamp: f64) -> Gray {
+    pub(crate) fn gray(pixels: Vec<u8>, sec: i32, nsec: i32) -> Gray {
         Gray {
             pixels,
             width: WIDTH,
             height: HEIGHT,
-            stamp,
+            stamp: Time { sec, nsec },
             frame_id: "image".into(),
         }
     }
@@ -371,7 +372,7 @@ pub(crate) mod tests {
         let truth = tilted_tag();
         let mut detector = TagDetector::new(settings());
         for info in [pinhole, fisheye] {
-            let image = gray(render(&info, &truth), 0.0);
+            let image = gray(render(&info, &truth), 0, 0);
             let (observations, rejected) = detector
                 .detect(&image, &intrinsics(&info).unwrap())
                 .unwrap();
@@ -434,5 +435,19 @@ pub(crate) mod tests {
                 .norm();
             assert!(shift < 0.001, "{}: {shift} m", info.distortion_model);
         }
+    }
+
+    #[test]
+    fn a_window_past_the_frame_edge_is_refused() {
+        let frame = gray(vec![0; WIDTH * HEIGHT], 0, 0);
+        let window = Window {
+            x: WIDTH - 10,
+            y: 0,
+            width: 20,
+            height: 20,
+        };
+        let mut detector = TagDetector::new(settings());
+        let found = detector.detect_window(&frame, window, &intrinsics(&pinhole()).unwrap());
+        assert!(found.is_err());
     }
 }
