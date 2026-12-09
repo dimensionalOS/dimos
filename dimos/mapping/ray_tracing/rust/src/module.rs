@@ -44,15 +44,16 @@ enum Job {
     SeedPrepared(Option<SeedPartition>),
 }
 
-/// Messages the handlers can queue ahead of the worker before they wait.
-const JOB_QUEUE_CAPACITY: usize = 256;
+/// Messages the handlers can queue ahead of the worker before they wait. One, so a
+/// worker that falls behind blocks the handler and the transport drops stale frames.
+const JOB_QUEUE_CAPACITY: usize = 1;
 
 /// How long a load may go without a tile, with live clouds keeping the
 /// worker busy, before it is reported as starved.
 const SEED_STARVED_WARN_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Module)]
-#[module(name = "ray_tracing", setup = spawn_worker, teardown = stop_worker)]
+#[module(setup = spawn_worker, teardown = stop_worker)]
 pub struct RayTracingVoxelMap {
     #[input(decode = PointCloud2::decode, handler = on_lidar)]
     lidar: Input<PointCloud2>,
@@ -960,7 +961,7 @@ mod tests {
             UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2),
         );
         let t = Transform::new("odom", "map", 0.0, iso);
-        let cloud = points_to_cloud(&[3.5, 0.0, 0.5], false, "map", Time::default());
+        let cloud = points_to_cloud(&[3.5, -0.5, 0.5], false, "map", Time::default());
 
         let part = prepare_seed(&cloud, tf_to_pose(&t), 1.0, (0.0, 0.0, 0.0), 4.0)
             .expect("loaded map must decode");
@@ -974,8 +975,10 @@ mod tests {
         assert_eq!(created, 1);
 
         let region = mapper.local_points(&part.regions[0].cylinder.bounds());
-        let seeded = points_to_cloud(&region, false, "odom", Time::default());
-        assert!(cloud_points(&seeded).contains(&voxel_center(10, 3, 0)));
+        assert_eq!(region.len(), 3);
+        for (got, want) in region.iter().zip([10.5, 3.5, 0.5]) {
+            assert!((got - want).abs() < 1e-4, "{region:?}");
+        }
     }
 
     /// A loaded cloud's `flags` field survives the wire into the seed, and the
@@ -1133,15 +1136,12 @@ mod tests {
     async fn queued_jobs_go_ahead_of_seed_tiles() {
         let (tx, mut rx) = mpsc::channel(JOB_QUEUE_CAPACITY);
         tx.send(lidar_job(1)).await.unwrap();
-        tx.send(lidar_job(2)).await.unwrap();
-
         assert_eq!(lidar_seq(next_turn(&mut rx, true).await), Some(1));
-        assert_eq!(lidar_seq(next_turn(&mut rx, true).await), Some(2));
         assert!(matches!(next_turn(&mut rx, true).await, Turn::SeedTile));
         assert!(matches!(next_turn(&mut rx, true).await, Turn::SeedTile));
 
-        tx.send(lidar_job(3)).await.unwrap();
-        assert_eq!(lidar_seq(next_turn(&mut rx, true).await), Some(3));
+        tx.send(lidar_job(2)).await.unwrap();
+        assert_eq!(lidar_seq(next_turn(&mut rx, true).await), Some(2));
         assert!(matches!(next_turn(&mut rx, true).await, Turn::SeedTile));
 
         drop(tx);
@@ -1432,5 +1432,20 @@ mod tests {
             pts.contains(&voxel_center(25, 0, 0)),
             "live voxel bypasses support_min"
         );
+    }
+
+    #[test]
+    fn a_live_voxel_that_is_already_healthy_bypasses_support_min() {
+        let mut map = map_with_healthy(&[(20, 0, 0)]);
+        let mut live: AHashSet<VoxelKey> = AHashSet::new();
+        live.insert((20, 0, 0));
+        map.set_support_min(3);
+        let local = points_to_cloud(
+            &emit_points(&map, 1.0, None, &live),
+            false,
+            "world",
+            Time::default(),
+        );
+        assert!(cloud_points(&local).contains(&voxel_center(20, 0, 0)));
     }
 }

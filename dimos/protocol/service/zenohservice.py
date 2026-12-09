@@ -102,6 +102,10 @@ def _default_connect_timeout() -> float:
     return global_config.zenoh_connect_timeout
 
 
+def _default_shm() -> bool:
+    return global_config.zenoh_shm
+
+
 def endpoint_addresses(endpoint: str) -> set[str]:
     """Resolve a locator to the host:port forms a live link may report.
 
@@ -142,6 +146,8 @@ class ZenohConfig(SessionConfig):
     # Seconds to block in start() waiting for the connect endpoints to link.
     # Also bounds zenoh's dial retries at open. 0 skips both.
     connect_timeout: float = Field(default_factory=_default_connect_timeout, ge=0, le=86400)
+    # Off when the locked-memory limit is low: shared memory then silently drops large messages.
+    shm: bool = Field(default_factory=_default_shm)
     # Serve zenoh's read-only admin space (@/<zid>/...), e.g. a router's routing tables.
     # Python sessions only, native modules never see it.
     adminspace: bool = False
@@ -198,13 +204,13 @@ class ZenohConfig(SessionConfig):
             f"{self.mode}|{json.dumps(sorted(self.connect))}"
             f"|{json.dumps(sorted(self.listen_endpoints))}|{self.multicast_interface}"
             f"|{self.multicast}|{self.scout_addr}|{self.gossip_enabled}"
-            f"|{self.connect_timeout}|{self.adminspace}"
+            f"|{self.connect_timeout}|{self.shm}|{self.adminspace}"
             f"|{self.multicast_autoconnect}|{self.gossip_autoconnect}"
         )
 
     def to_wire(self) -> dict[str, Any]:
         """This session as the JSON object a native module reads on stdin."""
-        return {
+        wire: dict[str, Any] = {
             "mode": self.mode,
             "connect": self.connect,
             "listen": self.listen_endpoints,
@@ -214,6 +220,10 @@ class ZenohConfig(SessionConfig):
             "interface": self.multicast_interface,
             "connect_timeout_ms": int(self.connect_timeout * 1000),
         }
+        # Sent only when off, so native modules built before this setting keep starting.
+        if not self.shm:
+            wire["shm"] = False
+        return wire
 
 
 def _warn_client_single_link(config: ZenohConfig) -> None:

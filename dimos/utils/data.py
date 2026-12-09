@@ -14,6 +14,7 @@
 
 from datetime import datetime
 from functools import cache
+from hashlib import sha256 as hash_bytes
 import os
 from pathlib import Path
 import platform
@@ -28,7 +29,7 @@ from typing import Any
 
 from filelock import FileLock
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -106,10 +107,15 @@ def get_project_root() -> Path:
                     text=True,
                     env=env,
                 )
-            except subprocess.CalledProcessError as e:
+            except (FileNotFoundError, subprocess.CalledProcessError) as e:
+                reason = (
+                    "git is not installed" if isinstance(e, FileNotFoundError) else e.stderr.strip()
+                )
                 raise RuntimeError(
-                    f"Failed to clone dimos repository: {e.stderr}\n"
-                    f"Make sure you can access https://github.com/dimensionalOS/dimos.git"
+                    "This needs the DimOS repository, and an installed package has to clone it "
+                    f"from https://github.com/dimensionalOS/dimos.git. The clone failed: {reason}\n"
+                    "Run from a source checkout, or install git and give this machine access "
+                    "to GitHub."
                 )
             logger.info(
                 "Cloned the DimOS repository", duration=f"{time.monotonic() - started:.1f}s"
@@ -118,18 +124,57 @@ def get_project_root() -> Path:
     return repo_dir
 
 
-@cache
+def _explicit_data_dir() -> Path | None:
+    """The directory named by DIMOS_DATA_DIR. It holds unpacked data and is only read."""
+    value = os.environ.get("DIMOS_DATA_DIR")
+    return Path(value).expanduser().resolve() if value else None
+
+
 def get_data_dir(extra_path: str | None = None) -> Path:
-    if extra_path:
-        return get_project_root() / "data" / extra_path
-    return get_project_root() / "data"
+    data_dir = _explicit_data_dir() or get_project_root() / "data"
+    return data_dir / extra_path if extra_path else data_dir
+
+
+def is_packaged_data(path: str | Path) -> bool:
+    root = _explicit_data_dir()
+    if root is None:
+        return False
+    path = Path(path)
+    return path.resolve().is_relative_to(root) or path.parent.resolve().is_relative_to(root)
+
+
+def writable_data_path(path: str | Path) -> Path:
+    """Reject an output inside the configured read-only data directory."""
+    if is_packaged_data(path):
+        raise PermissionError(f"Cannot write {path} inside DIMOS_DATA_DIR")
+    return Path(path)
+
+
+def generated_sibling(path: Path) -> Path:
+    """Redirect output normally written next to a packaged input to the state directory."""
+    root = _explicit_data_dir()
+    if root is None:
+        return path
+    parent = path.parent.resolve()
+    if parent.is_relative_to(root):
+        path = writable_data_path(STATE_DIR / parent.relative_to(root) / path.name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+    return writable_data_path(path)
+
+
+def get_generated_data_dir(extra_path: str = "") -> Path:
+    """Where to write data that DimOS generates. A directory set by DIMOS_DATA_DIR is only read."""
+    if _explicit_data_dir() is not None:
+        return writable_data_path(STATE_DIR / extra_path)
+    return get_data_dir(extra_path)
 
 
 def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = True) -> Path:
-    """A path, a stem in the working directory or project root, or an LFS name to pull.
+    """A path, a stem in the working directory or WRITE_ROOT, or an LFS name to pull.
 
     Without ``must_exist`` a name found nowhere is where it would be created: a
-    bare name in the project root, a path as given; nothing is pulled.
+    bare name in WRITE_ROOT, a path as given; nothing is pulled.
     """
     s = str(name)
     names = [s] if not suffix or s.endswith(suffix) else [s, s + suffix]
@@ -137,11 +182,11 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
         p = Path(candidate)
         if p.exists():
             return p
-        if (DIMOS_PROJECT_ROOT / p).exists():
-            return DIMOS_PROJECT_ROOT / p
+        if (WRITE_ROOT / p).exists():
+            return WRITE_ROOT / p
     p = Path(names[-1])
     if not must_exist:
-        return p if p.is_absolute() or p.parent != Path() else DIMOS_PROJECT_ROOT / p
+        return p if p.is_absolute() or p.parent != Path() else WRITE_ROOT / p
     if p.is_absolute():
         return p
     try:
@@ -152,8 +197,49 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
         return get_data(p.name)
 
 
+def resolve_model_uri(uri: str | Path, *, sha256: str | None = None) -> Path:
+    """Resolve a local file or a file URI supported by Hugging Face's filesystem."""
+    if sha256 is not None and re.fullmatch(r"[a-fA-F0-9]{64}", sha256) is None:
+        raise ValueError("Expected SHA-256 must be 64 hexadecimal characters")
+
+    if isinstance(uri, str) and uri.startswith("hf://"):
+        # The Hub client is an optional dependency; local paths do not need it.
+        from huggingface_hub import HfFileSystem, hf_hub_download
+
+        try:
+            resolved = HfFileSystem().resolve_path(uri)
+        except NotImplementedError as exc:
+            raise ValueError(f"Expected a Hugging Face file URI with a filename: {uri}") from exc
+        if not resolved.path_in_repo:
+            raise ValueError(f"Expected a Hugging Face file URI with a filename: {uri}")
+        path = Path(
+            hf_hub_download(
+                repo_id=resolved.repo_id,
+                filename=resolved.path_in_repo,
+                repo_type=resolved.repo_type,
+                revision=resolved.revision,
+            )
+        )
+    elif isinstance(uri, str) and "://" in uri:
+        raise ValueError(f"Unsupported model URI: {uri}")
+    else:
+        path = Path(uri).expanduser()
+
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if sha256 is not None:
+        digest = hash_bytes()
+        with path.open("rb") as model:
+            for block in iter(lambda: model.read(1024 * 1024), b""):
+                digest.update(block)
+        actual = digest.hexdigest()
+        if actual != sha256.lower():
+            raise ValueError(f"Model digest mismatch for {path}: expected {sha256}, got {actual}")
+    return path
+
+
 def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:
-    path = Path(path)
+    path = writable_data_path(path)
     if not path.exists():
         return None
 
@@ -171,9 +257,9 @@ def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:
     return backup if backup.exists() else None
 
 
-@cache
 def _get_lfs_dir() -> Path:
-    return get_data_dir() / ".lfs"
+    # The archives belong to the repository, also when DIMOS_DATA_DIR names the data directory.
+    return get_project_root() / "data" / ".lfs"
 
 
 def _initialize_git_lfs(repo_root: Path) -> None:
@@ -316,6 +402,10 @@ def get_data(name: str | Path) -> Path:
     Supports nested paths like "dataset/subdir/file.jpg" - will download and
     decompress "dataset" archive but return the full nested path.
 
+    When DIMOS_DATA_DIR is set, the path is looked up in that directory and
+    nothing else happens: no repository, no Git LFS, no write. A name that is
+    not there raises FileNotFoundError.
+
     Args:
         name: Name of the test file or dir, optionally with nested path
               (e.g., "lidar_sample.bin" or "dataset/frames/001.png")
@@ -340,6 +430,12 @@ def get_data(name: str | Path) -> Path:
     # already pulled and decompressed, return it directly
     if file_path.exists():
         return file_path
+
+    # An explicit data directory is complete as supplied. Nothing is fetched into it.
+    if _explicit_data_dir() is not None:
+        raise FileNotFoundError(
+            f"Data '{name}' not found in {data_dir}, the directory set by DIMOS_DATA_DIR"
+        )
 
     # extract archive root (first path component) and nested path
     path_parts = Path(name).parts

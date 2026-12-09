@@ -21,7 +21,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.control.coordinator import TaskConfig
-from dimos.control.task import CoordinatorState, JointStateSnapshot
+from dimos.control.task import ControlMode, CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.pose_target_ik import PinkPoseTargetSolver, PoseTargetIKTaskConfig
 from dimos.control.tasks.teleop_ik_task.teleop_ik_task import (
     OperatorHand,
@@ -30,6 +30,7 @@ from dimos.control.tasks.teleop_ik_task.teleop_ik_task import (
     TeleopIKTaskConfig,
     create_task,
 )
+from dimos.control.teleop_coordinator import TeleopControlCoordinator
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -417,3 +418,76 @@ def test_factory_constructs_fresh_custom_solver_for_each_task() -> None:
     assert second._solver is _CustomPoseTargetSolver.instances[1]
     assert first._solver is not second._solver
     assert _CustomPoseTargetSolver.instances[0].received_config == first._config
+
+
+def test_direct_pose_uses_standard_coordinator_port_and_shared_deadman(
+    mocker: MockerFixture,
+) -> None:
+    coordinator = TeleopControlCoordinator()
+    emitted: list[PoseStamped] = []
+    coordinator.ee_pose_command.subscribe(emitted.append)
+    mocker.patch.object(PinkPoseTargetSolver, "__init__", side_effect=AssertionError("no solver"))
+    model = RobotModel.from_urdf_string("""
+        <robot name="test">
+          <link name="robot_base"/><link name="left_link"/><link name="right_link"/>
+          <joint name="robot/left" type="revolute">
+            <parent link="robot_base"/><child link="left_link"/>
+            <limit lower="-1" upper="1" effort="1" velocity="1"/>
+          </joint>
+          <joint name="robot/right" type="revolute">
+            <parent link="robot_base"/><child link="right_link"/>
+            <limit lower="-1" upper="1" effort="1" velocity="1"/>
+          </joint>
+        </robot>
+    """).with_fixed_frame("right_tool", "right_link", xyz=(1.0, 2.0, 3.0))
+    cfg = TaskConfig(
+        name="quest",
+        type="teleop_ik",
+        joint_names=["robot/left", "robot/right"],
+        params={
+            "robot_model": RobotModelConfig(
+                model=model, joint_names=["robot/left", "robot/right"], base_link="robot_base"
+            ),
+            "output_mode": "pose",
+            "bindings": [{"hand": "right", "target_frame": "right_tool"}],
+        },
+    )
+    try:
+        task = coordinator._create_task_from_config(cfg)
+        assert isinstance(task, TeleopIKTask)
+        task.on_teleop_buttons(_buttons(right=True), 1.0)
+        task.on_right_cartesian_command(_pose(3.0), 1.0)
+        hold = task.compute(_state())
+        assert hold is not None
+        assert hold.joint_names == ["robot/left", "robot/right"]
+        assert hold.positions == [0.0, 0.0]
+        assert hold.mode == ControlMode.SERVO_POSITION
+        assert not emitted
+        assert hold.post_arbitration is not None
+        assert hold.post_arbitration.required_joints == tuple(hold.joint_names)
+        hold.post_arbitration.publish()
+        assert emitted[-1].frame_id == "robot_base"
+        assert emitted[-1].position.x == pytest.approx(1.0)
+        task.on_right_cartesian_command(_pose(3.25), 1.1)
+        hold = task.compute(_state(1.1))
+        assert hold is not None and hold.post_arbitration is not None
+        hold.post_arbitration.publish()
+        assert emitted[-1].position.x == pytest.approx(1.25)
+        task.on_teleop_buttons(_buttons(), 1.2)
+        assert task.compute(_state(1.2)) is None
+        assert len(emitted) == 2
+        task.on_teleop_buttons(_buttons(right=True), 2.0)
+        task.on_right_cartesian_command(_pose(3.0), 2.0)
+        assert task.compute(_state(2.6)) is None
+        assert not task.is_active()
+        coordinator.set_estop(True)
+        task.on_teleop_buttons(_buttons(right=True), 3.0)
+        task.on_right_cartesian_command(_pose(3.0), 3.0)
+        # This task is not registered for E-stop notifications; the coordinator
+        # still fences its direct pose publication.
+        hold = task.compute(_state(3.0))
+        assert hold is not None and hold.post_arbitration is not None
+        hold.post_arbitration.publish()
+        assert len(emitted) == 2
+    finally:
+        coordinator.stop()

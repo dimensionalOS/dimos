@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
-from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
 from dimos.e2e_tests.dim_sim_client import DimSimClient
 from dimos.e2e_tests.dimos_cli_call import DimosCliCall
@@ -37,20 +36,6 @@ if TYPE_CHECKING:
     from playwright.sync_api import Page
 
     from dimos.core.coordination.blueprints import Blueprint
-
-
-@pytest.fixture(autouse=True)
-def _pin_dimsim_to_lcm(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tests driving DimSim run the whole stack on LCM.
-
-    Its deno bridge publishes odom and subscribes cmd_vel over LCM only, so
-    under zenoh nothing reaches the sim and nothing comes back. The env var is
-    what reaches the ``dimos`` CLI these tests spawn.
-    """
-    if "dim_sim" not in request.fixturenames:
-        return
-    monkeypatch.setenv("DIMOS_TRANSPORT", "lcm")
-    monkeypatch.setattr(global_config, "transport", "lcm")
 
 
 @pytest.fixture(scope="session")

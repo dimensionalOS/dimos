@@ -13,9 +13,11 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import sys
 from typing import Any
 
@@ -96,6 +98,41 @@ class RunModuleB(Module):
 )
 def test_normalize_argv(argv: list[str], expected: list[str]) -> None:
     assert normalize_argv(argv) == expected
+
+
+@pytest.mark.parametrize("checkout", [True, False], ids=["checkout", "installed"])
+def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool) -> None:
+    install = tmp_path / "install"
+    install.mkdir()
+    (install / "dimos").symlink_to(Path(__file__).resolve().parents[1])
+    if checkout:
+        (install / ".git").mkdir()
+        (install / ".env").write_text("DIMOS_TEST_BOTH=next-to-the-code\n")
+    (tmp_path / ".env").write_text("DIMOS_TEST_BOTH=unrelated-project\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".env").write_text(
+        "DIMOS_TEST_WORK=working-directory\n"
+        "DIMOS_TEST_BOTH=working-directory\n"
+        "DIMOS_TEST_EXPORTED=working-directory\n"
+    )
+    names = ("DIMOS_TEST_WORK", "DIMOS_TEST_BOTH", "DIMOS_TEST_EXPORTED")
+    script = tmp_path / "print_env.py"
+    script.write_text(f"import os, dimos.cli.dimos\nprint(*map(os.getenv, {names}))\n")
+
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=work,
+        # Built here, so a failure does not print the whole environment as a local.
+        env={k: v for k, v in os.environ.items() if k != "PYTEST_VERSION"}
+        | {"PYTHONPATH": str(install), "DIMOS_TEST_EXPORTED": "environment"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    expected = "next-to-the-code" if checkout else "working-directory"
+    assert result.stdout.split() == ["working-directory", expected, "environment"]
 
 
 @pytest.mark.parametrize(
@@ -582,29 +619,6 @@ def test_run_resolves_nested_choices_loaded_from_the_registry(stubbed_run, monke
     assert [atom.module for atom in stubbed_run["blueprint"].blueprints] == [RunModuleB]
     assert stubbed_run["parsed_config"].module_kwargs("runmoduleb")["lookahead"] == 2.5
     assert stubbed_run["blueprint"].global_config_overrides == {"n_workers": 4}
-
-
-@pytest.mark.parametrize("run_options", [[], ["--daemon"]])
-def test_dimsim_default_transport_fails_before_run_registration(
-    stubbed_run, mocker, run_options
-) -> None:
-    mocker.patch.object(
-        get_all_blueprints, "get_by_name_or_exit", return_value=GO2Connection.blueprint()
-    )
-    fork = mocker.patch.object(
-        lifecycle, "fork_daemon", side_effect=AssertionError("started daemon")
-    )
-
-    result = CliRunner().invoke(
-        main, ["--simulation", "dimsim", "run", "unitree-go2", *run_options]
-    )
-
-    assert result.exit_code == 2, result.output
-    fork.assert_not_called()
-    assert "DimSim publishes over LCM only" in result.output
-    assert "--transport lcm" in result.output
-    assert "entry" not in stubbed_run
-    assert "parsed_config" not in stubbed_run
 
 
 @pytest.mark.parametrize("run_options", [[], ["--daemon"]])
