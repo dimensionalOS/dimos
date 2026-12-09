@@ -14,8 +14,11 @@
 
 //! Reads a message's capture stamp straight from its LCM bytes, without decoding the message.
 
-// stamp_offset: where each type in dimos/messages keeps its stamp, worked out from its definition.
+// stamp_offset: where each type in dimos/messages keeps its stamp and what its payloads start
+// with, worked out from its definition.
 dimos_module_macros::stamp_offsets!();
+
+const FINGERPRINT_BYTES: usize = 8;
 
 /// Names with no definition of their own, and the type whose bytes they carry.
 const ALIASES: [(&str, &str); 1] = [("nav_msgs.LineSegments3D", "nav_msgs.Path")];
@@ -29,8 +32,12 @@ pub(crate) fn offset(message_name: &str) -> Option<StampOffset> {
     stamp_offset(defined)
 }
 
-/// The stamp in Unix nanoseconds. None when it is unset or the payload has none.
+/// The stamp in Unix nanoseconds. None when it is unset, or the payload has none, or the
+/// payload is not laid out as the type: a class may encode its own layout under a type's name.
 pub(crate) fn read(payload: &[u8], at: StampOffset) -> Option<u64> {
+    if payload.get(..FINGERPRINT_BYTES)? != at.fingerprint.to_be_bytes() {
+        return None;
+    }
     if let Some(count) = at.count {
         if int32_at(payload, count)? <= 0 {
             return None;
@@ -53,8 +60,8 @@ fn int32_at(payload: &[u8], offset: usize) -> Option<i32> {
 mod tests {
     use super::*;
 
-    fn payload(int32s: &[i32]) -> Vec<u8> {
-        let mut payload = vec![0xAB; 8];
+    fn payload(of: StampOffset, int32s: &[i32]) -> Vec<u8> {
+        let mut payload = of.fingerprint.to_be_bytes().to_vec();
         for value in int32s {
             payload.extend(value.to_be_bytes());
         }
@@ -65,17 +72,19 @@ mod tests {
     fn reads_a_set_stamp_and_nothing_else() {
         // An Image starts with data_length, then its header: seq, seconds, nanoseconds.
         let image = offset("sensor_msgs.Image").unwrap();
-        let stamped = payload(&[3, 7, 1_800_000_000, 250_000_000, 5]);
+        let stamped = payload(image, &[3, 7, 1_800_000_000, 250_000_000, 5]);
         assert_eq!(read(&stamped, image), Some(1_800_000_000_250_000_000));
-        let unset = payload(&[3, 7, 0, 250_000_000, 5]);
+        let unset = payload(image, &[3, 7, 0, 250_000_000, 5]);
         assert_eq!(read(&unset, image), None);
 
         // A TFMessage is transforms_length, then each transform, header first.
         let tf = offset("tf2_msgs.TFMessage").unwrap();
-        let one_transform = payload(&[1, 7, 1_800_000_000, 250_000_000]);
+        let one_transform = payload(tf, &[1, 7, 1_800_000_000, 250_000_000]);
         assert_eq!(read(&one_transform, tf), Some(1_800_000_000_250_000_000));
-        let no_transforms = payload(&[0, 7, 1_800_000_000, 250_000_000]);
+        let no_transforms = payload(tf, &[0, 7, 1_800_000_000, 250_000_000]);
         assert_eq!(read(&no_transforms, tf), None);
+        // The same bytes under another type's fingerprint are some other layout.
+        assert_eq!(read(&one_transform, image), None);
 
         assert_eq!(offset("nav_msgs.LineSegments3D"), offset("nav_msgs.Path"));
         assert_eq!(offset("std_msgs.String"), None);

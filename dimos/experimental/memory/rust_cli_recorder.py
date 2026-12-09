@@ -141,8 +141,8 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
     """Start a recorder writing the streams of the run ``entry`` that ``topics`` selects.
 
     The file is ``file_name`` in the run's recordings folder. Returns once the recorder is
-    subscribed, with it added to ``entry.recorders``. It finishes the file when it is
-    stopped, and on its own when the run's process exits.
+    subscribed. It finishes the file when it is stopped, and on its own when the run's
+    process exits.
     """
     if entry.zenoh is None:
         raise RecorderStartError(f"{entry.run_id} is not on zenoh, which the recorder needs")
@@ -201,7 +201,6 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
         target=_watch, args=(process, recorder), daemon=True, name="rust-recorder"
     ).start()
     logger.info("Rust recorder ready", path=str(path), pid=process.pid, log=str(log))
-    entry.recorders.append(recorder)
     return recorder
 
 

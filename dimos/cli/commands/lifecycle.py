@@ -109,6 +109,8 @@ def _recorded(entry: RunEntry) -> Iterator[None]:
     from dimos.experimental.memory.rust_cli_recorder import start_recorder
 
     recorder = start_recorder(entry, file_name="memory.mcap", topics=global_config.record_topics)
+    # Saved with the entry once the run is ready.
+    entry.recorders.append(recorder)
     typer.echo(f"Recording to {recorder.path}")
     try:
         yield

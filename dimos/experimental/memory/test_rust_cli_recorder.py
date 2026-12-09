@@ -26,6 +26,9 @@ from dimos.core.run_registry import RecorderEntry, RunEntry, RunZenoh
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import (
     BYTE_BUDGET,
+    FINISHED_MESSAGE,
+    FINISHING_MESSAGE,
+    READY_MESSAGE,
     RecorderStartError,
     check_rust_recording,
     recorder_state,
@@ -37,19 +40,19 @@ from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfi
 _SESSION = ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]).to_wire()
 
 # Stands in for the binary: it logs what the real one logs, and keeps the config it was sent.
-_FAKE_RECORDER = """#!/bin/sh
+_FAKE_RECORDER = f"""#!/bin/sh
 read -r config
 printf '%s' "$config" > "$(dirname "$0")/config.json"
 log=$(printf '%s' "$config" | sed -n 's/.*"log": "\\([^"]*\\)".*/\\1/p')
-printf '%s' "${DIMOS_RUN_ID-unset}" > "$(dirname "$0")/run_id"
+printf '%s' "${{DIMOS_RUN_ID-unset}}" > "$(dirname "$0")/run_id"
 printf '%s' "$RUST_LOG" > "$(dirname "$0")/rust_log"
-finish() {
-    echo 'finishing the recording' >> "$log"
-    echo 'transport recorder finished' >> "$log"
+finish() {{
+    echo '{FINISHING_MESSAGE}' >> "$log"
+    echo '{FINISHED_MESSAGE}' >> "$log"
     exit 0
-}
+}}
 trap finish TERM
-echo 'transport recorder ready' >> "$log"
+echo '{READY_MESSAGE}' >> "$log"
 while :; do sleep 0.05; done
 """
 
@@ -79,8 +82,14 @@ def start(
         log_dir=str(tmp_path / "logs"),
         zenoh=RunZenoh("dimos-domains/run-1/", _SESSION),
     )
-    yield lambda: start_recorder(entry, file_name="memory.mcap", topics="odom, /front_*")
-    for recorder in entry.recorders:
+    started: list[RecorderEntry] = []
+
+    def start() -> RecorderEntry:
+        started.append(start_recorder(entry, file_name="memory.mcap", topics="odom, /front_*"))
+        return started[-1]
+
+    yield start
+    for recorder in started:
         stop_recorder(recorder, force=True)
 
 

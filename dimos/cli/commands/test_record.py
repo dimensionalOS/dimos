@@ -47,9 +47,7 @@ def test_start_attaches_a_recorder_to_the_running_instance(
     running: RunEntry, mocker: MockerFixture
 ) -> None:
     def started(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
-        recorder = RecorderEntry(pid=7, path=file_name, log="recorder.log")
-        entry.recorders.append(recorder)
-        return recorder
+        return RecorderEntry(pid=7, path=file_name, log="recorder.log")
 
     start = mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=started)
 
@@ -115,3 +113,26 @@ def test_stop_finishes_the_recordings_and_leaves_the_instance(
     stop.assert_called_once_with(recorder, force=False)
     assert "Recording finished: memory-120000.mcap" in result.output
     assert RunEntry.load(running.registry_path).recorders == []
+
+
+def test_a_recording_started_while_another_is_stopped_stays_registered(
+    running: RunEntry, mocker: MockerFixture
+) -> None:
+    stopped = RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log")
+    started = RecorderEntry(pid=8, path="memory-120500.mcap", log="recorder.log")
+    running.recorders.append(stopped)
+    running.save()
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=started)
+
+    def stop(recorder: RecorderEntry, *, force: bool) -> bool:
+        # The file takes a while to finish, and a recording is started from another terminal meanwhile.
+        assert CliRunner().invoke(record_app, ["start"]).exit_code == 0
+        return True
+
+    mocker.patch.object(rust_cli_recorder, "stop_recorder", side_effect=stop)
+
+    result = CliRunner().invoke(record_app, ["stop"])
+
+    assert result.exit_code == 0, result.output
+    assert RunEntry.load(running.registry_path).recorders == [started]

@@ -16,7 +16,8 @@
 //!
 //! An LCM payload is its type's 8-byte fingerprint, then the fields in declared order with
 //! nested structs inline. So a stamp that only fixed-size fields come before sits at the same
-//! byte in every message of the type.
+//! byte in every message of the type. The fingerprint comes with the offsets, since a payload
+//! under a type's name is only laid out as the type when it starts with it.
 
 use std::collections::BTreeMap;
 
@@ -58,13 +59,16 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let structs = embedded_structs().map_err(|e| syn::Error::new(Span::call_site(), e))?;
     let stamped = structs.keys().filter_map(|name| {
         let stamp = first_stamp(&structs, name)?.after(FINGERPRINT_BYTES);
+        let fingerprint = fingerprint(&structs, name, &mut Vec::new());
         let (seconds, count) = (stamp.seconds, option_tokens(stamp.count));
-        Some(quote!(#name => (#seconds, #count)))
+        Some(quote!(#name => (#fingerprint, #seconds, #count)))
     });
     Ok(quote! {
         /// Where a message type keeps its stamp, as byte offsets into its LCM payload.
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct StampOffset {
+            /// What a payload of the type starts with, as a big-endian integer.
+            pub fingerprint: u64,
             /// The stamp's seconds, a big-endian int32. Its nanoseconds are the next int32.
             pub seconds: usize,
             /// The int32 length of the array whose first element holds the stamp, for a stamp in an array.
@@ -73,11 +77,11 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
 
         /// The stamp of the LCM type `message_name` (`sensor_msgs.Image`), if every message of the type has one at the same place.
         pub fn stamp_offset(message_name: &str) -> Option<StampOffset> {
-            let (seconds, count) = match message_name {
+            let (fingerprint, seconds, count) = match message_name {
                 #(#stamped,)*
                 _ => return None,
             };
-            Some(StampOffset { seconds, count })
+            Some(StampOffset { fingerprint, seconds, count })
         }
     })
 }
@@ -104,6 +108,24 @@ fn definition<'a>(structs: &'a Structs, ty: &str) -> &'a LcmStruct {
     structs
         .get(ty)
         .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"))
+}
+
+/// The fingerprint a payload of the type starts with, which lcm-gen works out from the type's
+/// own hash and those of the types nested in it. `parents` are the types being worked out.
+fn fingerprint<'a>(structs: &'a Structs, ty: &str, parents: &mut Vec<&'a str>) -> u64 {
+    let (name, s) = structs
+        .get_key_value(ty)
+        .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"));
+    if parents.contains(&name.as_str()) {
+        return 0;
+    }
+    parents.push(name);
+    let mut hash = s.hash;
+    for member in s.members.iter().filter(|member| !is_primitive(&member.ty)) {
+        hash = hash.wrapping_add(fingerprint(structs, &member_type(s, member), parents));
+    }
+    parents.pop();
+    hash.rotate_left(1)
 }
 
 /// The bytes a type takes in every message, or None when that depends on the message.
@@ -210,5 +232,14 @@ mod tests {
         // A stamp outside a header is some other time, here when the goal was set.
         assert_eq!(stamp("p.Goal"), None);
         assert_eq!(stamp("std_msgs.String"), None);
+    }
+
+    #[test]
+    fn fingerprints_are_the_ones_payloads_start_with() {
+        let structs = embedded_structs().unwrap();
+        let fingerprint = |name| fingerprint(&structs, name, &mut Vec::new());
+        // What the generated Python classes pack ahead of a message. A TFMessage nests three levels.
+        assert_eq!(fingerprint("std_msgs.Header"), 0x2FDB11453BE64AF7);
+        assert_eq!(fingerprint("tf2_msgs.TFMessage"), 0xC2B8A1C33A8923EC);
     }
 }

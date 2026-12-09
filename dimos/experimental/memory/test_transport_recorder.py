@@ -213,7 +213,8 @@ def test_records_only_the_streams_its_topics_name(
     tmp_path: Path, record: Callable[[list[str]], Recording]
 ) -> None:
     # A stream on a topic of several parts is selected by the name Python gives that topic.
-    recorder, _watched, session, prefix = record(["odom", "front_*", stream_name("/go2/odom")])
+    # The globs are read as fnmatch reads them, where a doubled star is a star.
+    recorder, _watched, session, prefix = record(["odom", "front_**", stream_name("/go2/odom")])
     odometry = Odometry(ts=1_800_000_001.0, frame_id="world").lcm_encode()
     _publish(session, f"{prefix}rear_odom/nav_msgs.Odometry", [odometry])
     _publish(session, f"{prefix}odom/nav_msgs.Odometry", [odometry])

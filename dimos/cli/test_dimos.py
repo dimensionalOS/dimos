@@ -912,6 +912,31 @@ def test_a_recorder_that_does_not_start_stops_the_run_before_the_build(
     assert "blueprint" not in stubbed_run
 
 
+def test_a_recorder_that_does_not_start_is_the_daemon_s_startup_error(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    mocker.patch("dimos.memory.tap.check_topics")
+    failure = rust_cli_recorder.RecorderStartError("the recorder exited before it was ready")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=failure)
+    # This process plays the daemon, which reports to its launcher over a pipe and then exits.
+    launcher_fd, daemon_fd = os.pipe()
+    monkeypatch.setattr(lifecycle, "fork_daemon", lambda log_dir: (0, daemon_fd))
+    monkeypatch.setattr(os, "_exit", sys.exit)
+
+    result = CliRunner().invoke(
+        main, ["--record", "mcap", "--record-engine", "rust", "run", "alpha", "--daemon"]
+    )
+    os.close(daemon_fd)
+
+    assert result.exit_code == 1
+    assert core_daemon.read_daemon_status(launcher_fd) == {
+        "ok": False,
+        "error": "the recorder exited before it was ready",
+    }
+    assert "Traceback" not in result.output
+    assert "blueprint" not in stubbed_run
+
+
 def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:

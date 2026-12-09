@@ -28,7 +28,6 @@
 //! - the MCAP index, which grows with the file by an entry per chunk for each channel in it
 //! - whatever the caller's transport buffers before it calls `record`
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -235,30 +234,37 @@ impl Recorder {
 
     /// Queue one message published on `key`, received at `reception_ns` (Unix nanoseconds).
     ///
-    /// False when the message was dropped, because the byte budget had no room for it. A
-    /// borrowed payload is copied only once it has room.
-    pub fn record<'a>(
+    /// `pieces` gives the payload's bytes in order, in as many pieces as the transport holds
+    /// them in. It is asked twice: to measure the message, and to copy it once it has room.
+    ///
+    /// False when the message was dropped, because the byte budget had no room for it.
+    pub fn record<'a, Pieces>(
         &self,
         key: &str,
-        payload: impl Into<Cow<'a, [u8]>>,
+        pieces: impl Fn() -> Pieces,
         reception_ns: u64,
-    ) -> Result<bool, Error> {
+    ) -> Result<bool, Error>
+    where
+        Pieces: Iterator<Item = &'a [u8]>,
+    {
         if self.shared.writer_stopped.load(Ordering::Relaxed) {
             return Err(Error::WriterStopped);
         }
-        let payload = payload.into();
+        let bytes: usize = pieces().map(<[u8]>::len).sum();
         let key = self.shared.key(key);
         self.shared
             .received_bytes
-            .fetch_add(payload.len() as u64, Ordering::Relaxed);
-        if !self.shared.admit(payload.len()) {
+            .fetch_add(bytes as u64, Ordering::Relaxed);
+        if !self.shared.admit(bytes) {
             key.dropped.fetch_add(1, Ordering::Relaxed);
             return Ok(false);
         }
+        let mut payload = Vec::with_capacity(bytes);
+        pieces().for_each(|piece| payload.extend_from_slice(piece));
         self.samples
             .send(Sample {
                 key,
-                payload: payload.into_owned(),
+                payload,
                 reception_ns,
             })
             .map_err(|_| Error::WriterStopped)?;
@@ -424,6 +430,11 @@ mod tests {
 
     use super::*;
 
+    /// A payload in one piece.
+    fn whole<'a>(bytes: &'a [u8]) -> impl Fn() -> std::iter::Once<&'a [u8]> {
+        move || std::iter::once(bytes)
+    }
+
     #[test]
     fn records_each_key_on_its_own_channel() {
         let dir = tempfile::tempdir().unwrap();
@@ -442,14 +453,18 @@ mod tests {
         let odom = "dimos-domains/run-1/robot/odom/nav_msgs.Odometry";
         let untyped = "dimos-domains/run-1/agent_state";
         // An Odometry's first bytes: fingerprint, header seq, stamp seconds, stamp nanoseconds.
-        let mut stamped = vec![0; 12];
+        let odometry = stamp::offset("nav_msgs.Odometry").unwrap();
+        let mut stamped = odometry.fingerprint.to_be_bytes().to_vec();
+        stamped.extend(7_i32.to_be_bytes());
         stamped.extend(1_800_000_000_i32.to_be_bytes());
         stamped.extend(5_i32.to_be_bytes());
-        recorder.record(image, vec![1, 2, 3], 1_000).unwrap();
-        recorder.record(untyped, vec![4], 2_000).unwrap();
-        recorder.record(image, vec![5, 6], 3_000).unwrap();
-        recorder.record(odom, stamped.clone(), 4_000).unwrap();
-        recorder.record(image, vec![8], 5_000).unwrap();
+        recorder.record(image, whole(&[1, 2, 3]), 1_000).unwrap();
+        recorder.record(untyped, whole(&[4]), 2_000).unwrap();
+        // A payload the transport holds in two pieces.
+        let pieces = || [&[5_u8][..], &[6][..]].into_iter();
+        recorder.record(image, pieces, 3_000).unwrap();
+        recorder.record(odom, whole(&stamped), 4_000).unwrap();
+        recorder.record(image, whole(&[8]), 5_000).unwrap();
         recorder.finish().unwrap();
         assert_eq!(stream_name(odom, "dimos-domains/run-1/"), "robot_odom");
         assert_eq!(stream_name(untyped, "dimos-domains/run-1/"), "agent_state");
@@ -521,18 +536,18 @@ mod tests {
         .unwrap();
 
         let (odom, scan) = ("dimos/odom", "dimos/scan");
-        assert!(recorder.record(odom, vec![0; 10], 1).unwrap());
-        assert!(recorder.record(scan, vec![0; 10], 2).unwrap());
-        assert!(!recorder.record(odom, vec![0; 10], 3).unwrap());
-        assert!(!recorder.record(scan, vec![0; 10], 4).unwrap());
-        assert!(!recorder.record(scan, vec![0; 10], 5).unwrap());
+        assert!(recorder.record(odom, whole(&[0; 10]), 1).unwrap());
+        assert!(recorder.record(scan, whole(&[0; 10]), 2).unwrap());
+        assert!(!recorder.record(odom, whole(&[0; 10]), 3).unwrap());
+        assert!(!recorder.record(scan, whole(&[0; 10]), 4).unwrap());
+        assert!(!recorder.record(scan, whole(&[0; 10]), 5).unwrap());
         assert_eq!(recorder.stats().bytes_in_flight, 20);
 
         release.send(()).unwrap();
         while recorder.stats().bytes_in_flight != 10 {
             thread::yield_now();
         }
-        assert!(recorder.record(odom, vec![0; 10], 6).unwrap());
+        assert!(recorder.record(odom, whole(&[0; 10]), 6).unwrap());
 
         let counts = |written, dropped| KeyStats { written, dropped };
         let stats = recorder.stats();
@@ -561,12 +576,12 @@ mod tests {
         .unwrap();
 
         let scan = "dimos/scan";
-        assert!(recorder.record(scan, vec![0; 10], 1).unwrap());
+        assert!(recorder.record(scan, whole(&[0; 10]), 1).unwrap());
         drop(release);
         // The budget stays full: the queued message is never written.
         let deadline = Instant::now() + Duration::from_secs(10);
         let stopped = loop {
-            match recorder.record(scan, vec![0; 10], 2) {
+            match recorder.record(scan, whole(&[0; 10]), 2) {
                 Ok(_) => {
                     assert!(
                         Instant::now() < deadline,

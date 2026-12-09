@@ -19,6 +19,7 @@
 //! the process it watches exits.
 
 use std::collections::HashSet;
+use std::ffi::{CStr, CString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
@@ -28,7 +29,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dimos_module::warn_throttled;
 use dimos_transport_recorder::{stream_name, Options, Recorder, Stats};
-use glob::Pattern;
 use serde::Deserialize;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::Notify;
@@ -72,15 +72,17 @@ type Recording = Arc<RwLock<Option<Recorder>>>;
 /// Which of the run's keys are recorded.
 struct Selection {
     key_prefix: String,
-    topics: Vec<Pattern>,
+    topics: Vec<CString>,
     /// The keys recorded so far, so each is logged once.
     seen: RwLock<HashSet<String>>,
 }
 
 impl Selection {
     fn selects(&self, key: &str) -> bool {
-        let stream = stream_name(key, &self.key_prefix);
-        self.topics.iter().any(|glob| glob.matches(&stream))
+        let Ok(stream) = CString::new(stream_name(key, &self.key_prefix)) else {
+            return false;
+        };
+        self.topics.iter().any(|glob| matches(glob, &stream))
     }
 
     /// True the first time it is asked about `key`.
@@ -88,6 +90,13 @@ impl Selection {
         !self.seen.read().unwrap().contains(key)
             && self.seen.write().unwrap().insert(key.to_owned())
     }
+}
+
+/// Whether `name` matches `glob` as Python's fnmatch reads it, which `dimos run` checks the
+/// globs with. No glob is malformed to either: what is not a pattern stands for itself.
+fn matches(glob: &CStr, name: &CStr) -> bool {
+    // Python has no escapes: a backslash stands for itself.
+    unsafe { libc::fnmatch(glob.as_ptr(), name.as_ptr(), libc::FNM_NOESCAPE) == 0 }
 }
 
 fn main() -> ExitCode {
@@ -149,7 +158,7 @@ async fn run(
         topics: config
             .topics
             .iter()
-            .map(|glob| Pattern::new(glob))
+            .map(|glob| CString::new(glob.as_str()))
             .collect::<Result<_, _>>()?,
         seen: RwLock::new(HashSet::new()),
     };
@@ -162,6 +171,9 @@ async fn run(
         options,
     )?)));
     let writer_failed = Arc::new(Notify::new());
+    // Before the ready line, which says that a signal now finishes the file.
+    let mut sigterm = signal(SignalKind::terminate())?;
+    let mut sigint = signal(SignalKind::interrupt())?;
 
     let session = dimos_module::zenoh::open_session(launch).await?;
     let key_expr = format!("{}**", config.key_prefix);
@@ -179,8 +191,6 @@ async fn run(
     info!(key_expr, output = %config.output.display(), watch_pid = config.watch_pid, "{READY_MESSAGE}");
 
     let health = tokio::spawn(report_health(Arc::clone(&recording), config.output.clone()));
-    let mut sigterm = signal(SignalKind::terminate())?;
-    let mut sigint = signal(SignalKind::interrupt())?;
     let reason = tokio::select! {
         _ = sigterm.recv() => "SIGTERM",
         _ = sigint.recv() => "SIGINT",
@@ -222,7 +232,8 @@ fn record(recording: &Recording, sample: &Sample, selection: &Selection) -> bool
     let Some(recorder) = recording.as_ref() else {
         return true;
     };
-    let recorded = match recorder.record(key, sample.payload().to_bytes(), now_ns()) {
+    // A large message arrives in pieces, and joining them is a copy the recorder makes only when it keeps the message.
+    let recorded = match recorder.record(key, || sample.payload().slices(), now_ns()) {
         Ok(true) => true,
         Ok(false) => {
             warn_throttled!(

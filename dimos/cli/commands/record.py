@@ -16,16 +16,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from itertools import chain, count
 import time
-from typing import TYPE_CHECKING
 
 import typer
 
-from dimos.core.run_registry import list_runs
-
-if TYPE_CHECKING:
-    from dimos.core.run_registry import RecorderEntry, RunEntry
+from dimos.core.run_registry import RecorderEntry, RunEntry, list_runs
 
 record_app = typer.Typer(help="Record a running DimOS instance")
 
@@ -49,6 +46,26 @@ def stop_recorders(recorders: list[RecorderEntry], *, force: bool = False) -> No
             typer.echo(
                 f"  Recording was not finished, see {recorder.log}: {recorder.path}", err=True
             )
+
+
+def _save_recorders(
+    entry: RunEntry,
+    *,
+    started: Sequence[RecorderEntry] = (),
+    stopped: Sequence[RecorderEntry] = (),
+) -> None:
+    """Add and remove recorders in the registry entry of a running instance.
+
+    The entry is read again first: another ``dimos record`` may have changed it since
+    ``entry`` was loaded.
+    """
+    try:
+        saved = RunEntry.load(entry.registry_path)
+    except FileNotFoundError:
+        # The instance exited meanwhile, and took its entry with it.
+        return
+    saved.recorders = [r for r in saved.recorders if r not in stopped] + list(started)
+    saved.save()
 
 
 def _running(run_id: str) -> RunEntry:
@@ -90,7 +107,7 @@ def start(
     except (RecorderStartError, OSError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
-    entry.save()
+    _save_recorders(entry, started=[recorder])
     typer.echo(f"Recording {entry.run_id} to {recorder.path}")
     typer.echo("  Stop:      dimos record stop")
 
@@ -106,5 +123,5 @@ def stop(run_id: str = _RUN_OPTION) -> None:
         typer.echo(f"No recorder is running for {entry.run_id}", err=True)
         raise typer.Exit(1)
     stop_recorders(recording)
-    entry.recorders = []
-    entry.save()
+    # The dead ones go too. One that started during the wait stays.
+    _save_recorders(entry, stopped=entry.recorders)
