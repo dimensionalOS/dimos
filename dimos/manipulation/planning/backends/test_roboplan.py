@@ -22,10 +22,21 @@ pytest.importorskip("roboplan.toppra")
 pytest.importorskip("roboplan.rrt")
 
 from dimos.manipulation.planning.backends.roboplan import RoboPlanBackend
-from dimos.manipulation.planning.factory import create_planning_specs, create_world
+from dimos.manipulation.planning.factory import (
+    create_kinematics,
+    create_planner,
+    create_trajectory_parametrizer,
+    create_world,
+)
+from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.manipulation.planning.groups.utils import filter_joint_state_to_selected_joints
+from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
+from dimos.manipulation.planning.planners.roboplan_config import RoboPlanPlannerConfig
 from dimos.manipulation.planning.spec.enums import PlanningStatus
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
+from dimos.manipulation.planning.trajectory_generator.config import (
+    RoboPlanTOPPRAParametrizationConfig,
+)
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.xarm.config import make_xarm6_model_config
 
@@ -43,27 +54,29 @@ def test_pose_plan_matches_the_pieces_called_in_turn() -> None:
     backend.load_model(prepare_robot_model(config))
     backend.set_joint_state(home)
     world = create_world("roboplan")
-    pieces = create_planning_specs(world)
-    monitor = pieces.world_monitor
-    monitor.load_model(config)
-    monitor.finalize()
-    monitor.start_state_monitor()
-    monitor.on_joint_state(home)
-    selection = monitor.planning_groups.select(("manipulator",))
+    world.load_model(prepare_robot_model(config))
+    world.finalize()
+    world.sync_from_joint_state(home)
+    kinematics = create_kinematics(config=PinkKinematicsConfig())
+    planner = create_planner(RoboPlanPlannerConfig(), world=world, world_backend="roboplan")
+    parametrizer = create_trajectory_parametrizer(
+        RoboPlanTOPPRAParametrizationConfig(), world_backend="roboplan"
+    )
+    selection = PlanningGroupRegistry(config.planning_groups).select(("manipulator",))
     group = selection.groups[0]
     assert group.tip_link is not None
     target = backend.get_link_pose(group.tip_link, reach)
 
     plan = backend.plan_to_poses(selection, home, {group.id: target}, speed_scale=0.5)
 
-    # The order ManipulationModule.generate_plan_to_pose_targets calls them in.
+    # IK, then a joint path, then timing, from the same seed.
     start = filter_joint_state_to_selected_joints(home, selection.joint_names)
-    ik = pieces.kinematics.solve_pose_targets(world=world, pose_targets={group: target}, seed=start)
+    ik = kinematics.solve_pose_targets(world=world, pose_targets={group: target}, seed=start)
     assert ik.joint_state is not None
-    path = pieces.planner.plan_selected_joint_path(
+    path = planner.plan_selected_joint_path(
         world=world, selection=selection, start=start, goal=ik.joint_state, timeout=10.0
     )
-    expected = pieces.trajectory_parametrizer.materialize_plan(
+    expected = parametrizer.materialize_plan(
         world=world, selection=selection, result=path, speed_scale=0.5
     )
 
