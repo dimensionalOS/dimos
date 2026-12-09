@@ -17,9 +17,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:2f39eff34aafcbcfef35a1f2e5479454cf378ee299e0d89b95c2325f741573e0"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link_base.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link_base>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -38,9 +38,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:12ad6368a14b50f307759ef5a7f1fcaabfa01b70fc5c757dc4b26a4202940e5e"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link1.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link1>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -59,9 +59,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:59da65355149f043f165f658658b0ca566fb1576f15b763184f18c53a025e639"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link2.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link2>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -80,9 +80,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:bac6250d76efa77bc5b8e3042bdf46653a73a78e5d6a0c0e65a5f3d36477fec7"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link3.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link3>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -101,9 +101,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:15d3c4402a0197ac989b3825a3e154fd4059e23126d749d2781bc6458a4083b3"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link4.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link4>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -122,9 +122,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:b4e61ae5b8ab1fb50d587e8561379daeef4781a8e47c83ea2af2685859957e6a"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link5.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link5>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -143,9 +143,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:5f6d7d1fb29121ddc66b942a03ae41c03edd1cbf0fc7ee286b4135ee96afd257"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link6.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link6>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -164,9 +164,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:ce8b035a9e280cd6bd494a4fec2d50a04666bcd586891a34fb70decc7523d5f0"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/link7.usdc@
+            prepend references = @./meshes.usdc@</xarm7_visual_link7>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -194,9 +194,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:49174ce0faed0027c403929c3ac5a45de290325ba985c64935e39310423e5589"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/xarm_gripper_base_link.usdc@
+            prepend references = @./meshes.usdc@</gripper_xarm_base_link>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -215,9 +215,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:3627e2f4166e386d34daab41a60ae8bbab82f261e9bee9539a526cf5b643dd82"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/left_outer_knuckle.usdc@
+            prepend references = @./meshes.usdc@</gripper_xarm_left_outer_knuckle>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -236,9 +236,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:3f792275d5700ba0fbd5541d7359d5808aa2a4ff72d08c2e0bb6cbc8a686530a"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/left_finger.usdc@
+            prepend references = @./meshes.usdc@</gripper_xarm_left_finger>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -257,9 +257,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:e4aee380ae7ef9ef3870cb0d4dbac5a1839e83033604e6ca6f73d16f2300dee8"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/left_inner_knuckle.usdc@
+            prepend references = @./meshes.usdc@</gripper_xarm_left_inner_knuckle>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -278,9 +278,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:d4f0c65380da3703424f7b43ee0e0b617e3361978bc61189b402ff4755c43d59"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/right_outer_knuckle.usdc@
+            prepend references = @./meshes.usdc@</gripper_xarm_right_outer_knuckle>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -299,9 +299,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:37102b57a0bcab087af3a2c088dfb843bf75c53aad5a677a713dc3dec08ea21d"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/right_finger.usdc@
+            prepend references = @./meshes.usdc@</gripper_xarm_right_finger>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -320,9 +320,9 @@ def Xform "xarm"
 
         def Xform "visual" (
             assetInfo = {
-                string version = "sha256:0724c64bdd377c94ca962a2b90d74d1550ecd661cc2b82ee52ec4c9c6e3a4cf7"
+                string version = "sha256:a629e2a8569255a3464c7b8e48983bf11064acf76dca3106a8193e8dd22620f5"
             }
-            prepend references = @./meshes/xarm7/right_inner_knuckle.usdc@
+            prepend references = @./meshes.usdc@</gripper_xarm_right_inner_knuckle>
         )
         {
             quatd xformOp:orient = (1, 0, 0, 0)
@@ -479,7 +479,7 @@ def Xform "xarm"
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
         float physxMimicJoint:rotX:gearing = -1
-        float physxMimicJoint:rotX:offset = -0
+        float physxMimicJoint:rotX:offset = 0
         rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
@@ -497,7 +497,7 @@ def Xform "xarm"
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
         float physxMimicJoint:rotX:gearing = -1
-        float physxMimicJoint:rotX:offset = -0
+        float physxMimicJoint:rotX:offset = 0
         rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
@@ -515,7 +515,7 @@ def Xform "xarm"
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
         float physxMimicJoint:rotX:gearing = -1
-        float physxMimicJoint:rotX:offset = -0
+        float physxMimicJoint:rotX:offset = 0
         rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
@@ -533,7 +533,7 @@ def Xform "xarm"
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
         float physxMimicJoint:rotX:gearing = -1
-        float physxMimicJoint:rotX:offset = -0
+        float physxMimicJoint:rotX:offset = 0
         rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
@@ -551,7 +551,7 @@ def Xform "xarm"
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
         float physxMimicJoint:rotX:gearing = -1
-        float physxMimicJoint:rotX:offset = -0
+        float physxMimicJoint:rotX:offset = 0
         rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
