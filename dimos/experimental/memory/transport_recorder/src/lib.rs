@@ -23,17 +23,18 @@
 //! (queued and not yet written) fit `Options::byte_budget`, and is dropped and counted otherwise.
 //! So the recorder holds at most:
 //!
-//! - the byte budget, or one message when a single message is larger than it;
-//! - one open chunk, 8 MiB plus the message that filled it;
-//! - the MCAP index, which grows with the file: an entry per chunk for each channel in it;
-//! - whatever the caller's transport buffers before it calls `record`.
+//! - the byte budget, or one message when a single message is larger than it
+//! - one open chunk, 8 MiB plus the message that filled it
+//! - the MCAP index, which grows with the file by an entry per chunk for each channel in it
+//! - whatever the caller's transport buffers before it calls `record`
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -87,7 +88,14 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Create(path, error) => write!(f, "failed to create {}: {error}", path.display()),
-            Self::Write(error) => write!(f, "failed to write the recording: {error}"),
+            Self::Write(error) => {
+                write!(f, "failed to write the recording: {error}")?;
+                // mcap names the kind of failure, and the cause says which one it was, like a full disk.
+                match std::error::Error::source(error) {
+                    Some(cause) => write!(f, ": {cause}"),
+                    None => Ok(()),
+                }
+            }
             Self::WriterStopped => write!(f, "the recording's writer has stopped"),
         }
     }
@@ -116,6 +124,8 @@ struct Shared {
     newest_written_ns: AtomicU64,
     received_bytes: AtomicU64,
     written_bytes: AtomicU64,
+    /// Set when the writer thread ends on an error. What is in flight then is never written.
+    writer_stopped: AtomicBool,
     keys: Mutex<HashMap<String, Arc<Key>>>,
 }
 
@@ -194,6 +204,7 @@ impl Recorder {
             newest_written_ns: AtomicU64::new(0),
             received_bytes: AtomicU64::new(0),
             written_bytes: AtomicU64::new(0),
+            writer_stopped: AtomicBool::new(false),
             keys: Mutex::new(HashMap::new()),
         });
         let (samples, received) = mpsc::channel();
@@ -201,7 +212,13 @@ impl Recorder {
             let shared = shared.clone();
             thread::Builder::new()
                 .name("transport-recorder-writer".into())
-                .spawn(move || write_samples(writer, &options, &shared, received, before_write))
+                .spawn(move || {
+                    let written = write_file(writer, &options, &shared, received, before_write);
+                    shared
+                        .writer_stopped
+                        .store(written.is_err(), Ordering::Relaxed);
+                    written
+                })
                 .expect("failed to spawn the writer thread")
         };
         Ok(Self {
@@ -213,8 +230,18 @@ impl Recorder {
 
     /// Queue one message published on `key`, received at `reception_ns` (Unix nanoseconds).
     ///
-    /// False when the message was dropped, because the byte budget had no room for it.
-    pub fn record(&self, key: &str, payload: Vec<u8>, reception_ns: u64) -> Result<bool, Error> {
+    /// False when the message was dropped, because the byte budget had no room for it. A
+    /// borrowed payload is copied only once it has room.
+    pub fn record<'a>(
+        &self,
+        key: &str,
+        payload: impl Into<Cow<'a, [u8]>>,
+        reception_ns: u64,
+    ) -> Result<bool, Error> {
+        if self.shared.writer_stopped.load(Ordering::Relaxed) {
+            return Err(Error::WriterStopped);
+        }
+        let payload = payload.into();
         let key = self.shared.key(key);
         self.shared
             .received_bytes
@@ -226,7 +253,7 @@ impl Recorder {
         self.samples
             .send(Sample {
                 key,
-                payload,
+                payload: payload.into_owned(),
                 reception_ns,
             })
             .map_err(|_| Error::WriterStopped)?;
@@ -260,8 +287,25 @@ impl Recorder {
     }
 }
 
-fn write_samples(
+/// Write every sample, then the file's index.
+fn write_file(
     mut writer: Writer<BufWriter<File>>,
+    options: &Options,
+    shared: &Shared,
+    samples: Receiver<Sample>,
+    before_write: impl FnMut(),
+) -> Result<(), Error> {
+    let written = write_samples(&mut writer, options, shared, samples, before_write)
+        .and_then(|()| writer.finish().map(drop).map_err(Error::Write));
+    if written.is_err() {
+        // mcap's writer finishes the file when it is dropped, and panics doing so after a failed write.
+        std::mem::forget(writer);
+    }
+    written
+}
+
+fn write_samples(
+    writer: &mut Writer<BufWriter<File>>,
     options: &Options,
     shared: &Shared,
     samples: Receiver<Sample>,
@@ -272,7 +316,7 @@ fn write_samples(
         before_write();
         let key = &sample.key;
         if !channels.contains_key(&key.name) {
-            let channel = add_channel(&mut writer, &key.name, &options.key_prefix)?;
+            let channel = add_channel(writer, &key.name, &options.key_prefix)?;
             channels.insert(key.name.clone(), channel);
         }
         let channel = channels.get_mut(&key.name).unwrap();
@@ -303,7 +347,6 @@ fn write_samples(
             .bytes_in_flight
             .fetch_sub(sample.payload.len(), Ordering::Relaxed);
     }
-    writer.finish().map_err(Error::Write)?;
     Ok(())
 }
 
@@ -479,5 +522,33 @@ mod tests {
 
         drop(release);
         recorder.finish().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stops_recording_when_the_file_cannot_be_written() {
+        let options = Options {
+            key_prefix: "dimos/".into(),
+            byte_budget: 10,
+        };
+        let (release, released) = mpsc::channel::<()>();
+        // Every write to this device fails as a full disk does.
+        let recorder = Recorder::create_with("/dev/full", options, move || {
+            let _ = released.recv();
+        })
+        .unwrap();
+
+        let scan = "dimos/scan";
+        assert!(recorder.record(scan, vec![0; 10], 1).unwrap());
+        drop(release);
+        // The budget stays full: the queued message is never written.
+        let stopped = loop {
+            match recorder.record(scan, vec![0; 10], 2) {
+                Ok(_) => thread::yield_now(),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(stopped, Error::WriterStopped));
+        assert!(matches!(recorder.finish(), Err(Error::Write(_))));
     }
 }

@@ -103,6 +103,11 @@ dimos --record --record-topics 'global_*' run unitree-go2
 
 A pattern that matches no stream throws an error at startup, listing the valid stream names of the given blueprint.
 
+The Rust engine names a stream by the topic it is on, with `/` written as `_`.
+That is the blueprint name unless the blueprint pins the stream to another
+topic: one pinned to `/go2/odom` is `go2_odom`, both in `--record-topics` and
+in the file.
+
 With the Python engine, streams whose type is not a dimOS message (`Any`,
 `dict`) are not recorded, and startup fails if none of the selected streams is
 recordable. The Rust engine records every selected stream. One whose type is

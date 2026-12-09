@@ -31,14 +31,15 @@ from typing import Literal
 
 import psutil
 
+from dimos.constants import RECORDINGS_DIR
 from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     is_pid_alive,
     wait_for_pid_exit,
 )
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.native_module import NativeModuleConfig
-from dimos.core.run_registry import RecorderEntry
+from dimos.core.native_module import NativeModuleConfig, rust_log_level
+from dimos.core.run_registry import RecorderEntry, RunEntry
 from dimos.memory.tap import topic_globs
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES
 from dimos.utils.data import writable_data_path
@@ -49,9 +50,11 @@ logger = setup_logger()
 # The most payload bytes the recorder holds between zenoh and the file. Past it, it drops.
 BYTE_BUDGET = 512 * 1024 * 1024
 _READY_TIMEOUT = 10.0
-_READY_MESSAGE = "transport recorder ready"
-_FINISHING_MESSAGE = "finishing the recording"
-_FINISHED_MESSAGE = "transport recorder finished"
+# The recorder logs these three lines at info, and its state is read from them.
+READY_MESSAGE = "transport recorder ready"
+FINISHING_MESSAGE = "finishing the recording"
+FINISHED_MESSAGE = "transport recorder finished"
+_LOG_TARGET = "dimos_transport_recorder"
 
 RecorderState = Literal["recording", "finishing", "dead"]
 
@@ -68,6 +71,10 @@ class TransportRecorderConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/experimental/memory/transport_recorder"
 
 
+# The kernel keeps the first 15 characters of a process's name, and psutil gives the rest only when it can.
+_PROCESS_NAME = Path(TransportRecorderConfig.model_fields["executable"].default).name[:15]
+
+
 def check_rust_recording(g: GlobalConfig = global_config) -> None:
     """Raise ``ValueError`` when the Rust engine can't record what the flags ask for."""
     if g.record != "mcap":
@@ -80,6 +87,11 @@ def check_rust_recording(g: GlobalConfig = global_config) -> None:
             f"--record-engine rust records zenoh, not {g.transport}: use --transport zenoh, "
             "or --record sqlite --record-engine python"
         )
+
+
+def stream_name(topic: str) -> str:
+    """The name the recorder gives the stream on ``topic``, which ``--record-topics`` selects by."""
+    return topic.strip("/").replace("/", "_")
 
 
 def prepare_rust_recorder() -> Path:
@@ -120,41 +132,38 @@ def prepare_rust_recorder() -> Path:
     return executable
 
 
-def start_recorder(
-    *,
-    path: Path,
-    log_dir: Path,
-    run_pid: int,
-    key_prefix: str,
-    session: dict[str, object],
-    topics: str,
-) -> RecorderEntry:
-    """Start a recorder writing every stream under ``key_prefix`` that ``topics`` selects to ``path``.
+def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
+    """Start a recorder writing the streams of the run ``entry`` that ``topics`` selects.
 
-    ``session`` is the zenoh session settings as ``ZenohConfig.to_wire`` gives them.
-    Returns once it is subscribed. It finishes the file when it is stopped, and on its own
-    when the process ``run_pid`` exits.
+    The file is ``file_name`` in the run's recordings folder. Returns once the recorder is
+    subscribed, with it added to ``entry.recorders``. It finishes the file when it is
+    stopped, and on its own when the run's process exits.
     """
+    if entry.zenoh is None:
+        raise RecorderStartError(f"{entry.run_id} is not on zenoh, which the recorder needs")
     executable = prepare_rust_recorder()
-    path = writable_data_path(path).absolute()
+    path = writable_data_path(RECORDINGS_DIR / entry.run_id / file_name).absolute()
     if path.exists():
         raise RecorderStartError(f"{path} already exists, and a recording is never overwritten")
     path.parent.mkdir(parents=True, exist_ok=True)
+    log_dir = Path(entry.log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     log = log_dir / f"recorder-{path.stem}.log"
     config = {
-        "key_prefix": key_prefix,
+        "key_prefix": entry.zenoh.key_prefix,
         "topics": topic_globs(topics),
         "output": str(path),
         "log": str(log),
         "byte_budget": BYTE_BUDGET,
-        "watch_pid": run_pid,
-        "session": session,
+        "watch_pid": entry.pid,
+        "session": entry.zenoh.session,
     }
-    level = os.environ.get("DIMOS_LOG_LEVEL", "info").lower()
+    level = rust_log_level()
+    # The recorder's own lines stay at info when the run logs less, since its state is read from them.
+    own_level = "info" if level in ("warn", "error") else level
     # Without the run's id, so the sweep of a run's leftover processes never kills it mid-file.
     env = {key: value for key, value in os.environ.items() if key != DIMOS_RUN_ID_ENV}
-    env["RUST_LOG"] = f"{level},{ZENOH_LOG_DIRECTIVES}"
+    env["RUST_LOG"] = f"{level},{ZENOH_LOG_DIRECTIVES},{_LOG_TARGET}={own_level}"
     # It logs to a file, never to a pipe, so it outlives whoever started it.
     with open(log, "ab") as errors:
         process = subprocess.Popen(
@@ -171,7 +180,7 @@ def start_recorder(
     recorder = RecorderEntry(pid=process.pid, path=str(path), log=str(log))
 
     deadline = time.monotonic() + _READY_TIMEOUT
-    while not _logged(recorder, _READY_MESSAGE):
+    while not _logged(recorder, READY_MESSAGE):
         if process.poll() is not None:
             raise RecorderStartError(
                 f"Rust recorder exited with status {process.returncode} before it was ready, see {log}"
@@ -187,6 +196,7 @@ def start_recorder(
         target=_watch, args=(process, recorder), daemon=True, name="rust-recorder"
     ).start()
     logger.info("Rust recorder ready", path=str(path), pid=process.pid, log=str(log))
+    entry.recorders.append(recorder)
     return recorder
 
 
@@ -210,7 +220,7 @@ def _alive(recorder: RecorderEntry) -> bool:
         return False
     try:
         name: str = psutil.Process(recorder.pid).name()
-        return name.startswith("dimos-transport")
+        return name.startswith(_PROCESS_NAME)
     except psutil.Error:
         return False
 
@@ -218,7 +228,7 @@ def _alive(recorder: RecorderEntry) -> bool:
 def recorder_state(recorder: RecorderEntry) -> RecorderState:
     if not _alive(recorder):
         return "dead"
-    return "finishing" if _logged(recorder, _FINISHING_MESSAGE) else "recording"
+    return "finishing" if _logged(recorder, FINISHING_MESSAGE) else "recording"
 
 
 def stop_recorder(recorder: RecorderEntry, *, force: bool = False) -> bool:
@@ -233,4 +243,4 @@ def stop_recorder(recorder: RecorderEntry, *, force: bool = False) -> bool:
         except ProcessLookupError:
             pass
         wait_for_pid_exit(recorder.pid, poll_interval=0.1)
-    return _logged(recorder, _FINISHED_MESSAGE)
+    return _logged(recorder, FINISHED_MESSAGE)

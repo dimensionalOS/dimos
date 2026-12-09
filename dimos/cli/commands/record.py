@@ -16,13 +16,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import time
 from typing import TYPE_CHECKING
 
 import typer
 
-from dimos.constants import RECORDINGS_DIR
 from dimos.core.run_registry import list_runs
 
 if TYPE_CHECKING:
@@ -35,11 +33,21 @@ _RUN_OPTION = typer.Option(
 )
 
 
-def report_stopped(recorder: RecorderEntry, finished: bool) -> None:
-    if finished:
-        typer.echo(f"  Recording finished: {recorder.path}")
-    else:
-        typer.echo(f"  Recording was not finished, see {recorder.log}: {recorder.path}", err=True)
+def stop_recorders(recorders: list[RecorderEntry], *, force: bool = False) -> None:
+    """Finish each recorder's file and say how it went. ``force`` kills them instead."""
+    if not recorders:
+        return
+    from dimos.experimental.memory.rust_cli_recorder import stop_recorder
+
+    for recorder in recorders:
+        # A long recording takes a while to index, so only ``force`` cuts this short.
+        typer.echo(f"Finishing {recorder.path}...")
+        if stop_recorder(recorder, force=force):
+            typer.echo(f"  Recording finished: {recorder.path}")
+        else:
+            typer.echo(
+                f"  Recording was not finished, see {recorder.log}: {recorder.path}", err=True
+            )
 
 
 def _running(run_id: str) -> RunEntry:
@@ -63,24 +71,13 @@ def start(
     from dimos.experimental.memory.rust_cli_recorder import RecorderStartError, start_recorder
 
     entry = _running(run_id)
-    if entry.zenoh_session is None:
-        typer.echo(f"Error: {entry.run_id} is not on zenoh, which the recorder needs", err=True)
-        raise typer.Exit(1)
     # Named by its start time, so each start in a run writes its own file.
-    path = RECORDINGS_DIR / entry.run_id / f"memory-{time.strftime('%H%M%S')}.mcap"
+    file_name = f"memory-{time.strftime('%H%M%S')}.mcap"
     try:
-        recorder = start_recorder(
-            path=path,
-            log_dir=Path(entry.log_dir),
-            run_pid=entry.pid,
-            key_prefix=entry.key_prefix,
-            session=entry.zenoh_session,
-            topics=topics,
-        )
+        recorder = start_recorder(entry, file_name=file_name, topics=topics)
     except (RecorderStartError, OSError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
-    entry.recorders.append(recorder)
     entry.save()
     typer.echo(f"Recording {entry.run_id} to {recorder.path}")
     typer.echo("  Stop:      dimos record stop")
@@ -89,15 +86,13 @@ def start(
 @record_app.command()
 def stop(run_id: str = _RUN_OPTION) -> None:
     """Finish the recordings of a running instance. The instance keeps running."""
-    from dimos.experimental.memory.rust_cli_recorder import recorder_state, stop_recorder
+    from dimos.experimental.memory.rust_cli_recorder import recorder_state
 
     entry = _running(run_id)
     recording = [recorder for recorder in entry.recorders if recorder_state(recorder) != "dead"]
     if not recording:
         typer.echo(f"No recorder is running for {entry.run_id}", err=True)
         raise typer.Exit(1)
-    for recorder in recording:
-        typer.echo(f"Finishing {recorder.path}...")
-        report_stopped(recorder, stop_recorder(recorder))
+    stop_recorders(recording)
     entry.recorders = []
     entry.save()

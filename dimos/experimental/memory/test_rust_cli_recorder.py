@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable, Iterator
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.run_registry import RecorderEntry
+from dimos.core.run_registry import RecorderEntry, RunEntry, RunZenoh
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import (
     BYTE_BUDGET,
@@ -31,7 +32,9 @@ from dimos.experimental.memory.rust_cli_recorder import (
     start_recorder,
     stop_recorder,
 )
-from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
+
+_SESSION = ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]).to_wire()
 
 # Stands in for the binary: it logs what the real one logs, and keeps the config it was sent.
 _FAKE_RECORDER = """#!/bin/sh
@@ -39,6 +42,7 @@ read -r config
 printf '%s' "$config" > "$(dirname "$0")/config.json"
 log=$(printf '%s' "$config" | sed -n 's/.*"log": "\\([^"]*\\)".*/\\1/p')
 printf '%s' "${DIMOS_RUN_ID-unset}" > "$(dirname "$0")/run_id"
+printf '%s' "$RUST_LOG" > "$(dirname "$0")/rust_log"
 finish() {
     echo 'finishing the recording' >> "$log"
     echo 'transport recorder finished' >> "$log"
@@ -61,66 +65,83 @@ def fake_recorder(tmp_path: Path, mocker: MockerFixture) -> Path:
     return executable.parent
 
 
-def _start(tmp_path: Path, **overrides: object) -> RecorderEntry:
-    arguments: dict[str, object] = {
-        "path": tmp_path / "recordings" / "memory.mcap",
-        "log_dir": tmp_path / "logs",
-        "run_pid": os.getpid(),
-        "key_prefix": "dimos-domains/run-1/",
-        "session": ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]).to_wire(),
-        "topics": "odom, /front_*",
-    }
-    return start_recorder(**{**arguments, **overrides})  # type: ignore[arg-type]
+@pytest.fixture
+def start(
+    tmp_path: Path, fake_recorder: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[[], RecorderEntry]]:
+    """Starts a recorder of a run that is this process. Whatever it started is killed afterwards."""
+    monkeypatch.setattr(rust_cli_recorder, "RECORDINGS_DIR", tmp_path / "recordings")
+    entry = RunEntry(
+        run_id="run-1",
+        pid=os.getpid(),
+        blueprint="go2",
+        started_at="2026-01-01T00:00:00+00:00",
+        log_dir=str(tmp_path / "logs"),
+        zenoh=RunZenoh("dimos-domains/run-1/", _SESSION),
+    )
+    yield lambda: start_recorder(entry, file_name="memory.mcap", topics="odom, /front_*")
+    for recorder in entry.recorders:
+        stop_recorder(recorder, force=True)
 
 
 def test_starts_a_recorder_and_stops_it(
-    tmp_path: Path, fake_recorder: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    fake_recorder: Path,
+    start: Callable[[], RecorderEntry],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DIMOS_RUN_ID", "run-1")
+    monkeypatch.setenv("DIMOS_LOG_LEVEL", "WARNING")
 
-    recorder = _start(tmp_path)
+    recorder = start()
 
     assert recorder_state(recorder) == "recording"
     config = json.loads((fake_recorder / "config.json").read_text())
     assert config == {
         "key_prefix": "dimos-domains/run-1/",
         "topics": ["odom", "front_*"],
-        "output": str(tmp_path / "recordings" / "memory.mcap"),
+        "output": str(tmp_path / "recordings" / "run-1" / "memory.mcap"),
         "log": str(tmp_path / "logs" / "recorder-memory.log"),
         "byte_budget": BYTE_BUDGET,
         "watch_pid": os.getpid(),
-        "session": ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]).to_wire(),
+        "session": _SESSION,
     }
     # The sweep of a run's leftover processes finds them by this variable.
     assert (fake_recorder / "run_id").read_text() == "unset"
+    # A run that logs only warnings still gets the info lines the recorder's state is read from.
+    assert (fake_recorder / "rust_log").read_text() == (
+        f"warn,{ZENOH_LOG_DIRECTIVES},dimos_transport_recorder=info"
+    )
 
     assert stop_recorder(recorder)
     assert recorder_state(recorder) == "dead"
 
 
-def test_force_stop_leaves_the_file_unfinished(tmp_path: Path, fake_recorder: Path) -> None:
-    recorder = _start(tmp_path)
+def test_force_stop_leaves_the_file_unfinished(start: Callable[[], RecorderEntry]) -> None:
+    recorder = start()
 
     assert not stop_recorder(recorder, force=True)
     assert recorder_state(recorder) == "dead"
 
 
 def test_start_fails_when_the_recorder_exits_before_it_is_ready(
-    tmp_path: Path, fake_recorder: Path
+    fake_recorder: Path, start: Callable[[], RecorderEntry]
 ) -> None:
     (fake_recorder / "dimos-transport-recorder").write_text("#!/bin/sh\nexit 3\n")
 
     with pytest.raises(RecorderStartError, match="exited with status 3"):
-        _start(tmp_path)
+        start()
 
 
-def test_start_never_overwrites_a_recording(tmp_path: Path, fake_recorder: Path) -> None:
-    path = tmp_path / "recordings" / "memory.mcap"
-    path.parent.mkdir()
+def test_start_never_overwrites_a_recording(
+    tmp_path: Path, fake_recorder: Path, start: Callable[[], RecorderEntry]
+) -> None:
+    path = tmp_path / "recordings" / "run-1" / "memory.mcap"
+    path.parent.mkdir(parents=True)
     path.write_bytes(b"an earlier recording")
 
     with pytest.raises(RecorderStartError, match="never overwritten"):
-        _start(tmp_path)
+        start()
     assert path.read_bytes() == b"an earlier recording"
     assert not (fake_recorder / "config.json").exists()
 

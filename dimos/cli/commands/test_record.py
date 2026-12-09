@@ -19,10 +19,9 @@ import pytest
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
-from dimos.cli.commands import record
 from dimos.cli.commands.record import record_app
 from dimos.core import run_registry
-from dimos.core.run_registry import RecorderEntry, RunEntry
+from dimos.core.run_registry import RecorderEntry, RunEntry, RunZenoh
 from dimos.experimental.memory import rust_cli_recorder
 
 _SESSION: dict[str, object] = {"mode": "client", "connect": ["tcp/127.0.0.1:7448"]}
@@ -32,57 +31,51 @@ _SESSION: dict[str, object] = {"mode": "client", "connect": ["tcp/127.0.0.1:7448
 def running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunEntry:
     """A registry holding one run, which is this process."""
     monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
-    monkeypatch.setattr(record, "RECORDINGS_DIR", tmp_path / "recordings")
     entry = RunEntry(
         run_id="20260101-000000-abcd-go2",
         pid=os.getpid(),
         blueprint="go2",
         started_at="2026-01-01T00:00:00+00:00",
         log_dir=str(tmp_path / "logs"),
-        key_prefix="dimos-domains/20260101-000000-abcd-go2/",
-        zenoh_session=_SESSION,
+        zenoh=RunZenoh("dimos-domains/20260101-000000-abcd-go2/", _SESSION),
     )
     entry.save()
     return entry
 
 
 def test_start_attaches_a_recorder_to_the_running_instance(
-    running: RunEntry, tmp_path: Path, mocker: MockerFixture
+    running: RunEntry, mocker: MockerFixture
 ) -> None:
-    def started(**arguments: object) -> RecorderEntry:
-        return RecorderEntry(pid=7, path=str(arguments["path"]), log="recorder.log")
+    def started(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
+        recorder = RecorderEntry(pid=7, path=file_name, log="recorder.log")
+        entry.recorders.append(recorder)
+        return recorder
 
     start = mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=started)
 
     result = CliRunner().invoke(record_app, ["start", "--topics", "odom"])
 
     assert result.exit_code == 0, result.output
-    arguments = start.call_args.kwargs
-    path = arguments.pop("path")
-    assert path.parent == tmp_path / "recordings" / running.run_id
-    assert path.name.startswith("memory-") and path.suffix == ".mcap"
-    assert arguments == {
-        "log_dir": tmp_path / "logs",
-        "run_pid": os.getpid(),
-        "key_prefix": running.key_prefix,
-        "session": _SESSION,
-        "topics": "odom",
-    }
+    (entry,), arguments = start.call_args
+    assert entry.run_id == running.run_id
+    file_name = arguments.pop("file_name")
+    assert file_name.startswith("memory-") and file_name.endswith(".mcap")
+    assert arguments == {"topics": "odom"}
     assert RunEntry.load(running.registry_path).recorders == [
-        RecorderEntry(pid=7, path=str(path), log="recorder.log")
+        RecorderEntry(pid=7, path=file_name, log="recorder.log")
     ]
 
 
 def test_start_needs_a_run_on_zenoh(running: RunEntry, mocker: MockerFixture) -> None:
-    running.zenoh_session = None
+    running.zenoh = None
     running.save()
-    start = mocker.patch.object(rust_cli_recorder, "start_recorder")
+    prepare = mocker.patch.object(rust_cli_recorder, "prepare_rust_recorder")
 
     result = CliRunner().invoke(record_app, ["start"])
 
     assert result.exit_code == 1
     assert "is not on zenoh" in result.output
-    start.assert_not_called()
+    prepare.assert_not_called()
 
 
 def test_stop_finishes_the_recordings_and_leaves_the_instance(
@@ -97,6 +90,6 @@ def test_stop_finishes_the_recordings_and_leaves_the_instance(
     result = CliRunner().invoke(record_app, ["stop", "--run", running.run_id])
 
     assert result.exit_code == 0, result.output
-    stop.assert_called_once_with(recorder)
+    stop.assert_called_once_with(recorder, force=False)
     assert "Recording finished: memory-120000.mcap" in result.output
     assert RunEntry.load(running.registry_path).recorders == []

@@ -129,6 +129,11 @@ _PYTHON_TO_RUST_LEVELS = {
 }
 
 
+def rust_log_level() -> str:
+    """The Rust log level that ``DIMOS_LOG_LEVEL`` asks for."""
+    return _PYTHON_TO_RUST_LEVELS.get(os.environ.get("DIMOS_LOG_LEVEL", "").upper(), "info")
+
+
 _NO_MESSAGE = "<no message>"
 
 
@@ -334,8 +339,7 @@ class NativeModule(Module):
 
         env["DIMOS_TRANSPORT"] = global_config.transport
 
-        level = _PYTHON_TO_RUST_LEVELS.get(os.environ.get("DIMOS_LOG_LEVEL", "").upper(), "info")
-        env["RUST_LOG"] = f"{level},{ZENOH_LOG_DIRECTIVES}"
+        env["RUST_LOG"] = f"{rust_log_level()},{ZENOH_LOG_DIRECTIVES}"
         return env
 
     def _session(self) -> SessionConfig:

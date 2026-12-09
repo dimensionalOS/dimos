@@ -46,6 +46,7 @@ from dimos.core.coordination.module_coordinator import (
     check_module_dependencies,
     resolve_module_refs,
     stream_name_types,
+    stream_topics,
     verify_no_name_conflicts,
 )
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
@@ -54,7 +55,7 @@ from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out, Stream
-from dimos.core.transport import CloudflareTransport, PubSubTransport
+from dimos.core.transport import CloudflareTransport, LCMTransport, PubSubTransport
 from dimos.core.transport_factory import transport_topic
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image
@@ -464,6 +465,19 @@ def test_that_remapping_can_resolve_conflicts() -> None:
 
     # Should not raise any exception after remapping
     verify_no_name_conflicts(blueprint_set_remapped)
+
+
+def test_stream_topics_are_the_pinned_ones_and_the_stream_names() -> None:
+    blueprint = (
+        autoconnect(ModuleA.blueprint(), ModuleB.blueprint())
+        .solidify()
+        .transports({("data1", Data1): LCMTransport("/robot/data1", Data1)})
+    )
+
+    topics = stream_topics(blueprint)
+
+    # Each backend writes a topic its own way: ``/data2`` on LCM, ``data2`` on zenoh.
+    assert {topic.strip("/") for topic in topics} == {"robot/data1", "data2", "data3"}
 
 
 def test_remapping() -> None:

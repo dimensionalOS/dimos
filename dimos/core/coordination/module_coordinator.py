@@ -904,9 +904,42 @@ def _coerce_transport_to_backend(transport: Transport[Any]) -> Transport[Any]:
     if not mismatched and not outside:
         return transport
 
-    # Strip the zenoh namespace back to the logical name; the factory re-applies the right one.
-    logical = next((raw[len(p) :] for p in (prefix, "dimos/") if raw.startswith(p)), raw)
+    # The factory applies the right zenoh namespace to the logical name.
+    logical = _logical_topic(transport)
     return make_transport(logical, msg_type, qos=is_zenoh and transport.cbor_encode()["qos"])
+
+
+def _logical_topic(transport: PubSubTransport[Any]) -> str:
+    """The topic of a plain LCM or zenoh transport, without the zenoh namespace."""
+    is_untyped = type(transport) in (pLCMTransport, pZenohTransport)
+    raw: str = transport.topic if is_untyped else transport.topic.topic
+    prefixes = (zenoh_prefix(global_config), "dimos/")
+    return next((raw[len(p) :] for p in prefixes if raw.startswith(p)), raw)
+
+
+def stream_topics(blueprint: Blueprint) -> set[str]:
+    """The topic of every wired stream on the active pubsub backend, where it is known before the build.
+
+    A pinned stream is on its pinned topic, any other on the one its name gives. Streams of
+    different types that share a name get their topics at build time, so they are not here.
+    """
+    topics = set()
+    for name, stream_type in stream_name_types(blueprint):
+        pinned = blueprint.transport_map.get((name, stream_type))
+        if pinned is None:
+            if not _is_name_unique(blueprint, name):
+                continue
+            transport: Transport[Any] = _get_transport_for(blueprint, name, stream_type)
+        elif isinstance(pinned, TransportSpec):
+            # One that takes a config is built from the run's overrides, and is never plain LCM or zenoh.
+            if pinned.config_cls is not None:
+                continue
+            transport = _coerce_transport_to_backend(pinned.build())
+        else:
+            transport = _coerce_transport_to_backend(pinned)
+        if type(transport) in (LCMTransport, pLCMTransport, ZenohTransport, pZenohTransport):
+            topics.add(_logical_topic(cast("PubSubTransport[Any]", transport)))
+    return topics
 
 
 def _materialize_transports(

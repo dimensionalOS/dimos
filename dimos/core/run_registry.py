@@ -63,6 +63,14 @@ class RecorderEntry:
 
 
 @dataclass
+class RunZenoh:
+    """Where a run's streams are on zenoh, and the session settings that reach them."""
+
+    key_prefix: str
+    session: dict[str, object]
+
+
+@dataclass
 class RunEntry:
     """Metadata for a single DimOS run (daemon or foreground)."""
 
@@ -75,16 +83,16 @@ class RunEntry:
     config_overrides: dict[str, object] = field(default_factory=dict)
     original_argv: list[str] = field(default_factory=list)
     mcp_url: str | None = None
-    # Where the run's streams are on zenoh, and the session settings that reach them.
     # None for a run on another transport.
-    key_prefix: str = ""
-    zenoh_session: dict[str, object] | None = None
+    zenoh: RunZenoh | None = None
     recorders: list[RecorderEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.config_overrides = without_secret_values(self.config_overrides)
         self.original_argv = _without_secret_options(self.original_argv)
-        # A loaded entry carries its recorders as the dicts the file holds.
+        # A loaded entry carries these as the dicts the file holds.
+        if isinstance(self.zenoh, dict):
+            self.zenoh = RunZenoh(**self.zenoh)
         self.recorders = [
             RecorderEntry(**recorder) if isinstance(recorder, dict) else recorder
             for recorder in self.recorders

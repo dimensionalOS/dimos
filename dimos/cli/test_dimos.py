@@ -39,7 +39,7 @@ from dimos.core.daemon import install_signal_handlers
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 import dimos.core.run_registry as run_registry
-from dimos.core.run_registry import RecorderEntry
+from dimos.core.run_registry import RecorderEntry, RunEntry
 import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.robot import external_blueprints as external
@@ -390,7 +390,7 @@ def stubbed_run(
             self.run_id = fields["run_id"]
             self.log_dir = fields["log_dir"]
             self.pid = fields["pid"]
-            self.recorders: list[Any] = []
+            self.recorders: list[RecorderEntry] = []
 
         def save(self) -> None:
             return None
@@ -731,12 +731,25 @@ def test_hosted_run_announces_host_discovery_before_waiting(
         raise TimeoutError("no live Host named or identified by 'robot-host'")
 
     mocker.patch("dimos.hosted.deploy.wait_for_hosts", side_effect=wait_for_hosts)
+    # The stub blueprints have no streams for --record-topics to select.
+    mocker.patch("dimos.memory.tap.check_topics")
+    recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
+    start = mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=recorder)
+    mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
 
-    result = CliRunner().invoke(main, ["--zenoh-connect", "tcp/127.0.0.1:7447", "run", "alpha"])
+    recording = ["--record", "mcap", "--record-engine", "rust"]
+    result = CliRunner().invoke(
+        main, ["--zenoh-connect", "tcp/127.0.0.1:7447", *recording, "run", "alpha"]
+    )
 
     assert result.exit_code == 1, result.output
     assert "Waiting for Hosts..." in result.output
     assert "Error: no live Host named or identified by 'robot-host'" in result.output
+    # A hosted run's streams are in its own domain, which the recorder joins as a client.
+    reached = start.call_args.args[0].zenoh
+    assert reached.key_prefix == "dimos-domains/test-alpha/"
+    assert reached.session["mode"] == "client"
+    assert reached.session["connect"] == ["tcp/127.0.0.1:7447"]
 
 
 @pytest.mark.parametrize(
@@ -822,10 +835,11 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     stubbed_run: dict[str, Any], mocker: MockerFixture
 ) -> None:
     recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
-    started: list[tuple[bool, str]] = []
+    started: list[tuple[bool, str, str]] = []
 
-    def start(**arguments: Any) -> RecorderEntry:
-        started.append(("blueprint" in stubbed_run, arguments["key_prefix"]))
+    def start(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
+        assert entry.zenoh is not None
+        started.append(("blueprint" in stubbed_run, entry.zenoh.key_prefix, file_name))
         return recorder
 
     # The stub blueprints have no streams for --record-topics to select.
@@ -838,9 +852,35 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     )
 
     assert result.exit_code == 0, result.output
-    assert started == [(False, "dimos/")]
-    stop.assert_called_once_with(recorder)
+    assert started == [(False, "dimos/", "memory.mcap")]
+    stop.assert_called_once_with(recorder, force=False)
     assert "Recording finished: memory.mcap" in result.output
+
+
+def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    recorder = RecorderEntry(pid=7, path="memory.mcap", log="recorder.log")
+    RunEntry(
+        run_id="20260101-000000-abcd-go2",
+        pid=os.getpid(),
+        blueprint="go2",
+        started_at="2026-01-01T00:00:00+00:00",
+        log_dir=str(tmp_path / "logs"),
+        recorders=[recorder],
+    ).save()
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
+    mocker.patch.object(lifecycle, "stop_entry", return_value=("Stopped with SIGKILL", True))
+    stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=False)
+
+    status = CliRunner().invoke(main, ["status"])
+    stopped = CliRunner().invoke(main, ["stop", "--force"])
+
+    assert "Recorder:  recording, PID 7, memory.mcap" in status.output
+    assert stopped.exit_code == 0, stopped.output
+    stop.assert_called_once_with(recorder, force=True)
+    assert "Recording was not finished, see recorder.log: memory.mcap" in stopped.output
 
 
 def test_python_mcap_is_rejected_before_build(

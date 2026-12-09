@@ -18,6 +18,7 @@
 //! needs nothing from whoever started it. It finishes the file on SIGTERM, on SIGINT, and when
 //! the process it watches exits.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
@@ -35,10 +36,14 @@ use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use zenoh::sample::{Sample, SampleKind};
 
+// glibc keeps the memory of freed large messages, so the process grows on a long run.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+// The Python side reads the recorder's state from these three lines of its log.
 const READY_MESSAGE: &str = "transport recorder ready";
+const FINISHING_MESSAGE: &str = "finishing the recording";
+const FINISHED_MESSAGE: &str = "transport recorder finished";
 const HEALTH_PERIOD: Duration = Duration::from_secs(60);
 const WATCH_PERIOD: Duration = Duration::from_millis(500);
 const DROP_WARNING_PERIOD: Duration = Duration::from_secs(5);
@@ -49,7 +54,7 @@ const DROP_WARNING_PERIOD: Duration = Duration::from_secs(5);
 struct Config {
     /// The prefix of the run's keys, `dimos/` or `dimos-domains/<domain>/`. Every key under it is recorded.
     key_prefix: String,
-    /// Globs on the stream name. A key is recorded when one of them matches its stream.
+    /// Globs on the stream name, which comes from the key. A key is recorded when one matches its stream.
     topics: Vec<String>,
     output: PathBuf,
     log: PathBuf,
@@ -63,6 +68,27 @@ struct Config {
 
 /// The recorder while it runs. Empty once the file is being finished.
 type Recording = Arc<RwLock<Option<Recorder>>>;
+
+/// Which of the run's keys are recorded.
+struct Selection {
+    key_prefix: String,
+    topics: Vec<Pattern>,
+    /// The keys recorded so far, so each is logged once.
+    seen: RwLock<HashSet<String>>,
+}
+
+impl Selection {
+    fn selects(&self, key: &str) -> bool {
+        let stream = stream_name(key, &self.key_prefix);
+        self.topics.iter().any(|glob| glob.matches(&stream))
+    }
+
+    /// True the first time it is asked about `key`.
+    fn is_new(&self, key: &str) -> bool {
+        !self.seen.read().unwrap().contains(key)
+            && self.seen.write().unwrap().insert(key.to_owned())
+    }
+}
 
 fn main() -> ExitCode {
     let (config, launch) = match read_config() {
@@ -118,11 +144,15 @@ async fn run(
     config: &Config,
     launch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let topics = config
-        .topics
-        .iter()
-        .map(|glob| Pattern::new(glob))
-        .collect::<Result<Vec<_>, _>>()?;
+    let selection = Selection {
+        key_prefix: config.key_prefix.clone(),
+        topics: config
+            .topics
+            .iter()
+            .map(|glob| Pattern::new(glob))
+            .collect::<Result<_, _>>()?,
+        seen: RwLock::new(HashSet::new()),
+    };
     let options = Options {
         key_prefix: config.key_prefix.clone(),
         byte_budget: config.byte_budget,
@@ -137,11 +167,10 @@ async fn run(
     let key_expr = format!("{}**", config.key_prefix);
     let subscriber = {
         let (recording, writer_failed) = (Arc::clone(&recording), Arc::clone(&writer_failed));
-        let key_prefix = config.key_prefix.clone();
         session
             .declare_subscriber(&key_expr)
             .callback(move |sample| {
-                if !record(&recording, &sample, &key_prefix, &topics) {
+                if !record(&recording, &sample, &selection) {
                     writer_failed.notify_one();
                 }
             })
@@ -158,7 +187,7 @@ async fn run(
         () = exited(config.watch_pid) => "the watched process exited",
         () = writer_failed.notified() => "the writer stopped",
     };
-    info!(reason, "finishing the recording");
+    info!(reason, "{FINISHING_MESSAGE}");
 
     health.abort();
     subscriber.undeclare().await?;
@@ -175,28 +204,25 @@ async fn run(
         dropped = stats.keys.values().map(|key| key.dropped).sum::<u64>(),
         in_flight_mb = megabytes(stats.bytes_in_flight as u64),
         file_mb = megabytes(file_bytes(&config.output)),
-        "transport recorder finished"
+        "{FINISHED_MESSAGE}"
     );
     Ok(())
 }
 
 /// Hand one sample to the recorder. False when the recorder's writer has stopped.
-fn record(recording: &Recording, sample: &Sample, key_prefix: &str, topics: &[Pattern]) -> bool {
+fn record(recording: &Recording, sample: &Sample, selection: &Selection) -> bool {
     if sample.kind() != SampleKind::Put {
         return true;
     }
     let key = sample.key_expr().as_str();
-    if !topics
-        .iter()
-        .any(|glob| glob.matches(&stream_name(key, key_prefix)))
-    {
+    if !selection.selects(key) {
         return true;
     }
     let recording = recording.read().unwrap();
     let Some(recorder) = recording.as_ref() else {
         return true;
     };
-    match recorder.record(key, sample.payload().to_bytes().into_owned(), now_ns()) {
+    let recorded = match recorder.record(key, sample.payload().to_bytes(), now_ns()) {
         Ok(true) => true,
         Ok(false) => {
             warn_throttled!(
@@ -207,7 +233,12 @@ fn record(recording: &Recording, sample: &Sample, key_prefix: &str, topics: &[Pa
             true
         }
         Err(_) => false,
+    };
+    // Logged once the message is with the recorder, so a key in the log is a key in the file.
+    if selection.is_new(key) {
+        info!(key, "recording a key");
     }
+    recorded
 }
 
 fn now_ns() -> u64 {
