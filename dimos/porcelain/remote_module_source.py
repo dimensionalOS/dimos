@@ -65,7 +65,7 @@ class RemoteModuleSource(ModuleSource):
     def _refresh_descriptors(self) -> dict[str, ModuleDescriptor]:
         if self._closed:
             raise RuntimeError("This module source has been stopped")
-        descriptors = self._coord.call("list_modules")
+        descriptors = self._coord.call("list_modules", rpc_timeout=self._timeout)
         self._descriptors = {d.display_name: d for d in descriptors}
         return self._descriptors
 

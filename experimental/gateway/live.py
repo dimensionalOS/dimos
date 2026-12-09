@@ -117,6 +117,9 @@ class Live:
         self._app: Any = None
         self._connected_to: str | None = None
         self._lock = threading.Lock()
+        # streams with a peek in flight: a repeat peek is dropped instead of taking another worker thread
+        self._peeking: set[str] = set()
+        self._peeking_lock = threading.Lock()
 
     def app(self) -> Any:
         run = self._run_id()
@@ -304,6 +307,17 @@ class Live:
         return {"ok": True, "error": None}
 
     def peek(self, name: str, timeout: float | None = None) -> dict[str, Any]:
+        with self._peeking_lock:
+            if name in self._peeking:
+                raise ApiError(409, f"busy: {name} is already being peeked")
+            self._peeking.add(name)
+        try:
+            return self._peek(name, timeout)
+        finally:
+            with self._peeking_lock:
+                self._peeking.discard(name)
+
+    def _peek(self, name: str, timeout: float | None) -> dict[str, Any]:
         from dimos.porcelain.dimos import Dimos
 
         if timeout is None:
