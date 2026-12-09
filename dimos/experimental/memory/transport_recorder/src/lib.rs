@@ -285,14 +285,14 @@ impl Recorder {
         }
     }
 
-    /// Write everything queued, then the file's index.
+    /// Write everything queued, then the file's index, and wait until the disk has the file.
     pub fn finish(self) -> Result<(), Error> {
         drop(self.samples);
         self.writer.join().expect("the writer thread panicked")
     }
 }
 
-/// Write every sample, then the file's index.
+/// Write every sample, then the file's index, and sync the file to the disk.
 fn write_file(
     mut writer: Writer<BufWriter<File>>,
     options: &Options,
@@ -305,8 +305,14 @@ fn write_file(
     if written.is_err() {
         // mcap's writer finishes the file when it is dropped, and panics doing so after a failed write.
         std::mem::forget(writer);
+        return written;
     }
-    written
+    // Until this returns the kernel may still hold the end of the file, which a power cut would lose.
+    let file = writer
+        .into_inner()
+        .into_inner()
+        .map_err(|error| Error::Write(error.into_error().into()))?;
+    file.sync_all().map_err(|error| Error::Write(error.into()))
 }
 
 fn write_samples(
