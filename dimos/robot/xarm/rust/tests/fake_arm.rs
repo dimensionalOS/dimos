@@ -22,7 +22,6 @@ use std::sync::{Arc, Mutex};
 use dimos_xarm::arm::Arm;
 use dimos_xarm::config::Config;
 use dimos_xarm::driver::{gripper_rad, Command, Driver, Reading, Sink};
-use dimos_xarm::estimate::Encoders;
 use dimos_xarm::protocol::{self, reg};
 
 #[derive(Debug, Default)]
@@ -220,8 +219,7 @@ fn connect(arm: &Arc<Mutex<FakeArm>>, dof: usize) -> Result<(Driver, FakeControl
     let controller = serve(arm.clone());
     let client =
         Arm::connect_addr(controller.addr, config().timeouts()).map_err(|e| e.to_string())?;
-    let driver =
-        Driver::connect(config(), dof, client, Box::new(Encoders)).map_err(|e| e.to_string())?;
+    let driver = Driver::connect(config(), dof, client, None).map_err(|e| e.to_string())?;
     Ok((driver, controller))
 }
 
@@ -396,7 +394,7 @@ fn joint_targets_go_by_the_estimate_while_it_flows() {
     let client = Arm::connect_addr(controller.addr, config().timeouts()).unwrap();
     // The encoders read 0; the estimate puts joint1 at 1.0 rad.
     let estimate = Box::new(At(vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
-    let mut driver = Driver::connect(config(), 6, client, estimate).unwrap();
+    let mut driver = Driver::connect(config(), 6, client, Some(estimate)).unwrap();
     let near_estimate = Command::Position {
         arm: vec![Some(1.1), None, None, None, None, None],
         gripper: None,

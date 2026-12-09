@@ -28,7 +28,7 @@ use crate::lcm_msgs::sensor_msgs::JointState;
 use crate::lcm_msgs::std_msgs::{Bool, Header, Time};
 use dimos_module::{Frames, Output, Tf};
 
-use crate::estimate::{Encoders, Estimate, TfAngles};
+use crate::estimate::{Estimate, TfAngles};
 
 /// The USD frame every joint name is put beside.
 const BASE_ROLE: &str = "link_base";
@@ -119,15 +119,13 @@ impl State {
         let tf = tf.clone();
         let driver = tokio::task::spawn_blocking(move || {
             let arm = Arm::connect(&connecting.ip, connecting.timeouts())?;
-            let estimate: Box<dyn Estimate> = if connecting.joints_from_tf {
+            let estimate: Option<Box<dyn Estimate>> = connecting.joints_from_tf.then(|| {
                 Box::new(TfAngles::new(
                     tf,
                     connecting.tf_joints.clone(),
                     connecting.stale_after_s(),
-                ))
-            } else {
-                Box::new(Encoders)
-            };
+                )) as Box<dyn Estimate>
+            });
             Driver::connect(connecting, dof, arm, estimate)
         })
         .await

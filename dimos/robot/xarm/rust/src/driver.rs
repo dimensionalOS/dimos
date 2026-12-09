@@ -98,8 +98,8 @@ pub struct Driver {
     /// The latest measured joint positions (rad), and when.
     measured: Vec<f64>,
     measured_at: Instant,
-    /// Where the joints are by tf, which commands go by while it flows.
-    estimate: Box<dyn Estimate>,
+    /// Where the joints are by tf (joints_from_tf), which commands go by while it flows; None goes by the encoders.
+    estimate: Option<Box<dyn Estimate>>,
     /// Set while tf isn't flowing and commands go by the encoders; logged once each way.
     on_encoders: bool,
 }
@@ -110,7 +110,7 @@ impl Driver {
         config: Config,
         dof: usize,
         arm: Arm,
-        estimate: Box<dyn Estimate>,
+        estimate: Option<Box<dyn Estimate>>,
     ) -> Result<Driver, ArmError> {
         let mut driver = Driver {
             arm,
@@ -373,14 +373,16 @@ impl Driver {
 
     /// Where the arm joints are now: by tf while it flows, else (with a warning) by the latest encoder reading, if recent enough.
     fn current(&mut self) -> Result<Vec<f64>, ArmError> {
-        if let Some(angles) = self.estimate.angles() {
-            if self.on_encoders {
-                tracing::info!("tf is flowing again; joint targets go by it");
-                self.on_encoders = false;
+        if let Some(estimate) = &mut self.estimate {
+            if let Some(angles) = estimate.angles() {
+                if self.on_encoders {
+                    tracing::info!("tf is flowing again; joint targets go by it");
+                    self.on_encoders = false;
+                }
+                return Ok(angles);
             }
-            return Ok(angles);
         }
-        if !self.on_encoders {
+        if self.estimate.is_some() && !self.on_encoders {
             tracing::warn!("tf isn't flowing (no joint edge newer than stale_after_readings); joint targets go by the encoders");
             self.on_encoders = true;
         }
