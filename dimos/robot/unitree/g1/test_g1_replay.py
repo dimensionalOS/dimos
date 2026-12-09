@@ -18,6 +18,7 @@ import threading
 from mcap.writer import Writer
 import pytest
 
+from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.robot.unitree.g1.g1_replay import G1Replay
@@ -62,7 +63,29 @@ def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> N
     replay.pointlio_odometry.subscribe(on_odometry)
     try:
         replay.start()
+        replay.on_system_modules_ready([])
         assert published.wait(5.0)
     finally:
         replay.stop()
     assert [message.lcm_encode() for message in received] == [recorded.lcm_encode()]
+
+
+def test_replay_logs_source_duration_and_completion(tmp_path, mocker):
+    path = tmp_path / "g1.db"
+    with SqliteStore(path=str(path)) as store:
+        odom = store.stream("pointlio_odometry", Odometry)
+        for ts in (1.0, 2.0):
+            odom.append(Odometry(ts=ts), ts=ts)
+    log = mocker.patch("dimos.memory.replay_module.logger")
+    with G1Replay(dataset=str(path)) as replay:
+        log.info.assert_called_once_with(
+            "Replay started",
+            source=str(path),
+            path=str(path),
+            duration_s=1.0,
+            speed=1.0,
+            loop=False,
+        )
+        replay.on_system_modules_ready([])
+        assert replay.replay_done.wait(HUNG_TEST_TIMEOUT)
+        assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=str(path))]

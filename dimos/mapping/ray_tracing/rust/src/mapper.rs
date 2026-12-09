@@ -19,9 +19,10 @@ use dimos_module::worker_pool;
 use nalgebra::{Quaternion, UnitQuaternion, Vector3};
 
 use crate::voxel_ray_tracer::{
-    batch_local_bounds, chunk_points, emit_points, emit_points_fine, emit_points_ungated,
-    global_normal_fits, global_normals, seed_points, seed_tile, update_map, ChunkKey, Config,
-    Cylinder, FrameHits, LocalBounds, VoxelMap,
+    batch_local_bounds, chunk_points, emit_points, emit_points_fine, emit_points_flags,
+    emit_points_ungated, emit_points_ungated_flags, global_normal_fits, global_normals,
+    seed_points, seed_tile, update_map, ChunkKey, Config, Cylinder, FrameHits, LocalBounds,
+    VoxelKey, VoxelMap,
 };
 
 pub type Point = (f32, f32, f32);
@@ -107,11 +108,11 @@ impl Mapper {
         self.map.reserve_chunks(additional);
     }
 
-    /// Seed one tile of a partitioned world-frame cloud. Returns how many
-    /// voxels were created.
-    pub fn seed_tile(&mut self, tile: &[Point]) -> usize {
+    /// Seed one tile of a partitioned world-frame cloud, the voxels in
+    /// `non_premap` as non-premap. Returns how many voxels were created.
+    pub fn seed_tile(&mut self, tile: &[Point], non_premap: &AHashSet<VoxelKey>) -> usize {
         let pool = Arc::clone(&self.pool);
-        pool.install(|| seed_tile(&mut self.map, tile, &self.config))
+        pool.install(|| seed_tile(&mut self.map, tile, non_premap, &self.config))
             .len()
     }
 
@@ -196,17 +197,36 @@ impl Mapper {
         bounds
     }
 
-    /// All healthy voxel centers plus this frame's live voxels, flat triples.
+    /// Every healthy voxel plus this frame's live voxels, one point each, flat triples.
     pub fn global_points(&self) -> Vec<f32> {
         self.pool
             .install(|| emit_points_ungated(&self.map, self.config.voxel_size, &self.live.coarse))
     }
 
-    /// Support-gated healthy voxel centers within `bounds`, plus live voxels,
+    /// `global_points` as flat (x, y, z, flags) quads.
+    pub fn global_points_flags(&self) -> Vec<f32> {
+        self.pool.install(|| {
+            emit_points_ungated_flags(&self.map, self.config.voxel_size, &self.live.coarse)
+        })
+    }
+
+    /// Support-gated healthy voxels within `bounds`, plus live voxels, one point each,
     /// flat triples.
     pub fn local_points(&self, bounds: &LocalBounds) -> Vec<f32> {
         self.pool.install(|| {
             emit_points(
+                &self.map,
+                self.config.voxel_size,
+                Some(bounds),
+                &self.live.coarse,
+            )
+        })
+    }
+
+    /// `local_points` as flat (x, y, z, flags) quads.
+    pub fn local_points_flags(&self, bounds: &LocalBounds) -> Vec<f32> {
+        self.pool.install(|| {
+            emit_points_flags(
                 &self.map,
                 self.config.voxel_size,
                 Some(bounds),
@@ -318,12 +338,15 @@ mod tests {
             position: (10.0, 0.0, 0.0),
             orientation: (0.0, 0.0, half, half),
         };
-        mapper.add_frame(vec![(3.5, 0.0, 0.5)], pose);
+        mapper.add_frame(vec![(3.5, -0.5, 0.5)], pose);
         let world = mapper.registered_points();
-        assert!((world[0].0 - 10.0).abs() < 1e-5);
+        assert!((world[0].0 - 10.5).abs() < 1e-5);
         assert!((world[0].1 - 3.5).abs() < 1e-5);
         let global = mapper.global_points();
-        assert_eq!(global, vec![10.5, 3.5, 0.5]);
+        assert_eq!(global.len(), 3);
+        for (got, want) in global.iter().zip([10.5, 3.5, 0.5]) {
+            assert!((got - want).abs() < 1e-5, "{global:?}");
+        }
     }
 
     #[test]

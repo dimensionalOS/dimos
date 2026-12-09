@@ -53,7 +53,7 @@ from dimos.robot.manipulators.openyam.connection import OpenYamConnection
             ["left_joint", "right_joint"],
             [damiao.MotorType.DM4340] * 3 + [damiao.MotorType.DM4310] * 3,
             [80, 80, 80, 10, 10, 10],
-            [5, 5, 5, 1.5, 1.5, 1.5],
+            [1, 1, 1, 1.5, 1.5, 1.5],
             "decreasing_position",
             0.15,
             marks=pytest.mark.self_hosted,
@@ -119,8 +119,11 @@ def test_native_wiring_and_commands(
     physics.gravity.return_value = np.zeros(len(groups) * len(motors))
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.start")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.serve_module_rpc")
+    # This test exercises stock MIT wiring with a synthetic URDF, not policy FK/inference.
+    options = {"use_rl_policy": False} if connection_type is OpenYamConnection else {}
     module = connection_type(
         **ports,
+        **options,
         source="arm",
         model=_local_test_model(connection_type, tmp_path / "control.urdf"),
         deadman_timeout_s=10,

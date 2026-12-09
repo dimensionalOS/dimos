@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -249,6 +250,42 @@ def test_place_uses_local_axis_and_clears_held_state(module: PickAndPlaceModule)
     assert preplace.position.z == pytest.approx(0.3)
     assert not module._holding_object
     assert module._selected_grasp is None
+
+
+def test_place_with_given_orientation_approaches_along_its_axis(
+    module: PickAndPlaceModule,
+) -> None:
+    manipulation: Any = module._manipulation
+    module._selected_grasp = PoseStamped(
+        frame_id="world",
+        orientation=Quaternion.from_euler(Vector3(-3.141592653589793, 0.0, 0.0)),
+    )
+    module._holding_object = True
+    # The tool's z axis along world +x; given twice as long, so it must be normalized.
+    sideways = Quaternion.from_euler(Vector3(0.0, 3.141592653589793 / 2, 0.0))
+
+    result = module.place_at(
+        0.4, 0.0, 0.2, orientation=[2 * sideways.x, 2 * sideways.y, 2 * sideways.z, 2 * sideways.w]
+    )
+
+    assert result.message == "Place complete"
+    preplace = manipulation.plan_to_poses.call_args_list[0].args[0]["arm/tool"]
+    assert preplace.position.x == pytest.approx(0.3)
+    assert preplace.position.z == pytest.approx(0.2)
+    assert preplace.orientation.w == pytest.approx(sideways.w)
+    assert preplace.orientation.y == pytest.approx(sideways.y)
+    assert not module._holding_object
+
+
+def test_place_refuses_an_orientation_that_is_not_a_rotation(module: PickAndPlaceModule) -> None:
+    module._selected_grasp = PoseStamped(frame_id="world")
+    module._holding_object = True
+
+    result = module.place_at(0.4, 0.0, 0.2, orientation=[0.0, 0.0, 0.0, 0.0])
+
+    assert "is not a rotation" in result.message
+    module._manipulation.plan_to_poses.assert_not_called()
+    assert module._holding_object
 
 
 def test_pick_rejects_when_already_holding(module: PickAndPlaceModule) -> None:
@@ -682,9 +719,45 @@ def test_a_given_grasp_that_does_not_hold_says_where_it_came_from(
 
 def _generator_client(name: str) -> MagicMock:
     """A running grasp generator as on_system_modules hands it over."""
-    client = MagicMock(remote_name=name, rpcs=frozenset({"propose_grasps_for"}))
+    client = MagicMock(
+        instance_name=name,
+        remote_name=f"runs/test/modules/{name}",
+        rpcs=frozenset({"propose_grasps_for"}),
+    )
     client.propose_grasps_for.return_value = {"generator": name, "grasps": []}
     return client
+
+
+@pytest.mark.parametrize(
+    "names",
+    [[], ["HeuristicGraspModule"], ["HeuristicGraspModule", "GraspGenXModule"], ["custom"]],
+)
+def test_grasp_generator_discovery_lists_only_running_generators(
+    module: PickAndPlaceModule, names: list[str]
+) -> None:
+    generators = [_generator_client(name) for name in names]
+    planner = MagicMock(instance_name="planner", rpcs=frozenset({"plan_to_pose"}))
+    module.on_system_modules([*generators, planner])
+
+    assert module.list_grasp_generators() == sorted(names)
+
+    for name in module.list_grasp_generators():
+        assert module.propose_grasps("cup", name) == {
+            "object_id": "cup-1",
+            "generator": name,
+            "grasps": [],
+        }
+
+
+def test_propose_grasps_schema_directs_agent_to_generator_discovery(
+    module: PickAndPlaceModule,
+) -> None:
+    schemas = {skill.func_name: json.loads(skill.args_schema) for skill in module.get_skills()}
+
+    assert "list_grasp_generators" in schemas
+    description = schemas["propose_grasps"]["description"]
+    assert "First call list_grasp_generators" in description
+    assert "generator: A name returned by list_grasp_generators." in description
 
 
 def test_propose_grasps_asks_the_generator_the_agent_names(module: PickAndPlaceModule) -> None:

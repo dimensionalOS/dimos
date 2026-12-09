@@ -48,7 +48,8 @@ const GPU_ARGS = [
   "--ignore-gpu-blocklist",
   "--enable-gpu",
   "--use-gl=angle",
-  "--use-angle=metal",
+  // Metal is macOS-only; on Linux, EGL with no window system works without an X display (ssh, services).
+  ...(Deno.build.os === "darwin" ? ["--use-angle=metal"] : ["--use-angle=gl-egl", "--ozone-platform=headless"]),
   "--in-process-gpu",
   "--disable-gpu-sandbox",
   // Prevent Chrome from throttling timers in headless/background mode
@@ -107,36 +108,72 @@ function getViewport(render: RenderMode) {
     : { width: 1280, height: 720 };
 }
 
+export class BrowserLifecycle {
+  // Include pending launches so a signal during browser startup also closes Chromium.
+  private browsers = new Set<Promise<Browser>>();
+
+  async close(): Promise<void> {
+    await Promise.all([...this.browsers].map(async (pending) => {
+      const browser = await pending;
+      await browser.close();
+    }));
+  }
+
+  async launch(render: RenderMode): Promise<Browser> {
+    const pending = chromium.launch({
+      headless: false, // --headless=new is passed via args
+      channel: LAUNCH_CHANNEL,
+      args: render === "gpu" ? GPU_ARGS : CPU_ARGS,
+      // The CLI owns shutdown: Playwright's SIGTERM handler closes Chromium
+      // but leaves the bridge server (and thus the Deno process) alive.
+      handleSIGTERM: false,
+      handleSIGINT: false,
+    });
+    this.browsers.add(pending);
+    try {
+      const browser = await pending;
+      browser.on("disconnected", () => this.browsers.delete(pending));
+      return browser;
+    } catch (error) {
+      this.browsers.delete(pending);
+      throw error;
+    }
+  }
+}
+
 // ── Single-page launcher ─────────────────────────────────────────────────
 
-export async function launchHeadless(options: LaunchOptions): Promise<HeadlessInstance> {
+/** Call before goto; `wait()` resolves once the page calls window.__dimosOnReady (set up, control socket open). */
+async function _pageReady(page: Page, timeout: number): Promise<{ wait: () => Promise<void> }> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  await page.exposeFunction("__dimosOnReady", () => resolve());
+  return { wait: () => _withTimeout(promise, timeout, "page did not report ready") };
+}
+
+function _withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} within ${ms} ms`)), ms); });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
+}
+
+export async function launchHeadless(lifecycle: BrowserLifecycle, options: LaunchOptions): Promise<HeadlessInstance> {
   const { url, timeout = 30000, render = "cpu" } = options;
-  const args = render === "gpu" ? GPU_ARGS : CPU_ARGS;
 
   console.log(`[headless] Launching: render=${render}`);
 
-  const browser = await chromium.launch({
-    headless: false,  // --headless=new passed via args (Playwright's built-in headless uses old mode)
-    channel: LAUNCH_CHANNEL,
-    args,
-  });
+  const browser = await lifecycle.launch(render);
 
   const context = await browser.newContext({ viewport: getViewport(render), deviceScaleFactor: 1 });
   const page = await context.newPage();
   hookPageConsole(page, "[browser]");
 
-  // Set default timeout so waitForFunction picks it up (its third arg is
-  // options, not the second — passing {timeout} as second silently uses
-  // Playwright's 30s default).
+  // Default timeout for Playwright calls on this page.
   context.setDefaultTimeout(timeout);
   page.setDefaultTimeout(timeout);
 
+  const ready = await _pageReady(page, timeout);
   await page.goto(url, { waitUntil: "load", timeout });
-  await page.waitForFunction(
-    () => typeof (window as unknown as Record<string, unknown>).__dimosBridge !== "undefined",
-    undefined,
-    { timeout },
-  );
+  await ready.wait();
 
   console.log("[headless] Engine ready.");
 
@@ -152,14 +189,13 @@ export async function launchHeadless(options: LaunchOptions): Promise<HeadlessIn
 
 // ── Multi-page launcher (single browser, N tabs) ────────────────────────
 
-export async function launchMultiPage(options: MultiPageOptions): Promise<MultiPageInstance> {
+export async function launchMultiPage(lifecycle: BrowserLifecycle, options: MultiPageOptions): Promise<MultiPageInstance> {
   const { url, numPages, timeout = 120_000, render = "cpu" } = options;
-  const args = render === "gpu" ? GPU_ARGS : CPU_ARGS;
   const viewport = getViewport(render);
 
   console.log(`[headless] Multi-page: ${numPages} pages, render=${render}, timeout=${timeout}ms`);
 
-  const browser = await chromium.launch({ headless: false, channel: LAUNCH_CHANNEL, args });
+  const browser = await lifecycle.launch(render);
 
   const pages: Page[] = [];
   const channels: string[] = [];
@@ -176,18 +212,14 @@ export async function launchMultiPage(options: MultiPageOptions): Promise<MultiP
 
     const pageUrl = `${url}?channel=${channel}`;
     console.log(`[headless] Page ${i}: loading...`);
+    const ready = await _pageReady(page, timeout);
     await page.goto(pageUrl, { waitUntil: "load", timeout });
-    await page.waitForFunction(
-      () => typeof (window as unknown as Record<string, unknown>).__dimosBridge !== "undefined",
-      undefined,
-      { timeout },
-    );
+    await ready.wait();
     console.log(`[headless] Page ${i}: ready`);
 
     pages.push(page);
 
-    // Stagger launches to avoid GPU/CPU contention during scene load
-    if (i < numPages - 1) await new Promise((r) => setTimeout(r, 5000));
+    // Pages load one at a time: the next starts once this one is fully ready, avoiding GPU/CPU contention.
   }
 
   console.log(`[headless] All ${numPages} pages ready.`);

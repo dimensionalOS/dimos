@@ -96,7 +96,7 @@ def test_module_env_reaches_blueprint_parser(monkeypatch):
             "MANIPULATIONLOCALIZE__SEGMENTER": "yolo",
         },
     ).configure_launch(proc)
-    parsed = BlueprintConfigParser(xarm_perception_sim).parse(environ=proc.extra_env)
+    parsed = BlueprintConfigParser(xarm_perception_sim.solidify()).parse(environ=proc.extra_env)
     perception = parsed.module_kwargs("manipulationlocalize")
     assert perception["detector"] == "yoloe"
     assert perception["segmenter"] == "yolo"
@@ -106,7 +106,7 @@ def test_module_env_reaches_blueprint_parser(monkeypatch):
 
     mounted = ManipulationModuleConfig(**parsed.module_kwargs("manipulationmodule"))
     assert mounted.model.base_pose.position.z == pytest.approx(0.912)
-    defaults = BlueprintConfigParser(xarm_perception_sim).parse(environ={})
+    defaults = BlueprintConfigParser(xarm_perception_sim.solidify()).parse(environ={})
     default = ManipulationModuleConfig(**defaults.module_kwargs("manipulationmodule"))
     assert default.model.base_pose.position.z == pytest.approx(0.12)
     assert mounted.model.joint_names == default.model.joint_names
@@ -130,11 +130,12 @@ def test_raw_arm_blueprint_configures_its_bridge():
         blueprint=["xarm-sim", "mcp-server"], raw_bridge=True, raw_guide=RAW_ARM_README
     )
     assert env.provides_raw_robot
-    parsed = BlueprintConfigParser(xarm_sim).parse(
+    parsed = BlueprintConfigParser(xarm_sim.solidify()).parse(
         environ={"RAWROBOTBRIDGE__ENDPOINT": "tcp/127.0.0.1:12345"}
     )
     bridge = parsed.module_kwargs("rawrobotbridge")
-    assert bridge["ee_frame"] == "link_tcp" and bridge["gripper_joint"] == "arm/gripper"
+    assert bridge["ee_frame"] == "link_tcp" and bridge["gripper_joint"] == "arm/drive_joint"
+    assert bridge["gripper_range"] == (0.85, 0.0)  # (closed, open) in rad
     assert bridge["endpoint"] == "tcp/127.0.0.1:12345"  # the per-run endpoint still applies
     tasks = parsed.module_kwargs("ControlCoordinator")["tasks"]
     assert any(task["type"] == "eef_twist" for task in tasks)
@@ -233,9 +234,9 @@ def test_launch_and_cleanup(tmp_path, mocker):
     mocker.patch(
         "dimos.evals.environments.live.McpAdapter"
     ).return_value.wait_for_ready.return_value = True
-    store = mocker.patch("dimos.memory.store.sqlite.SqliteStore").return_value
+    store = mocker.Mock()
     env = environment(tracked_bodies=("apple",), disable=("rerun-bridge-module",))
-    mocker.patch.object(env, "_wait_recording", return_value=tmp_path / "memory.db")
+    mocker.patch.object(env, "_wait_recording", return_value=(tmp_path / "memory.db", store))
     ready = mocker.patch.object(env, "wait_ready")
     try:
         result = env.start(("speak-skill",))
@@ -267,9 +268,9 @@ def test_launch_without_mcp_waits_for_the_coordinator(tmp_path, mocker):
     )
     connectable = mocker.patch("dimos.evals.environments.live.wait_connectable")
     mcp = mocker.patch("dimos.evals.environments.live.McpAdapter")
-    mocker.patch("dimos.memory.store.sqlite.SqliteStore")
+    store = mocker.Mock()
     env = MujocoEnvironment(blueprint=["xarm-perception-sim"])
-    mocker.patch.object(env, "_wait_recording", return_value=tmp_path / "memory.db")
+    mocker.patch.object(env, "_wait_recording", return_value=(tmp_path / "memory.db", store))
     mocker.patch.object(env, "wait_ready")
     try:
         result = env.start(())

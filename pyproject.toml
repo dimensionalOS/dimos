@@ -47,6 +47,9 @@ exclude = [
     "**/*.js",
     "**/*.svg",
     "**/*.tcss",
+    # orchestration workflow files (not every Cargo.toml / pyproject.toml)
+    "orchestration/**/*.toml",
+    "robot/**/blueprints/**/*.toml",
     "**/*.pyi",
     "robot/galaxea/r1pro/vendor_setup.sh",
     "robot/manipulators/piper/can_setup.sh",
@@ -76,10 +79,10 @@ name = "dimos"
 authors = [
     {name = "Dimensional Team", email = "build@dimensionalOS.com"},
 ]
-version = "0.0.15"
+version = "0.0.16"
 description = "Powering agentive generalist robotics"
 # tarfile's data extraction filter was backported in 3.10.12 and 3.11.4.
-requires-python = ">=3.10.12,<3.13,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = "Apache-2.0"
 keywords = ["robotics", "ros", "agents", "dimos", "dimensional", "openclaw", "roboclaw", "humanoid", "unitree"]
@@ -92,6 +95,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Application Frameworks",
     "Topic :: Scientific/Engineering :: Image Processing",
@@ -101,12 +106,10 @@ classifiers = [
 ]
 
 dependencies = [
-    "matplotlib>=3.7.1", # Rerun initializes point-cloud colormaps for all streams.
+    "matplotlib>=3.7.1", # control benchmark plots, SVG drawings (memory/vis) and occupancy-map images
     # Transport Protocols
-    "dimos-lcm>=0.1.6",
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
-    "eclipse-zenoh>=1.10.1,<2.0",
-    "PyTurboJPEG==1.8.2",
+    "eclipse-zenoh==1.10.2",
     "imagecodecs>=2024.6.1", # JPEG-XL for CompressedImage
     "jsonlines>=4,<5",
     # Core
@@ -121,6 +124,7 @@ dependencies = [
     "sortedcontainers==2.4.0",
     "pydantic",
     "pydantic-core", # blueprint_config, sensor_msgs/CameraInfo
+    "cel-expr-python==0.1.4", # Orchestrator expressions (orchestration/expressions.py)
     "cbor2>=6.1.5,<7", # RPC and worker-pipe serialization (protocol/encode/cbor.py)
     "python-dotenv",
     "packaging>=24.0",
@@ -131,7 +135,7 @@ dependencies = [
     "annotation-protocol>=1.4.0",
     "lazy_loader",
     "typing_extensions>=4.7; python_version < '3.13'",
-    "tomli>=2.0; python_version < '3.11'", # tomllib fallback (cli/bake/discovery.py)
+    "tomli>=2.0; python_version < '3.11'", # tomllib fallback (orchestration/loader.py)
     "plum-dispatch==2.5.7",
     "GitPython>=3.1.45",
     # Logging
@@ -141,8 +145,9 @@ dependencies = [
     # trackers (perception/drone) are contrib-only. <5 defers the OpenCV 5
     # major bump. See also the opencv-python entry in override-dependencies.
     "opencv-contrib-python>=4.8,<5",
-    "open3d-unofficial-arm>=0.19.0.post9; platform_system == 'Linux' and platform_machine == 'aarch64'",
-    "open3d>=0.18.0; platform_system != 'Linux' or platform_machine != 'aarch64'",
+    # 0.20.0 is the first release with cp313/cp314 wheels and official
+    # linux-aarch64 wheels (manylinux_2_35, so glibc 2.35+ there).
+    "open3d>=0.18.0",
     # CLI
     "pydantic-settings>=2.11.0,<3",
     "textual==3.7.1",
@@ -155,10 +160,6 @@ dependencies = [
     # Used for calculating the occupancy map.
     "numba>=0.60.0", # First version supporting Python 3.12
     "llvmlite>=0.42.0", # Required by numba 0.60+
-    # TODO: rerun shouldn't be required but rn its in core (there is NO WAY to use dimos without rerun rn)
-    # remove this once rerun is optional in core
-    "rerun-sdk==0.32.0",
-    "dimos-viewer==0.32.0a2",
     "toolz>=1.1.0",
     "protobuf>=6.33.5,<7",
     "psutil>=7.0.0",
@@ -166,12 +167,14 @@ dependencies = [
     # (wrong ELF class), which fails to load on aarch64. Fixed from 0.1.7 on.
     "sqlite-vec>=0.1.7",
     "lz4>=4.4.5",
+    "mcap-ros2-support>=0.5",  # ROS 2 (CDR) mcap channels decode from their embedded schema
     "bleak>=3.0.2",
     "cryptography>=46.0.5",
     # DimSim scene client (dimos/simulation/dimsim/scene_client.py) imports `websocket`
     # at module load; DimSim is a non-extra-gated robot connection backend.
     "websocket-client>=1.8",
     "websockets>=16.0", # Rerun viewer bridge (visualization/rerun/websocket_server.py)
+    "simplejpeg==1.10.1",
 ]
 
 
@@ -180,7 +183,7 @@ lcmspy = "dimos.cli.spy.run_spy:lcm_main"
 agentspy = "dimos.cli.agentspy.agentspy:main"
 humancli = "dimos.cli.human.humanclianim:main"
 dimos = "dimos.cli.entry:main"
-rerun-bridge = "dimos.visualization.rerun.bridge:app"
+rerun-bridge = "dimos.cli.entry:rerun_bridge"
 doclinks = "dimos.cli.doclinks:main"
 dtop = "dimos.cli.dtop:main"
 
@@ -205,7 +208,7 @@ spot = [
 
 visualization = [
     "rerun-sdk==0.32.0",
-    "dimos-viewer==0.32.0a2",
+    "dimos-viewer==0.32.0a3",
     # Rerun URDF robot visualization. yourdfpy depends on trimesh[easy],
     # which pulls embreex; embreex has no Linux aarch64 wheel.
     "yourdfpy>=0.0.60; sys_platform != 'linux' or platform_machine != 'aarch64'",
@@ -239,8 +242,6 @@ agents = [
 web = [
     "fastapi>=0.115.6",
     "python-socketio>=5.16.1",  # WebsocketVisModule, also imported by Quest visualization
-    "python-multipart>=0.0.27",
-    "sse-starlette>=2.2.1",
     "starlette>=0.52",  # McpServer request/response types
     "uvicorn>=0.34.0",
     "watchfiles>=1.0",  # the dimos gateway's file watchers
@@ -254,9 +255,7 @@ web = [
 perception = [
     "timm>=1.0.15",  # runtime backbone for the EdgeTAM/sam2 segmentation config
     "edgetam-dimos>=1.0.1",
-    "ultralytics>=8.3.70",
     "Pillow",
-    "lap>=0.5.12",
     "transformers[torch]>=4.53.0,<4.54",
     "huggingface-hub>=0.36",  # OmDet weight download (detection/detectors/omdet.py)
     "safetensors>=0.8",
@@ -273,6 +272,17 @@ perception = [
     "sentencepiece>=0.2.0",
 ]
 
+# The YOLO detectors. Ultralytics and its weights are AGPL-3.0, so this is opt-in:
+# no other extra includes it, `all` neither.
+yolo = [
+    "ultralytics>=8.3.70",
+    "lap>=0.5.12",  # the Ultralytics trackers
+    "clip-anytorch>=2.6",  # clip.tokenize for YOLO-E text prompts
+    # clip-anytorch imports pkg_resources, which setuptools 82 removed. Without the cap
+    # Ultralytics installs its own CLIP fork at run time. Drop the cap with clip-anytorch.
+    "setuptools<82",
+]
+
 unitree = [
     "dimos[base,mapping]",
     "unitree-webrtc-connect>=2.1.2",
@@ -280,8 +290,9 @@ unitree = [
 
 unitree-dds = [
     "dimos[unitree]",
-    "unitree-sdk2py-dimos>=1.0.2",
-    "cyclonedds>=0.10.5",
+    # 1.0.4 is the first release whose messages match the robots' under cyclonedds 11.
+    "unitree-sdk2py-dimos>=1.0.4",
+    "cyclonedds>=11.1.0",
     "mcap>=1.2.0",  # decode Go2 DDS mcap recordings (go2 dds store)
 ]
 
@@ -291,16 +302,17 @@ control = [
     "xarm-python-sdk>=1.17.0",
     "can-motor-control==0.0.12",
     "python-can>=4",
-    "pygame>=2.6.1",
+    "pygame-ce>=2.5.5",
     "xacro",
 ]
 
 # Motion planning and its interactive visualization, without perception or agents.
 planning = [
     "dimos[control]",
-    "drake==1.45.0; sys_platform == 'darwin' and platform_machine != 'aarch64'",
+    "drake==1.45.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version < '3.14'",
+    "drake>=1.47.0; sys_platform == 'darwin' and platform_machine != 'aarch64' and python_version >= '3.14'",
     "drake>=1.40.0; sys_platform != 'darwin' and platform_machine != 'aarch64'",
-    "roboplan>=0.7.0,<0.8.0",
+    "roboplan==0.8.0",
     # Mesh conversion (STL/DAE → OBJ for Drake collision geometry)
     "trimesh",
     "pycollada",
@@ -323,7 +335,6 @@ cpu = [
 ]
 
 cuda = [
-    "cupy-cuda12x==13.6.0; platform_machine == 'x86_64'",
     "onnxruntime-gpu>=1.21; platform_machine == 'x86_64'",  # >=1.21 for onnxruntime.preload_dlls()
     # MeshModule's marching cubes
     "warp-lang>=1.13",
@@ -333,8 +344,7 @@ sim = [
     # Simulation
     "mujoco>=3.3.4",
     "mjcf-to-urdf>=0.1.1",
-    "playground>=0.0.5",
-    "pygame>=2.6.1",
+    "pygame-ce>=2.5.5",
 ]
 
 mapping = [
@@ -360,7 +370,7 @@ drone = [
 ]
 
 dds = [
-    "cyclonedds>=0.10.5",
+    "cyclonedds>=11.1.0",
 ]
 
 webrtc = [
@@ -404,23 +414,21 @@ autofix = ["ruff==0.14.3"]
 # Project deps shared by `tests` and `lint`.
 project-deps = [
     "dimos[web,visualization,webrtc]",
-    # Blackwell (sm_120) needs torch 2.7 from pytorch-cu128. Cap below 2.8.
-    "torch>=2.1,<2.8",
-    "torchvision>=0.16,<0.23",
+    # Blackwell (sm_120) needs the pytorch-cu128 index. 2.11 is the last one published for cu128.
+    "torch>=2.9,<2.12",
+    "torchvision>=0.24,<0.27",
     "langchain==1.2.3",
     "langchain-core==1.3.3",
     "googlemaps>=4.10.0",
     "transformers[torch]==4.53.3",
     "einops>=0.8.1",         # Florence2 trust_remote_code dep (see perception extra)
     "sentencepiece>=0.2.0",  # SigLIP tokenizer dep (see perception extra)
-    "ultralytics>=8.3.70",
     "hydra-core>=1.3.0",
     "openai",
     "moondream",
     "chromadb>=1.0.0",       # spatial-memory tests
     "tokenizers>=0.21",      # spatial-memory tests
     "xacro",
-    "lap>=0.5.12",
     "langchain-openai>=1,<2",
     "ollama>=0.6.0",
     # The generic Damiao whole-body adapter imports upstream types directly.
@@ -468,13 +476,16 @@ tests = [
     # RoboPlan 0.7 splits its bindings into packages. The roboplan meta-package
     # in the manipulation extra includes core, RRT, Cartesian and TOPPRA.
     # Tests-only installs need core for native point-cloud Narrowphase queries.
-    "roboplan-core>=0.7.0,<0.8.0",
+    "roboplan-core==0.8.0",
     "mujoco>=3.3.4",
     "mjcf-to-urdf>=0.1.1",
-    "pygame>=2.6.1",
+    "pygame-ce>=2.5.5",
     "python-can>=4",
     "unitree-webrtc-connect>=2.1.2",
     "viser[urdf]>=1.0.29; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
+    # built from source (docs/usage/transports/dds.md).
+    "cyclonedds>=11.1.0; python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
 
     {include-group = "project-deps"},
 ]
@@ -500,7 +511,7 @@ lint = [
     "pytest==8.3.5",
     "python-can>=4",
     "python-socketio>=5.16.1",
-    "roboplan>=0.7.0,<0.8.0",
+    "roboplan==0.8.0",
     "sounddevice>=0.5.5",
     "trimesh>=4.12",
     "watchdog>=3.0.0",
@@ -519,14 +530,15 @@ lint = [
 # GPU, ROS-dependent integration tests, simulation).
 tests-self-hosted = [
     {include-group = "tests"},
-    "dimos[manipulation,misc,unitree]",
-    # go2 dds store tests decode mcap (pure-Python). The full `unitree-dds` extra
-    # pulls `cyclonedds`, whose wheel needs a CycloneDDS C lib the ros-dev image
-    # doesn't expose to the build — and these tests never open a live DDS link.
+    "dimos[manipulation,misc,unitree,yolo]",
+    # go2 dds store tests decode mcap (pure-Python).
     "mcap>=1.2.0",
     # Needed to compile the in-tree extensions.
     "pybind11>=2.12",
     "dim-odom>=0.4.1",
+    # Needed for ROS Lyrical's generated message modules
+    "empy>=4",
+    "lark>=1.1.1",
 ]
 docs = [
     "mkdocstrings[python]==1.0.7",
@@ -545,9 +557,11 @@ docs = {requires-python = ">=3.11"}
 
 [tool.uv]
 required-version = ">=0.9.25"
+# Rebuild (so setup.py regenerates dimos.msgs.raw) when a message definition changes.
+cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "dimos/messages/**/*.lcm" }, { file = "dimos/messages/generate_python.py" }]
 default-groups = ["tests"]
 exclude-newer = "7 days"
-exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, dimos-lcm = false, lcm = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false }
+exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
 constraint-dependencies = [
     # TODO(PY311): drop this fork. onnxruntime(-gpu) 1.24 dropped cp310
     # wheels, so 3.10 environments resolve 1.23.x (matching what a 3.10
@@ -573,24 +587,33 @@ override-dependencies = [
     # uv picks importlib-metadata>=9 and cascades the otel stack down to 1.11.1,
     # whose stale _pb2.py files crash with protobuf>=6.
     "importlib-metadata<8.8.0",
-    # Force the torch 2.7 line even if a transitive dep asks for newer.
-    "torch>=2.1,<2.8",
-    "torchvision>=0.16,<0.23",
+    # Force the torch 2.9–2.11 lines even if a transitive dep asks for newer.
+    "torch>=2.9,<2.12",
+    "torchvision>=0.24,<0.27",
 ]
 
 [tool.uv.sources]
-# CUDA builds are not published for macOS or non-x86_64 Linux. Those platforms
-# fall back to PyPI.
+# CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
+# back to PyPI. Linux arm64 takes the CPU builds: PyPI's aarch64 torch wheels are
+# CUDA 13 builds that pull in the NVIDIA aarch64 wheels, and the Thor AppImage
+# ships CPU torch next to JetPack's CUDA (packaging/appimage/README.md).
 torch = [
     { index = "pytorch-cu128", marker = "(sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'win32'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" },
 ]
 torchvision = [
     { index = "pytorch-cu128", marker = "(sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'win32'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" },
 ]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.deptry]
@@ -617,10 +640,12 @@ DEP001 = [
     "gi",
     "gs_usb",
     "habitat_sim",
+    "hdas_msg",
     "isaacsim",
     "lcm_msgs",
     "nav_msgs",
     "omni",
+    "pyorbbecsdk",
     "pyzed",
     "rclpy",
     "sensor_msgs",
@@ -639,10 +664,12 @@ DEP003 = [
     "gi",
     "gs_usb",
     "habitat_sim",
+    "hdas_msg",
     "isaacsim",
     "lcm_msgs",
     "nav_msgs",
     "omni",
+    "pyorbbecsdk",
     "pyzed",
     "rclpy",
     "sensor_msgs",
@@ -667,12 +694,11 @@ opencv-contrib-python = "cv2"
 Pillow = "PIL"
 pin = "pinocchio"
 pin-pink = "pink"
-playground = "mujoco_playground"
 plum-dispatch = "plum"
+pygame-ce = "pygame"
 python-can = "can"
 python-dotenv = "dotenv"
 python-socketio = "socketio"
-PyTurboJPEG = "turbojpeg"
 pyyaml = "yaml"
 rerun-sdk = "rerun"
 unitree-sdk2py-dimos = "unitree_sdk2py"
@@ -723,7 +749,7 @@ ignore = [
 "dimos/web/relay_bridge/topic_protocol.py" = ["N815"]
 "dimos/web/relay_bridge/manifest.py" = ["N815"]
 "experimental/gateway/routes/*.py" = ["N815"]
-# Polyfill module: re-exports ROS message types (with a dimos_lcm fallback).
+# Polyfill module: re-exports ROS message types (with a dimos.msgs.raw fallback).
 "dimos/types/ros_polyfill.py" = ["F401"]
 
 [tool.ruff.lint.pydocstyle]
@@ -749,7 +775,7 @@ strict = true
 warn_unused_ignores = false
 untyped_calls_exclude = ["zenoh"]
 explicit_package_bases = true
-exclude = "^dimos/models/Detic(/|$)|.*/test_.|.*/conftest.py*"
+exclude = "^dimos/models/Detic(/|$)|^dimos/msgs/raw/|.*/test_.|.*/conftest.py*"
 
 [[tool.mypy.overrides]]
 module = [
@@ -758,9 +784,10 @@ module = [
     "bosdyn",
     "bosdyn.*",
     "builtin_interfaces.*",
+    "cel_expr_python",
+    "cel_expr_python.*",
     "cyclonedds",
     "cyclonedds.*",
-    "dimos_lcm.*",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",
@@ -772,8 +799,9 @@ module = [
     "h5py.*",
     "mcap",
     "mcap.*",
+    "mcap_ros2.*",
     "mujoco",
-    "mujoco_playground.*",
+    "mujoco.*",
     "nav_msgs.*",
     "openevals.*",
     "pinocchio",
@@ -789,6 +817,8 @@ module = [
     "pydrake.*",
     "pyarrow",
     "pyarrow.*",
+    "pyorbbecsdk",
+    "pyorbbecsdk.*",
     "pyzed",
     "pyzed.*",
     "rclpy.*",
@@ -800,12 +830,12 @@ module = [
     "scservo_sdk",
     "scservo_sdk.*",
     "sensor_msgs.*",
+    "simplejpeg",
     "sqlite_vec",
     "std_msgs.*",
     "tf2_msgs.*",
     "transformers",
     "transformers.*",
-    "turbojpeg",
     "ultralytics.*",
     "unitree_sdk2py.*",
     "viser",
@@ -830,8 +860,20 @@ module = [
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# Generated by setup.py (dimos/messages/generate_python.py) and untyped, so mypy types it as Any.
+module = ["dimos.msgs.raw.*"]
+follow_imports = "skip"
+
+[[tool.mypy.overrides]]
 module = ["pydrake", "pydrake.*"]
 follow_imports = "skip"
+
+# open3d>=0.20 ships stubs that reject valid calls (Tensor without a device,
+# str paths to the io functions), so keep treating it as untyped.
+[[tool.mypy.overrides]]
+module = ["open3d", "open3d.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
 
 [[tool.mypy.overrides]]
 module = ["transformers", "transformers.*"]
@@ -845,9 +887,8 @@ follow_imports = "skip"
 testpaths = ["dimos", "experimental/gateway/tests"]
 env = [
   "GOOGLE_MAPS_API_KEY=AIzafake_google_key",
-  "PYTHONWARNINGS=ignore:cupyx.jit.rawkernel is experimental:FutureWarning",
 ]
-addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or bake_e2e or native_e2e)'"
+addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -885,4 +926,5 @@ ignore = [
     "misc/DimSim/src/engine.js",
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.
     "web/shared/fixtures/manifests.json",
+    "web/shared/fixtures/topics_invalid.json",
 ]

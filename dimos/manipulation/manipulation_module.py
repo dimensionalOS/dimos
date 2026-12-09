@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -30,6 +29,7 @@ from typing import Any, Literal, TypeAlias, get_type_hints
 
 import numpy as np
 from pydantic import Field, TypeAdapter, model_validator
+from reactivex.disposable import Disposable
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.control.components import TaskName
@@ -51,7 +51,8 @@ from dimos.manipulation.manipulation_spec import (
     PlanResult,
     PlanStatus,
 )
-from dimos.manipulation.planning.factory import WorldBackend, create_planning_specs, create_world
+from dimos.manipulation.planning.backends.motion_backend import MotionBackend
+from dimos.manipulation.planning.factory import WorldBackend, create_motion_backend
 from dimos.manipulation.planning.groups.models import PlanningGroup, PlanningGroupSelection
 from dimos.manipulation.planning.groups.utils import (
     filter_joint_state_to_selected_joints,
@@ -65,6 +66,7 @@ from dimos.manipulation.planning.monitor.world_monitor import WorldMonitor
 from dimos.manipulation.planning.planners.config import (
     CartesianPathConfig,
     ManipulationPlannerConfig,
+    RRTConnectPlannerConfig,
 )
 from dimos.manipulation.planning.planners.roboplan_config import RoboPlanPlannerConfig
 from dimos.manipulation.planning.spec.config import RobotModelConfig
@@ -76,15 +78,12 @@ from dimos.manipulation.planning.spec.models import (
     IKResult,
     Obstacle,
     PlanningGroupID,
-    PlanningResult,
-)
-from dimos.manipulation.planning.spec.protocols import (
-    KinematicsSpec,
-    PlannerSpec,
-    TrajectoryParametrizerSpec,
 )
 from dimos.manipulation.planning.trajectory_generator.config import (
     TrajectoryParametrizationConfig,
+)
+from dimos.manipulation.planning.trajectory_generator.parametrizer import (
+    TrajectoryParametrizationError,
 )
 from dimos.manipulation.visualization.config import (
     ManipulationVisualizationConfig,
@@ -98,6 +97,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.manipulation_msgs.GraspCandidateArray import GraspCandidateArray
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -116,6 +116,11 @@ ObstacleShape: TypeAlias = Literal["box", "sphere", "cylinder", "mesh"]
 # replaces this obstacle rather than adding another.
 VOXEL_MAP_OBSTACLE_ID = "mapping/voxel-map"
 
+# Odometry older than this (seconds) leaves the planar base joints out of the
+# model state, so it counts as incomplete. The world monitor allows the model
+# state itself the same age.
+BASE_POSE_MAX_AGE = 1.0
+
 _SHAPE_TO_OBSTACLE_TYPE: dict[str, ObstacleType] = {
     "box": ObstacleType.BOX,
     "sphere": ObstacleType.SPHERE,
@@ -133,7 +138,12 @@ class ManipulationModuleConfig(ModuleConfig):
     visualization: ManipulationVisualizationConfig = Field(
         default_factory=NoManipulationVisualizationConfig
     )
-    planner: ManipulationPlannerConfig = Field(default_factory=RoboPlanPlannerConfig)
+    planner: ManipulationPlannerConfig = Field(
+        default_factory=RoboPlanPlannerConfig,
+        description=(
+            "Joint planner. Omit to use roboplan with RoboPlanWorld or rrt_connect with DrakeWorld."
+        ),
+    )
     trajectory_parametrization: TrajectoryParametrizationConfig | None = Field(
         default=None,
         description=(
@@ -159,14 +169,23 @@ class ManipulationModuleConfig(ModuleConfig):
     default_speed_scale: float = Field(default=1.0, gt=0.0, le=1.0)
     linear_speed_scale: float = Field(default=0.5, gt=0.0, le=1.0)
     execution_timeout: float = Field(default=60.0, gt=0.0)
-    # Coordinator joint name -> model joint name, so a twist base's odometry
-    # joints (chassis/vx, ...) can feed the model's planar base joints.
-    joint_state_aliases: dict[str, str] = Field(default_factory=dict)
     # Trajectory task -> the joints it drives. Empty means the joint trajectory
     # task drives every model joint; joints no task is bound to are preview-only.
     trajectory_tasks: dict[str, list[str]] = Field(default_factory=dict)
     # Planning group -> complete coordinator task name for its scalar gripper.
     gripper_tasks: dict[PlanningGroupID, TaskName] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_planner_for_world(cls, data: Any) -> Any:
+        # DrakeWorld runs only RRT-Connect, so an omitted planner follows the world.
+        if (
+            isinstance(data, dict)
+            and data.get("world_backend") == "drake"
+            and "planner" not in data
+        ):
+            return {**data, "planner": RRTConnectPlannerConfig()}
+        return data
 
     @model_validator(mode="after")
     def _validate_trajectory_tasks(self) -> ManipulationModuleConfig:
@@ -185,20 +204,6 @@ class ManipulationModuleConfig(ModuleConfig):
                 owners[joint] = task
         return self
 
-    @model_validator(mode="after")
-    def _validate_joint_state_aliases(self) -> ManipulationModuleConfig:
-        model_joints = set(self.model.joint_names)
-        if unknown := sorted(set(self.joint_state_aliases.values()) - model_joints):
-            raise ValueError(f"joint_state_aliases targets are not model joints: {unknown}")
-        if shadowed := sorted(set(self.joint_state_aliases) & model_joints):
-            raise ValueError(f"joint_state_aliases sources are model joints: {shadowed}")
-        # Two sources for one model joint: whichever lands later in a JointState
-        # message would win, so the same message could mean two different poses.
-        targets = Counter(self.joint_state_aliases.values())
-        if collided := sorted(name for name, count in targets.items() if count > 1):
-            raise ValueError(f"joint_state_aliases targets are not unique: {collided}")
-        return self
-
 
 class ManipulationModule(Module):
     """Primitive manipulation RPCs; agent skills live in a separate adapter."""
@@ -208,6 +213,8 @@ class ManipulationModule(Module):
 
     # Input: Joint state from coordinator (for world sync)
     coordinator_joint_state: In[JointState]
+    # Input: where a planar-base model's base is; its x, y and yaw joints come from here.
+    odometry: In[Odometry]
     # Input: occupied cells of a mapped workspace, in the planning frame. Each
     # message is a complete map, so it replaces the obstacle rather than adding.
     voxel_map: In[PointCloud2]
@@ -256,12 +263,13 @@ class ManipulationModule(Module):
         self._error_message = ""
         self._state_epoch = 0
         self._started = False
+        # The planar base's [x, y, yaw, x rate, y rate, yaw rate] from odometry,
+        # and the time.monotonic() it arrived at.
+        self._base_state: tuple[list[float], float] | None = None
 
         # Planning components (initialized in start())
         self._world_monitor: WorldMonitor | None = None
-        self._planner: PlannerSpec | None = None
-        self._kinematics: KinematicsSpec | None = None
-        self._trajectory_parametrizer: TrajectoryParametrizerSpec | None = None
+        self._backend: MotionBackend | None = None
 
         # Canonical generated plan for the plan/preview/execute workflow.
         self._pending_plan: GeneratedPlan | None = None
@@ -303,34 +311,25 @@ class ManipulationModule(Module):
             if self.coordinator_joint_state is not None:
                 self.coordinator_joint_state.subscribe(self._on_joint_state)
                 logger.info("Subscribed to coordinator_joint_state port")
+            if self.config.model.model.planar_base is not None:
+                self.register_disposable(Disposable(self.odometry.subscribe(self._on_odometry)))
             logger.info("ManipulationModule started")
         except BaseException:
             self._started = False
             raise
 
     def _initialize_planning(self) -> None:
-        """Initialize world, planner, and trajectory generator."""
-        world = create_world(
-            backend=self.config.world_backend,
-            visualization=self.config.visualization,
-        )
-        planning_specs = create_planning_specs(
-            world=world,
+        """Build the motion backend and the world monitor that feeds it, and start both."""
+        self._backend = create_motion_backend(
             world_backend=self.config.world_backend,
+            world_frame=self.config.world_frame,
             planner=self.config.planner,
             kinematics=self.config.kinematics,
             trajectory_parametrization=self.config.trajectory_parametrization,
+            planning_timeout=self.config.planning_timeout,
         )
-        self._world_monitor = planning_specs.world_monitor
-        self._planner = planning_specs.planner
-        self._kinematics = planning_specs.kinematics
-        self._trajectory_parametrizer = planning_specs.trajectory_parametrizer
-        visualization = create_manipulation_visualization(
-            self.config.visualization,
-            world=world,
-            world_monitor=self._world_monitor,
-            manipulation_module=self,
-        )
+        self._world_monitor = WorldMonitor(self._backend)
+        visualization = create_manipulation_visualization(self.config.visualization)
 
         self._world_monitor.load_model(self.config.model)
 
@@ -381,14 +380,25 @@ class ManipulationModule(Module):
             if self._world_monitor is None:
                 return
 
-            aliases = self.config.joint_state_aliases
-            name_to_idx = {aliases.get(name, name): i for i, name in enumerate(msg.name)}
-            names = self.config.model.joint_names
-            canonical_names = [aliases.get(name, name) for name in msg.name]
+            received, position = list(msg.name), list(msg.position)
+            velocity = list(msg.velocity) if len(msg.velocity) == len(msg.name) else []
+            planar_base = self.config.model.model.planar_base
+            base = self._base_state
             if (
-                len(msg.name) != len(msg.position)
-                or len(set(canonical_names)) != len(canonical_names)
-                or not np.isfinite(msg.position).all()
+                planar_base is not None
+                and base is not None
+                and time.monotonic() - base[1] <= BASE_POSE_MAX_AGE
+            ):
+                base_state = base[0]
+                received += planar_base.joint_names
+                position += base_state[:3]
+                velocity += base_state[3:] if velocity else []
+            name_to_idx = {name: i for i, name in enumerate(received)}
+            names = self.config.model.joint_names
+            if (
+                len(received) != len(position)
+                or len(name_to_idx) != len(received)
+                or not np.isfinite(position).all()
                 or not np.isfinite(msg.ts)
             ):
                 logger.warning("Skipping malformed model state")
@@ -401,10 +411,8 @@ class ManipulationModule(Module):
             state = JointState(
                 ts=msg.ts,
                 name=list(names),
-                position=[msg.position[index] for index in indices],
-                velocity=[msg.velocity[index] for index in indices]
-                if len(msg.velocity) == len(msg.name)
-                else [],
+                position=[position[index] for index in indices],
+                velocity=[velocity[index] for index in indices] if velocity else [],
             )
             self._world_monitor.on_joint_state(state)
             if self._init_joints is None:
@@ -413,6 +421,22 @@ class ManipulationModule(Module):
         except Exception as e:
             logger.error("Joint-state handling failed", error=str(e))
             logger.error(traceback.format_exc())
+
+    def _on_odometry(self, msg: Odometry) -> None:
+        """Keep the planar base's x (m), y (m), yaw (rad) and their rates in the odom frame."""
+        cos_yaw, sin_yaw = math.cos(msg.yaw), math.sin(msg.yaw)
+        vx, vy = msg.twist.linear.x, msg.twist.linear.y
+        self._base_state = (
+            [
+                msg.x,
+                msg.y,
+                msg.yaw,
+                cos_yaw * vx - sin_yaw * vy,
+                sin_yaw * vx + cos_yaw * vy,
+                msg.twist.angular.z,
+            ],
+            time.monotonic(),
+        )
 
     def _tf_publish_loop(self) -> None:
         """Publish TF transforms at 10Hz for EE and extra links."""
@@ -716,25 +740,18 @@ class ManipulationModule(Module):
         return selection, start
 
     def _store_generated_plan(
-        self,
-        group_ids: tuple[PlanningGroupID, ...],
-        result: PlanningResult,
-        planning_epoch: int,
-        speed_scale: float,
+        self, plan: GeneratedPlan, failure: str, planning_epoch: int
     ) -> GeneratedPlan | None:
-        """Validate, materialize, and atomically store a successful planning result."""
-        try:
-            if self._world_monitor is None or self._trajectory_parametrizer is None:
-                raise ValueError("Trajectory parametrizer is not initialized")
-            selection = self._world_monitor.planning_groups.select(group_ids)
-            plan = self._trajectory_parametrizer.materialize_plan(
-                world=self._world_monitor.world,
-                selection=selection,
-                result=result,
-                speed_scale=speed_scale,
-            )
-        except Exception as exc:
-            self._finish(planning_epoch, f"Failed to materialize plan: {exc}")
+        """Store a successful plan as the pending one, or record why planning failed.
+
+        Args:
+            plan: What the motion backend returned.
+            failure: Start of the error message when the plan did not succeed.
+            planning_epoch: The planning request the plan answers.
+        """
+        if not plan.is_success():
+            detail = f": {plan.message}" if plan.message else ""
+            self._finish(planning_epoch, f"{failure}: {plan.status.name}{detail}")
             return None
         return plan if self._finish(planning_epoch, plan=plan) else None
 
@@ -747,21 +764,20 @@ class ManipulationModule(Module):
         speed_scale: float,
     ) -> GeneratedPlan | None:
         """Plan over explicit planning groups and store the resulting plan."""
-        assert self._world_monitor and self._planner
-        result = self._planner.plan_selected_joint_path(
-            world=self._world_monitor.world,
-            selection=self._world_monitor.planning_groups.select(group_ids),
-            start=start,
-            goal=goal,
-            timeout=self.config.planning_timeout,
-        )
-        if not result.is_success():
-            detail = f": {result.message}" if result.message else ""
-            self._finish(planning_epoch, f"Planning failed: {result.status.name}{detail}")
+        assert self._world_monitor and self._backend
+        try:
+            plan = self._backend.plan_to_joints(
+                selection=self._world_monitor.planning_groups.select(group_ids),
+                start=start,
+                goal=goal,
+                speed_scale=speed_scale,
+            )
+        except TrajectoryParametrizationError as exc:
+            self._finish(planning_epoch, f"Failed to materialize plan: {exc}")
             return None
-
-        logger.info("Path generated", waypoint_count=len(result.path), group_ids=group_ids)
-        return self._store_generated_plan(group_ids, result, planning_epoch, speed_scale)
+        if plan.is_success():
+            logger.info("Path generated", waypoint_count=len(plan.path), group_ids=group_ids)
+        return self._store_generated_plan(plan, "Planning failed", planning_epoch)
 
     def _dismiss_preview(self) -> None:
         """Hide the preview ghost if the world supports it."""
@@ -777,7 +793,7 @@ class ManipulationModule(Module):
         check_collision: bool = True,
     ) -> IKResult:
         """Solve planning-group pose targets without planning a joint path."""
-        if self._kinematics is None or self._world_monitor is None:
+        if self._backend is None or self._world_monitor is None:
             return IKResult(status=IKStatus.NO_SOLUTION, message="Planning not initialized")
         if not pose_targets:
             return IKResult(
@@ -785,32 +801,20 @@ class ManipulationModule(Module):
             )
 
         try:
-            stamped_targets = dict(pose_targets)
-            auxiliary_ids = tuple(auxiliary_group_ids)
-            group_ids = tuple(dict.fromkeys((*stamped_targets.keys(), *auxiliary_ids)))
-            target_groups = {
-                self._world_monitor.planning_groups.get(group_id): pose
-                for group_id, pose in stamped_targets.items()
-            }
-            auxiliary_groups = tuple(
-                self._world_monitor.planning_groups.get(group_id) for group_id in auxiliary_ids
-            )
+            group_ids = tuple(dict.fromkeys((*pose_targets.keys(), *auxiliary_group_ids)))
+            selection = self._world_monitor.planning_groups.select(group_ids)
             seed_state = seed
             if seed_state is None:
-                selection = self._world_monitor.planning_groups.select(group_ids)
                 current = self._world_monitor.current_model_joint_state()
                 if not current.name and not current.position:
                     return IKResult(status=IKStatus.NO_SOLUTION, message="No joint state")
                 seed_state = filter_joint_state_to_selected_joints(current, selection.joint_names)
         except (KeyError, ValueError) as exc:
             return IKResult(status=IKStatus.NO_SOLUTION, message=str(exc))
-        if seed_state is None:
-            return IKResult(status=IKStatus.NO_SOLUTION, message="No joint state")
-        return self._kinematics.solve_pose_targets(
-            world=self._world_monitor.world,
-            pose_targets=target_groups,
-            auxiliary_groups=auxiliary_groups,
+        return self._backend.solve_ik(
+            selection=selection,
             seed=seed_state,
+            pose_targets=pose_targets,
             check_collision=check_collision,
         )
 
@@ -858,7 +862,7 @@ class ManipulationModule(Module):
         speed_scale: float | None = None,
     ) -> GeneratedPlan | None:
         """Plan to joint targets and return the exact stored GeneratedPlan."""
-        if self._world_monitor is None or self._planner is None:
+        if self._world_monitor is None or self._backend is None:
             return None
         if not joint_targets:
             return None
@@ -891,13 +895,13 @@ class ManipulationModule(Module):
         speed_scale: float | None = None,
     ) -> GeneratedPlan | None:
         """Plan to pose targets and return the exact stored GeneratedPlan."""
-        if self._world_monitor is None or self._kinematics is None:
+        if self._world_monitor is None or self._backend is None:
             return None
         if not pose_targets:
             return None
         stamped_targets = {
             group_id: PoseStamped(
-                frame_id="world",
+                frame_id=self.config.world_frame,
                 position=pose.position,
                 orientation=pose.orientation,
             )
@@ -935,8 +939,8 @@ class ManipulationModule(Module):
         speed_scale: float | None = None,
         check_collision: bool = True,
     ) -> GeneratedPlan | None:
-        """Generate and store a timed Cartesian plan through PlannerSpec."""
-        if self._world_monitor is None or self._planner is None:
+        """Generate and store a timed Cartesian plan through the motion backend."""
+        if self._world_monitor is None or self._backend is None:
             return None
         if not targets:
             return None
@@ -950,30 +954,19 @@ class ManipulationModule(Module):
             if resolved is None:
                 return None
             selection, start = resolved
-            scaled_config = config.model_copy(
-                update={
-                    "velocity_scale": config.velocity_scale * resolved_speed_scale,
-                    "acceleration_scale": config.acceleration_scale * resolved_speed_scale,
-                }
-            )
-            result = self._planner.plan_cartesian_path(
-                world=self._world_monitor.world,
-                selection=selection,
-                start=start,
-                targets=targets,
-                config=scaled_config,
-                auxiliary_groups=auxiliary_ids,
-                check_collision=check_collision,
-            )
-            if not result.is_success():
-                detail = f": {result.message}" if result.message else ""
-                self._finish(
-                    planning_epoch, f"Cartesian planning failed: {result.status.name}{detail}"
+            try:
+                plan = self._backend.plan_cartesian(
+                    selection=selection,
+                    start=start,
+                    targets=targets,
+                    config=config,
+                    speed_scale=resolved_speed_scale,
+                    check_collision=check_collision,
                 )
+            except TrajectoryParametrizationError as exc:
+                self._finish(planning_epoch, f"Failed to materialize plan: {exc}")
                 return None
-            return self._store_generated_plan(
-                group_ids, result, planning_epoch, resolved_speed_scale
-            )
+            return self._store_generated_plan(plan, "Cartesian planning failed", planning_epoch)
 
     @rpc
     def move_linear(
@@ -982,7 +975,7 @@ class ManipulationModule(Module):
         dy: float = 0.0,
         dz: float = 0.0,
         planning_group: PlanningGroupID | None = None,
-        check_collision: bool = False,
+        check_collision: bool = True,
         speed_scale: float | None = None,
         blocking: bool = True,
         timeout: float | None = None,
@@ -1289,9 +1282,7 @@ class ManipulationModule(Module):
         """Return planning-world obstacle poses keyed by obstacle name."""
         if self._world_monitor is None:
             return {}
-        return {
-            obstacle.name: obstacle.pose for obstacle in self._world_monitor.world.get_obstacles()
-        }
+        return {obstacle.name: obstacle.pose for obstacle in self._world_monitor.get_obstacles()}
 
     @rpc
     def add_obstacle(
@@ -1301,8 +1292,12 @@ class ManipulationModule(Module):
         shape: str,
         dimensions: list[float] | None = None,
         mesh_path: str | None = None,
+        touch_links: list[str] | None = None,
     ) -> str:
-        """Add obstacle: shape='box'|'sphere'|'cylinder'|'mesh'. Returns obstacle_id."""
+        """Add obstacle: shape='box'|'sphere'|'cylinder'|'mesh'. Returns obstacle_id.
+
+        ``touch_links`` are robot links that may touch it, e.g. a base inside a table box.
+        """
         if not self._world_monitor:
             return ""
 
@@ -1322,6 +1317,7 @@ class ManipulationModule(Module):
             pose=PoseStamped(position=pose.position, orientation=pose.orientation),
             dimensions=tuple(dimensions) if dimensions else (),
             mesh_path=mesh_path,
+            touch_links=tuple(touch_links or ()),
         )
         return self._world_monitor.add_obstacle(obstacle)
 
@@ -1426,6 +1422,15 @@ class ManipulationModule(Module):
         )
 
     @rpc
+    def attach_obstacle(
+        self, obstacle_id: str, link: str, touch_links: list[str] | None = None
+    ) -> bool:
+        """Carry an obstacle on a robot link. Attach only after lifting it clear."""
+        if self._world_monitor is None:
+            return False
+        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
+
+    @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle from the planning world."""
         if self._world_monitor is None:
@@ -1510,8 +1515,11 @@ class ManipulationModule(Module):
         with self._command_lock:
             with self._lock:
                 self._started = False
+                executing = self._state is OperationStatus.EXECUTING
             execution_manager = getattr(self, "_execution_manager", None)
-            if execution_manager is not None:
+            # The coordinator may already have closed its RPC service. Only
+            # contact it when this module still owns active or uncertain motion.
+            if execution_manager is not None and executing:
                 cancellation = self.cancel()
                 if cancellation.status in {
                     ExecutionStatus.UNCERTAIN,
@@ -1523,10 +1531,12 @@ class ManipulationModule(Module):
                         "Shutdown could not confirm coordinator trajectory safety: %s",
                         cancellation.message,
                     )
-                execution_manager.close()
             else:
                 epoch, _ = self._invalidate()
+                self._dismiss_preview()
                 self._finish(epoch, self.get_error(), expected=None)
+            if execution_manager is not None:
+                execution_manager.close()
 
         # Stop TF thread
         if self._tf_thread is not None:

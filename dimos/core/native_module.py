@@ -41,6 +41,7 @@ Example usage::
 
 from __future__ import annotations
 
+from collections.abc import Collection
 import enum
 import functools
 import json
@@ -87,6 +88,18 @@ else:
 
 logger = setup_logger()
 
+# Released native binaries pin the SDK independently of this checkout. Keep
+# their known TF startup diagnostics at info until publishers have had time to
+# start, too. Match both target and message so other failures keep their level.
+_TF_STARTUP_GRACE_S = 10.0
+_TF_STARTUP_MESSAGES = {
+    ("dimos_module::tf", "No transform found between frames"),
+    (
+        "dimos_voxel_ray_tracing::module",
+        "No transform within tolerance of the cloud stamp, dropped a cloud.",
+    ),
+}
+
 
 class LogFormat(enum.Enum):
     TEXT = "text"
@@ -117,6 +130,12 @@ _PYTHON_TO_RUST_LEVELS = {
 
 
 _NO_MESSAGE = "<no message>"
+
+
+def prebuilt_native_dir() -> Path | None:
+    """The directory named by DIMOS_NATIVE_DIR. An install keeps its built native modules there."""
+    value = os.environ.get("DIMOS_NATIVE_DIR")
+    return Path(value).expanduser().resolve() if value else None
 
 
 def _check_legacy_cwd(values: Any) -> Any:
@@ -175,8 +194,28 @@ class NativeModuleConfig(ModuleConfig):
                 raise ValueError("executable must stay within the project checkout")
         return self
 
+    def prebuilt_executable(self) -> Path | None:
+        """Where an install keeps this module's binary: <DIMOS_NATIVE_DIR>/<name>/bin/<name>.
+
+        None in a checkout, and for an external binary.
+        """
+        native_dir = prebuilt_native_dir()
+        if native_dir is None or self.source_dir is None:
+            return None
+        name = Path(self.executable).name
+        return native_dir / name / "bin" / name
+
     def resolve_paths(self) -> tuple[str | None, str]:
         """Resolve source builds once; external binary paths do not fetch sources."""
+        prebuilt = self.prebuilt_executable()
+        if prebuilt is not None:
+            if not prebuilt.is_file():
+                raise FileNotFoundError(
+                    f"Native module '{prebuilt.name}' has no prebuilt binary: {prebuilt} "
+                    "is missing. DIMOS_NATIVE_DIR is set, so native modules are not built "
+                    "on this machine."
+                )
+            return str(prebuilt.parent), str(prebuilt)
         if self.source_dir is not None:
             root = get_project_root()
             build_cwd = root / self.source_dir
@@ -193,8 +232,8 @@ class NativeModuleConfig(ModuleConfig):
             )
         return self
 
-    def _ignore_fields(self) -> set[str]:
-        return set(NativeModuleConfig.model_fields) - self.base_fields
+    def _ignore_fields(self, exclude: Collection[str] = ()) -> set[str]:
+        return (set(NativeModuleConfig.model_fields) | set(exclude)) - self.base_fields
 
     def to_config_dict(self) -> dict[str, Any]:
         """Module-specific config fields as a plain dict, for the stdin JSON."""
@@ -207,9 +246,9 @@ class NativeModuleConfig(ModuleConfig):
             if k not in ignore_fields and (v is not None or k in self.base_fields)
         }
 
-    def to_cli_args(self) -> list[str]:
-        """Convert subclass config fields to CLI args (--name value)."""
-        ignore_fields = self._ignore_fields()
+    def to_cli_args(self, exclude: Collection[str] = ()) -> list[str]:
+        """Convert subclass config fields to CLI args (--name value); ``exclude`` names fields sent elsewhere."""
+        ignore_fields = self._ignore_fields(exclude)
         args: list[str] = []
         for f in self.__class__.model_fields:
             if f in ignore_fields:
@@ -317,22 +356,55 @@ class NativeModule(Module):
         cmd = [self._executable]
         for name, topic_str in topics.items():
             cmd.extend([f"--{name}", topic_str])
-        cmd.extend(self.config.to_cli_args())
+        cmd.extend(self.config.to_cli_args(self._launch_section_fields()))
         cmd.extend(self.config.extra_args)
         return cmd
 
     def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
-        config_dict = self.config.to_config_dict()
+        # Fields a launch section carries stay out of the config.
+        config_dict = {
+            k: v
+            for k, v in self.config.to_config_dict().items()
+            if k not in self._launch_section_fields()
+        }
+        if "frame_id_prefix" in self.config.base_fields:
+            # The namespace lives in the instance name, so send the resolved prefix.
+            config_dict["frame_id_prefix"] = self.frame_id_prefix or None
+        sections = self._launch_sections()
         blob: dict[str, Any] = {
+            "traits": list(sections),
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
+            **sections,
         }
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
+
+    @property
+    def _sends_the_launch_line(self) -> bool:
+        """Whether the process gets the stdin launch line: when asked, and always for a module with a launch section, which reaches it no other way."""
+        return self.config.stdin_config or any(
+            "native_launch_section" in vars(base) for base in type(self).__mro__
+        )
+
+    def _launch_sections(self) -> dict[str, Any]:
+        """Each base's own ``native_launch_section`` (name -> section), most basic first; the names are the launch's traits, which its Rust ``#[module(traits(...))]`` must match."""
+        sections: dict[str, Any] = {}
+        for base in reversed(type(self).__mro__):
+            if "native_launch_section" in vars(base):
+                sections.update(vars(base)["native_launch_section"](self))
+        return sections
+
+    @classmethod
+    def _launch_section_fields(cls) -> frozenset[str]:
+        """The config fields a base's launch section carries (its ``native_launch_fields``), which leave the config."""
+        return frozenset().union(
+            *(vars(base).get("native_launch_fields", ()) for base in cls.__mro__)
+        )
 
     @rpc
     def start(self) -> None:
@@ -351,7 +423,7 @@ class NativeModule(Module):
 
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
+        stdin_blob = self._stdin_blob(topics) if self._sends_the_launch_line else None
 
         env = self._spawn_env()
         cwd = self._cwd or str(Path(self._executable).resolve().parent)
@@ -496,6 +568,7 @@ class NativeModule(Module):
     ) -> None:
         if stream is None:
             return
+        startup_deadline = time.monotonic() + _TF_STARTUP_GRACE_S
         default_log_fn = getattr(logger, level)
         for raw in stream:
             line = raw.decode("utf-8", errors="replace").rstrip()
@@ -514,6 +587,12 @@ class NativeModule(Module):
                         if msg_level
                         else level
                     )
+                    if (
+                        method == "warning"
+                        and (data.get("target"), message) in _TF_STARTUP_MESSAGES
+                        and time.monotonic() < startup_deadline
+                    ):
+                        method = "info"
                     getattr(logger, method)(message, module=self._module_label, pid=pid, **data)
                     continue
                 except (json.JSONDecodeError, TypeError, AttributeError):
@@ -522,6 +601,10 @@ class NativeModule(Module):
         stream.close()
 
     def _maybe_build(self) -> None:
+        # An install runs the binary it ships. resolve_paths() checked that it is there.
+        if self.config.prebuilt_executable() is not None:
+            return
+
         exe = Path(self._executable)
 
         if self.config.build_command is None:

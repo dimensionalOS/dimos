@@ -12,13 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""World Monitor - keeps WorldSpec synchronized with real robot state and obstacles."""
+"""World Monitor - keeps a motion backend in step with the real robot state and obstacles."""
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import replace
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.manipulation.planning.groups.identifiers import assert_valid_group_id
@@ -31,25 +32,21 @@ from dimos.manipulation.planning.spec.models import (
     VisualizationSession,
     VisualizationStateFrame,
 )
-from dimos.manipulation.planning.spec.protocols import VisualizationSpec, WorldSpec
+from dimos.manipulation.planning.spec.protocols import VisualizationSpec
 from dimos.manipulation.planning.spec.validation import PreparedRobotModel, prepare_robot_model
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.manipulation_msgs.GraspCandidateArray import GraspCandidateArray
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Sequence
 
-    import numpy as np
-    from numpy.typing import NDArray
-
+    from dimos.manipulation.planning.backends.motion_backend import MotionBackend
     from dimos.manipulation.planning.spec.config import RobotModelConfig
     from dimos.manipulation.planning.spec.models import (
         CollisionObjectMessage,
-        JointPath,
         Obstacle,
         PlanningGroupID,
     )
@@ -59,14 +56,17 @@ logger = setup_logger()
 
 
 class WorldMonitor:
-    """Manages WorldSpec with state/obstacle monitors. Thread-safe via RLock."""
+    """Feed a motion backend the robot's joint state and obstacles, and mirror them in a viewer.
+
+    Thread-safe via RLock. Obstacles reach the viewer only after the backend accepts them.
+    """
 
     def __init__(
         self,
-        world: WorldSpec,
+        backend: MotionBackend,
         visualization: VisualizationSpec | None = None,
     ) -> None:
-        self._world = world
+        self._backend = backend
         self._visualization = visualization
         self._lock = threading.RLock()
         # Keep renderer mutations and periodic publishes ordered.  Cancellation is
@@ -74,6 +74,10 @@ class WorldMonitor:
         self._visualization_lock = threading.RLock()
         self._prepared_model: PreparedRobotModel | None = None
         self._planning_groups = PlanningGroupRegistry()
+        # Every obstacle the backend holds, by name, as it was handed over.
+        self._obstacles: dict[str, Obstacle] = {}
+        # Names of the obstacles a robot link carries.
+        self._attached: set[str] = set()
         self._state_monitor: RobotStateMonitor | None = None
         self._latest_joint_state: JointState | None = None
         self._obstacle_monitor: WorldObstacleMonitor | None = None
@@ -84,13 +88,13 @@ class WorldMonitor:
     # Model Management
 
     def load_model(self, config: RobotModelConfig) -> None:
-        """Load the one logical robot model."""
+        """Load the one robot model into the backend and register its planning groups."""
         with self._lock:
             if self._prepared_model is not None:
                 raise ValueError("A model is already loaded")
             self._validate_planning_group_config(config)
             prepared = prepare_robot_model(config)
-            self._world.load_model(prepared)
+            self._backend.load_model(prepared)
             self._prepared_model = prepared
             self._planning_groups = PlanningGroupRegistry(config.planning_groups)
 
@@ -123,56 +127,105 @@ class WorldMonitor:
 
     # Obstacle Management
 
-    def add_obstacle(self, obstacle: Obstacle) -> str:
-        """Add an obstacle and visualize it only when the world accepts it."""
+    def get_obstacles(self) -> list[Obstacle]:
+        """Return every obstacle the backend holds, as it was handed over."""
         with self._lock:
-            obstacle_id = self._world.add_obstacle(obstacle)
-            if not obstacle_id:
+            return deepcopy(list(self._obstacles.values()))
+
+    def add_obstacle(self, obstacle: Obstacle) -> str:
+        """Add an obstacle and show it; return its name, or "" if that name is taken.
+
+        Raises:
+            ValueError: The backend refuses the obstacle; nothing changes.
+        """
+        with self._lock:
+            if not self._backend.add_obstacle(obstacle):
                 return ""
+            self._obstacles[obstacle.name] = deepcopy(obstacle)
             if self._visualization is not None:
                 try:
-                    self._visualization.add_vis_obstacle(obstacle_id, obstacle)
+                    self._visualization.add_vis_obstacle(obstacle.name, obstacle)
                 except Exception:
-                    logger.exception("Obstacle visualization add failed for '%s'", obstacle_id)
-            return obstacle_id
+                    logger.exception("Obstacle visualization add failed for '%s'", obstacle.name)
+            return obstacle.name
 
     def remove_obstacle(self, obstacle_id: str) -> bool:
-        """Remove an obstacle."""
+        """Remove the named obstacle; False if there is none."""
         with self._lock:
-            removed = self._world.remove_obstacle(obstacle_id)
-            if removed and self._visualization is not None:
+            removed = self._backend.remove_obstacle(obstacle_id)
+            if not removed:
+                return False
+            self._obstacles.pop(obstacle_id, None)
+            self._attached.discard(obstacle_id)
+            if self._visualization is not None:
                 try:
                     self._visualization.remove_vis_obstacle(obstacle_id)
                 except Exception:
                     logger.exception("Obstacle visualization remove failed for '%s'", obstacle_id)
-            return removed
+            return True
+
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        with self._lock:
+            if not self._backend.attach_obstacle(obstacle_id, link, touch_links):
+                return False
+            self._attached.add(obstacle_id)
+            return True
+
+    def _show_obstacle_pose(self, obstacle_id: str) -> None:
+        """Call under ``self._lock``."""
+        if self._visualization is None:
+            return
+        try:
+            pose = self._backend.get_obstacle_pose(obstacle_id)
+            if pose is not None:
+                self._visualization.update_vis_obstacle_pose(obstacle_id, pose)
+        except Exception:
+            logger.exception("Obstacle visualization update failed for '%s'", obstacle_id)
 
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
-        """Update an obstacle through the authoritative planning-world mutation path."""
+        """Move the named obstacle, keeping its shape; False if there is none.
+
+        Raises:
+            ValueError: The backend refuses the moved obstacle; nothing changes.
+        """
         with self._lock:
-            updated = self._world.update_obstacle_pose(obstacle_id, pose)
-            if updated and self._visualization is not None:
+            current = self._obstacles.get(obstacle_id)
+            if current is None:
+                return False
+            moved = replace(current, pose=pose)
+            if not self._backend.replace_obstacle(moved):
+                return False
+            self._obstacles[obstacle_id] = deepcopy(moved)
+            if self._visualization is not None:
                 try:
                     self._visualization.update_vis_obstacle_pose(obstacle_id, pose)
                 except Exception:
                     logger.exception("Obstacle visualization update failed for '%s'", obstacle_id)
-            return updated
+            return True
 
     def update_obstacle(self, obstacle: Obstacle) -> bool:
-        """Replace an obstacle and then forward the accepted value to visualization."""
+        """Swap the obstacle with the same name for this one; False if there is none.
+
+        Raises:
+            ValueError: The backend refuses the new obstacle; the old one stays.
+        """
         with self._lock:
-            updated = self._world.update_obstacle(obstacle)
-            if updated and self._visualization is not None:
+            if not self._backend.replace_obstacle(obstacle):
+                return False
+            self._obstacles[obstacle.name] = deepcopy(obstacle)
+            if self._visualization is not None:
                 try:
                     self._visualization.update_vis_obstacle(obstacle)
                 except Exception:
                     logger.exception("Obstacle visualization update failed for '%s'", obstacle.name)
-            return updated
+            return True
 
     def clear_obstacles(self) -> None:
         """Remove all obstacles."""
         with self._lock:
-            self._world.clear_obstacles()
+            self._backend.clear_obstacles()
+            self._obstacles.clear()
+            self._attached.clear()
             if self._obstacle_monitor is not None:
                 self._obstacle_monitor.clear_tracking()
             if self._visualization is not None:
@@ -206,7 +259,7 @@ class WorldMonitor:
                 return
             config = self.get_model_config()
             monitor = RobotStateMonitor(
-                world=self._world,
+                backend=self._backend,
                 lock=self._lock,
                 joint_names=config.joint_names,
             )
@@ -283,11 +336,7 @@ class WorldMonitor:
     def get_current_joint_state(self) -> JointState | None:
         """Get current joint state. Returns None if not yet received."""
         with self._lock:
-            if self._state_monitor is not None:
-                return JointState(self._latest_joint_state) if self._latest_joint_state else None
-            # Fall back to world's live context when no monitor is running.
-            ctx = self._world.get_live_context()
-            return self._world.get_joint_state(ctx)
+            return JointState(self._latest_joint_state) if self._latest_joint_state else None
 
     def current_model_joint_state(self, max_age: float = 1.0) -> JointState:
         """Return the fresh canonical model state."""
@@ -346,133 +395,72 @@ class WorldMonitor:
             return self._state_monitor.is_state_stale(max_age)
         return True
 
-    # Context Management
-
-    @contextmanager
-    def scratch_context(self) -> Generator[Any, None, None]:
-        """Thread-safe scratch context for planning."""
-        with self._world.scratch_context() as ctx:
-            yield ctx
-
-    def get_live_context(self) -> Any:
-        """Get live context. Prefer scratch_context() for planning."""
-        return self._world.get_live_context()
-
     # Collision Checking
 
     def is_state_valid(self, joint_state: JointState) -> bool:
-        """Check if configuration is collision-free."""
-        return self._world.check_config_collision_free(joint_state)
-
-    def is_path_valid(self, path: JointPath, step_size: float = 0.05) -> bool:
-        """Check if path is collision-free with interpolation.
+        """Check that the robot touches neither itself nor an obstacle.
 
         Args:
-            path: List of JointState waypoints
-            step_size: Max step size for interpolation in native joint coordinates
-
-        Returns:
-            True if entire path is collision-free
+            joint_state: Every model joint by name.
         """
-        if len(path) < 2:
-            return len(path) == 0 or self._world.check_config_collision_free(path[0])
-
-        # Check each edge
-        for i in range(len(path) - 1):
-            if not self._world.check_edge_collision_free(path[i], path[i + 1], step_size):
-                return False
-
-        return True
-
-    def get_min_distance(self) -> float:
-        """Get minimum distance to obstacles for current state."""
-        with self._world.scratch_context() as ctx:
-            return self._world.get_min_distance(ctx)
+        return self._backend.is_collision_free(joint_state)
 
     # Kinematics
-
-    def get_ee_pose(self, joint_state: JointState | None = None) -> PoseStamped:
-        """Get end-effector pose. Uses current state if joint_state is None."""
-        group_id = self._planning_groups.primary_pose_group_id()
-        if group_id is None:
-            raise ValueError("Model has no unique pose-targetable planning group")
-        return self.get_group_ee_pose(group_id, joint_state)
 
     def get_group_ee_pose(
         self, group_id: PlanningGroupID, joint_state: JointState | None = None
     ) -> PoseStamped:
-        """Get planning-group tip pose. Uses current robot state if joint_state is None."""
-        self._planning_groups.get(group_id)
-        with self._world.scratch_context() as ctx:
-            if joint_state is None:
-                if self._state_monitor is not None and self.is_state_stale():
-                    raise ValueError("Current model state is stale")
-                joint_state = self.get_current_joint_state()
-                if joint_state is None:
-                    raise ValueError("Current model state is unavailable")
-            self._world.set_joint_state(ctx, joint_state)
+        """Find where a planning group's tip is, in the world frame.
 
-            pose = self._world.get_group_ee_pose(ctx, group_id)
-            pose.ts = joint_state.ts
-            return pose
+        Args:
+            group_id: A planning group with a tip link.
+            joint_state: Every model joint by name. None uses the latest joint
+                state, and raises ValueError if it is stale or missing.
+        """
+        group = self._planning_groups.get(group_id)
+        if joint_state is None:
+            if self._state_monitor is not None and self.is_state_stale():
+                raise ValueError("Current model state is stale")
+            joint_state = self.get_current_joint_state()
+            if joint_state is None:
+                raise ValueError("Current model state is unavailable")
+        if group.tip_link is None:
+            raise ValueError(f"Planning group '{group_id}' has no tip link")
+        return self._backend.get_link_pose(group.tip_link, joint_state)
 
     def get_link_pose(
         self, link_name: str, joint_state: JointState | None = None
     ) -> PoseStamped | None:
-        """Get arbitrary link pose as PoseStamped.
+        """Find where a robot link is, in the world frame; None for an unknown link or no state.
 
         Args:
-            link_name: Name of the link in the URDF
-            joint_state: Joint state to use (uses current if None)
+            link_name: A link of the robot model.
+            joint_state: Every model joint by name. None uses the latest joint state.
         """
-        with self._world.scratch_context() as ctx:
-            if joint_state is None:
-                joint_state = self.get_current_joint_state()
-            if joint_state is None:
-                return None
-            self._world.set_joint_state(ctx, joint_state)
-            try:
-                mat = self._world.get_link_pose(ctx, link_name)
-            except KeyError:
-                logger.warning(f"Link '{link_name}' not found in model")
-                return None
-
-            pos = mat[:3, 3]
-            rot = mat[:3, :3]
-            quat = Quaternion.from_rotation_matrix(rot)
-            return PoseStamped(
-                ts=joint_state.ts,
-                frame_id="world",
-                position=[float(pos[0]), float(pos[1]), float(pos[2])],
-                orientation=[float(quat.x), float(quat.y), float(quat.z), float(quat.w)],
-            )
-
-    def get_jacobian(self, joint_state: JointState) -> NDArray[np.float64]:
-        """Get 6xN Jacobian matrix."""
-        group_id = self._planning_groups.primary_pose_group_id()
-        if group_id is None:
-            raise ValueError("Model has no unique pose-targetable planning group")
-        return self.get_group_jacobian(group_id, joint_state)
-
-    def get_group_jacobian(
-        self, group_id: PlanningGroupID, joint_state: JointState
-    ) -> NDArray[np.float64]:
-        """Get 6xN planning-group Jacobian matrix."""
-        self._planning_groups.get(group_id)
-        with self._world.scratch_context() as ctx:
-            self._world.set_joint_state(ctx, joint_state)
-            return self._world.get_group_jacobian(ctx, group_id)
+        if joint_state is None:
+            joint_state = self.get_current_joint_state()
+        if joint_state is None:
+            return None
+        try:
+            return self._backend.get_link_pose(link_name, joint_state)
+        except KeyError:
+            logger.warning("Link not found in model", link=link_name)
+            return None
 
     # Lifecycle
 
     def finalize(
         self, visualization: VisualizationSpec | None = None, *, operator: object | None = None
     ) -> None:
-        """Finalize the world and initialize visualization before later mutations."""
+        """Start the viewer on the loaded model and its planning groups.
+
+        Args:
+            visualization: Viewer to use; None keeps the one given at construction.
+            operator: Plan and execute controls the viewer may call back into.
+        """
         session: VisualizationSession | None = None
         attached_visualization: VisualizationSpec | None = None
         with self._lock:
-            self._world.finalize()
             if visualization is not None:
                 self._visualization = visualization
             attached_visualization = self._visualization
@@ -484,14 +472,8 @@ class WorldMonitor:
                     ),
                     operator=operator,
                 )
-            logger.info("World finalized")
         if attached_visualization is not None and session is not None:
             attached_visualization.initialize(session)
-
-    @property
-    def is_finalized(self) -> bool:
-        """Check if world is finalized."""
-        return self._world.is_finalized
 
     # Visualization
 
@@ -511,6 +493,9 @@ class WorldMonitor:
         if self._visualization is not None:
             with self._visualization_lock:
                 self._visualization.update_state(self.visualization_state_frame())
+            with self._lock:
+                for obstacle_id in self._attached:
+                    self._show_obstacle_pose(obstacle_id)
 
     def cancel_preview_animation(self) -> None:
         """Cancel active visualization preview animation."""
@@ -569,13 +554,6 @@ class WorldMonitor:
             except Exception as e:
                 logger.debug(f"Visualization publish failed: {e}")
             time.sleep(period)
-
-    # Direct World Access
-
-    @property
-    def world(self) -> WorldSpec:
-        """Get underlying WorldSpec. Not thread-safe for modifications."""
-        return self._world
 
     @property
     def visualization(self) -> VisualizationSpec | None:
