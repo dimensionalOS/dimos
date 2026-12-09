@@ -265,15 +265,26 @@ class _Loop(TfModule):
     config: _LoopConfig
 
 
-def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> None:
-    atoms = [
+def _loop_atoms(publish_dynamic_tf: bool) -> "list[BlueprintAtom]":
+    return [
         replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
-        for atom in autoconnect(Arm.blueprint().namespace("left"), _Loop.blueprint())
+        for atom in autoconnect(
+            Arm.blueprint(publish_dynamic_tf=publish_dynamic_tf).namespace("left"),
+            _Loop.blueprint(),
+        )
         .solidify()
         .active_blueprints
     ]
+
+
+def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> None:
     with pytest.raises(ValueError, match="'left/arm/base/forearm' has several parents"):
-        TfModule.blueprint_checks(atoms)
+        TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=True))
+
+
+def test_a_moving_joint_is_left_to_another_module_unless_it_publishes_dynamic_tf() -> None:
+    # The arm's forearm joint is not its edge, so the other module may parent the forearm.
+    TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=False))
 
 
 class _Clock:
@@ -487,7 +498,8 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
         # A camera has no joints, so everything it publishes goes out on tf_static and tf.
         assert checked[f"{_WRIST}/wristcamera"] == published == _CAMERA_STATIC_EDGES
         static = {(t.frame_id, t.child_frame_id) for t in arm.static_transforms()}
-        assert static < checked["left/arm"]
+        # Without publish_dynamic_tf its moving joints are another module's, so it declares only what it publishes.
+        assert static == checked["left/arm"]
     finally:
         arm.stop()
         camera.stop()

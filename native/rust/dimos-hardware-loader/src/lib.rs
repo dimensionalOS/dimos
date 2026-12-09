@@ -30,7 +30,7 @@ pub use fetch::{
     check_namespace, frame_namespaces, Added, Composed, FetchError, HardwareUsds, Options, Waiting,
 };
 pub use files::{HardwareFiles, FILES};
-pub use model::{Hardware, HardwareUsd, TfEdge};
+pub use model::{Hardware, HardwareUsd, JointPoser, TfEdge};
 pub use runtime::HARDWARE_MODULE;
 pub use wire::HardwareFileChannels;
 
