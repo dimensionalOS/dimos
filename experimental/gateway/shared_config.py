@@ -21,7 +21,7 @@ import functools
 from pathlib import Path
 from typing import Any
 
-from dimos import desktop_settings
+from dimos.utils import desktop_settings
 
 
 @dataclass(frozen=True)

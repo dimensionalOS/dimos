@@ -16,11 +16,8 @@ import os
 from pathlib import Path
 import sys
 
-from dimos import (
-    DIMOS_PROJECT_ROOT as DIMOS_PROJECT_ROOT,
-    IS_CHECKOUT as IS_CHECKOUT,
-    desktop_settings,
-)
+from dimos import DIMOS_PROJECT_ROOT as DIMOS_PROJECT_ROOT, IS_CHECKOUT as IS_CHECKOUT
+from dimos.utils import desktop_settings
 
 try:
     # Not a dependency, just the best way to get config path if available.

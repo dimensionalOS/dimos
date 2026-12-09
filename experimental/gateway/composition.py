@@ -72,17 +72,6 @@ FIELDS: dict[str, dict[str, str]] = {
 }
 # (class, field) left out, and why; empty: everything stored is served
 NOT_SERIALIZED: dict[tuple[str, str], str] = {}
-# every BlueprintProtocol method: a call on a node, as {method: its arguments}
-OPERATIONS = (
-    "remappings",
-    "namespace",
-    "transports",
-    "global_config",
-    "disabled_modules",
-    "hosted",
-    "requirements",
-    "configurators",
-)
 ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
 
 
@@ -293,9 +282,7 @@ def _call(operation: Any) -> dict[str, Any]:
         return {method: _namespace(args[0], kwargs.get("shared", ()), kwargs.get("share_tf", True))}
     if method in ("requirements", "configurators"):
         return {method: tagged(args)}
-    raise UnsupportedError(
-        f"no serialization for the blueprint call .{method}(): name it in OPERATIONS and serialize it"
-    )
+    raise UnsupportedError(f"no serialization for the blueprint call .{method}(): serialize it")
 
 
 def _peel_namespaces(
@@ -552,4 +539,4 @@ def to_yaml(tree: Any) -> str:
 
     Dumper.add_representer(list, short_list)
     Dumper.add_representer(dict, mapping)
-    return str(yaml.dump(shared(tree, None), Dumper=Dumper, sort_keys=False, width=120))
+    return str(yaml.dump(shared(tree, None), Dumper=Dumper, sort_keys=False))

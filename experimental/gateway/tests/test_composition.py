@@ -38,13 +38,24 @@ from experimental.gateway import constants
 from experimental.gateway.composition import (
     FIELDS,
     NOT_SERIALIZED,
-    OPERATIONS,
     UnsupportedError,
     composition,
     tagged,
     to_yaml,
 )
 from experimental.gateway.state import State
+
+# every BlueprintProtocol method, each a call the serializer writes on a node
+OPERATIONS = (
+    "remappings",
+    "namespace",
+    "transports",
+    "global_config",
+    "disabled_modules",
+    "hosted",
+    "requirements",
+    "configurators",
+)
 
 CLASSES = {
     **{name: getattr(blueprints, name) for name in FIELDS if hasattr(blueprints, name)},
