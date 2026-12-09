@@ -171,7 +171,7 @@ def test_the_tree_reads_as_the_code_wrote_it() -> None:
     # Camera.blueprint(...), its class's streams and config, and every call made on it in the order the code makes them
     assert (camera["module"], camera["name"]) == (f"{__name__}.Camera", "camera")
     assert camera["kwargs"]["mode"] == "video"
-    assert camera["kwargs"]["calibration"] == {"$type": "pathlib.PosixPath", "value": "front.yaml"}
+    assert camera["kwargs"]["calibration"] == {"$type": "pathlib.Path", "value": "front.yaml"}
     assert camera["kwargs"]["api_key"] == constants.HIDDEN
     assert camera["streams"] == {
         "image": {"direction": "out", "type": "int"},

@@ -131,8 +131,8 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
     if isinstance(value, Path):
         from experimental.gateway.introspect import catalog_value
 
-        # a packaged (LFS) path by its name: reading it would fetch the file
-        return {"$type": _path(type(value)), "value": str(catalog_value(value)[0])}
+        # a packaged (LFS) path by its name: reading it would fetch the file; as code writes the type (its class moves between Python versions)
+        return {"$type": "pathlib.Path", "value": str(catalog_value(value)[0])}
     if isinstance(value, Mapping):
         if all(isinstance(key, str) for key in value):
             return fields(value)
