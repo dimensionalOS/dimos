@@ -13,14 +13,6 @@
 // limitations under the License.
 
 //! Which frames to detect and where.
-//!
-//! Until a tag is seen, whole frames at the search rate. Once tags are seen, frames at the track
-//! rate, each searched only in a window around the last frame's tags, with a whole frame still at
-//! the search rate for tags entering elsewhere. A window missing any tracked tag sends the next
-//! frame whole, and frames drop back to the search rate once no tag has been seen for `GRACE_S`.
-//! Stamps are capture times, and one earlier than the last (a restarted replay) counts as late
-//! enough. A frame within half a frame of its due time passes, so a rate equal to the camera's
-//! keeps every frame despite stamp jitter.
 
 use crate::detect::{Observation, Window};
 
@@ -69,6 +61,7 @@ impl Tracker {
 
     /// Whether a frame captured at `stamp` goes on to detection.
     pub fn pass(&mut self, stamp: f64) -> bool {
+        // due within half a frame counts, so a rate equal to the camera's keeps every frame
         let half_frame = self
             .offered
             .map_or(0.0, |last| ((stamp - last) / 2.0).max(0.0));
@@ -118,6 +111,7 @@ impl Tracker {
     }
 }
 
+/// A stamp earlier than the last, as on a restarted replay, counts as elapsed.
 fn elapsed(last: Option<f64>, stamp: f64, interval_s: f64) -> bool {
     last.is_none_or(|last| stamp - last >= interval_s || stamp < last)
 }
@@ -158,11 +152,9 @@ mod tests {
     fn tag(id: u32, x: f64, y: f64) -> Observation {
         Observation {
             id,
-            hamming: 0,
             corners_px: [[x, y], [x + 40.0, y], [x + 40.0, y + 40.0], [x, y + 40.0]],
             camera_from_tag: Isometry3::identity(),
             covariance: None,
-            reprojection_px: 0.0,
             side_px: 40.0,
         }
     }

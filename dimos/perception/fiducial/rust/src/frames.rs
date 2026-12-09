@@ -30,23 +30,34 @@ pub struct Gray {
     pub frame_id: String,
 }
 
+/// Capture time of `image`, seconds.
+pub fn image_stamp(image: &Image) -> f64 {
+    image.header.stamp.sec as f64 + image.header.stamp.nsec as f64 * 1e-9
+}
+
+/// Capture time of `packet`, seconds.
+pub fn video_stamp(packet: &CompressedVideo) -> f64 {
+    packet.timestamp.sec as f64 + packet.timestamp.nanosec as f64 * 1e-9
+}
+
 /// The frame's luma, from a mono8, rgb8, bgr8, rgba8 or bgra8 image.
 pub fn from_image(image: &Image) -> Result<Gray, String> {
-    let (width, height, step) = (
-        image.width as usize,
-        image.height as usize,
-        image.step as usize,
-    );
+    let [width, height, step] =
+        [image.width, image.height, image.step].map(|size| usize::try_from(size).unwrap_or(0));
     let channels = match image.encoding.as_str() {
         "mono8" => 1,
         "rgb8" | "bgr8" => 3,
         "rgba8" | "bgra8" => 4,
         other => return Err(format!("unsupported image encoding {other:?}")),
     };
-    if step < width * channels || image.data.len() < step * height {
+    let empty = width == 0 || height == 0;
+    if empty || step < width * channels || image.data.len() < step * height {
         return Err(format!(
-            "{width}x{height} {} image with step {step} has {} bytes",
+            "{}x{} {} image with step {} has {} bytes",
+            image.width,
+            image.height,
             image.encoding,
+            image.step,
             image.data.len()
         ));
     }
@@ -70,7 +81,7 @@ pub fn from_image(image: &Image) -> Result<Gray, String> {
         pixels,
         width,
         height,
-        stamp: image.header.stamp.sec as f64 + image.header.stamp.nsec as f64 * 1e-9,
+        stamp: image_stamp(image),
         frame_id: image.header.frame_id.clone(),
     })
 }
@@ -79,19 +90,23 @@ pub fn from_image(image: &Image) -> Result<Gray, String> {
 pub struct VideoDecoder {
     /// The decoder for the stream's format, made on its first packet.
     decoder: Option<(String, decoder::Video)>,
-    frame: frame::Video,
+    /// The last picture decoded.
+    picture: frame::Video,
+    /// Where the decoder writes, swapped with `picture` once it holds one.
+    scratch: frame::Video,
 }
 
 impl VideoDecoder {
     pub fn new() -> Self {
         Self {
             decoder: None,
-            frame: frame::Video::empty(),
+            picture: frame::Video::empty(),
+            scratch: frame::Video::empty(),
         }
     }
 
-    /// The packet's picture as luma, None for a packet without one.
-    pub fn decode(&mut self, packet: &CompressedVideo) -> Result<Option<Gray>, String> {
+    /// Whether `packet` gave a picture, which [`Self::luma`] reads until the next packet.
+    pub fn decode(&mut self, packet: &CompressedVideo) -> Result<bool, String> {
         if self
             .decoder
             .as_ref()
@@ -103,17 +118,25 @@ impl VideoDecoder {
         decoder
             .send_packet(&Packet::copy(&packet.data))
             .map_err(|e| e.to_string())?;
-        let mut luma = None;
-        while decoder.receive_frame(&mut self.frame).is_ok() {
-            luma = Some(luma_of(&self.frame)?);
+        let mut decoded = false;
+        // a receive that finds no picture clears the frame it was given
+        while decoder.receive_frame(&mut self.scratch).is_ok() {
+            std::mem::swap(&mut self.picture, &mut self.scratch);
+            decoded = true;
         }
-        Ok(luma.map(|(pixels, width, height)| Gray {
+        Ok(decoded)
+    }
+
+    /// The last picture's luma, stamped as `packet`, the one that gave it.
+    pub fn luma(&self, packet: &CompressedVideo) -> Result<Gray, String> {
+        let (pixels, width, height) = luma_of(&self.picture)?;
+        Ok(Gray {
             pixels,
             width,
             height,
-            stamp: packet.timestamp.sec as f64 + packet.timestamp.nanosec as f64 * 1e-9,
+            stamp: video_stamp(packet),
             frame_id: packet.frame_id.clone(),
-        }))
+        })
     }
 }
 
@@ -159,5 +182,19 @@ fn luma_of(frame: &frame::Video) -> Result<(Vec<u8>, usize, usize), String> {
 impl Default for VideoDecoder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_without_pixels_is_refused() {
+        let image = Image {
+            encoding: "mono8".into(),
+            ..Default::default()
+        };
+        assert!(from_image(&image).is_err());
     }
 }

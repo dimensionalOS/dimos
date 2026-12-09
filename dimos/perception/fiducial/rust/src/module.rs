@@ -13,10 +13,6 @@
 // limitations under the License.
 
 //! `fiducial_detector`: tag36h11 detections with poses in the camera optical frame.
-//!
-//! Frames come from `image` or `video` (decoded on its own thread). Detection takes the newest
-//! frame and drops stale ones. Frames pass at `search_rate_hz` until a tag is seen, then at
-//! `track_rate_hz` around the tags (see [`crate::tracking`]).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
@@ -38,12 +34,12 @@ use tracing::{info, warn};
 
 use crate::camera::intrinsics;
 use crate::detect::{Observation, Rejected, Settings, TagDetector};
-use crate::frames::{from_image, Gray, VideoDecoder};
+use crate::frames::{from_image, image_stamp, video_stamp, Gray, VideoDecoder};
 use crate::tracking::{Region, Tracker};
 
 const STATS_EVERY: Duration = Duration::from_secs(10);
 const THROTTLE: Duration = Duration::from_secs(5);
-/// Video packets waiting for the decoder; past this they are dropped.
+/// Video packets waiting for the decoder, more are dropped.
 const VIDEO_QUEUE: usize = 120;
 
 #[native_config]
@@ -132,14 +128,14 @@ impl FiducialDetector {
 
 /// The module's work without its ports.
 pub struct Pipeline {
-    shared: Arc<Shared>,
-    frames: watch::Sender<Option<Arc<Gray>>>,
+    intake: Intake,
     video: SyncSender<CompressedVideo>,
     threads: Vec<JoinHandle<()>>,
 }
 
 struct Shared {
-    frames_received: AtomicUsize,
+    /// Frames the rate gate let through since the last stats line.
+    frames_passed: AtomicUsize,
     tracker: Mutex<Tracker>,
     camera: Mutex<Option<Camera>>,
     dropped_packets: AtomicUsize,
@@ -152,6 +148,29 @@ struct Camera {
     intrinsics: Result<CameraIntrinsics, String>,
 }
 
+/// Where frames enter: the rate gate, then the slot the detect thread takes the newest frame from.
+#[derive(Clone)]
+struct Intake {
+    shared: Arc<Shared>,
+    frames: watch::Sender<Option<Arc<Gray>>>,
+}
+
+impl Intake {
+    /// Makes the frame captured at `stamp` and hands it on, if the rate gate lets it through.
+    fn offer(&self, stamp: f64, frame: impl FnOnce() -> Result<Gray, String>) {
+        if !self.shared.tracker.lock().unwrap().pass(stamp) {
+            return;
+        }
+        match frame() {
+            Ok(frame) => {
+                self.frames.send_replace(Some(Arc::new(frame)));
+                self.shared.frames_passed.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(error) => warn_throttled!(THROTTLE, %error, "frame not used"),
+        }
+    }
+}
+
 impl Pipeline {
     pub fn start(
         config: &Config,
@@ -159,7 +178,7 @@ impl Pipeline {
         runtime: tokio::runtime::Handle,
     ) -> Self {
         let shared = Arc::new(Shared {
-            frames_received: AtomicUsize::new(0),
+            frames_passed: AtomicUsize::new(0),
             tracker: Mutex::new(Tracker::new(config.search_rate_hz, config.track_rate_hz)),
             camera: Mutex::new(None),
             dropped_packets: AtomicUsize::new(0),
@@ -174,9 +193,9 @@ impl Pipeline {
         };
         let (frames, latest) = watch::channel(None);
         let (video, packets) = sync_channel::<CompressedVideo>(VIDEO_QUEUE);
-        let decode_frames = frames.clone();
-        let decode_shared = Arc::clone(&shared);
-        let detect_shared = Arc::clone(&shared);
+        let intake = Intake { shared, frames };
+        let decode_intake = intake.clone();
+        let detect_shared = Arc::clone(&intake.shared);
         let threads = vec![
             std::thread::Builder::new()
                 .name("fiducial-decode".into())
@@ -184,15 +203,10 @@ impl Pipeline {
                     let mut decoder = VideoDecoder::new();
                     for packet in packets {
                         match decoder.decode(&packet) {
-                            Ok(Some(frame))
-                                if decode_shared.tracker.lock().unwrap().pass(frame.stamp) =>
-                            {
-                                decode_frames.send_replace(Some(Arc::new(frame)));
-                                decode_shared
-                                    .frames_received
-                                    .fetch_add(1, Ordering::Relaxed);
+                            Ok(true) => {
+                                decode_intake.offer(video_stamp(&packet), || decoder.luma(&packet))
                             }
-                            Ok(_) => {}
+                            Ok(false) => {}
                             Err(error) => {
                                 warn_throttled!(THROTTLE, %error, "video packet not decoded")
                             }
@@ -206,35 +220,27 @@ impl Pipeline {
                 .expect("spawn the detect thread"),
         ];
         Self {
-            shared,
-            frames,
+            intake,
             video,
             threads,
         }
     }
 
     pub fn on_image(&self, msg: &Image) {
-        let stamp = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 * 1e-9;
-        if !self.shared.tracker.lock().unwrap().pass(stamp) {
-            return;
-        }
-        match from_image(msg) {
-            Ok(frame) => {
-                self.frames.send_replace(Some(Arc::new(frame)));
-                self.shared.frames_received.fetch_add(1, Ordering::Relaxed);
-            }
-            Err(error) => warn_throttled!(THROTTLE, %error, "image not used"),
-        }
+        self.intake.offer(image_stamp(msg), || from_image(msg));
     }
 
     pub fn on_video(&self, msg: CompressedVideo) {
         if let Err(TrySendError::Full(_)) = self.video.try_send(msg) {
-            self.shared.dropped_packets.fetch_add(1, Ordering::Relaxed);
+            self.intake
+                .shared
+                .dropped_packets
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn on_camera_info(&self, info: CameraInfo) {
-        let mut camera = self.shared.camera.lock().unwrap();
+        let mut camera = self.intake.shared.camera.lock().unwrap();
         if camera
             .as_ref()
             .is_some_and(|c| same_calibration(&c.info, &info))
@@ -253,12 +259,11 @@ impl Pipeline {
 
     pub fn stop(self) {
         let Self {
-            frames,
+            intake,
             video,
             threads,
-            ..
         } = self;
-        drop((frames, video));
+        drop((intake, video));
         for thread in threads {
             let _ = thread.join();
         }
@@ -283,13 +288,53 @@ fn same_calibration(a: &CameraInfo, b: &CameraInfo) -> bool {
     )
 }
 
-#[derive(Default)]
+/// Counts since the last stats line.
 struct Stats {
+    since: Instant,
     frames: usize,
     whole_frames: usize,
     tags: usize,
     rejected: Rejected,
-    detect_s: f64,
+    detect: Duration,
+}
+
+impl Stats {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            frames: 0,
+            whole_frames: 0,
+            tags: 0,
+            rejected: Rejected::default(),
+            detect: Duration::ZERO,
+        }
+    }
+
+    fn record(&mut self, region: Region, tags: usize, rejected: Rejected, detect: Duration) {
+        self.frames += 1;
+        self.whole_frames += usize::from(region == Region::Full);
+        self.tags += tags;
+        self.rejected += rejected;
+        self.detect += detect;
+    }
+
+    /// One stats line every `STATS_EVERY`, then the counts start over.
+    fn log_if_due(&mut self, shared: &Shared) {
+        if self.since.elapsed() < STATS_EVERY {
+            return;
+        }
+        info!(
+            frames_passed = shared.frames_passed.swap(0, Ordering::Relaxed),
+            frames = self.frames,
+            whole_frames = self.whole_frames,
+            tags = self.tags,
+            rejected = ?self.rejected,
+            packets_dropped = shared.dropped_packets.swap(0, Ordering::Relaxed),
+            detect_ms = self.detect.as_secs_f64() * 1000.0 / self.frames.max(1) as f64,
+            "fiducial detection"
+        );
+        *self = Self::new();
+    }
 }
 
 fn run_detector(
@@ -299,93 +344,84 @@ fn run_detector(
     output: &Output<Detection3DArray>,
     runtime: &tokio::runtime::Handle,
 ) {
-    let tag_size_m = settings.tag_size_m;
     let mut detector = TagDetector::new(settings);
-    let mut stats = Stats::default();
-    let mut window = Instant::now();
+    let mut stats = Stats::new();
     while runtime.block_on(frames.changed()).is_ok() {
         let Some(frame) = frames.borrow_and_update().clone() else {
             continue;
         };
-        let Some(camera) = shared.camera.lock().unwrap().clone() else {
-            warn_throttled!(THROTTLE, "no CameraInfo yet, frames skipped");
+        let camera = shared.camera.lock().unwrap().clone();
+        let Some(msg) = detect_frame(
+            &frame,
+            camera.as_ref(),
+            &shared.tracker,
+            &mut detector,
+            &mut stats,
+        ) else {
             continue;
         };
-        let Ok(intrinsics) = &camera.intrinsics else {
-            continue;
-        };
-        if (camera.info.width as usize, camera.info.height as usize) != (frame.width, frame.height)
-        {
-            warn_throttled!(
-                THROTTLE,
-                frame = %format!("{}x{}", frame.width, frame.height),
-                camera_info = %format!("{}x{}", camera.info.width, camera.info.height),
-                "frame size differs from CameraInfo, frames skipped"
-            );
-            continue;
-        }
-        let region = shared
-            .tracker
-            .lock()
-            .unwrap()
-            .region(frame.stamp, frame.width, frame.height);
-        let started = Instant::now();
-        let found = match region {
-            Region::Full => detector.detect(
-                &frame.pixels,
-                frame.width,
-                frame.height,
-                frame.width,
-                intrinsics,
-            ),
-            Region::Window(window) => {
-                detector.detect_window(&frame.pixels, frame.width, window, intrinsics)
-            }
-        };
-        let (observations, rejected) = match found {
-            Ok(found) => found,
-            Err(error) => {
-                warn_throttled!(THROTTLE, %error, "detection failed");
-                continue;
-            }
-        };
-        stats.detect_s += started.elapsed().as_secs_f64();
-        shared
-            .tracker
-            .lock()
-            .unwrap()
-            .record(frame.stamp, region, &observations);
-        stats.frames += 1;
-        stats.whole_frames += usize::from(region == Region::Full);
-        stats.tags += observations.len();
-        stats.rejected.hamming += rejected.hamming;
-        stats.rejected.small += rejected.small;
-        stats.rejected.no_pose += rejected.no_pose;
-        stats.rejected.reprojection += rejected.reprojection;
-        let frame_id = if camera.info.header.frame_id.is_empty() {
-            frame.frame_id.clone()
-        } else {
-            camera.info.header.frame_id.clone()
-        };
-        let msg = detections_message(&observations, &frame_id, frame.stamp, tag_size_m);
         if runtime.block_on(output.publish(&msg)).is_err() {
             return;
         }
-        if window.elapsed() >= STATS_EVERY {
-            info!(
-                frames_received = shared.frames_received.swap(0, Ordering::Relaxed),
-                frames = stats.frames,
-                whole_frames = stats.whole_frames,
-                tags = stats.tags,
-                rejected = ?stats.rejected,
-                packets_dropped = shared.dropped_packets.swap(0, Ordering::Relaxed),
-                detect_ms = stats.detect_s * 1000.0 / stats.frames.max(1) as f64,
-                "fiducial detection"
-            );
-            stats = Stats::default();
-            window = Instant::now();
-        }
+        stats.log_if_due(shared);
     }
+}
+
+/// The frame's detections, None when it has no usable calibration to be searched under.
+fn detect_frame(
+    frame: &Gray,
+    camera: Option<&Camera>,
+    tracker: &Mutex<Tracker>,
+    detector: &mut TagDetector,
+    stats: &mut Stats,
+) -> Option<Detection3DArray> {
+    let Some(camera) = camera else {
+        warn_throttled!(THROTTLE, "no CameraInfo yet, frames skipped");
+        return None;
+    };
+    let intrinsics = camera.intrinsics.as_ref().ok()?;
+    if (camera.info.width as usize, camera.info.height as usize) != (frame.width, frame.height) {
+        warn_throttled!(
+            THROTTLE,
+            frame = %format!("{}x{}", frame.width, frame.height),
+            camera_info = %format!("{}x{}", camera.info.width, camera.info.height),
+            "frame size differs from CameraInfo, frames skipped"
+        );
+        return None;
+    }
+    let region = tracker
+        .lock()
+        .unwrap()
+        .region(frame.stamp, frame.width, frame.height);
+    let started = Instant::now();
+    let found = match region {
+        Region::Full => detector.detect(frame, intrinsics),
+        Region::Window(window) => detector.detect_window(frame, window, intrinsics),
+    };
+    let detect = started.elapsed();
+    let (observations, rejected) = match found {
+        Ok(found) => found,
+        Err(error) => {
+            warn_throttled!(THROTTLE, %error, "detection failed");
+            return None;
+        }
+    };
+    tracker
+        .lock()
+        .unwrap()
+        .record(frame.stamp, region, &observations);
+    stats.record(region, observations.len(), rejected, detect);
+    let frame_id = if camera.info.header.frame_id.is_empty() {
+        &frame.frame_id
+    } else {
+        &camera.info.header.frame_id
+    };
+    Some(detections_message(
+        &observations,
+        frame_id,
+        frame.stamp,
+        detector.tag_size_m(),
+    ))
 }
 
 /// One message per processed frame, empty when it held no tags.
@@ -457,7 +493,9 @@ pub fn detections_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detect::tests::{pinhole, render, settings, tilted_tag, HEIGHT, TAG_SIZE_M, WIDTH};
+    use crate::detect::tests::{
+        gray, pinhole, render, settings, tilted_tag, HEIGHT, TAG_SIZE_M, WIDTH,
+    };
     use crate::lcm_msgs::builtin_interfaces::Time as VideoTime;
     use rusty_h264_common::YuvFrame;
     use rusty_h264_encoder::{Encoder, EncoderConfig};
@@ -490,12 +528,8 @@ mod tests {
                 data: encoder.encode(&picture),
                 format: "h264".into(),
             };
-            frames.push(
-                decoder
-                    .decode(&packet)
-                    .unwrap()
-                    .expect("one picture per packet"),
-            );
+            assert!(decoder.decode(&packet).unwrap(), "one picture per packet");
+            frames.push(decoder.luma(&packet).unwrap());
         }
         let image = Image {
             header: Header {
@@ -515,15 +549,7 @@ mod tests {
         let intrinsics = intrinsics(&info).unwrap();
         let mut detector = TagDetector::new(settings());
         for frame in frames {
-            let (observations, _) = detector
-                .detect(
-                    &frame.pixels,
-                    frame.width,
-                    frame.height,
-                    frame.width,
-                    &intrinsics,
-                )
-                .unwrap();
+            let (observations, _) = detector.detect(&frame, &intrinsics).unwrap();
             let msg = detections_message(&observations, &frame.frame_id, frame.stamp, TAG_SIZE_M);
             assert_eq!(msg.header.frame_id, "front_camera_optical");
             assert_eq!(msg.header.stamp.sec, 100);
@@ -533,7 +559,61 @@ mod tests {
             let p = &tag.bbox.center.position;
             let error = (nalgebra::Vector3::new(p.x, p.y, p.z) - truth.translation.vector).norm();
             assert!(error < 0.01, "{error} m");
+            let q = &tag.bbox.center.orientation;
+            let rotation = nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+                q.w, q.x, q.y, q.z,
+            ));
+            let angle = rotation.angle_to(&truth.rotation).to_degrees();
+            assert!(angle < 1.0, "{angle} deg");
             assert_eq!(tag.results[0].pose.pose, tag.bbox.center);
+            let covariance = &tag.results[0].pose.covariance;
+            for (row, column) in [
+                (0, 0),
+                (1, 1),
+                (2, 2),
+                (3, 3),
+                (4, 4),
+                (5, 5),
+                (0, 4),
+                (2, 3),
+            ] {
+                let (a, b) = (covariance[row * 6 + column], covariance[column * 6 + row]);
+                assert!((a - b).abs() <= 1e-9 * a.abs(), "{row},{column}: {a} {b}");
+                assert!(row != column || a > 0.0, "{row}: {a}");
+            }
+            // depth is the least certain of the three positions
+            assert!(covariance[14] > covariance[0] && covariance[14] > covariance[7]);
         }
+    }
+
+    #[test]
+    fn a_frame_is_searched_under_its_calibration_then_tracked_in_a_window() {
+        let mut info = pinhole();
+        info.header.frame_id = "calibrated".into();
+        let luma = render(&info, &tilted_tag());
+        let camera = Camera {
+            intrinsics: intrinsics(&info),
+            info,
+        };
+        let tracker = Mutex::new(Tracker::new(2.0, 30.0));
+        let mut detector = TagDetector::new(settings());
+        let mut stats = Stats::new();
+        let mut detect = |frame: &Gray, camera: Option<&Camera>| {
+            detect_frame(frame, camera, &tracker, &mut detector, &mut stats)
+        };
+
+        let first = gray(luma.clone(), 100.0);
+        assert!(detect(&first, None).is_none());
+        let other_size = Gray {
+            width: WIDTH / 2,
+            ..gray(Vec::new(), 100.0)
+        };
+        assert!(detect(&other_size, Some(&camera)).is_none());
+
+        let found = detect(&first, Some(&camera)).unwrap();
+        let tracked = detect(&gray(luma, 100.033), Some(&camera)).unwrap();
+        assert_eq!(found.header.frame_id, "calibrated");
+        assert_eq!((found.detections.len(), tracked.detections.len()), (1, 1));
+        assert_eq!((stats.frames, stats.whole_frames), (2, 1));
     }
 }

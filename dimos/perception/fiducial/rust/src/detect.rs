@@ -19,6 +19,9 @@ use locus_core::pose::estimate_tag_pose;
 use locus_core::{CameraIntrinsics, Detector, ImageView};
 use nalgebra::{Isometry3, Matrix3, Matrix6, Translation3, UnitQuaternion, Vector3};
 
+use crate::camera::LOCUS_PIXEL_OFFSET;
+use crate::frames::Gray;
+
 /// Detector settings. Every value comes from the module config.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -37,15 +40,12 @@ pub struct Settings {
 #[derive(Clone, Debug)]
 pub struct Observation {
     pub id: u32,
-    pub hamming: u32,
     /// Corners in pixels with centers at integers: top-left, top-right, bottom-right, bottom-left of the tag.
     pub corners_px: [[f64; 2]; 4],
     /// The tag in the camera optical frame: x right, y up, z out of the tag's face.
     pub camera_from_tag: Isometry3<f64>,
     /// Pose covariance in the camera frame, ROS order (x, y, z, rotation about x, y, z).
     pub covariance: Option<[[f64; 6]; 6]>,
-    /// RMS distance between the corners and the pose's projection of them.
-    pub reprojection_px: f64,
     /// Mean side length in pixels.
     pub side_px: f64,
 }
@@ -57,6 +57,15 @@ pub struct Rejected {
     pub small: usize,
     pub no_pose: usize,
     pub reprojection: usize,
+}
+
+impl std::ops::AddAssign for Rejected {
+    fn add_assign(&mut self, other: Self) {
+        self.hamming += other.hamming;
+        self.small += other.small;
+        self.no_pose += other.no_pose;
+        self.reprojection += other.reprojection;
+    }
 }
 
 /// A rectangle of a frame, pixels.
@@ -83,8 +92,62 @@ impl TagDetector {
         Self { detector, settings }
     }
 
-    /// Tags in a row-major 8-bit grayscale frame seen through `intrinsics` (see [`crate::camera::intrinsics`]).
+    pub fn tag_size_m(&self) -> f64 {
+        self.settings.tag_size_m
+    }
+
+    /// Tags in `frame` seen through `intrinsics` (see [`crate::camera::intrinsics`]).
     pub fn detect(
+        &mut self,
+        frame: &Gray,
+        intrinsics: &CameraIntrinsics,
+    ) -> Result<(Vec<Observation>, Rejected), String> {
+        self.detect_view(
+            &frame.pixels,
+            frame.width,
+            frame.height,
+            frame.width,
+            intrinsics,
+        )
+    }
+
+    /// Tags inside `window` of `frame`, corners in frame pixels.
+    pub fn detect_window(
+        &mut self,
+        frame: &Gray,
+        window: Window,
+        intrinsics: &CameraIntrinsics,
+    ) -> Result<(Vec<Observation>, Rejected), String> {
+        if window.x + window.width > frame.width || window.y + window.height > frame.height {
+            return Err(format!(
+                "{window:?} is outside a {}x{} frame",
+                frame.width, frame.height
+            ));
+        }
+        let shifted = CameraIntrinsics {
+            cx: intrinsics.cx - window.x as f64,
+            cy: intrinsics.cy - window.y as f64,
+            ..*intrinsics
+        };
+        let start = window.y * frame.width + window.x;
+        let (mut observations, rejected) = self.detect_view(
+            &frame.pixels[start..],
+            window.width,
+            window.height,
+            frame.width,
+            &shifted,
+        )?;
+        for tag in &mut observations {
+            for corner in &mut tag.corners_px {
+                corner[0] += window.x as f64;
+                corner[1] += window.y as f64;
+            }
+        }
+        Ok((observations, rejected))
+    }
+
+    /// Tags in `height` rows of `width` 8-bit pixels, each row `stride` after the last.
+    fn detect_view(
         &mut self,
         pixels: &[u8],
         width: usize,
@@ -135,50 +198,15 @@ impl TagDetector {
             let rotation = pose.quaternion() * flip_y_and_z();
             observations.push(Observation {
                 id: candidate.id,
-                hamming: candidate.hamming,
-                corners_px: corners.map(|[x, y]| [x - 0.5, y - 0.5]),
+                corners_px: corners.map(|[x, y]| [x - LOCUS_PIXEL_OFFSET, y - LOCUS_PIXEL_OFFSET]),
                 camera_from_tag: Isometry3::from_parts(
                     Translation3::from(pose.translation()),
                     rotation,
                 ),
                 covariance: covariance
                     .map(|body| camera_covariance(&pose.rotation_matrix(), &body)),
-                reprojection_px,
                 side_px,
             });
-        }
-        Ok((observations, rejected))
-    }
-
-    /// Tags inside `window` of a row-major frame `width` pixels wide, corners in frame pixels.
-    pub fn detect_window(
-        &mut self,
-        pixels: &[u8],
-        width: usize,
-        window: Window,
-        intrinsics: &CameraIntrinsics,
-    ) -> Result<(Vec<Observation>, Rejected), String> {
-        if window.x + window.width > width {
-            return Err(format!("{window:?} is outside a frame {width} pixels wide"));
-        }
-        let shifted = CameraIntrinsics {
-            cx: intrinsics.cx - window.x as f64,
-            cy: intrinsics.cy - window.y as f64,
-            ..*intrinsics
-        };
-        let start = window.y * width + window.x;
-        let (mut observations, rejected) = self.detect(
-            pixels.get(start..).unwrap_or_default(),
-            window.width,
-            window.height,
-            width,
-            &shifted,
-        )?;
-        for tag in &mut observations {
-            for corner in &mut tag.corners_px {
-                corner[0] += window.x as f64;
-                corner[1] += window.y as f64;
-            }
         }
         Ok((observations, rejected))
     }
@@ -251,6 +279,17 @@ pub(crate) mod tests {
             info.K[0] * x * scale + info.K[2],
             info.K[4] * y * scale + info.K[5],
         ]
+    }
+
+    /// `pixels` as a frame of the test camera.
+    pub(crate) fn gray(pixels: Vec<u8>, stamp: f64) -> Gray {
+        Gray {
+            pixels,
+            width: WIDTH,
+            height: HEIGHT,
+            stamp,
+            frame_id: "image".into(),
+        }
     }
 
     /// The tag with a one-cell white margin on a gray background, splatted from dense samples of its plane.
@@ -332,9 +371,9 @@ pub(crate) mod tests {
         let truth = tilted_tag();
         let mut detector = TagDetector::new(settings());
         for info in [pinhole, fisheye] {
-            let image = render(&info, &truth);
+            let image = gray(render(&info, &truth), 0.0);
             let (observations, rejected) = detector
-                .detect(&image, WIDTH, HEIGHT, WIDTH, &intrinsics(&info).unwrap())
+                .detect(&image, &intrinsics(&info).unwrap())
                 .unwrap();
             assert_eq!(rejected, Rejected::default(), "{}", info.distortion_model);
             assert_eq!(observations.len(), 1, "{}", info.distortion_model);
@@ -378,7 +417,7 @@ pub(crate) mod tests {
                 height: ys.iter().copied().fold(0.0, f64::max) as usize + 64 - y,
             };
             let (windowed, _) = detector
-                .detect_window(&image, WIDTH, window, &intrinsics(&info).unwrap())
+                .detect_window(&image, window, &intrinsics(&info).unwrap())
                 .unwrap();
             assert_eq!(windowed.len(), 1, "{}", info.distortion_model);
             assert_eq!(windowed[0].id, 7);
