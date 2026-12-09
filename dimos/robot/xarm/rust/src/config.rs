@@ -43,6 +43,8 @@ pub struct Config {
     /// Joint targets are refused once this many readings in a row are missed.
     #[validate(range(min = 1))]
     pub stale_after_readings: u32,
+    /// Steer by the joint angles on tf (another module's estimate) instead of the encoders.
+    pub joints_from_tf: bool,
     /// Each arm joint's tf edge and placement, in the arm's order, to read where the joints are back from tf.
     pub tf_joints: Vec<TfJoint>,
     /// The gripper's drive_joint angle when closed (rad), from the USD's joint limit.

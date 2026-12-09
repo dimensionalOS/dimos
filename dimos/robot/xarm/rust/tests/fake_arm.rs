@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use dimos_xarm::arm::Arm;
 use dimos_xarm::config::Config;
 use dimos_xarm::driver::{gripper_rad, Command, Driver, Reading, Sink};
+use dimos_xarm::estimate::Encoders;
 use dimos_xarm::protocol::{self, reg};
 
 #[derive(Debug, Default)]
@@ -203,6 +204,7 @@ fn config() -> Config {
         "reply_timeout_s": NEVER_S,
         "enable_timeout_s": NEVER_S,
         "gripper_closed_rad": 0.85,
+        "joints_from_tf": false,
         "tf_joints": [],
         "read_hz": 200.0,
         "gripper_read_hz": 100.0,
@@ -376,15 +378,6 @@ fn nan_and_out_of_range_values_are_refused() {
     assert!(driver.command(fast).is_err());
     let arm = arm.lock().unwrap();
     assert!(arm.servo_targets.is_empty() && arm.speeds.is_empty());
-}
-
-/// No estimator: every command goes by the encoders.
-struct Encoders;
-
-impl dimos_xarm::estimate::Estimate for Encoders {
-    fn angles(&mut self) -> Option<Vec<f64>> {
-        None
-    }
 }
 
 /// An estimator that says every joint is at `angles`.

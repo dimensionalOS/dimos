@@ -16,10 +16,10 @@
 
 use std::collections::BTreeSet;
 
-use dimos_module::nalgebra::{Matrix4, Quaternion, UnitQuaternion, Vector3};
+use dimos_module::nalgebra::{Matrix4, Quaternion, Unit, UnitQuaternion, Vector3};
 use openusd::{gf, sdf, usd};
 use openusd_schemas::geom::{XformOpKind, Xformable, XformableExt};
-use openusd_schemas::physics::{self, desc};
+use openusd_schemas::physics::{self, desc, JointAxis};
 
 use super::model::{frame_path, matrix_of, placement, prims, RIGID_BODY_API};
 use super::{failed, Result};
@@ -42,6 +42,27 @@ pub(crate) struct Joint {
     pub child: String,
     pub translation: Vector3<f64>,
     pub rotation: UnitQuaternion<f64>,
+    /// How a revolute or prismatic joint moves its child; None for every other edge.
+    pub moving: Option<Moving>,
+}
+
+/// A joint position's effect: a turn about (or a slide along) `axis`, in the child's frame, by the position.
+#[derive(Clone, Debug)]
+pub(crate) struct Moving {
+    /// Its prim's name: what joint_state calls it, under the hardware's namespace.
+    pub name: String,
+    pub axis: Unit<Vector3<f64>>,
+    pub prismatic: bool,
+    pub mimic: Option<Mimic>,
+}
+
+/// A joint that follows another (PhysxMimicJointAPI): it sits where position + gearing * leader + offset = 0.
+#[derive(Clone, Debug)]
+pub(crate) struct Mimic {
+    /// The leader joint's prim name.
+    pub leader: String,
+    pub gearing: f64,
+    pub offset: f64,
 }
 
 /// Every joint of the stage, then a fixed joint for each nested body no joint holds.
@@ -173,6 +194,7 @@ fn joints_of(
         (child_xyz, child_rotation) = placement(&pose_in(&child_prim, world)?);
     }
     let name = frame_name(prim)?;
+    let moving = moving_of(joint, prim, &rot1)?;
     let anchored = motion != Motion::Fixed && pos1.iter().any(|value| *value != 0.0);
     if !anchored {
         return Ok(vec![Joint {
@@ -181,6 +203,7 @@ fn joints_of(
             child,
             translation: child_xyz,
             rotation: child_rotation,
+            moving,
         }]);
     }
     let anchor = unused_name(&format!("{name}_anchor"), taken);
@@ -193,6 +216,8 @@ fn joints_of(
             child: anchor.clone(),
             translation: child_xyz + child_rotation * pos1,
             rotation: child_rotation,
+            // The anchor turns with the child's orientation, so the axis reads the same in it.
+            moving,
         },
         Joint {
             motion: Motion::Fixed,
@@ -200,8 +225,57 @@ fn joints_of(
             child,
             translation: -pos1,
             rotation: UnitQuaternion::identity(),
+            moving: None,
         },
     ])
+}
+
+/// How a revolute or prismatic joint moves its child, its axis read in the child's frame (localRot1); None for any other joint.
+fn moving_of(
+    joint: &desc::Joint,
+    prim: &usd::Prim,
+    rot1: &UnitQuaternion<f64>,
+) -> Result<Option<Moving>> {
+    let (axis, prismatic) = match joint.kind {
+        desc::JointKind::Revolute { axis, .. } => (axis, false),
+        desc::JointKind::Prismatic { axis, .. } => (axis, true),
+        _ => return Ok(None),
+    };
+    let along = match axis {
+        JointAxis::X => Vector3::x(),
+        JointAxis::Y => Vector3::y(),
+        JointAxis::Z => Vector3::z(),
+    };
+    Ok(Some(Moving {
+        name: prim.path().name().unwrap_or_default().to_string(),
+        axis: Unit::new_normalize(rot1 * along),
+        prismatic,
+        mimic: mimic_of(prim, axis)?,
+    }))
+}
+
+/// The joint's PhysxMimicJointAPI instance on its own axis, if it has one.
+fn mimic_of(prim: &usd::Prim, axis: JointAxis) -> Result<Option<Mimic>> {
+    let instance = format!("physxMimicJoint:rot{}", axis.as_token());
+    let leaders = prim
+        .relationship(format!("{instance}:referenceJoint"))
+        .targets()
+        .map_err(failed("reading a joint's mimic"))?;
+    let Some(leader) = leaders.first() else {
+        return Ok(None);
+    };
+    let number = |field: &str| -> Result<f64> {
+        Ok(prim
+            .attribute(format!("{instance}:{field}"))
+            .get::<f32>()
+            .map_err(failed("reading a joint's mimic"))?
+            .unwrap_or(0.0) as f64)
+    };
+    Ok(Some(Mimic {
+        leader: leader.name().unwrap_or_default().to_string(),
+        gearing: number("gearing")?,
+        offset: number("offset")?,
+    }))
 }
 
 /// A fixed joint for each body nested in another that no joint holds, where its prim puts it.
@@ -231,6 +305,7 @@ fn nested_fixed_joints(
             child: name,
             translation,
             rotation,
+            moving: None,
         });
     }
     Ok(fixed)

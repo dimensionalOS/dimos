@@ -314,7 +314,6 @@ all_modules = {
     "heuristic-grasp-module": "dimos.manipulation.grasping.heuristic_grasp.HeuristicGraspModule",
     "hosted-stats-module": "dimos.teleop.hosted.hosted_stats.HostedStatsModule",
     "hybrid-teleop-coordinator": "dimos.robot.manipulators.xarm.blueprints.hybrid_teleop_sim.HybridTeleopCoordinator",
-    "joint-estimator": "dimos.control.joint_estimator.module.JointEstimator",
     "joint-trajectory-controller": "dimos.manipulation.control.trajectory_controller.joint_trajectory_controller.JointTrajectoryController",
     "joycon-connection-module": "dimos.hardware.controllers.joycon.joycon_module.JoyconConnectionModule",
     "keyboard-teleop": "dimos.robot.unitree.keyboard_teleop.KeyboardTeleop",

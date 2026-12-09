@@ -70,7 +70,9 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     jump_limit_s: float = 0.1
     # The arm joints' top speed (rad/s); None reads the slowest arm joint's limit from the USD. Lower it to tighten the jump check.
     max_joint_speed: float | None = None
-    # Each arm joint's tf edge and placement from the USD, which start() fills in once the namespace is known.
+    # Steer by the joint angles on tf (another module's estimate) instead of the encoders; off when this arm publishes its own (publish_dynamic_tf).
+    joints_from_tf: bool = False
+    # With joints_from_tf: each arm joint's tf edge and placement from the USD, which start() fills in once the namespace is known.
     tf_joints: list[dict[str, Any]] = []
     # How long the arm keeps a joint speed without a newer one before it stops by itself.
     velocity_hold_s: float = 0.2
@@ -127,10 +129,11 @@ class _XArm(NativeModule):
     @rpc
     def start(self) -> None:
         # Its frame ids follow its namespace, known only once deployed.
-        self.config.tf_joints = _tf_joints(
-            self.config.usd,
-            hardware_frame_ids(self.config.usd, self.config.tf_frames_local, self.namespace),
-        )
+        if self.config.joints_from_tf:
+            self.config.tf_joints = _tf_joints(
+                self.config.usd,
+                hardware_frame_ids(self.config.usd, self.config.tf_frames_local, self.namespace),
+            )
         super().start()
 
 

@@ -45,6 +45,7 @@ from dimos.utils.usd_utils.skeleton import enforce_usd_is_skeleton
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
+    from dimos.msgs.sensor_msgs.JointState import JointState
 
 logger = setup_logger()
 
@@ -104,6 +105,8 @@ class HardwareModuleConfig(TfModuleConfig):
     attached_to: str | None = None
     # The edges that never move go out once on tf_static at start, then on tf this often (0: never on tf), for whatever joins later; lower it to save bandwidth, raise it so a late listener waits less.
     static_tf_rate_hz: float = 10.0
+    # Pose its moving joints from its own joint_state and publish them on tf (it owns those edges); off leaves them to another module.
+    publish_dynamic_tf: bool = False
 
     @model_validator(mode="after")
     def _check_roles(self) -> "HardwareModuleConfig":
@@ -305,8 +308,12 @@ class HardwareModule(TfModule):
     ) -> set[tuple[str, str]]:
         """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids; a subclass that publishes fewer narrows them here."""
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        usd_edges = set(usd.tf_edges)
+        if not config.publish_dynamic_tf:
+            # Its moving joints' edges belong to whatever publishes them, not to it.
+            usd_edges -= {(e.parent, e.child) for e in usd.moving_transforms()}
         edges = {
-            (frames[parent], frames[child]) for parent, child in (*config.tf_edges, *usd.tf_edges)
+            (frames[parent], frames[child]) for parent, child in (*config.tf_edges, *usd_edges)
         }
         if config.attached_to is not None:
             edges.add((namespace, frames[config.usd.top_frame]))
@@ -332,11 +339,41 @@ class HardwareModule(TfModule):
     @rpc
     def start(self) -> None:
         super().start()
-        # A native process serves its files and publishes its static tf itself.
+        # A native process serves its files and publishes its static and moving tf itself.
         if isinstance(self, NativeModule):
             return
         self.provide_hardware_files()
         self.publish_static_tf()
+        if self.config.publish_dynamic_tf:
+            self.publish_dynamic_tf()
+
+    def publish_dynamic_tf(self) -> None:
+        """Pose its moving joints from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when publish_dynamic_tf is on."""
+        joint_state = getattr(self, "joint_state", None)
+        if joint_state is None:
+            raise ValueError(
+                f"{type(self).__name__} sets publish_dynamic_tf but has no joint_state to pose from"
+            )
+        prefix = f"{self.namespace}/" if self.namespace else ""
+        usd = self.tf_usd
+        moving = [j for j in usd.joints if j.type not in ("fixed", "floating", "planar")]
+
+        def publish(reading: "JointState") -> None:
+            positions = {
+                name.removeprefix(prefix): position
+                for name, position in zip(reading.name, reading.position, strict=False)
+            }
+            # Only the joints this reading names, and the ones that follow them: a reading of the gripper alone leaves the arm be.
+            named = {
+                (j.parent_link, j.child_link)
+                for j in moving
+                if j.name in positions or (j.mimic is not None and j.mimic[0] in positions)
+            }
+            moved = [e for e in usd.moving_transforms(positions) if (e.parent, e.child) in named]
+            if moved:
+                self.tfbuffer.publish(*self._usd_edges_as_namespaced_transforms(moved, reading.ts))
+
+        self.register_disposable(Disposable(joint_state.subscribe(publish)))
 
     def native_launch_section(self) -> dict[str, Any]:
         """A native process's hardware section (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``): what it reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
@@ -355,6 +392,7 @@ class HardwareModule(TfModule):
                 # In declaration order: the first role or mount naming a frame is its name on tf.
                 "tf_frames_local": list(config.tf_frames_local.items()),
                 "mounts": list(self.mounts.roles().items()),
+                "publish_dynamic_tf": config.publish_dynamic_tf,
             }
         }
 

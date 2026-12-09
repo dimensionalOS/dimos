@@ -54,6 +54,15 @@ pub trait Estimate: Send {
     fn angles(&mut self) -> Option<Vec<f64>>;
 }
 
+/// No estimate: every command goes by the encoders.
+pub struct Encoders;
+
+impl Estimate for Encoders {
+    fn angles(&mut self) -> Option<Vec<f64>> {
+        None
+    }
+}
+
 /// A joint's two newest samples (stamp s, angle rad), newest last.
 #[derive(Debug, Clone, Copy, Default)]
 struct Samples {
