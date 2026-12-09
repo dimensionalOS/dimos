@@ -1,0 +1,36 @@
+[package]
+name = "dimos-fiducial-detector"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust module: tag36h11 AprilTag detection and pose with locus-core"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_fiducial_detector"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fiducial_detector"
+path = "src/bin/fiducial_detector.rs"
+
+[workspace]
+
+[dependencies]
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5136d424eec319358aa1563499c386874abacce5" }
+locus-core = { version = "=0.11.0", default-features = false, features = ["non_rectified"] }
+nalgebra = "0.35"
+ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
+tracing = "0.1"
+validator = { version = "0.21", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
