@@ -12,15 +12,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable
+import json
 from pathlib import Path
+import runpy
+import sys
 import threading
+from unittest.mock import Mock
 
 from mcap.writer import Writer
 import pytest
 
-from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.constants import DIMOS_PROJECT_ROOT, HUNG_TEST_TIMEOUT
+from dimos.core.global_config import global_config
+from dimos.core.transport import LCMTransport, PubSubTransport, ZenohTransport
+from dimos.core.transport_factory import make_transport
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.g1_replay import G1Replay
 
 
@@ -95,18 +104,6 @@ def test_replay_logs_source_duration_and_completion(tmp_path, mocker):
 def test_trajectory_script_uses_coordinator_channels(
     backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from collections.abc import Callable
-    import json
-    import runpy
-    import sys
-    from unittest.mock import Mock
-
-    from dimos.constants import DIMOS_PROJECT_ROOT
-    from dimos.core.global_config import global_config
-    from dimos.core.transport import LCMTransport, PubSubTransport, ZenohTransport
-    from dimos.core.transport_factory import make_transport
-    from dimos.msgs.sensor_msgs.JointState import JointState
-
     script = runpy.run_path(str(DIMOS_PROJECT_ROOT / "scripts/g1_replay.py"))
     monkeypatch.setattr(global_config, "transport", backend)
     monkeypatch.setattr(global_config, "zenoh_domain", "replay-test")

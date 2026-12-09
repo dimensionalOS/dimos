@@ -129,13 +129,14 @@ const MIME: Record<string, string> = {
   ".woff": "font/woff",
 };
 
+const WEB_BUILD_HINT = "From the checkout root, run `(cd web && deno task -r build)`.";
+
 // Deliberate policy: any origin may read the discovery endpoint and import
 // served JavaScript modules (public data, public code), so a local page
 // (e.g. a Vite dev server) can bootstrap against a loopback relay and a
 // hosted relay's SDK works cross-origin. The viewer token is the access
 // boundary, not CORS; the one exception is /api/stats, which needs a bearer
 // token and carries no CORS header once auth is on.
-const WEB_BUILD_HINT = "From the checkout root, run `(cd web && deno task -r build)`.";
 const LOCAL_CORS = { "access-control-allow-origin": "*" };
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
