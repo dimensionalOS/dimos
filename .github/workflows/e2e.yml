@@ -263,7 +263,9 @@ jobs:
           # We persist on disk, cache would clean some of this up.
           enable-cache: false
       - name: Install dependencies
-        run: uv sync --group tests --group browser-tests --frozen
+        # git clean deletes the generated dimos/msgs/raw, and a plain sync reinstalls
+        # dimos from uv's on-disk cache without running setup.py, which writes it.
+        run: uv sync --group tests --group browser-tests --frozen --reinstall-package dimos
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install chromium firefox
       - name: Configure LCM networking
