@@ -190,8 +190,8 @@ async fn publish_joints(tf: Tf, poser: JointPoser, mut joint_state: Input<JointS
         if edges.is_empty() {
             continue;
         }
-        let stamp = &reading.header.stamp;
-        let stamp_s = Duration::new(stamp.sec as u64, stamp.nsec as u32).as_secs_f64();
+        let time = &reading.header.stamp;
+        let stamp_s = Duration::new(time.sec as u64, time.nsec as u32).as_secs_f64();
         if let Err(e) = tf.publish(&stamp(&edges, stamp_s)).await {
             warn!(error = %e, "could not publish the moving joints on tf");
         }
