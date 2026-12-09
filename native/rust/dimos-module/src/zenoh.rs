@@ -224,13 +224,45 @@ async fn await_connect(session: &Session, endpoints: &[String], mode: Mode, time
     }
 }
 
+/// Open the session the launch config's `session` settings describe, or one on zenoh's
+/// own defaults when it carries none.
+pub async fn open_session(launch: &serde_json::Value) -> io::Result<Session> {
+    let Some(settings) = SessionSettings::from_launch(launch)? else {
+        return ::zenoh::open(::zenoh::Config::default())
+            .await
+            .map_err(to_io);
+    };
+    if settings.mode == Mode::Client && settings.connect.len() > 1 {
+        tracing::warn!(
+            connect = ?settings.connect,
+            "zenoh client mode holds a single link, traffic flows only through \
+             the first endpoint that connects"
+        );
+    }
+    let session = ::zenoh::open(settings.zenoh_config()?)
+        .await
+        .map_err(to_io)?;
+    tracing::info!(
+        zid = %session.zid(),
+        mode = ?settings.mode,
+        connect = ?settings.connect,
+        listen = ?settings.listen,
+        "zenoh session opened"
+    );
+    await_connect(
+        &session,
+        &settings.connect,
+        settings.mode,
+        settings.connect_timeout(),
+    )
+    .await;
+    Ok(session)
+}
+
 impl ZenohTransport {
     /// Open the session the launch config describes.
     pub(crate) async fn from_launch(launch: &serde_json::Value) -> io::Result<Self> {
-        match SessionSettings::from_launch(launch)? {
-            Some(settings) => Self::open(&settings).await,
-            None => Self::new().await,
-        }
+        Ok(Self::wrap(open_session(launch).await?))
     }
 
     /// Open a session on zenoh's own defaults.
@@ -238,34 +270,6 @@ impl ZenohTransport {
         let session = ::zenoh::open(::zenoh::Config::default())
             .await
             .map_err(to_io)?;
-        Ok(Self::wrap(session))
-    }
-
-    async fn open(settings: &SessionSettings) -> io::Result<Self> {
-        if settings.mode == Mode::Client && settings.connect.len() > 1 {
-            tracing::warn!(
-                connect = ?settings.connect,
-                "zenoh client mode holds a single link, traffic flows only through \
-                 the first endpoint that connects"
-            );
-        }
-        let session = ::zenoh::open(settings.zenoh_config()?)
-            .await
-            .map_err(to_io)?;
-        tracing::info!(
-            zid = %session.zid(),
-            mode = ?settings.mode,
-            connect = ?settings.connect,
-            listen = ?settings.listen,
-            "zenoh session opened"
-        );
-        await_connect(
-            &session,
-            &settings.connect,
-            settings.mode,
-            settings.connect_timeout(),
-        )
-        .await;
         Ok(Self::wrap(session))
     }
 

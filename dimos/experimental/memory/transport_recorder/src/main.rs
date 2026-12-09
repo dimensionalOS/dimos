@@ -1,0 +1,303 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Records everything published under one zenoh key prefix into an MCAP.
+//!
+//! It reads its config as one JSON line on stdin and logs to the file the config names, so it
+//! needs nothing from whoever started it. It finishes the file on SIGTERM, on SIGINT, and when
+//! the process it watches exits.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use dimos_module::warn_throttled;
+use dimos_transport_recorder::{stream_name, Options, Recorder, Stats};
+use glob::Pattern;
+use serde::Deserialize;
+use tokio::signal::unix::{signal, SignalKind};
+use tokio::sync::Notify;
+use tracing::{error, info};
+use tracing_subscriber::EnvFilter;
+use zenoh::sample::{Sample, SampleKind};
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+const READY_MESSAGE: &str = "transport recorder ready";
+const HEALTH_PERIOD: Duration = Duration::from_secs(60);
+const WATCH_PERIOD: Duration = Duration::from_millis(500);
+const DROP_WARNING_PERIOD: Duration = Duration::from_secs(5);
+
+/// Everything the recorder is told. Python owns every value.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    /// The prefix of the run's keys, `dimos/` or `dimos-domains/<domain>/`. Every key under it is recorded.
+    key_prefix: String,
+    /// Globs on the stream name. A key is recorded when one of them matches its stream.
+    topics: Vec<String>,
+    output: PathBuf,
+    log: PathBuf,
+    byte_budget: usize,
+    /// The recording ends when this process does.
+    watch_pid: i32,
+    /// The session settings dimos sends every native module. `open_session` reads them.
+    #[allow(dead_code)]
+    session: serde_json::Value,
+}
+
+/// The recorder while it runs. Empty once the file is being finished.
+type Recording = Arc<RwLock<Option<Recorder>>>;
+
+fn main() -> ExitCode {
+    let (config, launch) = match read_config() {
+        Ok(read) => read,
+        Err(error) => {
+            eprintln!("transport recorder: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Err(error) = init_logging(&config.log) {
+        eprintln!(
+            "transport recorder: cannot log to {}: {error}",
+            config.log.display()
+        );
+        return ExitCode::from(2);
+    }
+    let runtime = tokio::runtime::Runtime::new().expect("failed to start the runtime");
+    match runtime.block_on(run(&config, &launch)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            error!(error = %error, "transport recorder failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The config, and the same line as JSON for `open_session`.
+fn read_config() -> Result<(Config, serde_json::Value), String> {
+    let mut line = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .map_err(|error| format!("cannot read the config from stdin: {error}"))?;
+    let launch: serde_json::Value = serde_json::from_str(line.trim())
+        .map_err(|error| format!("the config is not JSON: {error}"))?;
+    let config = serde_json::from_value(launch.clone())
+        .map_err(|error| format!("cannot read the config: {error}"))?;
+    Ok((config, launch))
+}
+
+fn init_logging(path: &Path) -> io::Result<()> {
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .json()
+        .with_writer(Mutex::new(file))
+        .with_env_filter(filter)
+        .init();
+    Ok(())
+}
+
+async fn run(
+    config: &Config,
+    launch: &serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let topics = config
+        .topics
+        .iter()
+        .map(|glob| Pattern::new(glob))
+        .collect::<Result<Vec<_>, _>>()?;
+    let options = Options {
+        key_prefix: config.key_prefix.clone(),
+        byte_budget: config.byte_budget,
+    };
+    let recording: Recording = Arc::new(RwLock::new(Some(Recorder::create(
+        &config.output,
+        options,
+    )?)));
+    let writer_failed = Arc::new(Notify::new());
+
+    let session = dimos_module::zenoh::open_session(launch).await?;
+    let key_expr = format!("{}**", config.key_prefix);
+    let subscriber = {
+        let (recording, writer_failed) = (Arc::clone(&recording), Arc::clone(&writer_failed));
+        let key_prefix = config.key_prefix.clone();
+        session
+            .declare_subscriber(&key_expr)
+            .callback(move |sample| {
+                if !record(&recording, &sample, &key_prefix, &topics) {
+                    writer_failed.notify_one();
+                }
+            })
+            .await?
+    };
+    info!(key_expr, output = %config.output.display(), watch_pid = config.watch_pid, "{READY_MESSAGE}");
+
+    let health = tokio::spawn(report_health(Arc::clone(&recording), config.output.clone()));
+    let mut sigterm = signal(SignalKind::terminate())?;
+    let mut sigint = signal(SignalKind::interrupt())?;
+    let reason = tokio::select! {
+        _ = sigterm.recv() => "SIGTERM",
+        _ = sigint.recv() => "SIGINT",
+        () = exited(config.watch_pid) => "the watched process exited",
+        () = writer_failed.notified() => "the writer stopped",
+    };
+    info!(reason, "finishing the recording");
+
+    health.abort();
+    subscriber.undeclare().await?;
+    session.close().await?;
+    let recorder = recording
+        .write()
+        .unwrap()
+        .take()
+        .expect("the recording is finished once");
+    let stats = recorder.stats();
+    recorder.finish()?;
+    info!(
+        written = stats.keys.values().map(|key| key.written).sum::<u64>(),
+        dropped = stats.keys.values().map(|key| key.dropped).sum::<u64>(),
+        in_flight_mb = megabytes(stats.bytes_in_flight as u64),
+        file_mb = megabytes(file_bytes(&config.output)),
+        "transport recorder finished"
+    );
+    Ok(())
+}
+
+/// Hand one sample to the recorder. False when the recorder's writer has stopped.
+fn record(recording: &Recording, sample: &Sample, key_prefix: &str, topics: &[Pattern]) -> bool {
+    if sample.kind() != SampleKind::Put {
+        return true;
+    }
+    let key = sample.key_expr().as_str();
+    if !topics
+        .iter()
+        .any(|glob| glob.matches(&stream_name(key, key_prefix)))
+    {
+        return true;
+    }
+    let recording = recording.read().unwrap();
+    let Some(recorder) = recording.as_ref() else {
+        return true;
+    };
+    match recorder.record(key, sample.payload().to_bytes().into_owned(), now_ns()) {
+        Ok(true) => true,
+        Ok(false) => {
+            warn_throttled!(
+                DROP_WARNING_PERIOD,
+                key,
+                "dropped a message: the byte budget is full"
+            );
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn now_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos() as u64)
+}
+
+/// Returns once the process has exited.
+async fn exited(pid: i32) {
+    let alive = || {
+        // Signal 0 only asks whether the process is there. EPERM means it is, under another user.
+        let reached = unsafe { libc::kill(pid, 0) } == 0;
+        let there = reached || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        there && !is_zombie(pid)
+    };
+    while alive() {
+        tokio::time::sleep(WATCH_PERIOD).await;
+    }
+}
+
+/// Whether the process has exited and only waits for its parent to collect it.
+fn is_zombie(pid: i32) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // The state follows the name, which is in parentheses and may itself hold any character.
+    stat.rsplit_once(") ")
+        .is_some_and(|(_, state)| state.starts_with('Z'))
+}
+
+fn megabytes(bytes: u64) -> f64 {
+    bytes as f64 / 1e6
+}
+
+fn file_bytes(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |metadata| metadata.len())
+}
+
+/// This process's resident memory, where the system says.
+fn rss_bytes() -> Option<u64> {
+    let statm = fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split(' ').nth(1)?.parse().ok()?;
+    Some(pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64)
+}
+
+/// Log the recorder's state once a period: one line in all, and one for each key that had messages.
+async fn report_health(recording: Recording, output: PathBuf) {
+    let mut last = Stats::default();
+    let mut last_at = Instant::now();
+    loop {
+        tokio::time::sleep(HEALTH_PERIOD).await;
+        let Some(stats) = recording.read().unwrap().as_ref().map(Recorder::stats) else {
+            return;
+        };
+        let seconds = last_at.elapsed().as_secs_f64();
+        last_at = Instant::now();
+        let (mut written, mut dropped) = (0, 0);
+        for (key, counts) in &stats.keys {
+            let before = last.keys.get(key).copied().unwrap_or_default();
+            let (key_written, key_dropped) = (
+                counts.written - before.written,
+                counts.dropped - before.dropped,
+            );
+            if key_written + key_dropped > 0 {
+                info!(
+                    key,
+                    written = key_written,
+                    dropped = key_dropped,
+                    "transport recorder key"
+                );
+            }
+            written += key_written;
+            dropped += key_dropped;
+        }
+        let lag_s = match stats.bytes_in_flight {
+            0 => 0.0,
+            _ => now_ns().saturating_sub(stats.newest_written_ns) as f64 / 1e9,
+        };
+        info!(
+            rss_mb = rss_bytes().map(megabytes),
+            in_flight_mb = megabytes(stats.bytes_in_flight as u64),
+            input_mb_s = megabytes(stats.received_bytes - last.received_bytes) / seconds,
+            written_mb_s = megabytes(stats.written_bytes - last.written_bytes) / seconds,
+            lag_s,
+            file_mb = megabytes(file_bytes(&output)),
+            written,
+            dropped,
+            "transport recorder health"
+        );
+        last = stats;
+    }
+}

@@ -61,6 +61,10 @@ pub struct Stats {
     pub bytes_in_flight: usize,
     /// When the newest written message was received, in Unix nanoseconds. Zero before the first.
     pub newest_written_ns: u64,
+    /// Payload bytes handed to `record` since the recording started, dropped ones included.
+    pub received_bytes: u64,
+    /// Payload bytes written since the recording started.
+    pub written_bytes: u64,
     pub keys: BTreeMap<String, KeyStats>,
 }
 
@@ -110,6 +114,8 @@ struct Shared {
     byte_budget: usize,
     bytes_in_flight: AtomicUsize,
     newest_written_ns: AtomicU64,
+    received_bytes: AtomicU64,
+    written_bytes: AtomicU64,
     keys: Mutex<HashMap<String, Arc<Key>>>,
 }
 
@@ -186,6 +192,8 @@ impl Recorder {
             byte_budget: options.byte_budget,
             bytes_in_flight: AtomicUsize::new(0),
             newest_written_ns: AtomicU64::new(0),
+            received_bytes: AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             keys: Mutex::new(HashMap::new()),
         });
         let (samples, received) = mpsc::channel();
@@ -208,6 +216,9 @@ impl Recorder {
     /// False when the message was dropped, because the byte budget had no room for it.
     pub fn record(&self, key: &str, payload: Vec<u8>, reception_ns: u64) -> Result<bool, Error> {
         let key = self.shared.key(key);
+        self.shared
+            .received_bytes
+            .fetch_add(payload.len() as u64, Ordering::Relaxed);
         if !self.shared.admit(payload.len()) {
             key.dropped.fetch_add(1, Ordering::Relaxed);
             return Ok(false);
@@ -227,6 +238,8 @@ impl Recorder {
         Stats {
             bytes_in_flight: self.shared.bytes_in_flight.load(Ordering::Relaxed),
             newest_written_ns: self.shared.newest_written_ns.load(Ordering::Relaxed),
+            received_bytes: self.shared.received_bytes.load(Ordering::Relaxed),
+            written_bytes: self.shared.written_bytes.load(Ordering::Relaxed),
             keys: keys
                 .values()
                 .map(|key| {
@@ -284,6 +297,9 @@ fn write_samples(
             .newest_written_ns
             .store(sample.reception_ns, Ordering::Relaxed);
         shared
+            .written_bytes
+            .fetch_add(sample.payload.len() as u64, Ordering::Relaxed);
+        shared
             .bytes_in_flight
             .fetch_sub(sample.payload.len(), Ordering::Relaxed);
     }
@@ -310,6 +326,19 @@ fn add_channel(
         sequence: 0,
         stamp: message_name.and_then(stamp::offset),
     })
+}
+
+/// The stream a key carries, as dimos readers name it: the key without the run's prefix and
+/// its message type, with `/` written as `_`.
+pub fn stream_name(key: &str, key_prefix: &str) -> String {
+    let port = key.strip_prefix(key_prefix).unwrap_or(key);
+    let port = match lcm_message_name(key) {
+        Some(message_name) => port
+            .strip_suffix(message_name)
+            .map_or(port, |port| port.trim_end_matches('/')),
+        None => port,
+    };
+    port.replace('/', "_")
 }
 
 /// The key with the run's prefix written as `dimos/`. Readers find the port and type from that.
@@ -359,6 +388,8 @@ mod tests {
         recorder.record(odom, stamped.clone(), 4_000).unwrap();
         recorder.record(image, vec![8], 5_000).unwrap();
         recorder.finish().unwrap();
+        assert_eq!(stream_name(odom, "dimos-domains/run-1/"), "robot_odom");
+        assert_eq!(stream_name(untyped, "dimos-domains/run-1/"), "agent_state");
 
         let bytes = std::fs::read(&path).unwrap();
         let summary = mcap::Summary::read(&bytes).unwrap().unwrap();
@@ -442,6 +473,7 @@ mod tests {
         let counts = |written, dropped| KeyStats { written, dropped };
         let stats = recorder.stats();
         assert_eq!(stats.newest_written_ns, 1);
+        assert_eq!((stats.received_bytes, stats.written_bytes), (60, 10));
         assert_eq!(stats.keys[odom], counts(1, 1));
         assert_eq!(stats.keys[scan], counts(0, 2));
 

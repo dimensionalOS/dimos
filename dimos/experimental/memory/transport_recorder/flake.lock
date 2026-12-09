@@ -91,19 +91,19 @@
         "type": "github"
       }
     },
-    "dimos-module-macros": {
+    "dimos-module-crates": {
       "flake": false,
       "locked": {
-        "dir": "native/rust/dimos-module-macros",
-        "lastModified": 1796764351,
-        "narHash": "sha256-qIg2Z0acoy328DmksB5f+nU+8GTlxuTxSHSzEDaBPHU=",
+        "dir": "native/rust",
+        "lastModified": 1796769640,
+        "narHash": "sha256-8R3e+1D8Gv3qTFks6LA+mwBsGK92ZciPEyC8eXs3mXM=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "14e4ea3f31c1b7726a644951ce34051f66f19734",
+        "rev": "b33a0368930f7105c2455631be016692dc6cd598",
         "type": "github"
       },
       "original": {
-        "dir": "native/rust/dimos-module-macros",
+        "dir": "native/rust",
         "owner": "dimensionalOS",
         "repo": "dimos",
         "type": "github"
@@ -328,7 +328,7 @@
       "inputs": {
         "crate2nix": "crate2nix",
         "dimos-messages": "dimos-messages",
-        "dimos-module-macros": "dimos-module-macros",
+        "dimos-module-crates": "dimos-module-crates",
         "flake-utils": "flake-utils",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"

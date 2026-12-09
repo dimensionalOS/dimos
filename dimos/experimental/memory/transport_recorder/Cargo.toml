@@ -5,10 +5,32 @@ edition = "2021"
 description = "Records what a dimos transport carried, per key and unchanged, into one MCAP"
 license = "Apache-2.0"
 
+[[bin]]
+name = "dimos-transport-recorder"
+path = "src/main.rs"
+required-features = ["zenoh"]
+
 [dependencies]
 # For stamp_offsets! alone: compile-time, nothing of it is linked in.
 dimos-module-macros = { path = "../../../../native/rust/dimos-module-macros" }
 mcap = { version = "0.25.0", default-features = false, features = ["zstd"] }
+# The rest is the binary's, behind the zenoh feature.
+dimos-module = { path = "../../../../native/rust/dimos-module", optional = true }
+glob = { version = "0.3", optional = true }
+libc = { version = "0.2", optional = true }
+mimalloc = { version = "0.1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"], optional = true }
+zenoh = { version = "=1.10.2", default-features = false, optional = true }
+
+[features]
+# Nothing by default: the plain crate is the core, which knows no transport.
+default = []
+# The dimos-transport-recorder binary, which records a zenoh key prefix.
+zenoh = ["dep:dimos-module", "dep:glob", "dep:libc", "dep:mimalloc", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:zenoh"]
 
 [dev-dependencies]
 tempfile = "3"
