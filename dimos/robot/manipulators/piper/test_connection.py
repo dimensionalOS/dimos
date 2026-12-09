@@ -36,7 +36,8 @@ from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.piper import arm, sdk as piper_sdk
 from dimos.robot.manipulators.piper.arm import PiperPositionArm
 from dimos.robot.manipulators.piper.config import PIPER_MIT
-from dimos.robot.manipulators.piper.connection import PiperConfig, PiperConnection, PiperError
+from dimos.robot.manipulators.piper.connection import PiperConfig, PiperConnection
+from dimos.robot.manipulators.piper.sdk import PiperError
 from dimos.utils.testing.waiting import wait_until
 
 PORT = "can9"

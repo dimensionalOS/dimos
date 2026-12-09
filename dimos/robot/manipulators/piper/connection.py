@@ -56,8 +56,6 @@ from dimos.robot.manipulators.piper.arm import PiperMitArm, PiperPositionArm
 from dimos.robot.manipulators.piper.config import PIPER_DOF, PIPER_MIT, piper_model
 from dimos.robot.manipulators.piper.sdk import PiperError
 
-__all__ = ["PiperConfig", "PiperConnection", "PiperError"]
-
 _READ_HZ = 100.0
 _POSITION_ONLY = ("gripper", "speed_percent", "home", "jump_limit_s")
 

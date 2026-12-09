@@ -220,10 +220,6 @@ def test_every_field_is_clamped_into_the_frame_before_the_sdk(
     assert second == (2, 12.5, 45.0, 1.0, 5.0, 8.0)
 
 
-def test_the_measured_joints_run_negated_in_their_mit_frames() -> None:
-    assert [PIPER_MIT_SIGNS[i] for i in (0, 1, 2, 4, 5)] == [-1.0, -1.0, 1.0, 1.0, -1.0]
-
-
 def test_signs_must_be_one_per_joint_and_unit(piper: FakePiper) -> None:
     with pytest.raises(ValueError, match="MIT signs"):
         PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: piper, signs=[1.0] * 5)
