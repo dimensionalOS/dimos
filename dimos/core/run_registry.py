@@ -75,6 +75,10 @@ class RunEntry:
     config_overrides: dict[str, object] = field(default_factory=dict)
     original_argv: list[str] = field(default_factory=list)
     mcp_url: str | None = None
+    # Where the run's streams are on zenoh, and the session settings that reach them.
+    # None for a run on another transport.
+    key_prefix: str = ""
+    zenoh_session: dict[str, object] | None = None
     recorders: list[RecorderEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:

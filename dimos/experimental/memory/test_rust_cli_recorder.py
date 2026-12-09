@@ -67,7 +67,7 @@ def _start(tmp_path: Path, **overrides: object) -> RecorderEntry:
         "log_dir": tmp_path / "logs",
         "run_pid": os.getpid(),
         "key_prefix": "dimos-domains/run-1/",
-        "session": ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]),
+        "session": ZenohConfig(mode="client", connect=["tcp/127.0.0.1:7448"]).to_wire(),
         "topics": "odom, /front_*",
     }
     return start_recorder(**{**arguments, **overrides})  # type: ignore[arg-type]

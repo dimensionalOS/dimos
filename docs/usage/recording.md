@@ -62,6 +62,35 @@ log is `logs/<run-id>/recorder-memory.log`, with a warning when it drops and a
 health line every minute (memory, messages written and dropped per stream, lag
 and file size).
 
+### Recording a running instance
+
+The same recorder can attach to an instance that is already running, and detach
+again, without touching the instance:
+
+```bash
+dimos record start
+dimos record start --topics lidar,odom,tf
+dimos record stop
+```
+
+- `dimos record start` writes a new file each time, `recordings/<run-id>/memory-<HHMMSS>.mcap`,
+  so it never collides with `memory.mcap` or an earlier start. Its log is
+  `logs/<run-id>/recorder-memory-<HHMMSS>.log`.
+- `dimos record stop` finishes every recording of the instance, including one
+  started by `dimos run --record`, and waits for the files.
+- Both take `--run <run-id>`. The default is the most recently started running
+  instance, the one `dimos status` shows.
+- `--topics` is not checked against the blueprint. A glob that matches no stream
+  records nothing.
+- A recorder that attaches late misses messages published only once before it
+  attached, because publishers keep no history. Streams that repeat are recorded
+  from the moment it attaches.
+- The instance must be on the zenoh transport. It does not need to have been
+  started with `--record`.
+
+A recorder started either way is stopped the same way: by `dimos record stop`,
+by `dimos stop`, or by the instance's process ending.
+
 ## Choosing streams
 
 `--record-topics` takes comma-separated globs on the stream name (the blueprint name, e.g. `lidar`, not `/lidar`). Default `*`.

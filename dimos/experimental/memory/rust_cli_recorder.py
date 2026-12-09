@@ -27,7 +27,7 @@ import signal
 import subprocess
 import threading
 import time
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import psutil
 
@@ -43,9 +43,6 @@ from dimos.memory.tap import topic_globs
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES
 from dimos.utils.data import writable_data_path
 from dimos.utils.logging_config import setup_logger
-
-if TYPE_CHECKING:
-    from dimos.protocol.service.zenohservice import ZenohConfig
 
 logger = setup_logger()
 
@@ -129,11 +126,12 @@ def start_recorder(
     log_dir: Path,
     run_pid: int,
     key_prefix: str,
-    session: ZenohConfig,
+    session: dict[str, object],
     topics: str,
 ) -> RecorderEntry:
     """Start a recorder writing every stream under ``key_prefix`` that ``topics`` selects to ``path``.
 
+    ``session`` is the zenoh session settings as ``ZenohConfig.to_wire`` gives them.
     Returns once it is subscribed. It finishes the file when it is stopped, and on its own
     when the process ``run_pid`` exits.
     """
@@ -151,7 +149,7 @@ def start_recorder(
         "log": str(log),
         "byte_budget": BYTE_BUDGET,
         "watch_pid": run_pid,
-        "session": session.to_wire(),
+        "session": session,
     }
     level = os.environ.get("DIMOS_LOG_LEVEL", "info").lower()
     # Without the run's id, so the sweep of a run's leftover processes never kills it mid-file.
