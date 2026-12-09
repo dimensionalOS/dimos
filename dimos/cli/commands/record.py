@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from itertools import chain, count
 import time
 from typing import TYPE_CHECKING
 
@@ -40,7 +41,7 @@ def stop_recorders(recorders: list[RecorderEntry], *, force: bool = False) -> No
     from dimos.experimental.memory.rust_cli_recorder import stop_recorder
 
     for recorder in recorders:
-        # A long recording takes a while to index, so only ``force`` cuts this short.
+        # A long recording takes a while to index, and only force cuts that short.
         typer.echo(f"Finishing {recorder.path}...")
         if stop_recorder(recorder, force=force):
             typer.echo(f"  Recording finished: {recorder.path}")
@@ -60,6 +61,19 @@ def _running(run_id: str) -> RunEntry:
     return runs[-1]
 
 
+def _new_file_name(entry: RunEntry) -> str:
+    """A file name the run has not used: its start time, with a number when that is taken."""
+    from dimos.experimental.memory.rust_cli_recorder import recording_path
+
+    stamp = time.strftime("%H%M%S")
+    numbered = (f"memory-{stamp}-{number}.mcap" for number in count(2))
+    return next(
+        name
+        for name in chain([f"memory-{stamp}.mcap"], numbered)
+        if not recording_path(entry, name).exists()
+    )
+
+
 @record_app.command()
 def start(
     run_id: str = _RUN_OPTION,
@@ -71,10 +85,8 @@ def start(
     from dimos.experimental.memory.rust_cli_recorder import RecorderStartError, start_recorder
 
     entry = _running(run_id)
-    # Named by its start time, so each start in a run writes its own file.
-    file_name = f"memory-{time.strftime('%H%M%S')}.mcap"
     try:
-        recorder = start_recorder(entry, file_name=file_name, topics=topics)
+        recorder = start_recorder(entry, file_name=_new_file_name(entry), topics=topics)
     except (RecorderStartError, OSError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error

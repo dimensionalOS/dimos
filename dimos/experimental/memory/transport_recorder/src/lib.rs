@@ -31,7 +31,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -175,19 +175,24 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Create the file at `path` and start the thread that writes it.
+    /// Create the file at `path` and start the thread that writes it. A file already there is
+    /// never overwritten.
     pub fn create(path: impl AsRef<Path>, options: Options) -> Result<Self, Error> {
-        Self::create_with(path, options, || {})
+        let path = path.as_ref();
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| Error::Create(path.to_owned(), error))?;
+        Self::start(file, options, || {})
     }
 
-    /// `create`, with `before_write` run on the writer thread ahead of each message.
-    fn create_with(
-        path: impl AsRef<Path>,
+    /// Start the thread that writes `file`, with `before_write` run on it ahead of each message.
+    fn start(
+        file: File,
         options: Options,
         before_write: impl FnMut() + Send + 'static,
     ) -> Result<Self, Error> {
-        let path = path.as_ref();
-        let file = File::create(path).map_err(|error| Error::Create(path.to_owned(), error))?;
         let writer = WriteOptions::new()
             .profile("dimos")
             .library("dimos-transport-recorder")
@@ -384,10 +389,13 @@ pub fn stream_name(key: &str, key_prefix: &str) -> String {
     port.replace('/', "_")
 }
 
-/// The key with the run's prefix written as `dimos/`. Readers find the port and type from that.
+/// The topic a key is written under. A typed key has the run's prefix written as `dimos/`, and
+/// readers find the port and type from that. An untyped key is written without the prefix, and
+/// readers name the stream by what is left.
 fn topic(key: &str, key_prefix: &str) -> String {
     match key.strip_prefix(key_prefix) {
-        Some(rest) => format!("{TOPIC_PREFIX}{rest}"),
+        Some(rest) if lcm_message_name(key).is_some() => format!("{TOPIC_PREFIX}{rest}"),
+        Some(rest) => rest.to_owned(),
         None => key.to_owned(),
     }
 }
@@ -406,17 +414,23 @@ fn lcm_message_name(key: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     #[test]
     fn records_each_key_on_its_own_channel() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("memory.mcap");
-        let options = Options {
+        let options = || Options {
             key_prefix: "dimos-domains/run-1/".into(),
             byte_budget: 1024,
         };
-        let recorder = Recorder::create(&path, options).unwrap();
+        let recorder = Recorder::create(&path, options()).unwrap();
+        assert!(matches!(
+            Recorder::create(&path, options()),
+            Err(Error::Create(..))
+        ));
 
         let image = "dimos-domains/run-1/color_image/sensor_msgs.Image";
         let odom = "dimos-domains/run-1/robot/odom/nav_msgs.Odometry";
@@ -458,7 +472,7 @@ mod tests {
         let odom_topic = "dimos/robot/odom/nav_msgs.Odometry";
         let expected = [
             (image_topic, "lcm", 0, 1_000, 1_000, vec![1, 2, 3]),
-            ("dimos/agent_state", "", 0, 2_000, 2_000, vec![4]),
+            ("agent_state", "", 0, 2_000, 2_000, vec![4]),
             (image_topic, "lcm", 1, 3_000, 3_000, vec![5, 6]),
             (
                 odom_topic,
@@ -494,7 +508,8 @@ mod tests {
         };
         // The writer waits for a release before each message.
         let (release, released) = mpsc::channel::<()>();
-        let recorder = Recorder::create_with(dir.path().join("memory.mcap"), options, move || {
+        let file = File::create(dir.path().join("memory.mcap")).unwrap();
+        let recorder = Recorder::start(file, options, move || {
             let _ = released.recv();
         })
         .unwrap();
@@ -533,7 +548,8 @@ mod tests {
         };
         let (release, released) = mpsc::channel::<()>();
         // Every write to this device fails as a full disk does.
-        let recorder = Recorder::create_with("/dev/full", options, move || {
+        let file = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let recorder = Recorder::start(file, options, move || {
             let _ = released.recv();
         })
         .unwrap();
@@ -542,9 +558,16 @@ mod tests {
         assert!(recorder.record(scan, vec![0; 10], 1).unwrap());
         drop(release);
         // The budget stays full: the queued message is never written.
+        let deadline = Instant::now() + Duration::from_secs(10);
         let stopped = loop {
             match recorder.record(scan, vec![0; 10], 2) {
-                Ok(_) => thread::yield_now(),
+                Ok(_) => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the writer never reported that it stopped"
+                    );
+                    thread::yield_now();
+                }
                 Err(error) => break error,
             }
         };

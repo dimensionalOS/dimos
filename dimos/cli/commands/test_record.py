@@ -66,6 +66,28 @@ def test_start_attaches_a_recorder_to_the_running_instance(
     ]
 
 
+def test_a_second_start_in_the_same_second_writes_its_own_file(
+    running: RunEntry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setattr(rust_cli_recorder, "RECORDINGS_DIR", tmp_path / "recordings")
+    mocker.patch("time.strftime", return_value="120000")
+    names = []
+
+    def started(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
+        path = rust_cli_recorder.recording_path(entry, file_name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        names.append(file_name)
+        return RecorderEntry(pid=7, path=str(path), log="recorder.log")
+
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=started)
+
+    results = [CliRunner().invoke(record_app, ["start"]) for _ in range(2)]
+
+    assert [result.exit_code for result in results] == [0, 0], results[1].output
+    assert names == ["memory-120000.mcap", "memory-120000-2.mcap"]
+
+
 def test_start_needs_a_run_on_zenoh(running: RunEntry, mocker: MockerFixture) -> None:
     running.zenoh = None
     running.save()

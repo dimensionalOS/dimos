@@ -63,7 +63,7 @@ class RecorderStartError(RuntimeError):
     """The recorder did not get as far as recording."""
 
 
-class TransportRecorderConfig(NativeModuleConfig):
+class RecorderBinaryConfig(NativeModuleConfig):
     """Where the recorder's binary is and how it is built. It runs as a plain process, never as a module."""
 
     executable: str = "result/bin/dimos-transport-recorder"
@@ -72,7 +72,7 @@ class TransportRecorderConfig(NativeModuleConfig):
 
 
 # The kernel keeps the first 15 characters of a process's name, and psutil gives the rest only when it can.
-_PROCESS_NAME = Path(TransportRecorderConfig.model_fields["executable"].default).name[:15]
+_PROCESS_NAME = Path(RecorderBinaryConfig.model_fields["executable"].default).name[:15]
 
 
 def check_rust_recording(g: GlobalConfig = global_config) -> None:
@@ -96,7 +96,7 @@ def stream_name(topic: str) -> str:
 
 def prepare_rust_recorder() -> Path:
     """Build the recorder when it is unavailable or explicitly requested."""
-    config = TransportRecorderConfig()
+    config = RecorderBinaryConfig()
     rust_dir, executable_path = config.resolve_paths()
     executable = Path(executable_path)
     # An install runs the binary it ships and never builds.
@@ -132,6 +132,11 @@ def prepare_rust_recorder() -> Path:
     return executable
 
 
+def recording_path(entry: RunEntry, file_name: str) -> Path:
+    """Where the file ``file_name`` of the run ``entry`` is recorded."""
+    return writable_data_path(RECORDINGS_DIR / entry.run_id / file_name).absolute()
+
+
 def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
     """Start a recorder writing the streams of the run ``entry`` that ``topics`` selects.
 
@@ -142,7 +147,7 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
     if entry.zenoh is None:
         raise RecorderStartError(f"{entry.run_id} is not on zenoh, which the recorder needs")
     executable = prepare_rust_recorder()
-    path = writable_data_path(RECORDINGS_DIR / entry.run_id / file_name).absolute()
+    path = recording_path(entry, file_name)
     if path.exists():
         raise RecorderStartError(f"{path} already exists, and a recording is never overwritten")
     path.parent.mkdir(parents=True, exist_ok=True)

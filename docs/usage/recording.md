@@ -74,7 +74,8 @@ dimos record stop
 ```
 
 - `dimos record start` writes a new file each time, `recordings/<run-id>/memory-<HHMMSS>.mcap`,
-  so it never collides with `memory.mcap` or an earlier start. Its log is
+  so it never collides with `memory.mcap` or an earlier start. A second start in the same
+  second gets `memory-<HHMMSS>-2.mcap`. The log has the file's name:
   `logs/<run-id>/recorder-memory-<HHMMSS>.log`.
 - `dimos record stop` finishes every recording of the instance, including one
   started by `dimos run --record`, and waits for the files.

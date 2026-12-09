@@ -476,7 +476,7 @@ def test_stream_topics_are_the_pinned_ones_and_the_stream_names() -> None:
 
     topics = stream_topics(blueprint)
 
-    # Each backend writes a topic its own way: ``/data2`` on LCM, ``data2`` on zenoh.
+    # Each backend writes a topic its own way: LCM with a leading slash, zenoh without.
     assert {topic.strip("/") for topic in topics} == {"robot/data1", "data2", "data3"}
 
 

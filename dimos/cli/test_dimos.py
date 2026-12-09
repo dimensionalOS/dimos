@@ -40,8 +40,11 @@ from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 import dimos.core.run_registry as run_registry
 from dimos.core.run_registry import RecorderEntry, RunEntry
+from dimos.core.stream import Out
+from dimos.core.transport import LCMTransport
 import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
 from dimos.manipulation.manipulation_module import ManipulationModule
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot import external_blueprints as external
 import dimos.robot.get_all_blueprints as get_all_blueprints
 from dimos.robot.get_all_blueprints import get_by_name_or_exit
@@ -73,6 +76,10 @@ class RunConfigB(ModuleConfig):
 
 class RunModuleB(Module):
     config: RunConfigB
+
+
+class RunModuleWithStream(Module):
+    odom: Out[PoseStamped]
 
 
 @pytest.mark.parametrize(
@@ -863,6 +870,46 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     assert started == [(False, "dimos/", "memory.mcap")]
     stop.assert_called_once_with(recorder, force=False)
     assert "Recording finished: memory.mcap" in result.output
+
+
+def test_rust_record_topics_select_a_stream_by_the_topic_it_is_pinned_to(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    blueprint = (
+        autoconnect(RunModuleWithStream.blueprint())
+        .solidify()
+        .transports({("odom", PoseStamped): LCMTransport("/go2/odom", PoseStamped)})
+    )
+    mocker.patch.object(get_all_blueprints, "get_by_name_or_exit", return_value=blueprint)
+    recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
+    start = mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=recorder)
+    mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+    recording = ["--record", "mcap", "--record-engine", "rust", "--record-topics"]
+
+    by_stream_name = CliRunner().invoke(main, [*recording, "odom", "run", "alpha"])
+    by_topic = CliRunner().invoke(main, [*recording, "go2_odom", "run", "alpha"])
+
+    assert by_stream_name.exit_code == 2
+    assert "matched none of: go2_odom" in by_stream_name.output
+    assert by_topic.exit_code == 0, by_topic.output
+    start.assert_called_once()
+    assert start.call_args.kwargs["topics"] == "go2_odom"
+
+
+def test_a_recorder_that_does_not_start_stops_the_run_before_the_build(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch("dimos.memory.tap.check_topics")
+    failure = rust_cli_recorder.RecorderStartError("the recorder exited before it was ready")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=failure)
+
+    result = CliRunner().invoke(
+        main, ["--record", "mcap", "--record-engine", "rust", "run", "alpha"]
+    )
+
+    assert result.exit_code == 1
+    assert "Error: the recorder exited before it was ready" in result.output
+    assert "blueprint" not in stubbed_run
 
 
 def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(

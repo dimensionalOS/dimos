@@ -90,13 +90,6 @@ class RunEntry:
     def __post_init__(self) -> None:
         self.config_overrides = without_secret_values(self.config_overrides)
         self.original_argv = _without_secret_options(self.original_argv)
-        # A loaded entry carries these as the dicts the file holds.
-        if isinstance(self.zenoh, dict):
-            self.zenoh = RunZenoh(**self.zenoh)
-        self.recorders = [
-            RecorderEntry(**recorder) if isinstance(recorder, dict) else recorder
-            for recorder in self.recorders
-        ]
 
     @property
     def registry_path(self) -> Path:
@@ -121,7 +114,11 @@ class RunEntry:
         """
         data = json.loads(path.read_text())
         valid = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in valid})
+        known = {k: v for k, v in data.items() if k in valid}
+        if known.get("zenoh") is not None:
+            known["zenoh"] = RunZenoh(**known["zenoh"])
+        known["recorders"] = [RecorderEntry(**recorder) for recorder in known.get("recorders", [])]
+        return cls(**known)
 
 
 def generate_run_id(blueprint: str) -> str:

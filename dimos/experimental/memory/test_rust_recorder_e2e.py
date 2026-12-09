@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -72,7 +71,6 @@ _EXECUTABLE = Path(
         str(_RUST_PACKAGE / "result" / "bin" / "dimos-memory-recorder"),
     )
 )
-_MCAP_AVAILABLE = importlib.util.find_spec("mcap") is not None
 
 
 class InteropRustRecorder(RustRecorder):

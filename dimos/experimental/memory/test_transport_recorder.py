@@ -34,6 +34,7 @@ from dimos.experimental.memory.rust_cli_recorder import (
     FINISHED_MESSAGE,
     READY_MESSAGE,
     prepare_rust_recorder,
+    stream_name,
 )
 from dimos.memory.store.mcap import McapStore
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -191,7 +192,7 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
     assert FINISHED_MESSAGE in log.read_text()
 
     with McapStore(path=str(tmp_path / "memory.mcap")) as store:
-        assert set(store.list_streams()) == {"color_image", "odom", "tf", "dimos_agent_state"}
+        assert set(store.list_streams()) == {"color_image", "odom", "tf", "agent_state"}
         recorded_image = store.stream("color_image", Image).first()
         assert isinstance(recorded_image.data, Image)
         # An observation's time is the stamp the message carries, not when it arrived.
@@ -205,16 +206,18 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
         recorded_tf = store.stream("tf", TFMessage).first()
         assert recorded_tf.ts == _stamp(1_800_000_005.5)
         assert recorded_tf.data.transforms[0].child_frame_id == "base_link"
-        assert store.stream("dimos_agent_state").first().data == b"\x01\x02"
+        assert store.stream("agent_state").first().data == b"\x01\x02"
 
 
 def test_records_only_the_streams_its_topics_name(
     tmp_path: Path, record: Callable[[list[str]], Recording]
 ) -> None:
-    recorder, _watched, session, prefix = record(["odom", "front_*"])
+    # A stream on a topic of several parts is selected by the name Python gives that topic.
+    recorder, _watched, session, prefix = record(["odom", "front_*", stream_name("/go2/odom")])
     odometry = Odometry(ts=1_800_000_001.0, frame_id="world").lcm_encode()
     _publish(session, f"{prefix}rear_odom/nav_msgs.Odometry", [odometry])
     _publish(session, f"{prefix}odom/nav_msgs.Odometry", [odometry])
+    _publish(session, f"{prefix}go2/odom/nav_msgs.Odometry", [odometry])
     _publish(session, f"{prefix}front_odom/nav_msgs.Odometry", [odometry])
     last = f"{prefix}front_odom/nav_msgs.Odometry"
     _wait_for_log(
@@ -228,4 +231,4 @@ def test_records_only_the_streams_its_topics_name(
     assert recorder.wait(timeout=HUNG_TEST_TIMEOUT) == 0
 
     with McapStore(path=str(tmp_path / "memory.mcap")) as store:
-        assert set(store.list_streams()) == {"odom", "front_odom"}
+        assert set(store.list_streams()) == {"odom", "front_odom", "go2_odom"}
