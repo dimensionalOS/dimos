@@ -148,6 +148,7 @@ class _BlueprintPartial(Protocol):
 
 class ModuleBase(Configurable, CompositeResource):
     config: ModuleConfig
+    _module_rpc_namespace: str = ""
 
     # Deployment target. Worker managers declare which deployment type they
     # handle; the coordinator routes modules accordingly.

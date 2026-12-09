@@ -169,7 +169,7 @@
       "name": "invalid_capabilities_0",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -181,7 +181,7 @@
       "name": "invalid_capabilities_1",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -199,7 +199,7 @@
       "name": "invalid_capabilities_2",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -233,7 +233,7 @@
       "name": "invalid_capabilities_3",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -251,7 +251,7 @@
       "name": "invalid_capabilities_4",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -278,7 +278,7 @@
       "name": "boolean_hello_version",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "viewer",
         "topicsVersion": true
       }
@@ -287,7 +287,7 @@
       "name": "null_hello_source",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "topicSource": null
       }
@@ -889,7 +889,7 @@
       "name": "invalid_profile_options_0",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -915,7 +915,7 @@
       "name": "invalid_profile_options_1",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -941,7 +941,7 @@
       "name": "invalid_profile_options_2",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -985,7 +985,7 @@
       "name": "invalid_profile_options_3",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",
@@ -1029,7 +1029,7 @@
       "name": "invalid_profile_options_4",
       "message": {
         "t": "hello",
-        "v": 8,
+        "v": 9,
         "role": "robot",
         "token": "provider-token-fixture-0123456789",
         "topicSource": "workspace",

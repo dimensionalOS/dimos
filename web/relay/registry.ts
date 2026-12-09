@@ -13,6 +13,7 @@
 import {
   type ChannelSpec,
   type Delivery,
+  encodeDataFrame,
   type FrameHeader,
   MAX_PUB_DATA_BYTES,
   type Msg,
@@ -22,6 +23,11 @@ import {
   RESERVED_CHANNEL_PREFIX,
   type RobotInfo,
   type RobotManifest,
+  RPC_CHANNEL,
+  type RpcAccess,
+  rpcCallMeta,
+  type RpcResultMeta,
+  rpcResultMeta,
   type RtcOfferMsg,
   type RtcStalledMsg,
 } from "@dimos/shared";
@@ -50,7 +56,13 @@ const MAX_PENDING_BYTES_PER_VIEWER = 256 * 1024;
 const MAX_PENDING_PER_ROBOT = 64;
 const MAX_PENDING_BYTES_PER_ROBOT = 1024 * 1024;
 
+// Result frames waiting for a viewer's RPC stream. A viewer further behind
+// than this is kicked, like one that lets a reliable channel overflow.
+const RPC_RESULT_MAX_QUEUE = 1024;
+const RPC_RESULT_MAX_BYTES = 64 * 1024 * 1024;
+
 const enc = new TextEncoder();
+const NO_PAYLOAD = new Uint8Array(0);
 
 /** What the registry needs from a robot session. */
 export interface RobotPeer {
@@ -61,6 +73,8 @@ export interface RobotPeer {
   /** Raw manifest as received; forwarded verbatim in watch replies (the
    * relay never normalizes it and stays layout-blind). */
   readonly manifest: RobotManifest | null;
+  /** hello.rpc: the module RPCs the robot lets pages call. */
+  readonly rpc: RpcAccess | null;
   /** Close reason once closed; a closed session must never (re)register. */
   readonly closed: string | null;
   /** Control message upstream to the bridge (datagram: lossy, never blocks).
@@ -73,6 +87,8 @@ export interface RobotPeer {
   /** One forwarded viewer publish, as a tx data frame on the carrier (meta
    * carries the relay provenance: token id, principal, relayTs, clientTs). */
   sendPub(ch: string, payload: Uint8Array, meta: Record<string, unknown>): void;
+  /** One call frame on the robot's RPC stream; false when its queue is full. */
+  sendRpc(frame: Uint8Array): boolean;
   /** Live carrier queue counters for stats(). */
   carrierStats(): CarrierStats;
 }
@@ -176,6 +192,8 @@ interface RobotEntry {
   pubPendingBytes: number;
   /** Aggregate accepted-publish rate per channel (the manifest maxHz). */
   pubBuckets: Map<string, TokenBucket>;
+  /** The declared RPC methods of hello.rpc. */
+  rpcMethods: Set<string>;
 }
 
 export class Registry {
@@ -183,6 +201,8 @@ export class Registry {
   #robots = new Map<string, RobotEntry>();
   #viewers = new Set<ViewerPeer>();
   #pubViewers = new Map<ViewerPeer, ViewerPubState>();
+  /** Each viewer's RPC result stream, opened by its first result. */
+  #rpcResults = new Map<ViewerPeer, ReliableChannel>();
   #framesDropped = 0;
   #framesFromUnregistered = 0;
   #teleopForwarded = 0;
@@ -196,18 +216,23 @@ export class Registry {
   #framesOnTrack = 0;
   readonly #now: () => number;
   readonly #hub: RtcBroker | null;
+  readonly #local: boolean;
 
   /** Clock injected so tests fabricate time (buckets and pending deadlines
    * are the only time-dependent state beyond stats). A null `hub` disables
-   * track channels; `openTopics` false disables raw topic sources. */
+   * track channels; `openTopics` false disables raw topic sources. `local`
+   * is a relay bound to loopback: only there can a robot open every module
+   * RPC to pages (hello.rpc.local). */
   constructor(
     now: () => number = Date.now,
     hub: RtcBroker | null = null,
     openTopics = true,
+    local = false,
   ) {
     this.topics = new TopicRegistry(now, openTopics);
     this.#now = now;
     this.#hub = hub;
+    this.#local = local;
   }
 
   get rtcEnabled(): boolean {
@@ -258,6 +283,8 @@ export class Registry {
     this.topics.viewerClosed(viewer);
     this.#hub?.viewerClosed(viewer);
     disposePolicies(viewer);
+    this.#rpcResults.get(viewer)?.dispose();
+    this.#rpcResults.delete(viewer);
     // Release the viewer's pending publishes silently (there is nobody left
     // to route the ack to); the robot-side entries go with them.
     const state = this.#pubViewers.get(viewer);
@@ -303,6 +330,7 @@ export class Registry {
       pubPending: new Map(),
       pubPendingBytes: 0,
       pubBuckets: new Map(),
+      rpcMethods: new Set(peer.rpc?.methods),
     });
     this.#pushRobots();
     // Forced: gives a fresh bridge its baseline and reattaches surviving
@@ -686,6 +714,74 @@ export class Registry {
         requestId: pending.viewerId,
       });
     }
+  }
+
+  /** One call frame from a viewer's RPC stream. The relay keeps no state for
+   * a call: the id it forwards names the viewer, and the robot's result
+   * comes back with it. A call the relay refuses gets its result here. */
+  onViewerRpc(viewer: ViewerPeer, header: FrameHeader, payload: Uint8Array): void {
+    if (!this.#viewers.has(viewer)) return;
+    const meta = rpcCallMeta(header.meta);
+    if (meta === null) {
+      viewer.sink.kick("invalid rpc frame");
+      return;
+    }
+    const reject = (code: string, message: string) =>
+      this.#sendRpcResult(
+        viewer,
+        { id: meta.id, robot: meta.robot, outcome: "rejected", code, message },
+        NO_PAYLOAD,
+      );
+    // The page names the robot it was watching when it called. A frame that
+    // lost a race with a watch switch is refused, never sent to the new robot.
+    const entry = viewer.watched === null ? undefined : this.#robots.get(viewer.watched);
+    if (entry === undefined || meta.robot !== viewer.watched) {
+      reject("robot_changed", `this viewer is not watching robot ${meta.robot}`);
+      return;
+    }
+    // The robot checks again. Here it keeps a hosted relay to the declared
+    // methods whatever a robot's hello says.
+    if (!entry.rpcMethods.has(meta.method) && !(this.#local && entry.peer.rpc?.local === true)) {
+      reject("not_allowed", `robot ${viewer.watched} does not let pages call ${meta.method}`);
+      return;
+    }
+    const frame = encodeDataFrame(
+      { ...header, meta: { id: `${viewer.id}/${meta.id}`, method: meta.method } },
+      payload,
+    );
+    if (!entry.peer.sendRpc(frame)) {
+      reject("busy", `too many calls are waiting for robot ${viewer.watched}`);
+    }
+  }
+
+  /** One result frame from a robot's RPC stream, routed to the viewer its id
+   * names and stamped with the robot it came from. */
+  onRobotRpc(peer: RobotPeer, header: FrameHeader, payload: Uint8Array): void {
+    const robot = peer.info?.id;
+    const meta = rpcResultMeta(header.meta);
+    if (robot === undefined || this.#robots.get(robot)?.peer !== peer || meta === null) return;
+    const slash = meta.id.indexOf("/");
+    const viewerId = Number(meta.id.slice(0, slash));
+    for (const viewer of this.#viewers) {
+      if (viewer.id !== viewerId) continue;
+      this.#sendRpcResult(viewer, { ...meta, id: meta.id.slice(slash + 1), robot }, payload);
+      return;
+    }
+  }
+
+  #sendRpcResult(viewer: ViewerPeer, meta: RpcResultMeta, payload: Uint8Array): void {
+    let results = this.#rpcResults.get(viewer);
+    if (results === undefined) {
+      results = new ReliableChannel(viewer.sink, {
+        maxQueue: RPC_RESULT_MAX_QUEUE,
+        maxBytes: RPC_RESULT_MAX_BYTES,
+      });
+      this.#rpcResults.set(viewer, results);
+    }
+    results.offer(encodeDataFrame(
+      { ch: RPC_CHANNEL, seq: 0, ts: this.#now() / 1000, delivery: "reliable", meta: { ...meta } },
+      payload,
+    ));
   }
 
   /** Remove one pending publish from both indexes (robot token map and the
