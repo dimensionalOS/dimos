@@ -1,19 +1,11 @@
 [package]
-name = "dimos-xarm"
+name = "xarm"
 version = "0.1.0"
 edition = "2021"
-description = "UFACTORY xArm 6 and 7 (with the xArm Gripper) as dimos hardware modules, over the arm's own TCP protocol"
+description = "What the xArm 6 and 7 drivers share: the arm's TCP protocol, its client, the driver thread and the dimos module"
 license = "Apache-2.0"
 
 [lib]
-
-[[bin]]
-name = "xarm6_native"
-path = "src/bin/xarm6_native.rs"
-
-[[bin]]
-name = "xarm7_native"
-path = "src/bin/xarm7_native.rs"
 
 [dependencies]
 dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "e50d41b40d6704143fe6ad27ae2dd5a6670e37e7" }

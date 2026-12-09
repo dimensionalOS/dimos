@@ -1,0 +1,25 @@
+[package]
+name = "xarm7-driver"
+version = "0.1.0"
+edition = "2021"
+description = "UFACTORY xArm 7 (with the xArm Gripper) as a dimos hardware module"
+license = "Apache-2.0"
+
+[[bin]]
+name = "xarm7_native"
+path = "src/main.rs"
+
+[dependencies]
+xarm = { git = "https://github.com/dimensionalOS/dimos", rev = "XARM_REV" }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "e50d41b40d6704143fe6ad27ae2dd5a6670e37e7" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e50d41b40d6704143fe6ad27ae2dd5a6670e37e7" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0

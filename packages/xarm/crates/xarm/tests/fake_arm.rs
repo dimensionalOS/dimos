@@ -19,10 +19,10 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use dimos_xarm::arm::Arm;
-use dimos_xarm::config::Config;
-use dimos_xarm::driver::{gripper_rad, Command, Driver, Reading, Sink};
-use dimos_xarm::protocol::{self, reg};
+use xarm::arm::Arm;
+use xarm::config::Config;
+use xarm::driver::{gripper_rad, Command, Driver, Reading, Sink};
+use xarm::protocol::{self, reg};
 
 #[derive(Debug, Default)]
 struct FakeArm {
@@ -381,7 +381,7 @@ fn nan_and_out_of_range_values_are_refused() {
 /// An estimator that says every joint is at `angles`.
 struct At(Vec<f64>);
 
-impl dimos_xarm::estimate::Estimate for At {
+impl xarm::estimate::Estimate for At {
     fn angles(&mut self) -> Option<Vec<f64>> {
         Some(self.0.clone())
     }

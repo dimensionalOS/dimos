@@ -12,19 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! UFACTORY's xArm 6 and 7, with the xArm Gripper, as dimos hardware modules: the controller's own TCP protocol ([protocol], [arm]), the thread that drives it ([driver]), and the modules ([module]).
+//! The xArm 7 driver: the shared xarm crate's module with 7 arm joints.
 
-dimos_module::messages!(
-    dir = "../../../messages",
-    sensor_msgs::JointState,
-    std_msgs::Bool,
-    std_msgs::Header,
-    std_msgs::Time
-);
+use dimos_module::run_with_transport;
 
-pub mod arm;
-pub mod config;
-pub mod driver;
-pub mod estimate;
-pub mod module;
-pub mod protocol;
+xarm::xarm_module!(XArm7, 7);
+
+#[tokio::main]
+async fn main() {
+    run_with_transport::<XArm7>().await;
+}

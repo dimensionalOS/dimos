@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! XArm6 and XArm7 on the graph: joint targets in on `position_command`, joint speeds on `velocity_command`, a true on `clear_errors` lets a stopped arm move again; `joint_state` out at `read_hz`, the gripper's drive_joint in a message of its own. Joints are named beside link_base's frame id, e.g. "arm/joint1" under the namespace "arm".
+//! An xArm on the graph (each driver stamps its own with [xarm_module!]): joint targets in on `position_command`, joint speeds on `velocity_command`, a true on `clear_errors` lets a stopped arm move again; `joint_state` out at `read_hz`, the gripper's drive_joint in a message of its own. Joints are named beside link_base's frame id, e.g. "arm/joint1" under the namespace "arm".
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -231,7 +231,8 @@ fn header_now() -> Header {
     }
 }
 
-/// One arm's module struct: the same ports, config and state, with its joint count.
+/// One arm's module struct, for a driver to stamp out with its name and joint count: the same ports, config and state for every arm.
+#[macro_export]
 macro_rules! xarm_module {
     ($name:ident, $dof:expr) => {
         #[derive(dimos_module::Module)]
@@ -241,28 +242,28 @@ macro_rules! xarm_module {
                     teardown = stop
                 )]
         pub struct $name {
-            #[input(decode = JointState::decode, handler = on_position_command)]
-            position_command: dimos_module::Input<JointState>,
-            #[input(decode = JointState::decode, handler = on_velocity_command)]
-            velocity_command: dimos_module::Input<JointState>,
-            #[input(decode = Bool::decode, handler = on_clear_errors)]
-            clear_errors: dimos_module::Input<Bool>,
+            #[input(decode = $crate::lcm_msgs::sensor_msgs::JointState::decode, handler = on_position_command)]
+            position_command: dimos_module::Input<$crate::lcm_msgs::sensor_msgs::JointState>,
+            #[input(decode = $crate::lcm_msgs::sensor_msgs::JointState::decode, handler = on_velocity_command)]
+            velocity_command: dimos_module::Input<$crate::lcm_msgs::sensor_msgs::JointState>,
+            #[input(decode = $crate::lcm_msgs::std_msgs::Bool::decode, handler = on_clear_errors)]
+            clear_errors: dimos_module::Input<$crate::lcm_msgs::std_msgs::Bool>,
 
-            #[output(encode = JointState::encode)]
-            joint_state: Output<JointState>,
+            #[output(encode = $crate::lcm_msgs::sensor_msgs::JointState::encode)]
+            joint_state: dimos_module::Output<$crate::lcm_msgs::sensor_msgs::JointState>,
 
             #[config]
-            config: Config,
+            config: $crate::config::Config,
 
             // Its USD's frame ids by role; the joint names sit beside link_base's.
             #[frames]
-            frames: Frames,
+            frames: dimos_module::Frames,
 
             // Where JointEstimator says the joints are, which joint targets go by.
             #[tf]
-            tf: Tf,
+            tf: dimos_module::Tf,
 
-            state: State,
+            state: $crate::module::State,
         }
 
         impl $name {
@@ -276,27 +277,30 @@ macro_rules! xarm_module {
                 self.state.stop().await;
             }
 
-            async fn on_position_command(&mut self, msg: JointState) {
+            async fn on_position_command(&mut self, msg: $crate::lcm_msgs::sensor_msgs::JointState) {
                 self.state.send(&msg, false);
             }
 
-            async fn on_velocity_command(&mut self, msg: JointState) {
+            async fn on_velocity_command(&mut self, msg: $crate::lcm_msgs::sensor_msgs::JointState) {
                 self.state.send(&msg, true);
             }
 
-            async fn on_clear_errors(&mut self, msg: Bool) {
+            async fn on_clear_errors(&mut self, msg: $crate::lcm_msgs::std_msgs::Bool) {
                 self.state.clear_errors(&msg);
             }
         }
     };
 }
 
-xarm_module!(XArm6, 6);
-xarm_module!(XArm7, 7);
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The drivers' own expansion, checked here where the macro lives.
+    #[allow(dead_code)]
+    mod expands {
+        crate::xarm_module!(XArm6, 6);
+    }
 
     fn joints() -> Joints {
         Joints::new("arm/link_base", 6)

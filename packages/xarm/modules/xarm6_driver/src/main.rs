@@ -12,8 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//! The xArm 6 driver: the shared xarm crate's module with 6 arm joints.
+
 use dimos_module::run_with_transport;
-use dimos_xarm::module::XArm6;
+
+xarm::xarm_module!(XArm6, 6);
 
 #[tokio::main]
 async fn main() {

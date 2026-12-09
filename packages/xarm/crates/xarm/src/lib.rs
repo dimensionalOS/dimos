@@ -12,10 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use dimos_module::run_with_transport;
-use dimos_xarm::module::XArm7;
+//! UFACTORY's xArm 6 and 7, with the xArm Gripper, as dimos hardware modules: the controller's own TCP protocol ([protocol], [arm]), the thread that drives it ([driver]), and the modules ([module]).
 
-#[tokio::main]
-async fn main() {
-    run_with_transport::<XArm7>().await;
-}
+dimos_module::messages!(
+    dir = "../../../../dimos/messages",
+    sensor_msgs::JointState,
+    std_msgs::Bool,
+    std_msgs::Header,
+    std_msgs::Time
+);
+
+pub mod arm;
+pub mod config;
+pub mod driver;
+pub mod estimate;
+pub mod module;
+pub mod protocol;

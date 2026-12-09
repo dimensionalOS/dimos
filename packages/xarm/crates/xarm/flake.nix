@@ -1,5 +1,5 @@
 {
-  description = "xArm 6 and 7 native hardware modules for dimos";
+  description = "The xArm drivers' shared crate";
 
   inputs = {
     nix-filter.url = "github:numtide/nix-filter";
@@ -16,7 +16,7 @@
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-        name = "dimos-xarm";
+        name = "xarm";
 
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
         # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
@@ -24,7 +24,7 @@
           let parts = pkgs.lib.splitString "-" input;
           in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
           (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
-        here = "dimos/robot/xarm/rust";
+        here = "packages/xarm/crates/xarm";
         # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here}
