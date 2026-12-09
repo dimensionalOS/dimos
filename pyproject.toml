@@ -894,6 +894,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 branch = true
+core = "ctrace"
 source = ["dimos"]
 concurrency = ["multiprocessing", "thread"]
 # Outside the repo root "dimos" in source is a package name, not a directory.
