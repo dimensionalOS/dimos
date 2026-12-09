@@ -1,5 +1,5 @@
 {
-  "git+https://github.com/dimensionalOS/dimos?rev=5136d424eec319358aa1563499c386874abacce5#dimos-module-macros@0.1.0": "sha256-s1bbglUnDyqB/y/MitZ7o2pICWSJM82q0rAjFSt7xJ8=",
-  "git+https://github.com/dimensionalOS/dimos?rev=5136d424eec319358aa1563499c386874abacce5#dimos-module@0.1.0": "sha256-s1bbglUnDyqB/y/MitZ7o2pICWSJM82q0rAjFSt7xJ8=",
+  "git+https://github.com/dimensionalOS/dimos?rev=097ca90b5ff610c296814a166965d83dfd2590ef#dimos-module-macros@0.1.0": "sha256-sfjBVW22v4lnDPTfdia/QQHIZas4NdCYknthYMHo9Ao=",
+  "git+https://github.com/dimensionalOS/dimos?rev=097ca90b5ff610c296814a166965d83dfd2590ef#dimos-module@0.1.0": "sha256-sfjBVW22v4lnDPTfdia/QQHIZas4NdCYknthYMHo9Ao=",
   "git+https://github.com/dimensionalOS/livox-wire?rev=441c4a16dbe2adb0683ece976cc800c6d7fbc790#0.1.0": "sha256-wDNVchRiqm4N9wPGwvYJ9JssmPOC33wBTE4QT6vZkGA="
 }
