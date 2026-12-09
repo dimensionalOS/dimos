@@ -24,7 +24,7 @@ arm-versus-sim split is decided here at import time, because composition runs
 before module config is applied. On hardware the arm is driven through
 ``XArmConnection``; in MuJoCo through ``MujocoArmConnection``. The split also
 swaps the base pose, the camera and the engine behind it, the
-detector backends and the home pose. Everything else -- pick-and-place, scene
+detector backends and the home pose. Everything else -- planning, grasping, scene
 registration -- is the same stack either way.
 """
 
@@ -39,8 +39,6 @@ from dimos.manipulation.grasping.grasp_gen_x.module import GraspGenXModule
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
-from dimos.manipulation.manipulation_skills import ManipulationSkills
-from dimos.manipulation.pick_and_place_module import PickAndPlaceModule
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.manipulators.common.blueprints import manipulation_mapping
 from dimos.robot.manipulators.xarm.blueprints.basic import xarm_coordinator
@@ -125,9 +123,6 @@ def _sim_module_kwargs() -> dict[str, Any]:
 def _grasp_modules(arm: XArmType, simulated: bool) -> tuple[Blueprint | MetaBlueprint, ...]:
     """Everything in the grasping stack but the grasp provider.
 
-    Exactly one provider may be composed in: PickAndPlaceModule resolves its
-    generator by spec, so two would be ambiguous.
-
     Args:
         arm: Which arm, "xarm7" or "xarm6", with the xArm Gripper.
         simulated: Run the arm in the MuJoCo grasping scene, through
@@ -173,10 +168,8 @@ def _grasp_modules(arm: XArmType, simulated: bool) -> tuple[Blueprint | MetaBlue
             world_frame="world",
             voxel_map_resolution=XARM_GRASP_VOXEL_SIZE,
         ),
-        ManipulationSkills.blueprint(),
-        PickAndPlaceModule.blueprint(planning_frame="world", robot=model),
         *sensing,
-        # Finds the objects pick_object takes by id, and the dense scene its contact check needs.
+        # Finds objects by name and gives their point clouds, for the grasp provider.
         ManipulationLocalize.blueprint(world_frame="world"),
         manipulation_mapping(
             # Filter only the arm; gripper returns may remain in the map.
@@ -195,7 +188,6 @@ def _graspgenx() -> Blueprint:
     return GraspGenXModule.blueprint(
         gripper=XARM_GRIPPER_SWEEP_VOLUME,
         grasp_frame_to_tcp=XARM_GRASP_FRAME_TO_TCP,
-        # Return every sample: the pick's contact check chooses among them.
         max_candidates=500,
     )
 

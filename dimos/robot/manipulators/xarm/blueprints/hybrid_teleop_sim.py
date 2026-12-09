@@ -12,16 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Simulated xArm7 pick and place that an operator can hold and e-stop.
+"""Simulated xArm7 manipulation that an operator can hold and e-stop.
 
 The same modules as xarm-perception-sim, plus the operator hold task, the
 request_operator skill an agent calls to ask for the hold, an end-effector jog
 on ``ee_twist_command``, on/off streams for the hold and the e-stop, a point
 cloud of the scene on ``scene_pointcloud`` and the arm's URDF, so a Desktop page
 can show the arm and the scene, stop or hold it, and drive it by hand after
-taking over. An agent can ask either grasp generator, GraspGenX or the
-heuristic one, for grasps with propose_grasps; a pick given no grasp
-generates its own with GraspGenX.
+taking over. Code driving the arm through the dimos Python API can ask either
+grasp generator, GraspGenX or the heuristic one, for grasps with
+propose_grasps_for.
 
 ``hybrid_teleop_sim_collect`` is hybrid-teleop-sim plus a collection session
 (wrist camera and joint positions, recorded from launch to
@@ -55,8 +55,6 @@ from dimos.manipulation.grasping.grasp_gen_x.module import GraspGenXModule
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
-from dimos.manipulation.manipulation_skills import ManipulationSkills
-from dimos.manipulation.pick_and_place_module import PickAndPlaceModule
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Bool import Bool
@@ -198,13 +196,10 @@ hybrid_teleop_sim = autoconnect(
         planning_timeout=10.0,
         visualization={"backend": "viser"},
     ),
-    ManipulationSkills.blueprint(),
     TeleopSkills.blueprint(),
-    PickAndPlaceModule.blueprint(planning_frame="world", robot=_xarm7_sim_model),
     GraspGenXModule.blueprint(
         gripper=XARM_GRIPPER_SWEEP_VOLUME,
         grasp_frame_to_tcp=XARM_GRASP_FRAME_TO_TCP,
-        # Return every sample: the pick's contact check chooses among them.
         max_candidates=500,
     ),
     HeuristicGraspModule.blueprint(**XARM_HEURISTIC_AIM),
@@ -238,7 +233,6 @@ hybrid_teleop_sim = autoconnect(
     RerunBridgeModule.blueprint(),
 ).remappings(
     [
-        (PickAndPlaceModule, "_grasp_generator", GraspGenXModule),
         (MujocoSimModule, "pointcloud", "scene_pointcloud"),
     ]
 )

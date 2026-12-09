@@ -20,8 +20,6 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
-from dimos.manipulation.manipulation_skills import ManipulationSkills
-from dimos.manipulation.pick_and_place_module import PickAndPlaceModule
 from dimos.robot.manipulators.xarm.blueprints.basic import xarm_coordinator, xarm_gripper_task
 from dimos.robot.manipulators.xarm.blueprints.teleop import XArmJogCoordinator, xarm_jog_task
 from dimos.robot.manipulators.xarm.config import (
@@ -43,8 +41,6 @@ xarm_perception_sim = autoconnect(
         planning_timeout=10.0,
         visualization={"backend": "viser"},
     ),
-    ManipulationSkills.blueprint(),
-    PickAndPlaceModule.blueprint(planning_frame="world", robot=_xarm7_sim_model),
     HeuristicGraspModule.blueprint(**XARM_HEURISTIC_AIM),
     ManipulationLocalize.blueprint(world_frame="world"),
     xarm_coordinator("xarm7", simulated=True, sim_module_kwargs=_xarm7_sim_kwargs),
