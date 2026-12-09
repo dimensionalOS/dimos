@@ -47,6 +47,14 @@ def _module(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
         "name": atom.name,
         "class": cls,
         "module": registry_names.get(cls, atom.module.__name__),
+    }
+
+
+def _module_detail(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
+    """A module with its streams and the config the blueprint gives it."""
+    from experimental.gateway.introspect import type_name
+
+    return _module(atom, registry_names) | {
         "streams": [
             {"name": stream.name, "type": type_name(stream.type), "direction": stream.direction}
             for stream in atom.streams
@@ -70,24 +78,6 @@ def _shown(values: Mapping[str, Any]) -> dict[str, Any]:
         else jsonable(catalog_value(value)[0])
         for key, value in values.items()
     }
-
-
-def _global_config(fragment: Any) -> dict[str, Any]:
-    """The global config a fragment sets outside its choices: its parts' in order, then its own .global_config() calls."""
-    from dimos.core.coordination.blueprints import Blueprint
-
-    blueprint_kind, choice_kind = _kinds()
-    if isinstance(fragment, blueprint_kind):
-        return dict(fragment.global_config_overrides)
-    if choice_kind is not None and isinstance(fragment, choice_kind):
-        return {}
-    found: dict[str, Any] = {}
-    for child in fragment.blueprints:
-        found |= _global_config(child)
-    for operation in getattr(fragment, "_operations", ()):
-        if operation.method is Blueprint.global_config:
-            found |= dict(operation.kwargs)
-    return found
 
 
 def _registry_names() -> dict[str, str]:
@@ -129,11 +119,7 @@ def _choice(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
         modules, choices = _parts(fragment, registry_names)
         options.append(
             {"value": value, "label": value, "description": None}
-            | {
-                "modules": modules,
-                "global_config": _shown(_global_config(fragment)),
-                "choices": choices,
-            }
+            | {"modules": modules, "choices": choices}
         )
     return {
         "id": atom.name,
@@ -143,6 +129,143 @@ def _choice(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
         "default": atom.default,
         "options": options,
     }
+
+
+def _transport_entries(transport_map: Mapping[Any, Any]) -> list[dict[str, Any]]:
+    """Pinned transports: the topic the graph shows, and the topic string .namespace() moves (null: it can't)."""
+    from dimos.core.stream import TransportSpec
+    from dimos.core.transport import PubSubTransport
+    from experimental.gateway.introspect import spec_topic, type_name
+
+    entries = []
+    for (name, kind), spec in transport_map.items():
+        raw = None
+        if isinstance(spec, TransportSpec) and spec.args and isinstance(spec.args[0], str):
+            raw = spec.args[0]
+        elif isinstance(spec, PubSubTransport):
+            encoded = spec.cbor_encode().get("topic")
+            raw = encoded if isinstance(encoded, str) else None
+        topic = spec_topic(spec)
+        # the topic must follow from the moved string, or a namespaced copy would read wrong
+        if raw is not None and topic != "/" + raw.removeprefix("dimos/").lstrip("/"):
+            raw = None
+        entries.append({"name": name, "type": type_name(kind), "topic": topic, "raw": raw})
+    return entries
+
+
+def _remap_entries(remappings: Any) -> list[dict[str, Any]]:
+    from experimental.gateway.introspect import type_name
+
+    return [
+        {
+            "module": {"instance": module}
+            if isinstance(module, str)
+            else {"class": type_name(module), "name": module.name},
+            "stream": old,
+            # a module-ref remapping (a class or Spec) wires no stream
+            "to": new if isinstance(new, str) else None,
+        }
+        for module, old, new in remappings
+    ]
+
+
+def _operation(operation: Any) -> dict[str, Any] | None:
+    """A deferred MetaBlueprint call that changes the graph or its config, as data; None for the rest (hosts, checks)."""
+    from experimental.gateway.introspect import type_name
+
+    # by name: a run's checkout may be an older dimos, without some of these
+    method, args, kwargs = operation.method.__name__, operation.args, operation.kwargs
+    if method == "remappings":
+        return {"op": "remappings", "entries": _remap_entries(args[0])}
+    if method == "transports":
+        return {"op": "transports", "entries": _transport_entries(args[0])}
+    if method == "disabled_modules":
+        return {"op": "disabled_modules", "classes": [type_name(module) for module in args]}
+    if method == "global_config":
+        return {"op": "global_config", "values": _shown(kwargs)}
+    if method == "namespace":
+        return {
+            "op": "namespace",
+            "prefix": args[0],
+            "shared": list(kwargs.get("shared", ())),
+            "share_tf": kwargs.get("share_tf", True),
+        }
+    return None
+
+
+def composition(fragment: Any, registry_names: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """A blueprint before any choice is applied, as data a client resolves itself (dimos-react's resolveBlueprint)."""
+    from experimental.gateway.introspect import type_name
+
+    registry_names = _registry_names() if registry_names is None else registry_names
+    blueprint_kind, choice_kind = _kinds()
+    if isinstance(fragment, blueprint_kind):
+        return {
+            "kind": "blueprint",
+            "modules": [_module_detail(atom, registry_names) for atom in fragment.blueprints],
+            "disabled": [type_name(module) for module in fragment.disabled_modules_tuple],
+            "remappings": [
+                {"instance": instance, "stream": old, "to": new if isinstance(new, str) else None}
+                for (instance, old), new in fragment.remapping_map.items()
+            ],
+            "transports": _transport_entries(fragment.transport_map),
+            "global_config": _shown(fragment.global_config_overrides),
+        }
+    if choice_kind is not None and isinstance(fragment, choice_kind):
+        return {
+            "kind": "choice",
+            "id": fragment.name,
+            "default": fragment.default,
+            "options": [
+                {"value": value, "fragment": composition(option, registry_names)}
+                for value, option in fragment.choices.items()
+            ],
+        }
+    operations = [_operation(each) for each in getattr(fragment, "_operations", ())]
+    return {
+        "kind": "meta",
+        "parts": [composition(child, registry_names) for child in fragment.blueprints],
+        "operations": [each for each in operations if each is not None],
+    }
+
+
+def every_pick_set(tree: dict[str, Any], most: int) -> list[dict[str, str]]:
+    """Up to `most` distinct pick sets, the defaults first, then one option changed at a time from those found."""
+    required = {
+        choice["id"]: choice["options"][0]["value"]
+        for choice in every_choice(tree["choices"])
+        if choice["default"] is None
+    }
+
+    def active(picks: dict[str, str]) -> dict[str, str] | None:
+        # a pick under an option no longer picked is dropped, not refused
+        reached: dict[str, str] = {}
+
+        def walk(choices: list[dict[str, Any]]) -> None:
+            for choice in choices:
+                value = picks.get(choice["id"], choice["default"])
+                option = next((each for each in choice["options"] if each["value"] == value), None)
+                if value is not None and option is not None:
+                    reached[choice["id"]] = value
+                    walk(option["choices"])
+
+        walk(tree["choices"])
+        try:
+            return active_picks(tree, reached)
+        except ChoicesError:
+            return None
+
+    start = active(required)
+    found = [] if start is None else [start]
+    for base in found:
+        for choice in every_choice(tree["choices"]):
+            if choice["id"] not in base:
+                continue
+            for option in choice["options"]:
+                picks = active({**base, choice["id"]: option["value"]})
+                if picks is not None and picks not in found and len(found) < most:
+                    found.append(picks)
+    return found
 
 
 def every_atom(fragment: Any) -> Iterator[Any]:
@@ -161,12 +284,7 @@ def every_atom(fragment: Any) -> Iterator[Any]:
 def describe(name: str, blueprint: Any) -> dict[str, Any]:
     """A blueprint as an option with no parent: its own modules and its choices."""
     modules, choices = _parts(blueprint, _registry_names())
-    return {
-        "name": name,
-        "modules": modules,
-        "global_config": _shown(_global_config(blueprint)),
-        "choices": choices,
-    }
+    return {"name": name, "modules": modules, "choices": choices}
 
 
 def every_choice(choices: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:

@@ -89,8 +89,8 @@ ACCOUNT_TIMEOUT_S = 15.0
 # choices: up to this many options show side by side as buttons, more in a dropdown (annotations.yaml can say either)
 MOST_BUTTONS = 4
 
-# a saved scan in an older format reads as never scanned (3: blueprints carry choices; 4: options carry streams and config)
-SCAN_FORMAT = 4
+# a saved scan in an older format reads as never scanned (2: modules carry rpcs, not skills; 3: blueprints carry choices)
+SCAN_FORMAT = 3
 
 # choices: options that read as a yes/no switch show as a checkbox
 SWITCHES = ({"off", "on"}, {"false", "true"})

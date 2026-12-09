@@ -164,7 +164,14 @@ async def blueprints(state: GatewayState, fields: str | None = None) -> dict[str
 async def blueprint(state: GatewayState, name: str, fields: str | None = None) -> dict[str, Any]:
     found = await find_blueprint(state, name)
     wanted = {field.strip().split(".")[0] for field in fields.split(",")} if fields else None
-    if wanted is None or wanted & {"file", "line", "modules", "checkout", "checkoutError"}:
+    if wanted is None or wanted & {
+        "file",
+        "line",
+        "modules",
+        "composition",
+        "checkout",
+        "checkoutError",
+    }:
         found.update(
             await from_run_checkout(state, ["blueprint", name], await has_locally(state, name))
         )

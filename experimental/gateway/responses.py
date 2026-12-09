@@ -116,24 +116,8 @@ BlueprintModule = TypedDict(
 with_config(CONFIG)(BlueprintModule)
 
 
-class ChoiceStream(Body):
-    name: str
-    type: str
-    direction: str
-
-
-ChoiceModule = TypedDict(
-    "ChoiceModule",
-    {
-        "name": str,
-        "class": str,
-        "module": str,
-        "streams": NotRequired[list[ChoiceStream]],
-        # the config the blueprint gives it (a secret as •••); its other fields keep their defaults
-        "config": NotRequired[dict[str, Any]],
-    },
-)
-"""A module instance an option (or the blueprint itself) adds: its name in the blueprint, class, registry name, streams and config."""
+ChoiceModule = TypedDict("ChoiceModule", {"name": str, "class": str, "module": str})
+"""A module instance an option (or the blueprint itself) adds: its name in the blueprint, class and registry name."""
 with_config(CONFIG)(ChoiceModule)
 
 
@@ -144,8 +128,6 @@ class ChoiceOption(Body):
     label: str
     description: str | None
     modules: list[ChoiceModule]
-    # the global config this option sets (a secret as •••), on top of the blueprint's
-    global_config: NotRequired[dict[str, Any]]
     choices: list[Choice]
 
 
@@ -274,6 +256,8 @@ class BlueprintDetail(BlueprintFields, total=False):
     file: str | None
     line: int | None
     modules: list[BlueprintModule]
+    # the blueprint with no choice applied (choices.composition), for a client to resolve picks itself
+    composition: dict[str, Any]
     # set while it runs from another checkout: the one it was read from, or why that failed
     checkout: str | None
     checkoutError: str | None
