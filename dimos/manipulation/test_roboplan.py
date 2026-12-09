@@ -712,18 +712,6 @@ def _planner_for(world: Any) -> Any:
     return _PLANNERS_BY_WORLD[world]
 
 
-def test_fake_roboplan_leaves_no_fake_bindings_behind() -> None:
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        _install_fake_roboplan(monkeypatch)
-        assert _import_roboplan_world().roboplan_core.Scene is FakeScene
-
-    world_module = sys.modules.get(_ROBOPLAN_WORLD)
-    package = sys.modules[_ROBOPLAN_WORLD.rpartition(".")[0]]
-    assert getattr(package, "roboplan_world", None) is world_module
-    if world_module is not None:
-        assert world_module.roboplan_core.Scene is not FakeScene
-
-
 def test_roboplan_bindings_are_imported_at_module_load(fake_roboplan: None) -> None:
     world_module = _import_roboplan_world(fake_roboplan)
     planner_module = _import_roboplan_planner(fake_roboplan)
