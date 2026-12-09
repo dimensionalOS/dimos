@@ -143,6 +143,19 @@ class TestStoreBasic:
         page = s.offset(1).limit(2).to_list()
         assert [o.data for o in page] == [1, 2]
 
+    def test_count_matches_iteration(self, session: Store) -> None:
+        s = session.stream("paged", int)
+        for i in range(5):
+            s.append(i, ts=float(i))
+
+        assert s.limit(2).count() == 2
+        assert s.offset(2).count() == 3
+        assert s.offset(4).limit(3).count() == 1
+        assert s.offset(9).count() == 0
+        even = s.filter(lambda obs: obs.data % 2 == 0)
+        assert even.count() == 3
+        assert even.offset(1).limit(1).count() == 1
+
     def test_order_by_desc(self, session: Store) -> None:
         s = session.stream("ordered", int)
         s.append(1, ts=10.0)

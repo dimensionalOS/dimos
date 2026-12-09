@@ -451,11 +451,17 @@ class SqliteObservationStore(ObservationStore[T]):
 
         sql, params, python_filters = _compile_count(q, self._name)
         if python_filters:
-            return sum(1 for _ in self.query(q))
+            # They may read obs.data, which needs the loaders Backend attaches.
+            raise NotImplementedError("count with Python filters must go through Backend")
 
         with self._lock:
             row = self._conn.execute(sql, params).fetchone()
-        return int(row[0]) if row else 0
+        n = int(row[0]) if row else 0
+        if q.offset_val:
+            n = max(0, n - q.offset_val)
+        if q.limit_val is not None:
+            n = min(n, q.limit_val)
+        return n
 
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[T]]:
         if not ids:
