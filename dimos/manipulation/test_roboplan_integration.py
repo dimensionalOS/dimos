@@ -43,6 +43,9 @@ from dimos.manipulation.planning.trajectory_generator.config import (
     RoboPlanTOPPRAParametrizationConfig,
     SimpleTrapezoidParametrizationConfig,
 )
+from dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer import (
+    RoboPlanTOPPRAParametrizer,
+)
 from dimos.manipulation.planning.trajectory_generator.simple_parametrizer import (
     SimpleTrapezoidParametrizer,
 )
@@ -349,7 +352,7 @@ def test_real_attach_uses_the_live_state_not_the_last_checked_one(scalar_world):
     assert world.check_config_collision_free(at(0.7))
 
 
-def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types, monkeypatch):
+def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types):
     world = scalar_world
     group = world.all_planning_group()
     with world.parametrization_model() as model:
@@ -365,14 +368,7 @@ def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_t
     result = planner.plan_joint_path(world, start, goal, timeout=1.0)
     assert result.status == PlanningStatus.SUCCESS, result.message
     selection = world._planning_groups.select(("arm",))
-    # The integration fixture reloads World after fake bindings. Restore the
-    # parametrizer's type binding after this test so earlier imports stay valid.
-    parameterizer_module = importlib.import_module(
-        "dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer"
-    )
-    monkeypatch.setattr(parameterizer_module, "RoboPlanWorld", type(world))
-    parameterizer_type = parameterizer_module.RoboPlanTOPPRAParametrizer
-    plan = parameterizer_type(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
+    plan = RoboPlanTOPPRAParametrizer(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
         world, selection, result
     )
     np.testing.assert_allclose(plan.trajectory.points[0].positions, [0.0])

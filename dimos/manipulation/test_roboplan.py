@@ -457,10 +457,6 @@ class FakeSceneContext:
         return self.scene.hasCollisions(q)
 
 
-_ROBOPLAN_WORLD = "dimos.manipulation.planning.world.roboplan_world"
-_ROBOPLAN_PLANNER = "dimos.manipulation.planning.planners.roboplan_planner"
-
-
 def _install_fake_roboplan(monkeypatch: pytest.MonkeyPatch) -> None:
     FakeCartesianPathPlanner.instances.clear()
     FakePathShortcutter.instances.clear()
@@ -507,24 +503,22 @@ def _install_fake_roboplan(monkeypatch: pytest.MonkeyPatch) -> None:
     cartesian.CartesianPlannerOptions = FakeCartesianPlannerOptions  # type: ignore[attr-defined]
     cartesian.CartesianSpeedMode = FakeCartesianSpeedMode  # type: ignore[attr-defined]
 
+    # Import with the real bindings when they exist, so the fakes never stick to the module.
+    try:
+        world_module, planner_module = _import_roboplan_world(), _import_roboplan_planner()
+    except ImportError:
+        world_module = planner_module = None
     monkeypatch.setitem(sys.modules, "roboplan", roboplan_pkg)
     monkeypatch.setitem(sys.modules, "roboplan.core", core)
     monkeypatch.setitem(sys.modules, "roboplan.rrt", rrt)
     monkeypatch.setitem(sys.modules, "roboplan.cartesian_planning", cartesian)
-
-    # The modules under test bind these fakes when imported, so each test imports its
-    # own copies and teardown restores the process's. Reloading them in place swaps
-    # their classes for every later test, and the planner then rejects worlds built by
-    # modules that imported the original RoboPlanWorld.
-    for name in (_ROBOPLAN_WORLD, _ROBOPLAN_PLANNER):
-        if name in sys.modules:
-            package, _, child = name.rpartition(".")
-            monkeypatch.setattr(sys.modules[package], child, sys.modules[name])
-            monkeypatch.delitem(sys.modules, name)
-        else:
-            # Recorded as absent, so teardown drops the test's copy.
-            monkeypatch.setitem(sys.modules, name, ModuleType(name))
-            del sys.modules[name]
+    if world_module is None:
+        world_module, planner_module = _import_roboplan_world(), _import_roboplan_planner()
+    # Swap the bindings rather than reloading, so RoboPlanWorld and RoboPlanPlanner stay the same classes.
+    monkeypatch.setattr(world_module, "roboplan_core", core)
+    monkeypatch.setattr(planner_module, "roboplan_core", core)
+    monkeypatch.setattr(planner_module, "roboplan_rrt", rrt)
+    monkeypatch.setattr(planner_module, "roboplan_cartesian", cartesian)
 
 
 @pytest.fixture
@@ -683,12 +677,12 @@ def _absolute_target(*waypoints: PoseStamped) -> tuple[PoseStamped, ...]:
     )
 
 
-def _import_roboplan_world(fake_roboplan: None) -> ModuleType:
-    return importlib.import_module(_ROBOPLAN_WORLD)
+def _import_roboplan_world(fake_roboplan: None = None) -> ModuleType:
+    return importlib.import_module("dimos.manipulation.planning.world.roboplan_world")
 
 
-def _import_roboplan_planner(fake_roboplan: None) -> ModuleType:
-    return importlib.import_module(_ROBOPLAN_PLANNER)
+def _import_roboplan_planner(fake_roboplan: None = None) -> ModuleType:
+    return importlib.import_module("dimos.manipulation.planning.planners.roboplan_planner")
 
 
 _PLANNERS_BY_WORLD: dict[Any, Any] = {}
@@ -711,22 +705,6 @@ def test_roboplan_bindings_are_imported_at_module_load(fake_roboplan: None) -> N
     assert world_module.roboplan_core.Scene is FakeScene
     assert planner_module.roboplan_rrt.RRT is FakeRRT
     assert planner_module.roboplan_cartesian.CartesianPathPlanner is FakeCartesianPathPlanner
-
-
-def test_fake_roboplan_puts_the_process_modules_back() -> None:
-    with pytest.MonkeyPatch.context() as process:
-        _install_fake_roboplan(process)
-        world_module = _import_roboplan_world(None)
-        world_type = world_module.RoboPlanWorld
-
-        with pytest.MonkeyPatch.context() as one_test:
-            _install_fake_roboplan(one_test)
-            _import_roboplan_world(None)
-            _import_roboplan_planner(None)
-
-        assert sys.modules[_ROBOPLAN_WORLD] is world_module
-        assert world_module.RoboPlanWorld is world_type
-        assert _ROBOPLAN_PLANNER not in sys.modules
 
 
 def test_roboplan_planner_rejects_non_roboplan_world(fake_roboplan: None) -> None:
