@@ -66,7 +66,6 @@ SELF_HOSTED_BLUEPRINTS = frozenset(
         "xarm6-grasp",
         "xarm6-grasp-graspgenx",
         "xarm7-planner-coordinator",
-        "xarm7-planner-coordinator-agent",
     }
 )
 

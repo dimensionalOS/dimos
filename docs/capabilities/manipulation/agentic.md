@@ -3,6 +3,10 @@
 `xarm-perception-sim-agent` runs the xArm perception, planning, MuJoCo
 simulation, MCP server, and built-in agent together. It is **simulation-only**; This guide uses this blueprint to provide a walk-through of dimos's agentic manipulation stack.
 
+The agent's skills find objects and tell the planner about surfaces. It has no
+skills that move the arm or the gripper: drive those through the
+[Python API](/docs/capabilities/manipulation/python_api.md).
+
 See the [manipulation capability overview](/docs/capabilities/manipulation/index.md) for
 the underlying planning and perception stack.
 
@@ -56,26 +60,18 @@ one session.
 
 ### Try these prompts
 
-Start with a non-motion state check:
+localize confirms an object only once the camera has seen it from two arm
+poses. Move the arm to a second pose first, from `uv run dimos shell`:
 
-```text
-Report the current robot state without moving.
+```python skip
+from dimos.manipulation.sdk import Arm
+Arm.from_app(app).move_linear(dy=0.08)
 ```
 
-Find the objects on the table. The arm looks from two poses first:
+Then find the objects on the table:
 
 ```text
 Scan for objects.
-```
-
-Try basic motion commands:
-
-```text
-Move 10 cm to the left.
-```
-
-```text
-Move 10 cm above the detected object's pose.
 ```
 
 ## Debugging and testing interfaces
@@ -83,7 +79,7 @@ Move 10 cm above the detected object's pose.
 Use `agent-send` for one-shot input through the MCP server when testing or diagnosing the agent:
 
 ```bash
-uv run dimos agent-send "Report the current robot state and visible objects; do not move the arm or gripper."
+uv run dimos agent-send "Report the visible objects."
 ```
 
 The blueprint also includes an MCP server. Use these commands for direct
@@ -97,8 +93,6 @@ uv run dimos mcp list-tools
 For example:
 
 ```bash
-uv run dimos mcp call get_robot_state
-# localize confirms an object from two camera poses, so look from a second one first
-uv run dimos mcp call move_to_pose --json-args '{"x": 0.4, "y": 0.1, "z": 0.35}'
+# localize confirms an object from two camera poses, so move the arm first (see above)
 uv run dimos mcp call localize --json-args '{"objects": "red cube", "start": -30, "duration": 30}'
 ```

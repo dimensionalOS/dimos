@@ -70,8 +70,8 @@ describe(arm.rpc.move_linear)
 
 `describe()` inspects raw modules and RPCs; use `help()` or `?` for SDK methods.
 Importing, selecting the arm, reading state, and inspecting help do not command
-motion. An agentic blueprint such as `xarm-perception-sim-agent` also works, but
-keep its agent idle while you command the arm.
+motion. An agentic blueprint such as `xarm-perception-sim-agent` also works; its
+agent has no motion skills, so the arm moves only when you command it.
 
 ## Basic motion
 

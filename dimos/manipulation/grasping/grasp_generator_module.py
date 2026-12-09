@@ -45,8 +45,8 @@ class GraspGeneratorModule(Module, GraspGenSpec):
     """A grasp generator that also proposes grasps in a cone of approach directions.
 
     Subclasses implement ``propose_grasps`` and expose ``propose_grasps_for`` as
-    an RPC that calls ``_propose_for``. An agent reaches every module with
-    ``propose_grasps_for`` through PickAndPlaceModule's propose_grasps skill.
+    an RPC that calls ``_propose_for``. An agent calls ``propose_grasps_for`` on
+    each module directly, through the dimos Python API.
     """
 
     def _propose_for(
@@ -54,8 +54,8 @@ class GraspGeneratorModule(Module, GraspGenSpec):
     ) -> dict[str, Any]:
         """Propose grasps on an object's cloud that come in from about one direction.
 
-        The grasps are not checked for reach or collisions; pick_object checks
-        the path when it runs one.
+        The grasps are not checked for reach or collisions. Each grasp is a tool
+        pose: move there, then close the gripper.
 
         Args:
             cloud: The object's points, as localize's get_pointcloud gives them.

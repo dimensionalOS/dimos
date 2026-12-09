@@ -93,7 +93,8 @@ class HeuristicGraspModule(GraspGeneratorModule):
 
         Instant and needs no GPU, but it only ever makes one top-down grasp, so an
         approach from the side finds none. The grasps are not checked for reach or
-        collisions. Pass one entry of ``grasps`` to pick_object as ``grasp``.
+        collisions. Each entry of ``grasps`` is a tool pose: move there, e.g. with
+        the Arm SDK's move_pose, then close the gripper.
 
         Args:
             cloud: The object's points, as localize's get_pointcloud gives them.

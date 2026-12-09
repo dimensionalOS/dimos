@@ -46,10 +46,8 @@ def test_perception_sim_scan_has_concrete_scene_queries() -> None:
     assert "Report only objects returned by localize" in prompt
     scan_workflow = prompt.split("# Scan Workflow for the Default Simulation Scene")[1]
     assert "For each scan, including a repeated request:" in scan_workflow
-    assert (
-        scan_workflow.index("Call **state** until it reads ready before collecting viewpoints")
-        < scan_workflow.index("Collect fresh viewpoints")
-        < scan_workflow.index("Call **localize**")
+    assert scan_workflow.index("Call **state** until it reads ready") < scan_workflow.index(
+        "Call **localize**"
     )
 
 

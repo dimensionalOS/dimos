@@ -220,7 +220,6 @@ all_blueprints = {
     "xarm6-teleop": "dimos.robot.manipulators.xarm.blueprints.teleop:xarm6_teleop",
     "xarm6-worldbelief": "dimos.experimental.world_belief.xarm6_blueprint:xarm6_worldbelief",
     "xarm7-planner-coordinator": "dimos.robot.manipulators.xarm.blueprints.basic:xarm7_planner_coordinator",
-    "xarm7-planner-coordinator-agent": "dimos.robot.manipulators.xarm.blueprints.agentic:xarm7_planner_coordinator_agent",
     "xarm7-teleop": "dimos.robot.manipulators.xarm.blueprints.teleop:xarm7_teleop",
 }
 
@@ -324,7 +323,6 @@ all_modules = {
     "m20-standing-joint-state": "dimos.robot.deeprobotics.m20.model.M20StandingJointState",
     "manipulation-localize": "dimos.manipulation.manipulation_localize.ManipulationLocalize",
     "manipulation-module": "dimos.manipulation.manipulation_module.ManipulationModule",
-    "manipulation-skills": "dimos.manipulation.manipulation_skills.ManipulationSkills",
     "map-compress-module": "dimos.teleop.hosted.map_compress.MapCompressModule",
     "marker-detection-stream-module": "dimos.perception.fiducial.marker_detection_stream_module.MarkerDetectionStreamModule",
     "marker-tf-module": "dimos.perception.fiducial.marker_tf_module.MarkerTfModule",
@@ -368,7 +366,6 @@ all_modules = {
     "person-tracker": "dimos.perception.detection.person_tracker.PersonTracker",
     "pgo-voxel-mapper": "dimos.navigation.go2.loop_closure.module.PGOVoxelMapper",
     "phone-teleop-module": "dimos.teleop.phone.phone_teleop_module.PhoneTeleopModule",
-    "pick-and-place-module": "dimos.manipulation.pick_and_place_module.PickAndPlaceModule",
     "piper-connection": "dimos.robot.manipulators.piper.connection.PiperConnection",
     "piper-coordinator": "dimos.robot.manipulators.piper.blueprints.basic.PiperCoordinator",
     "piper-keyboard-coordinator": "dimos.robot.manipulators.piper.blueprints.teleop.PiperKeyboardCoordinator",

@@ -65,7 +65,7 @@ def test_the_planner_map_passes_through_the_box_filter(blueprint: Blueprint) -> 
 
 
 @pytest.mark.parametrize("blueprint", [xarm_grasp.solidify(), xarm_grasp_graspgenx.solidify()])
-def test_pick_and_place_finds_the_box_filter(blueprint: Blueprint) -> None:
+def test_localize_finds_the_box_filter(blueprint: Blueprint) -> None:
     providers = [
         atom.module
         for atom in blueprint.active_blueprints
