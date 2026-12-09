@@ -95,11 +95,11 @@
       "flake": false,
       "locked": {
         "dir": "native/rust",
-        "lastModified": 1796787490,
-        "narHash": "sha256-dw6FaRgcaJd04wgQTH42+lfhoxH36A5YOTg0gBUqaX0=",
+        "lastModified": 1796860285,
+        "narHash": "sha256-IJkkaJwwl2vweSNwa3NOLIQYpW1ptdlhe+k7twIqMdk=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "f29dfcda5a083e22bb5725dbcc5f80d8389ef513",
+        "rev": "9b157667f2b06c5aff3289e579f7e9ecd4fecb33",
         "type": "github"
       },
       "original": {

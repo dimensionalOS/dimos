@@ -14,7 +14,7 @@ name = "voxel_ray_tracing"
 path = "src/main.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "f29dfcda5a083e22bb5725dbcc5f80d8389ef513" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "9b157667f2b06c5aff3289e579f7e9ecd4fecb33" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 ahash = "0.8"
