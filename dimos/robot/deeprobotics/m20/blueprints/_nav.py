@@ -24,7 +24,7 @@ from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPl
 from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
-from dimos.robot.deeprobotics.m20.constants import WORLD_FRAME
+from dimos.robot.deeprobotics.m20.constants import MAP_FRAME, WORLD_FRAME
 
 VOXEL_SIZE_M = 0.08
 WALL_CLEARANCE_M = 0.07
@@ -43,6 +43,8 @@ def m20_nav_stack(embodiment: Embodiment = M20) -> MetaBlueprint:
             emit_every=1,
             global_emit_every=50,
             world_frame=WORLD_FRAME,
+            # world -> map moves only with corrections, published now and then: match only map down to each scan's stamp
+            odom_frame=MAP_FRAME,
             worker_threads=3,
         ).remappings([(RayTracingVoxelMap, "lidar", "slam_body_points")]),
         MLSPlannerNative.blueprint(
