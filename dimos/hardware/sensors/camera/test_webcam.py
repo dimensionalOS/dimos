@@ -74,6 +74,41 @@ def test_start_requests_and_reports_camera_mode(mocker: pytest_mock.MockerFixtur
     thread.start.assert_called_once_with()
 
 
+def test_start_resolves_usb_serial_and_applies_fourcc_and_buffer_size(
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    mocker.patch("sys.platform", "linux")
+    resolver = mocker.patch(
+        "dimos.hardware.sensors.camera.webcam.resolve_v4l2_rgb_device",
+        return_value="/dev/video6",
+    )
+    capture_cls = mocker.patch("cv2.VideoCapture")
+    capture = capture_cls.return_value
+    capture.isOpened.return_value = True
+    capture.get.side_effect = [30.0, 640.0, 480.0]
+    mocker.patch("dimos.hardware.sensors.camera.webcam.threading.Thread")
+
+    webcam = Webcam(
+        usb_serial="CP0T963000Z7",
+        fourcc="MJPG",
+        buffer_size=1,
+        width=640,
+        height=480,
+        fps=30.0,
+    )
+    webcam.start()
+
+    resolver.assert_called_once_with("CP0T963000Z7", preferred_fourcc="MJPG")
+    capture_cls.assert_called_once_with("/dev/video6", cv2.CAP_V4L2)
+    assert capture.set.call_args_list == [
+        call(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*"MJPG")),
+        call(cv2.CAP_PROP_FRAME_WIDTH, 640),
+        call(cv2.CAP_PROP_FRAME_HEIGHT, 480),
+        call(cv2.CAP_PROP_FPS, 30.0),
+        call(cv2.CAP_PROP_BUFFERSIZE, 1),
+    ]
+
+
 def test_capture_timestamp_is_taken_immediately_after_read(
     mocker: pytest_mock.MockerFixture,
 ) -> None:

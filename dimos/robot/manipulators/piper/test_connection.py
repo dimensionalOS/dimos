@@ -308,6 +308,30 @@ def test_the_gripper_goes_out_as_its_gap_with_every_command(rig: Callable[..., R
     assert len(r.sdk.sent("JointCtrl")) == sent
 
 
+def test_configured_gripper_effort_reaches_the_sdk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(connection, "_MOTORS_SETTLE_S", 0.0)
+    sdk = FakePiper()
+    monkeypatch.setattr(connection, "_open_sdk", lambda port: sdk)
+    module = PiperConnection(
+        can_port=PORT,
+        gripper=True,
+        gripper_effort=2400,
+        deadman_timeout_s=DEADMAN_S,
+        model=piper_like_model(tmp_path),
+    )
+    rig_instance = Rig(module, sdk)
+    module.start()
+    try:
+        before = len(sdk.sent("GripperCtrl"))
+        rig_instance.move(gripper=0.02)
+        assert sdk.sent("GripperCtrl")[before:] == [(20_000, 2400, 0x01, 0)]
+    finally:
+        module.stop()
+
+
 def test_the_gripper_is_read_in_metres_in_a_message_of_its_own(rig: Callable[..., Rig]) -> None:
     r = rig()
     wait_until(lambda: any(m.name == ["arm/gripper"] for m in r.readings()), timeout=2.0)
@@ -395,6 +419,59 @@ def test_stopping_sends_the_arm_home_then_puts_it_in_its_emergency_stop(
     assert r.sdk.calls[-2:] == [("MotionCtrl_1", (0x01, 0, 0), {}), ("DisconnectPort", (), {})]
     assert len(r.sdk.calls) > before + 2
     assert not r.module.status().connected
+
+
+def test_start_without_fault_never_resets_or_drops_motor_power(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(connection, "_MOTORS_SETTLE_S", 0.0)
+    sdk = FakePiper(arm_status=0)
+    sdk.positions = [15_000, 20_000, -15_000, 0, 10_000, 0]
+    monkeypatch.setattr(connection, "_open_sdk", lambda port: sdk)
+    module = PiperConnection(
+        can_port=PORT,
+        gripper=True,
+        hold_on_stop=True,
+        deadman_timeout_s=DEADMAN_S,
+        model=piper_like_model(tmp_path),
+    )
+    Rig(module, sdk)
+    module.start()
+    try:
+        assert sdk.sent("MotionCtrl_1") == []
+    finally:
+        module.stop()
+
+
+def test_hold_on_stop_latches_current_position_without_parking_or_estop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(connection, "_MOTORS_SETTLE_S", 0.0)
+    sdk = FakePiper(arm_status=0)
+    monkeypatch.setattr(connection, "_open_sdk", lambda port: sdk)
+    module = PiperConnection(
+        can_port=PORT,
+        gripper=True,
+        hold_on_stop=True,
+        home_gripper=0.068,
+        deadman_timeout_s=DEADMAN_S,
+        model=piper_like_model(tmp_path),
+    )
+    rig_instance = Rig(module, sdk)
+    module.start()
+    assert (68_000, 1000, 0x01, 0) in sdk.sent("GripperCtrl")
+    rig_instance.move(joint1=0.2)
+    before = len(sdk.calls)
+    module.stop()
+
+    assert sdk.sent("MotionCtrl_1") == []
+    assert sdk.sent("JointCtrl")[-1] == (11_459, 0, 0, 0, 0, 0)
+    assert sdk.calls[before:] == [
+        ("JointCtrl", (11_459, 0, 0, 0, 0, 0), {}),
+        ("DisconnectPort", (), {}),
+    ]
 
 
 def test_a_failed_start_puts_the_arm_in_its_emergency_stop(

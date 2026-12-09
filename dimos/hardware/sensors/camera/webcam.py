@@ -12,7 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import fcntl
 from functools import cache
+import glob
+import os
+from pathlib import Path
+import struct
 import sys
 import threading
 import time
@@ -30,6 +35,91 @@ from dimos.utils.reactive import backpressure
 
 logger = setup_logger()
 
+_VIDIOC_ENUM_FMT = 0xC0405602
+_V4L2_BUF_TYPE_VIDEO_CAPTURE = 1
+
+
+def _enum_v4l2_fourccs(device_path: str) -> list[str]:
+    fourccs: list[str] = []
+    try:
+        fd = os.open(device_path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError:
+        return fourccs
+    try:
+        for index in range(16):
+            buf = bytearray(
+                struct.pack("=III32sII12s", index, _V4L2_BUF_TYPE_VIDEO_CAPTURE, 0, b"", 0, 0, b"")
+            )
+            try:
+                fcntl.ioctl(fd, _VIDIOC_ENUM_FMT, buf)
+            except OSError:
+                break
+            _, _, _, _, pixfmt, _, _ = struct.unpack("=III32sII12s", buf)
+            fourccs.append(pixfmt.to_bytes(4, "little").decode("latin1").strip())
+    finally:
+        os.close(fd)
+    return fourccs
+
+
+def _usb_serial_for_video_sysfs(sys_video_dir: str) -> str | None:
+    dev_link = Path(sys_video_dir) / "device"
+    if not dev_link.exists():
+        return None
+    cur = Path(os.path.realpath(dev_link))
+    for _ in range(5):
+        serial_file = cur / "serial"
+        if serial_file.is_file():
+            try:
+                return serial_file.read_text(encoding="utf-8", errors="ignore").strip()
+            except OSError:
+                return None
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+
+def resolve_v4l2_rgb_device(
+    usb_serial: str | None = None,
+    preferred_fourcc: str = "MJPG",
+) -> str:
+    """Locate a V4L2 RGB capture ``/dev/videoN`` node supporting MJPG or YUYV.
+
+    Args:
+        usb_serial: Optional USB serial number to match in sysfs so multi-node
+            RGB-D cameras (such as Orbbec Gemini) pick the RGB UVC node rather
+            than depth or IR interfaces.
+        preferred_fourcc: Four-character pixel format preferred when choosing
+            among matching V4L2 capture nodes.
+
+    Raises:
+        RuntimeError: If no matching RGB V4L2 capture node is found.
+    """
+    candidates: list[tuple[int, str, list[str]]] = []
+    serial_filter = usb_serial.strip() if usb_serial else ""
+    for sys_dir in sorted(glob.glob("/sys/class/video4linux/video*")):
+        vname = os.path.basename(sys_dir)
+        try:
+            vnum = int(vname.removeprefix("video"))
+        except ValueError:
+            continue
+        if serial_filter and _usb_serial_for_video_sysfs(sys_dir) != serial_filter:
+            continue
+        dev_path = f"/dev/{vname}"
+        fourccs = _enum_v4l2_fourccs(dev_path)
+        if any(fmt in fourccs for fmt in (preferred_fourcc, "MJPG", "YUYV")):
+            candidates.append((vnum, dev_path, fourccs))
+
+    if not candidates:
+        detail = f" for USB serial {serial_filter!r}" if serial_filter else ""
+        raise RuntimeError(f"Could not find an RGB V4L2 video node (MJPG/YUYV){detail}")
+
+    ordered = sorted(candidates, key=lambda item: item[0])
+    for _, dev_path, fourccs in ordered:
+        if preferred_fourcc in fourccs:
+            return dev_path
+    return ordered[0][1]
+
 
 def _parse_camera_device(value: Any) -> Any:
     if isinstance(value, str):
@@ -44,7 +134,10 @@ CameraDevice = Annotated[int | str, BeforeValidator(_parse_camera_device)]
 
 
 class WebcamConfig(CameraConfig):
-    camera_index: CameraDevice = 0  # Index or device path such as /dev/v4l/by-id/...
+    camera_index: CameraDevice = 0  # Index, "auto", or device path such as /dev/v4l/by-id/...
+    usb_serial: str | None = None
+    fourcc: str | None = Field(default=None, min_length=4, max_length=4)
+    buffer_size: int | None = Field(default=None, ge=1)
     width: int = 640
     height: int = 480
     fps: float = 15.0
@@ -97,21 +190,32 @@ class Webcam(CameraHardware):
         # Device paths otherwise let FFmpeg open the camera, which cannot apply
         # the requested capture dimensions and frame rate through set().
         device = self.config.camera_index
+        if sys.platform == "linux" and (self.config.usb_serial is not None or device == "auto"):
+            device = resolve_v4l2_rgb_device(
+                self.config.usb_serial,
+                preferred_fourcc=self.config.fourcc or "MJPG",
+            )
         backend = cv2.CAP_ANY
         if sys.platform == "linux" and isinstance(device, str) and device.startswith("/dev/"):
             backend = cv2.CAP_V4L2
         self._capture = cv2.VideoCapture(device, backend)  # type: ignore[assignment]
         if not self._capture.isOpened():  # type: ignore[attr-defined]
-            raise RuntimeError(f"Failed to open camera {self.config.camera_index}")
+            raise RuntimeError(f"Failed to open camera {device}")
 
         # Set camera properties
+        if self.config.fourcc is not None:
+            self._capture.set(  # type: ignore[attr-defined]
+                cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*self.config.fourcc)
+            )
         self._capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.width)  # type: ignore[attr-defined]
         self._capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.height)  # type: ignore[attr-defined]
         if self.config.fps > 0:
             self._capture.set(cv2.CAP_PROP_FPS, self.config.fps)  # type: ignore[attr-defined]
+        if self.config.buffer_size is not None:
+            self._capture.set(cv2.CAP_PROP_BUFFERSIZE, self.config.buffer_size)  # type: ignore[attr-defined]
         logger.info(
             "Webcam %s requested %.1fHz %dx%d; negotiated %.1fHz %dx%d",
-            self.config.camera_index,
+            device,
             self.config.fps,
             self.config.width,
             self.config.height,

@@ -41,7 +41,7 @@ from dimos.control.contract.limits import model_limit, movable_joints
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.piper.config import PIPER_DOF, piper_model
+from dimos.robot.manipulators.piper.config import PIPER_DOF, PiperVariant, piper_model
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -110,10 +110,18 @@ class PiperConfig(ConnectionConfig):
             asks for sudo in the terminal.
         gripper: The gripper is on its flange. It is driven as its URDF joint
             ``gripper``, the gap between the fingers in metres.
+        variant: Hardware variant in ``agx_arm_urdf`` (``"piper"`` or ``"piper_h"``).
+        gripper_effort: Gripper squeeze effort in 0.001 N·m units.
         speed_percent: How fast the arm moves to each joint target, in percent
             of its top speed.
         home: The joint angles the arm moves to when it starts and when it
-            stops, in rad, one per joint; ``None`` to leave it where it is.
+            stops (unless ``hold_on_stop`` is True), in rad, one per joint;
+            ``None`` to leave it where it is.
+        home_gripper: Optional gripper opening in metres commanded when moving
+            to ``home`` at start.
+        hold_on_stop: Keep the arm's motors enabled holding its current
+            position when stopping instead of parking and latching emergency
+            stop.
         jump_limit_s: How far a joint target may be from where the joint is,
             in seconds at the joint's top speed (its URDF velocity limit). A
             target further away is refused.
@@ -122,10 +130,14 @@ class PiperConfig(ConnectionConfig):
     can_port: str
     setup_can: bool = True
     gripper: bool = False
+    variant: PiperVariant = "piper"
+    gripper_effort: int = Field(default=_GRIPPER_EFFORT, ge=0, le=5000)
     source: str = "arm"
     joint_commands: dict[str, tuple[Interface, ...]] = {}
     speed_percent: int = Field(default=50, ge=1, le=100)
     home: tuple[float, ...] | None = (0.0,) * PIPER_DOF
+    home_gripper: float | None = Field(default=None, ge=0.0, le=0.07)
+    hold_on_stop: bool = False
     jump_limit_s: float = 0.1
 
     @model_validator(mode="after")
@@ -133,7 +145,7 @@ class PiperConfig(ConnectionConfig):
         if self.home is not None and len(self.home) != PIPER_DOF:
             raise ValueError(f"home gives {len(self.home)} joint angles; the Piper has {PIPER_DOF}")
         if self.model is None:
-            self.model = piper_model(self.gripper)
+            self.model = piper_model(self.gripper, variant=self.variant)
         if not self.joint_commands:
             from dimos.control.contract.limits import movable_joints
 
@@ -225,11 +237,22 @@ class PiperConnection(ConnectionModule):
         super().stop()
         sdk = self._sdk
         if sdk is not None:
-            try:
-                self._park()
-            except Exception as error:
-                logger.warning(f"PiperConnection: the arm did not go home before stopping: {error}")
-            sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
+            if self.config.hold_on_stop:
+                try:
+                    if self._fault is None and self._taking_commands():
+                        self._send_joints(self._read_joints()[1])
+                except Exception as error:
+                    logger.warning(
+                        f"PiperConnection: failed to latch hold position before stopping: {error}"
+                    )
+            else:
+                try:
+                    self._park()
+                except Exception as error:
+                    logger.warning(
+                        f"PiperConnection: the arm did not go home before stopping: {error}"
+                    )
+                sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
             self._sdk = None
             sdk.DisconnectPort()
 
@@ -286,8 +309,11 @@ class PiperConnection(ConnectionModule):
         except Exception:
             self._sdk = None
             try:
-                # Going home may have sent the arm a target: stop it before letting go of CAN.
-                sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
+                if self.config.hold_on_stop and self._taking_commands():
+                    self._send_joints(self._read_joints()[1])
+                else:
+                    # Going home may have sent the arm a target: stop it before letting go of CAN.
+                    sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
             except Exception as error:
                 logger.warning(
                     f"PiperConnection: no emergency stop after the failed start: {error}"
@@ -317,24 +343,39 @@ class PiperConnection(ConnectionModule):
             self._send_joints(angles)
         if gripper is not None:
             # Sent with every command, as AgileX's gripper demo does.
-            self._sdk.GripperCtrl(round(gripper * _SDK_PER_M), _GRIPPER_EFFORT, _GRIPPER_ON, 0)
+            self._sdk.GripperCtrl(
+                round(gripper * _SDK_PER_M), self.config.gripper_effort, _GRIPPER_ON, 0
+            )
 
     def halt(self) -> None:
         """Nothing to send: the arm finishes its last joint target, which the
         jump guard keeps close, and holds there."""
 
     def _bring_up(self) -> None:
-        """Make the arm take joint targets, as AgileX's demos do: reset it unless
-        it already takes them, turn its motors on and set its mode.
+        """Make the arm take joint targets without dropping motor torque unless a
+        fault or latched stop requires resetting the controller.
 
         Raises:
             PiperError: If the arm still takes no commands afterwards.
         """
         sdk = self._sdk
-        if not self._taking_commands():
-            # Turns the motors off for half a second.
-            sdk.MotionCtrl_1(_RESET, 0, 0)
-            time.sleep(_RESET_SETTLE_S)
+        needs_reset = _problem(sdk.GetArmStatus().arm_status) is not None
+        if not needs_reset:
+            try:
+                self._enable_and_settle()
+                return
+            except PiperError:
+                # Controller refused direct enable (e.g. latched soft e-stop); fall
+                # back to a controller reset below.
+                pass
+
+        # Turns the motors off for half a second to clear a fault/latched stop.
+        sdk.MotionCtrl_1(_RESET, 0, 0)
+        time.sleep(_RESET_SETTLE_S)
+        self._enable_and_settle()
+
+    def _enable_and_settle(self) -> None:
+        sdk = self._sdk
         self._enable()
         heard = sdk.GetArmStatus().time_stamp
         settled_from: float | None = None
@@ -378,8 +419,8 @@ class PiperConnection(ConnectionModule):
         self._send_joints(self._read_joints()[1])
         if self._gripper is not None:
             gap = max(0, round(self._read_gripper()[1] * _SDK_PER_M))
-            self._sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_OFF_CLEARED, 0)
-            self._sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_ON, 0)
+            self._sdk.GripperCtrl(gap, self.config.gripper_effort, _GRIPPER_OFF_CLEARED, 0)
+            self._sdk.GripperCtrl(gap, self.config.gripper_effort, _GRIPPER_ON, 0)
 
     def _park(self) -> None:
         """Move the arm home before it stops, unless it has a fault, takes no
@@ -408,6 +449,13 @@ class PiperConnection(ConnectionModule):
         sdk = self._sdk
         sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, _HOME_SPEED_PERCENT, _MIT_OFF)
         self._send_joints(home)
+        if self._gripper is not None and self.config.home_gripper is not None:
+            sdk.GripperCtrl(
+                round(self.config.home_gripper * _SDK_PER_M),
+                self.config.gripper_effort,
+                _GRIPPER_ON,
+                0,
+            )
 
         def there() -> bool:
             positions = self._read_joints()[1]

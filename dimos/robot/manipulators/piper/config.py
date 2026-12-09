@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal, TypeAlias
 
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
@@ -42,6 +43,7 @@ _PIPER_REPO = RobotDescriptionSource(
 )
 
 PIPER_MODEL_PATH = _PIPER_REPO / "piper" / "urdf" / "piper_with_gripper_description.xacro"
+PIPER_H_MODEL_PATH = _PIPER_REPO / "piper_h" / "urdf" / "piper_h_with_gripper_description.xacro"
 
 PIPER_PACKAGE_PATHS: dict[str, Path] = {
     # Upstream URIs are package://agx_arm_description/agx_arm_urdf/...
@@ -50,6 +52,9 @@ PIPER_PACKAGE_PATHS: dict[str, Path] = {
 }
 
 PIPER_FK_MODEL = _PIPER_REPO / "piper" / "urdf" / "piper_description.urdf"
+PIPER_H_FK_MODEL = _PIPER_REPO / "piper_h" / "urdf" / "piper_h_description.urdf"
+
+PiperVariant: TypeAlias = Literal["piper", "piper_h"]
 
 PIPER_DOF = 6
 #: How far the standard Piper gripper opens, in metres. The URDF lets its
@@ -59,21 +64,29 @@ PIPER_GRIPPER_STROKE_M = 0.07
 _GRIPPER_JOINTS = ("gripper", "gripper_joint1", "gripper_joint2")
 
 
-def piper_model(gripper: bool = False, *, robot: str | None = None) -> RobotModel:
-    """The Piper's URDF, from AgileX's agx_arm_urdf description.
+def piper_model(
+    gripper: bool = False,
+    *,
+    robot: str | None = None,
+    variant: PiperVariant = "piper",
+) -> RobotModel:
+    """The Piper or Piper-H URDF, from AgileX's agx_arm_urdf description.
 
     Args:
         gripper: With its gripper: the joint ``gripper``, the gap between the
             fingers, from 0 m (closed) to 0.07 m (open).
         robot: Name the moving joints under this robot, as the coordinator
             wants them, e.g. "arm" gives "arm/joint1". Links keep their names.
+        variant: Hardware variant in ``agx_arm_urdf`` (``"piper"`` or ``"piper_h"``).
     """
+    gripper_path = PIPER_H_MODEL_PATH if variant == "piper_h" else PIPER_MODEL_PATH
+    fk_path = PIPER_H_FK_MODEL if variant == "piper_h" else PIPER_FK_MODEL
     if gripper:
         model = RobotModel.from_file(
-            PIPER_MODEL_PATH, package_paths=PIPER_PACKAGE_PATHS
+            gripper_path, package_paths=PIPER_PACKAGE_PATHS
         ).with_joint_position_limits("gripper", lower=0.0, upper=PIPER_GRIPPER_STROKE_M)
     else:
-        model = RobotModel.from_file(PIPER_FK_MODEL, package_paths=PIPER_PACKAGE_PATHS)
+        model = RobotModel.from_file(fk_path, package_paths=PIPER_PACKAGE_PATHS)
     # The Desktop viewer turns COLLADA (.dae) meshes that say Z is up by 90°; the
     # same shapes as .stl, one folder up, draw right.
     model = model.with_mesh_paths_replaced("/meshes/dae/", "/meshes/").with_mesh_paths_replaced(
@@ -94,12 +107,22 @@ PIPER_HOME_JOINTS = [
     0.9771515619106422,
     -0.13286819850920156,
 ]
+PIPER_H_DATASET_HOME_JOINTS: tuple[float, ...] = (
+    0.13058554,
+    1.0785437,
+    -1.0765889,
+    -0.05326745,
+    1.2567593,
+    0.13599606,
+)
+PIPER_H_DATASET_HOME_GRIPPER_M = 0.06762
 
 
 def make_piper_model_config(
     *,
     home_joints: list[float] | None = None,
     robot: str | None = None,
+    variant: PiperVariant = "piper",
 ) -> RobotModelConfig:
     """The Piper's planning model, with its gripper.
 
@@ -107,11 +130,15 @@ def make_piper_model_config(
         home_joints: The arm's home joint angles, in rad, one per joint.
         robot: Name the moving joints under this robot, as the coordinator
             wants them, e.g. "arm" gives "arm/joint1"; see ``piper_model``.
+        variant: Hardware variant in ``agx_arm_urdf`` (``"piper"`` or ``"piper_h"``).
     """
     model_joint_names = joint_names(PIPER_DOF, prefix=f"{robot}/joint" if robot else "joint")
-    model_home_joints = list(home_joints) if home_joints is not None else list(PIPER_HOME_JOINTS)
+    default_home = PIPER_H_DATASET_HOME_JOINTS if variant == "piper_h" else PIPER_HOME_JOINTS
+    model_home_joints = list(home_joints) if home_joints is not None else list(default_home)
     return RobotModelConfig(
-        model=piper_model(gripper=True, robot=robot).with_default_joint_acceleration_limit(2.0),
+        model=piper_model(
+            gripper=True, robot=robot, variant=variant
+        ).with_default_joint_acceleration_limit(2.0),
         joint_names=model_joint_names,
         base_link="base_link",
         planning_groups=[
