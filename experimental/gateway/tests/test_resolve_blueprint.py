@@ -37,8 +37,6 @@ from experimental.gateway.composition import composition, to_yaml
 DIMOS_REACT_TAG = "v0.3.23"
 # the YAML reader Desktop and the app parse composition_yaml with
 YAML_VERSION = "2.9.1"
-# pick sets per blueprint: the defaults, then one option changed at a time, until this many
-MOST_PICK_SETS = 32
 
 RUNNER = """
 import { parse } from "npm:yaml@YAML_VERSION"
@@ -91,8 +89,8 @@ def resolved_in_typescript(cases: list[dict[str, Any]], tmp_path: Path) -> list[
     return answer
 
 
-def every_pick_set(tree: dict[str, Any], most: int) -> list[dict[str, str]]:
-    """Up to `most` distinct pick sets, the defaults first, then one option changed at a time from those found."""
+def every_pick_set(tree: dict[str, Any]) -> list[dict[str, str]]:
+    """Every distinct pick set: the defaults first, then one option changed at a time from those found."""
     required = {
         choice["id"]: choice["options"][0]["value"]
         for choice in choices.every_choice(tree["choices"])
@@ -125,7 +123,7 @@ def every_pick_set(tree: dict[str, Any], most: int) -> list[dict[str, str]]:
                 continue
             for option in choice["options"]:
                 picks = active({**base, choice["id"]: option["value"]})
-                if picks is not None and picks not in found and len(found) < most:
+                if picks is not None and picks not in found:
                     found.append(picks)
     return found
 
@@ -136,7 +134,7 @@ def cases(blueprint: Any, name: str) -> tuple[list[dict[str, Any]], list[Any]]:
     # as the endpoint serves it: YAML, a repeated part written once
     composed = to_yaml(json.loads(json.dumps(composition(blueprint))))
     asked, expected = [], []
-    for picks in every_pick_set(tree, MOST_PICK_SETS):
+    for picks in every_pick_set(tree):
         asked.append({"blueprint": name, "composition_yaml": composed, "picks": picks})
         try:
             expected.append(json.loads(json.dumps(choices.resolve(blueprint, picks)["modules"])))

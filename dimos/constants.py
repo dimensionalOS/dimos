@@ -55,24 +55,7 @@ HARNESS_STATE_DIR = STATE_DIR / "harness"
 WRITE_ROOT = DIMOS_PROJECT_ROOT if IS_CHECKOUT else STATE_DIR
 
 LOG_DIR = WRITE_ROOT / "logs"
-
-
-def _recordings_dir() -> Path:
-    """DIMOS_APP's recordingsDir, else DIMOS_RECORDINGS_DIR, else config.yaml's recordings.dir, else the write root's."""
-    app = desktop_settings.app_env()
-    given = desktop_settings.setting(app, {}, "recordingsDir", "recordings", "dir")
-    if not given and os.environ.get("DIMOS_RECORDINGS_DIR"):
-        return Path(os.environ["DIMOS_RECORDINGS_DIR"]).expanduser()
-    if not given:
-        on_disk = desktop_settings.config_yaml(desktop_settings.home(app))
-        given = desktop_settings.setting({}, on_disk, None, "recordings", "dir")
-    # Desktop's folder; a relative one is under the checkout, as the gateway reads it
-    return (
-        DIMOS_PROJECT_ROOT / Path(str(given)).expanduser() if given else WRITE_ROOT / "recordings"
-    )
-
-
-RECORDINGS_DIR = _recordings_dir()
+RECORDINGS_DIR = desktop_settings.recordings_dir(WRITE_ROOT / "recordings")
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"

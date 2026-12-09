@@ -24,6 +24,8 @@ from typing import Any
 
 import yaml
 
+from dimos import DIMOS_PROJECT_ROOT
+
 
 def app_env() -> dict[str, Any]:
     """`DIMOS_APP` as JSON; an unusable one is logged and ignored, since every field has a fallback."""
@@ -61,3 +63,15 @@ def setting(
     found = on_disk.get(section)
     value = found.get(key) if isinstance(found, dict) else None
     return None if value == "" else value
+
+
+def recordings_dir(default: Path) -> Path:
+    """DIMOS_APP's recordingsDir, else DIMOS_RECORDINGS_DIR, else config.yaml's recordings.dir, else `default`."""
+    app = app_env()
+    given = setting(app, {}, "recordingsDir", "recordings", "dir")
+    if not given and os.environ.get("DIMOS_RECORDINGS_DIR"):
+        return Path(os.environ["DIMOS_RECORDINGS_DIR"]).expanduser()
+    if not given:
+        given = setting({}, config_yaml(home(app)), None, "recordings", "dir")
+    # Desktop's folder; a relative one is under the checkout, as the gateway reads it
+    return DIMOS_PROJECT_ROOT / Path(str(given)).expanduser() if given else default
