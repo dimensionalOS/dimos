@@ -12,13 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
-import logging
 import os
 from pathlib import Path
 import sys
 
-from dimos import DIMOS_PROJECT_ROOT as DIMOS_PROJECT_ROOT, IS_CHECKOUT as IS_CHECKOUT
+from dimos import (
+    DIMOS_PROJECT_ROOT as DIMOS_PROJECT_ROOT,
+    IS_CHECKOUT as IS_CHECKOUT,
+    desktop_settings,
+)
 
 try:
     # Not a dependency, just the best way to get config path if available.
@@ -58,23 +60,22 @@ WRITE_ROOT = DIMOS_PROJECT_ROOT if IS_CHECKOUT else STATE_DIR
 LOG_DIR = WRITE_ROOT / "logs"
 
 
-def _desktop_recordings_dir() -> str | None:
-    """`recordingsDir` of `DIMOS_APP`, the JSON Desktop starts every component with; None when absent or unreadable."""
-    try:
-        app = json.loads(os.environ.get("DIMOS_APP") or "{}")
-    except ValueError as error:
-        logging.getLogger(__name__).warning(
-            "DIMOS_APP is not JSON, so its recordingsDir is ignored: %s", error
-        )
-        return None
-    found = app.get("recordingsDir") if isinstance(app, dict) else None
-    return found if isinstance(found, str) and found else None
+def _recordings_dir() -> Path:
+    """DIMOS_APP's recordingsDir, else DIMOS_RECORDINGS_DIR, else config.yaml's recordings.dir, else the write root's."""
+    app = desktop_settings.app_env()
+    given = desktop_settings.setting(app, {}, "recordingsDir", "recordings", "dir")
+    if not given and os.environ.get("DIMOS_RECORDINGS_DIR"):
+        return Path(os.environ["DIMOS_RECORDINGS_DIR"]).expanduser()
+    if not given:
+        on_disk = desktop_settings.config_yaml(desktop_settings.home(app))
+        given = desktop_settings.setting({}, on_disk, None, "recordings", "dir")
+    # Desktop's folder; a relative one is under the checkout, as the gateway reads it
+    return (
+        DIMOS_PROJECT_ROOT / Path(str(given)).expanduser() if given else WRITE_ROOT / "recordings"
+    )
 
 
-# Desktop's recordings folder, else DIMOS_RECORDINGS_DIR, else the write root's
-RECORDINGS_DIR = Path(
-    _desktop_recordings_dir() or os.environ.get("DIMOS_RECORDINGS_DIR") or WRITE_ROOT / "recordings"
-).expanduser()
+RECORDINGS_DIR = _recordings_dir()
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
