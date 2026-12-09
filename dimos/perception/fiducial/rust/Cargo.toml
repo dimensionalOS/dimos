@@ -29,7 +29,7 @@ camera_info = "sensor_msgs.CameraInfo"
 detections = "vision_msgs.Detection3DArray"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5eb9e7ae757a82f3481d537a86f3a96884c77fb1" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "913ba6b26661bac049030610977553b8e5171927" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 locus-core = { version = "=0.11.0", default-features = false, features = ["non_rectified"] }
 nalgebra = "0.35"
