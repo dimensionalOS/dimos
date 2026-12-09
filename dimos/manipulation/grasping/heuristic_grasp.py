@@ -115,7 +115,7 @@ class HeuristicGraspModule(GraspGeneratorModule):
 
         Prefer clearance above the lowest visible points only when the fingertips
         can still reach the observed surface. A top-only cloud does not locate
-        the supporting surface. The contact check validates actual scene clearance.
+        the supporting surface, so the grasp's clearance is not checked here.
 
         Args:
             low_z: Lower height quantile of the visible object points, metres.

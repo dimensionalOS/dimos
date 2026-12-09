@@ -73,9 +73,9 @@ RealSense and MuJoCo camera. The self filter drops a whole cloud if its full
 joint state or sensor/base TF is missing at capture time.
 
 Because the target object is itself mapped geometry, a collision-checked plan
-into it can only ever be rejected. So move to a point above the grasp with a
-checked plan, then go the last leg straight down with `move_linear` and
-collision checking off. `ManipulationLocalize.ignore_object`, `hold_object` and
+into it can only ever be rejected. So move to a pre-grasp point, `pre_grasp_offset`
+back along the grasp's approach, with a checked plan, then go the last leg in a
+straight line with `move_linear` and collision checking off. `ManipulationLocalize.ignore_object`, `hold_object` and
 `release_object` keep the target out of the planner's voxel map meanwhile (see
 below). Neighbouring objects stay obstacles.
 
@@ -177,25 +177,36 @@ assert len(can_candidates) == 1, "Expected one verified can near (0.57, 0.00); i
 ```
 
 Then pick it with the Arm SDK and the module RPCs. A grasp is a tool pose: move
-there, then close the gripper. This sequence has not been run yet:
+there, then close the gripper. The arm moves in along the grasp's own approach
+(its z axis), so the same steps work for side grasps from GraspGenX. This
+sequence has not been run yet:
 
 ```python skip
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
 arm = Arm.from_app(app)
 localize = app.ManipulationLocalize
+offset = app.ManipulationModule.get_model_info()["pre_grasp_offset"]
 can = can_candidates[0]["id"]
 cloud = localize.get_pointcloud(can)
 grasp = app.HeuristicGraspModule.propose_grasps_for(cloud)["grasps"][0]
-x, y, z = grasp["position"]
+at = Vector3(*grasp["position"])
+# The gripper moves in along its own z axis, so the pre-grasp sits `offset` back along -z.
+back = Quaternion(*grasp["orientation"]).rotate_vector(Vector3(0.0, 0.0, -offset))
+pre = at + back
 localize.ignore_object(can)                      # the can is not an obstacle now
 arm.open_gripper()
-arm.move_pose([x, y, z + 0.10], orientation=grasp["orientation"])  # 10 cm above the grasp
-arm.move_linear(dz=-0.10, check_collision=False)  # straight down onto the can
+arm.move_pose([pre.x, pre.y, pre.z], orientation=grasp["orientation"])
+arm.move_linear(-back.x, -back.y, -back.z, check_collision=False)  # in along the approach
 arm.close_gripper()
 localize.hold_object(can)                        # the can rides on the gripper
 arm.move_linear(dz=0.10)                         # lift
-arm.move_pose([0.45, -0.25, 0.25])               # over the place
+# Place on the same table: lower until the tool is 1 cm above the height it grasped at.
+arm.move_pose([0.45, -0.25, at.z + 0.10], orientation=grasp["orientation"])
+arm.move_linear(dz=-0.09, check_collision=False)
 arm.open_gripper()
-arm.move_linear(dz=0.05)                         # up off the can
+arm.move_linear(back.x, back.y, back.z)          # back out the way it came in
 localize.release_object()                        # the camera maps it where it now is
 ```
 
