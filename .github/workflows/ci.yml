@@ -495,7 +495,7 @@ jobs:
           toolchain: stable
           components: rustfmt
       - name: Every message makes valid Rust
-        # Here, not in the shared crates' Nix checks: those see only the .lcm files the crates use.
+        # Here, not in the shared crates' Nix checks: those build the dimos/messages their lock pins, not this checkout's.
         run: python3 bin/rust-messages-check
 
   isolated-python-tests:

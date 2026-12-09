@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Check that every .lcm file in dimos/messages makes valid Rust through `messages!`.
+"""Check that every .lcm file in dimos/messages makes valid Rust.
 
-The Nix checks of native/rust see only the .lcm files its crates use, so this runs
-the macro crate's every-message test with plain cargo on the whole checkout. The
+The Nix checks of native/rust build the dimos/messages their lock pins, so this runs
+the macro crate's every-message test with plain cargo on this checkout. The
 crate is found by its package name, so CI names no module directory.
 
 Stdlib only, so it runs on a bare `python3` like the other bin/ scripts.

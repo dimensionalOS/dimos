@@ -12,16 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Known wire bytes and fingerprints for `messages!` types.
+//! Known wire bytes and fingerprints for `dimos_module::lcm_msgs` types.
 
-dimos_module::messages!(
-    dir = "../../../dimos/messages",
-    geometry_msgs::PoseStamped,
-    geometry_msgs::Twist
-);
-
-use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Twist, Vector3};
-use crate::lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Twist, Vector3};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 
 #[test]
 fn test_vector3_encode_decode_roundtrip() {

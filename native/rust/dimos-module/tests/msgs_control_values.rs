@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-dimos_module::messages!(dir = "../../../dimos/messages", control_msgs::ControlValues);
-
-use crate::lcm_msgs::control_msgs::ControlValues;
+use dimos_module::lcm_msgs::control_msgs::ControlValues;
 
 #[test]
 fn control_values_matches_python_wire_fixture() {
