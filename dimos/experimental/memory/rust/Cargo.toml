@@ -9,7 +9,7 @@ license = "Apache-2.0"
 anyhow = "1"
 crossbeam-channel = "0.5"
 crossbeam-utils = "0.8"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "7f4a4c45b5a416429e2df8d55a962f7066d3832b" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "2da8fe88d3868b5b2d39c498df97756880604438" }
 lz4_flex = "0.14.0"
 mcap = { version = "0.25.0", default-features = false, features = ["zstd"] }
 rayon = "1"
