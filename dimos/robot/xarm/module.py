@@ -45,7 +45,6 @@ _MAX_VELOCITY = "physxJoint:maxJointVelocity"
 
 
 class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
-    source_dir: str | None = "dimos/robot/xarm/rust"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
     # The frame the joint names sit beside: joint1 is named beside link_base's frame id.
@@ -109,11 +108,13 @@ def _slowest_arm_joint_speed(usd: str) -> float:
 
 
 class XArm6Config(XArmConfig):
+    source_dir: str | None = "packages/xarm/modules/xarm6_driver"
     executable: str = "result/bin/xarm6_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm6.usda")
 
 
 class XArm7Config(XArmConfig):
+    source_dir: str | None = "packages/xarm/modules/xarm7_driver"
     executable: str = "result/bin/xarm7_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm7.usda")
 

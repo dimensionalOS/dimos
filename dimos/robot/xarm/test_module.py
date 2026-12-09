@@ -19,7 +19,9 @@ import pytest
 from dimos.hardware.hardware_module import hardware_frame_ids
 from dimos.robot.xarm.module import XArm6, XArm6Config, XArm7, XArm7Config
 
-_RUST_CONFIG = Path(__file__).parent / "rust" / "src" / "config.rs"
+_RUST_CONFIG = (
+    Path(__file__).parents[3] / "packages" / "xarm" / "crates" / "xarm" / "src" / "config.rs"
+)
 
 
 def _rust_fields() -> set[str]:
