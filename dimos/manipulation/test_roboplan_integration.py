@@ -43,6 +43,9 @@ from dimos.manipulation.planning.trajectory_generator.config import (
     RoboPlanTOPPRAParametrizationConfig,
     SimpleTrapezoidParametrizationConfig,
 )
+from dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer import (
+    RoboPlanTOPPRAParametrizer,
+)
 from dimos.manipulation.planning.trajectory_generator.simple_parametrizer import (
     SimpleTrapezoidParametrizer,
 )
@@ -68,10 +71,7 @@ pytestmark = pytest.mark.self_hosted
 
 @pytest.fixture
 def roboplan_types() -> tuple[type[Any], type[Any]]:
-    """Reload real bindings after any fake-binding tests in the same pytest process."""
-    world_type = importlib.reload(roboplan_world_module).RoboPlanWorld
-    planner_type = importlib.reload(roboplan_planner_module).RoboPlanPlanner
-    return world_type, planner_type
+    return roboplan_world_module.RoboPlanWorld, roboplan_planner_module.RoboPlanPlanner
 
 
 def _sync_zero_state(
@@ -212,6 +212,54 @@ def scalar_world(tmp_path, roboplan_types):
     return world
 
 
+@pytest.mark.parametrize("selected", [False, True], ids=["full", "selected"])
+def test_real_rrt_tolerates_only_bounded_measured_start_overshoot(
+    tmp_path, roboplan_types, selected
+):
+    model_path = tmp_path / "stop.urdf"
+    model_path.write_text("""
+        <robot name="stop">
+          <link name="base"/><link name="arm"/>
+          <joint name="joint2" type="revolute">
+            <parent link="base"/><child link="arm"/><axis xyz="0 0 1"/>
+            <limit lower="0" upper="2" effort="1" velocity="1" acceleration="2"/>
+          </joint>
+        </robot>
+    """)
+    config = RobotModelConfig(
+        model=RobotModel.from_file(model_path),
+        joint_names=["joint2"],
+        base_link="base",
+        planning_groups=[
+            PlanningGroupDefinition(
+                name="arm", joint_names=("joint2",), base_link="base", tip_link="arm"
+            )
+        ],
+    )
+    world = roboplan_types[0]()
+    world.load_model(prepare_robot_model(config))
+    world.finalize()
+    planner = roboplan_types[1](world, RoboPlanPlannerConfig())
+    selection = world._planning_groups.select(("arm",))
+
+    def state(q: float) -> JointState:
+        return JointState(name=["joint2"], position=[q])
+
+    def plan(start: JointState, goal: JointState):
+        if selected:
+            return planner.plan_selected_joint_path(world, selection, start, goal, timeout=1.0)
+        return planner.plan_joint_path(world, start, goal, timeout=1.0)
+
+    measured = state(-0.05)
+    world.sync_from_joint_state(measured)
+    result = plan(measured, state(0.1))
+    assert result.status == PlanningStatus.SUCCESS, result.message
+    assert result.path[0].position == [0.0]
+    assert measured.position == [-0.05]
+    assert plan(state(-0.2), state(0.1)).status == PlanningStatus.INVALID_START
+    assert plan(state(0.1), state(-0.00019)).status == PlanningStatus.INVALID_GOAL
+
+
 def test_real_contexts_keep_independent_state_and_refresh_geometry(scalar_world):
     world = scalar_world
     with world.scratch_context() as first, world.scratch_context() as second:
@@ -264,7 +312,47 @@ def test_real_touch_links_and_overlapping_obstacles(scalar_world):
         world.add_obstacle(cube("held", 1.05, touch_links=("hand",)))
 
 
-def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types, monkeypatch):
+def test_real_attach_uses_the_live_state_not_the_last_checked_one(scalar_world):
+    world = scalar_world
+
+    def at(x: float) -> JointState:
+        return JointState(name=["slide"], position=[x])
+
+    def cube(name: str, x: float) -> Obstacle:
+        return Obstacle(
+            name=name,
+            obstacle_type=ObstacleType.BOX,
+            dimensions=(0.1, 0.1, 0.1),
+            pose=PoseStamped(frame_id="world", position=[x, 0, 0]),
+        )
+
+    def scene_q() -> np.ndarray:
+        with world.parametrization_model() as model:
+            return np.asarray(model.scene.getCurrentJointPositions())
+
+    world.add_obstacle(cube("held", 1.2))
+    world.check_edge_collision_free(at(0.5), at(0.6))
+    np.testing.assert_allclose(scene_q(), [0.5])
+    with pytest.raises(ValueError, match="no_such_link"):
+        world.attach_obstacle("held", "no_such_link")
+    assert world.attach_obstacle("held", "arm")
+
+    world.add_obstacle(cube("probe", 1.6))
+    assert world.check_config_collision_free(at(0.0))
+    assert not world.check_config_collision_free(at(0.4))
+    assert world.remove_obstacle("probe")
+
+    world.sync_from_joint_state(at(0.3))
+    world.check_edge_collision_free(at(-0.5), at(-0.4))
+    np.testing.assert_allclose(scene_q(), [-0.5])
+    assert world.get_obstacle_pose("held").position.x == pytest.approx(1.5)
+    world.add_obstacle(cube("probe", 1.9))
+    assert not world.check_config_collision_free(at(0.7))
+    assert world.remove_obstacle("held")
+    assert world.check_config_collision_free(at(0.7))
+
+
+def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types):
     world = scalar_world
     group = world.all_planning_group()
     with world.parametrization_model() as model:
@@ -280,14 +368,7 @@ def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_t
     result = planner.plan_joint_path(world, start, goal, timeout=1.0)
     assert result.status == PlanningStatus.SUCCESS, result.message
     selection = world._planning_groups.select(("arm",))
-    # The integration fixture reloads World after fake bindings. Restore the
-    # parametrizer's type binding after this test so earlier imports stay valid.
-    parameterizer_module = importlib.import_module(
-        "dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer"
-    )
-    monkeypatch.setattr(parameterizer_module, "RoboPlanWorld", type(world))
-    parameterizer_type = parameterizer_module.RoboPlanTOPPRAParametrizer
-    plan = parameterizer_type(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
+    plan = RoboPlanTOPPRAParametrizer(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
         world, selection, result
     )
     np.testing.assert_allclose(plan.trajectory.points[0].positions, [0.0])
@@ -341,8 +422,9 @@ def test_real_rrt_initializes_unplanned_joints_within_limits(
     with world.parametrization_model() as model:
         np.testing.assert_allclose(model.scene.getCurrentJointPositions(), [0.0, expected])
     # Initialization must not clamp an invalid measured planning joint.
-    with pytest.raises(RuntimeError, match="Invalid start configuration"):
-        planner.plan_joint_path(world, JointState(name=["slide"], position=[3.0]), goal)
+    invalid = planner.plan_joint_path(world, JointState(name=["slide"], position=[3.0]), goal)
+    assert invalid.status == PlanningStatus.INVALID_START, invalid.message
+    assert not invalid.path
 
 
 @pytest.mark.parametrize(
@@ -425,7 +507,10 @@ def test_materialized_cartesian_plan_respects_reduced_joint_speeds(
     velocities = np.asarray([point.velocities for point in plan.trajectory.points])
     times = np.asarray([point.time_from_start for point in plan.trajectory.points])
     positions = np.asarray([point.positions for point in plan.trajectory.points])
-    limits = np.asarray([0.2, 0.2, 0.2, 0.8, 0.8, 0.8])
+    joint_space = world.get_prepared_model().joint_space
+    limits = np.asarray(
+        [joint_space.coordinate(name).max_velocity for name in selection.joint_names]
+    )
     assert np.max(np.abs(velocities) / limits) <= 1.01
     assert np.max(np.abs(np.diff(positions, axis=0) / np.diff(times)[:, None]) / limits) <= 1.01
     assert np.linalg.norm(positions[-1] - positions[0]) > 0.01

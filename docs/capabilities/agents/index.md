@@ -16,7 +16,7 @@ color = white
 fill = none
 boxrad = 5px
 
-Input: box "humancli / WebInput" "dimos agent-send" fit wid 170% ht 170%
+Input: box "humancli / cockpit chat" "dimos agent-send" fit wid 170% ht 170%
 arrow right 0.85in "human_input" above "In[str]" below
 Agent: box "Agent" "LangGraph + LLM" fit wid 170% ht 170%
 Skills: box "@skill methods" "on any Module" fit wid 170% ht 170% \
@@ -44,11 +44,43 @@ arrow from Agent.n up 0.5in then left until even with Input.n then to Input.n \
 ![output](assets/agent_architecture.svg)
 
 **Agent** (`dimos/agents/agent.py`) is a `BaseAgent`, the `Module` in `dimos/agents/base_agent.py` that declares its streams:
-- `human_input: In[str]`: receives text from `humancli`, `WebInput`, or `agent-send`
+- `human_input: In[str]`: receives text from `humancli`, the cockpit chat, or `agent-send`
 - `agent: Out[BaseMessage]`: publishes the transcript: human input, agent responses (text, tool calls), tool results, and the turns fed to the model on a tool's behalf (`[tool:<name>]` stream updates, image artefacts tagged with the tool name in `additional_kwargs`), which chat UIs render as tool output
 - `agent_idle: Out[bool]`: signals when the agent is waiting for input
 
 The agent uses LangGraph with a configurable LLM. The default is `gpt-5.6-luna` and you need to provide an `OPENAI_API_KEY` environment variable. On startup, it discovers all `@skill`-annotated methods across deployed modules via RPC and exposes them as LangChain tools. A blueprint with no `McpServer` and no `mcp_server_url` gives the agent no tools.
+
+When an MCP skill reports failure, its LangChain tool message has status `error`. A failed continuation sends the diagnostic to the agent’s message queue.
+
+### Input and output types
+
+Every agent subclasses `BaseAgent[Input, Output]` and answers `infer(x: Input) -> Output`, which is also an RPC. The types are kept on the class:
+
+```python skip
+from dimos.agents.agent import Agent
+
+Agent.input_type, Agent.output_type            # (HumanMessage, AIMessage)
+Agent.accepts(HumanMessage("walk to the door"))  # True
+app.get_module("Agent").infer(HumanMessage("what do you see?")).text
+```
+
+`infer` runs one turn and returns its answer. It shares its history with messages that arrive on the input stream. A background skill the turn starts keeps running after `infer` returns.
+
+An input with several parts is one dataclass:
+
+```python skip
+@dataclass(frozen=True)
+class RobotQuery:
+    state: JointState
+    odom: Odometry
+    command: str
+
+class RobotAgent(BaseAgent[RobotQuery, str]):
+    @rpc
+    def infer(self, x: RobotQuery) -> str: ...
+```
+
+A subclass that names no types raises `TypeError` when it is defined.
 
 ## Skills
 
@@ -111,7 +143,7 @@ dimos mcp status                                    # Server status
 |--------|-------------|
 | `humancli` | Standalone terminal: type messages, see responses |
 | `dimos agent-send "text"` | One-shot CLI command via MCP (needs `McpServer`) |
-| `WebInput` | Web interface at localhost:5555 with Whisper STT |
+| Cockpit chat | Browser chat panel with push-to-talk (Whisper STT). See the [cockpit](/docs/web/cockpit.md#chat) |
 
 ## Models
 

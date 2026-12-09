@@ -739,7 +739,6 @@ version = "0.1.0"
 dependencies = [
  "depth2depth",
  "dimos-module",
- "lcm-msgs",
  "nalgebra",
  "rayon",
  "serde",
@@ -750,28 +749,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-lcm"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
- "socket2 0.5.10",
- "tokio",
-]
-
-[[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=5eb9e7ae757a82f3481d537a86f3a96884c77fb1#5eb9e7ae757a82f3481d537a86f3a96884c77fb1"
+source = "git+https://github.com/dimensionalOS/dimos?rev=5136d424eec319358aa1563499c386874abacce5#5136d424eec319358aa1563499c386874abacce5"
 dependencies = [
  "async-channel",
- "dimos-lcm",
+ "byteorder",
  "dimos-module-macros",
- "lcm-msgs",
  "nalgebra",
  "rayon",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -783,12 +772,11 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=5eb9e7ae757a82f3481d537a86f3a96884c77fb1#5eb9e7ae757a82f3481d537a86f3a96884c77fb1"
+source = "git+https://github.com/dimensionalOS/dimos?rev=5136d424eec319358aa1563499c386874abacce5#5136d424eec319358aa1563499c386874abacce5"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.4",
- "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]
@@ -797,7 +785,6 @@ version = "0.1.0"
 dependencies = [
  "dimos-depth2depth-cloud",
  "dimos-module",
- "lcm-msgs",
  "nalgebra",
  "serde",
  "serde_json",
@@ -1942,14 +1929,6 @@ name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
-
-[[package]]
-name = "lcm-msgs"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
-]
 
 [[package]]
 name = "libc"
@@ -3792,21 +3771,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "toml"
-version = "1.1.4+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3aace63f4bbcdfc2c965b059de67119c89c4017a70d633be6c104910f67056f5"
-dependencies = [
- "indexmap 2.14.1",
- "serde_core",
- "serde_spanned",
- "toml_datetime 1.1.1+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 1.0.4",
-]
-
-[[package]]
 name = "toml_datetime"
 version = "0.7.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4645,7 +4609,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "serde_yaml",
- "toml 0.9.12+spec-1.1.0",
+ "toml",
  "tracing",
  "uhlc",
  "validated_struct",

@@ -74,13 +74,13 @@ Image shape: (771, 1024, 3)
 ```python skip
 from dimos.utils.data import get_data
 
-model_dir = get_data("models_yolo")
-checkpoint = model_dir / "yolo11n.pt"
+model_dir = get_data("models_edgetam")
+checkpoint = model_dir / "edgetam.pt"
 print(f"Checkpoint: {checkpoint.name} ({checkpoint.stat().st_size // 1024}KB)")
 ```
 
 ```results
-Checkpoint: yolo11n.pt (5482KB)
+Checkpoint: edgetam.pt (54801KB)
 ```
 
 ### Loading Recorded Data for Replay
@@ -203,7 +203,7 @@ When running from:
 
 ### A Data Directory Without a Repository
 
-Set `DIMOS_DATA_DIR` to the unpacked assets shipped with an installation. dimOS can look up those assets offline. Individual blueprints can have additional dependencies. For example, Alfred obtains its OpenArm description from a separate Git asset cache.
+Set `DIMOS_DATA_DIR` to the unpacked assets shipped with an installation. dimOS can look up those assets offline. Individual blueprints can have additional dependencies. For example, Alfred obtains its OpenArm description from a separate Git asset cache. An installation can ship those descriptions too, see [`DIMOS_ROBOT_ASSETS_DIR`](/dimos/robot/assets/README.md#descriptions-shipped-with-an-installation).
 
 ```sh skip
 DIMOS_DATA_DIR=/opt/dimos/data dimos --simulation run unitree-go2

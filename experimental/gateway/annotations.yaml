@@ -123,7 +123,6 @@ modules:
   fast-lio2-recorder: {abilities: [recording]}
   g1-collection-recorder: {abilities: [data-collection]}
   g1-manipulation-module: {abilities: [motion-planning]}
-  g1-recorder: {abilities: [recording]}
   go2-audio-bridge-module: {abilities: [remote-teleop]}
   go2-command-module: {abilities: [remote-teleop]}
   go2-l1-lidar: {abilities: [lidar-odometry]}
@@ -159,7 +158,6 @@ modules:
   navigation-skill-container: {abilities: [navigation]}
   object-db-module: {abilities: [object-detection]}
   object-tracker2-d: {abilities: [object-tracking]}
-  object-tracker3-d: {abilities: [object-tracking]}
   object-tracking: {abilities: [object-tracking]}
   osm-skill: {abilities: [outdoor-navigation]}
   patrolling-module: {abilities: [patrolling]}
@@ -475,9 +473,6 @@ robots:
           - *robot_or_simulator
           - global: robot_ip
             when: {simulation: ''}
-        unitree-g1-record:
-          title: G1 recording
-          description: Drive a G1 and record what it sees (needs the Unitree SDK).
         unitree-g1-replay-mesh:
           title: G1 RGB-D mesh replay
           description: 'Replays a G1 recording and reconstructs a colored 3D triangle mesh from its RealSense RGB-D stream: no robot needed.'
@@ -574,6 +569,17 @@ robots:
         m20:
           title: 'M20: navigation'
           description: 'Runs on the M20: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer.'
+          recommended_config:
+          - module: m20connection
+            field: basic_server_host
+            label: M20 control host
+            placeholder: 10.21.31.103
+          - module: premapmodule
+            field: map_file
+            label: Premap (.db/.mcap)
+        m20-patrol:
+          title: 'M20: patrol'
+          description: 'M20 navigation run by an orchestration workflow: patrols the named locations, docks to charge when the battery is low, and takes dock/undock requests.'
           recommended_config:
           - module: m20connection
             field: basic_server_host
@@ -1027,6 +1033,9 @@ robots:
           placeholder: /dev/ttyACM0
           when: {simulation: ''}
       blueprints:
+        keyboard-teleop-seeed-b601-dm-planner:
+          title: B601-DM keyboard + planner
+          description: Move a Seeed reBot B601-DM arm with this computer's keyboard, and plan its motions.
         seeed-b601-dm-planner-coordinator:
           title: B601-DM motion planning
           description: Motion planning and execution for a Seeed reBot B601-DM arm.
