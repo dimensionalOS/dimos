@@ -16,21 +16,17 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
 from pathlib import Path
 
+from dimos.control.mit.robot import MitJoint
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.assets.source import RobotDescriptionSource
 from dimos.robot.manipulators._modeling import (
     joint_names,
-)
-from dimos.robot.manipulators.damiao.robot import (
-    DamiaoBus,
-    DamiaoMotor,
-    DamiaoProfile,
-    DamiaoRobot,
 )
 from dimos.utils.data import LfsPath
 
@@ -135,16 +131,14 @@ def make_piper_model_config(
     )
 
 
-#: JointMitCtrl as piper_sdk 0.6.1 encodes it: torque is +-8 N m in 8 bits, not the +-18 its
-#: docstring says, and nothing is clamped. ``rated_nm`` is not measured on the arm.
-PIPER_MIT_PROFILE_LARGE = DamiaoProfile(
-    code=0, p_max=12.5, v_max=45.0, t_max=8.0, t_bits=8, rated_nm=6.0
-)
-PIPER_MIT_PROFILE_SMALL = DamiaoProfile(
-    code=0, p_max=12.5, v_max=45.0, t_max=8.0, t_bits=8, rated_nm=3.0
-)
-_PIPER_MIT_SEND_ID = 0x15A
-_PIPER_HIGH_SPEED_REPLY_ID = 0x251
+#: JointMitCtrl as piper_sdk 0.6.1 encodes it: position +-12.5 rad, velocity +-45 rad/s, torque
+#: +-8 N m in 8 bits (not the +-18 N m its docstring says), and nothing is clamped.
+PIPER_MIT_P_MAX = 12.5
+PIPER_MIT_V_MAX = 45.0
+PIPER_MIT_T_MAX = 8.0
+_PIPER_MIT_T_BITS = 8
+#: What each joint's motor may hold, N m; not measured on the arm.
+PIPER_MIT_RATED_NM = (6.0, 6.0, 6.0, 3.0, 3.0, 3.0)
 PIPER_MIT_KP = (20.0, 20.0, 20.0, 10.0, 10.0, 10.0)
 PIPER_MIT_KD = (1.0, 1.0, 1.0, 0.8, 0.8, 0.8)
 #: -1 where the firmware (S-V1.5-8) reads a JointMitCtrl frame negated; joint 4's is inferred.
@@ -168,31 +162,58 @@ def _piper_mit_model(gripper: bool) -> RobotModel:
     )
 
 
-#: The Piper in MIT mode as a Damiao-style robot. Its gravity model carries the gripper's
-#: mass; the gripper is not driven.
-PIPER_MIT = DamiaoRobot(
-    buses=[
-        DamiaoBus(
-            arm=[
-                DamiaoMotor(
-                    name=f"joint{index + 1}",
-                    type="profile",
-                    send_id=_PIPER_MIT_SEND_ID + index,
-                    reply_id=_PIPER_HIGH_SPEED_REPLY_ID + index,
-                    profile=PIPER_MIT_PROFILE_LARGE if index < 3 else PIPER_MIT_PROFILE_SMALL,
-                )
-                for index in range(PIPER_DOF)
-            ],
-            kp=list(PIPER_MIT_KP),
-            kd=list(PIPER_MIT_KD),
-            name="arm",
-        )
-    ],
+@dataclass(frozen=True, slots=True)
+class PiperRobot:
+    """The Piper in MIT mode, as a :class:`~dimos.control.mit.robot.MitRobot`: one arm of six
+    joints. Its gravity model carries the gripper's mass; the gripper is not driven."""
+
+    model: RobotModel
+    gravity_model: RobotModel
+    name: str = "piper"
+    base_link: str = "base_link"
+    gravity: bool = True
+    teach_kd: list[float] | None = None
+    home_joints: list[float] | None = None
+
+    @property
+    def joint_names(self) -> list[str]:
+        return joint_names(PIPER_DOF)
+
+    @property
+    def arm_joint_names(self) -> list[str]:
+        return joint_names(PIPER_DOF)
+
+    @property
+    def arm_joints(self) -> dict[str, list[str]]:
+        return {"arm": joint_names(PIPER_DOF)}
+
+    @property
+    def gripper_joints(self) -> dict[str, str]:
+        return {}
+
+    def arm_ids(self) -> list[str]:
+        return [self.name] if self.name else []
+
+    def mit_joints(self) -> list[MitJoint]:
+        resolution = 2.0 * PIPER_MIT_T_MAX / (2**_PIPER_MIT_T_BITS - 1)
+        return [
+            MitJoint(
+                name=name,
+                kp=kp,
+                kd=kd,
+                torque_limit_nm=PIPER_MIT_T_MAX,
+                torque_resolution_nm=resolution,
+                rated_torque_nm=rated,
+                continuous_torque_nm=rated,
+            )
+            for name, kp, kd, rated in zip(
+                joint_names(PIPER_DOF), PIPER_MIT_KP, PIPER_MIT_KD, PIPER_MIT_RATED_NM, strict=True
+            )
+        ]
+
+
+PIPER_MIT = PiperRobot(
     model=_piper_mit_model(gripper=False),
     gravity_model=_piper_mit_model(gripper=True),
-    base_link="base_link",
-    joint_names=joint_names(PIPER_DOF),
-    gravity=True,
     home_joints=[0.0] * PIPER_DOF,
-    name="piper",
 )

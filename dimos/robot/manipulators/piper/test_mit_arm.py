@@ -20,19 +20,17 @@ from collections.abc import Iterator
 import math
 import time
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import pytest
 
 from dimos.control.calibration._offline_models import require_model
 from dimos.control.calibration.module import CalibrationModule
-from dimos.control.calibration.spec import (
-    motor_rated_torque_nm,
-    motor_torque_resolution_nm,
-    specs_from_damiao_robot,
-)
-from dimos.robot.manipulators.damiao.robot import DamiaoMotor
+from dimos.control.calibration.spec import specs_from_robot
+from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
+from dimos.robot.manipulators.piper import arm as piper_arm, sdk as piper_sdk
+from dimos.robot.manipulators.piper.arm import PiperMitArm
 from dimos.robot.manipulators.piper.blueprints.calibrate import piper_calibrate
 from dimos.robot.manipulators.piper.config import (
     PIPER_MIT,
@@ -40,8 +38,8 @@ from dimos.robot.manipulators.piper.config import (
     PIPER_MIT_KP,
     PIPER_MIT_SIGNS,
 )
-from dimos.robot.manipulators.piper.connection import PiperError
-from dimos.robot.manipulators.piper.mit_arm import PiperMitArm, _PiperNative
+from dimos.robot.manipulators.piper.connection import PiperConnection
+from dimos.robot.manipulators.piper.sdk import PiperError
 
 _SDK_PER_RAD = 180_000.0 / math.pi
 # A pose off every joint limit, rad.
@@ -154,7 +152,7 @@ def piper() -> FakePiper:
 
 @pytest.fixture
 def arm(piper: FakePiper, clock: Clock) -> Iterator[PiperMitArm]:
-    arm = PiperMitArm(PIPER_MIT, ["can0"], sdk_factory=lambda port: piper)
+    arm = PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: piper)
     arm.connect()
     yield arm
     arm.disable()
@@ -206,7 +204,6 @@ def test_every_field_is_clamped_into_the_frame_before_the_sdk(
     arm: PiperMitArm, piper: FakePiper
 ) -> None:
     arm.enable()
-    native = cast("Any", arm._native)
     rows = np.asarray(
         [
             [600.0, -1.0, 20.0, 50.0, 9.0],
@@ -215,7 +212,7 @@ def test_every_field_is_clamped_into_the_frame_before_the_sdk(
         ]
     )
 
-    native.send_mit(rows)
+    arm._write(rows, {})
 
     # Joints 1 and 2 run negated: each field is turned, then clamped.
     first, second = piper.mit_frames()[:2]
@@ -227,12 +224,13 @@ def test_the_measured_joints_run_negated_in_their_mit_frames() -> None:
     assert [PIPER_MIT_SIGNS[i] for i in (0, 1, 2, 4, 5)] == [-1.0, -1.0, 1.0, 1.0, -1.0]
 
 
-def test_signs_must_be_one_per_joint_and_unit() -> None:
-    profiles = [motor.profile for motor in PIPER_MIT.buses[0].arm]
+def test_signs_must_be_one_per_joint_and_unit(piper: FakePiper) -> None:
     with pytest.raises(ValueError, match="MIT signs"):
-        _PiperNative("can0", profiles, lambda port: None, signs=[1.0] * 5)  # type: ignore[arg-type]
+        PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: piper, signs=[1.0] * 5)
     with pytest.raises(ValueError, match="MIT signs"):
-        _PiperNative("can0", profiles, lambda port: None, signs=[1.0, 0.5, 1.0, 1.0, 1.0, 1.0])  # type: ignore[arg-type]
+        PiperMitArm(
+            PIPER_MIT, "can0", sdk_factory=lambda port: piper, signs=[1.0, 0.5, 1.0, 1.0, 1.0, 1.0]
+        )
 
 
 def test_a_floating_joint_gets_zero_stiffness_and_keeps_its_gravity_torque(
@@ -270,16 +268,22 @@ def test_a_reading_reports_positions_speeds_and_torques(arm: PiperMitArm, piper:
     assert reading.effort == pytest.approx([0.1 * i for i in range(1, 7)])
 
 
-def test_the_all_zero_report_after_a_reset_keeps_the_last_positions(
-    arm: PiperMitArm, piper: FakePiper
+def test_an_all_zero_report_just_after_a_reset_keeps_the_last_positions(
+    arm: PiperMitArm, piper: FakePiper, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(piper_sdk, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(piper_arm, "_MIT_SETTLE_S", 0.0)
     arm.enable()
+    assert piper.frames[0] == ("MotionCtrl_1", 0x02, 0, 0)
     piper.positions = [0.0] * 6
 
     assert arm.read().position == pytest.approx(POSE, abs=1e-5)
-
     piper.positions = [0.0, 0.0, 0.0, 0.0, 0.0, 0.01]
     assert arm.read().position[5] == pytest.approx(0.01, abs=1e-5)
+    # Long after the reset, every joint at zero is where the arm is.
+    clock.now += 1.0
+    piper.positions = [0.0] * 6
+    assert arm.read().position == [0.0] * 6
 
 
 def test_a_reading_fails_once_the_feedback_stops(
@@ -316,13 +320,13 @@ def test_firmware_without_mit_mode_fails_after_the_grace(
 def test_disabling_puts_the_arm_in_its_emergency_stop_only_once_enabled(
     piper: FakePiper, clock: Clock
 ) -> None:
-    connected = PiperMitArm(PIPER_MIT, ["can0"], sdk_factory=lambda port: piper)
+    connected = PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: piper)
     connected.connect()
     connected.disable()
     assert piper.disconnected and not any(f[0] == "MotionCtrl_1" for f in piper.frames)
 
     again = FakePiper()
-    enabled = PiperMitArm(PIPER_MIT, ["can0"], sdk_factory=lambda port: again)
+    enabled = PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: again)
     enabled.connect()
     enabled.enable()
     enabled.disable()
@@ -331,7 +335,7 @@ def test_disabling_puts_the_arm_in_its_emergency_stop_only_once_enabled(
 
 def test_no_answer_on_the_port_fails_connect(piper: FakePiper, clock: Clock) -> None:
     piper.frozen = True
-    arm = PiperMitArm(PIPER_MIT, ["can0"], sdk_factory=lambda port: piper)
+    arm = PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: piper)
 
     with pytest.raises(ConnectionError, match="no Piper answers"):
         arm.connect()
@@ -340,7 +344,7 @@ def test_no_answer_on_the_port_fails_connect(piper: FakePiper, clock: Clock) -> 
 
 def test_the_calibration_spec_takes_the_piper_frame_and_caps() -> None:
     require_model(PIPER_MIT.gravity_model, "Piper with gripper")
-    [spec] = specs_from_damiao_robot(PIPER_MIT)
+    [spec] = specs_from_robot(PIPER_MIT)
 
     assert spec.arm_id == "piper"
     assert spec.max_torque_nm == {f"joint{i}": 6.0 if i <= 3 else 3.0 for i in range(1, 7)}
@@ -363,11 +367,30 @@ def test_the_gain_sweep_never_raises_kd() -> None:
     assert max(calibration.kwargs["kd_scales"]) == 1.0
 
 
-def test_a_profile_sets_the_torque_resolution_and_rating() -> None:
-    piper = PIPER_MIT.buses[0].arm[1]
-    stock = DamiaoMotor("j", "DM4340", 1, 0x11)
+def test_the_frame_sets_the_torque_resolution_and_rating() -> None:
+    joint2 = PIPER_MIT.mit_joints()[1]
 
-    assert motor_torque_resolution_nm(piper) == pytest.approx(16.0 / 255)
-    assert motor_rated_torque_nm(piper) == 6.0
-    assert motor_torque_resolution_nm(stock) == pytest.approx(56.0 / 4095)
-    assert motor_rated_torque_nm(stock) == 28.0
+    assert joint2.torque_limit_nm == 8.0
+    assert joint2.torque_resolution_nm == pytest.approx(16.0 / 255)
+    assert joint2.rated_torque_nm == 6.0
+
+
+def test_the_connection_in_mit_mode_drives_a_piper_mit_arm_and_serves_get_config(
+    piper: FakePiper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(piper_sdk, "open_sdk", lambda port: piper)
+    monkeypatch.setattr(piper_sdk, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(piper_arm, "_MIT_SETTLE_S", 0.0)
+    module = PiperConnection(can_port="can0", mit=True, calibration="off", deadman_timeout_s=5.0)
+    module.set_transport("position_command", LocalTransport())
+    module.set_transport("joint_state", LocalTransport())
+    try:
+        module.start()
+        assert isinstance(module._arm, PiperMitArm)
+        assert ("MotionCtrl_2", 0x01, 0x04, 0, 0xAD) in piper.frames
+        state = module.get_config()
+        assert list(state) == ["piper"]
+        assert state["piper"]["gains"]["joint1"] == {"kp": PIPER_MIT_KP[0], "kd": PIPER_MIT_KD[0]}
+    finally:
+        module.stop()
+    assert piper.frames[-1] == ("MotionCtrl_1", 0x01, 0, 0) and piper.disconnected

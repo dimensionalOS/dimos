@@ -26,6 +26,7 @@ from pytest_mock import MockerFixture
 
 from dimos.control import connection_source, coordinator as control_coordinator, tick_loop
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.mit.arm import ArmReading
 from dimos.control.policy_tracker import (
     ArmSample,
     JointGoal,
@@ -49,7 +50,6 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
 from dimos.robot.assets.model import RobotModel
-from dimos.robot.manipulators.damiao.arm import ArmReading
 from dimos.robot.manipulators.damiao.damiao_blueprint import DamiaoTeleopCoordinator
 from dimos.robot.manipulators.openyam.blueprints.teleop import openyam_quest_tasks
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection, OpenYamPolicyArm
@@ -394,7 +394,7 @@ def started_connection(tmp_path, mocker):
     arm = mocker.Mock(spec=OpenYamPolicyArm)
     arm.read.return_value = ArmReading([0.0] * 7, [0.0] * 7, [0.0] * 7)
     mocker.patch.object(connection, "_make_arm", return_value=arm)
-    mocker.patch("dimos.robot.manipulators.damiao.connection.model_sha256", return_value="test")
+    mocker.patch("dimos.control.calibration.arm_files.model_sha256", return_value="test")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.start")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.serve_module_rpc")
     modes = []

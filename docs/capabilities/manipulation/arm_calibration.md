@@ -1,6 +1,6 @@
-# Calibrate a Damiao arm
+# Calibrate an MIT-mode arm
 
-The calibration walks one Damiao arm through fitting its link masses and its kp/kd gains, and saves them to one file per arm that the arm loads every time it starts. `dimos run <robot>-calibrate` runs it and `dimos shell` drives it.
+The calibration walks one arm driven joint by joint in MIT mode (the Damiao arms, and the AgileX Piper in MIT mode) through fitting its link masses and its kp/kd gains, and saves them to one file per arm that the arm loads every time it starts. `dimos run <robot>-calibrate` runs it and `dimos shell` drives it.
 It works with every robot that has a `<robot>-calibrate` blueprint: `openyam`, `dual-openyam`, `metal`, `dual-metal`, `b601-dm`, `openarm` and the AgileX `piper` (see [The AgileX Piper](#the-agilex-piper)).
 
 ## Before you start
@@ -43,7 +43,7 @@ cal.abort()              # the arm stops and holds where it is; you are asked wh
 
 `print(cal.status())` starts with where the run is, e.g. `dual_openyam/right: waiting at gravity_poses · step 2/8 · pose 4/12 · 03:12`: the step among those that run, where the step is, and the time since the run began.
 
-Stop `dimos run` with Ctrl-C in its terminal and start it again with `--calibrationmodule.arm left` for the left arm. `cal.run(["gravity_poses", "gravity_fit"])` runs only those steps after check. The other robots take `--openyamconnection.can-port`, `--metalconnection.can-port`, `--b601dmconnection.can-port`, `--pipermitconnection.can-port`, or `--dualmetalconnection.` / `--openarmconnection.` with `left-can-port` and `right-can-port`.
+Stop `dimos run` with Ctrl-C in its terminal and start it again with `--calibrationmodule.arm left` for the left arm. `cal.run(["gravity_poses", "gravity_fit"])` runs only those steps after check. The other robots take `--openyamconnection.can-port`, `--metalconnection.can-port`, `--b601dmconnection.can-port`, `--piperconnection.can-port`, or `--dualmetalconnection.` / `--openarmconnection.` with `left-can-port` and `right-can-port`.
 
 | Answer | When |
 |--------|------|
@@ -56,10 +56,10 @@ Stop `dimos run` with Ctrl-C in its terminal and start it again with `--calibrat
 
 ## The AgileX Piper
 
-The Piper is not a Damiao arm, but its firmware takes the same kind of per-joint MIT frame (`JointMitCtrl`, firmware V1.5-2 or later), so `piper-calibrate` drives it with the same calibration through `PiperMitConnection`. That connection puts the arm in MIT mode (MOVE M) and compensates gravity from the URDF with the standard gripper's mass; `PiperConnection`, which the other Piper blueprints use, is unchanged and keeps driving the arm with its own position controller.
+The Piper is not a Damiao arm, but its firmware takes the same kind of per-joint MIT frame (`JointMitCtrl`, firmware V1.5-2 or later), so `piper-calibrate` drives it with the same calibration through `PiperConnection` with `mit: true`. In MIT mode the connection puts the arm in MOVE M and compensates gravity from the URDF with the standard gripper's mass. The other Piper blueprints leave `mit` off, so the arm's own position controller drives it and its gripper, and no calibration file is applied.
 
 ```bash
-dimos run piper-calibrate --pipermitconnection.can-port can0 \
+dimos run piper-calibrate --piperconnection.can-port can0 \
     --calibrationmodule.floor-z-m 0 --calibrationmodule.min-x-m -0.2
 ```
 
@@ -71,7 +71,7 @@ dimos run piper-calibrate --pipermitconnection.can-port can0 \
 - The MIT torque field is ±8 N m in 8 bits (about 0.06 N m a step); the SDK clamps nothing, so the connection does. A pose may load joints 1–3 up to 6 N m and joints 4–6 up to 3 N m. The starting gains are kp 20/10 and kd 1/0.8.
 - The gain sweep keeps every kd at or below its starting value: on joint 1, kd 3 made the arm stop reporting and screech. Why is unknown and the capped sweep is not yet run on the arm, so skip `step_sweep` or stand by the power switch.
 - `float_check` may refuse joint 5: its pose is too close to the table for the float margin.
-- The calibration file is `~/.local/state/dimos/arms/piper/calibration.json`, applied by `PiperMitConnection` at every start.
+- The calibration file is `~/.local/state/dimos/arms/piper/calibration.json`, applied by `PiperConnection` at every start in MIT mode.
 
 ## What each step does
 

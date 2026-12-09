@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Piper calibration: its MIT-mode connection with ``config_writes`` and the calibration module.
+"""Piper calibration: ``PiperConnection`` in MIT mode with ``config_writes`` and the calibration module.
 
     dimos run piper-calibrate --calibrationmodule.floor-z-m Z --calibrationmodule.min-x-m X
 
@@ -23,6 +23,8 @@ stop reporting and screech.
 """
 
 from dimos.control.calibration.blueprints import calibration_blueprint
-from dimos.robot.manipulators.piper.mit_connection import PiperMitConnection
+from dimos.robot.manipulators.piper.connection import PiperConnection
 
-piper_calibrate = calibration_blueprint(PiperMitConnection, kd_scales=[0.4, 1.0]).remappings([])
+piper_calibrate = calibration_blueprint(
+    PiperConnection, {"mit": True, "can_port": "can0"}, kd_scales=[0.4, 1.0]
+).remappings([])

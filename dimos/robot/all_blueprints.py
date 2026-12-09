@@ -374,7 +374,6 @@ all_modules = {
     "piper-connection": "dimos.robot.manipulators.piper.connection.PiperConnection",
     "piper-coordinator": "dimos.robot.manipulators.piper.blueprints.basic.PiperCoordinator",
     "piper-keyboard-coordinator": "dimos.robot.manipulators.piper.blueprints.teleop.PiperKeyboardCoordinator",
-    "piper-mit-connection": "dimos.robot.manipulators.piper.mit_connection.PiperMitConnection",
     "piper-pose-coordinator": "dimos.robot.manipulators.piper.blueprints.teleop.PiperPoseCoordinator",
     "piper-twist-coordinator": "dimos.robot.manipulators.piper.blueprints.teleop.PiperTwistCoordinator",
     "piper-web-xr-coordinator": "dimos.robot.manipulators.piper.blueprints.teleop.PiperWebXRCoordinator",
