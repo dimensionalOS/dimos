@@ -45,7 +45,7 @@ from experimental.gateway.names import check_name
 ModuleValues = dict[str, dict[str, Any]]
 ConfigTargets = dict[str, list[str]]
 
-HIDDEN = "•••"
+HIDDEN = constants.HIDDEN
 STRUCTURED = ("global", "modules", "secrets", "choices")
 
 # held across every change to what runs (start, stop, relaunch), so none sees another half done

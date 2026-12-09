@@ -94,3 +94,6 @@ SCAN_FORMAT = 3
 
 # choices: options that read as a yes/no switch show as a checkbox
 SWITCHES = ({"off", "on"}, {"false", "true"})
+
+# a secret value as an answer shows it
+HIDDEN = "•••"

@@ -101,6 +101,45 @@ def _choice(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
     }
 
 
+def every_pick_set(tree: dict[str, Any], most: int) -> list[dict[str, str]]:
+    """Up to `most` distinct pick sets, the defaults first, then one option changed at a time from those found."""
+    required = {
+        choice["id"]: choice["options"][0]["value"]
+        for choice in every_choice(tree["choices"])
+        if choice["default"] is None
+    }
+
+    def active(picks: dict[str, str]) -> dict[str, str] | None:
+        # a pick under an option no longer picked is dropped, not refused
+        reached: dict[str, str] = {}
+
+        def walk(choices: list[dict[str, Any]]) -> None:
+            for choice in choices:
+                value = picks.get(choice["id"], choice["default"])
+                option = next((each for each in choice["options"] if each["value"] == value), None)
+                if value is not None and option is not None:
+                    reached[choice["id"]] = value
+                    walk(option["choices"])
+
+        walk(tree["choices"])
+        try:
+            return active_picks(tree, reached)
+        except ChoicesError:
+            return None
+
+    start = active(required)
+    found = [] if start is None else [start]
+    for base in found:
+        for choice in every_choice(tree["choices"]):
+            if choice["id"] not in base:
+                continue
+            for option in choice["options"]:
+                picks = active({**base, choice["id"]: option["value"]})
+                if picks is not None and picks not in found and len(found) < most:
+                    found.append(picks)
+    return found
+
+
 def every_atom(fragment: Any) -> Iterator[Any]:
     """Every BlueprintAtom in the fragment, under every option of every choice."""
     blueprint_kind, choice_kind = _kinds()

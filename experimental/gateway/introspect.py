@@ -380,7 +380,8 @@ def solid_blueprint(blueprint: Any, picks: dict[str, str] | None = None) -> Any:
 def blueprint_detail(name: str) -> dict[str, Any]:
     from dimos.robot.get_all_blueprints import get_by_name
 
-    blueprint = solid_blueprint(get_by_name(name))
+    composed = get_by_name(name)
+    blueprint = solid_blueprint(composed)
     modules = []
     for atom, entry in zip(
         blueprint.active_blueprints, blueprint_modules(blueprint, {}), strict=True
@@ -397,7 +398,21 @@ def blueprint_detail(name: str) -> dict[str, Any]:
                 **source_of(atom.module),
             }
         )
-    return {"name": name, **blueprint_source(name), "modules": modules}
+    return {
+        "name": name,
+        **blueprint_source(name),
+        "modules": modules,
+        **composition_of(composed),
+    }
+
+
+def composition_of(composed: Any) -> dict[str, Any]:
+    """The blueprint with no choice applied; nothing from a run's checkout whose gateway predates it."""
+    try:
+        from experimental.gateway.composition import composition
+    except ImportError:
+        return {}
+    return {"composition": composition(composed)}
 
 
 def choices(kind: Any) -> list[Any] | None:
