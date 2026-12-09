@@ -108,7 +108,6 @@ all_blueprints = {
     "learning-collect-webxr-xarm7": "dimos.imitation.collection.blueprint:learning_collect_webxr_xarm7",
     "lite6-planner-coordinator": "dimos.robot.manipulators.xarm.blueprints.basic:lite6_planner_coordinator",
     "m20": "dimos.robot.deeprobotics.m20.blueprints.m20:m20",
-    "m20-patrol": "dimos.robot.deeprobotics.m20.blueprints.m20_patrol:m20_patrol",
     "makermods-metal-connection-control": "dimos.robot.manipulators.makermods_metal.blueprints.connection:makermods_metal_connection_control",
     "makermods-metal-planner-coordinator": "dimos.robot.manipulators.makermods_metal.blueprints.planning:makermods_metal_planner_coordinator",
     "metal-calibrate": "dimos.robot.manipulators.makermods_metal.blueprints.calibrate:metal_calibrate",

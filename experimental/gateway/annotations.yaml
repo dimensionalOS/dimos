@@ -573,14 +573,7 @@ robots:
       blueprints:
         m20:
           title: 'M20: navigation'
-          description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer. --choice M20Mode=sim runs it on the simulated M20 instead (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim.'
-          recommended_config:
-          - module: premapmodule
-            field: map_file
-            label: Premap (.db/.mcap)
-        m20-patrol:
-          title: 'M20: patrol'
-          description: 'M20 navigation run by an orchestration workflow: patrols the named locations, docks to charge when the battery is low, and takes dock/undock requests.'
+          description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 instead (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim. --choice M20Relocalization=gsc relocalizes with GSC instead, without the patrol.'
           recommended_config:
           - module: premapmodule
             field: map_file

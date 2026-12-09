@@ -82,15 +82,30 @@ start = "M20Controller.liedown"
 name = "stand"
 start = "M20Controller.standup"
 
+# Idle until an operator sends "patrol" on orchestrator_request, so launching m20 never moves the robot on its own.
 [[node]]
 name = "Robot"
-children = ["Mission", "Depleted"]
-initial = "Mission"
+children = ["Idle", "Mission", "Depleted"]
+initial = "Idle"
+
+[[node]]
+name = "Idle"
+
+[[node.transition]]
+on = "Orchestrator.orchestrator_request"
+if = "request == 'patrol'"
+goto = "Mission"
 
 [[node]]
 name = "Mission"
 children = ["Start", "Patrol", "Charging"]
 initial = "Start"
+
+# "stop" on orchestrator_request ends the patrol (cancelling the current goal) and waits for "patrol" again.
+[[node.transition]]
+on = "Orchestrator.orchestrator_request"
+if = "request == 'stop'"
+goto = "Idle"
 
 [[node.transition]]
 if = "battery < critical_battery && power == DISCHARGING"
@@ -396,6 +411,11 @@ name = "Depleted"
 children = ["SitDown", "SitRetry", "Resting", "StandUp", "StandRetry"]
 initial = "SitDown"
 outcomes = ["done"]
+
+[[node.transition]]
+on = "Orchestrator.orchestrator_request"
+if = "request == 'stop'"
+goto = "Idle"
 
 [[node.transition]]
 if = "power == CHARGING || power == NOT_CHARGING"
