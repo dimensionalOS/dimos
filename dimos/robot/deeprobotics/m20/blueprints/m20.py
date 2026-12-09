@@ -104,6 +104,8 @@ def m20_nav_stack(
             # world->map and the lidar mounts come at most a sweep or two apart: two sweeps of slack, or mid-gap clouds were skipped
             tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
             world_frame=WORLD_FRAME,
+            # world -> map moves only with corrections, published now and then: match only map down to each scan's stamp
+            odom_frame=MAP_FRAME,
             worker_threads=3,
         ).remappings([(RayTracingVoxelMap, "lidar", lidar)]),
         MLSPlannerNative.blueprint(
