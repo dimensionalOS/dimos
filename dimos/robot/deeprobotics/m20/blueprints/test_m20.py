@@ -69,8 +69,8 @@ _NOS_DRIVERS = _NOS_LIDARS | {"dimslam", "m20dockdetector"}
 _VENDOR_NAV = autoconnect(m20_nav_stack(), m20_relocalization())
 
 
-def _solid() -> Blueprint:
-    blueprint = m20.solidify(choices={"M20Mode": "real"})
+def _solid(**choices: str) -> Blueprint:
+    blueprint = m20.solidify(choices={"M20Mode": "real", **choices})
     verify_no_name_conflicts(blueprint)
     return blueprint
 
@@ -229,9 +229,12 @@ def test_dimslam_runs_on_nos_a76_cores() -> None:
     assert all(4 <= cpu <= 7 for cpu in NOS_SLAM_CPUS)
 
 
-def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_it() -> None:
+@pytest.mark.parametrize("choices", [{}, {"M20Relocalization": "gsc"}])
+def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_it(
+    choices: dict[str, str],
+) -> None:
     """A Host validates each module's config when it starts the fragment; nothing the blueprint sets may fail there."""
-    for atom in _solid().active_blueprints:
+    for atom in _solid(**choices).active_blueprints:
         config_type = typing.get_type_hints(atom.module)["config"]
         config_type(**{key: value for key, value in atom.kwargs.items() if key != "instance_name"})
 
@@ -387,3 +390,13 @@ def test_real_is_the_default_mode() -> None:
 
 def test_sim_bench_is_sim_with_an_episode_driver() -> None:
     assert _atoms(_SIM_BENCH).keys() == _atoms(_SIM).keys() | {"episodedriver"}
+
+
+def test_gsc_relocalization_replaces_the_cloud_relocalizer_on_gos_and_reads_the_deskewed_sweeps() -> (
+    None
+):
+    """GSC takes the cloud relocalizer's place on GOS, reading dimSLAM's deskewed sweeps beside the ray tracer."""
+    blueprint = _solid(M20Relocalization="gsc")
+    assert "premapmodule" not in {atom.name for atom in blueprint.active_blueprints}
+    assert _placement(blueprint)["gscpgo"] == "gos"
+    assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "gscpgo"}
