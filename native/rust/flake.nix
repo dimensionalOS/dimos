@@ -22,6 +22,7 @@
     lcm-nav_msgs-Odometry = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/nav_msgs/Odometry.lcm"; flake = false; };
     lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
     lcm-sensor_msgs-Imu = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/Imu.lcm"; flake = false; };
+    lcm-sensor_msgs-JointState = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/JointState.lcm"; flake = false; };
     lcm-sensor_msgs-NavSatStatus = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/NavSatStatus.lcm"; flake = false; };
     lcm-sensor_msgs-PointCloud2 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointCloud2.lcm"; flake = false; };
     lcm-sensor_msgs-PointField = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointField.lcm"; flake = false; };

@@ -1543,7 +1543,7 @@ mod tests {
     async fn a_checked_tf_leaves_out_a_dropped_edge_silently() {
         let (tf, mut rx) = checked_tf(false);
         let wheel = Transform::new("go2/base_link", "go2/wheel", 1.0, Isometry3::identity());
-        tf.publish(&[wheel.clone()])
+        tf.publish(std::slice::from_ref(&wheel))
             .await
             .expect("a dropped edge is not an error");
         assert!(rx.try_recv().is_err());

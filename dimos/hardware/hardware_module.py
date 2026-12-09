@@ -400,11 +400,11 @@ class HardwareModule(TfModule):
                 name.removeprefix(prefix): position
                 for name, position in zip(reading.name, reading.position, strict=False)
             }
-            # Only the joints this reading names, and the ones that follow them: a reading of the gripper alone leaves the arm be.
+            # Only the joints this reading names, and the ones that follow them: a reading of the gripper alone leaves the arm be; a follower moves only with its leader.
             named = {
                 (j.parent_link, j.child_link)
                 for j in moving
-                if j.name in positions or (j.mimic is not None and j.mimic[0] in positions)
+                if (j.name if j.mimic is None else j.mimic[0]) in positions
             }
             moved = [e for e in usd.moving_transforms(positions) if (e.parent, e.child) in named]
             if moved:
