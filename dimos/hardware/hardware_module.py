@@ -39,7 +39,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.tf.utils import check_frame_path
-from dimos.robot.assets.model import TfEdge, UsdModel
+from dimos.robot.assets.model import JointDescription, TfEdge, UsdModel
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.skeleton import enforce_usd_is_skeleton
 
@@ -105,12 +105,13 @@ class HardwareModuleConfig(TfModuleConfig):
     attached_to: str | None = None
     # The edges that never move go out once on tf_static at start, then on tf this often (0: never on tf), for whatever joins later; lower it to save bandwidth, raise it so a late listener waits less.
     static_tf_rate_hz: float = 10.0
-    # Pose its moving joints from its own joint_state and publish them on tf (it owns those edges); off leaves them to another module.
-    publish_dynamic_tf: bool = False
+    # The moving joints (by name in its USD) it poses from its own joint_state onto tf, with the joints that mimic them; it owns those edges, and publishes of its other moving joints are left out for another module to own.
+    publish_dynamic_tf: list[str] = []
 
     @model_validator(mode="after")
     def _check_roles(self) -> "HardwareModuleConfig":
         check_declared_tf_against_usd(vars(self))
+        check_dynamic_tf_joints(self.usd, self.publish_dynamic_tf)
         check_attached_namespace(self.attached_to, (self.instance_name or "").rpartition("/")[0])
         # The parent's validator is a plain function at runtime; mypy sees pydantic's decorator proxy.
         cast("Callable[[TfModuleConfig], TfModuleConfig]", TfModuleConfig._check_roles)(self)
@@ -199,6 +200,35 @@ def check_declared_tf_against_usd(
                 f"USD; a HardwareModule never publishes an estimate (odom -> base, ...), so that "
                 f"belongs in a separate module that is not a HardwareModule"
             )
+
+
+def _moving_joints(usd: UsdModel) -> list[JointDescription]:
+    return [j for j in usd.joints if j.type not in ("fixed", "floating", "planar")]
+
+
+def check_dynamic_tf_joints(usd: UsdModel, names: list[str]) -> None:
+    """Refuse a publish_dynamic_tf name that is not one of its USD's moving joints."""
+    moving = {j.name for j in _moving_joints(usd)}
+    unknown = sorted(set(names) - moving)
+    if unknown:
+        raise ValueError(
+            f"publish_dynamic_tf names {unknown}, which are not moving joints of its USD "
+            f"(its moving joints: {sorted(moving)})"
+        )
+
+
+def dynamic_tf_edges(
+    usd: UsdModel, names: list[str]
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Its moving joints' edges as (owned, not owned): owned are the joints publish_dynamic_tf names and those that mimic them."""
+    owned, others = set(), set()
+    for j in _moving_joints(usd):
+        edge = (j.parent_link, j.child_link)
+        if j.name in names or (j.mimic is not None and j.mimic[0] in names):
+            owned.add(edge)
+        else:
+            others.add(edge)
+    return owned, others
 
 
 def hardware_usd(
@@ -304,12 +334,10 @@ class HardwareModule(TfModule):
 
     @cached_property
     def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
-        """With publish_dynamic_tf off, its moving joints' edges it does not list in tf_edges: publishing them is silently skipped."""
-        if self.config.publish_dynamic_tf:
-            return frozenset()
+        """Its moving joints publish_dynamic_tf does not name: publishing them is silently skipped."""
         frames = self.tf_frames
-        moving = {(frames[e.parent], frames[e.child]) for e in self.tf_usd.moving_transforms()}
-        return frozenset(moving - self.tf_edge_ids)
+        _, others = dynamic_tf_edges(self.tf_usd, self.config.publish_dynamic_tf)
+        return frozenset((frames[parent], frames[child]) for parent, child in others)
 
     @classmethod
     def hardware_edge_ids(
@@ -317,12 +345,11 @@ class HardwareModule(TfModule):
     ) -> set[tuple[str, str]]:
         """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids; a subclass that publishes fewer narrows them here."""
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
-        usd_edges = set(usd.tf_edges)
-        if not config.publish_dynamic_tf:
-            # Its moving joints' edges belong to whatever publishes them, not to it.
-            usd_edges -= {(e.parent, e.child) for e in usd.moving_transforms()}
+        # The moving joints it does not publish belong to whatever does, not to it.
+        _, others = dynamic_tf_edges(usd, config.publish_dynamic_tf)
         edges = {
-            (frames[parent], frames[child]) for parent, child in (*config.tf_edges, *usd_edges)
+            (frames[parent], frames[child])
+            for parent, child in {*config.tf_edges, *usd.tf_edges} - others
         }
         if config.attached_to is not None:
             edges.add((namespace, frames[config.usd.top_frame]))
@@ -357,7 +384,7 @@ class HardwareModule(TfModule):
             self.publish_dynamic_tf()
 
     def publish_dynamic_tf(self) -> None:
-        """Pose its moving joints from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when publish_dynamic_tf is on."""
+        """Pose the moving joints publish_dynamic_tf names (and their mimics) from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when it names any."""
         joint_state = getattr(self, "joint_state", None)
         if joint_state is None:
             raise ValueError(
@@ -365,7 +392,8 @@ class HardwareModule(TfModule):
             )
         prefix = f"{self.namespace}/" if self.namespace else ""
         usd = self.tf_usd
-        moving = [j for j in usd.joints if j.type not in ("fixed", "floating", "planar")]
+        owned, _ = dynamic_tf_edges(usd, self.config.publish_dynamic_tf)
+        moving = [j for j in _moving_joints(usd) if (j.parent_link, j.child_link) in owned]
 
         def publish(reading: "JointState") -> None:
             positions = {

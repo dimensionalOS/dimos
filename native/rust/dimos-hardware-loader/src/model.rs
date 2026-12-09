@@ -442,8 +442,8 @@ impl Hardware {
         Ok(edges)
     }
 
-    /// Its moving joints between frame ids, named as joint_state names them: the joint prim's name under the namespace.
-    pub fn joint_poser(&self) -> Result<JointPoser> {
+    /// The moving joints `owned` names (by prim name) and those that mimic them, between frame ids, named as joint_state names them: the joint prim's name under the namespace.
+    pub fn joint_poser(&self, owned: &[String]) -> Result<JointPoser> {
         let frames = self.frame_ids()?;
         let id = |frame: &str| {
             frames
@@ -462,6 +462,10 @@ impl Hardware {
         let mut joints = Vec::new();
         for joint in moving {
             let Some(how) = joint.moving else { continue };
+            let leader = how.mimic.as_ref().map_or(&how.name, |m| &m.leader);
+            if !owned.contains(&how.name) && !owned.contains(leader) {
+                continue;
+            }
             joints.push(PosedJoint {
                 name: named(&how.name),
                 parent: id(&joint.parent)?,
@@ -786,7 +790,8 @@ def Xform "bot"
             namespace: "arm".into(),
             attached_to: None,
         };
-        let poser = hardware.joint_poser().unwrap();
+        let poser = hardware.joint_poser(&["arm_joint".to_string()]).unwrap();
+        assert!(hardware.joint_poser(&[]).unwrap().is_empty());
         let edges = poser.pose(
             &["arm/arm_joint".to_string()],
             &[std::f64::consts::FRAC_PI_2],

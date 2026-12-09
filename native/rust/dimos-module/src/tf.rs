@@ -50,7 +50,7 @@ pub(crate) struct TfDecl {
     pub(crate) frames: BTreeMap<String, String>,
     /// (parent frame id, child frame id) for every edge the module publishes.
     pub(crate) edges: Vec<(String, String)>,
-    /// Edges its publishes silently leave out instead of refusing (a hardware module's moving joints while publish_dynamic_tf is off).
+    /// Edges its publishes silently leave out instead of refusing (a hardware module's moving joints publish_dynamic_tf does not name).
     #[serde(default)]
     pub(crate) dropped_edges: Vec<(String, String)>,
     /// The module opted out: its tf publishes any edge and looks up any frame.
