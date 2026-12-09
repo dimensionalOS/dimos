@@ -159,5 +159,4 @@ Pass:
 - **7.7, `dimos cameracalibrate` and `desk-marker-tf`.** They need a webcam and a printed board.
 - **7.8, `dimos evals run`.** The examples suite needs the `go2_short` recording and one LLM call per case. The `dimsim_house` suite needs DimSim, which is not in the image.
 - **7.9 VQA dataset generation.** Needs a CUDA GPU.
-- **7.10 xArm6 WorldBelief.** Needs the `yolo` extra. Ultralytics is not in the image.
-- **7.11 Depth2DepthCloud.** Needs a Go2 with a Jetson.
+- **7.10 Depth2DepthCloud.** Needs a Go2 with a Jetson.

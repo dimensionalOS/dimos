@@ -238,10 +238,10 @@ What the release plan has and this plan does not, by reason. The chapters have t
 | Reason | Release checks |
 |---|---|
 | Needs a checkout (tests, type checking, docs, examples, `uv pip install`) | 1.1, 1.2, 5.9 (pinned as a refusal), 5.11, 5.12 |
-| Needs a robot, an arm, a lidar, a camera or a Jetson | 3.8, 3.9, 4.5, 7.7 (calibration and markers), 7.11, 8.5 (live part), 8.6, 9.1 to 9.12, 10.3, 10.5 (hardware part), 10.6 |
+| Needs a robot, an arm, a lidar, a camera or a Jetson | 3.8, 3.9, 4.5, 7.7 (calibration and markers), 7.10, 8.5 (live part), 8.6, 9.1 to 9.12, 10.3, 10.5 (hardware part), 10.6 |
 | Needs a headset | 3.5 (the page is checked), 3.6, 10.2 (arm teleop: the start is checked) |
 | Needs a CUDA GPU | 3.3, 3.4, 7.6, 7.9 |
-| Not in the image: DimSim, Habitat, Ultralytics, Ollama, scene packages | 2.3, 7.1 (local models), 7.3, 7.4, 7.8 (DimSim suite), 7.10, 8.7 |
+| Not in the image: DimSim, Habitat, Ollama, scene packages | 2.3, 7.1 (local models), 7.3, 7.4, 7.8 (DimSim suite), 8.7 |
 | Needs an account, a key other than OpenAI's, Docker or a microphone | 4.2, 4.3, 4.4, 5.14 |
 | Depends on the wording of an LLM | 7.2 |
 | Too heavy for the VM (7 GB of data, 13 minutes) | 8.3 |
