@@ -41,17 +41,13 @@ required-features = ["ecan"]
 name = "ecan_dock_rec_20261124"
 required-features = ["ecan"]
 
-[[test]]
-name = "modes"
-required-features = ["module"]
-
 [features]
 default = ["ecan", "module"]
 # the eth1 motor-bus backend (sends) and the charge-enable rule
 ecan = ["dep:m20-ecan", "dep:m20-battery"]
 # passive inputs (shim stream, DDS sniffer, journal) and the shadow log; never with "ecan" on the robot
 shadow = []
-# the dimos native module: motor-bus owner / shim reader, publishing, cmd_vel into the policy
+# the dimos native module: motor-bus owner, publishing, cmd_vel into the policy
 module = ["ecan", "dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:validator", "dep:usd-point-mask"]
 
 [dependencies]

@@ -119,7 +119,7 @@ class M20ControllerClient(M20ControllerApi, Module):
 
     @rpc
     def stop(self) -> None:
-        # M20Connection's stop: a zero velocity; the service keeps the robot as it is
+        # stop: a zero velocity; the service keeps the robot as it is
         self._send("cmd_vel", Twist.zero())
         for transport in self._service.values():
             transport.stop()
@@ -159,7 +159,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     global_config.update(zenoh_mode="client", zenoh_connect=args.zenoh_connect, zenoh_domain="")
     config = M20ControllerConfig(
-        mode="owner",
         policy=True,
         allow_gains=args.allow_gains,
         policy_dir=args.policy_dir,

@@ -93,7 +93,7 @@ S5 walking (any gait, cmd_vel nonzero) · S6 damping / fault · S7 e-stop presse
 | 43 | IMU stale / NaN | S5 | status bits only, no fault | same | same | fault_replay |
 | 44 | missed motor replies | S5 | no fault | no fault (5aa0a98c2d) | same | reply_census |
 | 45 | inference failure | S5 | Ort throws: process exits (dog drops) | fault -> JointDamping | **differs** (safer, deliberate) | unknown_forced_runner_does_not_panic |
-| 46 | restart our stack while standing | S4 | rl_deploy is a service: the blueprint stopping leaves the robot standing | M20Walker=controller: the module lies the robot down, then exits (7a3d455252); M20Walker=service: the m20-controller unit keeps holding (rust/service, pending commit, not installed) | same with the service; lie-down otherwise | rt shutdown_tests |
+| 46 | restart our stack while standing | S4 | rl_deploy is a service: the blueprint stopping leaves the robot standing | the in-run controller (the m20 blueprint): lies the robot down, then exits (7a3d455252); the service: the m20-controller unit keeps holding (rust/service, pending commit, not installed) | same with the service; lie-down otherwise | rt shutdown_tests |
 | 47 | restart while docked | S2 | cm PowerOnSelfTest resumes charging | resume_charging (docking.rs 642) | same | docking tests |
 | 48 | sleep / wake (app) | S1 | bs PowerManagement: setSleepManual lies down, setPowerState wakes with 0x1001 | **none** | **differs** | TODO |
 | 49 | reset joint zero (app) | S1 | bs cmdHandle_ResetJointsZero | **none** | **differs** | out of scope? ask |
@@ -103,7 +103,7 @@ S5 walking (any gait, cmd_vel nonzero) · S6 damping / fault · S7 e-stop presse
 
 ## Blueprint parity (M20Connection vs M20Controller, scratchpad blueprint_parity.md)
 
-The stack's reference is the vendor-mode blueprint (M20Connection + bridge + basic_server). Ranks there:
+The stack's reference was the vendor-mode blueprint (M20Connection + bridge + basic_server, since deleted). Ranks there:
 1 standup blocking / False, 2 stand after a fault, 3 refuse standup / liedown / terrain while docked, 13 terrain
 confirm: done (pending commit). 4 module stop: lie-down safety net (7a3d455252), service (pending). 12 still-rule:
 done (pending). 7 / 8 undock and failed dock end with M20Connection's _stand(), 9 dock() / undock() block and raise, 10 goal cancel

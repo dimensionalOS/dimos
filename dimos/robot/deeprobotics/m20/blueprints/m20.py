@@ -15,24 +15,22 @@
 
 """The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
 
-``real`` (default) runs on the robot on its own Rust drivers with dimSLAM, the voxel map, MLS planning, local planner,
-follower and continuous relocalization, with its own choices (M20Joints, M20Walker, M20BodyImu, M20Cameras). ``sim`` drives the simulated walking M20 with the same navigation stack to a clicked goal.
-``sim-bench`` is ``sim`` with one nav-bench case driven against it (``dimos nav-bench`` runs it).
+``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
+voxel map, MLS planning, local planner, follower and continuous relocalization. ``sim`` drives the simulated walking
+M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against
+it (``dimos nav-bench`` runs it).
 
-Real mode runs the M20 on its own Rust drivers, with no vendor DrDDS stack: dimSLAM in place of the vendor LIO.
-
-AOS (a ``dimos host`` tagged ``board=aos``) runs the body IMU, the cameras and, with ``--choice M20Joints=controller``, the
-motor-bus joint state and batteries (the M20 controller; needs rl_deploy with the ecan shim). NOS (``board=nos``) takes the Airys' multicast
-on its own lidar NIC and runs one driver per Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the ray tracer, planners
-and relocalization.
+AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the walking policy
+that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
+cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
+Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
+ray tracer, planners and relocalization.
 
 Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto ``lidar_imu``), each in its own frame
 (front_lidar, rear_lidar). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
 of it and publishes it on ``deskewed_cloud`` in that lidar's frame: the ray tracer traces each from its own lidar's
 origin and relocalization places each by tf at its stamp. dimSLAM runs on the rear lidar's IMU alone (two IMUs ran
-under real time on the RK3588). ``--choice M20Cameras=off`` runs no cameras; the body IMU (``imu``) is off by default;
-``--choice M20BodyImu=serial`` reads its UART, with yesense_node stopped (rl_deploy needs yesense_node, so never under it). Nothing commands the legs
-unless ``--choice M20Walker=rl_deploy|controller`` gives cmd_vel a walker.
+under real time on the RK3588).
 """
 
 from __future__ import annotations
@@ -65,7 +63,6 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.robot.deeprobotics.m20 import constants
-from dimos.robot.deeprobotics.m20.cmd_vel.module import M20CmdVel
 from dimos.robot.deeprobotics.m20.constants import (
     MAP_FRAME,
     NOS_SLAM_CPUS,
@@ -77,12 +74,8 @@ from dimos.robot.deeprobotics.m20.constants import (
 )
 from dimos.robot.deeprobotics.m20.controller.dock_detector import M20DockDetector
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
-from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClient
 from dimos.robot.deeprobotics.m20.ctrlmcu.module import M20CtrlMcu
-from dimos.robot.deeprobotics.m20.model import (
-    M20_MODEL,
-    M20StandingJointState,
-)
+from dimos.robot.deeprobotics.m20.model import M20_MODEL
 from dimos.robot.deeprobotics.m20.rerun import m20_sim_rerun_config
 from dimos.robot.urdf_manager import UrdfManager
 from dimos.simulation.m20_sim.world import SIM_M20, SimM20World
@@ -311,97 +304,43 @@ def _airys(**both: Any) -> MetaBlueprint:
     )
 
 
-def _lidars(joints: str) -> MetaBlueprint:
-    """Both Airys' raw sweeps on NOS (its own lidar NIC takes their multicast) and the body's joint source."""
-    controller = M20ControllerClient if joints == "service" else M20Controller
-    joint_source: Blueprint = (
-        M20StandingJointState.blueprint()
-        if joints == "standing"
-        else controller.blueprint()
-        .remappings([(controller, "joint_state", "coordinator_joint_state")])
-        .hosted(tags=AOS)
-    )
-    return autoconnect(
-        joint_source,
-        _airys(
-            # the vendor NOS driver's 0.2 m minimum: what reflective_column_node and charge_manager's obstacle check see
-            min_distance=0.2,
-            # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
-            fused_multiply_add=True,
-        ).hosted(tags=NOS),
-    )
-
-
 _m20_real = autoconnect(
-    # the body pose from the standing pose or the motor bus (the controller's tap mode needs rl_deploy with the ecan shim)
-    ChoiceAtom(
-        name="M20Joints",
-        default="standing",
-        choices={
-            "standing": _lidars("standing"),
-            "controller": _lidars("controller"),
-            # the m20-controller service on AOS (rust/service), which keeps holding the robot between runs
-            "service": _lidars("service"),
-        },
-    ),
-    # who takes cmd_vel: nobody (off), rl_deploy over REAL_STEER (basic_server stopped), or the controller owning the bus (gains off until allowed)
-    ChoiceAtom(
-        name="M20Walker",
-        default="off",
-        choices={
-            "off": autoconnect(),
-            "rl_deploy": M20CmdVel.blueprint().hosted(tags=AOS),
-            "controller": autoconnect(
-                M20Controller.blueprint(
-                    mode="owner",
-                    policy=True,
-                    # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
-                    command_timeout_s=0.4,
-                ).hosted(tags=AOS),
-                # dock(): the reflector posts' pose, beside the Airy drivers on NOS so their sweeps never leave it
-                M20DockDetector.blueprint().hosted(tags=NOS),
-            ),
-            # the controller as a board service (rust/service): a run that stops leaves the robot as it is, as rl_deploy
-            "service": autoconnect(
-                M20ControllerClient.blueprint().hosted(tags=AOS),
-                M20DockDetector.blueprint().hosted(tags=NOS),
-            ),
-        },
-    ),
-    # serial: the UART (needs yesense_node stopped, so never with rl_deploy walking); off by default: only our controller reads it
-    ChoiceAtom(
-        name="M20BodyImu",
-        default="off",
-        choices={
-            # the Yesense on AOS's 16550 UART, at its mount on the M20
-            "serial": YesenseImu.blueprint(
-                device="/dev/ttyS9",
-                # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
-                read_syscall=0x1CB,
-                # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
-                frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
-                frame_id=constants.IMU_FRAME,
-                imu_xyz=constants.IMU_XYZ_M,
-                mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
-            ).hosted(tags=AOS),
-            "off": autoconnect(),
-        },
-    ),
-    ChoiceAtom(
-        name="M20Cameras",
-        default="relay",
-        choices={
-            # AOS's two cameras at full 1080p30, centers from the Deep Robotics docs; bitrate is the 720p 4 Mb/s times the pixel ratio
-            "relay": RockchipH264Cameras.blueprint(
-                width=1920,
-                height=1080,
-                bitrate_bps=9_000_000,
-                front_camera_xyz=(0.37646, 0.0, 0.03738),
-                rear_camera_xyz=(-0.37646, 0.0, 0.03738),
-            ).hosted(tags=AOS),
-            "off": autoconnect(),
-        },
-    ),
+    # the motor bus, batteries and walking policy on AOS; gains reach the motors only once an operator allows them
+    M20Controller.blueprint(
+        policy=True,
+        # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
+        command_timeout_s=0.4,
+    )
+    .remappings([(M20Controller, "joint_state", "coordinator_joint_state")])
+    .hosted(tags=AOS),
+    # dock(): the reflector posts' pose, beside the Airy drivers on NOS so their sweeps never leave it
+    M20DockDetector.blueprint().hosted(tags=NOS),
+    # both Airys' raw sweeps on NOS (its own lidar NIC takes their multicast)
+    _airys(
+        # the vendor NOS driver's 0.2 m minimum: what reflective_column_node and charge_manager's obstacle check see
+        min_distance=0.2,
+        # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
+        fused_multiply_add=True,
+    ).hosted(tags=NOS),
+    # the Yesense body IMU on AOS's 16550 UART, at its mount on the M20
+    YesenseImu.blueprint(
+        device="/dev/ttyS9",
+        # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
+        read_syscall=0x1CB,
+        # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
+        frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
+        frame_id=constants.IMU_FRAME,
+        imu_xyz=constants.IMU_XYZ_M,
+        mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
+    ).hosted(tags=AOS),
+    # AOS's two cameras at full 1080p30, centers from the Deep Robotics docs; bitrate is the 720p 4 Mb/s times the pixel ratio
+    RockchipH264Cameras.blueprint(
+        width=1920,
+        height=1080,
+        bitrate_bps=9_000_000,
+        front_camera_xyz=(0.37646, 0.0, 0.03738),
+        rear_camera_xyz=(-0.37646, 0.0, 0.03738),
+    ).hosted(tags=AOS),
     # the body MCU (power, fans, lights) on AOS's /dev/ttyS3 in ctrlmcu_node's place, and the Airys' power cycles
     M20CtrlMcu.blueprint(
         allow_power=True,

@@ -29,7 +29,7 @@ def test_the_wire_config_has_every_rust_field() -> None:
         for line in struct.splitlines()
         if ": " in line and not line.strip().startswith(("//", "#"))
     }
-    assert set(M20ControllerConfig(mode="owner").to_config_dict()) == declared
+    assert set(M20ControllerConfig().to_config_dict()) == declared
 
 
 def test_what_the_native_process_publishes_reaches_the_python_side(mocker) -> None:
@@ -56,7 +56,7 @@ def test_what_the_native_process_publishes_reaches_the_python_side(mocker) -> No
 
         mocker.patch.object(M20Controller, handler, handled)
     keys = {name: f"test/m20_controller_watch/{name}" for name in received}
-    with M20Controller(mode="owner") as module:
+    with M20Controller() as module:
         for name, key in keys.items():
             module.set_transport(name, ZenohTransport(key, String))
         module.start()

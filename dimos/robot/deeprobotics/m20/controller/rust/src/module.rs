@@ -12,11 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //! The M20 controller as one dimos module: the motor bus, the batteries and, built in, the walking policy that
-//! replaces rl_deploy. Same outputs in every mode:
-//!
-//! - `tap` (default): read the frames rl_deploy exchanges, from the `ecan_tap.so` shim's stream. Receive-only.
-//! - `owner` (rl_deploy stopped): own the motor bus with m20-ecan's bus owner (rl_deploy's startup, then 1 kHz),
-//!   with the charge-enable request from m20-battery's rule while docked and lying.
+//! replaces rl_deploy. It owns the motor bus with m20-ecan's bus owner (rl_deploy's startup, then 1 kHz; refused while
+//! rl_deploy runs), with the charge-enable request from m20-battery's rule while docked and lying.
 //!   - `policy` off (default): rl_deploy's zero-gain sitting command every 1 ms; nothing holds or moves a joint.
 //!   - `policy` on: rl_deploy's state machine and ONNX runners at 1 kHz (m20_controller.toml), driven by `cmd_vel`
 //!     (metric, through each runner's REAL_STEER divisor), `motion_cmd` (passive, stand, rl_control, lie_down,
@@ -39,7 +36,6 @@ use lcm_msgs::geometry_msgs::{PoseStamped, Twist, Vector3};
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
 use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32, UInt8MultiArray};
 use lcm_msgs::tf2_msgs::TFMessage;
-use m20_ecan::tap::{TapRecord, TapSocket};
 use m20_ecan::Direction;
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -54,36 +50,24 @@ use crate::types::{Target, UserCommand};
 /// The controller's own m20_controller.toml, used when `controller_config` is empty.
 pub const BUILT_IN_CONFIG: &str = include_str!("../m20_controller.toml");
 
-fn valid_mode(mode: &str) -> Result<(), validator::ValidationError> {
-    match mode {
-        "tap" | "owner" => Ok(()),
-        _ => Err(validator::ValidationError::new("mode must be tap or owner")),
-    }
-}
-
 #[native_config]
 #[derive(Clone)]
 pub struct Config {
-    /// `tap` (read rl_deploy's frames through the shim) or `owner` (own the bus; rl_deploy stopped).
-    #[validate(custom(function = "valid_mode"))]
-    mode: String,
-    /// tap: the unix datagram socket the shim streams to; this module binds it.
-    socket_path: String,
-    /// owner: the motor-bus interface.
+    /// the motor-bus interface.
     interface: String,
-    /// owner: send the BMS charge-enable request when m20-battery's rule asks (docked, lying).
+    /// send the BMS charge-enable request when m20-battery's rule asks (docked, lying).
     charge_enable: bool,
     /// frame_id of every header.
     frame_id: String,
-    /// Seconds without a frame before warning.
+    /// Seconds without a board reply before warning.
     #[validate(range(exclusive_min = 0.0, max = 3600.0))]
     silence_warning_s: f64,
-    /// owner: board replies between progress log lines.
+    /// board replies between progress log lines.
     #[validate(range(min = 1))]
     progress_log_replies: u64,
-    /// owner: run the walking policy (state machine + ONNX runners) on the bus; off sends only the sitting command.
+    /// run the walking policy (state machine + ONNX runners) on the bus; off sends only the sitting command.
     policy: bool,
-    /// owner + policy: let commands carrying kp / kd onto the motors. Never on without an operator's go.
+    /// policy: let commands carrying kp / kd onto the motors. Never on without an operator's go.
     allow_gains: bool,
     /// policy: an m20_controller.toml path; empty uses the one built in.
     controller_config: String,
@@ -332,7 +316,8 @@ fn forward_links(
     });
 }
 
-/// The latest message per output, handed to the publishing tasks.
+/// The latest message per output, handed to the publishing tasks (fed by the Linux-only motor bus).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Latest {
     joint_state: watch::Sender<Option<JointState>>,
     joint_command: watch::Sender<Option<JointState>>,
@@ -346,6 +331,7 @@ struct Latest {
 }
 
 impl Latest {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn see(&self, timestamp_ns: u64, direction: Direction, frame: &[u8]) {
         match self.handler.handle(timestamp_ns, direction, frame) {
             Ok(Some(Published::JointState(m))) => drop(self.joint_state.send_replace(Some(m))),
@@ -465,11 +451,8 @@ impl M20Controller {
             hard_stop: self.shared.hard_stop.clone(),
             handler: FrameHandler::new(&config.frame_id),
         };
-        if config.policy && config.mode != "owner" {
-            warn!("policy needs mode = owner (the controller owns the bus); running the tap without it");
-        }
         let shared = self.shared.clone();
-        let spawned = if config.mode == "owner" && config.policy {
+        let spawned = if config.policy {
             std::thread::Builder::new()
                 .name("m20-controller".into())
                 .spawn(move || {
@@ -486,27 +469,10 @@ impl M20Controller {
                         },
                     )
                 })
-        } else if config.mode == "owner" {
+        } else {
             std::thread::Builder::new()
                 .name("m20-ecan-owner".into())
                 .spawn(move || run_owner(&config, &latest))
-        } else {
-            let mut tap = match TapSocket::bind(&config.socket_path) {
-                Ok(tap) => tap,
-                Err(error) => {
-                    warn!(%error, path = %config.socket_path, "cannot bind the tap socket; no joint or battery data");
-                    return;
-                }
-            };
-            info!(path = %config.socket_path, "waiting for the frames rl_deploy's shim streams");
-            if let Err(error) =
-                tap.set_read_timeout(Some(Duration::from_secs_f64(config.silence_warning_s)))
-            {
-                warn!(%error, "cannot set the tap socket's read timeout; silence will not be warned about");
-            }
-            std::thread::Builder::new()
-                .name("m20-ecan-tap".into())
-                .spawn(move || run_tap(&config, &mut tap, &latest))
         };
         match spawned {
             Ok(thread) => self.thread = Some(thread),
@@ -514,10 +480,10 @@ impl M20Controller {
         }
     }
 
-    /// Policy mode: the loop sends its shutdown damping and returns; the other modes run until the process ends.
+    /// Policy on: the loop sends its shutdown damping and returns; the sitting command runs until the process ends.
     async fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        if self.config.policy && self.config.mode == "owner" {
+        if self.config.policy {
             if let Some(thread) = self.thread.take() {
                 match tokio::task::spawn_blocking(move || thread.join()).await {
                     Ok(Ok(())) => {}
@@ -571,8 +537,8 @@ impl M20Controller {
                 return;
             }
         };
-        if !(self.config.mode == "owner" && self.config.policy) {
-            warn!("joint zeroing needs mode = owner with the policy on; ignored");
+        if !self.config.policy {
+            warn!("joint zeroing needs the policy on; ignored");
             return;
         }
         match self.shared.joint_zero.request(joints.clone()) {
@@ -689,8 +655,8 @@ impl M20Controller {
             }
             Some(request) => {
                 info!(?request, "dock command");
-                if !(self.config.mode == "owner" && self.config.policy) {
-                    warn!("docking needs mode = owner with the policy on; ignored");
+                if !self.config.policy {
+                    warn!("docking needs the policy on; ignored");
                     return;
                 }
                 *self
@@ -1242,54 +1208,6 @@ pub fn load_controller_config(path: &str) -> anyhow::Result<crate::config::Confi
     }
 }
 
-fn run_tap(config: &Config, tap: &mut TapSocket, latest: &Latest) {
-    let (mut ring_dropped, mut send_dropped, mut receiving) = (0u32, 0u32, false);
-    loop {
-        let records = match tap.recv() {
-            Ok(records) => records,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                warn!(
-                    seconds = config.silence_warning_s,
-                    "no motor-bus frames; is rl_deploy running with the ecan_tap.so shim?"
-                );
-                receiving = false;
-                continue;
-            }
-            Err(error) => {
-                warn!(%error, "bad tap datagram");
-                continue;
-            }
-        };
-        if !receiving {
-            info!("motor-bus frames arriving");
-            receiving = true;
-        }
-        for TapRecord {
-            timestamp_ns,
-            direction,
-            ring_dropped: ring,
-            send_dropped: send,
-            frame,
-        } in records
-        {
-            if ring > ring_dropped || send > send_dropped {
-                warn!(
-                    ring_dropped = ring,
-                    send_dropped = send,
-                    "the stream dropped frames (its ring or this socket was full)"
-                );
-                (ring_dropped, send_dropped) = (ring, send);
-            }
-            latest.see(timestamp_ns, direction, &frame);
-        }
-    }
-}
-
 #[cfg(target_os = "linux")]
 fn run_owner(config: &Config, latest: &Latest) {
     use m20_battery::charge::BusCharge;
@@ -1387,7 +1305,7 @@ fn run_owner(config: &Config, latest: &Latest) {
 
 #[cfg(not(target_os = "linux"))]
 fn run_owner(_: &Config, _: &Latest) {
-    warn!("owner mode needs Linux (the vendor motor-bus socket)");
+    warn!("owning the motor bus needs Linux (the vendor motor-bus socket)");
 }
 
 #[cfg(test)]
@@ -1447,7 +1365,7 @@ mod tests {
 
     fn module_config(command_timeout_s: f64) -> Config {
         let fields = serde_json::json!({
-            "mode": "owner", "socket_path": "", "interface": "eth1", "charge_enable": false,
+            "interface": "eth1", "charge_enable": false,
             "frame_id": "base_link",
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
             "controller_config": "", "policy_dir": "", "hardware_dir": "",
