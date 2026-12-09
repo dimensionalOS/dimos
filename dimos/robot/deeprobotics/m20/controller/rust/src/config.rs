@@ -740,7 +740,7 @@ pub struct Ecan {
     pub charge_enable: bool,
     // bus only: let kp / kd onto the motor bus (off: all gains zero, it cannot move); needs an operator's go on a robot
     pub allow_gains: bool,
-    // bus only: stream every frame here in ecan_tap.so's format so the module's tap mode publishes; empty = off
+    // bus only: stream every frame here in ecan_tap.so's format, for a tap reader; empty = off
     pub tap_socket: String,
 }
 

@@ -14,24 +14,23 @@
 
 """The M20 controller: one native module for the motor bus, the batteries and the walking policy that replaces rl_deploy.
 
-It runs on AOS, where the motor bus (eth1) and the ecan shim's socket are. Joint names and the motor-to-URDF
+It runs on AOS, where the motor bus (eth1) is. Joint names and the motor-to-URDF
 calibration match the vendor URDF/MJCF (``fl_hipx_joint`` ...).
 
-- ``mode="tap"`` (default): read the frames the ``ecan_tap.so`` shim streams out of rl_deploy (installed by
-  ``m20tool setup``) and publish joint state, joint commands and both battery packs. Sends nothing.
-- ``mode="owner"`` (rl_deploy stopped): own the motor bus with m20-ecan's owner (rl_deploy's startup handshake, then
-  1 kHz) and send the BMS charge-enable request from m20-battery's rule while docked and lying.
+- It owns the motor bus with m20-ecan's owner (rl_deploy's startup handshake, then 1 kHz), publishes joint state,
+  joint commands and both battery packs, and sends the BMS charge-enable request from m20-battery's rule while docked
+  and lying. It refuses the bus while the vendor's rl_deploy runs.
   ``policy=False`` (default) sends only rl_deploy's zero-gain sitting command, which keeps the board reporting
   without holding or moving anything. ``policy=True`` runs rl_deploy's state machine and ONNX runners
   (``rust/m20_controller.toml``) on the bus, driven by ``cmd_vel`` (m/s, rad/s), ``motion_cmd`` (passive, stand,
   rl_control, lie_down, joint_damping) and ``gait_cmd`` (vendor gait code), on the body IMU from ``imu``. Gains reach
   the motors only with ``allow_gains=True``; off (the default) every command that holds a joint goes out as the
   sitting command, so the state machine runs but nothing moves. Never turn it on without an operator's go.
-- Docking (owner + policy): ``dock()`` / ``undock()`` run the vendor charge_manager's sequence inside the controller
+- Docking (policy): ``dock()`` / ``undock()`` run the vendor charge_manager's sequence inside the controller
   (``rust/src/dock``, with the vendor's own ``charge_manager.toml``) on the dock pose and the obstacle check from
   ``M20DockDetector`` (``dock_pose``, ``dock_obstacle``) and the packs' charge MOS; ``charge_status()`` is its
   latest status.
-- The vendor phone app (owner + policy, ``[app_server]`` in ``rust/m20_controller.toml``): basic_server's UDP 30000 /
+- The vendor phone app (policy, ``[app_server]`` in ``rust/m20_controller.toml``): basic_server's UDP 30000 /
   TCP 30001 server, its commands on the same path as ``cmd_vel``, ``motion_cmd`` and ``gait_cmd``.
 """
 
@@ -67,29 +66,67 @@ from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.spec import cancel_goal
-from dimos.robot.deeprobotics.m20.basic_server import (
-    CHARGE_CHARGING,
-    CHARGE_ENTERING,
-    CHARGE_EXITING,
-    CHARGE_IDLE,
-    CHARGE_ON_DOCK,
-    USAGE_MODE_NAVIGATION,
-)
-from dimos.robot.deeprobotics.m20.connection import (
-    _CHARGE_BUSY_STATES as CHARGE_BUSY_STATES,
-    _CHARGE_COMMAND_GRACE_S as CHARGE_COMMAND_GRACE_S,
-    _CHARGE_LABELS as CHARGE_LABELS,
-    _CHARGE_POLL_S as CHARGE_POLL_S,
-    dock_failure,
-)
 from dimos.robot.deeprobotics.m20.constants import WORLD_FRAME
 from dimos.utils.logging_config import setup_logger
+
+# the vendor's control usage mode for navigation (cmd_vel is obeyed in it)
+USAGE_MODE_NAVIGATION = 1
+
+# charge_manager's charge states, as the controller reports them
+CHARGE_IDLE = 0
+CHARGE_ENTERING = 1
+CHARGE_CHARGING = 2
+CHARGE_EXITING = 3
+CHARGE_ERROR = 4
+CHARGE_ON_DOCK = 5
+
+CHARGE_LABELS = {
+    CHARGE_IDLE: "idle",
+    CHARGE_ENTERING: "entering the dock",
+    CHARGE_CHARGING: "charging",
+    CHARGE_EXITING: "exiting the dock",
+    CHARGE_ERROR: "error",
+    CHARGE_ON_DOCK: "on the dock, not charging",
+}
+CHARGE_BUSY_STATES = frozenset({CHARGE_ENTERING, CHARGE_CHARGING, CHARGE_EXITING, CHARGE_ON_DOCK})
+CHARGE_POLL_S = 0.25
+# reports arrive at 2 Hz, so a status read this soon after a command can predate it
+CHARGE_COMMAND_GRACE_S = 1.0
+
+
+def dock_failure(
+    status: int,
+    entered: bool,
+    elapsed_s: float,
+    *,
+    start_timeout_s: float,
+    dock_timeout_s: float,
+) -> str | None:
+    """Return why docking failed, or None while it has not."""
+    if status == CHARGE_CHARGING:
+        return None
+    if status == CHARGE_ERROR:
+        return "the robot reported a charging error"
+    if status == CHARGE_EXITING:
+        return "the robot gave up and is backing off the dock"
+    if status == CHARGE_IDLE:
+        if entered:
+            return "the robot stopped docking and returned to idle"
+        if elapsed_s >= start_timeout_s:
+            return "the robot did not accept the dock command"
+        return None
+    if elapsed_s >= dock_timeout_s:
+        if status == CHARGE_ON_DOCK:
+            return "the robot is on the dock but not charging"
+        return f"timed out after {dock_timeout_s:g} s"
+    return None
+
 
 # rl_deploy's basic flat gait, the entry gait rl_control is started on (as rl_deploy accepts it)
 BASIC_FLAT_GAIT = 0x1001
 
 NavigationTerrain = Literal["flat", "stairs"]
-# rl_deploy's agile navigation gaits, the ones vendor-mode M20Connection walks on (flat 0x3002 NaviFlat, stairs 0x3003)
+# rl_deploy's agile navigation gaits (flat 0x3002 NaviFlat, stairs 0x3003)
 NAVIGATION_GAITS: dict[str, int] = {"flat": 0x3002, "stairs": 0x3003}
 
 
@@ -160,21 +197,17 @@ class M20ControllerConfig(NativeModuleConfig):
     # frame_id is a NativeModuleConfig field the native config needs too
     base_fields: frozenset[str] = frozenset({"frame_id"})
 
-    # "tap": read rl_deploy's frames through its shim; "owner" (rl_deploy stopped): own the motor bus
-    mode: Literal["tap", "owner"] = "tap"
-    # tap: the unix datagram socket the shim inside rl_deploy streams to (this module binds it)
-    socket_path: str = "/var/opt/robot/data/ecan_capture/live.sock"
-    # owner: the motor-bus interface, and whether to send the BMS charge-enable request (docked, lying)
+    # the motor-bus interface, and whether to send the BMS charge-enable request (docked, lying)
     interface: str = "eth1"
     charge_enable: bool = True
     frame_id: str = "base_link"
-    # seconds without a frame before warning that rl_deploy or its shim is not running
+    # seconds without a board reply before warning
     silence_warning_s: float = Field(default=5.0, gt=0.0, le=3600.0)
-    # owner: board replies between progress log lines
+    # board replies between progress log lines
     progress_log_replies: int = Field(default=5000, ge=1)
-    # owner: run the walking policy on the bus (off: the zero-gain sitting command only)
+    # run the walking policy on the bus (off: the zero-gain sitting command only)
     policy: bool = False
-    # owner + policy: let commands carrying kp / kd reach the motors; never on without an operator's go
+    # policy: let commands carrying kp / kd reach the motors; never on without an operator's go
     allow_gains: bool = False
     # policy: an m20_controller.toml path on the board ("" = the one built into the binary)
     controller_config: str = ""
@@ -186,7 +219,7 @@ class M20ControllerConfig(NativeModuleConfig):
     command_timeout_s: float = Field(default=0.0, ge=0.0)
     # policy: the gait code rl_control is entered on (rl_deploy's accepted entry gaits; 0x1001 basic flat)
     gait: int = BASIC_FLAT_GAIT
-    # standup(): the agile gait switched to once rl_control's stand-in is over (M20Connection's default is stairs)
+    # standup(): the agile gait switched to once rl_control's stand-in is over (stairs by default)
     navigation_terrain: NavigationTerrain = "stairs"
     # policy: the vendor's charge_manager.toml read at startup (else the copy M20DockDetector publishes from NOS)
     charge_manager_toml: str = "/opt/robot/share/charge_manager/config/charge_manager.toml"
@@ -195,7 +228,7 @@ class M20ControllerConfig(NativeModuleConfig):
     # policy: the vendor bridge's cmd_vel clamp (m/s, m/s, rad/s) and command_ready rate
     cmd_vel_limits: tuple[float, float, float] = (2.0, 1.0, 2.0)
     command_ready_hz: float = Field(default=10.0, gt=0.0)
-    # standup(): M20Connection's timeouts and tries
+    # standup(): its timeouts and tries
     stand_timeout_s: float = Field(default=12.0, gt=0.0)
     rl_control_timeout_s: float = Field(default=5.0, gt=0.0)
     gait_timeout_s: float = Field(default=5.0, gt=0.0)
@@ -203,7 +236,7 @@ class M20ControllerConfig(NativeModuleConfig):
     control_ready_timeout_s: float = Field(default=15.0, gt=0.0)
     vendor_gait_wait_s: float = Field(default=3.0, gt=0.0)
     gait_command_attempts: int = Field(default=2, ge=1)
-    # dock() / undock(): M20Connection's waits
+    # dock() / undock(): their waits
     dock_settle_s: float = Field(default=1.0, ge=0.0)
     dock_start_timeout_s: float = Field(default=5.0, gt=0.0)
     dock_timeout_s: float = Field(default=150.0, gt=0.0)
@@ -267,7 +300,7 @@ class M20ControllerApi(CompositeResource):
     tf: Out[TFMessage]
     # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
     led_status: Out[UInt8MultiArray]
-    # nav goal cancels around docking (M20Connection's)
+    # nav goal cancels around docking
     goal: Out[PoseStamped]
 
     @rpc
@@ -369,7 +402,7 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def standup(self) -> bool:
-        """M20Connection.standup() on this controller: stand, RL control, usage mode navigation, confirm 0x1001, then the navigation terrain's agile gait."""
+        """Stand, RL control, usage mode navigation, confirm 0x1001, then the navigation terrain's agile gait."""
         if self._refuse_while_charging("standup"):
             return False
         with self._state_lock:
@@ -483,7 +516,7 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def stop_movement(self) -> None:
-        """M20Connection.stop_movement(): a zero velocity, or a dock under way cancelled (charge command 0)."""
+        """A zero velocity, or a dock under way cancelled (charge command 0)."""
         with self._state_lock:
             docking = self._charge_job == "dock" or self._charger() == CHARGE_ENTERING
         if docking:
@@ -513,15 +546,13 @@ class M20ControllerApi(CompositeResource):
         return out
 
     def _can_sequence(self, what: str) -> bool:
-        if self.config.mode != "owner" or not self.config.policy:
-            logger.error(
-                f"M20 {what}: needs mode='owner' with policy=True (the controller drives the robot)"
-            )
+        if not self.config.policy:
+            logger.error(f"M20 {what}: needs policy=True (the controller drives the robot)")
             return False
         return True
 
     def _charger(self) -> int | None:
-        """charge_manager's state from the latest controller report; None when older than M20Connection allows."""
+        """charge_manager's state from the latest controller report; None when too old."""
         # no lock: wait predicates call it under the status condition (both are replaced whole)
         status, at = self._status, self._status_at
         if not status or time.monotonic() - at > self.config.report_max_age_s:
@@ -535,7 +566,7 @@ class M20ControllerApi(CompositeResource):
         return str(dock.get("result")) if dock.get("error") else None
 
     def _on_planner_cmd_vel(self, _twist: Twist) -> None:
-        # M20Connection drops velocity while docking or on the dock and cancels the goal (the controller drops it)
+        # velocity is dropped while docking or on the dock (by the controller) and the goal cancelled
         if not self._charge_busy():
             return
         now = time.monotonic()
@@ -563,7 +594,7 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def dock(self) -> None:
-        """M20Connection.dock(): returns once charging, else raises RuntimeError with the reason."""
+        """Returns once charging, else raises RuntimeError with the reason."""
         if not self._can_sequence("dock"):
             raise RuntimeError("Not docking: the controller does not drive the robot.")
         with self._state_lock:
@@ -625,7 +656,7 @@ class M20ControllerApi(CompositeResource):
             return f"Docking failed: {failure}{detail}.", True
 
     def _resume_navigation(self) -> str:
-        """M20Connection's: navigation mode back once the robot is idle (idle switches it to Basic)."""
+        """Navigation mode back once the robot is idle (idle switches it to Basic)."""
         if not self._wait_status(
             lambda _: self._charger() == CHARGE_IDLE, self.config.undock_timeout_s
         ):
@@ -640,7 +671,7 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def undock(self) -> None:
-        """M20Connection.undock(): leave the dock, stand ready to navigate; raises RuntimeError on failure."""
+        """Leave the dock, stand ready to navigate; raises RuntimeError on failure."""
         if not self._can_sequence("undock"):
             raise RuntimeError("Not undocking: the controller does not drive the robot.")
         charger = self._charger()
@@ -691,9 +722,7 @@ class M20ControllerApi(CompositeResource):
             return JOINT_ZERO_WARNING
         args = _joint_zero_args(joints)
         if not self._can_sequence("reset_joint_zero"):
-            raise RuntimeError(
-                "Joint zeroing needs the controller in owner mode with the policy on."
-            )
+            raise RuntimeError("Joint zeroing needs the controller with the policy on.")
         with self._state_lock:
             before = self._status.get("joint_zero", {}).get("finished")
         if before is None:
