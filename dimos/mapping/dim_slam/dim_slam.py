@@ -265,8 +265,8 @@ class DimSlamConfig(NativeModuleConfig):
     map_frame_id: str = "map"
     # ms: how far apart one frame set's stamps may be
     max_skew_ms: float = Field(default=1.0, gt=0)
-    # s: images this far behind the newest stop waiting for partners (cuVSLAM's own default)
-    max_frame_delta_s: float = Field(default=1.0, gt=0)
+    # s: anything waiting (images, IMU samples, scans) is dropped this far behind the newest of its kind
+    max_wait_s: float = Field(default=1.0, gt=0)
     # m: a camera frame whose translation std exceeds this is dropped and the path rebased; 0 disables
     covariance_gate_translation_std: float = 1.0
     # m/s and rad/s: a camera step faster than these is dropped as a teleport; 0 disables
@@ -290,7 +290,7 @@ class DimSlamConfig(NativeModuleConfig):
     # m: a pose farther than this from the origin is not published; 0 disables
     max_position_m: float = Field(default=10000.0, ge=0)
 
-    # the first drives the filter between scans and levels it; samples from unlisted frames are dropped
+    # each an equal measurement with its own biases; samples from unlisted frames are dropped
     imus: list[ImuConfig] = Field(default_factory=list)
     # scans from unlisted frames are dropped
     lidars: list[LidarConfig] = Field(default_factory=list)

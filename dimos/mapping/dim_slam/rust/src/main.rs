@@ -132,15 +132,15 @@ struct DimSlamConfig {
     speed_gate_max_linear: f64,
     speed_gate_max_angular: f64,
     max_skew_ms: f64,
-    /// s: images this far behind the newest stop waiting for partners.
-    max_frame_delta_s: f64,
+    /// s: anything waiting (images, IMU samples, scans) is dropped this far behind the newest of its kind.
+    max_wait_s: f64,
     /// Trust in the in-process visual odometry source.
     visual_odom_pose_variances: Covariance,
 
     odom_frame_id: String,
     output_frame_id: String,
     publish_tf: bool,
-    /// The first drives the filter between scans and levels it.
+    /// Each an equal measurement with its own biases; all of them level the filter.
     imus: Vec<ImuConfig>,
     lidars: Vec<LidarConfig>,
     /// External sources, each identified by the transform its estimates carry.
@@ -187,7 +187,7 @@ impl DimSlamConfig {
             speed_gate_max_linear: self.speed_gate_max_linear,
             speed_gate_max_angular: self.speed_gate_max_angular,
             max_skew_ms: self.max_skew_ms,
-            max_frame_delta_s: self.max_frame_delta_s,
+            max_wait_s: self.max_wait_s,
             visual_odom_pose_variances: self.visual_odom_pose_variances.to_array(),
             odom_frame_id: self.odom_frame_id.clone(),
             output_frame_id: self.output_frame_id.clone(),
