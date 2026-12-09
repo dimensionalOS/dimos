@@ -24,6 +24,9 @@ DIMOS_DIR = DIMOS_PROJECT_ROOT / "dimos"
 # processes that never touch it. Import them inside the function/method that
 # uses them (or under `if TYPE_CHECKING:` for annotations only).
 HEAVY_MODULES = ("cv2", "open3d", "rerun")
+# Code that runs in another program's Python, never in a dimos process. RoboLab's runner
+# must import cv2 before isaaclab.
+EXCLUDED_DIRS = ("simulation/robolab/runner",)
 
 
 def _is_type_checking(test: ast.expr) -> bool:
@@ -69,6 +72,8 @@ def find_eager_heavy_imports() -> dict[str, list[tuple[int, str]]]:
     hits: dict[str, list[tuple[int, str]]] = {}
     for path in sorted(DIMOS_DIR.rglob("*.py")):
         if path.name.startswith("test_") or path.name == "conftest.py":
+            continue
+        if any(path.is_relative_to(DIMOS_DIR / excluded) for excluded in EXCLUDED_DIRS):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in _iter_eager_nodes(tree.body):
