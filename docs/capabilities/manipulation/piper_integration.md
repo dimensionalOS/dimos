@@ -60,5 +60,6 @@ with `--choice arm=mock` instead of the CAN port. `coordinator-cartesian-ik-mock
 runs Cartesian IK on a mock Piper.
 
 These blueprints drive the arm with its own position controller and its gripper.
-With `--piperconnection.mit true` (no gripper) `PiperConnection` drives it joint by
-joint in MIT mode instead, gravity compensated, and applies its calibration file.
+`PiperConnection` with `mit: true` drives it joint by joint in MIT mode instead,
+gravity compensated, with its calibration file applied, but without the gripper:
+these blueprints turn the gripper on, so they cannot switch to MIT mode.

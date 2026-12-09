@@ -140,6 +140,8 @@ class PiperPositionArm:
         for half a second: rest the arm or hold it.
         """
         self._sdk.bring_up(self._speed_percent, _POSITION_SETTLE_S)
+        # So a joint target right after this has a reading to check, before the reader runs.
+        self._measured = self._sdk.joints()
         self._enabled = True
         self._faulted = False
 
@@ -293,7 +295,10 @@ class PiperMitArm(MitArm):
         self._send()
 
     def recover(self) -> None:
-        """Open the port again if a fault closed it, and enable the arm again."""
+        """Open the port again if a fault closed it, and enable the arm again,
+        with every live gain change and floating joint undone."""
+        # The fault skipped the halt that undoes them; the arm is off, so this sends nothing.
+        self.hold()
         if not self._sdk.is_open:
             self._sdk.open()
         self.enable()

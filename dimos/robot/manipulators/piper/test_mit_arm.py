@@ -245,6 +245,22 @@ def test_a_floating_joint_gets_zero_stiffness_and_keeps_its_gravity_torque(
     assert torque == pytest.approx(PIPER_MIT_SIGNS[1] * arm.gravity()["joint2"])
 
 
+def test_recovering_from_a_fault_undoes_floating_and_live_gains(
+    arm: PiperMitArm, piper: FakePiper
+) -> None:
+    arm.enable()
+    arm.set_float("joint2", 0.5)
+    arm.set_gains("joint3", 5.0, 0.5)
+    # A fault turns the arm off without the halt that would undo them.
+    arm.disable()
+
+    arm.recover()
+
+    assert arm.floating == {}
+    assert piper.mit_frames()[1][3:5] == (PIPER_MIT_KP[1], PIPER_MIT_KD[1])
+    assert piper.mit_frames()[2][3:5] == (PIPER_MIT_KP[2], PIPER_MIT_KD[2])
+
+
 def test_a_reading_resends_the_tick_only_when_none_went_lately(
     arm: PiperMitArm, piper: FakePiper, clock: Clock
 ) -> None:

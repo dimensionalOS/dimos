@@ -250,6 +250,7 @@ def test_start_resets_the_arm_turns_its_motors_on_and_sends_it_home(
         "EnablePiper",
         "MotionCtrl_2",
         "JointCtrl",
+        "MotionCtrl_2",
         "JointCtrl",
         "GripperCtrl",
         "GripperCtrl",
@@ -258,10 +259,21 @@ def test_start_resets_the_arm_turns_its_motors_on_and_sends_it_home(
         "MotionCtrl_2",
     ]
     assert r.sdk.sent("MotionCtrl_1") == [(0x02, 0, 0)]
-    # Held where it is (again once it takes commands), then sent home (all joints at 0) at
-    # 30 %, then back to half speed.
+    # Held where it is at half speed (again once it takes commands), then sent home (all
+    # joints at 0) at 30 %, then back to half speed.
     assert r.sdk.sent("JointCtrl") == [(10_000, 0, 0, 0, 0, 0)] * 2 + [(0, 0, 0, 0, 0, 0)]
-    assert [args[2] for args in r.sdk.sent("MotionCtrl_2")] == [50, 30, 50]
+    assert [args[2] for args in r.sdk.sent("MotionCtrl_2")] == [50, 50, 30, 50]
+
+
+def test_an_arm_taking_commands_already_is_still_put_in_joint_mode_at_its_speed(
+    rig: Callable[..., Rig],
+) -> None:
+    sdk = FakePiper()
+    sdk.ctrl_mode, sdk.motors_on = CAN_CONTROL, True
+    r = rig(sdk)
+
+    assert r.sdk.sent("MotionCtrl_1") == []
+    assert r.sdk.sent("MotionCtrl_2")[0] == (CAN_CONTROL, 0x01, 50, 0x00)
     # Off with its errors cleared, then on, at the 30 mm it is at.
     assert [args[0::2] for args in r.sdk.sent("GripperCtrl")] == [(30_000, 0x02), (30_000, 0x01)]
     assert r.module.status().last_error is None
@@ -395,7 +407,7 @@ def test_a_joint_target_needs_a_reading_at_most_a_tenth_of_a_second_old(
     driver.connect()
     try:
         driver.enable()
-        driver.read()
+        # Enabling reads the joints: a target right away needs no other reading.
         driver.command({"joint1": 0.1})
         assert sdk.sent("JointCtrl")[-1][0] == 5_730
         real = time.monotonic

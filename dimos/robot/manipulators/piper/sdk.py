@@ -158,8 +158,9 @@ class PiperSdk:
 
         The arm is reset first unless it takes commands already, which turns
         its motors off for half a second: rest it or hold it. Then its motors
-        are turned on and it is put in joint position mode at
-        ``speed_percent``, until it has taken commands for ``settle_s``.
+        are turned on until it has taken commands for ``settle_s``. It always
+        ends in joint position mode at ``speed_percent``, even if it took
+        commands already, so no earlier program's mode or speed stays.
 
         Raises:
             PiperError: If the arm still takes no commands afterwards.
@@ -193,6 +194,7 @@ class PiperSdk:
                 f"{state.arm_status!s} in control mode {state.ctrl_mode!s}, motors on "
                 f"{sdk.GetArmEnableStatus()}"
             )
+        self.move_j(speed_percent)
         self.send_joints(self.joints())
         self._ready = True
 
