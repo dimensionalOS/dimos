@@ -34,7 +34,7 @@ from experimental.gateway import choices
 from experimental.gateway.composition import composition
 
 # the dimos-react release whose resolver this checks; DIMOS_REACT_DIR=<a checkout> checks that one instead
-DIMOS_REACT_TAG = "v0.3.21"
+DIMOS_REACT_TAG = "v0.3.22"
 # pick sets per blueprint: the defaults, then one option changed at a time, until this many
 MOST_PICK_SETS = 32
 

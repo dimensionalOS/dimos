@@ -176,6 +176,9 @@ async def blueprint(state: GatewayState, name: str, fields: str | None = None) -
             await from_run_checkout(state, ["blueprint", name], await has_locally(state, name))
         )
         found.pop("config", None)
+        # its choices are in the composition's tree, where they're written; the catalog list keeps the labelled ones
+        if "composition" in found:
+            found.pop("choices", None)
     return picked(found, fields)
 
 

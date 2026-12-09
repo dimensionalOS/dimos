@@ -68,6 +68,7 @@ class CameraConfig(ModuleConfig):
 class Camera(Module):
     config: CameraConfig
     image: Out[int]
+    tf: Out[str]
 
 
 class Viewer(Module):
@@ -97,8 +98,8 @@ def needs_ip(ip: str) -> str | None:
 EVERYTHING = autoconnect(
     Viewer.blueprint(),
     Camera.blueprint(mode="video", api_key="s3cret", calibration=Path("front.yaml"))
+    .remappings([(Camera, "tf", "camera_tf")])
     .namespace("front", shared={"image"})
-    .remappings([("front/camera", "image", "front_image")])
     .transports({("front_image", int): LCMTransport.spec("/front/image")})
     .global_config(n_workers=2)
     .requirements(partial(needs_ip, "10.0.0.2"))
@@ -108,6 +109,16 @@ EVERYTHING = autoconnect(
     ChoiceAtom(
         name="viewer", default="on", choices={"on": Viewer.blueprint(), "off": autoconnect()}
     ),
+)
+OPERATIONS_CALLED = (
+    "disabled_modules",
+    "transports",
+    "global_config",
+    "hosted",
+    "remappings",
+    "namespace",
+    "requirements",
+    "configurators",
 )
 for method, arguments in [
     ("disabled_modules", ((Camera,), {})),
@@ -122,63 +133,84 @@ for method, arguments in [
     EVERYTHING = getattr(EVERYTHING, method)(*arguments[0], **arguments[1])
 
 
-def keys(found: dict[str, Any], json_key: str) -> bool:
-    head, _, rest = json_key.partition(".")
-    return head in found and (not rest or keys(found[head], rest))
-
-
-def test_everything_a_blueprint_stores_is_in_its_composition() -> None:
+def test_the_tree_reads_as_the_code_wrote_it() -> None:
     served = composition(EVERYTHING, {})
     assert json.loads(json.dumps(served, allow_nan=False)) == served
-    leaf = served["parts"][1]
-    assert all(keys(leaf, key) for key in FIELDS["Blueprint"].values())
-    camera = leaf["modules"][0]
-    assert all(keys(camera, key) for key in FIELDS["BlueprintAtom"].values())
-    assert camera["name"] == "front/camera"
+    assert set(served) == {"tree", "classes"}
+    tree = served["tree"]
+    viewer, camera, choice = tree["autoconnect"]
+    assert viewer == {"module": f"{__name__}.Viewer", "kwargs": {}}
+    # Camera.blueprint(...) and every call made on it, in the order the code makes them, nothing applied
+    assert camera["module"] == f"{__name__}.Camera"
     assert camera["kwargs"]["mode"] == "video"
     assert camera["kwargs"]["calibration"] == {"$type": "pathlib.PosixPath", "value": "front.yaml"}
-    # secrets stay on the robot, whether set or defaulted
     assert camera["kwargs"]["api_key"] == constants.HIDDEN
-    assert camera["config"]["api_key"]["default"] == constants.HIDDEN
-    assert camera["config"]["mode"]["default"] == "photo"
-    assert camera["streams"] == [{"name": "image", "type": "int", "direction": "out"}]
-    viewer = served["parts"][0]["modules"][0]
-    assert viewer["module_refs"] == [
-        {"name": "_snapper", "spec": f"{__name__}.SnapSpec", "optional": True}
+    calls = camera["calls"]
+    assert [next(iter(call)) for call in calls] == [
+        "remappings",
+        "namespace",
+        "transports",
+        "global_config",
+        "disabled_modules",
+        "hosted",
+        "requirements",
+        "configurators",
     ]
-    # a namespace applied to a concrete fragment shows as its result: prefixed names, remapped streams
-    assert {"instance": "front/camera", "stream": "image", "to": "front_image"} in leaf[
-        "remappings"
+    assert calls[0]["remappings"] == [
+        {"class": f"{__name__}.Camera", "stream": "tf", "to": "camera_tf"}
     ]
-    (pinned,) = leaf["transports"]
-    assert (pinned["name"], pinned["topic"], pinned["raw"]) == (
-        "front_image",
-        "/front/image",
-        "/front/image",
-    )
+    assert calls[1]["namespace"] == {"prefix": "front", "shared": ["image"]}
+    (pinned,) = calls[2]["transports"]
+    assert (pinned["stream"], pinned["topic"]) == ("front_image", "/front/image")
     assert pinned["transport"]["args"] == ["/front/image"]
-    assert leaf["global_config"] == {"n_workers": 2}
-    assert leaf["requirements"][0]["$type"] == "functools.partial"
-    assert leaf["configurators"] == [{"$type": f"{__name__}.Clock", "fields": {"offset_ms": 3}}]
-    assert leaf["hosted"][0]["tags"] == {"gpu": True}
-    assert leaf["disabled_modules"] == [f"{__name__}.Viewer"]
-    # deferred operations stay unapplied, in order, each with all its arguments
-    operations = served["operations"]
-    assert [operation["op"] for operation in operations] == list(OPERATIONS)
-    for operation in operations:
-        assert set(operation) == {"op", *OPERATIONS[operation["op"]]}
-    remappings = next(op for op in operations if op["op"] == "remappings")["entries"]
-    assert remappings[1] == {
-        "module": {"class": f"{__name__}.Viewer", "name": "viewer"},
-        "stream": "_snapper",
-        "to": {"$class": f"{__name__}.SnapSpec"},
-    }
-    choice = served["parts"][2]
-    assert (choice["id"], choice["default"], [o["value"] for o in choice["options"]]) == (
+    assert calls[3]["global_config"] == {"n_workers": 2}
+    assert calls[4]["disabled_modules"] == [f"{__name__}.Viewer"]
+    assert calls[5]["hosted"] == {"tags": {"gpu": True}, "minimum": {"gpu_mem": 8}}
+    assert calls[6]["requirements"][0]["$type"] == "functools.partial"
+    assert calls[7]["configurators"] == [{"$type": f"{__name__}.Clock", "fields": {"offset_ms": 3}}]
+    # a choice is where it's written, its options' subtrees under it
+    assert (choice["choice"], choice["default"], list(choice["choices"])) == (
         "viewer",
         "on",
         ["on", "off"],
     )
+    assert choice["choices"]["off"] == {"autoconnect": []}
+    # the autoconnect's own calls, each as written
+    assert [next(iter(call)) for call in tree["calls"]] == list(OPERATIONS_CALLED)
+    remappings = tree["calls"][OPERATIONS_CALLED.index("remappings")]["remappings"]
+    assert remappings[1] == {
+        "class": f"{__name__}.Viewer",
+        "stream": "_snapper",
+        "to": {"$class": f"{__name__}.SnapSpec"},
+    }
+    assert tree["calls"][OPERATIONS_CALLED.index("namespace")]["namespace"] == {
+        "prefix": "fleet",
+        "shared": ["tf"],
+    }
+    # what every instance of a class shares, once
+    classes = served["classes"]
+    assert classes[f"{__name__}.Camera"]["streams"] == {
+        "image": {"direction": "out", "type": "int"},
+        "tf": {"direction": "out", "type": "str"},
+    }
+    assert classes[f"{__name__}.Camera"]["config"]["api_key"]["default"] == constants.HIDDEN
+    assert classes[f"{__name__}.Camera"]["config"]["mode"]["default"] == "photo"
+    assert classes[f"{__name__}.Viewer"]["module_refs"] == {
+        "_snapper": {"spec": f"{__name__}.SnapSpec", "optional": True}
+    }
+
+
+def test_a_namespaced_module_shows_its_name_before_the_namespace_and_the_call() -> None:
+    served = composition(
+        Camera.blueprint(instance_name="cam").namespace("robot0", shared={"image"}), {}
+    )
+    assert served["tree"] == {
+        "module": f"{__name__}.Camera",
+        "kwargs": {"instance_name": "cam"},
+        "calls": [{"namespace": {"prefix": "robot0", "shared": ["image"]}}],
+    }
+    unshared_tf = composition(Camera.blueprint().namespace("robot1", share_tf=False), {})
+    assert unshared_tf["tree"]["calls"] == [{"namespace": {"prefix": "robot1", "share_tf": False}}]
 
 
 def test_a_value_json_cant_hold_is_tagged_with_its_type_and_data() -> None:
