@@ -16,6 +16,7 @@
 
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import numpy as np
@@ -549,17 +550,11 @@ def test_real_xarm7_carries_a_held_box_clear_of_the_table(roboplan_types):
     table_top = z - 0.05
     world.add_obstacle(box("table", [x, y, table_top - 0.015], (0.6, 0.6, 0.03)))
     world.add_obstacle(box("held", [x, y, table_top + 0.03], (0.04, 0.04, 0.04)))
-    hand = [
-        "link_eef",
-        "xarm_gripper_base_link",
-        "left_outer_knuckle",
-        "left_inner_knuckle",
-        "right_outer_knuckle",
-        "right_inner_knuckle",
-        "link_tcp",
-        "left_finger",
-        "right_finger",
-    ]
+    monitor = SimpleNamespace(
+        get_prepared_model=lambda: prepared,
+        planning_groups=PlanningGroupRegistry(config.planning_groups),
+    )
+    hand = ManipulationModule._hand_links(SimpleNamespace(_world_monitor=monitor), "link_tcp")  # type: ignore[arg-type]
     assert world.attach_obstacle("held", "link_tcp", hand)
 
     assert world.check_config_collision_free(at(1.2))

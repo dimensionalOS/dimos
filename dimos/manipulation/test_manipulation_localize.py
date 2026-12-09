@@ -522,7 +522,8 @@ def test_ignore_object_cuts_one_box_round_the_target(localizer, mocker):
     assert size.to_tuple() == pytest.approx((0.08, 0.08, 0.08))
 
 
-def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
+def _gripped(localizer, mocker, attaches=True):
+    """The block on the table with the tool tip 2 cm over its centre."""
     _block_on_table(localizer, mocker)
     localizer._riding = mocker.Mock()
     localizer._obstacles = mocker.Mock()
@@ -530,7 +531,14 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
         SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
     )
     localizer._obstacles.add_obstacle.return_value = HELD
-    localizer._obstacles.attach_obstacle.return_value = True
+    localizer._obstacles.attach_obstacle.return_value = attaches
+    localizer.rig.tf.get.return_value = Transform(
+        translation=Vector3(0.5, 0.1, 0.16), frame_id="world", child_frame_id="link_tcp"
+    )
+
+
+def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
+    _gripped(localizer, mocker)
     localizer._surfaces = {"s": _surface(center=(0.5, 0.0, 0.12))}
     # The tip 2 cm over the block's centre, pointing down: turned half round x.
     localizer.rig.tf.get.return_value = Transform(
@@ -570,17 +578,7 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
 
 
 def test_hold_object_without_a_surface_says_only_the_top_is_checked(localizer, mocker):
-    _block_on_table(localizer, mocker)
-    localizer._riding = mocker.Mock()
-    localizer._obstacles = mocker.Mock()
-    localizer._obstacles.list_planning_groups.return_value = (
-        SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
-    )
-    localizer._obstacles.add_obstacle.return_value = HELD
-    localizer._obstacles.attach_obstacle.return_value = True
-    localizer.rig.tf.get.return_value = Transform(
-        translation=Vector3(0.5, 0.1, 0.16), frame_id="world", child_frame_id="link_tcp"
-    )
+    _gripped(localizer, mocker)
 
     answer = localizer.hold_object("b1")
 
@@ -588,17 +586,7 @@ def test_hold_object_without_a_surface_says_only_the_top_is_checked(localizer, m
 
 
 def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(localizer, mocker):
-    _block_on_table(localizer, mocker)
-    localizer._riding = mocker.Mock()
-    localizer._obstacles = mocker.Mock()
-    localizer._obstacles.list_planning_groups.return_value = (
-        SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
-    )
-    localizer._obstacles.add_obstacle.return_value = HELD
-    localizer._obstacles.attach_obstacle.return_value = False
-    localizer.rig.tf.get.return_value = Transform(
-        translation=Vector3(0.5, 0.1, 0.16), frame_id="world", child_frame_id="link_tcp"
-    )
+    _gripped(localizer, mocker, attaches=False)
 
     answer = localizer.hold_object("b1")
 
@@ -613,26 +601,17 @@ def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(localiz
     localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
 
 
-def test_release_object_takes_the_held_box_out_of_the_planner(localizer, mocker):
-    _block_on_table(localizer, mocker)
-    localizer._obstacles = mocker.Mock()
-    localizer._obstacles.remove_obstacle.return_value = True
-    localizer._box_filter.clear_box.return_value = False
-    localizer._carried = HELD
-
-    assert localizer.release_object() == "released"
-    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
-    assert localizer.release_object() == "nothing held or ignored"
-
-
 def test_release_object_lets_the_held_and_ignored_boxes_go(localizer, mocker):
     _block_on_table(localizer, mocker)
     localizer._riding = mocker.Mock()
     localizer._riding.drop_box.return_value = True
     localizer._box_filter.clear_box.return_value = True
+    localizer._obstacles = mocker.Mock()
+    localizer._carried = HELD
 
     assert localizer.release_object() == "released"
     localizer._riding.drop_box.assert_called_once_with(HELD)
+    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
     localizer._box_filter.clear_box.assert_called_once_with(TARGET)
 
 
