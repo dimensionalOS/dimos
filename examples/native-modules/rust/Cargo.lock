@@ -489,7 +489,7 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=097ca90b5ff610c296814a166965d83dfd2590ef#097ca90b5ff610c296814a166965d83dfd2590ef"
+source = "git+https://github.com/dimensionalOS/dimos?rev=7f4a4c45b5a416429e2df8d55a962f7066d3832b#7f4a4c45b5a416429e2df8d55a962f7066d3832b"
 dependencies = [
  "async-channel",
  "byteorder",
@@ -510,7 +510,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=097ca90b5ff610c296814a166965d83dfd2590ef#097ca90b5ff610c296814a166965d83dfd2590ef"
+source = "git+https://github.com/dimensionalOS/dimos?rev=7f4a4c45b5a416429e2df8d55a962f7066d3832b#7f4a4c45b5a416429e2df8d55a962f7066d3832b"
 dependencies = [
  "proc-macro2",
  "quote",
