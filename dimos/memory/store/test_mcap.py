@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import cv2
-from dimos_lcm.std_msgs import String as LcmString
 import numpy as np
 import pytest
 
@@ -26,9 +25,11 @@ from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.lz4 import Lz4Codec
-from dimos.memory.store.mcap import McapStore
+from dimos.memory.store.mcap import InvalidMcapError, McapStore
 from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.std_msgs.String import String as LcmString
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -201,6 +202,11 @@ _MSGDEFS = {
     "sensor_msgs/PointField[] fields\nbool is_bigendian\nuint32 point_step\nuint32 row_step\n"
     "uint8[] data\nbool is_dense",
     "sensor_msgs/CompressedImage": "std_msgs/Header header\nstring format\nuint8[] data",
+    "sensor_msgs/RegionOfInterest": "uint32 x_offset\nuint32 y_offset\nuint32 height\n"
+    "uint32 width\nbool do_rectify",
+    "sensor_msgs/CameraInfo": "std_msgs/Header header\nuint32 height\nuint32 width\n"
+    "string distortion_model\nfloat64[] d\nfloat64[9] k\nfloat64[9] r\nfloat64[12] p\n"
+    "uint32 binning_x\nuint32 binning_y\nsensor_msgs/RegionOfInterest roi",
     "tf2_msgs/TFMessage": "geometry_msgs/TransformStamped[] transforms",
     "std_msgs/UInt32": "uint32 data",
     "nav_msgs/Odometry": "std_msgs/Header header\nstring child_frame_id\n"
@@ -325,6 +331,33 @@ def test_ros2_channels_decode_from_their_embedded_schema(tmp_path: Path) -> None
         assert isinstance(image, Image) and image.data.shape == (8, 8, 3)
 
 
+def test_ros2_camera_info_keeps_its_calibration(tmp_path: Path) -> None:
+    path = tmp_path / "ros2.mcap"
+    k = [730.9, 0.0, 901.4, 0.0, 729.2, 572.4, 0.0, 0.0, 1.0]
+    d = [0.028, 0.007, -0.035, 0.013]
+    p = [730.9, 0.0, 901.4, 0.0, 0.0, 729.2, 572.4, 0.0, 0.0, 0.0, 1.0, 0.0]
+    roi = {"x_offset": 0, "y_offset": 0, "height": 0, "width": 0, "do_rectify": False}
+    info = {
+        "header": ros2_header(1.0, "front_camera_optical"),
+        "height": 1080,
+        "width": 1920,
+        "distortion_model": "equidistant",
+        "d": d,
+        "k": k,
+        "r": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        "p": p,
+        "binning_x": 0,
+        "binning_y": 0,
+        "roi": roi,
+    }
+    write_ros2_mcap(path, [("/front_camera_info", "sensor_msgs/CameraInfo", 1.0, info)])
+    with McapStore(path=str(path)) as store:
+        data = store.streams.front_camera_info.first().data
+        assert isinstance(data, CameraInfo)
+        assert (data.width, data.height, data.distortion_model) == (1920, 1080, "equidistant")
+        assert np.allclose(data.K, k) and np.allclose(data.D, d) and np.allclose(data.P, p)
+
+
 def test_ros2_unsigned_ints_keep_their_range(tmp_path: Path) -> None:
     path = tmp_path / "ros2.mcap"
     values = [0, 2**31 - 1, 2**31, 3_000_000_000, 2**32 - 1]
@@ -423,7 +456,7 @@ def test_lcm_metadata_does_not_import_payload_module(
     ("encoding", "payload_type"),
     [
         ("lcm", "dimos.msgs.sensor_msgs.Imu.Other"),
-        ("lcm", "dimos_lcm.std_msgs.Unknown.Unknown"),
+        ("lcm", "dimos.msgs.raw.std_msgs.Unknown.Unknown"),
         ("lcm", "dimos_lcm.untrusted_module.Payload.Payload"),
         ("lz4+lcm", "untrusted_module.Payload"),
         ("pickle", "dimos.msgs.sensor_msgs.Imu.Imu"),
@@ -627,6 +660,21 @@ def test_a_name_two_topics_fold_to_fails_only_when_read(tmp_path):
             store.stream("camera_info")
 
 
+def test_unclosed_mcap_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "recording.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output)
+        writer.start()
+        channel = writer.register_channel(topic="raw", message_encoding="custom", schema_id=0)
+        writer.add_message(channel_id=channel, log_time=1, publish_time=1, data=b"\0" * 64)
+        writer.finish()
+    recording = path.read_bytes()
+    path.write_bytes(recording[: len(recording) * 2 // 3])
+
+    with pytest.raises(InvalidMcapError, match="has no index"):
+        McapStore(path=str(path))
+
+
 def test_lcm_channel_typed_by_its_schema_name(tmp_path: Path) -> None:
     """The R1's recorder names an LCM channel's type as its schema (``sensor_msgs.CompressedImage``)
     and nothing else; a compressed frame comes back as an Image, as the jpeg channels do."""
@@ -654,3 +702,20 @@ def test_lcm_channel_typed_by_its_schema_name(tmp_path: Path) -> None:
         assert isinstance(image, Image) and image.shape[:2] == (8, 8)
         assert store.stream("imu").first().data.lcm_encode() == imu.lcm_encode()
         assert store.stream("custom").first().data == b"\x00"
+
+
+def test_size_leaves_out_a_channel_record_between_messages(tmp_path: Path) -> None:
+    path = tmp_path / "interleaved.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output)
+        writer.start(profile="dimos")
+        for topic in ("first", "second"):
+            channel_id = writer.register_channel(
+                topic=topic, message_encoding="pickle", schema_id=0, metadata={}
+            )
+            writer.add_message(channel_id=channel_id, log_time=1, publish_time=1, data=b"xyz")
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        assert store.stream("first").size_bytes() == 3
+        assert store.stream("second").size_bytes() == 3

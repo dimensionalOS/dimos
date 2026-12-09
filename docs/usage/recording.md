@@ -117,7 +117,23 @@ dimos --replay --replay-db recordings/<run-id>/memory.mcap run unitree-go2
 
 An MCAP replay loads each replayed stream into memory at start, so memory use grows with the length of the recording.
 
+A recorder that is killed before it closes the file leaves an MCAP without an index, which dimOS cannot open. Rebuild the index with the [mcap CLI](https://mcap.dev/guides/cli), which is installed separately, then use the recovered file:
+```bash
+mcap recover recordings/<run-id>/memory.mcap -o recovered.mcap
+```
+
 `--replay` swaps the robot connection for the recording; it needs `lidar`, `odom`, and `color_image`, so record all streams (the default) if you intend to replay. Poses are not stored per frame; `tf` is recorded like any other stream and `dimos map global` uses it to register clouds.
+
+To rename or drop streams in a SQLite recording, write a new copy:
+
+```bash
+dimos map rename recordings/<run-id>/memory.db --rename color_image=camera --out renamed.db
+```
+
+The copy keeps the original encoding and payload bytes, including JPEG color
+images and lossless depth images. Rows with search embeddings retain their vectors
+under the new stream name and observation IDs. Custom vector stores that serve as
+copy sources must implement `VectorStore.get` to look up embeddings by observation ID.
 
 ## Spatial queries
 
@@ -146,4 +162,4 @@ dimos map pose-fill recordings/<run-id>/memory.db --target color_image --pose-so
 - The Python recorder uses one writer thread. Its queue holds 1000 messages, then
   drops and warns. The Rust recorder uses its existing native encoding pool and
   ordered writer pipeline.
-- We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`, `unitree-g1-record`) that are unaffected and still record their own streams. These will be deprecated shortly.
+- We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`) that are unaffected and still record their own streams. These will be deprecated shortly.

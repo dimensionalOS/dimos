@@ -46,7 +46,7 @@ ModuleValues = dict[str, dict[str, Any]]
 ConfigTargets = dict[str, list[str]]
 
 HIDDEN = "•••"
-STRUCTURED = ("global", "modules", "secrets")
+STRUCTURED = ("global", "modules", "secrets", "choices")
 
 # held across every change to what runs (start, stop, relaunch), so none sees another half done
 _lock = threading.RLock()
@@ -75,6 +75,8 @@ class LaunchConfig:
     global_: dict[str, Any] = field(default_factory=dict)
     modules: ModuleValues = field(default_factory=dict)
     secrets: list[str] = field(default_factory=list)
+    # ChoiceAtom picks: `dimos run --choice <id>=<value>`
+    choices: dict[str, str] = field(default_factory=dict)
     args: list[str] = field(default_factory=list)
     # POST /active/exec: exactly these args (a relaunch keeps it that way)
     exact: bool = False
@@ -91,6 +93,7 @@ class LaunchConfig:
             "global": self.global_,
             "modules": self.modules,
             "secrets": self.secrets,
+            "choices": self.choices,
             "args": self.args,
             "exact": self.exact,
         }
@@ -126,10 +129,11 @@ def parse(raw: Any) -> LaunchConfig:
     other = next((key for key in raw if key not in STRUCTURED), None)
     if other is not None:
         raise LaunchConfigError(f"overrides has `{other}` next to `global`/`modules`")
-    global_, modules, secrets = (
+    global_, modules, secrets, choices = (
         raw.get("global", {}),
         raw.get("modules", {}),
         raw.get("secrets", []),
+        raw.get("choices", {}),
     )
     if not isinstance(global_, dict):
         raise LaunchConfigError("overrides.global must be an object")
@@ -139,8 +143,15 @@ def parse(raw: Any) -> LaunchConfig:
         raise LaunchConfigError("overrides.modules must be an object of objects")
     if not isinstance(secrets, list) or not all(isinstance(path, str) for path in secrets):
         raise LaunchConfigError("overrides.secrets must be a list of paths")
+    if not isinstance(choices, dict) or not all(
+        isinstance(value, str) for value in choices.values()
+    ):
+        raise LaunchConfigError("overrides.choices must be an object of strings")
     return LaunchConfig(
-        dict(global_), {module: dict(fields) for module, fields in modules.items()}, secrets
+        dict(global_),
+        {module: dict(fields) for module, fields in modules.items()},
+        secrets,
+        dict(choices),
     )
 
 
@@ -633,10 +644,11 @@ def run_args(
     global_, modules = without_secrets(
         launch.global_, launch.modules, launch.secret_paths(targets), targets
     )
+    picks = [f"--choice={choice}={value}" for choice, value in launch.choices.items()]
     if launch.args:
         flags = global_flags(global_, explicit_bools=True)
-        return ["run", blueprint, *flags, *module_flags(modules, targets), *launch.args]
-    return [*global_flags(global_), "run", blueprint, *module_flags(modules, targets)]
+        return ["run", blueprint, *flags, *picks, *module_flags(modules, targets), *launch.args]
+    return [*global_flags(global_), "run", blueprint, *picks, *module_flags(modules, targets)]
 
 
 def _spawn(command: list[str], shown: list[str], cwd: str, env: dict[str, str]) -> int:
@@ -715,7 +727,11 @@ def _prepare(
     if launch.modules:
         try:
             targets = asyncio.run(
-                introspect.run_child(dimos_dir, ["targets", blueprint], stdin=launch.global_)
+                introspect.run_child(
+                    dimos_dir,
+                    ["targets", blueprint],
+                    stdin={"global": launch.global_, "choices": launch.choices},
+                )
             )
         except introspect.IntrospectError as error:
             raise LaunchConfigError(f"could not read launch config fields: {error}") from error
@@ -761,7 +777,8 @@ def _prepare(
             env,
         )
         global_, modules = redact(launch.global_, launch.modules, paths)
-        shown = {"config": {"global": global_, "modules": modules}}
+        picks = {"choices": launch.choices} if launch.choices else {}
+        shown = {"config": {"global": global_, "modules": modules, **picks}}
         _remember(
             blueprint,
             pid,
