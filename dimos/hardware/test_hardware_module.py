@@ -790,3 +790,16 @@ def test_a_usd_opened_by_a_relative_path_provides_its_referenced_files(
         assert b'def Xform "part"' in replies[-1].data
     finally:
         arm.stop()
+
+
+def test_without_publish_dynamic_tf_its_moving_joints_are_left_out_silently() -> None:
+    arm = Arm(instance_name="left/arm")
+    _, sent = _listening(arm)
+    try:
+        ((parent, child),) = arm.tf_dropped_edge_ids
+        joint = Transform(frame_id=parent, child_frame_id=child)
+        arm.tf.publish(TFMessage(joint))
+        arm.tfbuffer.publish(joint)
+        assert sent == []
+    finally:
+        arm.stop()

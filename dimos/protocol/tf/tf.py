@@ -335,7 +335,7 @@ class TF(MultiTBuffer):
     ``publish()`` stores locally and sends out on the stream. Without a stream
     it is a purely local buffer.
 
-    Given *edges*, publishes refuse any other (parent, child) pair, and given *frames*, lookups refuse any other
+    Given *edges*, publishes leave out any pair in *dropped* and refuse any other (parent, child) pair, and given *frames*, lookups refuse any other
     frame; both errors name *module_name*.
     """
 
@@ -345,12 +345,14 @@ class TF(MultiTBuffer):
         buffer_size: float = 10.0,
         *,
         edges: "Collection[tuple[str, str]] | None" = None,
+        dropped: "Collection[tuple[str, str]]" = (),
         frames: "Collection[str] | None" = None,
         module_name: str = "TF",
     ) -> None:
         super().__init__(buffer_size)
         self._stream = stream
         self._edges = None if edges is None else frozenset(edges)
+        self._dropped = frozenset(dropped)
         self._frames = None if frames is None else frozenset(frames)
         self._module_name = module_name
         self._unsubscribe: Callable[[], None] | None = None
@@ -358,6 +360,12 @@ class TF(MultiTBuffer):
             self._unsubscribe = stream.subscribe(self.receive_tfmessage)
 
     def publish(self, *transforms: Transform) -> None:
+        if self._dropped:
+            transforms = tuple(
+                t for t in transforms if (t.frame_id, t.child_frame_id) not in self._dropped
+            )
+            if not transforms:
+                return
         if self._edges is not None:
             for t in transforms:
                 if (t.frame_id, t.child_frame_id) not in self._edges:

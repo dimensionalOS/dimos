@@ -302,6 +302,15 @@ class HardwareModule(TfModule):
         """What tf and tf_static may carry, as frame ids: exactly what the blueprint's tf check is told."""
         return frozenset(self.hardware_edge_ids(self.config, self.tf_frames, self.namespace))
 
+    @cached_property
+    def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
+        """With publish_dynamic_tf off, its moving joints' edges it does not list in tf_edges: publishing them is silently skipped."""
+        if self.config.publish_dynamic_tf:
+            return frozenset()
+        frames = self.tf_frames
+        moving = {(frames[e.parent], frames[e.child]) for e in self.tf_usd.moving_transforms()}
+        return frozenset(moving - self.tf_edge_ids)
+
     @classmethod
     def hardware_edge_ids(
         cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
