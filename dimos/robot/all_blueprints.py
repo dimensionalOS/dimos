@@ -134,6 +134,7 @@ all_blueprints = {
     "openyam-quest-collection": "dimos.robot.manipulators.openyam.blueprints.learning_quest_collection:openyam_quest_collection",
     "openyam-teach-collection": "dimos.robot.manipulators.openyam.blueprints.learning_collection:openyam_teach_collection",
     "orbbec-camera-vis": "dimos.hardware.sensors.camera.orbbec.blueprints:orbbec_camera_vis",
+    "piper-calibrate": "dimos.robot.manipulators.piper.blueprints.calibrate:piper_calibrate",
     "piper-teleop": "dimos.robot.manipulators.piper.blueprints.teleop:piper_teleop",
     "r1pro-coordinator": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_coordinator:r1pro_coordinator",
     "r1pro-manipulation": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_manipulation:r1pro_manipulation",
