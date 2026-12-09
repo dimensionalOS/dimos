@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""tag36h11 AprilTag detection: poses in the camera optical frame, from raw or H.264 frames (native Rust module)."""
+"""tag36h11 AprilTag detection: poses in the camera optical frame."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ class FiducialDetectorConfig(NativeModuleConfig):
 
 
 class FiducialDetector(NativeModule):
-    """tag36h11 detections from ``image`` or H.264 ``video``, one ``Detection3DArray`` per processed frame.
+    """tag36h11 detections from ``image`` or ``video``, one ``Detection3DArray`` per processed frame.
 
     Each detection's ``id`` is the tag id and ``bbox.center`` its pose in the camera optical frame
     (x right, y up, z out of the tag's face). ``results[0].pose`` carries the same pose with its covariance.

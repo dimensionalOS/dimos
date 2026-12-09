@@ -19,7 +19,8 @@
 //! the search rate for tags entering elsewhere. A window missing any tracked tag sends the next
 //! frame whole, and frames drop back to the search rate once no tag has been seen for `GRACE_S`.
 //! Stamps are capture times, and one earlier than the last (a restarted replay) counts as late
-//! enough.
+//! enough. A frame within half a frame of its due time passes, so a rate equal to the camera's
+//! keeps every frame despite stamp jitter.
 
 use crate::detect::{Observation, Window};
 
@@ -38,6 +39,8 @@ pub enum Region {
 pub struct Tracker {
     search_interval_s: f64,
     track_interval_s: f64,
+    /// Stamp of the last frame offered.
+    offered: Option<f64>,
     /// Stamp of the last frame let through.
     passed: Option<f64>,
     /// Stamp of the last whole-frame detection.
@@ -55,6 +58,7 @@ impl Tracker {
         Self {
             search_interval_s: 1.0 / search_rate_hz,
             track_interval_s: 1.0 / track_rate_hz,
+            offered: None,
             passed: None,
             searched: None,
             seen: None,
@@ -65,6 +69,10 @@ impl Tracker {
 
     /// Whether a frame captured at `stamp` goes on to detection.
     pub fn pass(&mut self, stamp: f64) -> bool {
+        let half_frame = self
+            .offered
+            .map_or(0.0, |last| ((stamp - last) / 2.0).max(0.0));
+        self.offered = Some(stamp);
         let tracking = self
             .seen
             .is_some_and(|seen| stamp >= seen && stamp - seen < GRACE_S);
@@ -73,7 +81,7 @@ impl Tracker {
         } else {
             self.search_interval_s
         };
-        let pass = elapsed(self.passed, stamp, interval);
+        let pass = elapsed(self.passed, stamp + half_frame, interval);
         if pass {
             self.passed = Some(stamp);
         }
@@ -202,5 +210,16 @@ mod tests {
         // every frame until half a second after the tag was last seen, then the search rate
         assert_eq!(passed(&mut tracker, 35..46), 11);
         assert_eq!(passed(&mut tracker, 47..77), 2);
+    }
+
+    #[test]
+    fn a_rate_matching_the_camera_keeps_every_frame_despite_jitter() {
+        let jittered = |n: usize| t(n) + if n.is_multiple_of(2) { 0.001 } else { -0.001 };
+        let passed = |rate_hz: f64| {
+            let mut tracker = Tracker::new(rate_hz, rate_hz);
+            (0..30).filter(|n| tracker.pass(jittered(*n))).count()
+        };
+        assert_eq!(passed(30.0), 30);
+        assert_eq!(passed(15.0), 15);
     }
 }

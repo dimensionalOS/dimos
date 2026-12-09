@@ -14,10 +14,9 @@
 
 //! `fiducial_detector`: tag36h11 detections with poses in the camera optical frame.
 //!
-//! Frames come from `image` (raw) or `video` (H.264, every packet decoded in order on its own
-//! thread). A detect thread takes the newest frame, so one that falls behind drops stale frames
-//! instead of queueing them. Frames pass at `search_rate_hz` by their capture stamps until a tag is
-//! seen, then at `track_rate_hz` with a window around the tags searched (see [`crate::tracking`]).
+//! Frames come from `image` or `video` (decoded on its own thread). Detection takes the newest
+//! frame and drops stale ones. Frames pass at `search_rate_hz` until a tag is seen, then at
+//! `track_rate_hz` around the tags (see [`crate::tracking`]).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
