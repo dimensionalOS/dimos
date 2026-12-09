@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 from dimos.core.resource import CompositeResource
 from dimos.memory.codecs.base import Codec, codec_id
 from dimos.memory.notifier.subject import SubjectNotifier
+from dimos.memory.type.filter import PredicateFilter
 from dimos.memory.type.observation import _UNLOADED
 
 if TYPE_CHECKING:
@@ -260,6 +261,9 @@ class Backend(CompositeResource, Generic[T]):
     def count(self, query: StreamQuery) -> int:
         if query.search_vec:
             return sum(1 for _ in self.iterate(query))
+        if any(isinstance(f, PredicateFilter) for f in query.filters):
+            # A predicate may read obs.data, so count what the snapshot yields.
+            return sum(1 for _ in self._iterate_snapshot(query))
         self.metadata_store.warn_if_unposed(query)
         return self.metadata_store.count(query)
 

@@ -188,7 +188,8 @@ doclinks = "dimos.cli.doclinks:main"
 dtop = "dimos.cli.dtop:main"
 
 [project.urls]
-Homepage = "https://dimensionalos.com"
+Homepage = "https://dimensional.org"
+Documentation = "https://docs.dimensional.org/"
 Repository = "https://github.com/dimensionalOS/dimos"
 Issues = "https://github.com/dimensionalOS/dimos/issues"
 Changelog = "https://github.com/dimensionalOS/dimos/releases"
