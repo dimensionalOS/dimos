@@ -16,7 +16,7 @@
 
 from dimos.control.coordinator import TaskConfig
 from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
-from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
+from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.robot.manipulators.damiao.damiao_blueprint import (
     DamiaoCoordinator,
     arm_connection,
@@ -29,25 +29,30 @@ from dimos.robot.manipulators.makermods_metal.connection import MetalConnection
 _MODEL = make_metal_model_config(robot="arm")
 
 
+def metal_coordinator() -> Blueprint:
+    """The Metal arm trajectory and jaw tasks for either connection."""
+    return DamiaoCoordinator.blueprint(
+        instance_name="ControlCoordinator",
+        connections=[arm_declaration(MetalConnection)],
+        tasks=[
+            joint_trajectory_task(list(_MODEL.joint_names)),
+            # joint7 is open at its lower end.
+            TaskConfig(
+                name="metal_gripper",
+                type="gripper",
+                joint_names=["arm/joint7"],
+                priority=20,
+                params={"open_at": "lower"},
+            ),
+        ],
+        zero_stiffness_joints=[],
+    )
+
+
 def metal_control() -> MetaBlueprint:
     """Trajectories and the Metal jaw over the connection."""
     return autoconnect(
-        DamiaoCoordinator.blueprint(
-            instance_name="ControlCoordinator",
-            connections=[arm_declaration(MetalConnection)],
-            tasks=[
-                joint_trajectory_task(list(_MODEL.joint_names)),
-                # joint7 is open at its lower end.
-                TaskConfig(
-                    name="metal_gripper",
-                    type="gripper",
-                    joint_names=["arm/joint7"],
-                    priority=20,
-                    params={"open_at": "lower"},
-                ),
-            ],
-            zero_stiffness_joints=[],
-        ),
+        metal_coordinator(),
         arm_connection(MetalConnection),
     ).remappings(arm_remaps(MetalConnection, DamiaoCoordinator))
 

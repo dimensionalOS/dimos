@@ -417,6 +417,9 @@
               [ -e "$lib" ] && ln -sf "$lib" "$NVIDIA_LIBS_DIR/" 2>/dev/null
             done
           fi
+          ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            export DIMOS_LIBSECCOMP="${lib.getLib pkgs.libseccomp}/lib/libseccomp.so.2"
+          ''}
           export LD_LIBRARY_PATH="$NVIDIA_LIBS_DIR:${pkgs.lib.makeLibraryPath ldLibraryPackages}:$LD_LIBRARY_PATH"
           export DISPLAY=:0
           export GI_TYPELIB_PATH="${giTypelibPackagesString}:$GI_TYPELIB_PATH"
