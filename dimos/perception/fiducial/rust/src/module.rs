@@ -24,14 +24,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dimos_module::{native_config, warn_throttled, Input, Module, Output};
-use lcm_msgs::foxglove_msgs::CompressedVideo;
-use lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
-use lcm_msgs::sensor_msgs::{CameraInfo, Image};
-use lcm_msgs::std_msgs::{Header, Time};
-use lcm_msgs::vision_msgs::{
+use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
+use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
+use crate::lcm_msgs::sensor_msgs::{CameraInfo, Image};
+use crate::lcm_msgs::std_msgs::{Header, Time};
+use crate::lcm_msgs::vision_msgs::{
     BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose,
 };
+use dimos_module::{native_config, warn_throttled, Input, Module, Output};
 use locus_core::CameraIntrinsics;
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -76,7 +76,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(name = "fiducial_detector", setup = start, teardown = stop)]
+#[module(setup = start, teardown = stop)]
 pub struct FiducialDetector {
     #[input(decode = Image::decode, handler = on_image)]
     image: Input<Image>,
@@ -458,7 +458,7 @@ pub fn detections_message(
 mod tests {
     use super::*;
     use crate::detect::tests::{pinhole, render, settings, tilted_tag, HEIGHT, TAG_SIZE_M, WIDTH};
-    use lcm_msgs::builtin_interfaces::Time as VideoTime;
+    use crate::lcm_msgs::builtin_interfaces::Time as VideoTime;
     use rusty_h264_common::YuvFrame;
     use rusty_h264_encoder::{Encoder, EncoderConfig};
 

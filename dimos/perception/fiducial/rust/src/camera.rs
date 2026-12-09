@@ -14,7 +14,7 @@
 
 //! Camera intrinsics from a `CameraInfo`.
 
-use lcm_msgs::sensor_msgs::CameraInfo;
+use crate::lcm_msgs::sensor_msgs::CameraInfo;
 use locus_core::CameraIntrinsics;
 
 /// The intrinsics `info` describes, in locus-core's pixel convention (pixel centers at `i + 0.5`).

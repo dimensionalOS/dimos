@@ -14,11 +14,11 @@
 
 //! Grayscale frames from raw `Image`s and from H.264 or H.265 `CompressedVideo`.
 
+use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
+use crate::lcm_msgs::sensor_msgs::Image;
 use ffmpeg_next::codec::{self, Id};
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{decoder, frame, Packet};
-use lcm_msgs::foxglove_msgs::CompressedVideo;
-use lcm_msgs::sensor_msgs::Image;
 
 /// One 8-bit grayscale frame, rows packed.
 pub struct Gray {

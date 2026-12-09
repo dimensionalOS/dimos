@@ -14,6 +14,26 @@
 
 //! tag36h11 AprilTag detection and pose for dimos, with locus-core.
 
+dimos_module::messages!(
+    dir = "../../../messages",
+    builtin_interfaces::Time,
+    foxglove_msgs::CompressedVideo,
+    geometry_msgs::Point,
+    geometry_msgs::Pose,
+    geometry_msgs::PoseWithCovariance,
+    geometry_msgs::Quaternion,
+    geometry_msgs::Vector3,
+    sensor_msgs::CameraInfo,
+    sensor_msgs::Image,
+    std_msgs::Header,
+    std_msgs::Time,
+    vision_msgs::BoundingBox3D,
+    vision_msgs::Detection3D,
+    vision_msgs::Detection3DArray,
+    vision_msgs::ObjectHypothesis,
+    vision_msgs::ObjectHypothesisWithPose
+);
+
 pub mod camera;
 pub mod detect;
 pub mod frames;

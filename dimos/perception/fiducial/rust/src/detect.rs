@@ -218,7 +218,7 @@ fn camera_covariance(rotation: &Matrix3<f64>, body: &[[f64; 6]; 6]) -> [[f64; 6]
 pub(crate) mod tests {
     use super::*;
     use crate::camera::intrinsics;
-    use lcm_msgs::sensor_msgs::CameraInfo;
+    use crate::lcm_msgs::sensor_msgs::CameraInfo;
 
     /// tag36h11 id 7: its black square, 1 is white, row 0 at the top.
     const TAG_7: [[u8; 8]; 8] = [
