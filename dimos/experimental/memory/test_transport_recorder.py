@@ -199,17 +199,17 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
 
     with McapStore(path=str(tmp_path / "memory.mcap")) as store:
         assert set(store.list_streams()) == {"color_image", "odom", "tf", "dimos_agent_state"}
-        recorded_image = store.stream("color_image").first()
+        recorded_image = store.stream("color_image", Image).first()
         assert isinstance(recorded_image.data, Image)
         # An observation's time is the stamp the message carries, not when it arrived.
         assert recorded_image.ts == _stamp(image.ts)
         assert np.array_equal(recorded_image.data.data, image.data)
-        recorded_odometry = store.stream("odom").order_by("ts").to_list()
+        recorded_odometry = store.stream("odom", Odometry).order_by("ts").to_list()
         assert isinstance(recorded_odometry[0].data, Odometry)
         assert [observation.ts for observation in recorded_odometry] == [
             _stamp(message.ts) for message in odometry
         ]
-        recorded_tf = store.stream("tf").first()
+        recorded_tf = store.stream("tf", TFMessage).first()
         assert recorded_tf.ts == _stamp(1_800_000_005.5)
         assert recorded_tf.data.transforms[0].child_frame_id == "base_link"
         assert store.stream("dimos_agent_state").first().data == b"\x01\x02"

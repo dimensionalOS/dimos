@@ -39,6 +39,8 @@ from dimos.core.daemon import install_signal_handlers
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 import dimos.core.run_registry as run_registry
+from dimos.core.run_registry import RecorderEntry
+import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.robot import external_blueprints as external
 import dimos.robot.get_all_blueprints as get_all_blueprints
@@ -387,6 +389,8 @@ def stubbed_run(
             recorded["entry"] = fields
             self.run_id = fields["run_id"]
             self.log_dir = fields["log_dir"]
+            self.pid = fields["pid"]
+            self.recorders: list[Any] = []
 
         def save(self) -> None:
             return None
@@ -800,28 +804,43 @@ def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any])
     assert "blueprint" not in stubbed_run  # failed before build
 
 
-def test_python_recording_rejects_rust_encoding_threads(
+def test_rust_sqlite_is_rejected_before_build(
     stubbed_run: dict[str, Any],
 ) -> None:
     result = CliRunner().invoke(
-        main,
-        [
-            "--record",
-            "sqlite",
-            "--record-engine",
-            "python",
-            "--record-encoding-threads",
-            "4",
-            "run",
-            "alpha",
-        ],
+        main, ["--record", "sqlite", "--record-engine", "rust", "run", "alpha"]
     )
 
     assert result.exit_code == 2
     output_plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
-    assert "valid only with" in output_plain
-    assert "--record-engine rust" in output_plain
+    assert "--record-engine rust writes MCAP" in output_plain
+    assert "--record-engine python for SQLite" in output_plain
     assert "blueprint" not in stubbed_run
+
+
+def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
+    started: list[tuple[bool, str]] = []
+
+    def start(**arguments: Any) -> RecorderEntry:
+        started.append(("blueprint" in stubbed_run, arguments["key_prefix"]))
+        return recorder
+
+    # The stub blueprints have no streams for --record-topics to select.
+    mocker.patch("dimos.memory.tap.check_topics")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=start)
+    stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+
+    result = CliRunner().invoke(
+        main, ["--record", "mcap", "--record-engine", "rust", "run", "alpha"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert started == [(False, "dimos/")]
+    stop.assert_called_once_with(recorder)
+    assert "Recording finished: memory.mcap" in result.output
 
 
 def test_python_mcap_is_rejected_before_build(

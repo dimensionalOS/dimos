@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -45,12 +46,13 @@ from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
-    from dimos.core.run_registry import RunEntry
+    from dimos.core.run_registry import RecorderEntry, RunEntry
+    from dimos.protocol.service.spec import SessionConfig
 
 logger = setup_logger()
 
@@ -98,6 +100,42 @@ def _run_registered(
         entry.remove()
 
 
+@contextmanager
+def _recorded(entry: RunEntry, key_prefix: str, session: SessionConfig) -> Iterator[None]:
+    """Record the run with the Rust engine, from before anything is deployed until its file is finished."""
+    if not global_config.record or global_config.record_engine != "rust":
+        yield
+        return
+    from dimos.experimental.memory.rust_cli_recorder import start_recorder, stop_recorder
+    from dimos.memory.tap import recording_dir
+    from dimos.protocol.service.zenohservice import ZenohConfig
+
+    # check_rust_recording has already turned away any other transport.
+    assert isinstance(session, ZenohConfig)
+    recorder = start_recorder(
+        path=recording_dir() / "memory.mcap",
+        log_dir=Path(entry.log_dir),
+        run_pid=entry.pid,
+        key_prefix=key_prefix,
+        session=session,
+        topics=global_config.record_topics,
+    )
+    entry.recorders.append(recorder)
+    typer.echo(f"Recording to {recorder.path}")
+    try:
+        yield
+    finally:
+        typer.echo(f"Finishing {recorder.path}...")
+        _report_stopped(recorder, stop_recorder(recorder))
+
+
+def _report_stopped(recorder: RecorderEntry, finished: bool) -> None:
+    if finished:
+        typer.echo(f"  Recording finished: {recorder.path}")
+    else:
+        typer.echo(f"  Recording was not finished, see {recorder.log}: {recorder.path}", err=True)
+
+
 def _with_relay_bridge(blueprint: Blueprint) -> Blueprint:
     """Append one relay bridge to an enabled CLI run after blueprint resolution."""
     if global_config.topic_metadata:
@@ -127,7 +165,7 @@ def _run_hosted(
     from dimos.hosted.client import root_rpc
     from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
     from dimos.hosted.machine import local_host
-    from dimos.protocol.service.zenohservice import split_csv
+    from dimos.protocol.service.zenohservice import ZenohConfig, split_csv
 
     local = local_host()
     connect = split_csv(global_config.zenoh_connect) or ([local.client_endpoint] if local else [])
@@ -142,9 +180,14 @@ def _run_hosted(
     tag_sets = [p.tags for p in blueprint.hosted_placements if p.tags]
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    # The fragments run in the run's own domain, as clients of their Host's router. So does the recorder.
+    recorder_session = ZenohConfig(mode="client", connect=connect, multicast=False, scouting=False)
     try:
         typer.echo("Waiting for Hosts...")
-        with root_rpc(connect) as rpc:
+        with (
+            _recorded(entry, f"dimos-domains/{entry.run_id}/", recorder_session),
+            root_rpc(connect) as rpc,
+        ):
             descriptors = wait_for_hosts(rpc, named, tag_sets=tag_sets)
             with deployed(
                 blueprint,
@@ -228,6 +271,11 @@ def run(
     )
     from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
     from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
+    from dimos.core.transport_factory import session_config, zenoh_prefix
+    from dimos.experimental.memory.rust_cli_recorder import (
+        RecorderStartError,
+        check_rust_recording,
+    )
     from dimos.memory.tap import check_topics
     from dimos.robot.get_all_blueprints import get_by_name_or_exit, get_module_by_name_or_exit
     from dimos.utils.logging_config import set_run_log_dir, setup_exception_handler
@@ -297,6 +345,8 @@ def run(
     blueprint = _with_relay_bridge(blueprint)
     if global_config.record:
         try:
+            if global_config.record_engine == "rust":
+                check_rust_recording()
             check_topics(global_config.record_topics, {n for n, _ in stream_name_types(blueprint)})
         except ValueError as error:
             typer.echo(f"Error: {error}", err=True)
@@ -428,12 +478,12 @@ def run(
         try:
             # The launcher's exit released the pre-fork cache-usage marker (shared
             # flock); hold a fresh one for the daemon's lifetime.
-            with cache_usage_guard():
+            with cache_usage_guard(), _recorded(entry, zenoh_prefix(), session_config()):
                 _run_registered(blueprint, parsed_config, entry, on_ready=ready)
         except Exception as exc:
             if started:
                 raise
-            if isinstance(exc, CoordinatorAlreadyRunningError):
+            if isinstance(exc, (CoordinatorAlreadyRunningError, RecorderStartError)):
                 startup_error = str(exc)
             else:
                 traceback.print_exc()
@@ -445,8 +495,9 @@ def run(
             os._exit(1)
     else:
         try:
-            _run_registered(blueprint, parsed_config, entry)
-        except CoordinatorAlreadyRunningError as exc:
+            with _recorded(entry, zenoh_prefix(), session_config()):
+                _run_registered(blueprint, parsed_config, entry)
+        except (CoordinatorAlreadyRunningError, RecorderStartError) as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(1) from exc
 
@@ -472,6 +523,13 @@ def status() -> None:
     typer.echo(f"  Blueprint: {entry.blueprint}")
     typer.echo(f"  Uptime:    {uptime}")
     typer.echo(f"  Log:       {entry.log_dir}")
+    if entry.recorders:
+        from dimos.experimental.memory.rust_cli_recorder import recorder_state
+
+        for recorder in entry.recorders:
+            typer.echo(
+                f"  Recorder:  {recorder_state(recorder)}, PID {recorder.pid}, {recorder.path}"
+            )
 
 
 def stop(
@@ -488,6 +546,13 @@ def stop(
     typer.echo(f"Stopping {entry.run_id} (PID {entry.pid}) with {sig_name}...")
     msg, _ok = stop_entry(entry, force=force)
     typer.echo(f"  {msg}")
+    if entry.recorders:
+        from dimos.experimental.memory.rust_cli_recorder import stop_recorder
+
+        # A long recording takes a while to index, so only --force cuts a recorder short.
+        for recorder in entry.recorders:
+            typer.echo(f"Waiting for the recorder (PID {recorder.pid}) to finish its file...")
+            _report_stopped(recorder, stop_recorder(recorder, force=force))
 
 
 def log_cmd(

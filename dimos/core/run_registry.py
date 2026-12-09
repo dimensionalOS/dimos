@@ -54,6 +54,15 @@ def _without_secret_options(argv: list[str]) -> list[str]:
 
 
 @dataclass
+class RecorderEntry:
+    """A recorder process writing one file of a run."""
+
+    pid: int
+    path: str
+    log: str
+
+
+@dataclass
 class RunEntry:
     """Metadata for a single DimOS run (daemon or foreground)."""
 
@@ -66,10 +75,16 @@ class RunEntry:
     config_overrides: dict[str, object] = field(default_factory=dict)
     original_argv: list[str] = field(default_factory=list)
     mcp_url: str | None = None
+    recorders: list[RecorderEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.config_overrides = without_secret_values(self.config_overrides)
         self.original_argv = _without_secret_options(self.original_argv)
+        # A loaded entry carries its recorders as the dicts the file holds.
+        self.recorders = [
+            RecorderEntry(**recorder) if isinstance(recorder, dict) else recorder
+            for recorder in self.recorders
+        ]
 
     @property
     def registry_path(self) -> Path:

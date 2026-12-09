@@ -20,37 +20,47 @@ same `YYYYMMDD-HHMMSS-<4 hex>-<blueprint>` used by the run's `logs/` directory.
 Select the native engine explicitly:
 
 ```bash
-dimos --record sqlite --record-engine rust run unitree-go2
 dimos --record mcap --record-engine rust run unitree-go2
-dimos --record mcap --record-engine rust --record-encoding-threads 8 run unitree-go2
 ```
 
-`--record-encoding-threads` defaults to `4` and is valid only for the Rust
-engine. Python remains the default because the native recorder is experimental;
-MCAP recording currently requires the Rust engine.
+Python remains the default because the native recorder is experimental. MCAP
+recording requires the Rust engine, and the Rust engine writes only MCAP:
+`--record sqlite --record-engine rust` is rejected.
 
-The Rust engine records exact `LCMTransport` and `ZenohTransport` streams. It
-rejects DDS, ROS, WebRTC, untyped, JPEG-transport, mixed LCM/Zenoh, and
-other specialized transports before creating an artifact. Narrow
-`--record-topics` or use the Python engine when a selection contains one of
-those transports. Payloads must also be dimOS LCM message types.
+The Rust engine is one process, `dimos-transport-recorder`, which `dimos run`
+starts before it deploys any module. It records every message published under
+the run's zenoh key prefix exactly as it was published. Nothing is decoded or
+re-encoded, so a raw image is stored as it was sent and compressed only by the
+file's zstd. It needs the zenoh transport, and any other transport is rejected
+before startup. In a hosted run it runs once, on the machine that launched the
+run.
 
-The engine automatically prepares `dimos-memory-recorder` through the shared
+The engine automatically prepares `dimos-transport-recorder` through the shared
 [native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
 This works from pip installations and editable checkouts; a cache miss builds
 from source. Sources come from the shared `get_project_root()` checkout (initially `main`).
 With `DIMOS_NATIVE_DIR` set, the engine runs the
 [prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
-Selected LCM streams must use one explicit connection URL. The recorder uses
-that URL even when it differs from `LCM_DEFAULT_URL`. Conflicting URLs and
-externally supplied LCM connections are rejected.
+After preparation, the recorder must report ready within 10 seconds. A
+preparation, configuration, or subscription failure stops startup. If it exits
+unexpectedly after startup, the error is logged and the rest of `dimos run`
+continues. There is no automatic fallback to Python.
 
-After preparation, the native process must report ready within 10 seconds.
-Preparation, configuration, and subscription failures stop startup. If it exits unexpectedly after startup,
-the error is logged and the rest of `dimos run` continues. Normal shutdown sends
-SIGTERM and lets the existing native module runtime flush the artifact. There is
-no automatic fallback to Python.
+The recorder finishes its own file:
+
+- When the run stops, `dimos run` and `dimos stop` wait for the recorder to
+  write what it holds and the file's index. The wait has no time limit, because
+  a long recording takes a while to index.
+- `dimos stop --force` kills the recorder and leaves the file unfinished.
+- If the run's process is killed, the recorder notices and finishes the file.
+- `dimos status` lists the recorder as `recording`, `finishing` or `dead`.
+
+It holds at most 512 MiB of messages between zenoh and the file. Past that it
+drops messages and counts the drops per stream, so it never slows the run. Its
+log is `logs/<run-id>/recorder-memory.log`, with a warning when it drops and a
+health line every minute (memory, messages written and dropped per stream, lag
+and file size).
 
 ## Choosing streams
 
@@ -64,8 +74,10 @@ dimos --record --record-topics 'global_*' run unitree-go2
 
 A pattern that matches no stream throws an error at startup, listing the valid stream names of the given blueprint.
 
-Streams whose type is not a dimOS message (`Any`, `dict`) are not recorded. If
-none of the selected streams is recordable, startup fails.
+With the Python engine, streams whose type is not a dimOS message (`Any`,
+`dict`) are not recorded, and startup fails if none of the selected streams is
+recordable. The Rust engine records every selected stream. One whose type is
+not a dimOS message reads back as bytes.
 
 ## Inspecting and replaying
 
@@ -148,11 +160,12 @@ dimos map pose-fill recordings/<run-id>/memory.db --target color_image --pose-so
 
 ## Behavior
 
-- Off unless `--record`; never active under `--replay`.
+- Off unless `--record`. The Python engine is never active under `--replay`.
+  The Rust engine records a replay run like any other.
 - The Python recorder automatically subscribes to new streams when modules are
   added to a recording run through `Dimos.connect().run(...)`. The same topic
   filters apply, and messages go into the run's existing `memory.db`.
 - The Python recorder uses one writer thread. Its queue holds 1000 messages, then
-  drops and warns. The Rust recorder uses its existing native encoding pool and
-  ordered writer pipeline.
+  drops and warns. The Rust recorder writes on one thread and bounds what it
+  holds by bytes, not by message count.
 - We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`) that are unaffected and still record their own streams. These will be deprecated shortly.
