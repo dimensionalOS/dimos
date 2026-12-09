@@ -103,3 +103,16 @@ def test_recordings_go_to_desktops_folder_then_the_variable_then_config_yaml_the
         assert recordings_dir(without_variable)[0].endswith("recordings")
     shown, logged = recordings_dir(everything | {"DIMOS_APP": "{not json"})
     assert (shown, "DIMOS_APP is not JSON" in logged) == (str(variable), True)
+
+
+def test_a_bad_config_yaml_is_logged_with_its_path_and_a_missing_one_is_not(tmp_path: Path) -> None:
+    base = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("DIMOS_APP", "DIMOS_RECORDINGS_DIR")
+    }
+    env = base | {"DIMOS_APP": json.dumps({"home": str(tmp_path)})}
+    assert "config.yaml" not in recordings_dir(env)[1]
+    for broken in ("recordings: [unclosed\n", "just text\n"):
+        (tmp_path / "config.yaml").write_text(broken)
+        assert str(tmp_path / "config.yaml") in recordings_dir(env)[1]

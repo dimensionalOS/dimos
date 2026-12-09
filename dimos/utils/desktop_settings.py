@@ -46,12 +46,19 @@ def home(app: dict[str, Any]) -> Path:
 
 
 def config_yaml(at: Path) -> dict[str, Any]:
-    """`<home>/config.yaml`; empty when it's missing, unreadable or not a mapping."""
-    try:
-        loaded = yaml.safe_load((at / "config.yaml").read_text()) or {}
-    except (OSError, yaml.YAMLError):
+    """`<home>/config.yaml`; empty when it's missing, and also (with a warning) when it's unreadable or not a mapping."""
+    path = at / "config.yaml"
+    if not path.exists():
         return {}
-    return loaded if isinstance(loaded, dict) else {}
+    try:
+        loaded = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError) as error:
+        logging.getLogger(__name__).warning("%s can't be read, so it is ignored: %s", path, error)
+        return {}
+    if not isinstance(loaded, dict):
+        logging.getLogger(__name__).warning("%s is not a mapping, so it is ignored", path)
+        return {}
+    return loaded
 
 
 def setting(
@@ -68,10 +75,16 @@ def setting(
 def recordings_dir(default: Path) -> Path:
     """DIMOS_APP's recordingsDir, else DIMOS_RECORDINGS_DIR, else config.yaml's recordings.dir, else `default`."""
     app = app_env()
-    given = setting(app, {}, "recordingsDir", "recordings", "dir")
-    if not given and os.environ.get("DIMOS_RECORDINGS_DIR"):
+    if app.get("recordingsDir"):
+        return _under_checkout(app["recordingsDir"])
+    if os.environ.get("DIMOS_RECORDINGS_DIR"):
         return Path(os.environ["DIMOS_RECORDINGS_DIR"]).expanduser()
-    if not given:
-        given = setting({}, config_yaml(home(app)), None, "recordings", "dir")
+    recordings = config_yaml(home(app)).get("recordings")
+    if isinstance(recordings, dict) and recordings.get("dir"):
+        return _under_checkout(recordings["dir"])
+    return default
+
+
+def _under_checkout(folder: Any) -> Path:
     # Desktop's folder; a relative one is under the checkout, as the gateway reads it
-    return DIMOS_PROJECT_ROOT / Path(str(given)).expanduser() if given else default
+    return DIMOS_PROJECT_ROOT / Path(str(folder)).expanduser()
