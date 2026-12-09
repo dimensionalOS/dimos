@@ -38,3 +38,14 @@ class TestSourceLinks(unittest.TestCase):
                 rewritten = hooks._LINK.sub(lambda m: hooks._rewrite_link(m, "guide.md"), link)
                 self.assertEqual(rewritten, f"[guide]({expected})")
                 self.assertEqual(hooks._readme_as_home().count(expected), 2)
+
+    def test_readme_assets_stay_on_the_site(self) -> None:
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            shot = root / "assets" / "readme" / "shot.gif"
+            shot.parent.mkdir(parents=True)
+            shot.touch()
+            with patch.object(hooks, "REPO_ROOT", root):
+                image = "![shot](/assets/readme/shot.gif)"
+                rewritten = hooks._LINK.sub(lambda m: hooks._rewrite_link(m, "guide.md"), image)
+                self.assertEqual(rewritten, image)

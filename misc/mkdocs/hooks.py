@@ -113,6 +113,9 @@ def _source_url(target: str) -> str:
     path = Path(unquote(url.path.removeprefix("/")))
     if url.scheme or url.netloc or not path.parts or path.is_absolute() or ".." in path.parts:
         return target
+    # on_files ships the readme assets, so the site serves them itself.
+    if path.parts[:2] == ("assets", "readme"):
+        return target
     if (REPO_ROOT / path).exists():
         return f"{GITHUB_BLOB}/{target.removeprefix('/')}"
     return target
