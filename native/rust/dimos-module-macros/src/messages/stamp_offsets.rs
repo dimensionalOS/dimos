@@ -27,8 +27,7 @@ use super::{is_primitive, parse_source, primitive_size, qualified, LcmStruct, AL
 
 const FINGERPRINT_BYTES: usize = 8;
 const TIME_TYPES: [&str; 2] = ["std_msgs.Time", "builtin_interfaces.Time"];
-/// What a time field is called when it says when the message's data was captured.
-const STAMP_FIELDS: [&str; 2] = ["stamp", "timestamp"];
+const HEADER: &str = "std_msgs.Header";
 const COUNT_TYPE: &str = "int32_t";
 
 type Structs = BTreeMap<String, LcmStruct>;
@@ -138,6 +137,13 @@ fn constant_count(member: &super::LcmMember) -> Option<usize> {
     Some(count)
 }
 
+/// Whether a time field says when the message's data was captured: a header's `stamp`, or a
+/// field called `timestamp` in the messages that have no header. Other times, such as the
+/// stamp of the goal a status is about, say something else.
+fn is_stamp(owner: &LcmStruct, field: &str) -> bool {
+    (owner.full_name() == HEADER && field == "stamp") || field == "timestamp"
+}
+
 /// The first stamp in a type that only fixed-size fields come before, from the type's start.
 fn first_stamp(structs: &Structs, ty: &str) -> Option<Stamp> {
     if is_primitive(ty) {
@@ -149,12 +155,10 @@ fn first_stamp(structs: &Structs, ty: &str) -> Option<Stamp> {
     for member in &s.members {
         let ty = member_type(s, member);
         let in_member = if TIME_TYPES.contains(&ty.as_str()) {
-            STAMP_FIELDS
-                .contains(&member.name.as_str())
-                .then_some(Stamp {
-                    seconds: 0,
-                    count: None,
-                })
+            is_stamp(s, &member.name).then_some(Stamp {
+                seconds: 0,
+                count: None,
+            })
         } else {
             first_stamp(structs, &ty)
         };
@@ -187,8 +191,9 @@ mod tests {
     #[test]
     fn finds_the_first_stamp_behind_fixed_size_fields() {
         let mut structs = embedded_structs().unwrap();
-        let loaded =
-            "package p; struct Loaded { std_msgs.Time load_time; std_msgs.Header header; }";
+        let loaded = "package p;
+            struct Loaded { std_msgs.Time load_time; std_msgs.Header header; }
+            struct Goal { std_msgs.Time stamp; double tolerance; }";
         for s in parse_source(loaded).unwrap() {
             structs.insert(s.full_name(), s);
         }
@@ -202,6 +207,8 @@ mod tests {
         assert_eq!(stamp("tf2_msgs.TFMessage"), Some((8, Some(0))));
         // load_time is a time but not a stamp, so the header's is the first.
         assert_eq!(stamp("p.Loaded"), Some((12, None)));
+        // A stamp outside a header is some other time, here when the goal was set.
+        assert_eq!(stamp("p.Goal"), None);
         assert_eq!(stamp("std_msgs.String"), None);
     }
 }

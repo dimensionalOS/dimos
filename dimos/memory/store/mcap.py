@@ -208,8 +208,14 @@ def _dimos_wire(topic: str) -> tuple[str, type] | None:
     port, _, msg_name = rest.rpartition("/")
     if prefix != "dimos" or not port:
         return None
-    msg_type = get_dimos_type(msg_name)
-    return (port, msg_type) if msg_type is not None else None
+    msg_type: type | None = get_dimos_type(msg_name)
+    if msg_type is None:
+        # Most message types have only their generated class, and streams carry those too.
+        try:
+            msg_type = lcm_msg_type(msg_name)
+        except (ImportError, AttributeError, ValueError):
+            return None
+    return port, msg_type
 
 
 def _slug(topic: str) -> str:
