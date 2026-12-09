@@ -61,7 +61,11 @@ class FakePiper:
         # While frozen the feedback stops: every report keeps its CAN frame time.
         self.frozen = False
         self.stamp = 0.0
+        # Set, the status reports alone stop, at this CAN frame time.
+        self.status_stamp: float | None = None
         self.disconnected = False
+        # Set, joint readings raise it, as a broken SDK might.
+        self.joint_error: Exception | None = None
 
     def _tick(self) -> float:
         if not self.frozen:
@@ -75,6 +79,8 @@ class FakePiper:
         self.disconnected = True
 
     def GetArmJointMsgs(self) -> Any:
+        if self.joint_error is not None:
+            raise self.joint_error
         state = SimpleNamespace(
             **{f"joint_{i + 1}": round(q * _SDK_PER_RAD) for i, q in enumerate(self.positions)}
         )
@@ -90,7 +96,8 @@ class FakePiper:
         state = SimpleNamespace(
             arm_status=self.arm_status, ctrl_mode=self.ctrl_mode, mode_feed=self.mode_feed
         )
-        return SimpleNamespace(time_stamp=self._tick(), arm_status=state)
+        stamp = self._tick() if self.status_stamp is None else self.status_stamp
+        return SimpleNamespace(time_stamp=stamp, arm_status=state)
 
     def GetArmEnableStatus(self) -> list[bool]:
         return [self.motors_on] * 6
@@ -290,7 +297,19 @@ def test_a_reading_fails_once_the_feedback_stops(
     arm.read()
 
     clock.now += 0.2
-    with pytest.raises(RuntimeError, match="have not reported"):
+    with pytest.raises(RuntimeError, match="has sent no"):
+        arm.read()
+
+
+def test_a_reading_fails_once_the_status_reports_stop_alone(
+    arm: PiperMitArm, piper: FakePiper, clock: Clock
+) -> None:
+    arm.enable()
+    piper.status_stamp = piper.stamp
+    arm.read()
+
+    clock.now += 0.2
+    with pytest.raises(RuntimeError, match="sent no status reports"):
         arm.read()
 
 
@@ -334,6 +353,17 @@ def test_no_answer_on_the_port_fails_connect(piper: FakePiper, clock: Clock) -> 
     arm = PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: piper)
 
     with pytest.raises(ConnectionError, match="no Piper answers"):
+        arm.connect()
+    assert piper.disconnected
+
+
+def test_a_failure_while_waiting_for_an_answer_closes_the_port(
+    piper: FakePiper, clock: Clock
+) -> None:
+    piper.joint_error = OSError("bus gone")
+    arm = PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: piper)
+
+    with pytest.raises(OSError, match="bus gone"):
         arm.connect()
     assert piper.disconnected
 

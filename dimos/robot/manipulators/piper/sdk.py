@@ -115,14 +115,19 @@ class PiperSdk:
                 f"cannot open CAN port {self.port}: {error.__context__ or error}"
             ) from error
         self._sdk = sdk
-        first = self._frame_times()
-        if not wait_for(
-            lambda: all(now != then for now, then in zip(self._frame_times(), first, strict=True)),
-            _ANSWER_TIMEOUT_S,
-        ):
+        try:
+            first = self._frame_times()
+            if not wait_for(
+                lambda: all(
+                    now != then for now, then in zip(self._frame_times(), first, strict=True)
+                ),
+                _ANSWER_TIMEOUT_S,
+            ):
+                raise ConnectionError(f"no Piper answers on CAN port {self.port}")
+        except BaseException:
             self._sdk = None
             sdk.DisconnectPort()
-            raise ConnectionError(f"no Piper answers on CAN port {self.port}")
+            raise
 
     def close(self) -> None:
         """Put the arm in its emergency stop if it was ever brought up, and close the port.
@@ -199,7 +204,9 @@ class PiperSdk:
                 commands (out of CAN control, or its motors off) since it last did.
         """
         sdk = self.sdk
-        state = sdk.GetArmStatus().arm_status
+        report = sdk.GetArmStatus()
+        self._check_fresh("status reports", report.time_stamp)
+        state = report.arm_status
         problem = _problem(state)
         if problem is not None:
             self._ready = False
@@ -222,7 +229,7 @@ class PiperSdk:
             RuntimeError: If the joints stopped reporting.
         """
         report = self.sdk.GetArmJointMsgs()
-        self._check_fresh("joint", report.time_stamp)
+        self._check_fresh("joint readings", report.time_stamp)
         state = report.joint_state
         positions = [getattr(state, f"joint_{i}") / SDK_PER_RAD for i in range(1, PIPER_DOF + 1)]
         # For about 25 ms after a reset the arm reports every joint at exactly zero
@@ -235,7 +242,7 @@ class PiperSdk:
 
     def joints_age(self) -> float:
         """How long since the joints last reported, in seconds."""
-        heard = self._heard.get("joint")
+        heard = self._heard.get("joint readings")
         return math.inf if heard is None else time.monotonic() - heard[1]
 
     def motors(self) -> tuple[list[float], list[float]]:
@@ -245,7 +252,7 @@ class PiperSdk:
             RuntimeError: If the motors stopped reporting.
         """
         report = self.sdk.GetArmHighSpdInfoMsgs()
-        self._check_fresh("motor", report.time_stamp)
+        self._check_fresh("motor readings", report.time_stamp)
         motors = [getattr(report, f"motor_{i}") for i in range(1, PIPER_DOF + 1)]
         return (
             [motor.motor_speed / SDK_PER_UNIT for motor in motors],
@@ -280,7 +287,7 @@ class PiperSdk:
             return
         age = now - heard[1]
         if age > _FEEDBACK_MAX_AGE_S:
-            raise RuntimeError(f"the Piper's {feedback}s have not reported for {age:.2f} s")
+            raise RuntimeError(f"the Piper has sent no {feedback} for {age:.2f} s")
 
 
 def _problem(state: Any) -> str | None:

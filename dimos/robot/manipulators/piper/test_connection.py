@@ -367,7 +367,7 @@ def test_a_silent_arm_is_a_fault_that_takes_no_joint_target_and_is_left_holding(
     r = rig()
     wait_until(lambda: bool(r.readings()), timeout=2.0)
     r.sdk.silent = True
-    wait_until(lambda: "have not reported" in r.last_error(), timeout=2.0)
+    wait_until(lambda: "has sent no" in r.last_error(), timeout=2.0)
     count = len(r.readings())
     sent = len(r.sdk.sent("JointCtrl"))
     with pytest.raises(RuntimeError, match="feedback failed"):
