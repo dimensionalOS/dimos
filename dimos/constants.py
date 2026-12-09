@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -54,8 +56,24 @@ HARNESS_STATE_DIR = STATE_DIR / "harness"
 WRITE_ROOT = DIMOS_PROJECT_ROOT if IS_CHECKOUT else STATE_DIR
 
 LOG_DIR = WRITE_ROOT / "logs"
+
+
+def _desktop_recordings_dir() -> str | None:
+    """`recordingsDir` of `DIMOS_APP`, the JSON Desktop starts every component with; None when absent or unreadable."""
+    try:
+        app = json.loads(os.environ.get("DIMOS_APP") or "{}")
+    except ValueError as error:
+        logging.getLogger(__name__).warning(
+            "DIMOS_APP is not JSON, so its recordingsDir is ignored: %s", error
+        )
+        return None
+    found = app.get("recordingsDir") if isinstance(app, dict) else None
+    return found if isinstance(found, str) and found else None
+
+
+# Desktop's recordings folder, else DIMOS_RECORDINGS_DIR, else the write root's
 RECORDINGS_DIR = Path(
-    os.environ.get("DIMOS_RECORDINGS_DIR") or WRITE_ROOT / "recordings"
+    _desktop_recordings_dir() or os.environ.get("DIMOS_RECORDINGS_DIR") or WRITE_ROOT / "recordings"
 ).expanduser()
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
