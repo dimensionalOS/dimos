@@ -494,41 +494,16 @@ mod tests {
     use crate::detect::tests::{
         gray, pinhole, render, settings, tilted_tag, HEIGHT, TAG_SIZE_M, WIDTH,
     };
-    use crate::lcm_msgs::builtin_interfaces::Time as VideoTime;
-    use rusty_h264_common::YuvFrame;
-    use rusty_h264_encoder::{Encoder, EncoderConfig};
-
-    /// A capture second of today's size, where an f64 of seconds no longer holds the nanoseconds.
-    const SEC: i32 = 1_765_300_000;
+    use crate::frames::tests::{h264, FRAME_NSEC, SEC};
 
     #[test]
     fn h264_packets_and_raw_images_both_come_out_as_tag_detections() {
         let info = pinhole();
         let truth = tilted_tag();
         let luma = render(&info, &truth);
-        // no lookahead, so each frame comes out of the encoder as it goes in, as from a camera
-        let mut config = EncoderConfig::new(WIDTH, HEIGHT);
-        config.lookahead = 0;
-        let mut encoder = Encoder::new(config).unwrap();
-        let picture = YuvFrame {
-            width: WIDTH,
-            height: HEIGHT,
-            y: luma.clone(),
-            u: vec![128; WIDTH * HEIGHT / 4],
-            v: vec![128; WIDTH * HEIGHT / 4],
-        };
         let mut decoder = VideoDecoder::new();
         let mut frames = Vec::new();
-        for i in 0..3 {
-            let packet = CompressedVideo {
-                timestamp: VideoTime {
-                    sec: SEC,
-                    nanosec: i * 33_000_000,
-                },
-                frame_id: "front_camera_optical".into(),
-                data: encoder.encode(&picture),
-                format: "h264".into(),
-            };
+        for packet in h264(WIDTH, HEIGHT, &vec![luma.clone(); 3], 0) {
             let decoded = decoder.decode(&packet).unwrap();
             frames.push(decoded.expect("one picture per packet").luma().unwrap());
         }
@@ -537,7 +512,7 @@ mod tests {
                 seq: 0,
                 stamp: Time {
                     sec: SEC,
-                    nsec: 99_000_000,
+                    nsec: 3 * FRAME_NSEC,
                 },
                 frame_id: "front_camera_optical".into(),
             },
@@ -556,7 +531,7 @@ mod tests {
             let (observations, _) = detector.detect(frame, &intrinsics).unwrap();
             let msg = detections_message(&observations, &frame.frame_id, &frame.stamp, TAG_SIZE_M);
             assert_eq!(msg.header.frame_id, "front_camera_optical");
-            let nsec = i as i32 * 33_000_000;
+            let nsec = i as i32 * FRAME_NSEC;
             assert_eq!(msg.header.stamp, Time { sec: SEC, nsec });
             assert_eq!(msg.detections.len(), 1);
             let tag = &msg.detections[0];
@@ -616,7 +591,7 @@ mod tests {
         assert!(detect(&other_size, Some(&camera)).is_none());
 
         let found = detect(&first, Some(&camera)).unwrap();
-        let tracked = detect(&gray(luma, 100, 33_000_000), Some(&camera)).unwrap();
+        let tracked = detect(&gray(luma, 100, FRAME_NSEC), Some(&camera)).unwrap();
         assert_eq!(found.header.frame_id, "calibrated");
         assert_eq!((found.detections.len(), tracked.detections.len()), (1, 1));
         assert_eq!((stats.frames, stats.whole_frames), (2, 1));

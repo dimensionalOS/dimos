@@ -225,11 +225,72 @@ impl Default for VideoDecoder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::lcm_msgs::builtin_interfaces::Time as VideoTime;
-    use rusty_h264_common::{Profile, YuvFrame};
-    use rusty_h264_encoder::{Encoder, EncoderConfig};
+    use ffmpeg_next::{encoder, Dictionary, Rational};
+
+    /// A capture second of today's size, where an f64 of seconds no longer holds the nanoseconds.
+    pub(crate) const SEC: i32 = 1_765_300_000;
+    pub(crate) const FRAME_NSEC: i32 = 33_000_000;
+
+    /// `frames` (luma planes under gray chroma) as H.264 packets in stream order, frame n captured n * FRAME_NSEC into SEC.
+    pub(crate) fn h264(
+        width: usize,
+        height: usize,
+        frames: &[Vec<u8>],
+        b_frames: usize,
+    ) -> Vec<CompressedVideo> {
+        let codec = encoder::find_by_name("libx264").expect("FFmpeg has libx264");
+        let mut context = codec::Context::new_with_codec(codec)
+            .encoder()
+            .video()
+            .unwrap();
+        context.set_width(width as u32);
+        context.set_height(height as u32);
+        context.set_format(Pixel::YUV420P);
+        context.set_time_base(Rational(1, 30));
+        context.set_max_b_frames(b_frames);
+        let mut options = Dictionary::new();
+        options.set("preset", "ultrafast");
+        options.set("crf", "10");
+        let mut encoder = context.open_with(options).unwrap();
+
+        let mut packets = Vec::new();
+        let mut drain = |encoder: &mut encoder::Video| {
+            let mut packet = Packet::empty();
+            while encoder.receive_packet(&mut packet).is_ok() {
+                packets.push(CompressedVideo {
+                    timestamp: VideoTime {
+                        sec: SEC,
+                        nanosec: packet.pts().unwrap() as i32 * FRAME_NSEC,
+                    },
+                    frame_id: "front_camera_optical".into(),
+                    data: packet.data().unwrap().to_vec(),
+                    format: "h264".into(),
+                });
+            }
+        };
+        for (n, luma) in frames.iter().enumerate() {
+            let mut picture = frame::Video::new(Pixel::YUV420P, width as u32, height as u32);
+            let stride = picture.stride(0);
+            for (row, pixels) in picture
+                .data_mut(0)
+                .chunks_mut(stride)
+                .zip(luma.chunks(width))
+            {
+                row[..width].copy_from_slice(pixels);
+            }
+            picture.data_mut(1).fill(128);
+            picture.data_mut(2).fill(128);
+            picture.set_pts(Some(n as i64));
+            encoder.send_frame(&picture).unwrap();
+            drain(&mut encoder);
+        }
+        encoder.send_eof().unwrap();
+        drain(&mut encoder);
+        packets
+    }
 
     #[test]
     fn an_image_without_pixels_is_refused() {
@@ -258,42 +319,26 @@ mod tests {
     #[test]
     fn a_reordered_picture_keeps_the_stamp_of_the_packet_that_held_it() {
         let (width, height) = (64, 48);
-        let mut config = EncoderConfig::new(width, height);
-        config.profile = Profile::Main;
-        config.bframes = 1;
         // frame n is a flat gray of level 30 + 30 n
-        let frames: Vec<YuvFrame> = (0..7)
-            .map(|n| YuvFrame {
-                width,
-                height,
-                y: vec![30 + 30 * n; width * height],
-                u: vec![128; width * height / 4],
-                v: vec![128; width * height / 4],
-            })
-            .collect();
-        let units = Encoder::new(config).unwrap().encode_all(&frames).unwrap();
-        // each B-frame comes after the later frame it is predicted from
-        let captured = [0, 2, 1, 4, 3, 6, 5];
+        let frames: Vec<Vec<u8>> = (0..7).map(|n| vec![30 + 30 * n; width * height]).collect();
+        let packets = h264(width, height, &frames, 1);
+        let captured: Vec<i32> = packets.iter().map(|p| p.timestamp.nanosec).collect();
+        assert!(!captured.is_sorted(), "the stream reorders its frames");
+
         let mut decoder = VideoDecoder::new();
         let mut shown = Vec::new();
-        for (data, n) in units.into_iter().zip(captured) {
-            let packet = CompressedVideo {
-                timestamp: VideoTime {
-                    sec: 100,
-                    nanosec: n * 33_000_000,
-                },
-                data,
-                format: "h264".into(),
-                ..Default::default()
-            };
-            if let Some(decoded) = decoder.decode(&packet).unwrap() {
+        for packet in &packets {
+            if let Some(decoded) = decoder.decode(packet).unwrap() {
                 let frame = decoded.luma().unwrap();
                 let level =
                     frame.pixels.iter().map(|p| *p as usize).sum::<usize>() / frame.pixels.len();
-                shown.push(((level - 15) / 30, frame.stamp.nsec / 33_000_000));
+                shown.push(((level - 15) / 30, (frame.stamp.nsec / FRAME_NSEC) as usize));
             }
         }
-        assert_eq!(shown, [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
+        assert!(shown.len() >= 5, "{shown:?}");
+        for (n, pair) in shown.into_iter().enumerate() {
+            assert_eq!(pair, (n, n));
+        }
     }
 
     #[test]

@@ -25,10 +25,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "syn
 tracing = "0.1"
 validator = { version = "0.21", features = ["derive"] }
 
-[dev-dependencies]
-rusty_h264-common = "=0.17.4"
-rusty_h264-encoder = "=0.17.4"
-
 [profile.release]
 lto = "thin"
 codegen-units = 1
