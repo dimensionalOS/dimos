@@ -91,6 +91,8 @@
                     dimos-module-macros = _: { inherit src; workspace_member = "native/rust/dimos-module-macros"; };
                     # Its tests' messages! find dimos/messages by walking up from the crate.
                     dimos-module = _: { inherit src; workspace_member = "native/rust/dimos-module"; };
+                    # Its messages! reads ../../../dimos/messages too.
+                    dimos-hardware-loader = _: { inherit src; workspace_member = "native/rust/dimos-hardware-loader"; };
                   };
                 }) (crate // pkgs.lib.optionalAttrs
                   (mode != null && builtins.elem crate.crateName firstParty)

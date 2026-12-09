@@ -107,7 +107,6 @@ class TfModule(Module):
             "tf": {
                 "frames": self.tf_frames,
                 "edges": sorted(self.tf_edge_ids),
-                "dropped_edges": sorted(self.tf_dropped_edge_ids),
                 "skip_tf_checks": self.config.skip_tf_checks,
             }
         }
@@ -117,11 +116,6 @@ class TfModule(Module):
         """The declared edges as (parent frame id, child frame id)."""
         frames = self.tf_frames
         return frozenset((frames[parent], frames[child]) for parent, child in self.config.tf_edges)
-
-    @cached_property
-    def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
-        """Edges its publishes silently leave out instead of refusing; none unless a subclass says so."""
-        return frozenset()
 
     @cached_property
     def tf_frames(self) -> dict[str, str]:
@@ -224,25 +218,17 @@ class TfModule(Module):
         return TF(
             port,
             edges=self.tf_edge_ids,
-            dropped=self.tf_dropped_edge_ids,
             frames=self.tf_frames.values(),
             module_name=self.config.instance_name or type(self).__name__,
         )
 
 
 class _DeclaredEdgesIO(IO[TFMessage]):
-    """A TfModule's ``tf`` port: its dropped edges are left out, and publishing any other edge outside its ``tf_edges`` raises."""
+    """A TfModule's ``tf`` port: publishing an edge outside its ``tf_edges`` raises."""
 
     owner: TfModule
 
     def publish(self, msg: TFMessage) -> None:
-        dropped = self.owner.tf_dropped_edge_ids
-        if dropped:
-            kept = [t for t in msg.transforms if (t.frame_id, t.child_frame_id) not in dropped]
-            if len(kept) < len(msg.transforms):
-                if not kept:
-                    return
-                msg = TFMessage(*kept)
         for t in msg.transforms:
             if (t.frame_id, t.child_frame_id) not in self.owner.tf_edge_ids:
                 raise ValueError(

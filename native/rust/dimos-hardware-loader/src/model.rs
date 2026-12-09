@@ -347,10 +347,6 @@ impl JointPoser {
         }
         edges
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.joints.is_empty()
-    }
 }
 
 /// A HardwareModule's USD and config: what it names its frames, the edges it publishes and the files it provides.
@@ -791,7 +787,12 @@ def Xform "bot"
             attached_to: None,
         };
         let poser = hardware.joint_poser(&["arm_joint".to_string()]).unwrap();
-        assert!(hardware.joint_poser(&[]).unwrap().is_empty());
+        // Naming no joint poses none, even from a reading of all of them.
+        assert!(hardware
+            .joint_poser(&[])
+            .unwrap()
+            .pose(&["arm/arm_joint".to_string()], &[1.0])
+            .is_empty());
         let edges = poser.pose(
             &["arm/arm_joint".to_string()],
             &[std::f64::consts::FRAC_PI_2],

@@ -16,7 +16,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cache, cached_property
@@ -30,7 +30,7 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule
 from dimos.core.stream import In, Out
-from dimos.core.tf_module import TfModule, TfModuleConfig, mixed_in
+from dimos.core.tf_module import TfModule, TfModuleConfig, _DeclaredEdgesIO, mixed_in
 from dimos.hardware.hardware_files import HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -38,6 +38,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.protocol.tf.tf import TF
 from dimos.protocol.tf.utils import check_frame_path
 from dimos.robot.assets.model import JointDescription, TfEdge, UsdModel
 from dimos.utils.logging_config import setup_logger
@@ -298,6 +299,19 @@ class HardwareModule(TfModule):
     # Set on stop, so a skeleton check that finishes later announces nothing.
     _hardware_files_stopped: threading.Event
 
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.tf = _KeptEdgesIO(TFMessage, "tf", self)
+
+    def _create_tfbuffer(self, port: Any) -> TF:
+        return _KeptEdgesTF(
+            port,
+            dropped=self.tf_dropped_edge_ids,
+            edges=self.tf_edge_ids,
+            frames=self.tf_frames.values(),
+            module_name=self.config.instance_name or type(self).__name__,
+        )
+
     @classmethod
     def attach(cls, mount: Mount, **kwargs: Any) -> "Blueprint":
         """This hardware on ``mount`` (``Robot.mounts.<name>``), under the mount's name (``<name>/<module>``), which is the mount's tf frame."""
@@ -416,6 +430,11 @@ class HardwareModule(TfModule):
         """A native process's hardware section (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``): what it reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
         config = self.config
         return {
+            # The tf section as TfModule sends it, plus the edges its Rust tf leaves out.
+            "tf": {
+                **TfModule.native_launch_section(self)["tf"],
+                "dropped_edges": sorted(self.tf_dropped_edge_ids),
+            },
             "hardware": {
                 "usd": config.usd.usd,
                 "asset_root": None
@@ -430,7 +449,7 @@ class HardwareModule(TfModule):
                 "tf_frames_local": list(config.tf_frames_local.items()),
                 "mounts": list(self.mounts.roles().items()),
                 "publish_dynamic_tf": config.publish_dynamic_tf,
-            }
+            },
         }
 
     def publish_static_tf(self) -> None:
@@ -592,6 +611,34 @@ class HardwareModule(TfModule):
 
 
 _NativeClass = TypeVar("_NativeClass", bound=type[NativeModule])
+
+
+def _kept(transforms: Iterable[Transform], dropped: frozenset[tuple[str, str]]) -> list[Transform]:
+    return [t for t in transforms if (t.frame_id, t.child_frame_id) not in dropped]
+
+
+class _KeptEdgesIO(_DeclaredEdgesIO):
+    """A HardwareModule's ``tf`` port: the moving joints publish_dynamic_tf does not name are left out, silently."""
+
+    owner: "HardwareModule"
+
+    def publish(self, msg: TFMessage) -> None:
+        kept = _kept(msg.transforms, self.owner.tf_dropped_edge_ids)
+        if kept:
+            super().publish(msg if len(kept) == len(msg.transforms) else TFMessage(*kept))
+
+
+class _KeptEdgesTF(TF):
+    """A HardwareModule's ``tfbuffer``: it leaves out the same edges as its ``tf`` port."""
+
+    def __init__(self, *args: Any, dropped: frozenset[tuple[str, str]], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._dropped = dropped
+
+    def publish(self, *transforms: Transform) -> None:
+        kept = _kept(transforms, self._dropped)
+        if kept:
+            super().publish(*kept)
 
 
 def native_hardware_module(cls: _NativeClass) -> _NativeClass:

@@ -16,6 +16,9 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+// `lcm_msgs`: the joint_state a hardware module poses its moving joints from.
+dimos_module::messages!(dir = "../../../dimos/messages", sensor_msgs::JointState);
+
 mod assets;
 pub mod fetch;
 mod files;

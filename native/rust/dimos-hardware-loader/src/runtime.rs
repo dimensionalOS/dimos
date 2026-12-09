@@ -30,9 +30,9 @@ use dimos_module::tf::{Tf, Transform};
 use dimos_module::time;
 use dimos_module::{Builder, Input, ModuleTrait, Output, TraitRuntime, TraitStart};
 
+use crate::lcm_msgs::sensor_msgs::JointState;
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
 use crate::{Hardware, HardwareFiles, HardwareUsd, JointPoser, TfEdge};
-use dimos_module::lcm_msgs::sensor_msgs::JointState;
 
 /// The stream a hardware module publishes its joint positions on, which publish_dynamic_tf poses.
 const JOINT_STATE_STREAM: &str = "joint_state";

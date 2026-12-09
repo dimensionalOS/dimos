@@ -14,7 +14,6 @@
 
 /// dimos-module generates these (and what they include); everyone else re-exports them so they fit its APIs.
 const DIMOS_MODULE_MESSAGES: &[&str] = &[
-    "sensor_msgs.JointState",
     "sensor_msgs.PointCloud2",
     "std_msgs.String",
     "std_msgs.Time",
