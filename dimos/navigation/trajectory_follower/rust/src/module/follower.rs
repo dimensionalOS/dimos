@@ -21,10 +21,10 @@ use std::time::{Duration, Instant};
 
 use crate::geom::angle_diff;
 use crate::hinted::update as hinted_update;
-use crate::lcm_msgs::std_msgs::Bool;
-use dimos_local_planner::lcm_msgs::geometry_msgs::Twist;
-use dimos_local_planner::lcm_msgs::nav_msgs::Path;
 use dimos_local_planner::planner::Emb;
+use dimos_module::lcm_msgs::geometry_msgs::Twist;
+use dimos_module::lcm_msgs::nav_msgs::Path;
+use dimos_module::lcm_msgs::std_msgs::Bool;
 use dimos_module::{native_config, Input, Module, Output, Tf};
 // serde derives come in through #[native_config]
 use tracing::info;

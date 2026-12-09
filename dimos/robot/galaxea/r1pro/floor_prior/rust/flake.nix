@@ -20,7 +20,7 @@
   };
 
   # packages.default: Metal on a Mac, CPU elsewhere. packages.tensorrt (Linux): TensorRT on an NVIDIA GPU, as depth2depth_cloud.
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, depth2depth, dimos-depth2depth-cloud, ... }@inputs:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, depth2depth, dimos-depth2depth-cloud }:
     flake-utils.lib.eachSystem [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ] (system:
       let
         pkgs = import nixpkgs {
@@ -35,25 +35,14 @@
         cudaPackages = if system == "aarch64-linux" then pkgs.cudaPackages_12_6 else pkgs.cudaPackages_12_8;
 
         name = "dimos-r1pro-floor-prior";
-        here = "dimos/robot/galaxea/r1pro/floor_prior/rust";
+        here = "robot/galaxea/r1pro/floor_prior/rust";
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
-        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
-        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
-          let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
-          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
-        # The two crates and the .lcm files at their repo-relative places, so the path dependency and messages!' dir resolve.
+        # The two crates at their repo-relative places, so the path dependency resolves.
         src = pkgs.runCommand "${name}-src" { } ''
-          mkdir -p $out/${here} $out/dimos/perception/depth2depth_cloud
+          mkdir -p $out/${here} $out/perception/depth2depth_cloud
           cp -r ${own}/. $out/${here}
-          cp -r ${dimos-depth2depth-cloud} $out/dimos/perception/depth2depth_cloud/rust
-          chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
-          ${addMessages "$out/dimos/messages" dimos-depth2depth-cloud.inputs}
+          cp -r ${dimos-depth2depth-cloud} $out/perception/depth2depth_cloud/rust
         '';
-        # messages!' dir points outside a crate's folder, so these crates build from the whole src.
-        wholeSrc = { ${name} = here; dimos-depth2depth-cloud = "dimos/perception/depth2depth_cloud/rust"; };
-        fromWholeSrc = crate: pkgs.lib.optionalAttrs (wholeSrc ? ${crate.crateName}) { inherit src; workspace_member = wholeSrc.${crate.crateName}; };
         generated = crate2nix.tools.${system}.generatedCargoNix {
           inherit name src;
           cargoToml = "${here}/Cargo.toml";
@@ -73,7 +62,7 @@
               };
               depth2depth = depth2depth.lib.crateOverride { inherit pkgs cudaPackages; };
             };
-          }) (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
+          }) (crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
             release = false;
             extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
           } // pkgs.lib.optionalAttrs (mode == "lint") {

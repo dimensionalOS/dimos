@@ -2,9 +2,8 @@
 """Relock every module onto the pushed revision that holds this commit's shared code.
 
 The shared code lives in this repository: native/cpp is a flake input of the C++
-modules, native/rust/dimos-module a git dependency of the rust ones, and each
-dimos/messages .lcm file a rust module uses is a flake input of its own (a raw
-GitHub URL at a revision, written in flake.nix, so this script moves the revision). A change
+modules, native/rust/dimos-module a git dependency of the rust ones, and
+dimos/messages is built into dimos-module's macro crate. A change
 there lands while every module still pins the revision before it, and the modules
 keep building against the older code.
 
@@ -185,48 +184,11 @@ def _in_repo_inputs(nodes: dict) -> dict[str, dict]:
     return found
 
 
-# lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/<sha>/dimos/messages/geometry_msgs/Pose.lcm"; ... }
-_FILE_INPUT = re.compile(
-    rf'"file\+https://raw\.githubusercontent\.com/{OWNER}/{NAME}/(?P<rev>[0-9a-f]{{40}})/(?P<path>[^"]+)"'
-)
-
-
-def stale_file_inputs(flake: Path) -> list[str]:
-    """Repo files a flake pins by URL whose pinned content is not the content in this commit."""
-    if not flake.is_file():
-        return []
-    return [
-        m["path"]
-        for m in _FILE_INPUT.finditer(flake.read_text())
-        if tree_at(m["rev"], m["path"]) != tree_at("HEAD", m["path"])
-    ]
-
-
-def repin_file_inputs(flake: Path) -> list[str]:
-    """Move each stale file URL in flake.nix to the nearest pushed commit holding this commit's file. Returns failures."""
-    stale = set(stale_file_inputs(flake))
-    if not stale:
-        return []
-    failures = []
-
-    def repin(m: re.Match[str]) -> str:
-        if m["path"] not in stale:
-            return m[0]
-        rev = pushed_revision_holding((m["path"],))
-        if rev is None:
-            failures.append(_unpushed(flake, m["path"]))
-            return m[0]
-        return m[0].replace(m["rev"], rev)
-
-    flake.write_text(_FILE_INPUT.sub(repin, flake.read_text()))
-    return failures
-
-
 def stale_flake_inputs(lock: Path) -> list[str]:
     """In-repo inputs whose pinned tree is not the tree in this commit."""
-    stale = stale_file_inputs(lock.with_name("flake.nix"))
     if not lock.is_file():
-        return stale
+        return []
+    stale = []
     for name, node in _in_repo_inputs(json.loads(lock.read_text()).get("nodes", {})).items():
         subdir = node["locked"]["dir"]
         pinned = tree_at(node["locked"]["rev"], subdir)
@@ -238,7 +200,7 @@ def stale_flake_inputs(lock: Path) -> list[str]:
 def relock_flake(lock: Path) -> tuple[Path, bool, list[str]]:
     """Pin one lock's in-repo inputs to this commit's tree, then lock any input it lacks. Returns (lock, changed, failures)."""
     before = lock.read_text() if lock.is_file() else None
-    failures, overrides = repin_file_inputs(lock.with_name("flake.nix")), []
+    failures, overrides = [], []
     if before is not None:
         stale = set(stale_flake_inputs(lock))
         for name, node in _in_repo_inputs(json.loads(before)["nodes"]).items():
@@ -280,6 +242,16 @@ def _crate_dirs() -> dict[str, str]:
         if name:
             dirs[name] = Path(p).parent.as_posix()
     return dirs
+
+
+# dimos-module-macros/build.rs embeds every .lcm file, so that folder is part of the crate.
+_ALSO_BUILT_FROM = {"dimos-module-macros": ("dimos/messages",)}
+
+
+def _crate_trees(name: str) -> tuple[str, ...]:
+    """The repo-relative directories a crate of this repository is built from; empty for an unknown crate."""
+    subdir = _crate_dirs().get(name)
+    return (subdir, *_ALSO_BUILT_FROM.get(name, ())) if subdir else ()
 
 
 def _git_packages(lock: Path) -> list[tuple[str, str, str]]:
@@ -339,9 +311,11 @@ def _stale_pin(manifest: Path, lock: Path) -> list[str]:
     for name, _, rev in _pinned_crates(lock):
         if rev not in revs:
             stale.append(f"{name}: Cargo.lock pins {rev[:10]}, Cargo.toml another revision")
-        subdir = _crate_dirs().get(name)
-        pinned = tree_at(rev, subdir) if subdir else None
-        if subdir is None or (pinned is not None and pinned != tree_at("HEAD", subdir)):
+        subdirs = _crate_trees(name)
+        pinned = {subdir: tree_at(rev, subdir) for subdir in subdirs}
+        if not subdirs or any(
+            tree is not None and tree != tree_at("HEAD", subdir) for subdir, tree in pinned.items()
+        ):
             stale.append(f"{name} @ {rev[:10]}")
     return stale
 
@@ -378,7 +352,7 @@ def relock_cargo(manifest: Path) -> tuple[Path, bool, list[str]]:
     if _stale_pin(manifest, lock):
         names = [m.group("name") for m in _GIT_DEP.finditer(manifest.read_text())]
         crates = {name for name, _, _ in _pinned_crates(lock)} | set(names)
-        subdirs = tuple(sorted(d for d in (_crate_dirs().get(c) for c in crates) if d))
+        subdirs = tuple(sorted({d for c in crates for d in _crate_trees(c)}))
         rev = pushed_revision_holding(subdirs)
         if rev is None:
             return manifest, False, [_unpushed(manifest, " and ".join(subdirs))]

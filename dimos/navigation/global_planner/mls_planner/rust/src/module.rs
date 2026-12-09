@@ -23,15 +23,15 @@ use crate::goal_status::{
     StatusReporter, HEADING_NOT_REACHED, NO_GOAL_FRAME, NO_POSE, NO_PROGRESS, NO_SAFE_PATH,
     PREEMPT_CANCELED, PREEMPT_REPLACED,
 };
-use crate::lcm_msgs::actionlib_msgs::GoalStatus;
-use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion};
-use crate::lcm_msgs::nav_msgs::Path;
-use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::mls_planner::{ms_since, Config, Plan, Planner, RegionBounds, DEBUG_LOG_PERIOD};
 use crate::planner::snap_pose_to_cell;
 use crate::region_viz::{pack_cell, Cell, RegionUpdate, RegionViz, Segment};
 use crate::voxel::{surface_point_xyz, voxelize, VoxelKey, Xyz};
+use dimos_module::lcm_msgs::actionlib_msgs::GoalStatus;
+use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion};
+use dimos_module::lcm_msgs::nav_msgs::Path;
+use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::nalgebra::Vector3;
 use dimos_module::time::now;
 use dimos_module::{

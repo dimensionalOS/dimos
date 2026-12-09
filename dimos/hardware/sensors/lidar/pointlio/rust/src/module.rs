@@ -19,11 +19,13 @@ use dimos_module::{native_config, Input, Module, Output, Tf, Transform};
 
 /// The driver publishes linear acceleration in m/s^2; Point-LIO wants it in g.
 const GRAVITY_MS2: f64 = 9.80665;
-use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Twist, TwistWithCovariance};
-use crate::lcm_msgs::geometry_msgs::{Quaternion as QuatMsg, Vector3};
-use crate::lcm_msgs::nav_msgs::Odometry;
-use crate::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
-use crate::lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::geometry_msgs::{
+    Point, Pose, PoseWithCovariance, Twist, TwistWithCovariance,
+};
+use dimos_module::lcm_msgs::geometry_msgs::{Quaternion as QuatMsg, Vector3};
+use dimos_module::lcm_msgs::nav_msgs::Odometry;
+use dimos_module::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use pointlio_core::{LivoxPoint, PointLio, PointXYZI};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;

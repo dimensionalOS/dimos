@@ -14,13 +14,13 @@
 
 //! Mid-360 native module: packet source -> pipeline -> PointCloud2/Imu.
 
-use crate::lcm_msgs::geometry_msgs::{Quaternion, Vector3};
-use crate::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
-use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::live::{LiveConfig, LiveSource, Ports};
 use crate::pcap::PcapSource;
 use crate::pipeline::{Frame, ImuRecord, PacketSource, Pipeline};
 use crate::wire::{DataPacket, DataType};
+use dimos_module::lcm_msgs::geometry_msgs::{Quaternion, Vector3};
+use dimos_module::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
+use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::{native_config, Module, Output};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
