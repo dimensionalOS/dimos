@@ -47,7 +47,47 @@ def _module(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
         "name": atom.name,
         "class": cls,
         "module": registry_names.get(cls, atom.module.__name__),
+        "streams": [
+            {"name": stream.name, "type": type_name(stream.type), "direction": stream.direction}
+            for stream in atom.streams
+        ],
+        "config": _shown(atom.kwargs),
     }
+
+
+def _shown(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Values the blueprint sets, as JSON, a secret one as •••."""
+    from experimental.gateway.introspect import (
+        catalog_value,
+        is_secret_name,
+        jsonable,
+        secret_value,
+    )
+
+    return {
+        key: constants.HIDDEN
+        if is_secret_name(key) or secret_value(value)
+        else jsonable(catalog_value(value)[0])
+        for key, value in values.items()
+    }
+
+
+def _global_config(fragment: Any) -> dict[str, Any]:
+    """The global config a fragment sets outside its choices: its parts' in order, then its own .global_config() calls."""
+    from dimos.core.coordination.blueprints import Blueprint
+
+    blueprint_kind, choice_kind = _kinds()
+    if isinstance(fragment, blueprint_kind):
+        return dict(fragment.global_config_overrides)
+    if choice_kind is not None and isinstance(fragment, choice_kind):
+        return {}
+    found: dict[str, Any] = {}
+    for child in fragment.blueprints:
+        found |= _global_config(child)
+    for operation in getattr(fragment, "_operations", ()):
+        if operation.method is Blueprint.global_config:
+            found |= dict(operation.kwargs)
+    return found
 
 
 def _registry_names() -> dict[str, str]:
@@ -89,7 +129,11 @@ def _choice(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
         modules, choices = _parts(fragment, registry_names)
         options.append(
             {"value": value, "label": value, "description": None}
-            | {"modules": modules, "choices": choices}
+            | {
+                "modules": modules,
+                "global_config": _shown(_global_config(fragment)),
+                "choices": choices,
+            }
         )
     return {
         "id": atom.name,
@@ -117,7 +161,12 @@ def every_atom(fragment: Any) -> Iterator[Any]:
 def describe(name: str, blueprint: Any) -> dict[str, Any]:
     """A blueprint as an option with no parent: its own modules and its choices."""
     modules, choices = _parts(blueprint, _registry_names())
-    return {"name": name, "modules": modules, "choices": choices}
+    return {
+        "name": name,
+        "modules": modules,
+        "global_config": _shown(_global_config(blueprint)),
+        "choices": choices,
+    }
 
 
 def every_choice(choices: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:

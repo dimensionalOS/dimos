@@ -116,8 +116,24 @@ BlueprintModule = TypedDict(
 with_config(CONFIG)(BlueprintModule)
 
 
-ChoiceModule = TypedDict("ChoiceModule", {"name": str, "class": str, "module": str})
-"""A module instance an option (or the blueprint itself) adds: its name in the blueprint, class and registry name."""
+class ChoiceStream(Body):
+    name: str
+    type: str
+    direction: str
+
+
+ChoiceModule = TypedDict(
+    "ChoiceModule",
+    {
+        "name": str,
+        "class": str,
+        "module": str,
+        "streams": NotRequired[list[ChoiceStream]],
+        # the config the blueprint gives it (a secret as •••); its other fields keep their defaults
+        "config": NotRequired[dict[str, Any]],
+    },
+)
+"""A module instance an option (or the blueprint itself) adds: its name in the blueprint, class, registry name, streams and config."""
 with_config(CONFIG)(ChoiceModule)
 
 
@@ -128,6 +144,8 @@ class ChoiceOption(Body):
     label: str
     description: str | None
     modules: list[ChoiceModule]
+    # the global config this option sets (a secret as •••), on top of the blueprint's
+    global_config: NotRequired[dict[str, Any]]
     choices: list[Choice]
 
 

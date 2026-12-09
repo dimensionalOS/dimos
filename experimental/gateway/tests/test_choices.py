@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.robot.all_blueprints import all_blueprints
 from experimental.gateway import annotations as annotation_file, catalog, choices
@@ -75,6 +75,32 @@ ROBOT = autoconnect(
 )
 
 
+class CameraConfig(ModuleConfig):
+    mode: str = "photo"
+    api_key: str = ""
+
+
+class Camera(Module):
+    config: CameraConfig
+    image: Out[int]
+
+
+# each option's own config: a real camera's (inner .global_config() first, the option's own after) or the sim's
+CAMERA_ROBOT = autoconnect(
+    Driver.blueprint(),
+    ChoiceAtom(
+        name="camera",
+        default="real",
+        choices={
+            "real": autoconnect(
+                Camera.blueprint(mode="video", api_key="s3cret").global_config(n_workers=9)
+            ).global_config(n_workers=3, robot_ip="10.0.0.2"),
+            "sim": Camera.blueprint().global_config(simulation=True),
+        },
+    ),
+).global_config(n_workers=2)
+
+
 def names(found: dict[str, Any]) -> list[str]:
     return [module["name"] for module in found["modules"]]
 
@@ -85,7 +111,7 @@ def tree() -> dict[str, Any]:
 
 
 def test_the_tree_is_uniform_a_blueprint_is_an_option_with_no_parent(tree: dict[str, Any]) -> None:
-    assert set(tree) == {"name", "modules", "choices"}
+    assert set(tree) == {"name", "modules", "global_config", "choices"}
     assert names(tree) == ["driver", "keyboard"]
     navigation = tree["choices"][0]
     assert (navigation["id"], navigation["default"]) == ("navigation", "on")
@@ -95,6 +121,24 @@ def test_the_tree_is_uniform_a_blueprint_is_an_option_with_no_parent(tree: dict[
     odometry = on["choices"][0]
     assert (odometry["id"], odometry["default"]) == ("odometry", "lio")
     assert [names(option) for option in odometry["options"]] == [["lidar", "lio"], ["driver"]]
+
+
+def test_each_option_says_its_modules_streams_config_and_global_config() -> None:
+    tree = choices.describe("camera-robot", CAMERA_ROBOT)
+    assert tree["global_config"] == {"n_workers": 2}
+    assert tree["modules"][0]["streams"] == [
+        {"name": "odometry", "type": "int", "direction": "out"},
+        {"name": "cmd_vel", "type": "int", "direction": "in"},
+    ]
+    real, sim = tree["choices"][0]["options"]
+    assert real["global_config"] == {"n_workers": 3, "robot_ip": "10.0.0.2"}
+    assert sim["global_config"] == {"simulation": True}
+    camera = real["modules"][0]
+    assert camera["streams"] == [{"name": "image", "type": "int", "direction": "out"}]
+    # a secret never leaves the robot
+    assert camera["config"] == {"mode": "video", "api_key": "•••"}
+    assert sim["modules"][0]["config"] == {}
+    assert json.loads(json.dumps(tree)) == tree
 
 
 def test_each_choice_keeps_its_own_default_and_nested_ones_apply_only_when_picked(
