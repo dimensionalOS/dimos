@@ -44,11 +44,8 @@ TASKS = Path(__file__).with_name("robolab_tasks.json")
 BLUEPRINT = ["droid-robolab-sim", "droid-robolab-graspgenx"]
 GUIDANCE = (
     "You control a Franka Panda arm with a Robotiq parallel gripper, and a fixed RGB-D camera "
-    "over the robot's left shoulder. Find objects with the localize module, get grasps for an "
-    "object's point cloud from a grasp module, and move the arm and gripper through the "
-    "manipulation module. If localize finds nothing, name the object by colour and shape, "
-    "e.g. 'green cylinder'. Use only the camera and these modules. Do not read RoboLab's files "
-    "or results, the recordings (memory.db), or any files under data/."
+    "over the robot's left shoulder. See the scene only through that camera. Do not read "
+    "RoboLab's files or results, the recordings (memory.db), or any files under data/."
 )
 AGENT_S = 1200.0
 STARTUP_S = 300.0
