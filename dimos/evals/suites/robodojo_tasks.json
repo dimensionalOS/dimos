@@ -1,0 +1,434 @@
+[
+  {
+    "task": "align_blocks",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 200,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "arrange_largest_number",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 1050,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "arrange_largest_number_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 1050,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "build_tower",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 1050,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "classify_objects",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 1100,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "classify_objects_by_language",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 1100,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "cover_blocks",
+    "dimension": "memory",
+    "random_layout": false,
+    "step_limit": 800,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "deposit_coin",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 300,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "fasten_screws",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 1900,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "fill_egg_holder",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 700,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "fill_pen_holder",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 1100,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "fold_clothes",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 500,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "fold_clothes_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 500,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "general_pickup",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 200,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "hang_mugs",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 800,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "hang_mugs_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 800,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "imitate_sorting_sequence",
+    "dimension": "memory",
+    "random_layout": false,
+    "step_limit": 1600,
+    "episodes": 50,
+    "robot_config": "dual_x5_and_franka_competition"
+  },
+  {
+    "task": "insert_key",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 300,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "insert_tubes",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 500,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "make_kong",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 600,
+    "episodes": 50,
+    "robot_config": "dual_x5_and_franka_competition"
+  },
+  {
+    "task": "make_toast",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 1400,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "make_toast_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 1400,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "match_and_pick_from_conveyor",
+    "dimension": "memory",
+    "random_layout": false,
+    "step_limit": 700,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "organize_table",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 1000,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "pack_objects_into_box",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 1300,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "pack_objects_into_box_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 1300,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "pick_from_conveyor_by_image",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 700,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "play_stacking_toy",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 1200,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "play_tic_tac_toe",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 1100,
+    "episodes": 50,
+    "robot_config": "dual_x5_and_franka_competition"
+  },
+  {
+    "task": "play_Xylophone",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 500,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "plug_in_charger",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 400,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "pour_balls_into_vase",
+    "dimension": "precision",
+    "random_layout": false,
+    "step_limit": 600,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "pour_by_language",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 800,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "pour_liquid_into_cup",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 400,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "pour_liquid_into_cup_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 400,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "press_by_number",
+    "dimension": "memory",
+    "random_layout": false,
+    "step_limit": 700,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "push_T",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 600,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "push_T_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 600,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "put_bottles_into_dustbin",
+    "dimension": "long-horizon",
+    "random_layout": false,
+    "step_limit": 700,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "solve_equation",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 300,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "sort_nesting_dolls_by_size",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 1050,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "sort_nesting_dolls_by_size_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 1050,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "stack_blocks",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 550,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "stack_blocks_by_language",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 400,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "stack_blocks_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 550,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "stack_bowls",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 800,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "stack_bowls_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 800,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "store_laptop_and_headphones",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 800,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "store_laptop_and_headphones_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 800,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "store_tools_in_toolbox",
+    "dimension": "open",
+    "random_layout": false,
+    "step_limit": 900,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "swap_blocks",
+    "dimension": "memory",
+    "random_layout": false,
+    "step_limit": 700,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "swap_T",
+    "dimension": "memory",
+    "random_layout": false,
+    "step_limit": 400,
+    "episodes": 50,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "sweep_blocks",
+    "dimension": "generalization",
+    "random_layout": false,
+    "step_limit": 1000,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  },
+  {
+    "task": "sweep_blocks_random",
+    "dimension": "generalization",
+    "random_layout": true,
+    "step_limit": 1000,
+    "episodes": 25,
+    "robot_config": "dual_x5"
+  }
+]
