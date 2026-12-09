@@ -86,6 +86,20 @@ OPERATIONS = (
 ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
 
 
+class UnsupportedError(TypeError):
+    """The blueprint holds something this serializer doesn't know (a node kind, a call, a field or a value): it needs explicit support."""
+
+
+def _check_fields(item: Any) -> None:
+    """Raise when a blueprint dataclass stores a field FIELDS doesn't name: a field dimos added that isn't served yet."""
+    known = set(FIELDS.get(type(item).__name__, {})) | {
+        field for owner, field in NOT_SERIALIZED if owner == type(item).__name__
+    }
+    unknown = sorted({field.name for field in dataclasses.fields(item)} - known)
+    if unknown:
+        raise UnsupportedError(f"no serialization for {type(item).__name__}'s {', '.join(unknown)}")
+
+
 def _path(kind: Any) -> str:
     from experimental.gateway.introspect import type_name
 
@@ -102,10 +116,16 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
     """Any value as JSON: plain JSON as is, the rest tagged with its type ($type, $class, $function); a secret key's value as •••."""
     from pydantic import BaseModel
 
-    if value is None or isinstance(value, (bool, int, str)):
+    if isinstance(value, enum.Enum):
+        return {"$type": _path(type(value)), "value": tagged(value.value, within)}
+    if value is None or type(value) in (bool, int, str):
         return value
-    if isinstance(value, float):
+    if type(value) is float:
         return value if math.isfinite(value) else {"$type": "float", "repr": repr(value)}
+    plain = next((kind for kind in (bool, int, float, str) if isinstance(value, kind)), None)
+    if plain is not None:
+        # a subclass of a JSON type (numpy's float64, a str-based name): its type, and its plain value
+        return {"$type": _path(type(value)), "value": tagged(plain(value), within)}
     # a value inside itself is shown by its repr
     if id(value) in within:
         return {"$type": _path(type(value)), "repr": ADDRESS.sub("", repr(value))}
@@ -119,8 +139,6 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
 
     if isinstance(value, type):
         return {"$class": _path(value)}
-    if isinstance(value, enum.Enum):
-        return {"$type": _path(type(value)), "value": deeper(value.value)}
     if isinstance(value, Path):
         from experimental.gateway.introspect import catalog_value
 
@@ -168,7 +186,9 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
     if attributes:
         # a plain object (a message, a pose): its public attributes
         return {"$type": _path(type(value)), "fields": fields(attributes)}
-    return {"$type": _path(type(value)), "repr": ADDRESS.sub("", repr(value))}
+    raise UnsupportedError(
+        f"no serialization for a {_path(type(value))} value: {ADDRESS.sub('', repr(value))[:200]}"
+    )
 
 
 def _attributes(value: Any) -> dict[str, Any]:
@@ -176,11 +196,8 @@ def _attributes(value: Any) -> dict[str, Any]:
     names = [
         name
         for cls in type(value).__mro__
-        for name in (
-            [cls.__slots__]
-            if isinstance(getattr(cls, "__slots__", ()), str)
-            else getattr(cls, "__slots__", ())
-        )
+        for slots in [getattr(cls, "__slots__", ())]
+        for name in ([slots] if isinstance(slots, str) else slots)
     ]
     names += list(getattr(value, "__dict__", {}))
     found = {}
@@ -195,13 +212,10 @@ def _attributes(value: Any) -> dict[str, Any]:
 
 @functools.cache
 def _config_fields(module: type) -> dict[str, Any]:
-    """The module's config fields: type, default, description, whether secret (a secret's default as •••)."""
+    """The module's config fields: type, default, description, whether secret (a secret's default as •••); unreadable ones raise."""
     from experimental.gateway.introspect import module_args
 
-    try:
-        found = module_args(module)
-    except Exception as error:  # a config class is the module's own code
-        return {"error": f"{type(error).__name__}: {error}"}
+    found = module_args(module)
     return {
         name: entry | {"default": constants.HIDDEN} if entry.get("secret") else entry
         for name, entry in found.items()
@@ -279,8 +293,9 @@ def _call(operation: Any) -> dict[str, Any]:
         return {method: _namespace(args[0], kwargs.get("shared", ()), kwargs.get("share_tf", True))}
     if method in ("requirements", "configurators"):
         return {method: tagged(args)}
-    # a call this gateway doesn't know yet: test_composition fails until it's named in OPERATIONS
-    return {method: {"args": tagged(args), "kwargs": tagged(kwargs)}}
+    raise UnsupportedError(
+        f"no serialization for the blueprint call .{method}(): name it in OPERATIONS and serialize it"
+    )
 
 
 def _peel_namespaces(
@@ -432,15 +447,22 @@ class _Tree:
 
         blueprint_kind, choice_kind = _kinds()
         if isinstance(fragment, blueprint_kind):
+            _check_fields(fragment)
+            for atom in fragment.blueprints:
+                _check_fields(atom)
             return self.leaf(fragment)
         if choice_kind is not None and isinstance(fragment, choice_kind):
+            _check_fields(fragment)
             return {
                 "choice": fragment.name,
                 "default": fragment.default,
                 "choices": {value: self.node(option) for value, option in fragment.choices.items()},
             }
+        if type(fragment).__name__ != "MetaBlueprint":
+            raise UnsupportedError(f"no serialization for a {_path(type(fragment))} in a blueprint")
+        _check_fields(fragment)
         found: dict[str, Any] = {"autoconnect": [self.node(child) for child in fragment.blueprints]}
-        calls = [_call(each) for each in getattr(fragment, "_operations", ())]
+        calls = [_call(each) for each in fragment._operations]
         return {**found, "calls": calls} if calls else found
 
 

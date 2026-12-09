@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import dataclasses
+import enum
 from functools import partial
 import json
 from pathlib import Path
@@ -38,6 +39,7 @@ from experimental.gateway.composition import (
     FIELDS,
     NOT_SERIALIZED,
     OPERATIONS,
+    UnsupportedError,
     composition,
     tagged,
     to_yaml,
@@ -273,6 +275,8 @@ def test_a_value_json_cant_hold_is_tagged_with_its_type_and_data() -> None:
         "inner": {"password": constants.HIDDEN, "ok": 1},
     }
     assert tagged(float("nan")) == {"$type": "float", "repr": "nan"}
+    shade = enum.Enum("Shade", {"DARK": "dark"})
+    assert tagged(shade.DARK) == {"$type": f"{__name__}.Shade", "value": "dark"}
     assert tagged(needs_ip) == {"$function": f"{__name__}.needs_ip"}
 
 
@@ -280,3 +284,54 @@ def test_a_value_inside_itself_is_shown_once_then_by_its_repr() -> None:
     looped: list[Any] = [1]
     looped.append(looped)
     assert tagged(looped) == [1, {"$type": "list", "repr": "[1, [...]]"}]
+
+
+def test_a_node_call_field_or_value_it_doesnt_know_raises_instead_of_passing_through() -> None:
+    class Opaque:
+        __slots__ = ()
+
+    with pytest.raises(UnsupportedError, match="Opaque"):
+        composition(Camera.blueprint(mode=Opaque()), {})
+
+    def teleport(blueprint: Any) -> Any:
+        return blueprint
+
+    unknown_call = dataclasses.replace(EVERYTHING._operations[0], method=teleport)
+    with pytest.raises(UnsupportedError, match="teleport"):
+        composition(dataclasses.replace(EVERYTHING, _operations=(unknown_call,)), {})
+
+    @dataclasses.dataclass(frozen=True)
+    class NewKind:
+        blueprints: tuple[Any, ...] = ()
+
+    with pytest.raises(UnsupportedError, match="NewKind"):
+        composition(autoconnect(NewKind()), {})  # type: ignore[arg-type]
+
+    @dataclasses.dataclass(frozen=True)
+    class Grown(blueprints.Blueprint):
+        priority: int = 0
+
+    grown = Grown(blueprints=Camera.blueprint().blueprints)
+    with pytest.raises(UnsupportedError, match="priority"):
+        composition(grown, {})
+
+
+def test_every_registered_blueprint_serializes() -> None:
+    """A blueprint that imports serializes; only a missing optional dependency (the scan records it) is skipped."""
+    from dimos.robot.all_blueprints import all_blueprints
+    from dimos.robot.get_all_blueprints import get_by_name
+
+    failed = {}
+    for name in sorted(all_blueprints):
+        try:
+            blueprint = get_by_name(name)
+        except ImportError:
+            continue
+        try:
+            # as built, before any JSON round trip: YAML's safe writer refuses anything but plain JSON types
+            tree = composition(blueprint)
+            json.dumps(tree, allow_nan=False)
+            to_yaml(tree)
+        except Exception as error:
+            failed[name] = f"{type(error).__name__}: {error}"
+    assert not failed
