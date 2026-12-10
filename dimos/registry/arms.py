@@ -151,4 +151,7 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "hardware a1z": "dimos.robot.manipulators.subcommands.hardware.a1z",
+    "hardware can": "dimos.robot.manipulators.subcommands.hardware.can",
+}

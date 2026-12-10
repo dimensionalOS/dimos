@@ -89,4 +89,7 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "go2tool": "dimos.robot.unitree.subcommands.go2tool",
+    "hardware g1": "dimos.robot.unitree.subcommands.hardware.g1",
+}

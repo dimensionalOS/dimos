@@ -34,9 +34,9 @@ def _invoke_can(args: list[str]) -> Result:
 
 
 def test_list_linux_can_interfaces(mocker: MockerFixture) -> None:
-    mocker.patch("dimos.cli.can.sys.platform", "linux")
+    mocker.patch("dimos.robot.manipulators.subcommands.hardware.can.sys.platform", "linux")
     run = mocker.patch(
-        "dimos.cli.can.subprocess.run",
+        "dimos.robot.manipulators.subcommands.hardware.can.subprocess.run",
         return_value=subprocess.CompletedProcess(
             [], 0, stdout="can0             UP\ncan1             DOWN\n", stderr=""
         ),
@@ -56,7 +56,7 @@ def test_list_linux_can_interfaces(mocker: MockerFixture) -> None:
 
 
 def test_list_macos_gs_usb_serials(mocker: MockerFixture) -> None:
-    mocker.patch("dimos.cli.can.sys.platform", "darwin")
+    mocker.patch("dimos.robot.manipulators.subcommands.hardware.can.sys.platform", "darwin")
     list_gs_usb = mocker.patch.object(
         can_motor_control,
         "list_gs_usb_devices",
@@ -77,7 +77,7 @@ def test_list_macos_gs_usb_serials(mocker: MockerFixture) -> None:
 
 
 def test_list_macos_warns_about_missing_serial(mocker: MockerFixture) -> None:
-    mocker.patch("dimos.cli.can.sys.platform", "darwin")
+    mocker.patch("dimos.robot.manipulators.subcommands.hardware.can.sys.platform", "darwin")
     mocker.patch.object(
         can_motor_control,
         "list_gs_usb_devices",
@@ -93,7 +93,7 @@ def test_list_macos_warns_about_missing_serial(mocker: MockerFixture) -> None:
 
 
 def test_list_macos_reports_discovery_error(mocker: MockerFixture) -> None:
-    mocker.patch("dimos.cli.can.sys.platform", "darwin")
+    mocker.patch("dimos.robot.manipulators.subcommands.hardware.can.sys.platform", "darwin")
     mocker.patch.object(
         can_motor_control,
         "list_gs_usb_devices",
@@ -110,9 +110,9 @@ def test_list_macos_reports_discovery_error(mocker: MockerFixture) -> None:
 def test_setup_valid_options_configures_and_verifies_can_interface(
     mocker: MockerFixture,
 ) -> None:
-    mocker.patch("dimos.cli.can.os.geteuid", return_value=1000)
+    mocker.patch("dimos.robot.manipulators.subcommands.hardware.can.os.geteuid", return_value=1000)
     run = mocker.patch(
-        "dimos.cli.can.subprocess.run",
+        "dimos.robot.manipulators.subcommands.hardware.can.subprocess.run",
         return_value=subprocess.CompletedProcess(
             [],
             0,
@@ -174,7 +174,7 @@ def test_setup_bitrate_below_minimum_returns_usage_error() -> None:
 
 def test_status_existing_interface_prints_detailed_state(mocker: MockerFixture) -> None:
     run = mocker.patch(
-        "dimos.cli.can.subprocess.run",
+        "dimos.robot.manipulators.subcommands.hardware.can.subprocess.run",
         return_value=subprocess.CompletedProcess([], 0, stdout="can0: UP\n", stderr=""),
     )
 
@@ -193,9 +193,9 @@ def test_status_existing_interface_prints_detailed_state(mocker: MockerFixture) 
 def test_down_nonroot_user_runs_privileged_command_with_sudo(
     mocker: MockerFixture,
 ) -> None:
-    mocker.patch("dimos.cli.can.os.geteuid", return_value=1000)
+    mocker.patch("dimos.robot.manipulators.subcommands.hardware.can.os.geteuid", return_value=1000)
     run = mocker.patch(
-        "dimos.cli.can.subprocess.run",
+        "dimos.robot.manipulators.subcommands.hardware.can.subprocess.run",
         return_value=subprocess.CompletedProcess([], 0),
     )
 
@@ -212,9 +212,9 @@ def test_down_nonroot_user_runs_privileged_command_with_sudo(
 
 
 def test_up_root_user_runs_ip_without_sudo(mocker: MockerFixture) -> None:
-    mocker.patch("dimos.cli.can.os.geteuid", return_value=0)
+    mocker.patch("dimos.robot.manipulators.subcommands.hardware.can.os.geteuid", return_value=0)
     run = mocker.patch(
-        "dimos.cli.can.subprocess.run",
+        "dimos.robot.manipulators.subcommands.hardware.can.subprocess.run",
         return_value=subprocess.CompletedProcess([], 0),
     )
 
@@ -231,7 +231,10 @@ def test_up_root_user_runs_ip_without_sudo(mocker: MockerFixture) -> None:
 
 
 def test_status_missing_ip_command_returns_usage_error(mocker: MockerFixture) -> None:
-    mocker.patch("dimos.cli.can.subprocess.run", side_effect=FileNotFoundError)
+    mocker.patch(
+        "dimos.robot.manipulators.subcommands.hardware.can.subprocess.run",
+        side_effect=FileNotFoundError,
+    )
 
     result = _invoke_can(["status", "can0"])
 
@@ -254,7 +257,7 @@ def test_status_failed_ip_command_reports_available_detail(
     expected_detail: str,
 ) -> None:
     mocker.patch(
-        "dimos.cli.can.subprocess.run",
+        "dimos.robot.manipulators.subcommands.hardware.can.subprocess.run",
         side_effect=subprocess.CalledProcessError(
             7,
             ["ip"],

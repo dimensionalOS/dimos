@@ -17,9 +17,9 @@ from unittest.mock import Mock
 
 from typer.testing import CliRunner
 
-from dimos.cli import hardware_cli
-from dimos.cli.hardware import g1 as g1_cli
+from dimos.cli.dimos import main
 from dimos.robot.unitree.g1.ready_pose import G1_READY_JOINTS, G1_READY_SPEED_SCALE
+from dimos.robot.unitree.subcommands.hardware import g1 as g1_cli
 
 runner = CliRunner()
 
@@ -53,7 +53,7 @@ def _state(*, armed: bool, dry_run: bool, arming: bool = False) -> dict[str, obj
 
 
 def test_hardware_namespace_exposes_g1_operator_commands() -> None:
-    result = runner.invoke(hardware_cli.app, ["g1", "--help"])
+    result = runner.invoke(main, ["hardware", "g1", "--help"])
 
     assert result.exit_code == 0, result.output
     for command in ("status", "arm", "enable", "activate", "ready", "disable"):

@@ -53,7 +53,6 @@ if "PYTEST_VERSION" not in os.environ:
     load_cli_dotenv()
 
 from dimos.cli.cache import app as cache_app
-from dimos.cli.can import app as can_app
 from dimos.cli.cloud import login as cloud_login, logout as cloud_logout, whoami as cloud_whoami
 from dimos.cli.commands.agent import agent_app
 from dimos.cli.commands.apriltag import apriltag
@@ -66,17 +65,14 @@ from dimos.cli.commands.host import host_app
 from dimos.cli.commands.imitation import imitation_app
 from dimos.cli.commands.info import list_blueprints, show_config
 from dimos.cli.commands.lifecycle import log_cmd, restart, run, status, stop
-from dimos.cli.commands.map import map_app
 from dimos.cli.commands.mcp import agent_send_cmd, mcp_app
 from dimos.cli.commands.rerun_bridge import rerun_bridge_cmd
 from dimos.cli.commands.topic import topic_app
 from dimos.cli.commands.tuis import agentspy, humancli, lcmspy, spy, top
-from dimos.cli.hardware_cli import app as hardware_app
 from dimos.cli.plugins import add_commands
 from dimos.cli.shell import shell
 from dimos.cli.vqa import app as vqa_app
 from dimos.robot.all_blueprints import all_commands
-from dimos.robot.unitree.go2.cli.go2tool import app as go2tool_app
 
 main = typer.Typer(
     help="Dimensional CLI",
@@ -109,10 +105,12 @@ def cli_main() -> None:
 
 
 main.callback()(create_dynamic_callback())  # type: ignore[no-untyped-call]
-hardware_app.add_typer(can_app, name="can")
-main.add_typer(hardware_app, name="hardware")
+# The packages put the tools for their hardware below this group.
+main.add_typer(
+    typer.Typer(help="Diagnose and configure robot hardware", no_args_is_help=True),
+    name="hardware",
+)
 main.add_typer(data_app, name="data")
-main.add_typer(go2tool_app, name="go2tool")
 main.command()(shell)
 main.add_typer(cache_app, name="cache")
 main.command("login")(cloud_login)
@@ -138,11 +136,6 @@ main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(humancli)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(top)
 main.add_typer(topic_app, name="topic")
-main.add_typer(map_app, name="map")
-
-from dimos.navigation.bench.cli import app as nav_bench_app
-
-main.add_typer(nav_bench_app, name="nav-bench")
 
 from dimos.memory.cli.app import mem_app
 

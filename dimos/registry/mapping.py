@@ -38,4 +38,6 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "map": "dimos.mapping.subcommands.map",
+}
