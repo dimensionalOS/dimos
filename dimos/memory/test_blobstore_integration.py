@@ -29,10 +29,10 @@ from dimos.memory.blobstore.sqlite import SqliteBlobStore
 from dimos.memory.observationstore.memory import ListObservationStore
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.type.embedding import Embedding
 from dimos.memory.type.observation import _UNLOADED
 from dimos.memory.vectorstore.memory import MemoryVectorStore
 from dimos.memory.vectorstore.sqlite import SqliteVectorStore
-from dimos.models.embedding.base import Embedding
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
