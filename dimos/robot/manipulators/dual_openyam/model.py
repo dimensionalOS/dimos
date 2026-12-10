@@ -59,10 +59,11 @@ DUAL_OPENYAM_GRAVITY_MODEL = RobotModel.from_file(
 
 _SIM_ASSETS = Path(__file__).resolve().parent / "assets"
 # The rig for ``--simulation mujoco``: both arms where the calibration puts them,
-# the table with its objects, and the overhead and wrist cameras.
+# the table with its objects, and the overhead and wrist cameras; the overhead one also gives depth.
 DUAL_OPENYAM_MUJOCO = MujocoScene(
     robot=_SIM_ASSETS / "dual_openyam.xml",
     meshdir=DUAL_OPENYAM_PACKAGE / "assets",
     world=_SIM_ASSETS / "table.xml",
     cameras=("overhead", "left_wrist", "right_wrist"),
+    depth_camera="overhead",
 )

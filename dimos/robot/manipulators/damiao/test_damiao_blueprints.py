@@ -14,9 +14,11 @@
 
 """Every retained entry uses one connection and one consistent deployed schema."""
 
+from pathlib import Path
 from typing import get_type_hints
 
 import mujoco
+import numpy as np
 import pytest
 
 from dimos.control.connection.connection_module import ConnectionConfig
@@ -88,7 +90,9 @@ from dimos.robot.manipulators.openyam.blueprints.teleop import (
 from dimos.robot.manipulators.openyam.config import OPENYAM
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection
 from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
+from dimos.simulation.engines.mujoco_engine import MujocoEngine, RaycastLidarConfig
 from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
+from dimos.utils.testing.waiting import wait_until
 
 CASES = [
     ("coordinator-makermods-metal", coordinator_makermods_metal.solidify()),
@@ -215,6 +219,45 @@ def test_simulation_renders_the_collection_cameras_on_their_streams(mocker):
     assert recorded == {f"{name}_color_image" for name in sim.kwargs["cameras"]}
     ports = get_type_hints(DamiaoMujocoSim)
     assert all(ports[stream] == Out[Image] for stream in recorded)
+
+
+@pytest.mark.self_hosted
+def test_simulated_overhead_cloud_is_the_table_scene_in_the_world_frame(mocker):
+    mocker.patch.object(global_config, "simulation", "mujoco")
+    [atom] = [
+        a for a in dual_openyam_control().solidify().blueprints if a.module is DamiaoMujocoSim
+    ]
+    sim = DamiaoMujocoSim(**atom.kwargs)
+    config = sim.config
+    # The rays MujocoSimModule casts for its cloud, here on the scene's first step.
+    engine = MujocoEngine(
+        config_path=Path(config.robot_mjcf),
+        model=sim._compose_model(),
+        headless=True,
+        raycast_lidars=[
+            RaycastLidarConfig(
+                name=config.camera_name,
+                width=config.mujoco_lidar_raycast_width,
+                height=config.mujoco_lidar_raycast_height,
+                min_range=config.mujoco_lidar_min_range,
+            )
+        ],
+    )
+    try:
+        assert engine.connect()
+        wait_until(lambda: engine.read_raycast_lidar(config.camera_name) is not None, timeout=10)
+        points = engine.read_raycast_lidar(config.camera_name).points
+    finally:
+        engine.disconnect()
+        sim.stop()
+    table_top = -0.0346  # m, table.xml
+    table = points[np.abs(points[:, 2] - table_top) < 0.01, 2]
+    assert np.median(table) == pytest.approx(table_top, abs=0.001)
+    # Each object's top, above its place in table.xml: a mirrored or flipped cloud has none there.
+    for name, height in {"cup": 0.108, "bottle": 0.17, "rubiks_cube": 0.057}.items():
+        x, y = engine.model.body(name).pos[:2]
+        near = points[np.hypot(points[:, 0] - x, points[:, 1] - y) < 0.05]
+        assert near[:, 2].max() == pytest.approx(table_top + height, abs=0.003)
 
 
 def test_blueprint_composition_is_coordinator_connection_and_remaps():

@@ -147,15 +147,25 @@ def _mujoco_connection(
             dof=len(robot.joint_names),
             reset_joint_positions=list(start_positions(robot).values()),
             headless=True,
-            enable_color=False,
-            enable_depth=False,
             # The colour stream the rig's camera blueprints ask of each D405.
             cameras=list(scene.cameras),
             width=640,
             height=480,
             fps=30,
+            # The depth camera's colour is already on <name>_color_image.
+            camera_name=scene.depth_camera,
+            enable_color=False,
+            enable_depth=True,
+            # Its points, from rays cast through 120 x 90 of its pixels (6 to 10 mm
+            # apart on the table), at 5 Hz and from 7 cm out, as a D405 sees.
+            enable_pointcloud=True,
+            enable_mujoco_lidar=True,
+            mujoco_lidar_raycast_width=120,
+            mujoco_lidar_raycast_height=90,
+            mujoco_lidar_voxel_size=0.005,
+            mujoco_lidar_min_range=0.07,
         ),
-    )
+    ).remappings([(DamiaoMujocoSim, "pointcloud", "scene_pointcloud")])
 
 
 def robot_cameras(

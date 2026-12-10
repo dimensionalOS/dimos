@@ -120,12 +120,20 @@ class MujocoScene:
         cameras: The MJCF cameras the sim renders. Each publishes on
             ``<name>_color_image`` and ``<name>_camera_info``, the streams of
             the real camera it stands in for.
+        depth_camera: The one of ``cameras`` that also publishes depth (m) on
+            ``depth_image``, and the points it sees, in the world frame (m), on
+            ``scene_pointcloud``.
     """
 
     robot: Path
     meshdir: Path
     world: Path
-    cameras: tuple[str, ...] = ()
+    cameras: tuple[str, ...]
+    depth_camera: str
+
+    def __post_init__(self) -> None:
+        if self.depth_camera not in self.cameras:
+            raise ValueError(f"depth_camera {self.depth_camera!r} is not one of {self.cameras}")
 
 
 @dataclass(frozen=True, slots=True)
