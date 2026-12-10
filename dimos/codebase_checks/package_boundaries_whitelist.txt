@@ -59,7 +59,6 @@ dimos/mapping/osm/demo_osm.py -> dimos.agents.skills.osm
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.codec
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.store
 dimos/memory/cli/render.py -> dimos.mapping.experimental.mesh
-dimos/memory/vectorstore/sqlite.py -> dimos.models.embedding.base
 dimos/memory/vis/space/svg.py -> dimos.mapping.pointclouds.occupancy
 dimos/navigation/bench/driver.py -> dimos.simulation.sim_world.world_spec
 dimos/navigation/bench/ground_truth.py -> dimos.simulation.scenes.mjcf
