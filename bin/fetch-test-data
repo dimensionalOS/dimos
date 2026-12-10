@@ -3,7 +3,7 @@
 set -euo pipefail
 # The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
 sources=()
-for dir in dimos python/*/dimos; do
+for dir in dimos packages/*/python/dimos; do
   if [[ -d "$dir" ]]; then sources+=("$dir"); fi
 done
 include=()

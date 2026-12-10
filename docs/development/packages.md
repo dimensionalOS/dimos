@@ -113,8 +113,8 @@ uv run python -m dimos.codebase_checks.package_boundaries mapping
 uv run python -m dimos.codebase_checks.package_boundaries mapping --files
 ```
 
-The check reads the Python files under `dimos/`, `python/*/dimos/` and `experimental/gateway/` that git
-does not ignore.
+The check reads the Python files under `dimos/`, `packages/*/python/dimos/` and
+`experimental/gateway/` that git does not ignore.
 It counts runtime imports, including imports inside functions, and skips imports
 guarded by `TYPE_CHECKING`. A package can
 import any sibling it requires directly or transitively. Every other crossing

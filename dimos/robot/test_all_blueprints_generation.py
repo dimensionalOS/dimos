@@ -415,7 +415,7 @@ def test_each_package_lists_its_own_names_next_to_its_files(
 ) -> None:
     monkeypatch.setattr(sources, "DIMOS_PROJECT_ROOT", tmp_path)
     root = tmp_path / "dimos"
-    member = tmp_path / "python/dimos-mapping/dimos"
+    member = tmp_path / "packages/dimos-mapping/python/dimos"
     for folder in (root / "robot/drone", root / "web", member / "mapping"):
         folder.mkdir(parents=True)
     (root / "robot/drone/camera.py").write_text(
