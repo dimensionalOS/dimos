@@ -403,7 +403,7 @@ def started_connection(tmp_path, mocker):
     arm = mocker.Mock(spec=OpenYamPolicyArm)
     arm.read.return_value = ArmReading([0.0] * 7, [0.0] * 7, [0.0] * 7)
     mocker.patch.object(connection, "_make_arm", return_value=arm)
-    mocker.patch("dimos.robot.manipulators.damiao.connection.model_sha256", return_value="test")
+    mocker.patch("dimos.control.calibration.arm_files.model_sha256", return_value="test")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.start")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.serve_module_rpc")
     modes = []
