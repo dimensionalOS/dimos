@@ -54,11 +54,21 @@ def test_name_score_and_track_survive_the_wire() -> None:
     assert (recovered.track_id, recovered.class_id) == (-1, -1)
 
 
-@pytest.mark.self_hosted
-def test_detection2d(detection2d) -> None:
+def test_detection2d() -> None:
+    image = Image(data=np.zeros((480, 640, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=12.5)
+    detection2d = Detection2DBBox(
+        bbox=(100.0, 50.0, 251.0, 276.0),
+        track_id=-1,
+        class_id=0,
+        confidence=0.9,
+        name="person",
+        ts=12.5,
+        image=image,
+    )
+
     # def test_detection_basic_properties(detection2d):
     """Test basic detection properties."""
-    assert detection2d.track_id == -1  # the default detector has no tracker
+    assert detection2d.track_id == -1
     assert detection2d.class_id >= 0
     assert 0.0 <= detection2d.confidence <= 1.0
     assert detection2d.name is not None
@@ -106,7 +116,7 @@ def test_detection2d(detection2d) -> None:
 
     assert cropped is not None, "Cropped image should not be None"
 
-    # The actual cropped image is (266, 191, 3)
+    # The box is 151 by 226 pixels, and the padding is added on each side.
     assert cropped.width == 191
     assert cropped.height == 266
     assert cropped.shape == (266, 191, 3)

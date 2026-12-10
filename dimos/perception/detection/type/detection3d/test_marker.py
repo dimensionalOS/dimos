@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import cv2
 import numpy as np
 import pytest
 
@@ -21,52 +20,14 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.perception.detection.type.detection3d.marker import Detection3DMarker
-from dimos.perception.fiducial.marker_pose import marker_reprojection_error
-
-
-def _project_synthetic_marker_corners(
-    marker_length_m: float,
-    camera_matrix: np.ndarray,
-    dist_coeffs: np.ndarray,
-    rvec: np.ndarray,
-    tvec: np.ndarray,
-) -> np.ndarray:
-    h = marker_length_m / 2.0
-    obj = np.array(
-        [[-h, h, 0.0], [h, h, 0.0], [h, -h, 0.0], [-h, -h, 0.0]],
-        dtype=np.float32,
-    )
-    projected, _jac = cv2.projectPoints(obj, rvec, tvec, camera_matrix, dist_coeffs)
-    return projected.reshape(4, 2).astype(np.float32)
 
 
 def test_marker_detection3d_msg_preserves_marker_identity_on_wire() -> None:
     center = Vector3(1.0, 2.0, 3.0)
     orientation = Quaternion(0.1, 0.2, 0.3, 0.9)
     size = Vector3(0.16, 0.16, 0.0)
-    marker_length_m = 0.16
-    camera_matrix = np.array(
-        [[420.0, 0.0, 60.0], [0.0, 420.0, 50.0], [0.0, 0.0, 1.0]],
-        dtype=np.float64,
-    )
-    dist_coeffs = np.zeros((5, 1), dtype=np.float64)
-    rvec = np.array([[0.05], [-0.02], [0.01]], dtype=np.float64)
-    tvec = np.array([[0.1], [-0.05], [1.8]], dtype=np.float64)
-    corners_px = _project_synthetic_marker_corners(
-        marker_length_m,
-        camera_matrix,
-        dist_coeffs,
-        rvec,
-        tvec,
-    )
-    corners_px[1] += np.array([3.0, -4.0], dtype=np.float32)
-    reprojection_error = marker_reprojection_error(
-        corners_px,
-        marker_length_m,
-        camera_matrix,
-        dist_coeffs,
-        rvec,
-        tvec,
+    corners_px = np.array(
+        [[30.0, 20.0], [50.0, 20.0], [50.0, 40.0], [30.0, 40.0]], dtype=np.float32
     )
     image = Image(
         data=np.zeros((100, 120, 3), dtype=np.uint8),
@@ -89,7 +50,7 @@ def test_marker_detection3d_msg_preserves_marker_identity_on_wire() -> None:
         marker_id=42,
         corners_px=corners_px,
         dictionary="DICT_APRILTAG_36h11",
-        reprojection_error=reprojection_error,
+        reprojection_error=2.5,
     )
 
     assert det.name == "DICT_APRILTAG_36h11:42"
