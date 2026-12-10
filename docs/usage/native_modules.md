@@ -296,6 +296,43 @@ impl GainDemo {
 
 A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_counter.rs).
 
+## RPCs served by a Python module
+
+A native process can also be Python, for code that needs its own interpreter or environment (Habitat runs python 3.9 from conda). It subclasses `NativeProcess` from [native_python.py](/dimos/core/native_python.py), which needs only zenoh and cbor2, not dimos. Its `@rpc` methods are written like any module's, and `start` and `stop` are its hooks:
+
+```python skip
+from dimos.core.native_python import NativeProcess, rpc
+
+
+class GainDemoProcess(NativeProcess):
+    gain = 1.0
+
+    def start(self) -> None:
+        self.device = open_device(self.config["port"])
+
+    def stop(self) -> None:
+        self.device.close()
+
+    @rpc
+    def set_gain(self, gain: float) -> bool:
+        self.gain = gain
+        return True
+
+
+if __name__ == "__main__":
+    GainDemoProcess.main()
+```
+
+The wrapper names the class as its `process_class` and gets a forwarding RPC for each `@rpc` method, so it never writes `@native_rpc` stubs:
+
+```python skip
+class GainDemo(NativeModule):
+    config: GainDemoConfig  # stdin_config = True
+    process_class = GainDemoProcess
+```
+
+Calls run one at a time on the process's main thread, RPCs only after `start`. Work that keeps running between calls goes on a thread that `start` makes and `stop` ends. It is zenoh only, and values come back as plain CBOR, so a tuple arrives as a list.
+
 ## Examples
 
 ### Livox Mid-360 Module

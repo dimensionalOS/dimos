@@ -54,7 +54,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, TYPE_CHECKING, Any, ParamSpec, cast
+from typing import IO, TYPE_CHECKING, Any, ClassVar, ParamSpec, cast
 
 from pydantic import Field, model_validator
 
@@ -62,6 +62,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTRATION_KIN
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.native_python import NativeProcess, rpc_names
 from dimos.core.transport_factory import make_transport, session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
@@ -313,14 +314,17 @@ class NativeModule(Module):
     The native process should parse whichever it uses and pub/sub on the given
     topics directly. On ``stop()``, the process receives SIGTERM.
 
-    A process that gets the stdin launch line (the Rust SDK) serves this module's
-    ``start`` and ``stop`` rpcs itself, which run its start and stop hooks, and its
-    ``@native_rpc`` methods. ``build()`` launches it and waits until it registers on
-    ``REGISTER_CHANNEL``, saying which rpcs it serves.
+    A process that gets the stdin launch line (the Rust SDK, or a Python
+    :class:`NativeProcess`) serves this module's ``start`` and ``stop`` rpcs itself,
+    which run its start and stop hooks, and its ``@native_rpc`` methods. A Python
+    process's ``@rpc`` methods become those when ``process_class`` names its class.
+    ``build()`` launches it and waits until it registers on ``REGISTER_CHANNEL``,
+    saying which rpcs it serves.
     """
 
     config: NativeModuleConfig
     warm_up_inputs = False  # the native process subscribes and decodes itself
+    process_class: ClassVar[type[NativeProcess] | None] = None
 
     _process: subprocess.Popen[bytes] | None = None
     _registrations: queue.Queue[dict[str, Any] | None] | None = None
@@ -333,6 +337,14 @@ class NativeModule(Module):
     _cwd: str | None = None
     _executable: str = ""
     _prepared: bool = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        process_class = vars(cls).get("process_class")
+        for name in rpc_names(process_class) if process_class is not None else []:
+            # A method the wrapper defines itself wins.
+            if name not in vars(cls):
+                setattr(cls, name, native_rpc(getattr(process_class, name)))
 
     @functools.cached_property
     def _module_label(self) -> str:

@@ -26,7 +26,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from enum import Enum
 import importlib.util
-import json
 import math
 from pathlib import Path
 import queue
@@ -36,10 +35,8 @@ import time
 import types
 from typing import Any, NamedTuple
 
-import cbor2
 import numpy as np
 import numpy.typing as npt
-import zenoh
 
 # setup.py's generated dimos/msgs/raw, without running dimos/__init__.py (it needs python 3.10+).
 _DIMOS_DIR = Path(__file__).resolve().parents[2]
@@ -48,6 +45,7 @@ if "dimos" not in sys.modules:
     sys.modules["dimos"] = types.ModuleType("dimos")
     sys.modules["dimos"].__path__ = [str(_DIMOS_DIR)]
 
+from dimos.core.native_python import NativeProcess
 from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.raw.geometry_msgs.Transform import Transform
@@ -467,136 +465,63 @@ class HabitatHost:
         return frames.position_to_ros(achieved), self.yaw, self._sim.get_sensor_observations()
 
 
-# Mirrors _ZENOH_KEYS in dimos/protocol/service/zenohservice.py.
-_ZENOH_KEYS = {
-    "mode": "mode",
-    "connect": "connect/endpoints",
-    "listen": "listen/endpoints",
-    "multicast": "scouting/multicast/enabled",
-    "scout_addr": "scouting/multicast/address",
-    "interface": "scouting/multicast/interface",
-    "gossip": "scouting/gossip/enabled",
-    "connect_timeout_ms": "connect/timeout_ms",
-    "shm": "transport/shared_memory/enabled",
-}
-# Empty means zenoh's own default.
-_ZENOH_DEFAULTED_WHEN_EMPTY = ("connect", "listen", "scout_addr", "connect_timeout_ms")
+class HabitatServer(NativeProcess):
+    """Loads the scene on start and steps it on its own thread until stop."""
 
+    def __init__(self, launch: dict[str, Any]) -> None:
+        super().__init__(launch)
+        log(f"topics: {sorted(self.topics)}")
+        self._pubs = {
+            name: self.session.declare_publisher(key)
+            for name, key in self.topics.items()
+            if name != "cmd_vel"
+        }
+        self._cmd = {"vx": 0.0, "vy": 0.0, "wz": 0.0, "ts": 0.0}
+        if "cmd_vel" in self.topics:
+            self.session.declare_subscriber(self.topics["cmd_vel"], self._on_cmd_vel)
+        self._ended = threading.Event()
+        self._sim_thread: threading.Thread | None = None
 
-def zenoh_session(session: dict[str, Any]) -> Any:
-    """Open a zenoh session on the settings NativeModule handed us."""
-    if not session.get("mode"):
-        # {} is an LCM-transport launch; fail loudly rather than publish into the void.
-        warn("no zenoh session on stdin; habitat is zenoh-only (DIMOS_TRANSPORT=zenoh)")
-        sys.exit(2)
-    cfg = zenoh.Config()
-    for name, value in session.items():
-        key = _ZENOH_KEYS.get(name)
-        if key is None or (not value and name in _ZENOH_DEFAULTED_WHEN_EMPTY):
-            continue
-        cfg.insert_json5(key, json.dumps(value))
-    return zenoh.open(cfg)
-
-
-class Lifecycle:
-    """This module's start and stop rpcs, served and registered on zenoh the way a Rust module does."""
-
-    def __init__(self, z: Any, rpc: dict[str, Any]) -> None:
-        self.calls: queue.Queue[tuple[str, Any]] = queue.Queue()
-        # Launched without a wrapper: start at once, stop on SIGTERM.
-        self.served = "start" in rpc
-        if not self.served:
-            return
-        self._error_encoding = rpc["start"]["error_encoding"]
-        self._queryables = [
-            z.declare_queryable(
-                rpc[hook]["key"],
-                lambda query, hook=hook: self.calls.put((hook, query)),
-                complete=True,
-            )
-            for hook in ("start", "stop")
-        ]
-        register = rpc["register"]
-        registration = {"kind": register["kind"], "name": register["name"], "rpcs": []}
-        publish_once_heard(z, register["channel"], cbor2.dumps(registration))
-
-    def stop_call(self) -> Any:
-        """A pending stop call, or None; a repeated start is answered and dropped."""
-        while not self.calls.empty():
-            hook, query = self.calls.get()
-            if hook == "stop":
-                return query
-            self.reply(query)
-        return None
-
-    def reply(self, query: Any, error: Exception | None = None) -> None:
-        # python's call_nowait marks its query with an attachment and wants no reply.
-        if query.attachment is None:
-            if error is None:
-                query.reply(query.key_expr, cbor2.dumps(None))
-            else:
-                exception = {
-                    "type_name": type(error).__name__,
-                    "type_module": "builtins",
-                    "args": [str(error)],
-                    "traceback": f"{type(error).__name__}: {error} (raised in habitat)",
-                }
-                query.reply_err(cbor2.dumps(exception), encoding=self._error_encoding)
-        query.drop()
-
-
-def publish_once_heard(z: Any, key: str, payload: bytes) -> None:
-    """Put once a subscriber is routed: a put made before zenoh routes it is dropped."""
-    publisher = z.declare_publisher(key.lstrip("/"))
-    heard = threading.Event()
-    listener = publisher.declare_matching_listener(
-        lambda status: heard.set() if status.matching else None
-    )
-    if publisher.matching_status.matching:
-        heard.set()
-    heard.wait()
-    publisher.put(payload)
-    listener.undeclare()
-    publisher.undeclare()
-
-
-def main() -> None:
-    launch = json.loads(sys.stdin.readline())
-    topics: dict[str, str] = launch["topics"]
-    cfg: dict[str, Any] = launch.get("config") or {}
-    session = launch.get("session") or {}
-
-    log(f"topics: {sorted(topics)}")
-    z = zenoh_session(session)
-    pubs = {name: z.declare_publisher(key) for name, key in topics.items() if name != "cmd_vel"}
-
-    cmd = {"vx": 0.0, "vy": 0.0, "wz": 0.0, "ts": 0.0}
-
-    def on_cmd_vel(sample: Any) -> None:
+    def _on_cmd_vel(self, sample: Any) -> None:
         try:
             t = LCMTwist.lcm_decode(bytes(sample.payload.to_bytes()))
-            cmd["vx"], cmd["vy"], cmd["wz"] = t.linear.x, t.linear.y, t.angular.z
-            cmd["ts"] = time.time()
+            self._cmd["vx"], self._cmd["vy"], self._cmd["wz"] = t.linear.x, t.linear.y, t.angular.z
+            self._cmd["ts"] = time.time()
         except Exception as exc:
             warn(f"bad cmd_vel: {exc}")
 
-    if "cmd_vel" in topics:
-        z.declare_subscriber(topics["cmd_vel"], on_cmd_vel)
+    def start(self) -> None:
+        # Loaded and stepped on one thread: the sim's GL context belongs to the thread that made it.
+        loaded: queue.Queue[Exception | None] = queue.Queue()
+        self._sim_thread = threading.Thread(target=self._simulate, args=(loaded,), daemon=True)
+        self._sim_thread.start()
+        error = loaded.get()
+        if error is not None:
+            raise error
 
-    lifecycle = Lifecycle(z, launch.get("rpc") or {})
-    start = lifecycle.calls.get() if lifecycle.served else None
-    if start is not None and start[0] == "stop":
-        # Stopped before it started: nothing to stop.
-        lifecycle.reply(start[1])
-        return
-    try:
-        host = HabitatHost(cfg)
-    except Exception as exc:
-        if start is not None:
-            lifecycle.reply(start[1], exc)
-        raise
-    if start is not None:
-        lifecycle.reply(start[1])
+    def stop(self) -> None:
+        self._ended.set()
+        if self._sim_thread is not None:
+            self._sim_thread.join()
+
+    def _simulate(self, loaded: queue.Queue[Exception | None]) -> None:
+        try:
+            host = HabitatHost(self.config)
+        except Exception as exc:
+            loaded.put(exc)
+            return
+        loaded.put(None)
+        simulate(host, self.config, self._pubs, self._cmd, self._ended)
+
+
+def simulate(
+    host: HabitatHost,
+    cfg: dict[str, Any],
+    pubs: dict[str, Any],
+    cmd: dict[str, float],
+    ended: threading.Event,
+) -> None:
+    """Step the scene and publish what the robot sees, until ended."""
     k = host.intrinsics()
     log("ready: {} fx={:.1f}".format(cfg.get("scene_id"), k["fx"]))
 
@@ -619,11 +544,7 @@ def main() -> None:
     next_objects = 0.0
     prev: tuple[np.ndarray, float, float] | None = None
     next_tick = last = time.time()
-    while True:
-        stop = lifecycle.stop_call()
-        if stop is not None:
-            lifecycle.reply(stop)
-            return
+    while not ended.is_set():
         now = time.time()
         # Integrate real elapsed time (clamped): a fixed dt under-drives on overrun.
         step_dt = min(now - last, 2.0 * dt)
@@ -703,7 +624,11 @@ def main() -> None:
         next_tick += dt
         if next_tick < time.time() - dt:
             next_tick = time.time()
-        time.sleep(max(0.0, next_tick - time.time()))
+        ended.wait(max(0.0, next_tick - time.time()))
+
+
+def main() -> None:
+    HabitatServer.main()
 
 
 if __name__ == "__main__":

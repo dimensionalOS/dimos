@@ -228,7 +228,7 @@ def test_unproject_drops_invalid_depth():
 
 
 def test_server_is_standalone():
-    """server.py runs under python 3.9 in the conda env: no dimos imports allowed, except the lcm-gen messages."""
+    """server.py runs under python 3.9 in the conda env: no dimos imports allowed, except the lcm-gen messages and the python native SDK."""
     tree = ast.parse(SERVER_PY.read_text())
     imported = set()
     for node in ast.walk(tree):
@@ -239,7 +239,9 @@ def test_server_is_standalone():
     dimos_imports = sorted(
         name
         for name in imported
-        if name.split(".")[0] == "dimos" and not name.startswith("dimos.msgs.raw.")
+        if name.split(".")[0] == "dimos"
+        and not name.startswith("dimos.msgs.raw.")
+        and name != "dimos.core.native_python"
     )
     assert not dimos_imports, f"server.py must not import dimos, got {dimos_imports}"
 
