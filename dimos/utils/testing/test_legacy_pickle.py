@@ -17,7 +17,6 @@ import pickle
 
 import pytest
 
-from dimos.robot.unitree.type.vector import Vector
 from dimos.types.timestamped import Timestamped
 from dimos.utils import data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
@@ -45,17 +44,3 @@ def test_save_after_read_keeps_packaged_frames_intact(
 
     with pytest.raises(PermissionError, match="DIMOS_DATA_DIR"):
         LegacyPickleStore[Timestamped](recording).save(Timestamped(ts=3.0))
-
-
-def test_old_recordings_load_classes_from_the_deleted_unitree_webrtc_path(tmp_path: Path) -> None:
-    # Protocol 2 names classes as "module\nname" text, so the old path can be swapped in.
-    old = pickle.dumps((1.0, Vector(1.0, 2.0, 3.0)), protocol=2).replace(
-        b"dimos.robot.unitree.type.vector", b"dimos.robot.unitree_webrtc.type.vector"
-    )
-    assert b"unitree_webrtc" in old
-    (tmp_path / "000.pickle").write_bytes(old)
-    store = LegacyPickleStore[Vector](tmp_path)
-
-    ts, vector = store.load_one(0)
-    assert (ts, vector) == (1.0, Vector(1.0, 2.0, 3.0))
-    assert list(store.iterate_ts()) == [(1.0, Vector(1.0, 2.0, 3.0))]

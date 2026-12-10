@@ -20,10 +20,10 @@ import pytest
 from dimos.core.transport import LCMTransport
 from dimos.mapping.voxels.grid import VoxelGrid
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.robot.unitree.go2.test_moment import Go2Moment
 from dimos.utils.data import get_data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 from dimos.utils.testing.moment import OutputMoment
-from dimos.utils.testing.test_moment import Go2Moment
 
 pytestmark = pytest.mark.self_hosted
 
