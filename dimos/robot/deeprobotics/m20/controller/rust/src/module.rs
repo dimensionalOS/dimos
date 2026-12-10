@@ -59,6 +59,17 @@ pub struct Config {
     charge_enable: bool,
     /// frame_id of every header.
     frame_id: String,
+    /// the black box (battery reports, control-loop snapshots), each line synced to disk (`~/` = home; empty: none)
+    blackbox_dir: String,
+    /// black-box files kept per log (oldest deleted)
+    #[validate(range(min = 1))]
+    blackbox_keep_files: u64,
+    /// MB a black-box file grows to before a new one starts
+    #[validate(range(exclusive_min = 0.0))]
+    blackbox_file_mb: f64,
+    /// control-loop snapshots per second (plus one on every state / command change)
+    #[validate(range(exclusive_min = 0.0, max = 1000.0))]
+    blackbox_hz: f64,
     /// Seconds without a board reply before warning.
     #[validate(range(exclusive_min = 0.0, max = 3600.0))]
     silence_warning_s: f64,
@@ -776,9 +787,16 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let charge_feed = shared.dock.clone();
     let app_packs = shared.app.clone();
     let mut battery_reports = 0u64;
+    let battery_log = battery_log(config);
     let sink: Sink = Box::new(move |t, direction, frame| {
         if let Some(reading) = charge_reading(direction, frame, battery_reports + 1) {
             battery_reports += 1;
+            if let Some(log) = &battery_log {
+                log.offer(crate::blackbox::BatteryFrame {
+                    unix_s: crate::blackbox::unix_now(),
+                    frame: frame.to_vec(),
+                });
+            }
             if let Ok(mut slot) = charge_feed.charge.try_lock() {
                 *slot = Some(reading);
             }
@@ -880,6 +898,23 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let zero_operator = shared.operator.clone();
     // the asker of the zeroing running, answered when the hardware is done
     let mut zero_asker: Option<std::sync::mpsc::Sender<i32>> = None;
+    let snapshots = crate::blackbox::SyncedLog::start(
+        &blackbox_files(config),
+        "controller",
+        "jsonl",
+        "",
+        crate::blackbox::snapshot_line,
+    );
+    let snapshot_period = std::time::Duration::from_secs_f64(1.0 / config.blackbox_hz);
+    let mut last_snapshot: Option<(
+        std::time::Instant,
+        crate::state_machine::State,
+        Target,
+        u32,
+        u64,
+        bool,
+    )> = None;
+    let (mut power_sum, mut power_ticks, mut power_peak) = (0.0f64, 0u64, 0.0f64);
     let result = rt::run(
         &cfg,
         &mut hardware,
@@ -889,6 +924,68 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
         Pacing::Realtime,
         &shared.stop,
         |hw, tick| {
+            if let Some(log) = &snapshots {
+                let power: f64 = tick
+                    .state
+                    .tau
+                    .iter()
+                    .zip(&tick.state.dq)
+                    .map(|(t, v)| t * v)
+                    .sum();
+                power_sum += power;
+                power_ticks += 1;
+                power_peak = power_peak.max(power.abs());
+                let now = std::time::Instant::now();
+                let key = (
+                    tick.controller.state,
+                    tick.user.target,
+                    tick.user.gait,
+                    tick.user.motion_seq,
+                    tick.controller.fault.is_some(),
+                );
+                let reason = match &last_snapshot {
+                    None => Some("start"),
+                    Some((_, state, ..)) if *state != key.0 => Some("state"),
+                    Some((_, _, target, gait, seq, _))
+                        if (*target, *gait, *seq) != (key.1, key.2, key.3) =>
+                    {
+                        Some("command")
+                    }
+                    Some((.., fault)) if *fault != key.4 => Some("fault"),
+                    Some((at, ..)) if now.duration_since(*at) >= snapshot_period => Some("period"),
+                    _ => None,
+                };
+                if let Some(reason) = reason {
+                    last_snapshot = Some((now, key.0, key.1, key.2, key.3, key.4));
+                    let st = tick.state;
+                    log.offer(crate::blackbox::Snapshot {
+                        unix_s: crate::blackbox::unix_now(),
+                        reason,
+                        stamp: st.stamp,
+                        state: tick.controller.state,
+                        fault: tick.controller.fault.clone(),
+                        target: tick.user.target,
+                        gait: tick.user.gait,
+                        axes: tick.user.axes,
+                        velocity: tick.user.velocity,
+                        motion_seq: tick.user.motion_seq,
+                        q: st.q,
+                        dq: st.dq,
+                        tau: st.tau,
+                        command: *tick.command,
+                        quat: st.quat,
+                        gyro: st.gyro,
+                        accel: st.accel,
+                        imu_rpy_deg: st.imu_rpy_deg,
+                        imu_age_s: st.imu_age_s,
+                        drivers: st.drivers,
+                        battery: st.battery,
+                        power_w_mean: power_sum / power_ticks.max(1) as f64,
+                        power_w_peak: power_peak,
+                    });
+                    (power_sum, power_ticks, power_peak) = (0.0, 0, 0.0);
+                }
+            }
             let idle = idle_dock
                 .idle_charge_enables
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -1130,6 +1227,28 @@ fn start_app_server(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn blackbox_files(config: &Config) -> crate::blackbox::LogFiles {
+    crate::blackbox::LogFiles {
+        dir: config.blackbox_dir.clone(),
+        keep_files: config.blackbox_keep_files as usize,
+        file_max_bytes: (config.blackbox_file_mb * 1e6) as u64,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn battery_log(
+    config: &Config,
+) -> Option<crate::blackbox::SyncedLog<crate::blackbox::BatteryFrame>> {
+    crate::blackbox::SyncedLog::start(
+        &blackbox_files(config),
+        "battery",
+        "csv",
+        crate::blackbox::BATTERY_HEADER,
+        crate::blackbox::battery_lines,
+    )
+}
+
 /// Both packs as the app's device report shows them, from a battery frame off the board.
 pub fn app_packs_of(
     direction: Direction,
@@ -1223,6 +1342,7 @@ fn run_owner(config: &Config, latest: &Latest) {
     };
     info!(interface = %config.interface, "owning the motor bus: rl_deploy's startup, then the zero-gain sitting command at 1 kHz");
     let mut charge = config.charge_enable.then(BusCharge::new);
+    let battery_log = battery_log(config);
     let silence = Duration::from_secs_f64(config.silence_warning_s);
     let mut last_reply = std::time::Instant::now();
     let mut started = false;
@@ -1286,6 +1406,15 @@ fn run_owner(config: &Config, latest: &Latest) {
                 }
             }
             latest.see(frame.timestamp_ns, frame.direction, &frame.frame);
+            if let (Some(log), Ok((_, m20_ecan::Message::Battery(_)))) = (
+                &battery_log,
+                m20_ecan::decode_ethernet(&frame.frame, frame.direction),
+            ) {
+                log.offer(crate::blackbox::BatteryFrame {
+                    unix_s: crate::blackbox::unix_now(),
+                    frame: frame.frame.clone(),
+                });
+            }
             if let Some(charge) = charge.as_mut() {
                 if charge.on_frame(frame.direction, &frame.frame) {
                     info!(decision = ?charge.last, "charge-enable request");
@@ -1367,6 +1496,7 @@ mod tests {
         let fields = serde_json::json!({
             "interface": "eth1", "charge_enable": false,
             "frame_id": "base_link",
+            "blackbox_dir": "", "blackbox_keep_files": 1, "blackbox_file_mb": 1.0, "blackbox_hz": 10.0,
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
             "controller_config": "", "policy_dir": "", "hardware_dir": "",
             "command_timeout_s": command_timeout_s, "gait": 0x3002, "charge_manager_toml": "",

@@ -98,6 +98,9 @@ class M20CtrlMcuConfig(NativeModuleConfig):
     )
     # Seconds a power-cycled lidar stays off; a guess (no vendor code power-cycles a lidar), long past any brown-out
     lidar_power_cycle_off_s: float = Field(default=3.0, ge=0)
+    # every MCU request, reply and unsolicited frame as fsynced JSON lines ("" = none)
+    blackbox_path: str = "~/.local/state/dimos/blackbox/ctrlmcu.jsonl"
+    blackbox_max_mb: float = Field(default=50.0, gt=0)
 
 
 class M20CtrlMcu(NativeModule):

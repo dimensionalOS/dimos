@@ -68,6 +68,11 @@ pub struct Config {
     /// Seconds a power-cycled lidar is left off before it is switched back on.
     #[validate(range(min = 0.0))]
     lidar_power_cycle_off_s: f64,
+    /// Every request, reply and unsolicited frame as a JSON line, synced to disk as written (`~/` = home; empty: none).
+    blackbox_path: String,
+    /// Past this size (MB) at startup the black box moves to `<path>.old` and a new one starts.
+    #[validate(range(exclusive_min = 0.0))]
+    blackbox_max_mb: f64,
 }
 
 /// The cross-field checks, so a bad config fails validation at startup instead of panicking in setup.
@@ -256,6 +261,7 @@ impl M20CtrlMcu {
             let _ = sender.send(Event::Job(job));
         }
         let power = power_on_state(&config).unwrap_or_default();
+        let blackbox = open_blackbox(&config.blackbox_path, config.blackbox_max_mb);
         let worker = Worker {
             config,
             timeouts,
@@ -268,6 +274,7 @@ impl M20CtrlMcu {
                 handle: Handle::current(),
             },
             openings: 0,
+            blackbox,
         };
         self.events = Some(sender);
         self.worker = Some(std::thread::spawn(move || worker.run(receiver)));
@@ -547,6 +554,8 @@ struct Worker<S: Sink> {
     sink: S,
     /// How many times the port has been opened (the number of the current opening).
     openings: u64,
+    /// The black box (config blackbox_path), when it opened.
+    blackbox: Option<std::fs::File>,
 }
 
 /// What the worker should do after an event that is not a reply.
@@ -772,8 +781,44 @@ impl<S: Sink> Worker<S> {
     }
 
     fn report(&self, event: Value) {
-        self.sink
-            .status(merge(event, json!({"time": wall_s()})).to_string());
+        let line = merge(event, json!({"time": wall_s()})).to_string();
+        if let Some(mut file) = self.blackbox.as_ref() {
+            let written = file
+                .write_all(format!("{line}\n").as_bytes())
+                .and_then(|()| file.sync_data());
+            if let Err(error) = written {
+                warn!(%error, "black box write failed");
+            }
+        }
+        self.sink.status(line);
+    }
+}
+
+/// The black box file, appended to (a file past `max_mb` moves to `<path>.old` first); None when off or unopenable.
+fn open_blackbox(path: &str, max_mb: f64) -> Option<std::fs::File> {
+    if path.is_empty() {
+        return None;
+    }
+    let path = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest),
+        _ => std::path::PathBuf::from(path),
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() as f64 > max_mb * 1e6) {
+        let _ = std::fs::rename(&path, path.with_extension("old"));
+    }
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        Ok(file) => Some(file),
+        Err(error) => {
+            warn!(%error, path = %path.display(), "no black box");
+            None
+        }
     }
 }
 
@@ -889,6 +934,8 @@ mod tests {
             ]
             .into(),
             lidar_power_cycle_off_s: 0.01,
+            blackbox_path: String::new(),
+            blackbox_max_mb: 1.0,
         }
     }
 
@@ -945,6 +992,7 @@ mod tests {
             events_in: events_in.clone(),
             sink: Recorder(status_tx),
             openings: 0,
+            blackbox: None,
         };
         let thread = std::thread::spawn(move || worker.run(events));
         let mut seen = Vec::new();
@@ -1039,6 +1087,7 @@ mod tests {
             events_in: events_in.clone(),
             sink: Recorder(status_tx),
             openings: 0,
+            blackbox: None,
         };
         let thread = std::thread::spawn(move || worker.run(events));
         let mut seen = Vec::new();
