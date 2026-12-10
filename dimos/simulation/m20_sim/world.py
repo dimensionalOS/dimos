@@ -37,6 +37,8 @@ from dimos.robot.deeprobotics.m20.constants import (
 )
 from dimos.simulation.m20_sim.body import (
     COLLISION_GROUP as VENDOR_COLLISION_GROUP,
+    COMMAND_RESPONSES,
+    CommandProfile,
     LeggedM20,
     m20_spec,
 )
@@ -167,6 +169,8 @@ class SimM20WorldConfig(SimWorldConfig):
     policy: Path | None = None
     # returns nearer each lidar than this are dropped, as the vendor driver does
     lio_blind_range: float = Field(default=LIO_BLIND_RANGE, ge=0.0)
+    # how the vendor controller answers small commands, one of COMMAND_RESPONSES
+    command_response: CommandProfile = "exact"
 
 
 class SimM20World(SimWorld):
@@ -183,4 +187,5 @@ class SimM20World(SimWorld):
 
     def _build(self, scene: Scene, seed: int) -> Sim:
         rig = with_blind_range(self.rig, self.config.lio_blind_range)
-        return Sim(scene, seed, rig, partial(LeggedM20, policy=self._policy))
+        response = COMMAND_RESPONSES[self.config.command_response]
+        return Sim(scene, seed, rig, partial(LeggedM20, policy=self._policy, response=response))

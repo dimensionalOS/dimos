@@ -36,7 +36,9 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Path import Path as PathMsg
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
@@ -76,6 +78,8 @@ class EpisodeDriver(Module):
     cmd_vel: In[Twist]
 
     clicked_point: Out[PointStamped]
+    # a goal with a heading, sent straight to the planner's goal topic
+    goal_pose: Out[PoseStamped]
     reference_path: Out[PathMsg]
     phase: Out[String]
 
@@ -188,9 +192,20 @@ class EpisodeDriver(Module):
         """Send the goal until the stack echoes it. The echo's stamp starts the episode clock."""
         deadline = time.time() + self.config.goal_wait_s
         while self._echo is None and time.time() < deadline and not self._stop_event.is_set():
-            self.clicked_point.publish(
-                PointStamped(*self._case.goal, ts=time.time(), frame_id=self._frame)
-            )
+            if self._case.goal_yaw is None:
+                self.clicked_point.publish(
+                    PointStamped(*self._case.goal, ts=time.time(), frame_id=self._frame)
+                )
+            else:
+                facing = Quaternion.from_euler(Vector3(0.0, 0.0, self._case.goal_yaw))
+                self.goal_pose.publish(
+                    PoseStamped(
+                        ts=time.time(),
+                        frame_id=self._frame,
+                        position=list(self._case.goal),
+                        orientation=facing,
+                    )
+                )
             self._wait(lambda: self._echo is not None, self.config.goal_resend_s)
         return self._echo
 

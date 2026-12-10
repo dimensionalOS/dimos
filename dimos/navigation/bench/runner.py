@@ -549,6 +549,7 @@ def _score(manifest: Manifest, episode: Episode, terminal: dict[str, object] | N
             case.feature,
             result.terminal,
             scene=case.scene(),
+            goal_yaw=case.goal_yaw,
         )
     except ValueError as error:
         result.error = str(error)
