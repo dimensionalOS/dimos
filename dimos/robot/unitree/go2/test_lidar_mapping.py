@@ -12,18 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 
 import numpy as np
 import pytest
 
-from dimos.core.transport import LCMTransport
+from dimos.mapping.pointclouds.occupancy import height_cost_occupancy
 from dimos.mapping.voxels.grid import VoxelGrid
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.unitree.go2.test_moment import Go2Moment
 from dimos.utils.data import get_data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
-from dimos.utils.testing.moment import OutputMoment
 
 pytestmark = pytest.mark.self_hosted
 
@@ -35,48 +33,15 @@ def grid() -> Generator[VoxelGrid, None, None]:
     g.dispose()
 
 
-class Go2MapperMoment(Go2Moment):
-    global_map: OutputMoment[PointCloud2] = OutputMoment(LCMTransport("/global_map", PointCloud2))
-
-
-MomentFactory = Callable[[float, bool], Go2MapperMoment]
-
-
 @pytest.fixture
-def moment() -> Generator[MomentFactory, None, None]:
-    instances: list[Go2MapperMoment] = []
-
-    def get_moment(ts: float, publish: bool = True) -> Go2MapperMoment:
-        m = Go2MapperMoment()
-        m.seek(ts)
-        if publish:
-            m.publish()
-        instances.append(m)
-        return m
-
-    yield get_moment
-    for m in instances:
-        m.stop()
+def lidar_store() -> LegacyPickleStore[PointCloud2]:
+    return LegacyPickleStore(get_data("unitree_go2_office_walk2") / "lidar")
 
 
-@pytest.fixture
-def moment1(moment: MomentFactory) -> Go2MapperMoment:
-    return moment(10, False)
-
-
-@pytest.fixture
-def moment2(moment: MomentFactory) -> Go2MapperMoment:
-    return moment(85, False)
-
-
-def test_ingest_a_few(grid: VoxelGrid) -> None:
-    data_dir = get_data("unitree_go2_office_walk2")
-    lidar_store = LegacyPickleStore(f"{data_dir}/lidar")
-
+def test_ingest_a_few(grid: VoxelGrid, lidar_store: LegacyPickleStore[PointCloud2]) -> None:
     for i in [1, 4, 8]:
         frame = lidar_store.find_closest_seek(i)
         assert frame is not None
-        print("add", frame)
         grid.add_frame(frame)
 
     assert len(grid.get_global_pointcloud2()) == 30136
@@ -90,11 +55,17 @@ def test_ingest_a_few(grid: VoxelGrid) -> None:
         (0.05, 28199),
     ],
 )
-def test_roundtrip(moment1: Go2MapperMoment, voxel_size: float, expected_points: int) -> None:
-    lidar_frame = moment1.lidar.value
+def test_roundtrip(
+    lidar_store: LegacyPickleStore[PointCloud2],
+    voxel_size: float,
+    expected_points: int,
+    request: pytest.FixtureRequest,
+) -> None:
+    lidar_frame = lidar_store.find_closest_seek(10.0)
     assert lidar_frame is not None
 
     grid = VoxelGrid(voxel_size=voxel_size)
+    request.addfinalizer(grid.dispose)
     grid.add_frame(lidar_frame)
 
     global1 = grid.get_global_pointcloud2()
@@ -110,15 +81,11 @@ def test_roundtrip(moment1: Go2MapperMoment, voxel_size: float, expected_points:
     # no new information, no global map change
     assert len(grid.get_global_pointcloud2()) == len(global1)
 
-    moment1.publish()
-    grid.dispose()
 
-
-def test_roundtrip_range_preserved(grid: VoxelGrid) -> None:
+def test_roundtrip_range_preserved(
+    grid: VoxelGrid, lidar_store: LegacyPickleStore[PointCloud2]
+) -> None:
     """Test that input coordinate ranges are preserved in output."""
-    data_dir = get_data("unitree_go2_office_walk2")
-    lidar_store = LegacyPickleStore(f"{data_dir}/lidar")
-
     frame = lidar_store.find_closest_seek(1.0)
     assert frame is not None
     input_pts = np.asarray(frame.pointcloud.points)
@@ -140,3 +107,24 @@ def test_roundtrip_range_preserved(grid: VoxelGrid) -> None:
 
         assert abs(in_min - out_min) < tolerance, f"{name} min mismatch: in={in_min}, out={out_min}"
         assert abs(in_max - out_max) < tolerance, f"{name} max mismatch: in={in_max}, out={out_max}"
+
+
+def test_height_cost_occupancy_from_lidar(lidar_store: LegacyPickleStore[PointCloud2]) -> None:
+    frame = lidar_store.find_closest_seek(1.0)
+    assert frame is not None
+
+    costmap = height_cost_occupancy(frame, resolution=0.05, can_pass_under=0.6, can_climb=0.15)
+
+    # Basic sanity checks
+    assert costmap.grid is not None
+    assert costmap.width > 0
+    assert costmap.height > 0
+
+    # Costs should be in range -1 to 100 (-1 = unknown)
+    assert costmap.grid.min() >= -1
+    assert costmap.grid.max() <= 100
+
+    # Check we have some unknown, some known
+    known_mask = costmap.grid >= 0
+    assert known_mask.sum() > 0, "Expected some known cells"
+    assert (~known_mask).sum() > 0, "Expected some unknown cells"

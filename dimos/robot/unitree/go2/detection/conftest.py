@@ -26,7 +26,6 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.detection.module2D import Detection2DModule
 from dimos.perception.detection.module3D import Detection3DModule
-from dimos.perception.detection.type.detection2d.base import Detection2D
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 from dimos.perception.detection.type.detection3d.imageDetections3DPC import ImageDetections3DPC
 from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC
@@ -110,20 +109,6 @@ def get_moment(tf):
 
     yield moment_provider
     moment_provider.cache_clear()
-
-
-@pytest.fixture(scope="session")
-def imageDetections2d(get_moment_2d) -> ImageDetections2D:
-    moment = get_moment_2d()
-    assert len(moment["detections2d"]) > 0, "No detections found in the moment"
-    return moment["detections2d"]
-
-
-@pytest.fixture(scope="session")
-def detection2d(get_moment_2d) -> Detection2D:
-    moment = get_moment_2d()
-    assert len(moment["detections2d"]) > 0, "No detections found in the moment"
-    return moment["detections2d"][0]
 
 
 @pytest.fixture(scope="session")

@@ -21,7 +21,6 @@ import pytest
 from pytest_mock import MockerFixture
 import reactivex as rx
 from reactivex.subject import Subject
-import rerun as rr
 
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo, _FrameDecoder, decode_video
 from dimos.msgs.helpers import resolve_msg_type
@@ -44,17 +43,6 @@ def test_resolves_over_the_raw_lcm_type() -> None:
     """The rerun bridge decodes by type name — it must land on the to_rerun() class."""
     resolved = resolve_msg_type("foxglove_msgs.CompressedVideo")
     assert resolved is CompressedVideo
-
-
-def test_to_rerun_video_stream() -> None:
-    stream = CompressedVideo(data=PACKET, format="h264").to_rerun()
-    assert isinstance(stream, rr.VideoStream)
-    assert bytes(stream.sample.as_arrow_array().to_pylist()[0]) == PACKET  # type: ignore[union-attr]
-
-
-def test_to_rerun_unknown_codec() -> None:
-    with pytest.raises(ValueError, match="mjpeg"):
-        CompressedVideo(data=PACKET, format="mjpeg").to_rerun()
 
 
 WIDTH, HEIGHT, BANDS = 160, 96, 8

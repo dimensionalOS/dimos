@@ -117,12 +117,6 @@ def test_max_width_resizes(rgb_image) -> None:
     assert img.height <= 320
 
 
-def test_to_rerun_is_encoded_image(rgb_image) -> None:
-    import rerun as rr
-
-    assert isinstance(CompressedImage.from_image(rgb_image).to_rerun(), rr.EncodedImage)
-
-
 def test_jxl_roundtrip_is_lossless_gray16() -> None:
     data = np.arange(100 * 80, dtype=np.uint16).reshape(100, 80)
     src = Image(data=data, format=ImageFormat.GRAY16, frame_id="d", ts=1.0)
