@@ -14,8 +14,9 @@
 
 """Assembly of the `dimos` CLI: the root typer app and every command registration.
 
-The commands themselves live in dimos.cli.commands; this module only wires them
-up, in the order that defines `dimos --help`.
+Core's own commands live below dimos.cli and are wired up here, in the order that
+defines `dimos --help`. Every other command is a file in the `subcommands/` folder of
+its package and comes in through the registry. A test keeps it so.
 """
 
 from __future__ import annotations
@@ -121,7 +122,6 @@ main.add_typer(topic_app, name="topic")
 from dimos.memory.cli.app import mem_app
 
 main.add_typer(mem_app, name="mem")
-
 
 # What the other packages bring, from their subcommands/ folders.
 add_commands(main, all_commands)

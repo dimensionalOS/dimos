@@ -217,6 +217,11 @@ Echo a message back to the caller.
 Use `app.describe(...)` when you want the structured `ModuleInfo` or `RpcInfo`
 record instead of formatted output.
 
+A deployed module can add a name of its own. It gives the dotted path of a helper class
+in its `shell_helper` attribute, and the shell binds the helper and says so in its banner.
+The calibration module adds `cal` this way. See
+[arm calibration](/docs/capabilities/manipulation/arm_calibration.md).
+
 Discovery is live, so modules loaded after attachment appear on the next
 `modules()` or `rpcs()` call. Use `app.list_modules()` and `app.list_rpcs()` when
 you want structured records. Exact instance names select one deployment when
@@ -518,6 +523,13 @@ dimos rerun-bridge --transport lcm
 RERUNBRIDGEMODULE__HOST=0.0.0.0 dimos rerun-bridge
 dimos rerun-bridge --help
 ```
+
+## Adding a Command
+
+A command is a file in the `subcommands/` folder of its package, such as
+`dimos/mapping/subcommands/map.py` for `dimos map`. Add the file and regenerate the
+registry with `pytest dimos/robot/test_all_blueprints_generation.py`. See
+[CLI commands](/docs/development/packages.md#cli-commands).
 
 ## File Locations
 
