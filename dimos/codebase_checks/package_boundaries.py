@@ -109,11 +109,12 @@ def crossings(files: list[Path], package: str | None = None) -> set[str]:
 
 
 def main() -> None:
+    packages = {name.removeprefix("dimos-"): name for name in REQUIRES}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("package", choices=sorted(name.removeprefix("dimos-") for name in REQUIRES))
+    parser.add_argument("package", choices=sorted(packages))
     parser.add_argument("--files", action="store_true", help="list owned files")
     args = parser.parse_args()
-    package = f"dimos-{args.package}"
+    package = packages[args.package]
     files = python_files()
     if args.files:
         for path in sorted(files):
