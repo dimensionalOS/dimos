@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
+import importlib
 from pathlib import Path
 from textwrap import dedent
 
@@ -94,6 +95,13 @@ def test_dimos_registers_only_the_commands_of_core() -> None:
     hardware = group.commands["hardware"]
     assert isinstance(hardware, typer.core.TyperGroup)
     assert {f"hardware {name}" for name in hardware.commands} <= all_commands.keys()
+
+
+def test_every_command_of_the_registry_loads() -> None:
+    # A command that fails to import still shows in --help, so nothing else notices it.
+    for name, module_path in all_commands.items():
+        module = importlib.import_module(module_path)
+        assert hasattr(module, "app") or hasattr(module, "main"), name
 
 
 def test_a_main_function_is_a_command_and_an_app_is_a_group(

@@ -14,6 +14,7 @@
 
 from collections.abc import Callable
 from importlib.metadata import distribution
+import subprocess
 import sys
 from typing import Any
 
@@ -114,3 +115,17 @@ def test_rerun_bridge_forwards_bridge_and_global_options(
     assert exited.value.code == 0
     run_bridge.assert_called_once_with(rerun_open="none", memory_limit="4GB", rerun_web=True)
     assert global_config.transport == "lcm"
+
+
+def test_console_script_module_does_not_import_the_cli() -> None:
+    """As for dimos.cli.entry: workers import the console script again."""
+    code = (
+        "import sys; import dimos.visualization.rerun.entry; "
+        "print([name for name in ('dimos.cli.dimos', 'typer', 'rerun') if name in sys.modules])"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True
+    )
+
+    assert result.stdout.strip() == "[]"
