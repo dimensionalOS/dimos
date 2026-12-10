@@ -33,8 +33,6 @@ dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.valida
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.kinematics.config
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.spec.config
 dimos/core/demos/stress_test_blueprint.py -> dimos.agents.mcp.mcp_server
-dimos/core/testing.py -> dimos.robot.unitree.type.lidar
-dimos/core/testing.py -> dimos.robot.unitree.type.odometry
 dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.ray_tracing.module
 dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.voxels.module
 dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
@@ -158,14 +156,12 @@ dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.kinema
 dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/test_pose_target_ik.py -> dimos.robot.manipulators.xarm.config
 dimos/control/test_frame_pose_tf.py -> dimos.robot.manipulators.common.coordinators
-dimos/core/test_core.py -> dimos.robot.unitree.type.odometry
 dimos/core/test_mcp_integration.py -> dimos.agents.mcp.mcp_adapter
 dimos/core/test_mcp_integration.py -> dimos.agents.mcp.mcp_server
 dimos/core/test_native_module.py -> dimos.hardware.hardware_module
 dimos/core/test_native_module.py -> dimos.hardware.sensors.camera.v4l2.module
 dimos/core/test_native_module.py -> dimos.mapping.dim_slam.dim_slam
 dimos/core/test_native_module.py -> dimos.perception.depth2depth_cloud.module
-dimos/core/test_stream.py -> dimos.robot.unitree.type.odometry
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.collection.profile
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.collection.recorder
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.dataprep.core

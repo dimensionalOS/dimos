@@ -22,17 +22,17 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.core.testing import MockRobotClient
 from dimos.core.transport import LCMTransport, pLCMTransport
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.encode.cbor import decode, encode
-from dimos.robot.unitree.type.odometry import Odometry
 
 
 class Navigation(Module):
     mov: Out[Vector3]
     lidar: In[PointCloud2]
     target_position: In[Vector3]
-    odometry: In[Odometry]
+    odometry: In[PoseStamped]
 
     odom_msg_count = 0
     lidar_msg_count = 0
