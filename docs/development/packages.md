@@ -125,12 +125,15 @@ are listed separately. Review each optional sibling entry under rule 9.
 
 ## Finding the code
 
-The code will sit in one `dimos/` folder per package, so no code may assume where that
-folder is.
+The code will sit in one `dimos/` folder per package, `packages/<package>/python/dimos/`,
+so no code may assume where that folder is.
 
 - The repository root is `DIMOS_PROJECT_ROOT` from `dimos.constants`. Do not compute it from
   the `__file__` of the package or from `Path(__file__).parents[N]`. A path that stays inside
   the file's own package is fine.
+- Crates, message definitions and docs will sit next to the Python project, not in it. A
+  Python file that reaches one of them names it from `DIMOS_PROJECT_ROOT`, never by a path
+  relative to itself.
 - A file of the `dimos` package can be in any folder of `dimos.__path__`. Look in each.
 - A check that walks the tree takes its files from
   [`dimos/codebase_checks/sources.py`](/dimos/codebase_checks/sources.py). Whitelists and

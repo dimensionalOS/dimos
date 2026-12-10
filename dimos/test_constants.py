@@ -37,7 +37,7 @@ def _run(code: str, tmp_path: Path, *path: Path) -> str:
     ("package_dir", "git_dir", "root", "is_checkout"),
     [
         ("repo/dimos", "repo", "repo", True),
-        ("repo/python/dimos-core/dimos", "repo", "repo", True),
+        ("repo/packages/dimos-core/python/dimos", "repo", "repo", True),
         ("site-packages/dimos", None, "site-packages", False),
         (
             "repo/.venv/lib/python3.12/site-packages/dimos",
@@ -93,8 +93,8 @@ def test_editable_members_come_from_the_selected_checkout(tmp_path: Path) -> Non
     paths = []
     for name in ("active", "other"):
         repo = tmp_path / name
-        core = repo / "python/dimos-core/dimos"
-        member = repo / "python/dimos-extra/dimos"
+        core = repo / "packages/dimos-core/python/dimos"
+        member = repo / "packages/dimos-extra/python/dimos"
         core.mkdir(parents=True)
         member.mkdir(parents=True)
         (repo / ".git").touch()  # A linked worktree has a .git file.

@@ -5,6 +5,6 @@ import sys
 
 # Pre-commit runs this without installing dimos.
 checkout = Path(__file__).resolve().parents[1]
-core = checkout / "python" / "dimos-core"
+core = checkout / "packages" / "dimos-core" / "python"
 sys.path.insert(0, str(core if (core / "dimos/cli/doclinks.py").is_file() else checkout))
 runpy.run_module("dimos.cli.doclinks", run_name="__main__")
