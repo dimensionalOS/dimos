@@ -60,7 +60,7 @@ toml = "0.8"
 tract-onnx = "0.23"
 m20-ecan = { version = "0.3.3", optional = true }
 m20-battery = { version = "0.3.3", optional = true }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "d7c04bf30ba127bb16c49469c94f3adca7d6096f", optional = true }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "167d4a47e12e0a07dc265274ef7dadb7ee692dc8", optional = true }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
 tracing = "0.1"
