@@ -1,10 +1,10 @@
 # Agents
 
-To run the on-robot agent, see [The on-robot agent](/docs/usage/agent.md).
-To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
-[client SDK](/docs/usage/agent/sdk.md). The sections below cover the native `Agent` agent and module skills.
+Use `McpServer` to expose `@skill` methods on dimOS modules as Model Context Protocol (MCP) tools, with or without the built-in `Agent`.
 
-LLM agents run as native dimOS modules. They subscribe to camera, LiDAR, odometry, and spatial memory streams and they control the robot through skills.
+To run the built-in agent, see [The on-robot agent](/docs/usage/agent.md).
+To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
+[client SDK](/docs/usage/agent/sdk.md).
 
 ## Architecture
 
@@ -124,16 +124,15 @@ class MySkillContainer(Module):
 
 ## MCP
 
-All agentic blueprints use two modules: `McpServer` and `Agent`.
+`McpServer` discovers `@skill` methods on the modules in a running blueprint. An external MCP client or the `dimos mcp` CLI can list and call those tools. Add `Agent` if you want the built-in LangGraph agent to call them.
 
-* `McpServer` exposes the methods annotated with `@skill` as MCP tools. Any external client can connect to the server to use the MCP tools.
-* `Agent` has a LangGraph LLM which calls MCP tools from `McpServer`.
+The [v0.0.16 example](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/demos/stress_test_blueprint.py#L20-L27) pairs `StressTestModule` with `McpServer`. It uses no robot hardware or LLM. Its [integration test](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/test_mcp_integration.py#L149-L153) calls `ping` and checks that it returns `"pong"`.
 
-CLI access:
+With that example running locally:
 
 ```bash
 dimos mcp list-tools                                # List available skills
-dimos mcp call move_to --arg x=0.5 --arg relative=true  # Call a skill
+dimos mcp call ping                                 # Call the example module's skill
 dimos mcp status                                    # Server status
 ```
 
