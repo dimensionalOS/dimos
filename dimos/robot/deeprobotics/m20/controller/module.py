@@ -315,6 +315,8 @@ class M20ControllerApi(CompositeResource):
         self._status: dict[str, Any] = {}
         self._status_at = 0.0
         self._charge_job: str | None = None
+        # set as reports arrive, so a brief non-idle state between dock polls still counts
+        self._dock_entered = False
         self._last_goal_cancel = 0.0
         self._battery: dict[str, dict[str, Any]] = {}
         self._state_lock = threading.Lock()
@@ -352,6 +354,11 @@ class M20ControllerApi(CompositeResource):
         with self._state_lock:
             self._status = status
             self._status_at = time.monotonic()
+            if self._charge_job == "dock" and status.get("charger_state") not in (
+                None,
+                CHARGE_IDLE,
+            ):
+                self._dock_entered = True
             self._status_changed.notify_all()
 
     def _on_battery(self, name: str, msg: BatteryState) -> None:
@@ -610,6 +617,7 @@ class M20ControllerApi(CompositeResource):
             raise RuntimeError(f"Not docking: {refusal}.")
         with self._state_lock:
             self._charge_job = "dock"
+            self._dock_entered = False
         self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
         try:
             failure, resume = self._watch_dock()
@@ -632,7 +640,6 @@ class M20ControllerApi(CompositeResource):
             return "Docking cancelled before it started.", False
         self._send("dock_cmd", String("dock"))
         started_at = time.monotonic()
-        entered = False
         error: str | None = None
         while True:
             self._wait_status(lambda _: self._charge_job != "dock", CHARGE_POLL_S)
@@ -643,7 +650,8 @@ class M20ControllerApi(CompositeResource):
             if status is None:
                 self._send("dock_cmd", String("cancel"))
                 return "Docking failed: the robot stopped reporting its charge status.", False
-            entered = entered or status != CHARGE_IDLE
+            with self._state_lock:
+                entered = self._dock_entered
             if status == CHARGE_CHARGING:
                 return None, False
             failure = dock_failure(
