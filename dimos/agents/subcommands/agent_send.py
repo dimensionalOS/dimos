@@ -12,23 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import subprocess
-import sys
+"""`dimos agent-send`, through the running MCP server."""
 
-import pytest
+import typer
+
+from dimos.agents.subcommands.mcp import mcp_request
 
 
-@pytest.mark.parametrize("flag", ["--help", "-h"])
-def test_help_exits_without_banner_or_tui(flag):
-    result = subprocess.run(
-        [sys.executable, "-m", "dimos.cli.human.humanclianim", flag],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "usage:" in result.stdout
-    assert "--transport" in result.stdout
-    assert "web" in result.stdout
-    assert "\x1b" not in result.stdout
+def main(
+    message: str = typer.Argument(..., help="Message to send to the running agent"),
+) -> None:
+    """Send a message to the running DimOS agent via MCP."""
+    with mcp_request() as adapter:
+        text = adapter.call_tool_text("agent_send", {"message": message})
+    typer.echo(text)

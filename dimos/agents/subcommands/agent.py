@@ -60,7 +60,7 @@ class _Verbatim(TyperCommand):
         return []
 
 
-agent_app = typer.Typer(
+app = typer.Typer(
     cls=_NodeFallback,
     invoke_without_command=True,
     context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
@@ -68,10 +68,10 @@ agent_app = typer.Typer(
 service_app = typer.Typer(
     help=f"The systemd user service {SERVICE}, which runs `dimos agent gateway`."
 )
-agent_app.add_typer(service_app, name="service")
+app.add_typer(service_app, name="service")
 
 
-@agent_app.callback()
+@app.callback()
 def agent_main(ctx: typer.Context) -> None:
     """The on-robot agent.
 
@@ -83,7 +83,7 @@ def agent_main(ctx: typer.Context) -> None:
         _exec_node([])
 
 
-@agent_app.command(FORWARD, cls=_Verbatim, hidden=True)
+@app.command(FORWARD, cls=_Verbatim, hidden=True)
 def forward_cmd(ctx: typer.Context) -> None:
     _exec_node(ctx.args)
 
@@ -92,7 +92,7 @@ def _forwarded(name: str, help: str) -> None:
     def command(ctx: typer.Context) -> None:
         _exec_node([name, *ctx.args])
 
-    agent_app.command(name, cls=_Verbatim, help=help)(command)
+    app.command(name, cls=_Verbatim, help=help)(command)
 
 
 _forwarded("gateway", "Run the gateway in the foreground, or in the background with --daemon.")
@@ -105,7 +105,7 @@ _forwarded("conversations", "List the conversations, newest first.")
 _forwarded("version", "Print the agent's version and build.")
 
 
-@agent_app.command("load")
+@app.command("load")
 def load_cmd() -> None:
     """Ensure the relay bridge, HarnessRuntime and McpServer are running.
 

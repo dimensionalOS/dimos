@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`dimos mcp` commands plus agent-send, talking to the running MCP server."""
+"""`dimos mcp` commands, talking to the running MCP server."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import typer
 from dimos.agents.mcp.mcp_adapter import McpAdapter, McpError
 from dimos.core.run_registry import list_runs
 
-mcp_app = typer.Typer(help="Interact with the running MCP server")
+app = typer.Typer(help="Interact with the running MCP server")
 
 
 def _get_adapter(timeout: int | None = None) -> McpAdapter:
@@ -59,7 +59,7 @@ def _connection_error(url: str) -> str:
 
 
 @contextmanager
-def _mcp_request(timeout: int | None = None) -> Iterator[McpAdapter]:
+def mcp_request(timeout: int | None = None) -> Iterator[McpAdapter]:
     adapter = _get_adapter(timeout)
     try:
         yield adapter
@@ -74,10 +74,10 @@ def _mcp_request(timeout: int | None = None) -> Iterator[McpAdapter]:
         raise typer.Exit(1) from None
 
 
-@mcp_app.command("list-tools")
+@app.command("list-tools")
 def mcp_list_tools() -> None:
     """List available MCP tools (skills)."""
-    with _mcp_request() as adapter:
+    with mcp_request() as adapter:
         tools = adapter.list_tools()
     typer.echo(json.dumps(tools, indent=2))
 
@@ -101,7 +101,7 @@ def _validate_key_value_args(values: list[str]) -> list[str]:
     return values
 
 
-@mcp_app.command("call")
+@app.command("call")
 def mcp_call_tool(
     tool_name: str = typer.Argument(..., help="Tool name to call"),
     args: list[str] = typer.Option(
@@ -132,13 +132,13 @@ def mcp_call_tool(
             typer.echo(f"Error: invalid --arg: {e}", err=True)
             raise typer.Exit(1)
 
-    with _mcp_request(timeout) as adapter:
+    with mcp_request(timeout) as adapter:
         content = adapter.call_tool_texts(tool_name, arguments)
     typer.echo("\n".join(content) if content else "(no output)")
 
 
 def _show_json_tool(name: str) -> None:
-    with _mcp_request() as adapter:
+    with mcp_request() as adapter:
         data = adapter.call_tool_text(name)
     try:
         typer.echo(json.dumps(json.loads(data), indent=2))
@@ -146,22 +146,13 @@ def _show_json_tool(name: str) -> None:
         typer.echo(data)
 
 
-@mcp_app.command("status")
+@app.command("status")
 def mcp_status() -> None:
     """Show MCP server status (modules, skills)."""
     _show_json_tool("server_status")
 
 
-@mcp_app.command("modules")
+@app.command("modules")
 def mcp_modules() -> None:
     """List deployed modules and their skills."""
     _show_json_tool("list_modules")
-
-
-def agent_send_cmd(
-    message: str = typer.Argument(..., help="Message to send to the running agent"),
-) -> None:
-    """Send a message to the running DimOS agent via MCP."""
-    with _mcp_request() as adapter:
-        text = adapter.call_tool_text("agent_send", {"message": message})
-    typer.echo(text)

@@ -18,9 +18,9 @@ from pathlib import Path
 import threading
 
 from dimos.agents.harness.runtime.load import mcp_server_url
+from dimos.agents.subcommands import agent
+from dimos.agents.subcommands.agent import _build
 from dimos.cli import environment
-from dimos.cli.commands import agent
-from dimos.cli.commands.agent import _build
 
 
 def test_build_waits_out_another_build_before_using_the_tree(tmp_path: Path, mocker) -> None:
@@ -28,8 +28,8 @@ def test_build_waits_out_another_build_before_using_the_tree(tmp_path: Path, moc
     (package / "dist").mkdir()
     lock_path = package / "dist" / ".build.lock"
     lock_path.write_text("")
-    mocker.patch("dimos.cli.commands.agent._installed", return_value=True)
-    mocker.patch("dimos.cli.commands.agent._built", return_value=True)
+    mocker.patch("dimos.agents.subcommands.agent._installed", return_value=True)
+    mocker.patch("dimos.agents.subcommands.agent._built", return_value=True)
 
     holding = threading.Event()
     release = threading.Event()

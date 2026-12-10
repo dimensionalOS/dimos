@@ -130,7 +130,7 @@ npm run format        # prettier at 120 columns
 ```
 
 CI runs install, typecheck, test and build. `dimos agent`, implemented in
-[dimos/cli/commands/agent.py](/dimos/cli/commands/agent.py), checks the Node version, runs `npm ci` and `npm run build` when
+[dimos/agents/subcommands/agent.py](/dimos/agents/subcommands/agent.py), checks the Node version, runs `npm ci` and `npm run build` when
 their inputs changed (see [the CLI guide](/docs/usage/agent/cli.md)), then replaces itself with `node dist/cli.js`. It passes
 `DIMOS_ROOT`, `DIMOS_PYTHON`, `DIMOS_CLI`, `DIMOS_MCP_URL`, `DIMOS_RUNS_DIR` and `DIMOS_STATE_DIR`, which tell the
 gateway where dimOS is.

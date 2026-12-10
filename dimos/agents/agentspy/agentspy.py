@@ -31,8 +31,8 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import Footer, RichLog
 
+from dimos.agents.tui_args import parse_tui_args
 from dimos.cli import theme
-from dimos.cli.tui_args import parse_tui_args
 from dimos.core.transport_factory import apply_transport_arg, make_transport
 
 # Type alias for all message types we might receive

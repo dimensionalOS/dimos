@@ -19,8 +19,8 @@ import time
 from terminaltexteffects import Color  # type: ignore[attr-defined]
 from terminaltexteffects.effects.effect_expand import Expand
 
+from dimos.agents.tui_args import parse_tui_args
 from dimos.cli import theme
-from dimos.cli.tui_args import parse_tui_args
 
 _humancli_main = None
 _import_complete = threading.Event()
@@ -30,7 +30,7 @@ def import_cli_in_background() -> None:
     """Import the heavy CLI modules in the background"""
     global _humancli_main
     try:
-        from dimos.cli.human.humancli import main as humancli_main
+        from dimos.agents.humancli.humancli import main as humancli_main
 
         _humancli_main = humancli_main
     except Exception as e:
@@ -78,7 +78,7 @@ def main() -> None:
         _humancli_main()
     else:
         # Fallback if threaded import failed
-        from dimos.cli.human.humancli import main as humancli_main
+        from dimos.agents.humancli.humancli import main as humancli_main
 
         humancli_main()
 

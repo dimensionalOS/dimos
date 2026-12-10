@@ -18,7 +18,7 @@ import sys
 from langchain_core.messages import AIMessage, ToolMessage
 import pytest
 
-from dimos.cli.agentspy.agentspy import format_message_content
+from dimos.agents.agentspy.agentspy import format_message_content
 
 
 @pytest.mark.parametrize(
@@ -54,7 +54,7 @@ def test_displays_text_and_tool_calls(message, expected):
 
 def test_help_exits_without_tui():
     result = subprocess.run(
-        [sys.executable, "-m", "dimos.cli.agentspy.agentspy", "--help"],
+        [sys.executable, "-m", "dimos.agents.agentspy.agentspy", "--help"],
         capture_output=True,
         text=True,
         timeout=10,

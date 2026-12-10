@@ -21,10 +21,10 @@ import pytest
 from pytest_mock import MockerFixture
 from textual.widgets import Static
 
+from dimos.agents.humancli import humancli
+from dimos.agents.humancli.humancli import HumanCLIApp
 from dimos.agents.mcp import tool_stream
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY
-from dimos.cli.human import humancli
-from dimos.cli.human.humancli import HumanCLIApp
 from dimos.utils.asyncio_timeout import timeout
 
 # What the OpenAI Responses API path produces: blocks, never a plain string.
