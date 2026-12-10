@@ -12,14 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The ``Coordinator`` RPC service for a hosted run: one view over every fragment's coordinator.
-
-A hosted run has no single coordinator; each Host's fragment serves its own under
-``runs/<run>/hosts/<host>/coordinator``. Clients that look for ``Coordinator`` (``Dimos.connect()``,
-Desktop's gateway, the Controller's RPC buttons) get this instead: ``list_modules`` and ``list_streams``
-gathered from every fragment, and restart/unload sent to the fragment that runs the module, so it
-comes back on the same Host. Module RPCs need nothing more, their names are global.
-"""
+"""A hosted run's ``Coordinator``: lists every fragment's modules and sends restart/unload to the fragment running the module."""
 
 from __future__ import annotations
 
@@ -27,6 +20,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
+from dimos.hosted.deploy import DESCRIBE_TIMEOUT
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -35,9 +29,6 @@ if TYPE_CHECKING:
     from dimos.protocol.rpc.spec import RPCSpec
 
 logger = setup_logger()
-
-# a fragment that doesn't answer within this is left out of a listing rather than stalling it
-FRAGMENT_TIMEOUT_S = 5.0
 
 
 class HostedRunCoordinator:
@@ -98,7 +89,7 @@ class HostedRunCoordinator:
             for fragment in self._fragments
             if any(
                 module.class_name == class_name
-                for module in fragment.call("list_modules", rpc_timeout=FRAGMENT_TIMEOUT_S)
+                for module in fragment.call("list_modules", rpc_timeout=DESCRIBE_TIMEOUT)
             )
         ]
         if not owners:
@@ -111,7 +102,7 @@ class HostedRunCoordinator:
         found: list[Any] = []
         for fragment in self._fragments:
             try:
-                found.extend(fragment.call(method, rpc_timeout=FRAGMENT_TIMEOUT_S))
+                found.extend(fragment.call(method, rpc_timeout=DESCRIBE_TIMEOUT))
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
         return found
