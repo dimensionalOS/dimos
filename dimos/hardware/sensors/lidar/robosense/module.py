@@ -69,6 +69,8 @@ class AiryConfig(NativeModuleConfig):
     # IMU messages' frame; imu_in_lidar_frame rotates samples into the lidar's axes, so normally the lidar frame.
     imu_frame_id: str = "lidar_link"
     imu_in_lidar_frame: bool = True
+    # Seconds reboot() waits on the lidar's web server; raise it on a slow link.
+    reboot_request_timeout_s: float = Field(default=3.0, gt=0)
     # The frame the lidar is mounted on; with one set, mount_parent_frame_id -> frame_id goes out on tf with each scan.
     mount_parent_frame_id: str | None = None
     # The lidar's position (m) and roll, pitch, yaw (rad) in mount_parent_frame_id.
@@ -97,6 +99,8 @@ class AiryConfig(NativeModuleConfig):
     recv_buffer_bytes: int | None = None
     # Seconds without a sweep before the lidar at lidar_ip is rebooted (0 = off); 10 s = 100 missed sweeps, past any hiccup.
     no_scan_reboot_s: float = Field(default=10.0, ge=0)
+    # Watchdog checks per no_scan_reboot_s (20: a reboot at most 5% late); one check is also the reboot request's timeout.
+    no_scan_checks: int = Field(default=20, ge=1)
     # Before the first sweep: room for a lidar still booting with the robot (Airy boot time unmeasured; ~30 s guessed).
     startup_grace_s: float = Field(default=60.0, ge=0)
     # Wait after a reboot before the next, doubling each attempt (60, 120 s): longer than the lidar's reboot.
@@ -109,6 +113,8 @@ class AiryConfig(NativeModuleConfig):
 
     def to_config_dict(self) -> dict[str, Any]:
         config = super().to_config_dict()
+        for key in PYTHON_ONLY_FIELDS:
+            config.pop(key)
         # The rust struct has every key. None crosses as an explicit null.
         for key in (
             "group",
@@ -124,7 +130,11 @@ class AiryConfig(NativeModuleConfig):
         return config
 
 
-def soft_reset(lidar_ip: str, timeout_s: float = 3.0) -> None:
+# the reboot() RPC's own settings, which the rust struct does not take
+PYTHON_ONLY_FIELDS = frozenset({"reboot_request_timeout_s"})
+
+
+def soft_reset(lidar_ip: str, timeout_s: float) -> None:
     """Reboot one Airy through its web server: the POST its Firmware_Update page sends (no power rail is touched)."""
     try:
         response = requests.post(
@@ -176,7 +186,7 @@ class Airy(NativeModule, perception.Lidar, perception.IMU):
         logger.warning(
             "rebooting Airy %s (%s) on request", self.config.frame_id, self.config.lidar_ip
         )
-        soft_reset(self.config.lidar_ip)
+        soft_reset(self.config.lidar_ip, self.config.reboot_request_timeout_s)
         return f"reboot sent to {self.config.lidar_ip}"
 
 

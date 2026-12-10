@@ -281,8 +281,10 @@ class DimSlamConfig(NativeModuleConfig):
     publish_tf: bool = True
     # publish every Nth pose the filter makes (it makes one per lidar scan, IMU sample or measurement)
     publish_every: int = Field(default=1, ge=1)
-    # publish the estimate at the stamp of each input message with this frame_id; "" picks the frame with the most of the last 128 messages
+    # publish the estimate at the stamp of each input message with this frame_id; "" picks the frame with the most of the last recent_window messages
     publish_with: str = ""
+    # input messages that pick the busiest frame, and sweeps that set a lidar's usual latency; smaller reacts sooner, larger is steadier
+    recent_window: int = Field(default=128, ge=1)
     # or publish the estimate at the current time every this many seconds (0 off); never with publish_with
     publish_freq_sec: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     # gate on source measurements, in squared Mahalanobis distance: >0 this times the row count, 0 none, <0 99% bound

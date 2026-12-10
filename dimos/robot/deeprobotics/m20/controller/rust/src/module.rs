@@ -1141,8 +1141,8 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
         server.stop();
     }
     if let Some(led) = led_thread {
-        // it watches shared.stop, which the loop's end set
         shared.stop.store(true, Ordering::Relaxed);
+        led.thread().unpark();
         if led.join().is_err() {
             warn!("the LED thread panicked");
         }
@@ -1169,13 +1169,15 @@ fn start_led_thread(
         .spawn(move || {
             let wait = |s: f64| {
                 let until = std::time::Instant::now() + Duration::from_secs_f64(s);
-                while std::time::Instant::now() < until {
-                    if shared.stop.load(Ordering::Relaxed) {
-                        return false;
+                while !shared.stop.load(Ordering::Relaxed) {
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return true;
                     }
-                    std::thread::sleep(Duration::from_millis(50).min(Duration::from_secs_f64(s)));
+                    // the loop's end unparks this thread after setting shared.stop
+                    std::thread::park_timeout(left);
                 }
-                true
+                false
             };
             if !wait(cfg.start_delay_s) {
                 return;

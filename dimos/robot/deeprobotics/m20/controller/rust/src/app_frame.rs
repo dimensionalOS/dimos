@@ -66,7 +66,11 @@ impl Frame {
 
 /// Whether `b` starts with a header's magic (either client class).
 fn magic_at(b: &[u8]) -> bool {
-    b.len() >= 4 && b[0] == 0xeb && (b[1] == 0x90 || b[1] == 0x91) && b[2] == 0xeb && b[3] == 0x90
+    b.len() >= 4
+        && b[0] == 0xeb
+        && (b[1] == FROM_TYPE_BASE || b[1] == FROM_TYPE_BASE + 1)
+        && b[2] == 0xeb
+        && b[3] == 0x90
 }
 
 /// The frame at the start of `b` and the bytes it takes, None while incomplete; Err(skip) for bytes that start none.

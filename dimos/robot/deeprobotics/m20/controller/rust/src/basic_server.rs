@@ -28,7 +28,7 @@ use crate::types::{Target, UserCommand};
 pub const MODE_REGULAR: i32 = 0;
 pub const MODE_NAVIGATION: i32 = 1;
 pub const MODE_ASSIST: i32 = 2;
-pub const GAIT_BASIC: u32 = 0x1001;
+pub const GAIT_BASIC: u32 = crate::state_machine::GAIT_BASIC_FLAT;
 /// The usage modes the app's Steer drives in (VelControl::sendVel 0x261e50 publishes /STEER in mode 0 only).
 pub const STEER_MODES: [i32; 1] = [MODE_REGULAR];
 
