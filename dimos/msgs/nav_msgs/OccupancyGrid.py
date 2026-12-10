@@ -23,6 +23,7 @@ import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.nav_msgs.MapMetaData import MapMetaData
 from dimos.msgs.raw.nav_msgs.OccupancyGrid import OccupancyGrid as LCMOccupancyGrid
 from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
@@ -513,6 +514,7 @@ class OccupancyGrid(Timestamped):
 
         return int(self.grid[y, x])
 
+    @needs_rerun
     def to_rerun(
         self,
         colormap: str | None = None,

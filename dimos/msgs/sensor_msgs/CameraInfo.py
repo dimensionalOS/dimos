@@ -26,6 +26,7 @@ import numpy as np
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import core_schema
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo as LCMCameraInfo
 from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped
@@ -400,6 +401,7 @@ class CameraInfo(Timestamped):
             and self.frame_id == other.frame_id
         )
 
+    @needs_rerun
     def to_rerun(
         self,
         image_plane_distance: float = 1.0,
@@ -444,6 +446,7 @@ class CameraInfo(Timestamped):
 
         return [(image_topic, self.to_rerun_pinhole(image_plane_distance, optical_frame))]
 
+    @needs_rerun
     def to_rerun_pinhole(
         self, image_plane_distance: float = 1.0, optical_frame: str | None = None
     ) -> Any:

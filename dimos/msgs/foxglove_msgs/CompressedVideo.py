@@ -31,6 +31,7 @@ import numpy as np
 import reactivex as rx
 from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.foxglove_msgs.CompressedVideo import CompressedVideo as LCMCompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.types.timestamped import Timestamped
@@ -99,6 +100,7 @@ class CompressedVideo(Timestamped):
             ts=msg.timestamp.sec + msg.timestamp.nanosec * 1e-9,
         )
 
+    @needs_rerun
     def to_rerun(self) -> RerunData:
         """Log the encoded packet as a rerun ``VideoStream`` sample (viewer decodes).
 

@@ -25,6 +25,7 @@ from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion, QuaternionConvertable
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
 from dimos.types.timestamped import Timestamped
 
@@ -132,6 +133,7 @@ class PoseStamped(Pose, Timestamped):
             "heading": _HEADINGS[round(yaw_deg / 45.0) % 8],
         }
 
+    @needs_rerun
     def to_rerun(self) -> Archetype:
         """Convert to rerun Transform3D format.
 
@@ -148,6 +150,7 @@ class PoseStamped(Pose, Timestamped):
             rotation=orientation.to_rerun(),
         )
 
+    @needs_rerun
     def to_rerun_arrow(self, length: float = 0.5):  # type: ignore[no-untyped-def]
         """Convert to rerun Arrows3D format for visualization."""
         import rerun as rr

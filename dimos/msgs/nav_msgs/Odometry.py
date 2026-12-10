@@ -27,6 +27,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.nav_msgs.Odometry import Odometry as LCMOdometry
 from dimos.types.timestamped import Timestamped
 
@@ -232,6 +233,7 @@ class Odometry(Timestamped):
             f"  Angular Velocity: [{self.wx:.3f}, {self.wy:.3f}, {self.wz:.3f}]"
         )
 
+    @needs_rerun
     def to_rerun(self) -> Archetype:
         """Convert to rerun Transform3D for visualizing the pose."""
         import rerun as rr

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 
 from dimos.msgs.geometry_msgs.Point import Point
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.geometry_msgs.PointStamped import PointStamped as LCMPointStamped
 from dimos.types.timestamped import Timestamped
 
@@ -75,6 +76,7 @@ class PointStamped(Point, Timestamped):
 
     # -- Conversion methods --
 
+    @needs_rerun
     def to_rerun(self) -> Archetype:
         """Convert to rerun Points3D archetype for visualization."""
         import rerun as rr
