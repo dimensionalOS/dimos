@@ -170,7 +170,11 @@ def test_simulation_runs_dual_openyam_in_mujoco(mocker):
     blueprint = dual_openyam_control().solidify()
     assert not any(issubclass(atom.module, DamiaoConnection) for atom in blueprint.blueprints)
     [connection] = [atom for atom in blueprint.blueprints if atom.module is MujocoArmConnection]
-    [sim] = [atom for atom in blueprint.blueprints if atom.module is MujocoSimModule]
+    [sim] = [atom for atom in blueprint.blueprints if issubclass(atom.module, MujocoSimModule)]
+    # Alone in its worker, under the usual name: mujoco imported beside the
+    # planner's open3d import can deadlock the process.
+    assert sim.module.dedicated_worker
+    assert sim.name == "mujocosimmodule"
     assert blueprint.remapping_map[(connection.name, "position_command")] == "arm_position_command"
     # The sim's actuators must drive the connection's joints in its order;
     # the connection itself only checks how many there are.

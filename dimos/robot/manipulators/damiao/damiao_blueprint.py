@@ -129,11 +129,13 @@ def _mujoco_connection(
 ) -> MetaBlueprint:
     """The robot in a headless MuJoCo sim of ``scene``, starting from ``start_positions``."""
     # mujoco is optional; import it only when a blueprint runs the sim.
-    from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
+    from dimos.robot.manipulators.damiao.mujoco_sim import DamiaoMujocoSim
 
     return autoconnect(
         MujocoArmConnection.blueprint(**declaration.model_dump()),
-        MujocoSimModule.blueprint(
+        DamiaoMujocoSim.blueprint(
+            # The name MujocoSimModule runs under, which apps and config look for.
+            instance_name="mujocosimmodule",
             robot_mjcf=scene.robot,
             robot_meshdir=scene.meshdir,
             scene_xml=scene.world,
