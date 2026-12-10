@@ -23,6 +23,7 @@ deployment can be reviewed without reading any motor code.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from dimos.robot.assets.model import RobotModel
@@ -108,6 +109,22 @@ class DamiaoBus:
 
 
 @dataclass(frozen=True, slots=True)
+class MujocoScene:
+    """A robot's MuJoCo model and the world it stands in.
+
+    Attributes:
+        robot: The robot-only MJCF. Its actuators drive the robot's
+            ``joint_names``, in that order and in the real joints' units.
+        meshdir: The folder holding the robot's mesh files.
+        world: The MJCF of the world; the robot's origin is at its origin.
+    """
+
+    robot: Path
+    meshdir: Path
+    world: Path
+
+
+@dataclass(frozen=True, slots=True)
 class DamiaoRobot:
     """A whole Damiao robot: its buses in order, models, gains and teach setup.
 
@@ -130,6 +147,8 @@ class DamiaoRobot:
         name: The robot's name in its arms' calibration ids, e.g.
             "dual_openyam"; see :meth:`arm_ids`. Empty for a robot that is
             never calibrated, such as a test rig.
+        mujoco: Where ``--simulation`` runs the robot; without it, the
+            simulation is joints that echo their commands.
     """
 
     buses: list[DamiaoBus]
@@ -142,6 +161,7 @@ class DamiaoRobot:
     passive_grippers: frozenset[str] = frozenset()
     home_joints: list[float] | None = None
     name: str = ""
+    mujoco: MujocoScene | None = None
 
     def __post_init__(self) -> None:
         if not self.buses:
