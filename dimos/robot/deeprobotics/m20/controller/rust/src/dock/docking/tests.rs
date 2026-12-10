@@ -358,6 +358,41 @@ fn start_up_lying_on_the_dock_charging_takes_the_charge_and_undocks() {
 }
 
 #[test]
+fn charging_re_sends_the_charge_enable_every_5_s_while_lying_and_stops_standing() {
+    // the 2026-11-24 dock's ECAN capture: charge-enable bursts 5.000 s apart while charging (charge_enable_20261124.txt)
+    let seq = cfg().dock.sequence;
+    let period = seq.charge_sleep_ms + seq.charge_wait_ms;
+    assert_eq!(period, 5000);
+    let mut b = Boot::new();
+    b.run(10_000, None, 0);
+    assert_eq!(b.k.phase(), Phase::Charging);
+    let from = b.enables.len();
+    // motion states 0 and 2..4 keep the charge and its writes (charge_manager's charging loop, 0x182160)
+    let mut damping = lying();
+    damping.state = Some(State::JointDamping);
+    let mut passive = lying();
+    passive.state = Some(State::Passive);
+    b.run(30_000, None, 0);
+    b.run_as(&damping, 40_000, None, 0, u64::MAX);
+    b.run_as(&passive, 50_000, None, 0, u64::MAX);
+    let keepalive = &b.enables[from..];
+    assert_eq!(
+        keepalive.first(),
+        Some(&(9_999 + seq.charge_wait_ms)),
+        "{keepalive:?}"
+    );
+    assert_eq!(keepalive.len(), 8, "{keepalive:?}");
+    assert!(
+        keepalive.windows(2).all(|w| w[1] - w[0] == period),
+        "{keepalive:?}"
+    );
+    // standing ends the charging loop: no more writes
+    b.run_as(&standing("navi_charge"), 70_000, None, 0, u64::MAX);
+    assert_ne!(b.k.phase(), Phase::Charging);
+    assert!(b.enables.iter().all(|&t| t < 50_000), "{:?}", b.enables);
+}
+
+#[test]
 fn start_up_on_the_dock_confirms_a_late_charge_and_takes_it_with_command_minus_1() {
     let mut b = Boot::new();
     // no charge by 12 s: OpenMarkerProcess, FindTarget (16 sweeps), 0.001 m off: DetectionCharge(5) tries
