@@ -19,20 +19,25 @@ from types import SimpleNamespace
 import numpy as np
 from pytest_mock import MockerFixture
 import rerun as rr
+from rerun.experimental import RrdReader
+from typer.testing import CliRunner
 
+from dimos.memory.cli.app import mem_app
 from dimos.memory.cli.render import (
     _frame_first_seen,
     _open_viewer,
     _pair_camera_infos,
     render_store,
 )
+from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.store.memory import MemoryStore
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.spec import NO_HEADING
 
@@ -208,6 +213,38 @@ def test_render_store_skips_pinhole_outside_window(tmp_path, capsys) -> None:  #
         store.stream("tf", TFMessage).append(_tf("camera_optical", 120.0), ts=120.0)
         render_store(store, out=str(tmp_path / "e.rrd"), no_gui=True, seconds=5.0)
     assert "first appears after the window" in capsys.readouterr().out
+
+
+def _depth_frames(rrd: Path) -> dict[float, int]:
+    """Timeline offset (s) -> pixel value of each depth frame in a finished .rrd."""
+    frames: dict[float, int] = {}
+    for chunk in RrdReader(rrd).stream():
+        batch = chunk.to_record_batch()
+        if "DepthImage:buffer" not in batch.schema.names:
+            continue
+        stamps = batch.column("time").to_numpy().astype(np.int64).tolist()
+        for ns, buffer in zip(stamps, batch.column("DepthImage:buffer").to_pylist(), strict=True):
+            frames[ns / 1e9] = int(np.frombuffer(bytes(buffer[0]), dtype=np.uint16)[0])
+    return frames
+
+
+def test_rerun_seconds_keeps_in_window_frames_stored_out_of_order(tmp_path: Path) -> None:
+    source, out = tmp_path / "delayed.db", tmp_path / "clip.rrd"
+    # Stored order is arrival order. Frames at +0.9921875 s, the +1.0 s endpoint and one
+    # stamped before the first all arrive after +1.0078125 s, which is outside the window.
+    arrivals = [0.0, 0.75, 1.0078125, 0.9921875, 1.0, -0.25, 1.25]
+    with SqliteStore(path=str(source)) as store:
+        depth = store.stream("depth", Image, codec=LcmCodec(Image))
+        for i, offset in enumerate(arrivals):
+            pixels = np.full((3, 4), 1000 + i, dtype=np.uint16)
+            depth.append(Image.from_numpy(pixels, format=ImageFormat.DEPTH16), ts=100.0 + offset)
+
+    result = CliRunner().invoke(
+        mem_app, ["rerun", str(source), "--seconds", "1", "--no-gui", "--out", str(out)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _depth_frames(out) == {-0.25: 1005, 0.0: 1000, 0.75: 1001, 0.9921875: 1003, 1.0: 1004}
 
 
 def test_render_store_nothing_renderable(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
