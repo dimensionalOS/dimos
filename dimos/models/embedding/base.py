@@ -15,15 +15,15 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-import time
 from typing import TYPE_CHECKING, overload
 
-import numpy as np
 import torch
 
 from dimos.core.resource import Resource
+
+# Core owns the type, so that its vector stores need no torch. This path keeps working.
+from dimos.memory.type.embedding import Embedding as Embedding
 from dimos.models.base import HuggingFaceModelConfig
-from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:
     from dimos.msgs.sensor_msgs.Image import Image
@@ -33,47 +33,6 @@ class HuggingFaceEmbeddingModelConfig(HuggingFaceModelConfig):
     """Base config for HuggingFace-based embedding models."""
 
     normalize: bool = True
-
-
-class Embedding(Timestamped):
-    """Base class for embeddings with vector data.
-
-    Supports both torch.Tensor (for GPU-accelerated comparisons) and np.ndarray.
-    Embeddings are kept as torch.Tensor on device by default for efficiency.
-    """
-
-    vector: torch.Tensor | np.ndarray
-
-    def __init__(self, vector: torch.Tensor | np.ndarray, timestamp: float | None = None) -> None:
-        self.vector = vector
-        if timestamp:
-            self.timestamp = timestamp
-        else:
-            self.timestamp = time.time()
-
-    def __matmul__(self, other: Embedding) -> float:
-        """Compute cosine similarity via @ operator."""
-        if isinstance(self.vector, torch.Tensor):
-            other_tensor = other.to_torch(self.vector.device)
-            result = self.vector @ other_tensor
-            return result.item()
-        return float(self.vector @ other.to_numpy())
-
-    def to_numpy(self) -> np.ndarray:
-        """Convert to numpy array (moves to CPU if needed)."""
-        if isinstance(self.vector, torch.Tensor):
-            return self.vector.detach().cpu().numpy()
-        return self.vector
-
-    def to_torch(self, device: str | torch.device | None = None) -> torch.Tensor:
-        """Convert to torch tensor on specified device."""
-        if isinstance(self.vector, np.ndarray):
-            tensor = torch.from_numpy(self.vector)
-            return tensor.to(device) if device else tensor
-
-        if device is not None and self.vector.device != torch.device(device):
-            return self.vector.to(device)
-        return self.vector
 
 
 class EmbeddingModel(Resource, ABC):
