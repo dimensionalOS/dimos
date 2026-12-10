@@ -8,6 +8,7 @@
     Each gripper carries its wrist D405, in the housing box of the URDF: the lens
     on the box's front face, looking 45 deg down toward the fingertips, image up
     toward the gripper's top (-x). Not calibrated: placed from the bracket sketch.
+    The grasp-frame sites are in group 5, which the sim's cameras do not draw.
 
     The actuators drive the real robot's joints, in its order: left_joint1-6,
     right_joint1-6 (rad), then left_gripper and right_gripper (0 closed, 1 open).
@@ -85,7 +86,7 @@
                       <joint name="left_joint8" type="slide" class="finger" range="-0.04695 0" axis="0 -1 0"/>
                       <geom pos="-0.0379932 -0.00133753 0.129783" rgba="0.1 0.1 0.11 1" mesh="tip_right"/>
                     </body>
-                    <site name="left_grasp_frame" pos="0 0 -0.1"/>
+                    <site name="left_grasp_frame" pos="0 0 -0.1" group="5"/>
                     <camera name="left_wrist" pos="-0.085 0 -0.0582" xyaxes="0 1 0 -0.7071 0 -0.7071" fovy="58"/>
                     <geom name="left_wrist_camera" type="box" size="0.0115 0.021 0.021" pos="-0.0931 0 -0.0501" xyaxes="0.7071 0 -0.7071 0 -1 0" contype="0" conaffinity="0" rgba="0.1 0.1 0.11 1"/>
                     <body name="left_gripper_driver" gravcomp="1">
@@ -136,7 +137,7 @@
                       <joint name="right_joint8" type="slide" class="finger" range="-0.04695 0" axis="0 -1 0"/>
                       <geom pos="-0.0379932 -0.00133753 0.129783" rgba="0.1 0.1 0.11 1" mesh="tip_right"/>
                     </body>
-                    <site name="right_grasp_frame" pos="0 0 -0.1"/>
+                    <site name="right_grasp_frame" pos="0 0 -0.1" group="5"/>
                     <camera name="right_wrist" pos="-0.085 0 -0.0582" xyaxes="0 1 0 -0.7071 0 -0.7071" fovy="58"/>
                     <geom name="right_wrist_camera" type="box" size="0.0115 0.021 0.021" pos="-0.0931 0 -0.0501" xyaxes="0.7071 0 -0.7071 0 -1 0" contype="0" conaffinity="0" rgba="0.1 0.1 0.11 1"/>
                     <body name="right_gripper_driver" gravcomp="1">
