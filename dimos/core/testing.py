@@ -16,19 +16,24 @@ from threading import Event, Thread
 import time
 from typing import Any
 
+import numpy as np
+
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.unitree.type.lidar import pointcloud2_from_webrtc_lidar
-from dimos.robot.unitree.type.odometry import Odometry
-from dimos.utils.testing.replay import SensorReplay
+
+# As many points as a Go2 scan, so that the LCM transport still has to split the message.
+SCAN_POINTS = 28_000
 
 
 class MockRobotClient(Module):
-    odometry: Out[Odometry]
+    """A robot for the tests of core. Ten times a second it publishes a pose and a scan."""
+
+    odometry: Out[PoseStamped]
     lidar: Out[PointCloud2]
     mov: In[Vector3]
 
@@ -46,9 +51,9 @@ class MockRobotClient(Module):
     def start(self) -> None:
         super().start()
 
-        # The loop converts a LiDAR frame between odometry samples, and the first
-        # conversion imports open3d. Pay it before the loop publishes anything so
-        # the tests' 10 s waits for the next sample never sit behind it.
+        # The loop builds a scan between poses, and the first one imports open3d.
+        # Pay it before the loop publishes anything so the tests' 10 s waits for
+        # the next pose never sit behind it.
         PointCloud2.lcm_warmup()
 
         self._thread = Thread(target=self.odomloop)  # type: ignore[assignment]
@@ -64,18 +69,13 @@ class MockRobotClient(Module):
         super().stop()
 
     def odomloop(self) -> None:
-        odomdata = SensorReplay("raw_odometry_rotate_walk", autocast=Odometry.from_msg)
-        lidardata = SensorReplay("office_lidar", autocast=pointcloud2_from_webrtc_lidar)
-
-        lidariter = lidardata.iterate()
-        self._stop_event.clear()
-        while not self._stop_event.is_set():
-            for odom in odomdata.iterate():
-                if self._stop_event.is_set():
-                    return
-                print(odom)
-                self.odometry.publish(odom)
-
-                lidarmsg = next(lidariter)
-                self.lidar.publish(lidarmsg)
-                time.sleep(0.1)
+        points = np.random.default_rng(0).uniform(-5.0, 5.0, (SCAN_POINTS, 3))
+        step = 0
+        while not self._stop_event.wait(0.1):
+            now = time.time()
+            # Each pose differs from the one before it.
+            self.odometry.publish(
+                PoseStamped(ts=now, frame_id="world", position=[0.1 * step, 0.0, 0.0])
+            )
+            self.lidar.publish(PointCloud2.from_numpy(points, frame_id="world", timestamp=now))
+            step += 1
