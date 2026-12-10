@@ -15,20 +15,10 @@
 
 """Shared visualization module factory for all robot blueprints."""
 
-import importlib.util
 from typing import Any, get_args
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
-from dimos.visualization.rerun.constants import ViewerBackend
-from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
-from dimos.web.websocket_vis.websocket_vis_module import WebsocketVisModule
-
-
-def require_rerun() -> None:
-    if importlib.util.find_spec("rerun") is None:
-        raise ImportError(
-            "viewer=rerun needs the visualization extra: pip install 'dimos[visualization]', or pass --viewer none"
-        )
+from dimos.visualization.rerun.constants import ViewerBackend, require_rerun
 
 
 def vis_module(
@@ -64,7 +54,10 @@ def vis_module(
         case "rerun":
             require_rerun()
             from dimos.protocol.pubsub.impl.lcmpubsub import LCM
+
+            # The viewer is an optional package: core imports it only on this branch.
             from dimos.visualization.rerun.bridge import RerunBridgeModule
+            from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 
             rerun_config = {**rerun_config}  # copy (avoid mutation)
             rerun_config.setdefault("pubsubs", [LCM()])
@@ -80,5 +73,8 @@ def vis_module(
             valid = ", ".join(get_args(ViewerBackend))
             raise ValueError(f"Unknown viewer_backend {viewer_backend!r}. Expected one of: {valid}")
     if websocket_vis:
+        # dimos.web is an optional package: core imports it only when asked for.
+        from dimos.web.websocket_vis.websocket_vis_module import WebsocketVisModule
+
         bundle = autoconnect(bundle, WebsocketVisModule.blueprint())
     return bundle
