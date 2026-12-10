@@ -27,7 +27,7 @@ front_camera_info = "sensor_msgs.CameraInfo"
 rear_camera_info = "sensor_msgs.CameraInfo"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "167d4a47e12e0a07dc265274ef7dadb7ee692dc8" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "341f2bd4d93822cd9b13a534a961e2a3a4bf8ba9" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util"] }
 serde = { version = "1", features = ["derive"] }
