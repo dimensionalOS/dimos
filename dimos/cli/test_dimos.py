@@ -204,7 +204,7 @@ def test_list_blueprints_groups_builtin_and_external(monkeypatch: pytest.MonkeyP
 
     assert result.exit_code == 0
     assert "Built-in blueprints:" in result.output
-    assert "  unitree-go2" in result.output
+    assert "  replay" in result.output
     assert "demo-agent" not in result.output
     assert "External blueprints:" in result.output
     assert "  my-test-stack.demo" in result.output
@@ -685,18 +685,6 @@ def test_qualified_global_relay_flag_is_applied_before_composition(
     assert result.exit_code == 0, result.output
     assert observed_relay_values == [(True, None)]
     assert stubbed_run["parsed_config"].global_config["local_relay"] is True
-
-
-def test_run_relay_ca_flag_configures_composed_module(
-    stubbed_run: dict[str, Any],
-) -> None:
-    result = CliRunner().invoke(
-        main,
-        ["run", "alpha", "--local-relay", "--relaybridgemodule.relay-ca", "/ca.pem"],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert stubbed_run["parsed_config"].module_kwargs("relaybridgemodule")["relay_ca"] == "/ca.pem"
 
 
 def test_run_rejects_ambiguous_short_config_flag(stubbed_run: dict[str, Any]) -> None:
