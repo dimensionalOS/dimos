@@ -6,7 +6,7 @@
 #   nix build -L -f native/rust tests.<crate>        the crate's tests, run
 #
 # Not a flake: a flake copies its whole directory into the store before it evaluates, and the crates
-# sit all over the repo. This file copies the crate folders alone.
+# sit all over the repo. This file copies a crate's folder when that crate is built, and nothing else.
 #
 # What only one crate needs is in a crate.nix beside its Cargo.toml, a function of
 # { pkgs, lib, system, inputs, source } that returns any of:
@@ -72,10 +72,27 @@ let
       (builtins.attrNames (builtins.readDir crate.dir))))
     workspace);
   sourceOf = paths: fs.toSource { inherit root; fileset = fs.difference (fs.unions paths) leftovers; };
-  src = sourceOf ([ (root + "/Cargo.toml") (root + "/Cargo.lock") (root + "/crate-hashes.json") ]
-    ++ map (crate: crate.dir) workspace);
+  lockFiles = [ (root + "/Cargo.toml") (root + "/Cargo.lock") (root + "/crate-hashes.json") ];
+  crateFiles = fs.difference (fs.unions (map (crate: crate.dir) workspace)) leftovers;
+  src = sourceOf (lockFiles ++ [ crateFiles ]);
 
-  generated = inputs.crate2nix.tools.${system}.generatedCargoNix { name = "dimos-rust"; inherit src; };
+  # What crate2nix reads: the manifests and the lock as they are, and every other file as an empty one of
+  # the same name. cargo needs the manifests and which target files exist, not what is in them, so an edit
+  # to a source file neither runs crate2nix again nor copies the workspace again.
+  manifests = sourceOf (lockFiles ++ [ (fs.fileFilter (file: file.name == "Cargo.toml") root) ]);
+  outline = pkgs.runCommand "dimos-rust-outline" { } ''
+    cp -r ${manifests} $out && chmod -R u+w $out
+    cd $out
+    ${lib.concatMapStrings
+      (file: lib.optionalString (baseNameOf file != "Cargo.toml")
+        "install -D /dev/null ${lib.escapeShellArg (lib.removePrefix "${toString root}/" (toString file))}\n")
+      (fs.toList crateFiles)}
+  '';
+  generated = inputs.crate2nix.tools.${system}.generatedCargoNix { name = "dimos-rust"; src = outline; };
+  # The outline holds no code, so each of our crates builds from its own folder.
+  ownSource = lib.listToAttrs (map
+    (crate: lib.nameValuePair crate.name (fs.toSource { root = crate.dir; fileset = fs.intersection crate.dir crateFiles; }))
+    workspace);
 
   crateOverrides = lib.foldl' lib.attrsets.unionOfDisjoint
     {
@@ -96,7 +113,9 @@ let
   buildFor = mode: overrides: cratePkgs: crate:
     (cratePkgs.buildRustCrate.override {
       defaultCrateOverrides = cratePkgs.defaultCrateOverrides // crateOverrides // overrides;
-    }) (crate // lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
+    }) (crate // lib.optionalAttrs (ownSource ? ${crate.crateName}) {
+      src = ownSource.${crate.crateName};
+    } // lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
       release = false;
       extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
     } // lib.optionalAttrs (mode == "lint") {
@@ -181,7 +200,7 @@ byName
     (_: spec: (if spec ? pkgs then workspaceFor spec.pkgs else here).variant crate spec)
     (crate.specifics.variants or { }))
 // {
-  # The one tree copied into the store: the crate folders, the root manifest and its lock.
+  # Everything a build can read: the crate folders, the root manifest and its lock.
   inherit src;
   lint = byName here.lint;
   tests = byName here.tests;
