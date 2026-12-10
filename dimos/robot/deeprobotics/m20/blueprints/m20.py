@@ -379,7 +379,9 @@ _m20_real = autoconnect(
                     name="M20Orchestrator",
                     default="on",
                     choices={
-                        "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+                        "on": Orchestrator.blueprint(
+                            file=Path(__file__).parent / "m20_patrol.toml"
+                        ),
                         "off": autoconnect(),
                     },
                 ),
