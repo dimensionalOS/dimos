@@ -40,8 +40,8 @@ import threading
 import time
 from typing import Any
 
-from dimos.cli.cloud import api_key
 from dimos.cloud import codecs, preview
+from dimos.cloud.auth import api_key
 from dimos.cloud.cloud_request import CloudRequest, HttpCloudRequest, UrlExpiredError
 from dimos.cloud.config import CloudConfig
 from dimos.constants import DOWNLOADS_DIR, RECORDINGS_DIR

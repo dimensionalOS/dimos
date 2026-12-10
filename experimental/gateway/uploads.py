@@ -31,7 +31,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
-from dimos.cli import cloud
+from dimos.cloud import auth
 from dimos.cloud.config import CloudConfig
 from dimos.utils.logging_config import setup_logger
 from experimental.gateway import constants, store
@@ -234,7 +234,7 @@ def no_account(error: str | None = None) -> Account:
 
 
 def account() -> Account:
-    key = cloud.api_key()
+    key = auth.api_key()
     base = CloudConfig().url.rstrip("/")
     result = no_account()
     if not key:
@@ -506,9 +506,9 @@ class Uploads:
         return value
 
     async def logout(self) -> Account:
-        # TODO(core): dimos.cli.cloud should expose device login / key storage publicly
+        # TODO(core): dimos.cloud.auth should expose device login / key storage publicly
         self.cancel_login()
-        await asyncio.to_thread(cloud._forget)
+        await asyncio.to_thread(auth._forget)
         self.login = IDLE_LOGIN.copy()
         return self.announce_account(await asyncio.to_thread(account))
 
@@ -551,8 +551,8 @@ class Uploads:
 
     def _device_login(self, cancel: threading.Event) -> None:
         try:
-            # TODO(core): dimos.cli.cloud should expose device login / key storage publicly
-            device = cloud._post("/auth/device", label=socket.gethostname())
+            # TODO(core): dimos.cloud.auth should expose device login / key storage publicly
+            device = auth._post("/auth/device", label=socket.gethostname())
             self._set_login_if_current(
                 cancel,
                 state="pending",
@@ -563,13 +563,13 @@ class Uploads:
             )
             deadline = time.time() + device["expires_in"]
             while time.time() < deadline and not cancel.wait(device["interval"]):
-                answer = cloud._post("/auth/token", device_code=device["device_code"])
+                answer = auth._post("/auth/token", device_code=device["device_code"])
                 if answer["status"] == "ok":
                     with self.login_lock:
                         if not self._is_current(cancel):
                             return  # cancelled while the token request was out: the key is dropped
-                        # TODO(core): dimos.cli.cloud should expose device login / key storage publicly
-                        cloud._store(answer["api_key"])
+                        # TODO(core): dimos.cloud.auth should expose device login / key storage publicly
+                        auth._store(answer["api_key"])
                         self.set_login(state="approved", email=answer.get("email"))
                     self.announce_account(account())
                     self.logged_in()
@@ -672,7 +672,7 @@ class Uploads:
 
         if not Path(path).is_file():
             raise FileNotFoundError(2, "No such file", path)
-        if not cloud.api_key():
+        if not auth.api_key():
             raise NotLoggedInError()
         tick("preparing", 0, 0)
         config = CloudConfig().model_copy(
