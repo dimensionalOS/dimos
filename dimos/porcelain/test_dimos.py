@@ -21,15 +21,14 @@ from pathlib import Path
 
 import pytest
 
-from dimos.agents.mcp.mcp_server import McpServer
-from dimos.agents.skills.demo_calculator_skill import DemoCalculatorSkill
 from dimos.core.core import rpc
 from dimos.core.demos.stress_test_module import StressTestModule
 from dimos.core.global_config import global_config
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
 from dimos.core.transport_factory import make_transport
 from dimos.memory import tap
+from dimos.memory.module import MemoryModule
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.porcelain.dimos import Dimos, _resolve_target
@@ -55,6 +54,18 @@ class TickerModule(Module):
                 i += 1
         except asyncio.CancelledError:
             pass
+
+
+class GreeterConfig(ModuleConfig):
+    greeting: str = "hello"
+
+
+class Greeter(Module):
+    config: GreeterConfig
+
+    @rpc
+    def greet(self) -> str:
+        return self.config.greeting
 
 
 class RecordingSource(Module):
@@ -139,7 +150,7 @@ def test_resolve_blueprint_object():
 
 
 def test_resolve_string_name():
-    bp = _resolve_target("demo-mcp-stress-test")
+    bp = _resolve_target("memory-module")
     assert bp is not None
 
 
@@ -386,25 +397,27 @@ def test_skills_accessible(running_app):
     assert "ping" in dir(skills)
 
 
+# MemoryModule is in the registry of core and runs without settings, so a connected
+# client can ask the daemon for it by name.
 def test_connected_run_by_name_adds_module(running_app, client):
-    client.run("demo-calculator-skill")
-    assert "DemoCalculatorSkill" in client._source.list_module_names()
-    assert "DemoCalculatorSkill" in running_app._source.list_module_names()
+    client.run("memory-module")
+    assert "MemoryModule" in client._source.list_module_names()
+    assert "MemoryModule" in running_app._source.list_module_names()
     assert {module.instance_name for module in client.list_modules()} >= {
         "StressTestModule",
-        "DemoCalculatorSkill",
+        "MemoryModule",
     }
 
 
 def test_connected_run_by_class_adds_module(client):
-    client.run(DemoCalculatorSkill)
-    assert "DemoCalculatorSkill" in client._source.list_module_names()
+    client.run(MemoryModule)
+    assert "MemoryModule" in client._source.list_module_names()
 
 
-def test_connected_run_by_blueprint_object(client, mcp_port, mcp_url):
-    client.run(McpServer.blueprint(host="localhost", port=mcp_port))
-    assert "McpServer" in client._source.list_module_names()
-    assert client.McpServer.mcp_url() == mcp_url
+def test_connected_run_by_blueprint_object(client):
+    client.run(Greeter.blueprint(greeting="good day"))
+    assert "Greeter" in client._source.list_module_names()
+    assert client.Greeter.greet() == "good day"
 
 
 def test_connected_restart_no_reload(client):

@@ -14,12 +14,14 @@
 
 
 import os
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.cli.testing import CLI_MUST_NOT_IMPORT, leaked_modules
+from dimos.core.testing import run_daemon_over_zenoh
 from dimos.robot import get_all_blueprints
 from dimos.robot.unitree.g1.effectors.high_level.webrtc import G1HighLevelWebRtc
 from dimos.robot.unitree.go2.connection import GO2Connection
@@ -74,3 +76,9 @@ def test_go2_blueprint_import_does_not_pull_heavy_deps() -> None:
         env=env,
     )
     assert leaked == []
+
+
+# Go2 replay needs go2_short.db, exceeding the standard CI LFS limit.
+@pytest.mark.self_hosted
+def test_go2_daemon_serves_coordinator_ping_over_zenoh(tmp_path: Path) -> None:
+    run_daemon_over_zenoh(tmp_path, "unitree-go2-basic")
