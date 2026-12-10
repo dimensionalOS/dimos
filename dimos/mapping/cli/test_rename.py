@@ -151,9 +151,8 @@ def test_copy_refuses_packaged_destination_before_creating_its_parent(
 ) -> None:
     monkeypatch.setenv("DIMOS_DATA_DIR", str(tmp_path))
     destination = tmp_path / "nested" / "copy.db"
-    with pytest.raises(PermissionError):
-        with new_recording(destination):
-            pass
+    with pytest.raises(PermissionError), new_recording(destination):
+        pass
     assert not destination.parent.exists()
 
 
@@ -161,7 +160,6 @@ def test_second_copy_cannot_open_an_owned_destination(tmp_path: Path) -> None:
     path = tmp_path / "nested" / "copy.db"
     with new_recording(path) as first:
         first.stream("samples", int).append(7, ts=1.0)
-        with pytest.raises(FileExistsError):
-            with new_recording(path):
-                pass
+        with pytest.raises(FileExistsError), new_recording(path):
+            pass
         assert first.stream("samples").first().data == 7

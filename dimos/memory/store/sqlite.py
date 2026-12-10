@@ -91,7 +91,7 @@ class SqliteStore(Store):
     def _restore_storage(
         self,
         stored: dict[str, Any] | None,
-        sqlite_type: type[SqliteBlobStore] | type[SqliteVectorStore],
+        sqlite_type: type[SqliteBlobStore | SqliteVectorStore],
         conn: sqlite3.Connection,
     ) -> Any:
         if stored is None:

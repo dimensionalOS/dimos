@@ -181,10 +181,13 @@ perception failure even though fewer than six results is valid.
 ```python skip
 # The can sits at roughly (0.57, 0.00). Require a unique verified target there.
 can_candidates = [
-    obj for obj in objects
+    obj
+    for obj in objects
     if abs(obj["position"][0] - 0.57) < 0.05 and abs(obj["position"][1]) < 0.05
 ]
-assert len(can_candidates) == 1, "Expected one verified can near (0.57, 0.00); inspect the scan before picking"
+assert len(can_candidates) == 1, (
+    "Expected one verified can near (0.57, 0.00); inspect the scan before picking"
+)
 pick = app.PickAndPlaceModule.pick_object(can_candidates[0]["id"])
 print(pick)
 
@@ -213,11 +216,11 @@ Picking with the arm directly, without `PickAndPlaceModule`, three skills keep t
 out of the planner's voxel map. The gripper itself never enters it (`XARM_GRIPPER_MAP_CUT`):
 
 ```python skip
-localize.ignore_object("<object_id>")   # before the approach
+localize.ignore_object("<object_id>")  # before the approach
 # ... plan to the grasp, close the gripper ...
-localize.hold_object("<object_id>")     # it now rides on link_tcp, out of the map
+localize.hold_object("<object_id>")  # it now rides on link_tcp, out of the map
 # ... move, place, open the gripper, move up off it ...
-localize.release_object()               # the camera maps it where it now is
+localize.release_object()  # the camera maps it where it now is
 ```
 
 Release after moving up off the object. A grasp generator sees only what the camera saw,
@@ -232,7 +235,7 @@ on the provider directly:
 
 ```python skip
 cloud = localize.get_pointcloud("<object_id>")
-candidates = app.GraspGenXModule.propose_grasps(cloud)   # HeuristicGraspModule in the base blueprint
+candidates = app.GraspGenXModule.propose_grasps(cloud)  # HeuristicGraspModule in the base blueprint
 print(len(candidates.candidates), [c.score for c in candidates.candidates[:5]])
 ```
 

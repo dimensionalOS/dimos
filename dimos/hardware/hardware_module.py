@@ -559,8 +559,10 @@ def _check_mount_tree(hardware: "list[BlueprintAtom]") -> None:
         raise ValueError(
             "\n".join(
                 [
-                    "Blueprint cannot start: its HardwareModules' mounts do not form a tree "
-                    f"(mount frames offered: {offered}).",
+                    (
+                        "Blueprint cannot start: its HardwareModules' mounts do not form a tree "
+                        f"(mount frames offered: {offered})."
+                    ),
                     *errors,
                 ]
             )

@@ -108,9 +108,11 @@ def skeleton_report(usd: UsdModel, problems: Iterable[str]) -> str:
     where = usd.source_path or "an inline layer"
     return "\n".join(
         [
-            f"{where} is not a skeleton USD ({len(listed)} problem(s)). A skeleton keeps joints and "
-            f"rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim "
-            f'whose assetInfo["version"] declares its sha256:',
+            (
+                f"{where} is not a skeleton USD ({len(listed)} problem(s)). A skeleton keeps joints and "
+                f"rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim "
+                f'whose assetInfo["version"] declares its sha256:'
+            ),
             *(f"  - {problem}" for problem in listed),
         ]
     )

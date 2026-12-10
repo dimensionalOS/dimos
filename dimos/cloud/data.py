@@ -203,16 +203,16 @@ class MultipartBackend:
             size = artifact.stat().st_size
             if part_size is None:
                 part_size = size if size <= SINGLE_PART_MAX else DEFAULT_PART_SIZE
-            spec = dict(
-                filename=filename,
-                size=size,
-                sha256=_sha256(artifact),
-                kind=kind,
-                content_encoding=self.codec_id if compress else None,
-                robot_id=robot_id,
-                manifest=manifest,
-                part_size=part_size,
-            )
+            spec = {
+                "filename": filename,
+                "size": size,
+                "sha256": _sha256(artifact),
+                "kind": kind,
+                "content_encoding": self.codec_id if compress else None,
+                "robot_id": robot_id,
+                "manifest": manifest,
+                "part_size": part_size,
+            }
             create = self.api.create(**spec)
             if create["state"] == "complete":
                 # already uploaded: (re)send the preview, so a failed send is repaired
