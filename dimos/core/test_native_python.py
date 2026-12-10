@@ -160,3 +160,38 @@ def test_the_sdk_is_standalone_and_py39() -> None:
     assert third_party == {"cbor2", "zenoh"}
     assert not any(isinstance(node, ast.Match) for node in ast.walk(tree))
     assert "from __future__ import annotations" in source
+
+
+class CounterWithItsOwnDescribe(NativeModule):
+    config: CounterConfig
+    process_class = CounterProcess
+    started_in_python = False
+
+    @rpc
+    def describe(self, label: str, digits: int = 2) -> str:
+        return f"{label} from the wrapper"
+
+    def start(self) -> None:
+        super().start()
+        # Runs after the process's start hook, so the process already answers.
+        self.started_in_python = self.add(0) == 0
+
+
+def test_a_wrapper_overrides_a_process_rpc_and_keeps_its_own_start(
+    monkeypatch, executable: str, stop_marker: Path
+) -> None:
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    module = CounterWithItsOwnDescribe(
+        executable=executable,
+        stop_marker=str(stop_marker),
+        extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
+        instance_name="counter_override",
+    )
+    try:
+        module.build()
+        module.start()
+        assert module.started_in_python
+        assert module.describe("x") == "x from the wrapper"
+        assert module.add(2) == 2
+    finally:
+        module.stop()

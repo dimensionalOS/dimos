@@ -301,7 +301,7 @@ class StubHost:
 
 
 server.HabitatHost = StubHost
-server.main()
+server.HabitatServer.main()
 marker.write_text(marker.read_text() + ", stopped")
 """
 
@@ -331,3 +331,35 @@ def test_the_server_registers_and_serves_its_own_start_and_stop(tmp_path, monkey
     finally:
         module.stop()
     assert marker.read_text() == "started, stopped"
+
+
+_CRASHING_SERVER = _STUB_SERVER.replace(
+    "    def step(self, vx, vy, wz, dt):\n",
+    "    def step(self, vx, vy, wz, dt):\n        raise RuntimeError('sim died')\n",
+)
+
+
+def test_a_sim_crash_ends_the_process(tmp_path, monkeypatch):
+    """A dead sim must not leave the module looking alive while it publishes nothing."""
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    script = tmp_path / "server_stub.py"
+    script.write_text(_CRASHING_SERVER)
+    executable = tmp_path / "habitat-native"
+    executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    executable.chmod(0o755)
+    module = HabitatConnection(
+        executable=str(executable),
+        source_dir=None,
+        build_command=None,
+        extra_args=[str(tmp_path / "marker")],
+        extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
+        instance_name="habitat_crash",
+    )
+    try:
+        module.build()
+        process = module._process
+        module.start()
+        assert process is not None
+        assert process.wait(timeout=30) != 0
+    finally:
+        module.stop()

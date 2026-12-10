@@ -91,14 +91,9 @@ def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator
         executable=str(counter_binary), stop_marker=str(stop_marker), instance_name="counter"
     )
     try:
-        # As the coordinator does: build() launches the process, whose own start rpc it then calls.
+        # As the coordinator does: build() launches the process, start() runs its start hook.
         module.build()
-        client = rpc_backend()()
-        client.start()
-        try:
-            client.call_sync("counter/start", ((), {}))
-        finally:
-            client.stop()
+        module.start()
         yield module
     finally:
         module.stop()
@@ -110,8 +105,8 @@ def test_start_runs_the_rust_start_before_returning(counter: Counter) -> None:
 
 def test_the_stop_rpc_runs_the_rust_stop_and_replies(counter: Counter, stop_marker: Path) -> None:
     counter.add(3)
-    # The stop rpc Python's stop() sends: its reply arrives once the Rust stop has run.
-    result, _ = counter.rpc.call_sync("counter/stop", ((), {}))
+    # The stop hook Python's stop() calls: its reply arrives once the Rust stop has run.
+    result, _ = counter.rpc.call_sync("counter/_native_stop", ((), {}))
     assert result is None
     assert stop_marker.read_text() == "stopped at 3"
 

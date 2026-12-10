@@ -454,8 +454,8 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
 
     assert rpc == {
         "calls": {"set_gain": address("gain/set_gain")},
-        "start": address("gain/start"),
-        "stop": address("gain/stop"),
+        "start": address("gain/_native_start"),
+        "stop": address("gain/_native_stop"),
         "register": {"channel": None, "kind": "module", "name": "gain"},
     }
 
@@ -469,10 +469,10 @@ def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
     }
 
 
-def test_start_and_stop_reach_every_launch_line(monkeypatch) -> None:
+def test_start_and_stop_hooks_reach_every_launch_line(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", instance_name="gain")["rpc"]
-    assert rpc["start"]["name"] == "gain/start"
-    assert rpc["stop"]["name"] == "gain/stop"
+    assert rpc["start"]["name"] == "gain/_native_start"
+    assert rpc["stop"]["name"] == "gain/_native_stop"
 
 
 def _recording_rpc() -> Any:
@@ -488,13 +488,15 @@ def _recording_rpc() -> Any:
     return Recording
 
 
-def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
+def test_python_serves_start_and_stop_and_leaves_native_rpcs_to_the_process() -> None:
     module = StubRpcModule(
         executable=_ECHO, stdin_config=True, instance_name="gain", rpc_transport=_recording_rpc()
     )
     plain = StubBuildModule(executable=_ECHO, instance_name="plain", rpc_transport=_recording_rpc())
     try:
-        assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(module.rpc.served)
+        # A subclass's own start and stop still run; they call the process's hooks.
+        assert {"gain/start", "gain/stop"} <= set(module.rpc.served)
+        assert "gain/set_gain" not in module.rpc.served
         assert {"plain/start", "plain/stop"} <= set(plain.rpc.served)
     finally:
         module.stop()

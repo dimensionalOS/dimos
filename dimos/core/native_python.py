@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import json
+import logging
 import queue
 import signal
 import sys
@@ -32,6 +33,8 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 # dimos/protocol/encode/cbor.py wraps every python tuple in this tag.
 _TAG_TUPLE = 4040
+
+logger = logging.getLogger(__name__)
 
 # Mirrors _ZENOH_KEYS in dimos/protocol/service/zenohservice.py.
 _ZENOH_KEYS = {
@@ -51,7 +54,7 @@ _ZENOH_DEFAULTED_WHEN_EMPTY = ("connect", "listen", "scout_addr", "connect_timeo
 
 def rpc(fn: F) -> F:
     """An rpc this process serves; the wrapper forwards calls to it."""
-    fn.__rpc__ = True  # type: ignore[attr-defined]
+    vars(fn)["__rpc__"] = True
     return fn
 
 
@@ -61,6 +64,7 @@ def rpc_names(process_class: type) -> list[str]:
         name
         for name in dir(process_class)
         if name not in ("start", "stop")
+        and not name.startswith("_")  # a module's rpcs never include these
         and getattr(getattr(process_class, name, None), "__rpc__", False)
     )
 
@@ -69,7 +73,7 @@ def zenoh_session(session: dict[str, Any]) -> Any:
     """Open a zenoh session on the settings the wrapper sent."""
     if not session.get("mode"):
         # {} is an LCM-transport launch; fail loudly rather than publish into the void.
-        print("no zenoh session on stdin; python native modules are zenoh-only", file=sys.stderr)
+        logger.error("no zenoh session on stdin; python native modules are zenoh-only")
         sys.exit(2)
     cfg = zenoh.Config()
     for name, value in session.items():
@@ -111,12 +115,18 @@ class NativeProcess:
         self.topics: dict[str, str] = launch["topics"]
         self.config: dict[str, Any] = launch.get("config") or {}
         self.session = zenoh_session(launch.get("session") or {})
+        # Every call, and any failure a worker thread reports, reaches the main thread here.
+        self._calls: queue.Queue[tuple[str, Any]] = queue.Queue()
 
     def start(self) -> None:
         """Runs on the module's start rpc, or at once when launched without a wrapper."""
 
     def stop(self) -> None:
         """Runs on the module's stop rpc, or on SIGTERM without a wrapper; the process exits after it."""
+
+    def fail(self, error: BaseException) -> None:
+        """End the process with this error, from any thread, so the wrapper sees it die."""
+        self._calls.put(("", error))
 
     @classmethod
     def main(cls) -> None:
@@ -132,28 +142,32 @@ class NativeProcess:
         if "start" not in section:
             self._serve_without_a_wrapper()
             return
-        calls: queue.Queue[tuple[str, Any]] = queue.Queue()
-        addresses = {"start": section["start"], "stop": section["stop"], **section.get("calls", {})}
+        # Only the calls the wrapper forwards: a method the wrapper overrides stays unserved.
+        own_rpcs = set(rpc_names(type(self)))
+        served = sorted(name for name in section.get("calls", {}) if name in own_rpcs)
+        addresses = {
+            "start": section["start"],
+            "stop": section["stop"],
+            **{name: section["calls"][name] for name in served},
+        }
         queryables = [
             self.session.declare_queryable(
-                address["key"], lambda query, name=name: calls.put((name, query)), complete=True
+                address["key"],
+                lambda query, name=name: self._calls.put((name, query)),
+                complete=True,
             )
             for name, address in addresses.items()
         ]
         self._error_encoding = section["start"]["error_encoding"]
         register = section["register"]
-        registration = {
-            "kind": register["kind"],
-            "name": register["name"],
-            "rpcs": rpc_names(type(self)),
-        }
+        registration = {"kind": register["kind"], "name": register["name"], "rpcs": served}
         publish_once_heard(self.session, register["channel"], cbor2.dumps(registration))
 
         started = False
         waiting: list[tuple[str, Any]] = []
         try:
             while True:
-                name, query = calls.get()
+                name, query = self._next_call()
                 if name == "stop":
                     self._answer(query, self.stop if started else lambda: None)
                     return
@@ -174,12 +188,17 @@ class NativeProcess:
                 queryable.undeclare()
 
     def _serve_without_a_wrapper(self) -> None:
-        ended = threading.Event()
-        signal.signal(signal.SIGTERM, lambda *_: ended.set())
-        signal.signal(signal.SIGINT, lambda *_: ended.set())
+        signal.signal(signal.SIGTERM, lambda *_: self._calls.put(("stop", None)))
+        signal.signal(signal.SIGINT, lambda *_: self._calls.put(("stop", None)))
         self.start()
-        ended.wait()
+        self._next_call()
         self.stop()
+
+    def _next_call(self) -> tuple[str, Any]:
+        name, query = self._calls.get()
+        if name == "":
+            raise query
+        return name, query
 
     def _answer(self, query: Any, method: Callable[..., Any]) -> bool:
         """Run one call and reply with its result or its error; True when it returned."""
@@ -195,7 +214,7 @@ class NativeProcess:
                 query.reply(query.key_expr, cbor2.dumps(result))
             return True
         except Exception as error:
-            traceback.print_exc()
+            logger.exception("rpc failed")
             if not nowait:
                 query.reply_err(self._encode_error(error), encoding=self._error_encoding)
             return False

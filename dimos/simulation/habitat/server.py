@@ -511,7 +511,11 @@ class HabitatServer(NativeProcess):
             loaded.put(exc)
             return
         loaded.put(None)
-        simulate(host, self.config, self._pubs, self._cmd, self._ended)
+        try:
+            simulate(host, self.config, self._pubs, self._cmd, self._ended)
+        except Exception as exc:
+            # A dead sim must end the process, or the module looks alive and publishes nothing.
+            self.fail(exc)
 
 
 def simulate(
@@ -627,9 +631,5 @@ def simulate(
         ended.wait(max(0.0, next_tick - time.time()))
 
 
-def main() -> None:
-    HabitatServer.main()
-
-
 if __name__ == "__main__":
-    main()
+    HabitatServer.main()

@@ -315,8 +315,8 @@ class NativeModule(Module):
     topics directly. On ``stop()``, the process receives SIGTERM.
 
     A process that gets the stdin launch line (the Rust SDK, or a Python
-    :class:`NativeProcess`) serves this module's ``start`` and ``stop`` rpcs itself,
-    which run its start and stop hooks, and its ``@native_rpc`` methods. A Python
+    :class:`NativeProcess`) serves its start and stop hooks, which this module's
+    ``start`` and ``stop`` call, and its ``@native_rpc`` methods. A Python
     process's ``@rpc`` methods become those when ``process_class`` names its class.
     ``build()`` launches it and waits until it registers on ``REGISTER_CHANNEL``,
     saying which rpcs it serves.
@@ -371,14 +371,17 @@ class NativeModule(Module):
 
     @property
     def _serves_rpcs(self) -> bool:
-        """Whether the process serves rpcs, its start and stop among them: every process on the launch line does."""
+        """Whether the process serves rpcs, its start and stop hooks among them: every process on the launch line does."""
         return self._sends_the_launch_line
 
     @property
     def rpcs_served_by_process(self) -> frozenset[str]:
         """The rpcs the process serves at this module's address, so Python must not."""
-        lifecycle = ["start", "stop"] if self._serves_rpcs else []
-        return frozenset([*self.native_rpc_names(), *lifecycle])
+        return frozenset(self.native_rpc_names())
+
+    def _hook_address(self, hook: str) -> str:
+        """Where the process serves its start or stop hook, apart from this module's own start and stop."""
+        return f"{self._rpc_address}/_native_{hook}"
 
     @rpc
     def build(self) -> None:
@@ -488,8 +491,8 @@ class NativeModule(Module):
 
         section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
         if self._serves_rpcs:
-            section["start"] = address("start")
-            section["stop"] = address("stop")
+            section["start"] = address("_native_start")
+            section["stop"] = address("_native_stop")
             section["register"] = {
                 "channel": self._register_channel,
                 "kind": MODULE_REGISTRATION_KIND,
@@ -499,11 +502,12 @@ class NativeModule(Module):
 
     @rpc
     def start(self) -> None:
-        # Served only when the process serves no rpcs; otherwise the process answers start.
         if self._serves_rpcs:
             self._launch_serving_process()
             timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
-            self.rpc.call_sync(f"{self._rpc_address}/start", ((), {}), rpc_timeout=timeout)
+            self.rpc.call_sync(self._hook_address("start"), ((), {}), rpc_timeout=timeout)
+            # After the process's hook, so a subclass's own start finds the process running.
+            super().start()
             return
         self._prepare_native()
         super().start()
@@ -638,7 +642,7 @@ class NativeModule(Module):
             # The stop hook runs, then the process exits; SIGTERM below only if it does not.
             try:
                 self.rpc.call_sync(
-                    f"{self._rpc_address}/stop",
+                    self._hook_address("stop"),
                     ((), {}),
                     rpc_timeout=self.config.shutdown_timeout,
                 )
