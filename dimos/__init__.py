@@ -13,10 +13,39 @@
 # limitations under the License.
 
 from pathlib import Path
+import pkgutil
+import sys
 
 # The CLI needs the installation location before .env sets the XDG directories.
-DIMOS_PROJECT_ROOT = Path(__file__).parent.parent
+# A checkout holds this folder at <repo>/dimos or at <repo>/packages/dimos-core/python/dimos.
+# Only these two exact places are tried: a search upward would take a virtual
+# environment inside somebody else's repository for a checkout.
+_package_dir = Path(__file__).parent
+DIMOS_PROJECT_ROOT = _package_dir.parent
+if (
+    _package_dir.parts[-4:-1] == ("packages", "dimos-core", "python")
+    and (_package_dir.parents[3] / ".git").exists()
+):
+    DIMOS_PROJECT_ROOT = _package_dir.parents[3]
 IS_CHECKOUT = (DIMOS_PROJECT_ROOT / ".git").exists()
+
+# Editable members contribute namespace directories. A different checkout may
+# also be on sys.path, with its own core and its own namespace members.
+for _entry in sys.path:
+    _finder = pkgutil.get_importer(_entry)
+    _spec = _finder.find_spec(__name__) if _finder is not None else None
+    if _spec is None or _spec.loader is not None:
+        continue
+    for _location in _spec.submodule_search_locations or ():
+        # A member's folder is <root>/packages/<name>/python/dimos.
+        _member = Path(_location).parent
+        _packages = _member.parent.parent
+        if IS_CHECKOUT and _member.name == "python" and _packages.name == "packages":
+            _root = _packages.parent
+            if (_root / ".git").exists() and _root.resolve() != DIMOS_PROJECT_ROOT.resolve():
+                continue
+        if _location not in __path__:
+            __path__.append(_location)
 
 
 def __getattr__(name: str) -> object:

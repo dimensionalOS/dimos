@@ -15,7 +15,7 @@
 import ast
 from pathlib import Path
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.codebase_checks.sources import python_files
 
 # Calls that match but are legitimate. Last resort — construct the object
 # properly instead whenever possible.
@@ -35,14 +35,12 @@ def _is_whitelisted(rel_path: str, line: str) -> bool:
 
 def find_dunder_new_calls() -> list[tuple[Path, int, str]]:
     """Return (file, line_number, line_text) for every `__new__` call in test files."""
-    dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
     hits: list[tuple[Path, int, str]] = []
-    for path in sorted(dimos_dir.rglob("*.py")):
+    for path, name in python_files():
         if not (path.name.startswith("test_") or path.name == "conftest.py"):
             continue
         source = path.read_text(encoding="utf-8")
         lines = source.splitlines()
-        rel_path = str(path.relative_to(DIMOS_PROJECT_ROOT))
         for node in ast.walk(ast.parse(source)):
             if not (
                 isinstance(node, ast.Call)
@@ -51,19 +49,16 @@ def find_dunder_new_calls() -> list[tuple[Path, int, str]]:
             ):
                 continue
             line = lines[node.lineno - 1]
-            if not _is_whitelisted(rel_path, line):
-                hits.append((path, node.lineno, line))
+            if not _is_whitelisted(name.as_posix(), line):
+                hits.append((name, node.lineno, line))
     return hits
 
 
 def test_no_dunder_new() -> None:
     """Fail if any test file calls `__new__` to bypass `__init__`."""
-    dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
     hits = find_dunder_new_calls()
     if hits:
-        listing = "\n".join(
-            f"  - {p.relative_to(dimos_dir)}:{lineno}: {line.strip()}" for p, lineno, line in hits
-        )
+        listing = "\n".join(f"  - {p}:{lineno}: {line.strip()}" for p, lineno, line in hits)
         raise AssertionError(
             f"Found __new__ call(s) in test files:\n{listing}\n\n"
             "Tests must construct objects with the real constructor: __init__ is "

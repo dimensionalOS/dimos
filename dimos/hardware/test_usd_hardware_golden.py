@@ -22,12 +22,10 @@ import pytest
 
 pytest.importorskip("pxr")
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.utils.data import get_data
 
-DUMP = (
-    Path(__file__).parents[2]
-    / "native/rust/dimos-hardware-loader/tests/dump_usd_hardware_golden.py"
-)
+DUMP = DIMOS_PROJECT_ROOT / "native/rust/dimos-hardware-loader/tests/dump_usd_hardware_golden.py"
 
 
 def tree(root: Path) -> dict[str, bytes]:

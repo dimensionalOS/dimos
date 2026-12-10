@@ -20,12 +20,13 @@ fails the diagnostic is "the LFS server returned X" rather than the looser
 """
 
 import hashlib
-from pathlib import Path
 import re
 import urllib.request
 
 import pytest
 import requests
+
+from dimos.constants import DIMOS_PROJECT_ROOT
 
 LFS_URL = "https://lfs.dimensionalos.com/dimensionalOS/dimos"
 
@@ -89,7 +90,7 @@ def test_known_object_roundtrip():
 
 def test_the_rust_flake_fetches_the_current_usd_fixtures():
     """native/rust/flake.nix names the USD fixture archive by its LFS object, since a nix build there can't see data/.lfs."""
-    root = Path(__file__).parents[2]
+    root = DIMOS_PROJECT_ROOT
     archive = (root / "data/.lfs/dimos_module_usd_fixtures.tar.gz").read_bytes()
     if archive.startswith(b"version https://git-lfs"):
         pointer = archive.decode()

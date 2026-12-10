@@ -14,13 +14,13 @@
 
 from io import BytesIO
 import json
-from pathlib import Path
 import zlib
 
 import numpy as np
 from PIL import Image as PILImage
 import pytest
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.msgs.raw.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.raw.sensor_msgs.Image import Image
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2
@@ -31,9 +31,7 @@ from dimos.web.relay_bridge.topic_profiles import (
     normalize_settings,
 )
 
-VECTORS = json.loads(
-    (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-)
+VECTORS = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
 
 
 @pytest.mark.parametrize("vector", VECTORS, ids=lambda vector: vector["name"])

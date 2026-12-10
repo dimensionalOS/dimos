@@ -12,23 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
+from pathlib import Path
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.codebase_checks.sources import python_files
 
 PATTERN = "= logging.getLogger"
-
-IGNORED_DIRS = {
-    ".venv",
-    "venv",
-    "__pycache__",
-    "node_modules",
-    ".git",
-    "dist",
-    "build",
-    ".egg-info",
-    ".tox",
-}
 
 # Lines that match the pattern but are legitimate uses.
 WHITELIST = [
@@ -55,11 +43,6 @@ WHITELIST = [
 ]
 
 
-def _is_ignored_dir(dirpath: str) -> bool:
-    parts = dirpath.split(os.sep)
-    return bool(IGNORED_DIRS.intersection(parts))
-
-
 def _is_whitelisted(rel_path: str, line: str) -> bool:
     for allowed_path, allowed_substr in WHITELIST:
         if rel_path == allowed_path and allowed_substr in line:
@@ -69,38 +52,16 @@ def _is_whitelisted(rel_path: str, line: str) -> bool:
 
 def find_get_logger_usages() -> list[tuple[str, int, str]]:
     """Return a list of (rel_path, line_number, line_text) for every violation."""
-    dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
     violations: list[tuple[str, int, str]] = []
-    # Skip this test file.
-    self_path = os.path.realpath(__file__)
-
-    for dirpath, dirnames, filenames in os.walk(dimos_dir):
-        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
-
-        if _is_ignored_dir(dirpath):
+    for path, name in python_files():
+        # Skip this test file.
+        if path.samefile(Path(__file__)):
             continue
-
-        for fname in filenames:
-            if not fname.endswith(".py"):
-                continue
-
-            full_path = os.path.join(dirpath, fname)
-            if os.path.realpath(full_path) == self_path:
-                continue
-            rel_path = os.path.relpath(full_path, DIMOS_PROJECT_ROOT)
-
-            try:
-                with open(full_path, encoding="utf-8", errors="replace") as f:
-                    for lineno, line in enumerate(f, start=1):
-                        stripped = line.rstrip("\n")
-                        if PATTERN not in stripped:
-                            continue
-                        if _is_whitelisted(rel_path, stripped):
-                            continue
-                        violations.append((rel_path, lineno, stripped))
-            except (OSError, UnicodeDecodeError):
-                continue
-
+        rel_path = name.as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if PATTERN in line and not _is_whitelisted(rel_path, line):
+                violations.append((rel_path, lineno, line))
     return violations
 
 

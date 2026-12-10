@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from dimos.core.native_module import (
     prebuilt_native_dir,
 )
 from dimos.core.stream import In, Out
+import dimos.msgs
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -50,6 +52,11 @@ def _default_scene_dataset_config(config: dict[str, Any]) -> str:
     return str(executable.parent / dataset)
 
 
+def _server_env() -> dict[str, str]:
+    # server.py runs in Habitat's own Python and imports the generated messages from here.
+    return {"DIMOS_MSGS_PATH": os.pathsep.join(dimos.msgs.__path__)}
+
+
 class HabitatConnectionConfig(NativeModuleConfig):
     """Scene and camera settings for the Habitat native process."""
 
@@ -60,6 +67,7 @@ class HabitatConnectionConfig(NativeModuleConfig):
     build_command: str | None = "nix develop path:. -c ./install.sh"
     stdin_config: bool = True
     log_format: LogFormat = LogFormat.TEXT
+    extra_env: dict[str, str] = Field(default_factory=_server_env)
 
     # Annotated HM3D house, no Matterport credentials needed.
     scene_dataset_config: str = Field(default_factory=_default_scene_dataset_config)
