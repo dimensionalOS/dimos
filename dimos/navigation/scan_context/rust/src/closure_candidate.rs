@@ -166,6 +166,9 @@ impl ClosureCandidate {
     }
 }
 
+/// The `source` this module's candidates carry.
+pub const SOURCE: &str = "scan_context";
+
 /// Cross-map candidates' `match_map`: GSC relocalizes against one premap, whatever it is named.
 pub const PREMAP: &str = "premap";
 
@@ -179,41 +182,28 @@ pub fn distance_of_score(score: f64) -> f32 {
     ((1.0 - score) * 2.0) as f32
 }
 
-/// `answer` as the candidates a source sends: each of `matches` (its walk `walked` deep) by rank, the proposal flagged, or one "no match" record.
+/// `answer` as the candidates sent: each match of its walk `walked` deep by rank, the proposal flagged, or one "no match" record.
 pub fn candidates_of(
     answer: &QueryAnswer,
-    matches: &[Match],
     walked: usize,
     keyframe_times: impl Fn(usize) -> f64,
     n_sectors: usize,
-    source: &str,
     ts: f64,
 ) -> Vec<ClosureCandidate> {
     let query_time = keyframe_times(answer.query);
-    candidates_at(
-        answer,
-        matches,
-        walked,
-        query_time,
-        keyframe_times,
-        n_sectors,
-        source,
-        ts,
-    )
+    candidates_at(answer, walked, query_time, keyframe_times, n_sectors, ts)
 }
 
 /// `candidates_of` with the query's time given and the matches' times from `match_times` (another map's numbering).
-#[allow(clippy::too_many_arguments)]
 fn candidates_at(
     answer: &QueryAnswer,
-    matches: &[Match],
     walked: usize,
     query_time: f64,
     match_times: impl Fn(usize) -> f64,
     n_sectors: usize,
-    source: &str,
     ts: f64,
 ) -> Vec<ClosureCandidate> {
+    let matches = answer.walk.matches(walked);
     let proposal = answer.proposal;
     let walked_proposal = proposal.and_then(|p| matches.iter().find(|m| m.keyframe == p.keyframe));
     // a proposal the walk didn't reach as a match is sent unwalked, ahead of the matches
@@ -234,7 +224,7 @@ fn candidates_at(
     yaw_covariance[2 * 6 + 2] = half_sector * half_sector;
     let base = ClosureCandidate {
         ts,
-        source: source.to_string(),
+        source: SOURCE.to_string(),
         query_time,
         match_time: f64::NAN,
         guess_position: [0.0; 3],
@@ -275,38 +265,26 @@ fn candidates_at(
 }
 
 /// A query's premap answer (`query_premap_walk`) as cross-map candidates, as `candidates_of`; none without a proposal.
-#[allow(clippy::too_many_arguments)]
 pub fn premap_candidates(
     answer: &QueryAnswer,
-    matches: &[Match],
     walked: usize,
     query_time: f64,
     premap_times: impl Fn(usize) -> f64,
     premap: &str,
     n_sectors: usize,
-    source: &str,
     ts: f64,
 ) -> Vec<ClosureCandidate> {
     if answer.proposal.is_none() {
         return Vec::new();
     }
     // the query is a live keyframe: its time is given, never looked up in the premap's numbering
-    candidates_at(
-        answer,
-        matches,
-        walked,
-        query_time,
-        premap_times,
-        n_sectors,
-        source,
-        ts,
-    )
-    .into_iter()
-    .map(|candidate| ClosureCandidate {
-        match_map: premap.to_string(),
-        ..candidate
-    })
-    .collect()
+    candidates_at(answer, walked, query_time, premap_times, n_sectors, ts)
+        .into_iter()
+        .map(|candidate| ClosureCandidate {
+            match_map: premap.to_string(),
+            ..candidate
+        })
+        .collect()
 }
 
 /// A candidate file (`scan-context-offline --output`): each candidate's wire bytes after their length (u32, little-endian).
@@ -463,16 +441,13 @@ mod tests {
             live.add_keyframe(Some(&room));
         }
         let answer = live.query_premap_walk(2, &premap).expect("an answer");
-        let matches = answer.walk.matches(1);
         let sent = super::premap_candidates(
             &answer,
-            &matches,
             1,
             42.0,
             |k| premap.time(k),
             premap.name(),
             config.n_sectors,
-            "scan_context",
             0.0,
         );
         assert!(!sent.is_empty());

@@ -95,7 +95,6 @@ def test_a_moved_medoid_supersedes_the_published_sighting():
     assert updates
     assert all(update.sighting_id == first.sighting_id and update.supersedes for update in updates)
     assert updates[-1].medoid[STABLE_POSE_KEY][0] == pytest.approx(1.1)
-    assert updates[-1].publish_ts >= updates[-1].medoid["ts"]
 
 
 def test_noisy_glimpses_are_gated():

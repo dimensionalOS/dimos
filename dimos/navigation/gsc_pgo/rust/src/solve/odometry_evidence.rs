@@ -19,39 +19,44 @@ use faer::Mat;
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::edges::Edge;
-use crate::solve::gnc::{SolveConfig, Unary};
-use crate::solve::landmarks::Sighting;
+use crate::solve::gnc::SolveConfig;
 use crate::solve::levenberg_marquardt::{
     damping_diagonal, normal_equations, Factor, Pattern, LEAST_DAMPING,
 };
-use crate::solve::residuals::{linearize, ClosureLinearized, Linearized, State};
+use crate::solve::residuals::{linearize, ClosureLinearized, Factors, Linearized, State};
 
 /// The noise source (xy, z, yaw, roll/pitch) of each odometry residual component [rotation x, y, z, translation x, y, z].
 const RESIDUAL_SOURCE: [usize; 6] = [3, 3, 2, 0, 0, 1];
 /// How many odometry sources `RESIDUAL_SOURCE` maps onto (the closure groups follow them).
-const ODOMETRY_SOURCES: usize = 4;
+const ODOMETRY_SOURCES: usize = crate::odometry_error_estimate::COMPONENTS;
 /// Seeds of the deterministic ±1 hash (primes, and the classic sin-fract hash's scale and multiplier).
 const SIGN_HASH: (usize, usize, f64, f64) = (7919, 104729, 12.9898, 43758.5453);
 
 /// Förstner variance components per source: (whitened residual sum of squares, Hutchinson-estimated redundancy).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn odometry_error_estimate_evidence(
     state: &State,
     pattern: &Pattern,
-    odometry: &[Edge],
-    closures: &[Edge],
-    closure_weights: &[f64],
-    unary: &[Unary],
-    unary_weights: &[f64],
-    sightings: &[Sighting],
-    sighting_weights: &[f64],
+    factors: &Factors,
     probes: usize,
 ) -> Option<[(f64, f64); 6]> {
+    let Factors {
+        odometry,
+        closures,
+        closure_weights,
+        unary,
+        unary_weights,
+        sightings,
+        sighting_weights,
+    } = *factors;
     let size = pattern.size;
     let factor = |cw: &[f64], uw: &[f64], sw: &[f64]| {
-        let (mut values, _, diagonal) = normal_equations(
-            state, pattern, odometry, closures, cw, unary, uw, sightings, sw,
-        );
+        let weighted = Factors {
+            closure_weights: cw,
+            unary_weights: uw,
+            sighting_weights: sw,
+            ..*factors
+        };
+        let (mut values, _, diagonal) = normal_equations(state, pattern, &weighted);
         values.extend(damping_diagonal(&diagonal).map(|d| LEAST_DAMPING * d));
         let hessian =
             SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values)

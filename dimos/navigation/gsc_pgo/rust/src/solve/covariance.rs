@@ -23,40 +23,20 @@ use faer::sparse::SparseColMat;
 use faer::{Conj, Mat, Par, Side};
 
 use crate::mat3::{self, Mat3};
-use crate::solve::edges::Edge;
-use crate::solve::gnc::Unary;
-use crate::solve::landmarks::Sighting;
 use crate::solve::levenberg_marquardt::{normal_equations, Pattern};
-use crate::solve::residuals::State;
+use crate::solve::residuals::{Factors, State};
 
 /// Keyframe `tip`'s position covariance seen from each keyframe (m², world axes), via Takahashi on the Cholesky factor.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn relative_position_covariances(
     state: &State,
     pattern: &Pattern,
-    odometry: &[Edge],
-    closures: &[Edge],
-    closure_weights: &[f64],
-    unary: &[Unary],
-    unary_weights: &[f64],
-    sightings: &[Sighting],
-    sighting_weights: &[f64],
+    factors: &Factors,
     tip: usize,
 ) -> Option<Vec<Mat3>> {
     let size = pattern.size;
-    let (mut values, _, diagonal) = normal_equations(
-        state,
-        pattern,
-        odometry,
-        closures,
-        closure_weights,
-        unary,
-        unary_weights,
-        sightings,
-        sighting_weights,
-    );
+    let (mut values, _, diagonal) = normal_equations(state, pattern, factors);
     // gauge: with no fixed keyframe or position prior the map floats, so the first keyframe is held (unit pivot, like held dofs)
-    let gauge = unary.is_empty() && pattern.slot.iter().all(Option::is_some);
+    let gauge = factors.unary.is_empty() && pattern.slot.iter().all(Option::is_some);
     let fixed = |i: usize| pattern.held.get(i).copied().unwrap_or(false) || (gauge && i < 6);
     if gauge {
         for (v, _) in values

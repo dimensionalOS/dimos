@@ -195,8 +195,7 @@ pub fn load_premap(
     if keyframes.is_empty() {
         return Err(format!("{path:?} has no premap {name:?} keyframes"));
     }
-    // the premap's ranked fit costs (relocalization's confidence); a run never measures them itself, and refuses a
-    // premap without them (`GscPgo::load_premap`)
+    // the premap's ranked fit costs; a run refuses a premap without them (`GscPgo::load_premap`)
     let calibration = file
         .read(&stream("calibration"), |_, data| {
             let message = lcm_msgs::std_msgs::String::decode(data).ok()?;

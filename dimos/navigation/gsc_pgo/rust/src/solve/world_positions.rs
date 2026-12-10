@@ -231,9 +231,7 @@ pub fn solve_with_priors(
 fn horizontal_information(covariance: &Mat3) -> Mat3 {
     let [[a, b, _], [c, d, _], _] = *covariance;
     let determinant = a * d - b * c;
-    // the negated comparison rejects NaN too
-    #[allow(clippy::neg_cmp_op_on_partial_ord)]
-    if !(determinant > 0.0) {
+    if determinant.is_nan() || determinant <= 0.0 {
         return [[0.0; 3]; 3];
     }
     [

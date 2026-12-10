@@ -23,7 +23,7 @@ use crate::mat3;
 use crate::solve::edges::{Edge, OUT_OF_PLANE};
 use crate::solve::gnc::{unary_residual, Unary};
 use crate::solve::landmarks::{self, Sighting};
-use crate::solve::residuals::{cost, exp, linearize, State};
+use crate::solve::residuals::{cost, exp, linearize, Factors, State};
 
 /// Normal-equation sparsity: a 6x6 block per free keyframe (`slot`), entry places fixed once so iterations only fill values.
 pub(crate) struct Pattern {
@@ -208,46 +208,27 @@ pub(crate) fn damping_diagonal(diagonal: &[f64]) -> impl Iterator<Item = f64> + 
 }
 
 /// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16); true on convergence, false if stalled or out of iterations.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn levenberg_marquardt(
     state: &mut State,
     pattern: &Pattern,
-    odometry: &[Edge],
-    closures: &[Edge],
-    closure_weights: &[f64],
-    unary: &[Unary],
-    unary_weights: &[f64],
-    sightings: &[Sighting],
-    sighting_weights: &[f64],
+    factors: &Factors,
     tolerance: f64,
     max_iterations: usize,
 ) -> bool {
+    let Factors {
+        odometry,
+        closures,
+        unary,
+        sightings,
+        ..
+    } = *factors;
     let size = pattern.size;
     let terms = 6 * (odometry.len() + closures.len() + sightings.len()) + 3 * unary.len();
     // start undamped (Gauss-Newton); Nielsen's growth on a refused step
     let (mut damping, mut growth) = (LEAST_DAMPING, NIELSEN_GROWTH);
-    let mut current = cost(
-        state,
-        odometry,
-        closures,
-        closure_weights,
-        unary,
-        unary_weights,
-        sightings,
-        sighting_weights,
-    );
+    let mut current = cost(state, factors);
     for _ in 0..max_iterations {
-        let (mut values, gradient, diagonal) = normal_equations(
-            state,
-            pattern,
-            odometry,
-            closures,
-            closure_weights,
-            unary,
-            unary_weights,
-            sightings,
-            sighting_weights,
-        );
+        let (mut values, gradient, diagonal) = normal_equations(state, pattern, factors);
         let filled = values.len();
         values.resize(filled + size, 0.0);
         let damped: Vec<f64> = damping_diagonal(&diagonal).collect();
@@ -302,16 +283,7 @@ pub(crate) fn levenberg_marquardt(
                     (trial.rotation[k], trial.position[k]) = state.retract(k, &delta);
                 }
             }
-            let trial_cost = cost(
-                &trial,
-                odometry,
-                closures,
-                closure_weights,
-                unary,
-                unary_weights,
-                sightings,
-                sighting_weights,
-            );
+            let trial_cost = cost(&trial, factors);
             let decrease = current - trial_cost;
             // a step is taken only if it lowers the cost (gain ratio ρ > 0)
             if trial_cost.is_finite() && decrease > 0.0 {
@@ -338,18 +310,20 @@ pub(crate) fn levenberg_marquardt(
 }
 
 /// Gauss-Newton normal equations at `state`: J^T W J in `Pattern` fill order (no damping), -J^T W r, and its diagonal.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn normal_equations(
     state: &State,
     pattern: &Pattern,
-    odometry: &[Edge],
-    closures: &[Edge],
-    closure_weights: &[f64],
-    unary: &[Unary],
-    unary_weights: &[f64],
-    sightings: &[Sighting],
-    sighting_weights: &[f64],
+    factors: &Factors,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let Factors {
+        odometry,
+        closures,
+        closure_weights,
+        unary,
+        unary_weights,
+        sightings,
+        sighting_weights,
+    } = *factors;
     let mut values: Vec<f64> = Vec::new();
     let mut gradient = vec![0.0; pattern.size];
     let mut diagonal = vec![0.0; pattern.size];

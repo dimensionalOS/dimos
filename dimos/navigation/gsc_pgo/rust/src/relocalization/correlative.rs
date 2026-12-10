@@ -12,24 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A premap fit's evidence relative to its alternatives: Olson's correlative posterior (E. Olson, "Real-Time
-//! Correlative Scan Matching", ICRA 2009) over a window of poses around the fit, plus the other candidate places and the
-//! all-outlier ("none of these") hypothesis.
-//!
-//! Every hypothesis scores the same sampled scan points with one truncated quadratic: min(d²/σ², cap), the TLS cost
-//! GNC uses (Yang et al., "Graduated Non-Convexity for Robust Spatial Perception", RA-L 2020), cap = χ²₃(p). σ does not
-//! come from the hypothesis judged (a wrong fit would widen its own σ until it explains everything): σ² = σ_premap² +
-//! σ_live², each map's own between-cloud gap scale, 1.4826 · the median gap of a keyframe's points to its neighbours'
-//! submap at their own poses (the MAD scale of a zero-centred residual, Rousseeuw & Croux 1993). A hypothesis's log
-//! weight is -½ · (independent overlapping points) · (its mean cost per sample). The window is scored through Olson's
-//! rasterized lookup table of the target's distances.
+//! Olson's correlative posterior (ICRA 2009) of a premap fit against nearby poses, other places and "none of these".
 
 use rayon::prelude::*;
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{KdTree, PointCloud};
 
-/// The MAD scale (m) of zero-centred gaps: 1.4826 · their median; None without finite gaps.
+/// The MAD scale (m) of zero-centred gaps: 1.4826 · their median (Rousseeuw & Croux 1993); None without finite gaps.
 pub fn mad_scale(gaps: &[f32]) -> Option<f64> {
     let mut sorted: Vec<f32> = gaps.iter().copied().filter(|g| g.is_finite()).collect();
     if sorted.is_empty() {
@@ -190,22 +180,30 @@ impl Table {
     }
 }
 
-/// Olson's window around a fit: `fitted` = the samples at the fit (target frame), `origin` = the scan's origin there,
-/// `target` the fit's target cloud. Offsets x, y in ±`half_width` and yaw in ±`half_yaw` on a `resolution` grid (yaw: a
-/// step moving a sample at the samples' RMS range that much), scored through a table of cells half that wide. Poses
-/// whose weight is below the fit's by more than double precision can carry are cut early.
-#[allow(clippy::too_many_arguments)]
+/// The poses Olson's window spans around a fit: x, y in ±`half_width` and yaw in ±`half_yaw` on a `resolution` grid.
+pub struct WindowSize {
+    pub half_width: f64,
+    pub half_yaw: f64,
+    pub resolution: f64,
+    /// Poses within this distance (m) of the fit count as near.
+    pub near_radius: f64,
+}
+
+/// Olson's window around a fit (`fitted` = samples at the fit, `origin` = the scan's origin there) scored on `target`.
 pub fn window(
     fitted: &[[f32; 3]],
     origin: &Vec3,
     target: &[[f32; 3]],
     scale: &Scale,
     fit_log_weight: f64,
-    half_width: f64,
-    half_yaw: f64,
-    resolution: f64,
-    near_radius: f64,
+    size: &WindowSize,
 ) -> Window {
+    let WindowSize {
+        half_width,
+        half_yaw,
+        resolution,
+        near_radius,
+    } = *size;
     let built = std::time::Instant::now();
     let table = Table::build(target, resolution / 2.0, scale.sigma * scale.cap.sqrt());
     let built = built.elapsed().as_secs_f64();
@@ -233,8 +231,7 @@ pub fn window(
     };
     let yaw_steps = (half_yaw / yaw_step).floor() as i64;
     let count = ((2 * steps + 1) * (2 * steps + 1) * (2 * yaw_steps + 1)) as f64;
-    // a pose this far under the fit (or under none of these, which the result is weighed against too) adds less than
-    // one rounding step to the sum, even counted once per pose
+    // a pose this far under the fit (or under none of these) adds less than one rounding step to the sum
     let drop = fit_log_weight.max(scale.log_null()) - count.ln() + f64::EPSILON.ln();
     let per_sample = scale.weight / around.len().max(1) as f64;
     eprintln!(
@@ -339,10 +336,12 @@ mod tests {
             &room,
             &scale,
             fit,
-            2.0,
-            0.05,
-            0.1,
-            0.5,
+            &WindowSize {
+                half_width: 2.0,
+                half_yaw: 0.05,
+                resolution: 0.1,
+                near_radius: 0.5,
+            },
         );
         assert!(window.log_far < window.log_near - 10.0);
         assert!(scale.log_null() < fit - 10.0);

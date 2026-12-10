@@ -23,7 +23,7 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:serde", "dep:serde_json", "dep:tracing", "dep:validator"]
+native = ["dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:serde", "dep:serde_json", "dep:validator"]
 
 [dependencies]
 rayon = "1"
@@ -32,5 +32,5 @@ lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "r
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
-tracing = { version = "0.1", optional = true }
+tracing = "0.1"
 validator = { version = "0.21", features = ["derive"], optional = true }

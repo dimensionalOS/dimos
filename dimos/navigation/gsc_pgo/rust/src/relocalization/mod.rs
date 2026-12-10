@@ -12,18 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Relocalization against a prior map (premap). The live graph stays pinned at this run's start; the premap is its own
-//! frame, its keyframes solve variables held by its saved edges once placed.
-//!
-//! 1. Cross-map candidates (a `ClosureCandidate` whose `match_map` names the premap) are fitted by ICP (`fit`).
-//! 2. Unplaced: each fit implies a placement of the premap (map <- premap). The premap is placed once enough fits from
-//!    places farther apart than a scan reaches (or `relocalization_separation_m`) agree on one (chi-square on their own covariances plus the odometry
-//!    between them at `relocalization_accept_probability`; enough = the chance all of them are wrong, the product of
-//!    their own wrong chances, is at most 1 - that probability). Those fits anchor it, kept like odometry.
-//! 3. Placed: a later fit's yank against the joint graph sets its evidence bar (`yank_gate::place_cost`); a passing one is
-//!    a closure GNC judges with the rest.
-//! 4. The solve appends the premap's keyframes after the live ones (`dispatch_solve`); the premap's placement is the
-//!    yaw + translation fit of its solved keyframes onto its own poses (`world_positions::align_priors`).
+//! Relocalization against a prior map (premap): cross-map fits place it, then its keyframes join the solve.
 
 pub mod calibration;
 pub mod correlative;
@@ -78,8 +67,7 @@ pub struct CrossMapFit {
     pub confidence: f64,
     /// Its sampled scan points' gaps (m) at the fit, as `correlative` weighs it under another fit's scale.
     pub gaps: Vec<f32>,
-    /// The instant path's judged fit: its window's scale, its baseline (ln weight of the window's far poses and of
-    /// none of these) and none's ln weight.
+    /// The instant path's judged fit: (window scale, baseline ln weight of far poses and none, none's ln weight).
     pub relative: Option<(correlative::Scale, f64, f64)>,
 }
 
@@ -203,8 +191,7 @@ pub(crate) fn yaw_of(rotation: &Mat3) -> f64 {
 }
 
 impl GscPgo {
-    /// Relocalize against `premap` (before the first scan); its scan context grid becomes this run's, as the module's must.
-    /// Refused without a calibration measured at this run's settings.
+    /// Relocalize against `premap` (before the first scan); refused without a calibration at this run's settings.
     pub fn load_premap(&mut self, premap: Premap) -> Result<(), String> {
         let calibration = premap.calibration.as_ref().ok_or_else(|| {
             format!(
@@ -936,8 +923,7 @@ impl GscPgo {
         }
     }
 
-    /// The candidate's other look-alike places in the premap, each its ln weight under `judged`'s scale against
-    /// `judged`'s baseline, less its prior cost once placed.
+    /// The ln weight of each other look-alike premap place against `judged`'s baseline, less its prior cost once placed.
     fn look_alike_terms(&self, candidate: &CrossMapCandidate, judged: &CrossMapFit) -> Vec<f64> {
         let relative = judged.relative;
         if self.config.relocalization_instant && relative.is_none() {
@@ -1019,8 +1005,7 @@ impl GscPgo {
         )
     }
 
-    /// ICP of live keyframe `query` onto premap keyframe `target`'s submap from `yaw`; `judged`: the candidate's own
-    /// place (the degeneracy gate and its window), else a look-alike weighed under the judged fit's scale.
+    /// ICP of live keyframe `query` onto premap keyframe `target`'s submap from `yaw` (`judged`: the candidate's own place).
     fn fit_premap_place(
         &self,
         query: usize,
@@ -1038,8 +1023,7 @@ impl GscPgo {
         self.fit_cloud_at_premap(source, query, target, yaw, offset, judged)
     }
 
-    /// ICP of `source` (keyframe `query`'s cloud on the submap grid, body frame) onto premap keyframe `target`'s
-    /// submap, as `fit_premap_place`.
+    /// ICP of `source` (keyframe `query`'s body-frame cloud) onto premap keyframe `target`'s submap.
     fn fit_cloud_at_premap(
         &self,
         source: PointCloud,
@@ -1133,10 +1117,12 @@ impl GscPgo {
                 &target_cloud,
                 &scale,
                 fit_log_weight,
-                max_correspondence_distance,
-                half_sector,
-                resolution,
-                config.closure_search_radius,
+                &correlative::WindowSize {
+                    half_width: max_correspondence_distance,
+                    half_yaw: half_sector,
+                    resolution,
+                    near_radius: config.closure_search_radius,
+                },
             );
             // none of these (the fit is wrong): the near weight at the calibrated odds against it
             let none = window.log_near - calibrated;
@@ -1397,8 +1383,6 @@ fn live_drift_of(
     (steps * step[2] * estimate[2], position)
 }
 
-/// x, y, z, yaw of a placement.
-/// The chance log odds `odds` stand for.
 /// A premap ICP and the gate and bounds it ran under.
 pub(crate) struct PremapIcp {
     pub icp: connection_fit::IcpResult,
@@ -1408,8 +1392,7 @@ pub(crate) struct PremapIcp {
     pub half_sector: f64,
 }
 
-/// ICP of `source` onto a premap submap `target` from `seed`, as the live search's single fit
-/// (`ClosureSearch::point_variance`, `fitness_gate`, `seed_correspondence_distance`); `early_stop`: stop once it can't pass.
+/// ICP of `source` onto a premap submap `target` from `seed`, with the live closure search's gate and bounds.
 pub(crate) fn premap_icp(
     source: &PointCloud,
     target: &PointCloud,

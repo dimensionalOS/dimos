@@ -101,7 +101,7 @@ def scaling(
     one map); inputs that are 0 for some job or constant are left out."""
     maps = maps or ["-"] * len(rows)
     keep = [(r, m) for r, m in zip(rows, maps, strict=False) if r[0] > 0]
-    if len(keep) < 3:
+    if not keep:
         return {}
     names = [
         k

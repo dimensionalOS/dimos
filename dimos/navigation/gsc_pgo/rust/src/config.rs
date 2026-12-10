@@ -349,8 +349,7 @@ pub struct Config {
     pub relocalization_separation_m: f64,
     /// Place a premap on one piece of evidence (one confident fit, its scans all from one spot) instead of separated ones.
     pub relocalization_instant: bool,
-    /// With `relocalization_instant`: a premap named location ("" = anywhere) the robot must be within
-    /// `relocalization_start_radius_m` of for a one-spot placement (elsewhere separated evidence still decides).
+    /// With `relocalization_instant`: premap location ("" = anywhere) the robot must be near for a one-spot placement.
     pub relocalization_start_location: String,
     pub relocalization_start_radius_m: f64,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.

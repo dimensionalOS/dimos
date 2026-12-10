@@ -12,14 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A premap fit's chance of being right, ranked against the premap's own fits (made once, by the Map Editor's premap
-//! step, and stored beside the premap as `map/<name>/calibration`).
-//!
-//! A fit's cost is its sampled scan points' mean TLS cost min(d²/σ², χ²₃(p)) at the fit (`correlative`), σ the premap's
-//! between-cloud gap scale. The samples are the premap's own keyframes run through the live candidate pipeline (scan
-//! context's matches, the live ICP and gate), labelled right or wrong by the premap's saved poses (`compute`). A fit of
-//! cost c is right with chance R / (R + W), R = P_right(cost ≥ c), W = P_wrong(cost ≤ c), each Laplace-smoothed
-//! ((count + 1) / (n + 2)).
+//! A premap fit's chance of being right: its mean TLS cost ranked against the premap's own right and wrong fits.
 
 use rayon::prelude::*;
 
@@ -127,8 +120,7 @@ impl Calibration {
     }
 }
 
-/// Premap keyframe `centre`'s submap in its own frame: the keyframes within the target half range (less `skip`),
-/// each on the submap grid, then the whole on it.
+/// Premap keyframe `centre`'s submap in its own frame from the keyframes within the target half range (less `skip`).
 pub(crate) fn premap_submap(
     premap: &Premap,
     clouds: &KeyframeClouds,
@@ -164,8 +156,7 @@ pub(crate) fn premap_submap(
     voxel_downsample(&submap, resolution)
 }
 
-/// One premap fit as GSC makes it live: `source` (body frame, on the submap grid) ICP'd onto `target`'s submap from
-/// `seed`, its gate's verdict, and its mean TLS cost under `sigma`.
+/// One premap fit as GSC makes it live: the ICP result, its gate's verdict and its mean TLS cost.
 pub struct PremapFit {
     pub rotation: Mat3,
     pub translation: Vec3,
@@ -174,8 +165,7 @@ pub struct PremapFit {
     pub cost: f64,
 }
 
-/// `source` ICP'd onto premap keyframe `target`'s submap from `seed` (with the live fit's early stop when `early_stop`).
-#[allow(clippy::too_many_arguments)]
+/// `source` ICP'd onto premap keyframe `target`'s submap from `seed`; `scales` is (σ, mean reach) from `scales`.
 pub fn premap_fit(
     premap: &Premap,
     clouds: &KeyframeClouds,
@@ -183,16 +173,23 @@ pub fn premap_fit(
     source: &PointCloud,
     target: usize,
     seed: (&Mat3, &Vec3),
-    reach: f64,
-    sigma: f64,
-    early_stop: bool,
+    scales: (f64, f64),
 ) -> Option<PremapFit> {
+    let (sigma, reach) = scales;
     let submap = premap_submap(premap, clouds, config, target, None);
     if source.len() < 3 || submap.len() < 3 {
         return None;
     }
     let tree = KdTree::build(&submap, config.kd_tree_leaf_points);
-    let fit = super::premap_icp(source, &submap, &tree, seed, config, reach, early_stop);
+    let fit = super::premap_icp(
+        source,
+        &submap,
+        &tree,
+        seed,
+        config,
+        reach,
+        config.closure_icp_early_stop,
+    );
     let moved = correlative::moved(
         &correlative::samples(source, config.closure_likelihood_width_samples),
         &fit.icp.rotation,
@@ -221,8 +218,7 @@ pub(crate) fn median_gap(config: &Config, cloud: &PointCloud, submap: &PointClou
     gaps.get(gaps.len() / 2).map(|&g| g as f64)
 }
 
-/// The premap's σ (1.4826 · the median over keyframes of each one's median gap to its neighbours' submap at their saved
-/// poses) and its keyframes' mean scan reach (`closure_search_radius` before any); None without clouds.
+/// The premap's (σ, mean scan reach): σ is the MAD scale of keyframes' median gaps to their neighbours' submaps.
 pub fn scales(premap: &Premap, clouds: &KeyframeClouds, config: &Config) -> Option<(f64, f64)> {
     let resolution = config.submap_resolution;
     let measured: Vec<(Option<f32>, f64)> = (0..premap.keyframes.len())
@@ -249,8 +245,7 @@ pub fn scales(premap: &Premap, clouds: &KeyframeClouds, config: &Config) -> Opti
     Some((correlative::mad_scale(&medians)?, mean_reach))
 }
 
-/// A scan context ranking for `compute`: premap keyframe `k`'s place-recognition matches among the premap's other
-/// keyframes outside its own submap span, under the match threshold (keyframe, yaw seed), as the live module proposes.
+/// Premap keyframe `k`'s scan context matches (keyframe, yaw seed) outside its own submap span, as live proposes them.
 pub type Ranking<'a> = dyn Fn(usize) -> Vec<(usize, f64)> + Sync + 'a;
 
 /// One calibration sample: its cost and whether it lands right.
@@ -259,14 +254,7 @@ struct Sample {
     right: bool,
 }
 
-/// The premap's calibration (the Map Editor's premap step runs this; a run only reads it). None without clouds.
-///
-/// Every sample is made as GSC makes a live premap fit: a keyframe's scan context matches (`rank`) fitted from scan
-/// context's yaw with the live ICP and its early stop, kept when it passes the fitness gate. Each is labelled by the
-/// premap's own saved poses: right when it moves the scan's points (at the mean scan reach) less than the search radius
-/// from where they truly are. Keyframes run coarse to fine until both sides hold ⌈1 / (1 - p)²⌉ samples (p the
-/// relocalization accept probability); short of right ones, the keyframes' revisits (one keyframe of each other pass
-/// within the search radius, fitted from their saved relative pose) add to them.
+/// The premap's calibration: live-style fits of its own keyframes, labelled right or wrong by its saved poses.
 pub fn compute(premap: &Premap, config: &Config, rank: &Ranking) -> Option<Calibration> {
     let resolution = config.submap_resolution;
     let clouds = KeyframeClouds::default();
@@ -289,9 +277,7 @@ pub fn compute(premap: &Premap, config: &Config, rank: &Ranking) -> Option<Calib
             &source,
             j,
             seed,
-            mean_reach,
-            sigma,
-            config.closure_icp_early_stop,
+            (sigma, mean_reach),
         )?;
         if !fit.passes {
             return None;

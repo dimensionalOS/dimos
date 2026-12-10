@@ -20,7 +20,7 @@ use crate::solve::edges::{in_plane, Edge, OUT_OF_PLANE};
 use crate::solve::landmarks::{self, LandmarkSighting, Sighting};
 use crate::solve::levenberg_marquardt::{cost_resolution, levenberg_marquardt, Pattern};
 use crate::solve::odometry_evidence::{consistent_closures, odometry_error_estimate_evidence};
-use crate::solve::residuals::{cost, cost_parts, whitened_squared, State};
+use crate::solve::residuals::{cost, cost_parts, whitened_squared, Factors, State};
 
 /// `gnc_bent_state_handling`: LM from GNC's last state can't undo a bend from its loose rounds, so it would publish it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +245,13 @@ pub(crate) fn solve_core(
     // the solve's start (the seed where it fits, else the odometry), which `GncBentState` may solve from again
     let start_state = state.clone();
     let sightings = &sightings[..];
+    let base = Factors {
+        odometry,
+        closures,
+        unary,
+        sightings,
+        ..Factors::default()
+    };
     let pattern = Pattern::new(
         free,
         odometry.iter().chain(closures),
@@ -294,13 +301,12 @@ pub(crate) fn solve_core(
     let initial_cost = if tracing {
         cost_parts(
             &state,
-            odometry,
-            closures,
-            &vec![1.0; closures.len()],
-            unary,
-            &unary_weights,
-            sightings,
-            &sighting_weights,
+            &Factors {
+                closure_weights: &vec![1.0; closures.len()],
+                unary_weights: &unary_weights,
+                sighting_weights: &sighting_weights,
+                ..base
+            },
         )
     } else {
         [f64::NAN; 3]
@@ -309,13 +315,12 @@ pub(crate) fn solve_core(
     levenberg_marquardt(
         &mut state,
         &pattern,
-        odometry,
-        closures,
-        &weights,
-        unary,
-        &unary_weights,
-        sightings,
-        &sighting_weights,
+        &Factors {
+            closure_weights: &weights,
+            unary_weights: &unary_weights,
+            sighting_weights: &sighting_weights,
+            ..base
+        },
         config.lm_relative_error_tolerance,
         config.lm_max_iterations,
     );
@@ -366,13 +371,12 @@ pub(crate) fn solve_core(
          -> f64 {
             cost_parts(
                 state,
-                odometry,
-                closures,
-                weights,
-                unary,
-                unary_weights,
-                sightings,
-                sighting_weights,
+                &Factors {
+                    closure_weights: weights,
+                    unary_weights,
+                    sighting_weights,
+                    ..base
+                },
             )
             .iter()
             .sum()
@@ -397,13 +401,12 @@ pub(crate) fn solve_core(
             levenberg_marquardt(
                 &mut state,
                 &pattern,
-                odometry,
-                closures,
-                &weights,
-                unary,
-                &unary_weights,
-                sightings,
-                &sighting_weights,
+                &Factors {
+                    closure_weights: &weights,
+                    unary_weights: &unary_weights,
+                    sighting_weights: &sighting_weights,
+                    ..base
+                },
                 config.lm_relative_error_tolerance,
                 config.lm_max_iterations,
             );
@@ -464,13 +467,12 @@ pub(crate) fn solve_core(
             let converged = levenberg_marquardt(
                 &mut state,
                 &pattern,
-                odometry,
-                closures,
-                &huber,
-                unary,
-                &unary_kept,
-                sightings,
-                &sighting_kept,
+                &Factors {
+                    closure_weights: &huber,
+                    unary_weights: &unary_kept,
+                    sighting_weights: &sighting_kept,
+                    ..base
+                },
                 config.lm_relative_error_tolerance,
                 config.lm_max_iterations,
             );
@@ -490,13 +492,13 @@ pub(crate) fn solve_core(
             let total = huber_cost
                 + cost(
                     &state,
-                    odometry,
-                    &[],
-                    &[],
-                    unary,
-                    &unary_kept,
-                    sightings,
-                    &sighting_kept,
+                    &Factors {
+                        closures: &[],
+                        closure_weights: &[],
+                        unary_weights: &unary_kept,
+                        sighting_weights: &sighting_kept,
+                        ..base
+                    },
                 );
             // stop at a fixed point, or when a round lowers Σρ by no more than the LM stop's share (or what the cost resolves)
             let drop = objective - total;
@@ -511,13 +513,12 @@ pub(crate) fn solve_core(
         let error = 0.5
             * cost(
                 &state,
-                odometry,
-                closures,
-                &huber,
-                unary,
-                &unary_kept,
-                sightings,
-                &sighting_kept,
+                &Factors {
+                    closure_weights: &huber,
+                    unary_weights: &unary_kept,
+                    sighting_weights: &sighting_kept,
+                    ..base
+                },
             );
         (state, huber, error, converged)
     };
@@ -537,13 +538,12 @@ pub(crate) fn solve_core(
     let relative_position_covariance = relative_position_covariances(
         &state,
         &pattern,
-        odometry,
-        closures,
-        &huber,
-        unary,
-        &unary_kept,
-        sightings,
-        &sighting_kept,
+        &Factors {
+            closure_weights: &huber,
+            unary_weights: &unary_kept,
+            sighting_weights: &sighting_kept,
+            ..base
+        },
         config.covariance_tip.unwrap_or(positions.len() - 1),
     )
     .unwrap_or_default();
@@ -578,13 +578,12 @@ pub(crate) fn solve_core(
         let converged = levenberg_marquardt(
             &mut evidence_state,
             &pattern,
-            odometry,
-            closures,
-            &evidence_weights,
-            unary,
-            &unary_kept,
-            sightings,
-            &sighting_kept,
+            &Factors {
+                closure_weights: &evidence_weights,
+                unary_weights: &unary_kept,
+                sighting_weights: &sighting_kept,
+                ..base
+            },
             config.lm_relative_error_tolerance,
             config.lm_max_iterations,
         );
@@ -593,13 +592,12 @@ pub(crate) fn solve_core(
                 odometry_error_estimate_evidence(
                     &evidence_state,
                     &pattern,
-                    odometry,
-                    closures,
-                    &evidence_weights,
-                    unary,
-                    &unary_kept,
-                    sightings,
-                    &sighting_kept,
+                    &Factors {
+                        closure_weights: &evidence_weights,
+                        unary_weights: &unary_kept,
+                        sighting_weights: &sighting_kept,
+                        ..base
+                    },
                     config.trace_probes,
                 )
             })
@@ -617,13 +615,12 @@ pub(crate) fn solve_core(
         initial_cost,
         final_cost: cost_parts(
             &state,
-            odometry,
-            closures,
-            &huber,
-            unary,
-            &unary_kept,
-            sightings,
-            &sighting_kept,
+            &Factors {
+                closure_weights: &huber,
+                unary_weights: &unary_kept,
+                sighting_weights: &sighting_kept,
+                ..base
+            },
         ),
     });
     Solution {

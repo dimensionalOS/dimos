@@ -12,19 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `scan-context-offline --keyframes <kf> [--config <json>] --output <candidates>`: the module's answers over a pgo-eval keyframe dump.
-//!
-//! `<kf>` is `pgo-eval --keyframe-clouds`'s file and `--config` defaults to the `<kf>.json` it writes beside it (`index::Config`'s
-//! GSC-side fields; the rest take the module's defaults). Every keyframe is added in order and queried as it arrives, as the
-//! module does, its look-alike walk as deep as the pressure GSC had then asks (`index::look_alike_cap`); the output is a
-//! candidate file (`closure_candidate::write_candidates`) whose `ts` is each query's keyframe time.
-//!
-//! `--stream --config <json>`: the module in lockstep with a pgo-eval run (`pgo-eval --scan-context`): keyframe records
-//! in on stdin, each one's candidates out on stdout as it arrives (a candidate file's records, then a zero length).
-//!
-//! `--premap-keyframes <kf>`: a prior map's keyframes (the same file format, body frame, as `pgo-eval --premap` writes them)
-//! indexed apart (`PremapIndex::from_keyframes`, whose ring range the live keyframes then share); each keyframe's best
-//! match there follows its own candidates as cross-map candidates (`match_map` = `PREMAP`).
+//! `scan-context-offline`: the module's closure candidates over a pgo-eval keyframe dump, in batch or in lockstep (`--stream`).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -50,13 +38,11 @@ fn answer(
             let answer = index.query_premap_walk(k, premap)?;
             Some(premap_candidates(
                 &answer,
-                &answer.walk.matches(depth),
                 depth,
                 time,
                 |p| premap.time(p),
                 premap.name(),
                 n_sectors,
-                "scan_context",
                 time,
             ))
         })
@@ -64,16 +50,7 @@ fn answer(
     let Some(answer) = index.query_at(k) else {
         return cross_map;
     };
-    let matches = answer.walk.matches(depth);
-    let mut candidates = candidates_of(
-        &answer,
-        &matches,
-        depth,
-        times,
-        n_sectors,
-        "scan_context",
-        time,
-    );
+    let mut candidates = candidates_of(&answer, depth, times, n_sectors, time);
     candidates.extend(cross_map);
     candidates
 }

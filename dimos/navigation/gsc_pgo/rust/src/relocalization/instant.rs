@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The instant path's parts of relocalization: the start location (its check, its candidates, the named locations bent
-//! with the map) and the two maps' own between-cloud gap scales the correlative score weighs fits at.
+//! Relocalization's instant path: the start location, named locations bent with the map, and the live gap scale.
 
 use crate::mat3::Mat3;
 use crate::mat3::Vec3;
@@ -39,9 +38,7 @@ impl GscPgo {
             _ => Ok(()),
         }
     }
-    /// Each premap named location's pose in the premap frame, bent with the map: its nearest keyframe's map pose now
-    /// times its offset from that keyframe, through the placement back into the premap frame (a free point with one
-    /// sighting solves to exactly this, so it is computed rather than added to the solve). Unplaced: as loaded.
+    /// Each premap named location's pose in the premap frame, moved with its nearest keyframe (as loaded when unplaced).
     pub fn premap_named_locations(&self) -> Vec<(String, Mat3, Vec3)> {
         let Some(relocalization) = &self.relocalization else {
             return Vec::new();
@@ -133,8 +130,7 @@ impl GscPgo {
         correlative::mad_scale(&gaps)
     }
 
-    /// Unplaced, with a start location: each new live keyframe is proposed as standing at that named location (its
-    /// pose seeds the fit), wherever the robot really is; the fit's posterior then accepts or refuses it like any other.
+    /// Unplaced with a start location: propose each new live keyframe as standing there; the posterior judges it.
     pub(crate) fn propose_start_location(&mut self) {
         let keyframes = self.key_poses.len();
         let name = self.config.relocalization_start_location.clone();

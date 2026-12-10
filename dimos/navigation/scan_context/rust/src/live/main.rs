@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Native scan context module: each keyframe cloud GSC publishes is indexed and queried; its matches go out as closure candidates.
-//!
-//! A prior map (premap) comes from GSC too: at its startup and per `premap_request` it sends `premap_keyframe_count`, then
-//! that many `premap_keyframe_cloud`s. This module asks at its own startup, and again on each keyframe cloud while the
-//! premap has made no progress since the last ask (two modules starting together can each miss the other's first message;
-//! a keyframe cloud shows GSC is up and connected). Premap queries start once every premap cloud is in; live queries never
-//! wait for them.
+//! Scan context module: indexes GSC's keyframe clouds (and its premap's) and publishes their matches as closure candidates.
 
 use std::collections::BTreeMap;
 
@@ -241,13 +235,11 @@ impl ScanContextModule {
                 let answer = index.query_premap_walk(query, premap)?;
                 Some(premap_candidates(
                     &answer,
-                    &answer.walk.matches(depth),
                     depth,
                     time,
                     |p| premap.time(p),
                     premap.name(),
                     self.config.num_sectors,
-                    "scan_context",
                     now,
                 ))
             })
@@ -261,16 +253,7 @@ impl ScanContextModule {
             return;
         };
         let times = &self.keyframe_times;
-        let matches = answer.walk.matches(depth);
-        for candidate in candidates_of(
-            &answer,
-            &matches,
-            depth,
-            |k| times[k],
-            self.config.num_sectors,
-            "scan_context",
-            now,
-        ) {
+        for candidate in candidates_of(&answer, depth, |k| times[k], self.config.num_sectors, now) {
             if let Err(e) = self.closure_candidate.publish(&candidate).await {
                 error!(error = %e, "closure_candidate failed to publish");
             }

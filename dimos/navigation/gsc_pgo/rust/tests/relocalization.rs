@@ -127,8 +127,7 @@ fn premap(world: &[Vec3]) -> Premap {
         odometry_edges,
         ..Premap::default()
     };
-    // measured once for every test (the Map Editor's job): each keyframe's candidates are the keyframes a submap span
-    // apart outside its own span, from its own heading (the hall has no scan context here)
+    // measured once for every test: candidates are the keyframes a submap span away, seeded from their own heading
     static CALIBRATION: std::sync::OnceLock<Option<calibration::Calibration>> =
         std::sync::OnceLock::new();
     let config = Config::default();

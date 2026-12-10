@@ -186,7 +186,7 @@ impl ScanContextIndex {
                 let auto_range = descriptor::auto_max_range(cloud, self.config.scan_reach_share);
                 if auto_range > 0.0 {
                     self.config.max_range_m = auto_range;
-                    eprintln!(
+                    tracing::info!(
                         "scan-context: auto ring range = {auto_range:.2} m (from cloud extent)"
                     );
                 }

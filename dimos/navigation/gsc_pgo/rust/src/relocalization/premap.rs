@@ -98,8 +98,7 @@ impl Premap {
             gap(a).total_cmp(&gap(b))
         })
     }
-    /// Landmark `landmark` as seen from its time-nearest keyframe (a named location: its nearest keyframe):
-    /// (keyframe, body-frame position, body-frame covariance).
+    /// (keyframe, body-frame position, body-frame covariance) of `landmark` from its time-nearest (named: nearest) keyframe.
     pub fn landmark_in_keyframe(&self, landmark: &PremapLandmark) -> Option<(usize, Vec3, Mat3)> {
         let k = if landmark.named.is_some() {
             self.keyframe_nearest(&landmark.position)?

@@ -116,45 +116,58 @@ pub(crate) fn linearize_between(
     (residual, jf, jt)
 }
 
+/// The solve's factors and their current GNC weights (odometry is always weight 1).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Factors<'a> {
+    pub(crate) odometry: &'a [Edge],
+    pub(crate) closures: &'a [Edge],
+    pub(crate) closure_weights: &'a [f64],
+    pub(crate) unary: &'a [Unary],
+    pub(crate) unary_weights: &'a [f64],
+    pub(crate) sightings: &'a [Sighting],
+    pub(crate) sighting_weights: &'a [f64],
+}
+
 /// `cost`, split as [odometry, closures, priors and sightings].
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn cost_parts(
-    state: &State,
-    odometry: &[Edge],
-    closures: &[Edge],
-    closure_weights: &[f64],
-    unary: &[Unary],
-    unary_weights: &[f64],
-    sightings: &[Sighting],
-    sighting_weights: &[f64],
-) -> [f64; 3] {
+pub(crate) fn cost_parts(state: &State, factors: &Factors) -> [f64; 3] {
     [
-        cost(state, odometry, &[], &[], &[], &[], &[], &[]),
-        cost(state, &[], closures, closure_weights, &[], &[], &[], &[]),
         cost(
             state,
-            &[],
-            &[],
-            &[],
-            unary,
-            unary_weights,
-            sightings,
-            sighting_weights,
+            &Factors {
+                odometry: factors.odometry,
+                ..Factors::default()
+            },
+        ),
+        cost(
+            state,
+            &Factors {
+                closures: factors.closures,
+                closure_weights: factors.closure_weights,
+                ..Factors::default()
+            },
+        ),
+        cost(
+            state,
+            &Factors {
+                odometry: &[],
+                closures: &[],
+                closure_weights: &[],
+                ..*factors
+            },
         ),
     ]
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn cost(
-    state: &State,
-    odometry: &[Edge],
-    closures: &[Edge],
-    closure_weights: &[f64],
-    unary: &[Unary],
-    unary_weights: &[f64],
-    sightings: &[Sighting],
-    sighting_weights: &[f64],
-) -> f64 {
+pub(crate) fn cost(state: &State, factors: &Factors) -> f64 {
+    let Factors {
+        odometry,
+        closures,
+        closure_weights,
+        unary,
+        unary_weights,
+        sightings,
+        sighting_weights,
+    } = *factors;
     sightings
         .iter()
         .zip(sighting_weights)

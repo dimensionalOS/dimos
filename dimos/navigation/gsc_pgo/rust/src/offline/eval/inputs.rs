@@ -102,7 +102,7 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
 const IDENTITY_ANGLE: f64 = 1e-12;
 
 /// `--world-positions` columns: time, frame, xyz, row-major 3x3 covariance, lever xyz.
-const WORLD_POSITION_COLUMNS: usize = 17;
+const WORLD_POSITION_COLUMNS: usize = 1 + 1 + 3 + 9 + 3;
 
 /// Rotation by axis-angle `w` (Rodrigues).
 pub(crate) fn rotation_vector(w: [f64; 3]) -> [[f64; 3]; 3] {

@@ -82,8 +82,14 @@ GROUPS = {
     "zip": ["zip_scans_fixed_overhead", "zip_scans_per_keyframe", "zip_scans_per_closure"],
 }
 COUNT = "look_alike_count"
-# the solve shape's parameters: its scale and its powers on keyframes, closures, rejected, GNC rounds
-SOLVE_SHAPE_PARAMETERS = 5
+# the solve shape's powers on keyframes, closures, rejected, GNC rounds; its parameters are these plus the scale
+SOLVE_SHAPE_POWERS = [
+    "solve_keyframe_power",
+    "solve_closure_power",
+    "solve_rejected_power",
+    "solve_rounds_power",
+]
+SOLVE_SHAPE_PARAMETERS = 1 + len(SOLVE_SHAPE_POWERS)
 # the closure-free solve shape's parameters: its scale and its power on keyframes
 CLOSURE_FREE_SHAPE_PARAMETERS = 2
 
@@ -194,16 +200,6 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
     return {name: recs for name, recs in runs.items() if recs}
 
 
-def solve_estimate(c: dict[str, float], i: dict[str, float]) -> float:
-    return float(
-        c["solve_scans_scale"]
-        * i["keyframes"] ** c["solve_keyframe_power"]
-        * (1 + i["closures"]) ** c["solve_closure_power"]
-        * (1 + i["rejected"]) ** c["solve_rejected_power"]
-        * (1 + i["rounds"]) ** c.get("solve_rounds_power", 1.0)
-    )
-
-
 def main() -> None:
     *sources, used, new = [Path(a) for a in sys.argv[1:]]
     old = dict(json.loads(used.read_text())["deterministic_config"])
@@ -240,16 +236,10 @@ def main() -> None:
         len(solves) > SOLVE_SHAPE_PARAMETERS and np.linalg.matrix_rank(X) == SOLVE_SHAPE_PARAMETERS
     )
     if shape_fit:
-        (
-            (
-                ln_scale,
-                old["solve_keyframe_power"],
-                old["solve_closure_power"],
-                old["solve_rejected_power"],
-                old["solve_rounds_power"],
-            ),
-            *_,
-        ) = np.linalg.lstsq(X, np.log([r["measured_scans"] for r in solves]), rcond=None)
+        (ln_scale, *powers), *_ = np.linalg.lstsq(
+            X, np.log([r["measured_scans"] for r in solves]), rcond=None
+        )
+        old.update(zip(SOLVE_SHAPE_POWERS, powers, strict=True))
         old["solve_scans_scale"] = math.exp(ln_scale)
     # the closure-free solve's shape the same way: log measured scans on log keyframes
     closure_free = [
@@ -278,7 +268,13 @@ def main() -> None:
         if r["job"] == COUNT:
             charge = per_check * i["place_checks"]
         elif r["job"] == "solve" and i.get("closures") and "keyframes" in i:
-            charge = solve_estimate(old, i)
+            charge = float(
+                old["solve_scans_scale"]
+                * i["keyframes"] ** old["solve_keyframe_power"]
+                * (1 + i["closures"]) ** old["solve_closure_power"]
+                * (1 + i["rejected"]) ** old["solve_rejected_power"]
+                * (1 + i["rounds"]) ** old.get("solve_rounds_power", 1.0)
+            )
         elif r["job"] == "solve" and "keyframes" in i:
             charge = float(
                 old["solve_closure_free_scans_scale"]
