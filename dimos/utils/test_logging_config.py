@@ -515,13 +515,15 @@ raise RuntimeError("uncaught sentinel")
 def test_logger_name_starts_at_the_dimos_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    folders = [str(tmp_path / "python" / member / "dimos") for member in ("dimos-core", "dimos-x")]
+    folders = [
+        str(tmp_path / "packages" / name / "python/dimos") for name in ("dimos-core", "dimos-x")
+    ]
     monkeypatch.setattr(logging_config, "dimos", SimpleNamespace(__path__=folders))
     monkeypatch.setattr(logging_config, "DIMOS_PROJECT_ROOT", tmp_path)
 
     names = [
         logging_config._logger_name(str(tmp_path / file))
-        for file in ("python/dimos-x/dimos/robot/a.py", "experimental/gateway/app.py")
+        for file in ("packages/dimos-x/python/dimos/robot/a.py", "experimental/gateway/app.py")
     ]
 
     assert names == ["dimos/robot/a.py", "experimental/gateway/app.py"]

@@ -123,7 +123,7 @@ repos:
         # to the first place, and .github/workflows/ci.yml looks in the same two.
         entry: |
           bash -c '
-            for policy in python/dimos-core/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
+            for policy in packages/dimos-core/python/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
               if [ -f "$policy" ]; then exec python "$policy" "$@"; fi
             done
             echo "commit_message.py is in neither place." >&2

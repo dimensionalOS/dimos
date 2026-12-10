@@ -46,7 +46,7 @@ jobs:
           policy_ref="$PRE_COMMIT_FROM_REF"
           # The same two places as the commit-msg hook in .pre-commit-config.yaml.
           policy_path=""
-          for candidate in python/dimos-core/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
+          for candidate in packages/dimos-core/python/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
             if git cat-file -e "${policy_ref}:${candidate}" 2>/dev/null; then
               policy_path="$candidate"
               break

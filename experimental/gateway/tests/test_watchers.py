@@ -53,7 +53,7 @@ def watchers(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return opened
 
 
-@pytest.mark.parametrize("source_dir", ["dimos", "python/dimos-unitree/dimos"])
+@pytest.mark.parametrize("source_dir", ["dimos", "packages/dimos-unitree/python/dimos"])
 def test_a_blueprint_file_added_under_dimos_robot_relists(
     tmp_path: Path, watchers: list[Any], source_dir: str
 ) -> None:
