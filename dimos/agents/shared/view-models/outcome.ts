@@ -19,6 +19,8 @@ export function refusalText(refusal: Refusal): string {
       return `No ${refusal.what} ${refusal.name}.`;
     case "invalid":
       return `${refusal.field}: ${refusal.problem}`;
+    case "profile_changed":
+      return "Changes were made to fields you edited.";
     case "stale":
       return "The conversation moved on; try again.";
     case "not_running":

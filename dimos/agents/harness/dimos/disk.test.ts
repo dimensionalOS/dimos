@@ -24,6 +24,7 @@ test("module records are read from the state directory", async () => {
     record(stateDir, "sentinel", {
       owner: null,
       class_name: "Sentinel",
+      profile_source: join(stateDir, "profiles", "bench", "modules", "sentinel.py"),
       notify_interval_s: 10.0,
       last_error: "ModuleNotFoundError: No module named 'cv3'",
     });
@@ -43,7 +44,7 @@ test("module records are read from the state directory", async () => {
         className: "Sentinel",
         owner: null,
         lastError: "ModuleNotFoundError: No module named 'cv3'",
-        path: join(sources, "sentinel.py"),
+        path: join(stateDir, "profiles", "bench", "modules", "sentinel.py"),
       },
     ]);
     assert.deepEqual(reports, []);
