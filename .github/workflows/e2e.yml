@@ -27,7 +27,7 @@ jobs:
       TYPESAFENAVIGATIONAGENT__API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
       DIMSIM_RENDER: gpu
       # Arm faulthandler from interpreter start — before conftest is even
-      # imported — so import-time crashes are covered too. dimos/conftest.py
+      # imported — so import-time crashes are covered too. conftest.py
       # redirects it to a per-process file under $RUNNER_TEMP/pytest-crash.
       PYTHONFAULTHANDLER: "1"
     timeout-minutes: 45

@@ -36,7 +36,7 @@ jobs:
           /bin/bash -n scripts/test-install.sh
           uvx --from shellcheck-py shellcheck -e SC1091 scripts/install.sh scripts/test-install.sh
       - name: Test installation harness
-        run: uvx --from pytest pytest -c /dev/null scripts/test_install.py
+        run: uvx --from pytest pytest -c /dev/null --noconftest scripts/test_install.py
 
   package:
     if: github.event_name == 'pull_request'
