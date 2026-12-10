@@ -20,6 +20,7 @@ from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.visualization.rerun.bridge import Config, RerunBridgeModule, web_viewer_url
+from dimos.visualization.rerun.constants import RERUN_BRIDGE_MODULE
 from dimos.visualization.rerun.urdf_robot import (
     UrdfRobotJointStateRerunFactory,
     UrdfRobotStaticRerunFactory,
@@ -60,6 +61,11 @@ def test_parsed_bridge_config_rejects_dictionary_callbacks(field_name: str) -> N
 
     with pytest.raises(BlueprintConfigError, match="callable"):
         BlueprintConfigParser(blueprint).parse(environ={})
+
+
+def test_core_knows_the_class_name_of_the_bridge() -> None:
+    # The coordinator and the replay module find the bridge by this name.
+    assert RerunBridgeModule.__name__ == RERUN_BRIDGE_MODULE
 
 
 def test_web_viewer_url_names_the_grpc_server_as_its_source() -> None:

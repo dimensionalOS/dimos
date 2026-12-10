@@ -65,8 +65,8 @@ from dimos.robot.galaxea.r1pro.head_cameras import (
 )
 from dimos.robot.galaxea.r1pro.lio import R1ProLio, R1ProLioConfig, R1ProPointLio
 from dimos.visualization.rerun.bridge import RerunBridgeModule
+from dimos.visualization.rerun.constants import require_rerun
 from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
-from dimos.visualization.vis_module import require_rerun
 
 
 class R1ProCoordinator(ControlCoordinator):
