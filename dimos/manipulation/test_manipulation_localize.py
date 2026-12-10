@@ -19,9 +19,7 @@ import numpy as np
 import pytest
 
 from dimos.manipulation.manipulation_localize import (
-    HELD,
     SURFACE,
-    TARGET,
     ManipulationLocalize,
     pick_surface,
     surface_boxes,
@@ -488,165 +486,37 @@ def _block_on_table(localizer, mocker):
     _ready(localizer, mocker, [])
     corners = [[0.48, 0.08, 0.12], [0.52, 0.12, 0.16]]
     localizer._objects = {"b1": ("block", _hit("b1", corners, position=(0.5, 0.1, 0.14)))}
-    localizer._box_filter = mocker.Mock()
 
 
-def test_the_cut_reaches_a_tilted_surface_under_the_object(localizer, mocker):
-    # The surface drops 0.2 m per metre in x: 0.10 m at the origin, -0.004 m under
-    # the block's far edge at x = 0.52.
+def test_an_object_box_reaches_a_tilted_surface_under_the_object(localizer, mocker):
     _block_on_table(localizer, mocker)
     tilted = _surface(center=(0.5, 0.0, 0.0), size=(2.0, 2.0))
     tilted["height"] = 0.10
     tilted["coefficients"] = [0.2, 0.0, 1.0, -0.10]
     localizer._surfaces = {"s": tilted}
 
-    centre, size = localizer._object_box(localizer._objects["b1"][1], 0.0)
+    box = localizer.object_box("b1")
 
-    assert centre[2] - size[2] / 2.0 == pytest.approx(-0.004)
-
-    centre, size = localizer._object_box(localizer._objects["b1"][1], 0.0, 0.01)
-
-    assert centre[2] - size[2] / 2.0 == pytest.approx(0.014)
+    assert box.center[2] - box.size[2] / 2.0 == pytest.approx(-0.004)
+    assert box.surface_top == pytest.approx(0.004)
 
 
-def test_ignore_object_cuts_one_box_round_the_target(localizer, mocker):
-    _block_on_table(localizer, mocker)
-
-    answer = localizer.ignore_object("block")
-
-    assert answer.startswith("object b1 left out of the planner's map")
-    name, pose, size = localizer._box_filter.set_box.call_args.args
-    assert name == TARGET
-    assert [pose.position.x, pose.position.y, pose.position.z] == pytest.approx([0.5, 0.1, 0.14])
-    # The points' 4 cm bounds, 2 cm more on every side.
-    assert size.to_tuple() == pytest.approx((0.08, 0.08, 0.08))
-
-
-def _gripped(localizer, mocker, attaches=True):
-    """The block on the table with the tool tip 2 cm over its centre."""
-    _block_on_table(localizer, mocker)
-    localizer._riding = mocker.Mock()
-    localizer._obstacles = mocker.Mock()
-    localizer._obstacles.list_planning_groups.return_value = (
-        SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
-    )
-    localizer._obstacles.add_obstacle.return_value = HELD
-    localizer._obstacles.attach_obstacle.return_value = attaches
-    localizer.rig.tf.get.return_value = Transform(
-        translation=Vector3(0.5, 0.1, 0.16), frame_id="world", child_frame_id="link_tcp"
-    )
-
-
-def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
-    _gripped(localizer, mocker)
-    localizer._surfaces = {"s": _surface(center=(0.5, 0.0, 0.12))}
-    # The tip 2 cm over the block's centre, pointing down: turned half round x.
-    localizer.rig.tf.get.return_value = Transform(
-        translation=Vector3(0.5, 0.1, 0.16),
-        rotation=Quaternion(1.0, 0.0, 0.0, 0.0),
-        frame_id="world",
-        child_frame_id="link_tcp",
-    )
-    forget = mocker.spy(localizer, "forget")
-
-    answer = localizer.hold_object("b1")
-
-    assert answer == (
-        "holding object b1: it rides on link_tcp, out of the map; "
-        "the planner keeps it clear of obstacles"
-    )
-    name, box_pose, shape, box_size = localizer._obstacles.add_obstacle.call_args.args
-    assert (name, shape) == (HELD, "box")
-    assert box_pose.position.z == pytest.approx(0.145)
-    assert box_size == pytest.approx([0.04, 0.04, 0.03])
-    localizer._obstacles.attach_obstacle.assert_called_once_with(HELD, "link_tcp")
-    # The tip as it is now, not at the last image's time.
-    localizer.rig.tf.get.assert_called_once_with("world", "link_tcp")
-    name, pose, size, frame = localizer._riding.ride_box.call_args.args
-    assert (name, frame) == (HELD, "link_tcp")
-    # 2 cm below the tip in the world is 2 cm along the tip's own z, which points down.
-    assert [pose.position.x, pose.position.y, pose.position.z] == pytest.approx(
-        [0.0, 0.0, 0.02], abs=1e-6
-    )
-    # The held cut is 3 cm past the points: the grasp can shift the object.
-    assert size.to_tuple() == pytest.approx((0.10, 0.10, 0.10))
-    # The cells it left on the table stay cut until release.
-    cut_name, cut_pose, _ = localizer._box_filter.set_box.call_args.args
-    assert cut_name == TARGET
-    assert [cut_pose.position.x, cut_pose.position.y] == pytest.approx([0.5, 0.1])
-    forget.assert_called_once_with("b1")
-
-
-def test_hold_object_without_a_surface_says_only_the_top_is_checked(localizer, mocker):
-    _gripped(localizer, mocker)
-
-    answer = localizer.hold_object("b1")
-
-    assert answer.endswith("no surface under it, so the planner checks only its top")
-
-
-def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(localizer, mocker):
-    _gripped(localizer, mocker, attaches=False)
-
-    answer = localizer.hold_object("b1")
-
-    assert answer.endswith("the planner does not check it, so lift it clear before moving sideways")
-    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
-    localizer._riding.ride_box.assert_called_once()
-
-    localizer._obstacles.remove_obstacle.reset_mock()
-    localizer._obstacles.attach_obstacle.side_effect = RuntimeError("No live joint state yet")
-    localizer._objects = {"b1": ("block", _hit("b1", [[0.48, 0.08, 0.12], [0.52, 0.12, 0.16]]))}
-    assert "does not check it" in localizer.hold_object("b1")
-    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
-
-
-def test_release_object_lets_the_held_and_ignored_boxes_go(localizer, mocker):
-    _block_on_table(localizer, mocker)
-    localizer._riding = mocker.Mock()
-    localizer._riding.drop_box.return_value = True
-    localizer._box_filter.clear_box.return_value = True
-    localizer._obstacles = mocker.Mock()
-    localizer._carried = HELD
-
-    assert localizer.release_object() == "released"
-    localizer._riding.drop_box.assert_called_once_with(HELD)
-    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
-    localizer._box_filter.clear_box.assert_called_once_with(TARGET)
-
-
-def test_holding_needs_the_planner_and_one_gripper(localizer, mocker):
-    _block_on_table(localizer, mocker)
-    assert "needs a motion planner" in localizer.hold_object("b1")
-    localizer._obstacles = mocker.Mock()
-    localizer._riding = mocker.Mock()
-    localizer._obstacles.list_planning_groups.return_value = ()
-    assert "exactly one arm with a gripper" in localizer.hold_object("b1")
-
-
-def test_the_cut_reaches_down_to_the_table_under_a_top_face(localizer, mocker):
-    """From above the camera sees a 12 cm cylinder's top: the cut goes down to the table."""
+def test_an_object_box_reaches_down_to_the_table_under_a_top_face(localizer, mocker):
+    """From above the camera sees a 12 cm cylinder's top: the box goes down to the table."""
     _ready(localizer, mocker, [])
     top = [[0.48, 0.08, 0.25], [0.52, 0.12, 0.25]]
     localizer._objects = {"c1": ("cylinder", _hit("c1", top, position=(0.5, 0.1, 0.25)))}
-    localizer._box_filter = mocker.Mock()
 
-    localizer.ignore_object("c1")
-    _, pose, size = localizer._box_filter.set_box.call_args.args
-    assert pose.position.z - size.z / 2 == pytest.approx(0.23)  # no table: 2 cm under its top
+    box = localizer.object_box("c1")
+    assert (box.size, box.surface_top) == (pytest.approx((0.04, 0.04, 0.0)), None)
 
-    # Two tables: the cut reaches down to the one under it, not the higher one.
     localizer._surfaces = {
         f"{SURFACE}/1": _surface(center=(0.5, 0.1, 0.13)),
         f"{SURFACE}/2": _surface(center=(0.5, 0.1, 0.40)),
     }
-    localizer.ignore_object("c1")
-    _, pose, size = localizer._box_filter.set_box.call_args.args
-    assert pose.position.z - size.z / 2 == pytest.approx(0.13)
-    assert pose.position.z + size.z / 2 == pytest.approx(0.27)
+    box = localizer.object_box("cylinder")
+    assert box.center == pytest.approx((0.5, 0.1, 0.19))
+    assert (box.size[2], box.surface_top) == pytest.approx((0.12, 0.13))
 
-    # A table beside it, higher than the one it stands on, does not stop the cut.
     localizer._surfaces[f"{SURFACE}/3"] = _surface(center=(1.5, 0.1, 0.20), size=(0.4, 0.4))
-    localizer.ignore_object("c1")
-    _, pose, size = localizer._box_filter.set_box.call_args.args
-    assert pose.position.z - size.z / 2 == pytest.approx(0.13)
+    assert localizer.object_box("c1").surface_top == pytest.approx(0.13)

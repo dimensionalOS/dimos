@@ -26,10 +26,10 @@ from scipy.spatial.transform import Rotation
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
-from dimos.manipulation.manipulation_spec import PlanningObstaclesSpec
+from dimos.manipulation.manipulation_spec import ObjectBox, PlanningObstaclesSpec
 from dimos.manipulation.planning.spec.models import WORK_SURFACE_OBSTACLE
 from dimos.manipulation.surfaces import MAX_TILT_DEG, find_surfaces, in_outline
-from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec, RidingBoxFilterSpec
+from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -46,9 +46,6 @@ logger = setup_logger()
 LEVEL_BELOW_DEG = 0.5
 # add_surface's planner obstacles and voxel map cuts are named SURFACE/<n>.
 SURFACE = WORK_SURFACE_OBSTACLE
-# The voxel map cuts round the object about to be grasped, and round the held one.
-TARGET = "scene/target"
-HELD = "scene/held"
 # Without a line of sight, add_surface takes the widest surface with this many points on it.
 SURFACE_MIN_STANDING = 10
 # add_surface(height=...) takes the surface within this, metres.
@@ -71,12 +68,6 @@ class ManipulationLocalizeConfig(PerceptionLocalizeConfig):
     surface_thickness_m: float = 0.03
     surface_cut_above_m: float = 0.01
     surface_cut_below_m: float = 0.02
-    # ignore_object / hold_object: an object's cut past its points, metres; wider when
-    # held, since the grasp can shift it
-    object_cut_margin_m: float = 0.02
-    object_hold_margin_m: float = 0.03
-    # hold_object: the planner's box starts this far above the surface, not touching it
-    object_hold_clearance_m: float = 0.01
 
 
 class ManipulationLocalize(PerceptionLocalize):
@@ -95,13 +86,10 @@ class ManipulationLocalize(PerceptionLocalize):
     # Where add_surface puts the surface; optional, for blueprints without a planner.
     _obstacles: PlanningObstaclesSpec | None = None
     _box_filter: PointCloudBoxFilterSpec | None = None
-    # Where hold_object rides the held object, before mapping.
-    _riding: RidingBoxFilterSpec | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._objects: dict[str, tuple[str, Localization]] = {}
-        self._carried: str | None = None
         # Forgotten objects: label, id, box low and high corners, newest frame time then.
         self._gone: list[tuple[str, str, np.ndarray, np.ndarray, float]] = []
         # add_surface's surfaces in the planner: name to the surface, as surfaces() has it.
@@ -381,116 +369,30 @@ class ManipulationLocalize(PerceptionLocalize):
                 self._box_filter.clear_box(name)
             del self._surfaces[name]
 
-    @skill
-    def ignore_object(self, target: str) -> str:
-        """Cut the object about to be grasped from the planner's voxel map, one at a time.
+    @rpc
+    def object_box(self, target: str) -> ObjectBox:
+        """One object's box in the world frame: its points' bounds, down to the surface
+        under it, since from above the points are mostly its top face.
 
         ``target`` is an id from a localize answer, or a label only one object has.
         """
-        if self._box_filter is None:
-            return "ignore_object needs a voxel map box filter in the blueprint"
         hit = self._resolve(target)
-        center, size = self._object_box(hit, self.config.object_cut_margin_m)
-        self._box_filter.set_box(TARGET, Pose(position=Vector3(*center)), Vector3(*size))
-        return (
-            f"object {hit.instance_id} left out of the planner's map: a "
-            f"{size[0]:.2f} x {size[1]:.2f} x {size[2]:.2f} m box at "
-            f"({center[0]:.3f}, {center[1]:.3f}, {center[2]:.3f})"
-        )
-
-    @skill
-    def hold_object(self, target: str) -> str:
-        """Tell the planner the gripper now holds this object, after closing on it.
-
-        The object rides on the tool tip, out of the map, and its old place stays cut
-        until ``release_object``. The planner carries it as a box. Localize forgets it.
-        """
-        if self._obstacles is None or self._box_filter is None or self._riding is None:
-            return (
-                "hold_object needs a motion planner, a voxel map box filter and a riding box "
-                "filter in the blueprint"
-            )
-        hit = self._resolve(target)
-        tips = [
-            group.tip_frame
-            for group in self._obstacles.list_planning_groups()
-            if group.has_gripper and group.tip_frame is not None
-        ]
-        if len(tips) != 1:
-            return f"hold_object needs exactly one arm with a gripper, not {len(tips)}"
-        tip = tips[0]
-        # The tip as it is now, closed on the object; the last image may predate the approach.
-        transform = self.rig.tf.get(self.rig.world_frame, tip)
-        if transform is None:
-            return f"hold_object: no transform from {self.rig.world_frame} to {tip}"
-        center, size = self._object_box(hit, self.config.object_hold_margin_m)
-        # The box in the tip's frame as it is now, axes as they are in the world.
-        world_to_tip = np.linalg.inv(transform.to_matrix())
-        x, y, z, w = Rotation.from_matrix(world_to_tip[:3, :3]).as_quat()
-        pose = Pose(
-            position=Vector3(*(world_to_tip[:3, :3] @ center + world_to_tip[:3, 3])),
-            orientation=Quaternion(float(x), float(y), float(z), float(w)),
-        )
-        self._box_filter.set_box(TARGET, Pose(position=Vector3(*center)), Vector3(*size))
-        self._riding.ride_box(HELD, pose, Vector3(*size), tip)
-        carried = self._carry(hit, tip)
-        self.forget(hit.instance_id)
-        return f"holding object {hit.instance_id}: it rides on {tip}, out of the map; {carried}"
-
-    def _carry(self, hit: Localization, tip: str) -> str:
-        assert self._obstacles is not None
-        self._drop_carried()
-        center, size = self._object_box(hit, 0.0, self.config.object_hold_clearance_m)
-        name = ""
-        try:
-            name = self._obstacles.add_obstacle(HELD, Pose(position=Vector3(*center)), "box", size)
-            if name and self._obstacles.attach_obstacle(name, tip):
-                self._carried = name
-                half = np.asarray(size) / 2.0
-                if self._surfaces_under(center - half, center + half):
-                    return "the planner keeps it clear of obstacles"
-                return "no surface under it, so the planner checks only its top"
-        except (ValueError, RuntimeError) as error:
-            logger.warning("hold_object could not attach the object: %s", error)
-        if name:
-            self._obstacles.remove_obstacle(name)
-        return "the planner does not check it, so lift it clear before moving sideways"
-
-    def _drop_carried(self) -> bool:
-        name, self._carried = self._carried, None
-        return bool(name and self._obstacles is not None and self._obstacles.remove_obstacle(name))
-
-    @skill
-    def release_object(self) -> str:
-        """Let the held or ignored object back into the voxel map.
-
-        Call it after opening the gripper and moving up off the object; released with
-        the fingers round it, the next move starts in collision.
-        """
-        if self._box_filter is None:
-            return "release_object needs a voxel map box filter in the blueprint"
-        held = self._riding.drop_box(HELD) if self._riding is not None else False
-        held = self._drop_carried() or held
-        ignored = self._box_filter.clear_box(TARGET)
-        return "released" if held or ignored else "nothing held or ignored"
-
-    def _object_box(
-        self, hit: Localization, margin: float, above_surface: float = 0.0
-    ) -> tuple[NDArray[np.float64], list[float]]:
-        """An object's cut, centre and edge lengths: its points' bounds plus ``margin``,
-        down to the surface, since from above the points are mostly its top face."""
         points = hit.point_cloud.points_f32()
         if not len(points):
             points = np.asarray([hit.position_world_xyz], dtype=np.float32)
-        low = points.min(axis=0).astype(np.float64) - margin
-        high = points.max(axis=0).astype(np.float64) + margin
+        low = points.min(axis=0).astype(np.float64)
+        high = points.max(axis=0).astype(np.float64)
+        surface_top = None
         # The surface it stands on: of those under it, the highest below its top.
         if under := self._surfaces_under(low, high):
             low[2] = min(low[2], max(_height_under(s, low, high) for s in under))
-            if above_surface > 0.0:
-                top = max(_height_under(s, low, high, max) for s in under)
-                low[2] = min(top + above_surface, high[2])
-        return (low + high) / 2.0, [float(v) for v in high - low]
+            surface_top = max(_height_under(s, low, high, max) for s in under)
+        center, size = (low + high) / 2.0, high - low
+        return ObjectBox(
+            (float(center[0]), float(center[1]), float(center[2])),
+            (float(size[0]), float(size[1]), float(size[2])),
+            surface_top,
+        )
 
     def _surfaces_under(
         self, low: NDArray[np.float64], high: NDArray[np.float64]

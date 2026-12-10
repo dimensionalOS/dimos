@@ -209,17 +209,19 @@ surface, since a part the camera has not seen is left out; `clear_surface` remov
 print(localize.add_surface(start=-30.0, duration=30.0))
 ```
 
-Picking with the arm directly, without `PickAndPlaceModule`, three skills keep the object
-out of the planner's voxel map. The gripper itself never enters it (`XARM_GRIPPER_MAP_CUT`).
+Picking with the arm directly, without `PickAndPlaceModule`, three planner calls keep the
+object out of the voxel map. The gripper itself never enters it (`XARM_GRIPPER_MAP_CUT`).
 While it is held, the planner carries the object as a box on the tool tip, so a move that
 would sweep it through the map or a surface is refused:
 
 ```python skip
-localize.ignore_object("<object_id>")   # before the approach
+box = localize.object_box("<object_id>")    # its box, down to the surface it stands on
+app.ManipulationModule.ignore_object(box)   # before the approach
 # ... plan to the grasp, close the gripper ...
-localize.hold_object("<object_id>")     # it now rides on link_tcp: out of the map, in the planner
+app.ManipulationModule.hold_object(box)     # it rides on link_tcp: out of the map, in the planner
+localize.forget("<object_id>")              # it is no longer where it was seen
 # ... move, place, open the gripper, move up off it ...
-localize.release_object()               # the camera maps it where it now is
+app.ManipulationModule.release_object()     # the camera maps it where it now is
 ```
 
 Release after moving up off the object. The held box starts 1 cm above the surface, so
