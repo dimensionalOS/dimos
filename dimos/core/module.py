@@ -164,6 +164,11 @@ class ModuleBase(Configurable, CompositeResource):
     # input is optional.
     warm_up_inputs: ClassVar[bool] = True
 
+    # The dotted path of a class that `dimos shell` builds with this module's handle
+    # and binds to the variable the class gives as `name`. Its `banner` is one line
+    # of the shell's banner that says what the helper is for.
+    shell_helper: ClassVar[str | None] = None
+
     _rpc: RPCSpec | None = None
     _tf: TF | None = None
     _loop: asyncio.AbstractEventLoop | None = None

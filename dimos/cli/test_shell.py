@@ -24,7 +24,6 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.cli.shell import _format_description, _register_module_completions, _shell_namespace
-from dimos.control.calibration.shell import CalibrationShell
 from dimos.core.demos.stress_test_module import StressTestModule
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo
 from dimos.core.rpc_client import RPCClient
@@ -127,18 +126,32 @@ def test_shell_starts_ipython_with_debug_namespace_and_disconnects(mocker):
     app.stop.assert_called_once_with()
 
 
-def test_shell_binds_cal_to_a_deployed_calibration_module_and_says_so(mocker):
+class GripperShell:
+    """What a module names as its `shell_helper`."""
+
+    name = "grip"
+
+    def __init__(self, module):
+        self.module = module
+
+    @property
+    def banner(self):
+        return f"grip: the gripper of {self.module.arm()}; grip.open() to start"
+
+
+def test_shell_binds_the_helper_a_deployed_module_names_and_says_so(mocker):
     app = mocker.Mock(spec=Dimos)
     app.list_modules.return_value = [
         ModuleInfo(name="robot0/other", instance_name="robot0/other", class_name="Other"),
         ModuleInfo(
-            name="CalibrationModule",
-            instance_name="CalibrationModule",
-            class_name="CalibrationModule",
+            name="robot0/gripper",
+            instance_name="robot0/gripper",
+            class_name="Gripper",
+            shell_helper=f"{__name__}.GripperShell",
         ),
     ]
     proxy = app.get_module.return_value
-    proxy.status.return_value.arm = "dual_openyam/left"
+    proxy.arm.return_value = "left"
     mocker.patch("dimos.cli.shell._is_interactive_terminal", return_value=True)
     mocker.patch("dimos.cli.shell.Dimos.connect", return_value=app)
     mocker.patch("dimos.cli.shell.get_most_recent", return_value=None)
@@ -147,11 +160,11 @@ def test_shell_binds_cal_to_a_deployed_calibration_module_and_says_so(mocker):
     result = CliRunner().invoke(main, ["shell"])
 
     assert result.exit_code == 0, result.output
-    app.get_module.assert_called_once_with("CalibrationModule")
-    cal = start_ipython.call_args.kwargs["user_ns"]["cal"]
-    assert isinstance(cal, CalibrationShell)
-    assert cal.status() is proxy.status.return_value
-    assert "cal: calibration of dual_openyam/left; cal.run() to start" in result.output
+    app.get_module.assert_called_once_with("robot0/gripper")
+    grip = start_ipython.call_args.kwargs["user_ns"]["grip"]
+    assert isinstance(grip, GripperShell)
+    assert grip.module is proxy
+    assert "grip: the gripper of left; grip.open() to start" in result.output
 
 
 def test_shell_guide_reprints_quick_start_guide(mocker, capsys):
