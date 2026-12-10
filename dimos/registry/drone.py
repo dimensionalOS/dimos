@@ -26,3 +26,6 @@ all_modules: dict[str, str] = {
     "drone-connection-module": "dimos.robot.drone.connection_module.DroneConnectionModule",
     "drone-tracking-module": "dimos.robot.drone.drone_tracking_module.DroneTrackingModule",
 }
+
+
+all_commands: dict[str, str] = {}

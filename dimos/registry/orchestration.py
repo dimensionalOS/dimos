@@ -21,3 +21,6 @@ all_blueprints: dict[str, str] = {}
 all_modules: dict[str, str] = {
     "orchestrator": "dimos.orchestration.orchestrator.Orchestrator",
 }
+
+
+all_commands: dict[str, str] = {}
