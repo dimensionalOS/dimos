@@ -34,8 +34,6 @@ RERUN_WEB_VIEWER_PORT = 9878
 RERUN_WEBSOCKET_PORT = 3030
 RERUN_WEBSOCKET_URL = f"ws://localhost:{RERUN_WEBSOCKET_PORT}/ws"
 
-# The Rerun SDK and the bridge are optional. Core runs without either.
-VIEWER_MODULES = ("rerun", "dimos.visualization.rerun.bridge")
 VIEWER_MISSING = (
     "viewer=rerun needs the visualization extra: "
     "pip install 'dimos[visualization]', or pass --viewer none"
@@ -45,7 +43,8 @@ RERUN_BRIDGE_MODULE = "RerunBridgeModule"
 
 
 def viewer_installed() -> bool:
-    return all(importlib.util.find_spec(name) for name in VIEWER_MODULES)
+    """Whether the Rerun SDK and the bridge can be imported. Core runs without either."""
+    return all(map(importlib.util.find_spec, ("rerun", "dimos.visualization.rerun.bridge")))
 
 
 def require_rerun() -> None:
