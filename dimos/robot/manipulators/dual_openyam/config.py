@@ -29,6 +29,7 @@ from dimos.robot.manipulators.dual_openyam.joints import (
     DUAL_OPENYAM_GRIPPER_JOINTS,
 )
 from dimos.robot.manipulators.dual_openyam.model import (
+    DUAL_OPENYAM_GRAVITY_MODEL,
     DUAL_OPENYAM_MODEL,
 )
 from dimos.robot.manipulators.feetech.robot import (
@@ -47,6 +48,20 @@ DUAL_OPENYAM_KP = [80.0, 80.0, 80.0, 10.0, 10.0, 10.0]
 # at 5.0 and by 40-50 ms at 1.0, with no hum; OpenArm runs the same motors at 1.0.
 DUAL_OPENYAM_KD = [1.0, 1.0, 1.0, 1.5, 1.5, 1.5]
 
+# Link pairs the planner never checks against each other: link1/link3 and link2/link4
+# overlap by a few mm in the folded rest pose, the wrist sits inside the gripper body
+# in every pose, and the two closed fingertips touch.
+DUAL_OPENYAM_COLLISION_EXCLUSIONS = [
+    pair
+    for side in DUAL_OPENYAM_SIDES
+    for pair in (
+        (f"{side}_link1", f"{side}_link3"),
+        (f"{side}_link2", f"{side}_link4"),
+        (f"{side}_link4", f"{side}_gripper"),
+        (f"{side}_tip_left", f"{side}_tip_right"),
+    )
+]
+
 
 def dual_openyam_arm_joints(side: str) -> list[str]:
     if side not in DUAL_OPENYAM_SIDES:
@@ -55,12 +70,13 @@ def dual_openyam_arm_joints(side: str) -> list[str]:
 
 
 def dual_openyam_model_config(*, robot: str | None = None) -> RobotModelConfig:
-    """Build the combined arm-only planning model."""
+    """Build the planning model: both arms on the calibrated workcell."""
     return named_for_robot(
         RobotModelConfig(
             model=DUAL_OPENYAM_MODEL.with_default_joint_acceleration_limit(1.0),
             joint_names=list(DUAL_OPENYAM_ARM_JOINTS),
             base_link="dual_openyam_base",
+            collision_exclusion_pairs=list(DUAL_OPENYAM_COLLISION_EXCLUSIONS),
             planning_groups=[
                 PlanningGroupDefinition(
                     name="left_manipulator",
@@ -144,7 +160,7 @@ def _bus(side: str) -> DamiaoBus:
 DUAL_OPENYAM = DamiaoRobot(
     buses=[_bus(side) for side in DUAL_OPENYAM_SIDES],
     model=dual_openyam_control_model(),
-    gravity_model=DUAL_OPENYAM_MODEL,
+    gravity_model=DUAL_OPENYAM_GRAVITY_MODEL,
     base_link="dual_openyam_base",
     joint_names=[*DUAL_OPENYAM_ARM_JOINTS, *DUAL_OPENYAM_GRIPPER_JOINTS],
     gravity=True,

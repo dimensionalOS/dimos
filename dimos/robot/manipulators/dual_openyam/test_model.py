@@ -12,14 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+import numpy as np
 import pinocchio
 import pytest
+from scipy.spatial.transform import Rotation
 
 from dimos.robot.manipulators.dual_openyam.model import (
     DUAL_OPENYAM_ARTIFACT,
+    DUAL_OPENYAM_CALIBRATION_PATH,
+    DUAL_OPENYAM_FINGER_JOINTS,
+    DUAL_OPENYAM_MODEL,
     DUAL_OPENYAM_MODEL_PATH,
     DUAL_OPENYAM_PACKAGE,
     DUAL_OPENYAM_PACKAGE_PATHS,
@@ -29,7 +35,7 @@ pytestmark = pytest.mark.self_hosted
 
 
 def _tree() -> ET.Element:
-    return ET.parse(DUAL_OPENYAM_MODEL_PATH).getroot()
+    return ET.fromstring(DUAL_OPENYAM_MODEL.load().xml)
 
 
 def _joint(root: ET.Element, name: str) -> ET.Element:
@@ -38,43 +44,34 @@ def _joint(root: ET.Element, name: str) -> ET.Element:
     return result
 
 
-def _origin_xyz(joint: ET.Element) -> tuple[float, float, float]:
-    origin = joint.find("origin")
-    assert origin is not None
-    return tuple(float(value) for value in origin.attrib["xyz"].split())
-
-
 def test_model_package_is_versioned_and_self_contained() -> None:
-    assert DUAL_OPENYAM_ARTIFACT == "dual_openyam_abc_box_v2"
+    assert DUAL_OPENYAM_ARTIFACT == "dual_openyam_workcell_v7"
     assert Path(DUAL_OPENYAM_PACKAGE).name == DUAL_OPENYAM_ARTIFACT
-    assert DUAL_OPENYAM_MODEL_PATH.is_file()
+    assert Path(DUAL_OPENYAM_MODEL_PATH).is_file()
     assert DUAL_OPENYAM_PACKAGE_PATHS == {
-        "dual_openyam_abc_box": DUAL_OPENYAM_PACKAGE,
+        "dual_openyam_workcell": DUAL_OPENYAM_PACKAGE,
     }
-    for mesh in _tree().findall("./link/visual/geometry/mesh"):
+    for mesh in ET.parse(DUAL_OPENYAM_MODEL_PATH).getroot().findall("./link/*/geometry/mesh"):
         uri = mesh.attrib["filename"]
-        prefix = "package://dual_openyam_abc_box/"
+        prefix = "package://dual_openyam_workcell/"
         assert uri.startswith(prefix)
         assert (Path(DUAL_OPENYAM_PACKAGE) / uri.removeprefix(prefix)).is_file()
 
 
-def test_model_has_one_geometry_free_root_and_only_preserves_arm_spacing() -> None:
-    root = _tree()
-    shared_base = root.find("./link[@name='dual_openyam_base']")
-    assert shared_base is not None
-    assert list(shared_base) == []
-
-    link_names = {link.attrib["name"] for link in root.findall("link")}
-    child_names = {
-        child.attrib["link"]
-        for joint in root.findall("joint")
-        if (child := joint.find("child")) is not None
-    }
-    assert link_names - child_names == {"dual_openyam_base"}
-    left = _origin_xyz(_joint(root, "left_arm_fixed_joint"))
-    right = _origin_xyz(_joint(root, "right_arm_fixed_joint"))
-    assert left == (0.0, 0.31, 0.0)
-    assert right == (0.0, -0.31, 0.0)
+def test_arm_bases_sit_where_the_rig_calibration_put_them() -> None:
+    calibration = json.loads(DUAL_OPENYAM_CALIBRATION_PATH.read_text())
+    model = pinocchio.buildModelFromXML(DUAL_OPENYAM_MODEL.load().xml)
+    data = model.createData()
+    pinocchio.framesForwardKinematics(model, data, pinocchio.neutral(model))
+    rig = data.oMf[model.getFrameId("dual_openyam_base")]
+    for side in ("left", "right"):
+        expected = calibration["arms"][side]["base_in_rig"]
+        base = rig.actInv(data.oMf[model.getFrameId(f"{side}_base")])
+        np.testing.assert_allclose(base.translation, expected["xyz_m"], atol=1e-6)
+        error = Rotation.from_matrix(base.rotation).inv() * Rotation.from_quat(
+            expected["quat_xyzw"]
+        )
+        assert error.magnitude() < 1e-4
 
 
 def test_both_arm_chains_are_symmetric_and_use_two_rad_s_limits() -> None:
@@ -94,36 +91,33 @@ def test_both_arm_chains_are_symmetric_and_use_two_rad_s_limits() -> None:
 
 
 def test_model_exposes_twelve_arm_joints_and_fixed_finger_geometry() -> None:
-    model = pinocchio.buildModelFromUrdf(str(DUAL_OPENYAM_MODEL_PATH))
+    model = pinocchio.buildModelFromXML(DUAL_OPENYAM_MODEL.load().xml)
     expected = tuple(f"{side}_joint{index}" for side in ("left", "right") for index in range(1, 7))
     assert model.nq == 12
     assert model.nv == 12
     assert tuple(str(name) for name in model.names[1:]) == expected
 
     root = _tree()
+    for name in DUAL_OPENYAM_FINGER_JOINTS:
+        joint = _joint(root, name)
+        assert joint.attrib["type"] == "fixed"
+        assert joint.find("axis") is None
+        assert joint.find("limit") is None
     for side in ("left", "right"):
-        for index in (7, 8):
-            joint = _joint(root, f"{side}_joint{index}")
-            assert joint.attrib["type"] == "fixed"
-            assert joint.find("axis") is None
-            assert joint.find("limit") is None
         assert _joint(root, f"{side}_grasp_frame_joint").attrib["type"] == "fixed"
 
 
-def test_model_contains_no_workbench_camera_or_environment_geometry() -> None:
+def test_model_environment_is_only_the_camera_post_and_overhead_camera() -> None:
     root = _tree()
-    assert len(root.findall("link")) == 21
-    assert len(root.findall("joint")) == 20
+    assert len(root.findall("link")) == 22
+    assert len(root.findall("joint")) == 21
+    workcell = root.find("./link[@name='workcell']")
+    assert workcell is not None
+    assert [c.attrib["name"] for c in workcell.findall("collision")] == [
+        "camera_post",
+        "overhead_camera",
+    ]
+    assert workcell.find("visual") is None and workcell.find("inertial") is None
     xml = ET.tostring(root, encoding="unicode").lower()
-    for excluded in (
-        "camera",
-        "table",
-        "cabinet",
-        "enclosure",
-        "gate",
-        "wall",
-        "bottle",
-        "bin",
-        "<collision",
-    ):
+    for excluded in ("table", "cabinet", "enclosure", "gate", "wall", "bottle", "bin"):
         assert excluded not in xml
