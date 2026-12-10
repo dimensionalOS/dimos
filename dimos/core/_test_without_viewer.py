@@ -26,9 +26,11 @@ HIDDEN = (
     "dimos.visualization.rerun.websocket_server",
     "rerun",
 )
-for name in HIDDEN:
-    # Now import raises and find_spec returns None, as for a missing package.
-    sys.modules[name] = None  # type: ignore[assignment]
+# Only as the script and as the copy of it that a worker imports. A plain import hides nothing.
+if __name__ in ("__main__", "__mp_main__"):
+    for name in HIDDEN:
+        # Now import raises and find_spec returns None, as for a missing package.
+        sys.modules[name] = None  # type: ignore[assignment]
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
