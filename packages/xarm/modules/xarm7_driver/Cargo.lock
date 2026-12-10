@@ -262,6 +262,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ciborium"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
+dependencies = [
+ "ciborium-io",
+ "ciborium-ll",
+ "serde",
+]
+
+[[package]]
+name = "ciborium-io"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
+
+[[package]]
+name = "ciborium-ll"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
+dependencies = [
+ "ciborium-io",
+ "half",
+]
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -518,10 +545,26 @@ dependencies = [
 [[package]]
 name = "dimos-hardware-loader"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=e50d41b40d6704143fe6ad27ae2dd5a6670e37e7#e50d41b40d6704143fe6ad27ae2dd5a6670e37e7"
+source = "git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b#19e72cf2a4858c062153fd966319a733fe533f3b"
 dependencies = [
- "dimos-module",
- "dimos-usd",
+ "dimos-module 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b)",
+ "dimos-usd 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b)",
+ "openusd",
+ "openusd-schemas",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "dimos-hardware-loader"
+version = "0.1.0"
+source = "git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278#ee03c24ea403f8542fb6324d5045f974e77ac278"
+dependencies = [
+ "dimos-module 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278)",
+ "dimos-usd 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278)",
  "openusd",
  "openusd-schemas",
  "serde",
@@ -534,11 +577,33 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=e50d41b40d6704143fe6ad27ae2dd5a6670e37e7#e50d41b40d6704143fe6ad27ae2dd5a6670e37e7"
+source = "git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b#19e72cf2a4858c062153fd966319a733fe533f3b"
 dependencies = [
  "async-channel",
  "byteorder",
- "dimos-module-macros",
+ "ciborium",
+ "dimos-module-macros 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b)",
+ "nalgebra",
+ "rayon",
+ "serde",
+ "serde_json",
+ "socket2 0.5.10",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "validator",
+ "zenoh",
+]
+
+[[package]]
+name = "dimos-module"
+version = "0.1.0"
+source = "git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278#ee03c24ea403f8542fb6324d5045f974e77ac278"
+dependencies = [
+ "async-channel",
+ "byteorder",
+ "dimos-module-macros 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278)",
  "nalgebra",
  "rayon",
  "serde",
@@ -555,7 +620,17 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=e50d41b40d6704143fe6ad27ae2dd5a6670e37e7#e50d41b40d6704143fe6ad27ae2dd5a6670e37e7"
+source = "git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b#19e72cf2a4858c062153fd966319a733fe533f3b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "dimos-module-macros"
+version = "0.1.0"
+source = "git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278#ee03c24ea403f8542fb6324d5045f974e77ac278"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -565,7 +640,15 @@ dependencies = [
 [[package]]
 name = "dimos-usd"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=e50d41b40d6704143fe6ad27ae2dd5a6670e37e7#e50d41b40d6704143fe6ad27ae2dd5a6670e37e7"
+source = "git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b#19e72cf2a4858c062153fd966319a733fe533f3b"
+dependencies = [
+ "openusd",
+]
+
+[[package]]
+name = "dimos-usd"
+version = "0.1.0"
+source = "git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278#ee03c24ea403f8542fb6324d5045f974e77ac278"
 dependencies = [
  "openusd",
 ]
@@ -3519,10 +3602,10 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "xarm"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=561e89231fc424e4a155665b2ee8a4cd046c8889#561e89231fc424e4a155665b2ee8a4cd046c8889"
+source = "git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b#19e72cf2a4858c062153fd966319a733fe533f3b"
 dependencies = [
- "dimos-hardware-loader",
- "dimos-module",
+ "dimos-hardware-loader 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278)",
+ "dimos-module 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=ee03c24ea403f8542fb6324d5045f974e77ac278)",
  "serde",
  "serde_json",
  "tokio",
@@ -3534,8 +3617,8 @@ dependencies = [
 name = "xarm7-driver"
 version = "0.1.0"
 dependencies = [
- "dimos-hardware-loader",
- "dimos-module",
+ "dimos-hardware-loader 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b)",
+ "dimos-module 0.1.0 (git+https://github.com/dimensionalOS/dimos?rev=19e72cf2a4858c062153fd966319a733fe533f3b)",
  "tokio",
  "xarm",
 ]
