@@ -1,6 +1,6 @@
-# DimOS MCP Server
+# dimOS MCP Server
 
-Expose DimOS robot skills to coding agents (Claude Code, Codex, Cursor, and more) via Model Context Protocol.
+Expose dimOS robot skills to coding agents (Claude Code, Codex, Cursor, and more) via Model Context Protocol.
 
 ## Setup
 
@@ -8,7 +8,7 @@ Expose DimOS robot skills to coding agents (Claude Code, Codex, Cursor, and more
 uv sync --extra base --extra unitree --inexact
 ```
 
-Add to your coding agents (one command)
+Add to your coding agents (choose project or global):
 
 ```bash
 npx add-mcp http://localhost:9990/mcp --name dimos      # project-level: this directory only
@@ -18,28 +18,23 @@ npx add-mcp http://localhost:9990/mcp --name dimos -g   # global: all projects (
 Verify that it was added:
 
 ```bash
-npx add-mcp list-agents
+npx add-mcp list      # project-level
+npx add-mcp list -g   # global
 ```
-
-## MCP Inspector
-
-If you want to inspect the server manually, you can use MCP Inspector.
-
-Install it:
-
-```bash
-npx -y @modelcontextprotocol/inspector
-```
-
-It will open a browser window.
-
-Change **Transport Type** to "Streamable HTTP", change **URL** to `http://localhost:9990/mcp`, and **Connection Type** to "Direct". Then click on "Connect".
 
 ## Usage
 
-**Terminal 1** - Start DimOS:
+**Terminal 1** - Start dimOS:
 ```bash
-uv run dimos run unitree-go2-agentic
+# Recorded Go2 replay (no robot hardware or OPENAI_API_KEY needed)
+uv run dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill
+```
+
+For a quick server-only smoke test without downloading replay data, run `uv run dimos run mcp-server`. For a real Go2, replace `--replay` with `--robot-ip <IP>` (and omit the `--disable` flags if you also want the built-in `Agent` with `OPENAI_API_KEY`).
+
+**Terminal 2** - Check exposed tools:
+```bash
+uv run dimos mcp list-tools
 ```
 
 **Your coding agent** - Use robot skills:
@@ -49,8 +44,18 @@ uv run dimos run unitree-go2-agentic
 > tag this location as "desk"
 ```
 
+## MCP Inspector
+
+If you want to inspect the server manually, you can use MCP Inspector:
+
+```bash
+npx -y @modelcontextprotocol/inspector
+```
+
+It opens a browser window. Select **Streamable HTTP**, set **URL** to `http://localhost:9990/mcp`, and click **Connect**.
+
 ## How It Works
 
-1. `McpServer` in the blueprint starts a FastAPI server on port 9990
+1. `McpServer` in the blueprint starts a FastAPI server on port 9990 by default
 2. Your coding agent connects directly to `http://localhost:9990/mcp`
 3. Skills are exposed as MCP tools (e.g., `move_to`, `navigate_with_text`)

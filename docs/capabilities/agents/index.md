@@ -126,7 +126,7 @@ class MySkillContainer(Module):
 
 All agentic blueprints use two modules: `McpServer` and `Agent`.
 
-* `McpServer` exposes the methods annotated with `@skill` as MCP tools. Any external client can connect to the server to use the MCP tools.
+* `McpServer` exposes methods annotated with `@skill` as MCP tools over Streamable HTTP at `http://localhost:9990/mcp` by default. External MCP clients can connect directly without running `Agent`.
 * `Agent` has a LangGraph LLM which calls MCP tools from `McpServer`.
 
 CLI access:
@@ -137,7 +137,14 @@ dimos mcp call move_to --arg x=0.5 --arg relative=true  # Call a skill
 dimos mcp status                                    # Server status
 ```
 
-To connect external coding agents (Claude Code, Codex, Cursor, …), see [`dimos/agents/mcp/README.md`](/dimos/agents/mcp/README.md).
+Connect an external coding agent (Claude Code, Codex, Cursor, and more):
+
+```bash
+npx add-mcp http://localhost:9990/mcp --name dimos
+npx add-mcp list
+```
+
+To test without robot hardware or an API key, start `dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill` (or `dimos run mcp-server` for a server-only smoke test). See the [MCP server README](/dimos/agents/mcp/README.md) for setup details and MCP Inspector.
 
 ## Input Methods
 
