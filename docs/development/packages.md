@@ -122,6 +122,19 @@ needs an exact file and imported module in the
 Remove the entry when its last matching import disappears. Source and test debt
 are listed separately. Review each optional sibling entry under rule 9.
 
+To import an optional sibling, put the import inside the function that needs it and wrap it
+in `name_missing_package()` from the package map. When the sibling is not installed, the
+error names it:
+
+```python skip
+with name_missing_package("an SVG of a PointCloud2"):
+    from dimos.mapping.pointclouds.occupancy import height_cost_occupancy
+```
+
+```
+MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping
+```
+
 ## The registry
 
 Each package lists its blueprints, modules and CLI commands in a generated file,
