@@ -1,7 +1,5 @@
 {
-  "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#dimos-lcm@0.1.0": "sha256-GGkx4Mn6NYP6KZecmoRLKGWIih/+y8OgNn12DeXX6n8=",
-  "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#lcm-msgs@0.1.0": "sha256-GGkx4Mn6NYP6KZecmoRLKGWIih/+y8OgNn12DeXX6n8=",
-  "git+https://github.com/dimensionalOS/dimos?rev=0121f4472f6b723c04ec4399327d107fc5383293#dimos-module-macros@0.1.0": "sha256-bOewOmGJUGzhzuRsBI/AIa/wqIQPFXII9kHXDumrBWQ=",
-  "git+https://github.com/dimensionalOS/dimos?rev=0121f4472f6b723c04ec4399327d107fc5383293#dimos-module@0.1.0": "sha256-bOewOmGJUGzhzuRsBI/AIa/wqIQPFXII9kHXDumrBWQ=",
+  "git+https://github.com/dimensionalOS/dimos?rev=66c16108abbef05ddca6518ad495145d6283249f#dimos-module-macros@0.1.0": "sha256-ZZDNc4MByI3V/3YilvqXCGFrDxTf36+Mk2Hjely3MCw=",
+  "git+https://github.com/dimensionalOS/dimos?rev=66c16108abbef05ddca6518ad495145d6283249f#dimos-module@0.1.0": "sha256-ZZDNc4MByI3V/3YilvqXCGFrDxTf36+Mk2Hjely3MCw=",
   "git+https://github.com/jeff-hykin/jetson-h264?rev=24b98396ecc53bba6aa79d374c4d5eac073d77fe#0.1.0": "sha256-GLERj0BnKrjPvnTVihv0U43jIo252BJjdwf9xiXpKuM="
 }
