@@ -80,6 +80,16 @@ class CommandStatus(Enum):
     FAILED = auto()
 
 
+@dataclass(frozen=True)
+class ObjectBox:
+    """An object as perception reports it to the planner: a box in the world frame."""
+
+    center: tuple[float, float, float]
+    size: tuple[float, float, float]
+    # The highest the surface is under the box; None when no surface is known.
+    surface_top: float | None = None
+
+
 @dataclass(frozen=True, repr=False)
 class PlanningGroupInfo:
     """Public planning-group capability metadata."""

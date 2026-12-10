@@ -503,10 +503,23 @@ def _install_fake_roboplan(monkeypatch: pytest.MonkeyPatch) -> None:
     cartesian.CartesianPlannerOptions = FakeCartesianPlannerOptions  # type: ignore[attr-defined]
     cartesian.CartesianSpeedMode = FakeCartesianSpeedMode  # type: ignore[attr-defined]
 
+    # Import with the real bindings when they exist, so the fakes never stick to the module.
+    try:
+        world_module, planner_module = _import_roboplan_world(), _import_roboplan_planner()
+    except ImportError:
+        world_module = planner_module = None
     monkeypatch.setitem(sys.modules, "roboplan", roboplan_pkg)
     monkeypatch.setitem(sys.modules, "roboplan.core", core)
     monkeypatch.setitem(sys.modules, "roboplan.rrt", rrt)
     monkeypatch.setitem(sys.modules, "roboplan.cartesian_planning", cartesian)
+    if world_module is None:
+        world_module = _import_for_this_test(monkeypatch, _ROBOPLAN_WORLD)
+        planner_module = _import_for_this_test(monkeypatch, _ROBOPLAN_PLANNER)
+    # Swap the bindings rather than reloading, so RoboPlanWorld and RoboPlanPlanner stay the same classes.
+    monkeypatch.setattr(world_module, "roboplan_core", core)
+    monkeypatch.setattr(planner_module, "roboplan_core", core)
+    monkeypatch.setattr(planner_module, "roboplan_rrt", rrt)
+    monkeypatch.setattr(planner_module, "roboplan_cartesian", cartesian)
 
 
 @pytest.fixture
@@ -665,18 +678,25 @@ def _absolute_target(*waypoints: PoseStamped) -> tuple[PoseStamped, ...]:
     )
 
 
-def _import_roboplan_world(fake_roboplan: None) -> ModuleType:
-    module_name = "dimos.manipulation.planning.world.roboplan_world"
-    if module_name in sys.modules:
-        return importlib.reload(sys.modules[module_name])
-    return importlib.import_module(module_name)
+_ROBOPLAN_WORLD = "dimos.manipulation.planning.world.roboplan_world"
+_ROBOPLAN_PLANNER = "dimos.manipulation.planning.planners.roboplan_planner"
 
 
-def _import_roboplan_planner(fake_roboplan: None) -> ModuleType:
-    module_name = "dimos.manipulation.planning.planners.roboplan_planner"
-    if module_name in sys.modules:
-        return importlib.reload(sys.modules[module_name])
-    return importlib.import_module(module_name)
+def _import_roboplan_world(fake_roboplan: None = None) -> ModuleType:
+    return importlib.import_module(_ROBOPLAN_WORLD)
+
+
+def _import_roboplan_planner(fake_roboplan: None = None) -> ModuleType:
+    return importlib.import_module(_ROBOPLAN_PLANNER)
+
+
+def _import_for_this_test(monkeypatch: pytest.MonkeyPatch, name: str) -> ModuleType:
+    """Import a module that teardown removes again, from sys.modules and from its package."""
+    parent_name, _, child = name.rpartition(".")
+    monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.setattr(importlib.import_module(parent_name), child, None, raising=False)
+    del sys.modules[name]
+    return importlib.import_module(name)
 
 
 _PLANNERS_BY_WORLD: dict[Any, Any] = {}
