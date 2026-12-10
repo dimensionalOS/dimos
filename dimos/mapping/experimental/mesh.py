@@ -32,6 +32,7 @@ from dimos.memory.transform import Transformer
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.shape_msgs.TriangleMesh import TriangleMesh
 from dimos.visualization.rerun.bridge import RerunEntry
+from dimos.visualization.rerun.constants import MESH_ENTITY as MESH_ENTITY, mesh_chunk_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -372,9 +373,6 @@ class MeshModule(Module):
                 self.mesh.publish(TriangleMesh(v, f, n, key, ts))
 
 
-MESH_ENTITY = "world/mesh"
-
-
 @dataclass
 class MeshColours:
     """Rerun entries for each mesh chunk, turbo by height over the mesh's own range.
@@ -394,7 +392,7 @@ class MeshColours:
     keyed_by_seq = True
 
     def __call__(self, msg: TriangleMesh) -> list[RerunEntry]:
-        out = [RerunEntry(_chunk_path(msg.key), msg.to_rerun(), self.static)]
+        out = [RerunEntry(mesh_chunk_path(msg.key), msg.to_rerun(), self.static)]
         if len(msg.faces) == 0 or msg.colors is not None:
             self._heights.pop(msg.key, None)
             return out
@@ -410,7 +408,8 @@ class MeshColours:
             self._range = (float(lo), float(hi))
             keys = list(self._heights)
         return out + [
-            RerunEntry(_chunk_path(k), self._colours(self._heights[k]), self.static) for k in keys
+            RerunEntry(mesh_chunk_path(k), self._colours(self._heights[k]), self.static)
+            for k in keys
         ]
 
     def _colours(self, z: np.ndarray) -> Any:
@@ -423,7 +422,3 @@ class MeshColours:
         colors = (matplotlib.colormaps["turbo"](t)[:, :3] * 255).astype(np.uint8)
         alpha = int(self.alpha * 255)
         return rr.Mesh3D.from_fields(vertex_colors=colors, albedo_factor=[255, 255, 255, alpha])
-
-
-def _chunk_path(key: Key) -> str:
-    return f"{MESH_ENTITY}/{key[0]}_{key[1]}_{key[2]}"
