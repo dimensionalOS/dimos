@@ -22,7 +22,7 @@ from dimos.memory.registry import qual
 from dimos.protocol.service.spec import BaseConfig, Configurable
 
 if TYPE_CHECKING:
-    from dimos.models.embedding.base import Embedding
+    from dimos.memory.type.embedding import Embedding
 
 
 class VectorStoreConfig(BaseConfig):

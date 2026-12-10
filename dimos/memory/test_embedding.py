@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from textwrap import dedent
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -422,3 +425,34 @@ def test_external_sqlite_vectors_search_after_reopen(tmp_path: Path) -> None:
     with SqliteStore(path=metadata, must_exist=True) as store:
         reopened = store.stream("notes", str)
         assert [obs.data for obs in reopened.search(query, k=2).to_list()] == ["north", "east"]
+
+
+def test_sqlite_vectors_work_without_torch(tmp_path: Path) -> None:
+    """Core has no torch. Its store must keep, find and return a vector without it."""
+    script = dedent(
+        f"""
+        import sys
+
+        sys.modules["torch"] = None  # the import fails, as for a missing package
+
+        import numpy as np
+
+        from dimos.memory.store.sqlite import SqliteStore
+        from dimos.memory.type.embedding import Embedding
+        from dimos.memory.vectorstore.sqlite import SqliteVectorStore
+
+        north = Embedding(np.array([0, 1, 0], dtype=np.float32))
+        east = Embedding(np.array([1, 0, 0], dtype=np.float32))
+        vectors = SqliteVectorStore(path={str(tmp_path / "vectors.db")!r})
+        with SqliteStore(path={str(tmp_path / "recording.db")!r}) as store:
+            stream = store.stream("notes", str, vector_store=vectors)
+            stream.append("north", ts=1.0, embedding=north)
+            stream.append("east", ts=2.0, embedding=east)
+            assert [obs.data for obs in stream.search(north, k=1).to_list()] == ["north"]
+            assert vectors.get("notes", 2) @ east == 1.0
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr
