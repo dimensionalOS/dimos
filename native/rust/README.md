@@ -6,7 +6,7 @@
 - **`dimos-usd`**: USD layer work on files only: namespacing, tf frame names, composing hardware USDs.
 - **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate.
 
-Every dimos message is a type in `dimos_module::lcm_msgs`, one module per package, e.g. `dimos_module::lcm_msgs::geometry_msgs::Twist`. dimos-module generates them at compile time from the `dimos/messages/<pkg>/<Type>.lcm` files of its own checkout, so a module gets the definitions of the dimos-module revision it pins.
+Every dimos message is a type in `dimos_module::lcm_msgs`, one module per package, e.g. `dimos_module::lcm_msgs::geometry_msgs::Twist`. dimos-module generates them at compile time from the `dimos/messages/<pkg>/<Type>.lcm` files of its own checkout. A module in this repository gets the checkout's definitions, and an out-of-tree module those of the dimos-module revision it pins.
 
 ```rust
 use dimos_module::lcm_msgs::geometry_msgs::Twist;

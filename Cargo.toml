@@ -1,0 +1,63 @@
+# Every rust crate of the repository: one workspace, one Cargo.lock.
+# native/rust/default.nix builds each member with nix.
+
+[workspace]
+resolver = "2"
+members = [
+    "dimos/experimental/memory/rust",
+    "dimos/hardware/sensors/camera/realsense/rust",
+    "dimos/hardware/sensors/camera/v4l2/rust",
+    "dimos/hardware/sensors/lidar/livox/rust",
+    "dimos/hardware/sensors/lidar/pointlio/rust",
+    "dimos/hardware/sensors/lidar/virtual_mid360",
+    "dimos/mapping/dim_slam/rust",
+    "dimos/mapping/ray_tracing/rust",
+    "dimos/mapping/ray_tracing/rust/py",
+    "dimos/navigation/global_planner/mls_planner/rust",
+    "dimos/navigation/global_planner/mls_planner/rust/py",
+    "dimos/navigation/local_planner/rust",
+    "dimos/navigation/trajectory_follower/rust",
+    "dimos/perception/depth2depth_cloud/rust",
+    "dimos/robot/galaxea/r1pro/floor_prior/rust",
+    "dimos/robot/unitree/go2/dds/rust",
+    "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-rs",
+    "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-sys",
+    "examples/native-modules/rust",
+    "native/rust/dimos-hardware-loader",
+    "native/rust/dimos-module",
+    "native/rust/dimos-module-macros",
+    "native/rust/dimos-usd",
+    "native/rust/usd-body-mask",
+]
+
+# A dependency two or more crates share has its version here.
+[workspace.dependencies]
+dimos-module = { version = "=0.1.0", path = "native/rust/dimos-module" }
+dimos-module-macros = { version = "=0.1.0", path = "native/rust/dimos-module-macros" }
+ahash = "0.8"
+livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
+nalgebra = "0.35.0"
+numpy = "0.25"
+openusd = "0.9"
+openusd-schemas = { version = "0.9", default-features = false }
+pyo3 = "0.25"
+rayon = "1"
+serde = "1"
+serde_json = "1"
+socket2 = "0.6"
+tempfile = "3"
+tokio = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+turbojpeg = { version = "1.5.1", default-features = false }
+validator = "0.21"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

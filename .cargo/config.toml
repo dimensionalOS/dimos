@@ -4,3 +4,8 @@ global-min-publish-age = "7 days"
 # store cache of all non-nix rust builds at the root level (shared)
 [build]
 target-dir = "target"
+
+# macOS resolves a PyO3 extension's Python symbols when the interpreter loads it.
+# maturin passes this itself, plain `cargo build` does not.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]
