@@ -12,18 +12,19 @@ the planned distributions. The boundary test applies the map to the current chec
 3. A contract that two packages need belongs to core. Examples include Spec protocols, value types,
    constants, base classes without heavy imports and pure helpers for core messages.
 4. Code for one robot lives in that robot's package.
-5. Packages plug into core through two folders that every package contributes to.
-   Blueprints go in `dimos/registry/` and commands in `dimos/cli/plugins/`. Core lists
-   the folders. Core never imports a package by name. Packages from outside the repository
-   keep the `dimos.blueprints` entry points. The two folders do not exist yet. Until they
-   do, add blueprints and commands the way you do today.
+5. Packages plug into core through one generated file each, in a folder all packages share:
+   `dimos/registry/<package>.py`. It lists the package's blueprints, modules and commands.
+   Core lists the folder. Core never imports a package by name. A command is a file in the
+   package's `subcommands/` folder. Packages from outside the repository keep the
+   `dimos.blueprints` entry points. The registry folder and the `subcommands/` folders do
+   not exist yet. Until they do, add blueprints and commands the way you do today.
 6. `@skill` is part of core, so any package can offer skills without the agent. The general
    skill containers in `dimos/agents/skills/` stay in `dimos-agents` and use the capabilities
    they wrap as optional siblings.
 7. The split changes no import path. A folder moves into its package as it is, and a file
-   that core takes over by rule 3 keeps its path. The member folder a file sits in says who
-   owns it, so many folders hold files of two packages. A file that rule 2 or 4 sends to
-   another package usually gets a path below its new owner.
+   that core takes over by rule 3 keeps its path. The package folder a file sits in says who
+   owns it, so many `dimos/` folders hold files of two packages. A file that rule 2 or 4
+   sends to another package usually gets a path below its new owner.
 8. Extras exist only for an optional third-party backend of one package, such as `dds`, `webrtc` or `pgo`.
 9. A package may use an optional sibling without declaring it. Examples include the viewer and the packages
    of a heavier blueprint. The import is lazy, or the module is on the package's optional list.
@@ -32,12 +33,51 @@ the planned distributions. The boundary test applies the map to the current chec
     it, or under a new path. pip deletes a file that moves down to a dependency or sideways.
     So what core should own is settled before a package's first release, and so is the cut
     between two packages.
+11. One folder per package. `packages/<package>/` holds `python/` (the Python project),
+    `crates/` (one folder per Rust crate, named after the crate), `msgs/` (message
+    definitions, `<lcm package>/<Type>.lcm`) and `docs/`. Each exists only when the package
+    needs it. Nothing else sits there. A crate folder may hold crates of its own: a PyO3
+    crate in `py/`, vendored crates in `vendor/`.
+12. The name says who can install a package. The folder name is the distribution name. A name
+    that starts with `dimos-` is published to PyPI. Any other name is private. Today that is
+    `app`.
+13. New code goes into role folders below the package's own folder (`dimos/<name>/`):
+    `modules/` for modules, `blueprints/` for blueprints, `protocols/` for Spec protocols,
+    `subcommands/` for CLI commands, `msgs/` for the classes generated from the package's
+    `.lcm` files. Existing code stays where it is and is on a list of exceptions that only
+    shrinks.
+14. Generated code is not committed. The message classes are written when a package is built
+    or installed.
+
+Nothing enforces rules 11 and 13 yet. There is no `packages/` folder, and all Python code
+still sits below `dimos/`.
+
+## A package folder
+
+```
+packages/dimos-<name>/
+    docs/
+    crates/<crate name>/
+    msgs/<lcm package>/<Type>.lcm
+    python/
+        pyproject.toml
+        dimos/<name>/
+            modules/
+            blueprints/
+            protocols/
+            subcommands/
+            msgs/                       generated, not committed
+```
+
+`python/` cannot hold the role folders directly. The two levels `dimos/<name>/` are the import
+path. An older package keeps the root it has today, such as `dimos/robot/unitree/` for
+`dimos-unitree`. Its role folders go below that root.
 
 ## The packages
 
 | Package | Owns, of today's `dimos/` | May import, besides core | Main weight |
 |---|---|---|---|
-| `dimos-core` | `core`, `protocol`, `msgs`, `types`, `utils`, `spec`, `memory`, `porcelain`, `orchestration`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, shared contracts and helpers listed in the map | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
+| `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, shared contracts and helpers listed in the map | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
 | `dimos-visualization` | `visualization`, including the Rerun bridge, its websocket server, the URDF loader | None | rerun-sdk, dimos-viewer |
 | `dimos-mapping` | `mapping` | None | numba |
 | `dimos-navigation` | `navigation` | mapping | `dimos-astar`, gtsam (backend `pgo`) |
@@ -46,16 +86,17 @@ the planned distributions. The boundary test applies the map to the current chec
 | `dimos-hardware` | `hardware` | None | vendor SDKs from outside PyPI |
 | `dimos-perception` | `perception` without the model-backed detectors | None | |
 | `dimos-models` | `models`, `perception/detection/detectors`, `memory/semantic_search.py` | None | torch, transformers |
+| `dimos-orchestration` | `orchestration`: the `Orchestrator` module and the engine that runs a workflow file | None | cel-expr-python |
 | `dimos-simulation` | `simulation`, `robot/assets/mjcf.py` | control, mapping | mujoco |
 | `dimos-manipulation` | `manipulation`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser |
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, whisper |
-| `dimos-teleop` | `teleop` | control, web | pygame |
-| `dimos-imitation` | `imitation` | teleop, control, manipulation, hardware | h5py |
-| `dimos-unitree` | `robot/unitree`, `robot/unitree_webrtc` | any capability | Unitree SDKs |
+| `dimos-teleop` | `teleop` | control | fastapi, pygame |
+| `dimos-imitation` | `imitation` | control, manipulation | h5py |
+| `dimos-unitree` | `robot/unitree` | any capability | Unitree SDKs |
 | `dimos-drone` | `robot/drone` | any capability | pymavlink |
 | `dimos-arms` | `robot/manipulators`, `robot/raw_robot_bridge.py` | any capability | xArm, Piper and CAN SDKs |
 | `dimos-robots` | the rest of `robot/` | any capability, arms | |
-| `dimos-app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway | everything | |
+| `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway | everything | |
 
 The [package map](/dimos/core/packages.py) lists the exact module prefixes,
 including individual files owned by another distribution. The longest matching
