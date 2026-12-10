@@ -468,19 +468,26 @@ fn cloud_fields() -> Vec<PointField> {
     ]
 }
 
+// Copies `bytes` into `out` at `at`; the offsets above all fit in POINT_STEP, so nothing is ever left out.
+fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
+    if let Some(dst) = out.get_mut(at..at + bytes.len()) {
+        dst.copy_from_slice(bytes);
+    }
+}
+
 fn cloud_message(frame_id: &str, scan: &Scan) -> PointCloud2 {
     let step = POINT_STEP;
     let mut data = vec![0u8; step * scan.points.len()];
     for (p, out) in scan.points.iter().zip(data.chunks_exact_mut(step)) {
-        out[OFFSET_X..OFFSET_X + 4].copy_from_slice(&p.x.to_le_bytes());
-        out[OFFSET_Y..OFFSET_Y + 4].copy_from_slice(&p.y.to_le_bytes());
-        out[OFFSET_Z..OFFSET_Z + 4].copy_from_slice(&p.z.to_le_bytes());
+        put(out, OFFSET_X, &p.x.to_le_bytes());
+        put(out, OFFSET_Y, &p.y.to_le_bytes());
+        put(out, OFFSET_Z, &p.z.to_le_bytes());
         // nanoseconds after the scan's stamp (its first point)
         let offset_ns = ((p.time - scan.timestamp) * 1e9).round().max(0.0) as u32;
         let intensity = p.intensity as f32;
-        out[OFFSET_INTENSITY..OFFSET_INTENSITY + 4].copy_from_slice(&intensity.to_le_bytes());
-        out[OFFSET_TIME..OFFSET_TIME + 4].copy_from_slice(&offset_ns.to_le_bytes());
-        out[OFFSET_RING..OFFSET_RING + 2].copy_from_slice(&p.ring.to_le_bytes());
+        put(out, OFFSET_INTENSITY, &intensity.to_le_bytes());
+        put(out, OFFSET_TIME, &offset_ns.to_le_bytes());
+        put(out, OFFSET_RING, &p.ring.to_le_bytes());
     }
     let width = scan.points.len() as i32;
     PointCloud2 {

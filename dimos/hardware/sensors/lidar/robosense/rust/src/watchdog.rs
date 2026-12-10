@@ -60,7 +60,7 @@ fn post_soft_reset(addr: SocketAddr, timeout: Duration) -> Result<(), String> {
     let mut reply = [0u8; 64];
     // a lidar that resets before answering closes the connection: the request was still taken
     let n = stream.read(&mut reply).unwrap_or(0);
-    let status = String::from_utf8_lossy(&reply[..n]);
+    let status = String::from_utf8_lossy(reply.get(..n).unwrap_or_default());
     match status.split_whitespace().nth(1) {
         None => Ok(()),
         Some(code) if code.starts_with('2') || code.starts_with('3') => Ok(()),
