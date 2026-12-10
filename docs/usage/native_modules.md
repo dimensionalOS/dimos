@@ -277,13 +277,7 @@ At startup the process checks its methods against the wrapper's `@native_rpc` st
 
 ### Start and stop
 
-A process that serves RPCs also serves its module's `start` and `stop`, so Python never does. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called. A module with no `@native_rpc` stubs sets `native_lifecycle = True` on the wrapper to get this:
-
-```python skip
-class GainDemo(NativeModule):
-    config: GainDemoConfig
-    native_lifecycle = True
-```
+A Rust module always serves its module's `start` and `stop`, so Python never does. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called:
 
 ```rust
 #[dimos_module::rpc_methods]

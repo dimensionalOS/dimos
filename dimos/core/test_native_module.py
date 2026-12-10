@@ -469,12 +469,8 @@ def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
     }
 
 
-class StubLifecycleModule(NativeModule):
-    native_lifecycle = True
-
-
-def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
-    rpc = _launch(monkeypatch, "lcm", StubLifecycleModule, instance_name="gain")["rpc"]
+def test_start_and_stop_reach_every_launch_line(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "lcm", instance_name="gain")["rpc"]
     assert rpc["start"]["name"] == "gain/start"
     assert rpc["stop"]["name"] == "gain/stop"
 
@@ -493,7 +489,9 @@ def _recording_rpc() -> Any:
 
 
 def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
-    module = StubRpcModule(executable=_ECHO, instance_name="gain", rpc_transport=_recording_rpc())
+    module = StubRpcModule(
+        executable=_ECHO, stdin_config=True, instance_name="gain", rpc_transport=_recording_rpc()
+    )
     plain = StubBuildModule(executable=_ECHO, instance_name="plain", rpc_transport=_recording_rpc())
     try:
         assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(module.rpc.served)
@@ -507,14 +505,13 @@ def test_native_rpcs_need_the_stdin_line() -> None:
     module = StubRpcModule(executable=_ECHO)
     try:
         with pytest.raises(ValueError, match="stdin_config"):
-            module.start()
+            module.build()
     finally:
         module.stop()
 
 
 class StubLifecycleEchoModule(NativeModule):
     config: StubNativeConfig
-    native_lifecycle = True
 
 
 def test_start_raises_when_the_process_exits_before_registering() -> None:
@@ -588,35 +585,8 @@ def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> 
     assert launch["config"] == {"some_param": 1.5}
 
 
-class _ExitedProcess:
-    """A spawned process that keeps what was written to its stdin and has already exited."""
-
-    pid = 0
-    stdout = None
-    stderr = None
-
-    def __init__(self) -> None:
-        self.written = b""
-        self.stdin = self
-
-    def write(self, data: bytes) -> None:
-        self.written += data
-
-    def close(self) -> None:
-        pass
-
-    def poll(self) -> int:
-        return 0
-
-    def wait(self, timeout: float | None = None) -> int:
-        return 0
-
-
-def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mocker) -> None:
+def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch) -> None:
     _offline(monkeypatch, "lcm")
-    mocker.patch.object(Module, "start")
-    spawned = _ExitedProcess()
-    mocker.patch("dimos.core.native_module.subprocess.Popen", return_value=spawned)
     module = StubTfModule(
         executable=_ECHO,
         stdin_config=False,
@@ -624,11 +594,9 @@ def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mock
         tf_edges=[("world", "body")],
         tf_frames_global={"world": "world"},
     )
-    mocker.patch.object(module, "_prepare_native")
-    module._executable = _ECHO
     try:
-        module.start()
-        launch = json.loads(spawned.written)
+        assert module._sends_the_launch_line
+        launch = json.loads(module._stdin_blob({}))
         assert launch["traits"] == ["tf"]
         assert launch["tf"]["edges"] == [["world", "base_link"]]
     finally:

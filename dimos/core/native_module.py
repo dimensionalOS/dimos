@@ -313,15 +313,14 @@ class NativeModule(Module):
     The native process should parse whichever it uses and pub/sub on the given
     topics directly. On ``stop()``, the process receives SIGTERM.
 
-    With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), the process
-    serves this module's ``start`` and ``stop`` rpcs itself, which run its start and
-    stop hooks. ``build()`` launches it and waits until it registers on
+    A process that gets the stdin launch line (the Rust SDK) serves this module's
+    ``start`` and ``stop`` rpcs itself, which run its start and stop hooks, and its
+    ``@native_rpc`` methods. ``build()`` launches it and waits until it registers on
     ``REGISTER_CHANNEL``, saying which rpcs it serves.
     """
 
     config: NativeModuleConfig
     warm_up_inputs = False  # the native process subscribes and decodes itself
-    native_lifecycle: bool = False
 
     _process: subprocess.Popen[bytes] | None = None
     _registrations: queue.Queue[dict[str, Any] | None] | None = None
@@ -360,8 +359,8 @@ class NativeModule(Module):
 
     @property
     def _serves_rpcs(self) -> bool:
-        """Whether the process serves rpcs, its start and stop among them."""
-        return self.native_lifecycle or bool(self.native_rpc_names())
+        """Whether the process serves rpcs, its start and stop among them: every process on the launch line does."""
+        return self._sends_the_launch_line
 
     @property
     def rpcs_served_by_process(self) -> frozenset[str]:
@@ -371,6 +370,11 @@ class NativeModule(Module):
 
     @rpc
     def build(self) -> None:
+        if self.native_rpc_names() and not self._sends_the_launch_line:
+            raise ValueError(
+                f"[{self._module_label}] has @native_rpc methods, whose address only "
+                "reaches the process on the stdin line; set stdin_config"
+            )
         super().build()
         self._prepare_native(force=True)
         if self._serves_rpcs:
@@ -508,11 +512,6 @@ class NativeModule(Module):
 
     def _launch_serving_process(self) -> None:
         """Launch the process and wait until it registers its rpcs; a running one is kept."""
-        if not self._sends_the_launch_line:
-            raise ValueError(
-                f"[{self._module_label}] has @native_rpc methods or native_lifecycle, whose "
-                "address only reaches the process on the stdin line; set stdin_config"
-            )
         if self._process is not None and self._process.poll() is None:
             return
         self._prepare_native()
