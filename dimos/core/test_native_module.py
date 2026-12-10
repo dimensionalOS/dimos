@@ -19,7 +19,6 @@ The echo script writes received CLI args to a temp file for assertions.
 """
 
 import contextlib
-import importlib
 from io import BytesIO
 import json
 from pathlib import Path
@@ -27,7 +26,7 @@ import pickle
 import time
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from pydantic import ValidationError
 import pytest
@@ -40,22 +39,19 @@ from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
+from dimos.core.testing import NATIVE_ECHO, make_prebuilt, native_launch_line, offline
 from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
-from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
+from dimos.core.transport_factory import make_transport, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
-from dimos.hardware.sensors.camera.v4l2 import module as v4l2
-from dimos.mapping.dim_slam import dim_slam
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
-from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
 
-_ECHO = str(Path(__file__).parent / "demos" / "native_echo.py")
+_ECHO = NATIVE_ECHO
 
 
 @pytest.fixture
@@ -317,13 +313,6 @@ def test_build_native_forces_build(tmp_path: Path, mocker) -> None:
     assert run_build(tmp_path, mocker, build_native=True).exists()
 
 
-def make_prebuilt(native_dir: Path, name: str) -> Path:
-    exe = native_dir / name / "bin" / name
-    exe.parent.mkdir(parents=True)
-    exe.touch()
-    return exe
-
-
 def test_prebuilt_binary_needs_no_checkout_and_no_build(tmp_path: Path, mocker, monkeypatch):
     monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
     exe = make_prebuilt(tmp_path, "native")
@@ -366,73 +355,13 @@ def test_external_binary_ignores_the_prebuilt_directory(tmp_path: Path, monkeypa
     assert config.resolve_paths() == ("/provided/bin", "/provided/bin/native")
 
 
-@pytest.mark.parametrize(
-    ("release", "depth", "camera"),
-    # r38 (JetPack 7.0 and 7.1) matches neither hardware build, so it runs the defaults.
-    [(36, "#tensorrt", "#l4t-r36"), (38, "", ""), (39, "", "#l4t-r39")],
-)
-def test_install_runs_the_shipped_variant_of_a_module(
-    tmp_path: Path, monkeypatch, release, depth, camera
-):
-    # Each of these asks for another build on some machines. Here the machine is a Jetson.
-    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
-    monkeypatch.setattr(dim_slam, "sdk_variant", lambda: "thor")
-    monkeypatch.setattr(depth2depth_cloud, "l4t_release", lambda: release)
-    monkeypatch.setattr(v4l2, "l4t_release", lambda: release)
-    configs = {
-        "dim_slam": lambda: dim_slam.DimSlamConfig(camera_mode="stereo"),
-        "depth2depth_cloud": depth2depth_cloud.Depth2DepthCloudConfig,
-        "v4l2_camera": v4l2.V4L2CameraConfig,
-    }
-    assert [make().build_command for make in configs.values()] == [
-        "nix build -L path:.#thor",
-        f"nix build -L path:.{depth}",
-        f"nix build -L path:.{camera}",
-    ]
-
-    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
-    for name, make in configs.items():
-        exe = make_prebuilt(tmp_path, name)
-        config = make()
-        assert config.build_command == "nix build -L path:."
-        assert config.resolve_paths() == (str(exe.parent), str(exe))
-
-
-def _offline(monkeypatch, transport: TransportBackend) -> None:
-    """Global config and RPC set so a module can be built and serialized without a network."""
-
-    def unexpected_open(*args, **kwargs):
-        raise AssertionError("Serializing native configuration must not open a Zenoh session")
-
-    monkeypatch.setattr(zenohservice.zenoh, "open", unexpected_open)
-    monkeypatch.setattr(native_module_mod.global_config, "transport", transport)
-    monkeypatch.setattr(native_module_mod.global_config, "robot_ip", "192.0.2.10")
-    monkeypatch.setattr(native_module_mod.global_config, "robot_ips", None)
-    monkeypatch.setattr(native_module_mod.global_config, "zenoh_interface", "")
-    monkeypatch.setattr(native_module_mod.global_config, "zenoh_scouting", False)
-    monkeypatch.setattr(native_module_mod.global_config, "zenoh_mode", "peer")
-    monkeypatch.setattr(native_module_mod.global_config, "zenoh_connect", "")
-    # Construction starts RPC even without ports. Serialization needs neither
-    # a live RPC server nor a session retained in the process-default pool.
-    backend = rpc_backend()
-    monkeypatch.setattr(backend, "start", Mock())
-    monkeypatch.setattr(backend, "serve_module_rpc", Mock())
-    monkeypatch.setattr(backend, "stop", Mock())
-
-
 def _launch(
     monkeypatch,
     transport: TransportBackend,
     module_cls: type[NativeModule] = StubBuildModule,
     **config_kwargs: Any,
 ) -> dict[str, Any]:
-    """The launch line the native subprocess would get, without spawning it."""
-    _offline(monkeypatch, transport)
-    module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
-    try:
-        return json.loads(module._stdin_blob({}))
-    finally:
-        module.stop()
+    return native_launch_line(monkeypatch, transport, module_cls, **config_kwargs)
 
 
 def test_the_launch_line_carries_the_session(monkeypatch) -> None:
@@ -518,7 +447,7 @@ class _ExitedProcess:
 
 
 def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mocker) -> None:
-    _offline(monkeypatch, "lcm")
+    offline(monkeypatch, "lcm")
     mocker.patch.object(Module, "start")
     spawned = _ExitedProcess()
     mocker.patch("dimos.core.native_module.subprocess.Popen", return_value=spawned)
@@ -538,76 +467,6 @@ def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mock
         assert launch["tf"]["edges"] == [["world", "base_link"]]
     finally:
         module.stop()
-
-
-_CAMERA_USD = """#usda 1.0
-(defaultPrim = "camera")
-def Xform "camera" {
-    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
-        def Xform "optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
-            double3 xformOp:translate = (0.02, 0, 0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-    }
-    def PhysicsFixedJoint "optical_joint" {
-        rel physics:body0 = </camera/camera_link>
-        rel physics:body1 = </camera/camera_link/optical>
-        point3f physics:localPos0 = (0.02, 0, 0)
-    }
-}
-"""
-
-
-def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
-    pytest.importorskip("pxr")
-    from dimos.hardware.hardware_module import (
-        HardwareModule,
-        HardwareModuleConfig,
-        native_hardware_module,
-    )
-    from dimos.robot.assets.model import UsdModel
-
-    class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
-        executable: str = _ECHO
-        usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
-        some_param: float = 1.5
-
-    @native_hardware_module
-    class Camera(NativeModule):
-        config: CameraConfig
-
-    class BackwardsCamera(HardwareModule, NativeModule):
-        config: CameraConfig
-
-    # Any rate but the default proves the module's own rate reaches the launch line.
-    rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
-    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=rate)
-    # Mixing HardwareModule in by hand, in either order, launches the same.
-    backwards = _launch(
-        monkeypatch, "lcm", BackwardsCamera, instance_name="go2/camera", static_tf_rate_hz=rate
-    )
-    assert backwards == launch
-    assert launch["traits"] == ["tf", "hardware"]
-    assert launch["config"] == {"some_param": 1.5}
-    hardware = launch["hardware"]
-    assert hardware["usd"] == _CAMERA_USD
-    assert hardware["namespace"] == "go2"
-    assert hardware["static_tf_rate_hz"] == rate
-    assert hardware["tf_frames_local"] == [] and hardware["mounts"] == []
-    # Each USD frame path is a role, under the namespace on tf.
-    assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
-
-    # The process publishes tf_static and answers file requests, so the Python wrapper does neither.
-    mocker.patch.object(Module, "start")
-    camera = Camera(executable=_ECHO, instance_name="go2/camera")
-    try:
-        publish = mocker.patch.object(camera, "publish_static_tf")
-        provide = mocker.patch.object(camera, "provide_hardware_files")
-        HardwareModule.start(camera)
-        publish.assert_not_called()
-        provide.assert_not_called()
-    finally:
-        camera.stop()
 
 
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:
@@ -858,81 +717,6 @@ def test_json_mode_malformed_falls_back_to_plain_text() -> None:
     )
     assert calls[0][0] == "info"
     assert calls[0][1] == "not json at all"
-
-
-@pytest.mark.parametrize(
-    "module_path,class_name,executable",
-    [
-        (
-            "dimos.hardware.sensors.lidar.livox.module",
-            "Mid360",
-            "dimos/hardware/sensors/lidar/livox/rust/result/bin/mid360_native",
-        ),
-        (
-            "dimos.hardware.sensors.lidar.pointlio.module",
-            "PointLio",
-            "dimos/hardware/sensors/lidar/pointlio/rust/result/bin/pointlio_native",
-        ),
-        (
-            "dimos.hardware.sensors.lidar.virtual_mid360.module",
-            "VirtualMid360",
-            "dimos/hardware/sensors/lidar/virtual_mid360/result/bin/virtual_mid360",
-        ),
-        (
-            "dimos.mapping.ray_tracing.module",
-            "RayTracingVoxelMap",
-            "dimos/mapping/ray_tracing/rust/result/bin/voxel_ray_tracing",
-        ),
-        (
-            "dimos.navigation.global_planner.mls_planner.mls_planner_native",
-            "MLSPlannerNative",
-            "dimos/navigation/global_planner/mls_planner/rust/result/bin/mls_planner",
-        ),
-        (
-            "dimos.hardware.sensors.camera.v4l2.module",
-            "V4L2Camera",
-            "dimos/hardware/sensors/camera/v4l2/rust/result/bin/v4l2_camera",
-        ),
-        (
-            "dimos.simulation.habitat.connection",
-            "HabitatConnection",
-            "target/habitat/habitat-native",
-        ),
-    ],
-)
-def test_builtin_build_outputs_use_shared_checkout(
-    module_path, class_name, executable, tmp_path, mocker
-):
-    mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
-    module_class = getattr(importlib.import_module(module_path), class_name)
-    options = (
-        {"setup_network": False, "pcap": "capture.pcap", "host_ip": "192.168.1.5"}
-        if class_name == "VirtualMid360"
-        else {}
-    )
-    module = module_class(**options)
-    try:
-        module.config.model_validate(module.config.model_dump())
-        mocker.patch.object(module, "_maybe_build")
-        module._prepare_native()
-        assert Path(module._cwd).is_relative_to(tmp_path)
-        assert Path(module._executable).resolve() == tmp_path / executable
-        if class_name == "HabitatConnection":
-            scene = Path(module._cwd) / module.config.scene_dataset_config
-            assert scene.resolve().is_relative_to(tmp_path / "target/habitat/data")
-    finally:
-        module.stop()
-    external = module_class(
-        **options,
-        source_dir=None,
-        build_command=None,
-        executable="/provided/bin/native",
-    )
-    try:
-        assert external._cwd == "/provided/bin"
-        assert external.config.executable == "/provided/bin/native"
-    finally:
-        external.stop()
 
 
 @pytest.mark.parametrize(

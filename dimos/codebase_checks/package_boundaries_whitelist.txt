@@ -151,10 +151,6 @@ dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.kinema
 dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/test_pose_target_ik.py -> dimos.robot.manipulators.xarm.config
 dimos/control/test_frame_pose_tf.py -> dimos.robot.manipulators.common.coordinators
-dimos/core/test_native_module.py -> dimos.hardware.hardware_module
-dimos/core/test_native_module.py -> dimos.hardware.sensors.camera.v4l2.module
-dimos/core/test_native_module.py -> dimos.mapping.dim_slam.dim_slam
-dimos/core/test_native_module.py -> dimos.perception.depth2depth_cloud.module
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.collection.profile
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.collection.recorder
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.dataprep.core
