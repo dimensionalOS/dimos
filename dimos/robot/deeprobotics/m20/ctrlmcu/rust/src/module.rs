@@ -375,13 +375,15 @@ pub fn led_entries(data: &[u8]) -> Option<Vec<LedEntry>> {
         return None;
     }
     Some(
-        data.chunks(6)
-            .map(|e| LedEntry {
-                kind: e[0],
-                dir: e[1] != 0,
-                num: e[2],
-                cycle: e[3],
-                color: [e[4], e[5]],
+        data.as_chunks::<6>()
+            .0
+            .iter()
+            .map(|&[kind, dir, num, cycle, color_0, color_1]| LedEntry {
+                kind,
+                dir: dir != 0,
+                num,
+                cycle,
+                color: [color_0, color_1],
             })
             .collect(),
     )
@@ -855,7 +857,7 @@ fn read_forever(
             }
         };
         let host_time = SystemTime::now();
-        decoder.push(&chunk[..count]);
+        decoder.push(chunk.get(..count).unwrap_or_default());
         while let Some(frame) = decoder.next_frame() {
             if events
                 .send(Event::Frame(opening, Received { frame, host_time }))
@@ -950,7 +952,7 @@ mod tests {
                 if count == 0 {
                     return;
                 }
-                decoder.push(&chunk[..count]);
+                decoder.push(chunk.get(..count).unwrap_or_default());
                 while let Some(frame) = decoder.next_frame() {
                     let reply = [
                         0xee,
