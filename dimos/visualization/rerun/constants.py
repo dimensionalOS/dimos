@@ -38,13 +38,17 @@ VIEWER_MISSING = (
     "viewer=rerun needs the visualization extra: "
     "pip install 'dimos[visualization]', or pass --viewer none"
 )
-# Core cannot import the bridge's class, so it finds the bridge by the class name.
-RERUN_BRIDGE_MODULE = "RerunBridgeModule"
+_BRIDGE_MODULE = "dimos.visualization.rerun.bridge"
+
+
+def is_rerun_bridge(module: type) -> bool:
+    """Identify the built-in bridge without importing the optional viewer."""
+    return module.__module__ == _BRIDGE_MODULE and module.__qualname__ == "RerunBridgeModule"
 
 
 def viewer_installed() -> bool:
     """Whether the Rerun SDK and the bridge can be imported. Core runs without either."""
-    return all(map(importlib.util.find_spec, ("rerun", "dimos.visualization.rerun.bridge")))
+    return all(map(importlib.util.find_spec, ("rerun", _BRIDGE_MODULE)))
 
 
 def require_rerun() -> None:

@@ -63,7 +63,7 @@ from dimos.spec.utils import (
 from dimos.utils.generic import short_id
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import ExceptionGroup, safe_thread_map
-from dimos.visualization.rerun.constants import RERUN_BRIDGE_MODULE
+from dimos.visualization.rerun.constants import is_rerun_bridge
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
@@ -1435,9 +1435,7 @@ def _async_methods_of_spec(spec: Any) -> frozenset[str]:
 
 def _log_blueprint_graph(blueprint: Blueprint, module_coordinator: ModuleCoordinator) -> None:
     """Log the module graph to Rerun if a RerunBridgeModule is active."""
-    bridges = [
-        bp.name for bp in blueprint.active_blueprints if bp.module.__name__ == RERUN_BRIDGE_MODULE
-    ]
+    bridges = [bp.name for bp in blueprint.active_blueprints if is_rerun_bridge(bp.module)]
     if not bridges:
         return
 

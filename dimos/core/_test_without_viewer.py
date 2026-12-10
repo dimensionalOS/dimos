@@ -24,6 +24,7 @@ import time
 HIDDEN = (
     "dimos.visualization.rerun.bridge",
     "dimos.visualization.rerun.websocket_server",
+    "dimos.web.websocket_vis.websocket_vis_module",
     "rerun",
 )
 # Only as the script and as the copy of it that a worker imports. A plain import hides nothing.
