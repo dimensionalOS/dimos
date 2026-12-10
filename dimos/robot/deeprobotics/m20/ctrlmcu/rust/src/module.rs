@@ -228,8 +228,7 @@ pub fn parse_lidar_command(
     Ok((side, action))
 }
 
-/// What the worker waits on. Frames and read failures carry the number of the port opening they came from, so ones
-/// from a port already closed are dropped.
+/// What the worker waits on; frames and read failures carry their port opening so ones from a closed port are dropped.
 enum Event {
     Job(Job),
     Frame(u64, Received),
@@ -297,7 +296,9 @@ impl M20CtrlMcu {
 
     fn submit(&self, job: Job) {
         if let Some(events) = &self.events {
-            let _ = events.send(Event::Job(job));
+            if events.send(Event::Job(job)).is_err() {
+                warn!("worker is gone, request dropped");
+            }
         }
     }
 
@@ -347,7 +348,9 @@ impl M20CtrlMcu {
                     let off = Duration::from_secs_f64(self.config.lidar_power_cycle_off_s);
                     std::thread::spawn(move || {
                         std::thread::sleep(off);
-                        let _ = events.send(Event::Job(lidar(true)));
+                        if events.send(Event::Job(lidar(true))).is_err() {
+                            warn!("worker is gone, lidar left off after power cycle");
+                        }
                     });
                 }
             }
@@ -375,13 +378,15 @@ pub fn led_entries(data: &[u8]) -> Option<Vec<LedEntry>> {
         return None;
     }
     Some(
-        data.chunks(6)
-            .map(|e| LedEntry {
-                kind: e[0],
-                dir: e[1] != 0,
-                num: e[2],
-                cycle: e[3],
-                color: [e[4], e[5]],
+        data.as_chunks::<6>()
+            .0
+            .iter()
+            .map(|&[kind, dir, num, cycle, color_0, color_1]| LedEntry {
+                kind,
+                dir: dir != 0,
+                num,
+                cycle,
+                color: [color_0, color_1],
             })
             .collect(),
     )
@@ -491,7 +496,9 @@ impl Drop for Port {
     fn drop(&mut self) {
         self.stopper.stop();
         if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
+            if reader.join().is_err() {
+                error!("serial reader thread panicked");
+            }
         }
     }
 }
@@ -678,7 +685,11 @@ impl<S: Sink> Worker<S> {
                     if error.is_some() {
                         port = None;
                     }
-                    let event = if code == 3 { "timeout" } else { "read_failed" };
+                    let event = if error.is_none() {
+                        "timeout"
+                    } else {
+                        "read_failed"
+                    };
                     warn!(%func, value, event, "no reply");
                     self.report(merge(
                         base,
@@ -807,7 +818,9 @@ fn open_blackbox(path: &str, max_mb: f64) -> Option<std::fs::File> {
         let _ = std::fs::create_dir_all(dir);
     }
     if std::fs::metadata(&path).is_ok_and(|m| m.len() as f64 > max_mb * 1e6) {
-        let _ = std::fs::rename(&path, path.with_extension("old"));
+        if let Err(error) = std::fs::rename(&path, path.with_extension("old")) {
+            warn!(%error, path = %path.display(), "black box not rotated");
+        }
     }
     match std::fs::OpenOptions::new()
         .create(true)
@@ -855,7 +868,7 @@ fn read_forever(
             }
         };
         let host_time = SystemTime::now();
-        decoder.push(&chunk[..count]);
+        decoder.push(chunk.get(..count).unwrap_or_default());
         while let Some(frame) = decoder.next_frame() {
             if events
                 .send(Event::Frame(opening, Received { frame, host_time }))
@@ -950,7 +963,7 @@ mod tests {
                 if count == 0 {
                     return;
                 }
-                decoder.push(&chunk[..count]);
+                decoder.push(chunk.get(..count).unwrap_or_default());
                 while let Some(frame) = decoder.next_frame() {
                     let reply = [
                         0xee,
@@ -1156,8 +1169,7 @@ mod tests {
         );
         // lidar_power's int32 is back | front << 16, on the wire back_lo back_hi front_lo front_hi
         assert_eq!(frames[0][10..], [0, 0, 1, 0], "rear off, front kept on");
-        // the second frame is byte for byte what ctrlmcu_node logged sending for basic_server's "both on"
-        // (vendor_sent_frames.tsv, 2026-11-06 04:21:03, also sequence 2)
+        // byte for byte ctrlmcu_node's "both on" frame (vendor_sent_frames.tsv, 2026-11-06 04:21:03, sequence 2)
         assert_eq!(
             frames[1],
             hex_bytes("ee ef 02 01 17 49 04 00 00 48 01 00 01 00")

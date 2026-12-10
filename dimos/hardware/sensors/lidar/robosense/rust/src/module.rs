@@ -90,6 +90,9 @@ pub struct Config {
     /// Seconds without a sweep before the lidar is rebooted (POST /soft_reset); 0 = off.
     #[validate(range(min = 0.0))]
     no_scan_reboot_s: f64,
+    /// Watchdog checks per no_scan_reboot_s; one check is also the reboot request's timeout.
+    #[validate(range(min = 1))]
+    no_scan_checks: u32,
     /// Before the first sweep, the seconds allowed instead of no_scan_reboot_s.
     #[validate(range(min = 0.0))]
     startup_grace_s: f64,
@@ -326,8 +329,8 @@ impl Airy {
         };
         tracing::info!(%lidar_ip, ?policy, "airy no-scan watchdog on");
         let scans = move || stats.scans.load(Ordering::Relaxed);
-        // checked 20 times per no_scan_reboot_s, so a reboot is at most 5% late; one check is the request's timeout too
-        let period = std::time::Duration::from_secs_f64(c.no_scan_reboot_s / 20.0);
+        let period =
+            std::time::Duration::from_secs_f64(c.no_scan_reboot_s / f64::from(c.no_scan_checks));
         let reboot = Box::new(HttpReboot {
             lidar_ip,
             timeout: period,
@@ -468,19 +471,26 @@ fn cloud_fields() -> Vec<PointField> {
     ]
 }
 
+// Copies `bytes` into `out` at `at`; the offsets above all fit in POINT_STEP, so nothing is ever left out.
+fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
+    if let Some(dst) = out.get_mut(at..at + bytes.len()) {
+        dst.copy_from_slice(bytes);
+    }
+}
+
 fn cloud_message(frame_id: &str, scan: &Scan) -> PointCloud2 {
     let step = POINT_STEP;
     let mut data = vec![0u8; step * scan.points.len()];
     for (p, out) in scan.points.iter().zip(data.chunks_exact_mut(step)) {
-        out[OFFSET_X..OFFSET_X + 4].copy_from_slice(&p.x.to_le_bytes());
-        out[OFFSET_Y..OFFSET_Y + 4].copy_from_slice(&p.y.to_le_bytes());
-        out[OFFSET_Z..OFFSET_Z + 4].copy_from_slice(&p.z.to_le_bytes());
+        put(out, OFFSET_X, &p.x.to_le_bytes());
+        put(out, OFFSET_Y, &p.y.to_le_bytes());
+        put(out, OFFSET_Z, &p.z.to_le_bytes());
         // nanoseconds after the scan's stamp (its first point)
         let offset_ns = ((p.time - scan.timestamp) * 1e9).round().max(0.0) as u32;
         let intensity = p.intensity as f32;
-        out[OFFSET_INTENSITY..OFFSET_INTENSITY + 4].copy_from_slice(&intensity.to_le_bytes());
-        out[OFFSET_TIME..OFFSET_TIME + 4].copy_from_slice(&offset_ns.to_le_bytes());
-        out[OFFSET_RING..OFFSET_RING + 2].copy_from_slice(&p.ring.to_le_bytes());
+        put(out, OFFSET_INTENSITY, &intensity.to_le_bytes());
+        put(out, OFFSET_TIME, &offset_ns.to_le_bytes());
+        put(out, OFFSET_RING, &p.ring.to_le_bytes());
     }
     let width = scan.points.len() as i32;
     PointCloud2 {
@@ -609,7 +619,7 @@ mod tests {
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": null, "mount_xyz": [0.0, 0.0, 0.0], "mount_rpy": [0.0, 0.0, 0.0],
-            "no_scan_reboot_s": 10.0, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3,
+            "no_scan_reboot_s": 10.0, "no_scan_checks": 20, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3,
             "power_cycle_backoff_s": 60.0, "power_cycle_max_attempts": 2
         });
         let config: Config = serde_json::from_value(json.clone()).unwrap();
@@ -638,7 +648,7 @@ mod tests {
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": "base_link", "mount_xyz": [0.32028, 0.0, -0.013],
             "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI],
-            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
+            "no_scan_reboot_s": 0.0, "no_scan_checks": 20, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
             "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
         }))
         .unwrap();
@@ -674,7 +684,7 @@ mod tests {
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": "base_link", "mount_xyz": [-0.32028, 0.0, -0.013], "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, 0.0],
-            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
+            "no_scan_reboot_s": 0.0, "no_scan_checks": 20, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
             "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
         }))
         .unwrap();

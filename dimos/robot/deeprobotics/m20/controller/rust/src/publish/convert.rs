@@ -123,10 +123,11 @@ fn health(pack: &BatteryPack) -> i8 {
 fn status(pack: &BatteryPack) -> i8 {
     if pack.current_a > 0.0 {
         BatteryState::POWER_SUPPLY_STATUS_CHARGING
+    } else if pack.current_a < 0.0 {
+        // a full pack that is being drawn on is not "full": FULL is a pack at 100% with no current at all
+        BatteryState::POWER_SUPPLY_STATUS_DISCHARGING
     } else if pack.level_percent >= 100 {
         BatteryState::POWER_SUPPLY_STATUS_FULL
-    } else if pack.current_a < 0.0 {
-        BatteryState::POWER_SUPPLY_STATUS_DISCHARGING
     } else {
         BatteryState::POWER_SUPPLY_STATUS_NOT_CHARGING
     }
@@ -237,6 +238,19 @@ pub fn combined_state(packs: &[&BatteryPack], timestamp_ns: u64, frame_id: &str)
     }
 }
 
+/// The dock sequence's view of the charger overrides the packs' current in the combined status, as M20Connection did
+/// from basic_server's charge state: charging is CHARGING; on the dock without charge is FULL at 100%, else
+/// NOT_CHARGING; any other state is off the dock, DISCHARGING. `charger_state` is `basic_server::charger_state_of`.
+pub fn status_on_dock(combined: i8, charger_state: i32, percentage: f32) -> i8 {
+    match charger_state {
+        2 => BatteryState::POWER_SUPPLY_STATUS_CHARGING,
+        5 if percentage >= 0.995 => BatteryState::POWER_SUPPLY_STATUS_FULL,
+        5 => BatteryState::POWER_SUPPLY_STATUS_NOT_CHARGING,
+        0 => combined,
+        _ => BatteryState::POWER_SUPPLY_STATUS_DISCHARGING,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +358,26 @@ mod tests {
             BatteryState::POWER_SUPPLY_HEALTH_UNSPEC_FAILURE
         );
         assert!(!combined_state(&[], 0, "").present);
+    }
+
+    #[test]
+    fn the_docks_charger_state_decides_the_status_on_and_near_the_dock() {
+        use BatteryState as B;
+        let idle = B::POWER_SUPPLY_STATUS_NOT_CHARGING;
+        assert_eq!(
+            status_on_dock(idle, 2, 0.5),
+            B::POWER_SUPPLY_STATUS_CHARGING
+        );
+        assert_eq!(
+            status_on_dock(idle, 5, 0.5),
+            B::POWER_SUPPLY_STATUS_NOT_CHARGING
+        );
+        assert_eq!(status_on_dock(idle, 5, 1.0), B::POWER_SUPPLY_STATUS_FULL);
+        assert_eq!(
+            status_on_dock(idle, 1, 1.0),
+            B::POWER_SUPPLY_STATUS_DISCHARGING
+        );
+        // idle: no word on the dock, the packs' own reading stands
+        assert_eq!(status_on_dock(idle, 0, 1.0), idle);
     }
 }

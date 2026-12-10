@@ -111,7 +111,7 @@ pub async fn relay(
     stall: Duration,
     stats: Duration,
 ) {
-    *camera.size.lock().unwrap() = Some((encode.width, encode.height));
+    *camera.size.lock().unwrap_or_else(|e| e.into_inner()) = Some((encode.width, encode.height));
     loop {
         match stream(&camera, &encode, stall, stats).await {
             Ok(()) => warn!(camera = %camera.name, "camera pipeline ended"),
@@ -285,7 +285,10 @@ async fn stream_gstreamer(
                     // the pipeline closed its stdout: it exited
                     return Ok(());
                 }
-                for unit in splitter.push(&buffer[..read]) {
+                let chunk = buffer
+                    .get(..read)
+                    .context("the pipeline read past its buffer")?;
+                for unit in splitter.push(chunk) {
                     if units.try_send(unit).is_err() {
                         dropped.fetch_add(1, Ordering::Relaxed);
                     }
@@ -393,24 +396,31 @@ impl AccessUnits {
         let mut units = Vec::new();
         // start-code offsets (the byte after each `00 00 01`); a NAL unit runs from one to the next
         let starts: Vec<usize> = start_codes(&self.buffer);
+        // keep the last (possibly incomplete) NAL in the buffer; process the ones before it
         if starts.len() < 2 {
             return units;
         }
-        // keep the last (possibly incomplete) NAL in the buffer; process the ones before it
-        let last = *starts.last().unwrap();
-        for pair in starts.windows(2) {
-            let (start, next) = (pair[0], pair[1]);
-            // the NAL unit with its own start code, minus the next code's leading zeros
-            let nal = &self.buffer[start - START_CODE.len()..next - START_CODE.len()];
-            let kind = self.buffer[start] & NAL_TYPE_MASK;
+        let Some(&last) = starts.last() else {
+            return units;
+        };
+        for (&start, &next) in starts.iter().zip(starts.iter().skip(1)) {
+            // the NAL unit with its own start code, minus the next code's leading zeros (start codes end 3+ bytes in)
+            let Some(nal) = self
+                .buffer
+                .get(start - START_CODE.len()..next - START_CODE.len())
+            else {
+                continue;
+            };
+            let kind = self.buffer.get(start).map(|first| first & NAL_TYPE_MASK);
             self.pending.extend_from_slice(nal);
             // a coded slice is the last unit of its access unit
-            if NAL_SLICES.contains(&kind) {
+            if kind.is_some_and(|kind| NAL_SLICES.contains(&kind)) {
                 units.push(std::mem::take(&mut self.pending));
             }
         }
         // drop everything consumed; keep the final, still-open NAL unit (from its start code's leading zeros)
-        self.buffer.drain(..last - START_CODE.len());
+        let consumed = (last - START_CODE.len()).min(self.buffer.len());
+        self.buffer.drain(..consumed);
         units
     }
 }
@@ -485,6 +495,24 @@ mod tests {
         assert_eq!("rust".parse::<Encoder>().unwrap(), Encoder::Rust);
         assert_eq!("gstreamer".parse::<Encoder>().unwrap(), Encoder::Gstreamer);
         assert!("gst".parse::<Encoder>().is_err());
+    }
+
+    #[test]
+    fn access_units_end_at_each_slice_and_keep_the_open_unit() {
+        let mut splitter = AccessUnits::default();
+        // AUD, SPS, IDR slice, then a P slice whose end hasn't arrived
+        let stream = [
+            0, 0, 0, 1, 9, 0xf0, 0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x65, 3, 0, 0, 0, 1, 0x41, 4,
+        ];
+        let units = splitter.push(&stream);
+        assert_eq!(
+            units,
+            vec![vec![
+                0, 0, 1, 9, 0xf0, 0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x65, 3, 0
+            ]]
+        );
+        assert_eq!(splitter.buffer, vec![0, 0, 1, 0x41, 4]);
+        assert!(splitter.push(&[]).is_empty());
     }
 
     #[test]

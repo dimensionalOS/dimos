@@ -89,7 +89,6 @@ CHARGE_LABELS = {
     CHARGE_ON_DOCK: "on the dock, not charging",
 }
 CHARGE_BUSY_STATES = frozenset({CHARGE_ENTERING, CHARGE_CHARGING, CHARGE_EXITING, CHARGE_ON_DOCK})
-CHARGE_POLL_S = 0.25
 # reports arrive at 2 Hz, so a status read this soon after a command can predate it
 CHARGE_COMMAND_GRACE_S = 1.0
 
@@ -177,6 +176,7 @@ _PYTHON_ONLY = frozenset(
         "vendor_gait_wait_s",
         "gait_command_attempts",
         "dock_settle_s",
+        "charge_poll_s",
         "dock_start_timeout_s",
         "dock_timeout_s",
         "undock_timeout_s",
@@ -243,6 +243,8 @@ class M20ControllerConfig(NativeModuleConfig):
     gait_command_attempts: int = Field(default=2, ge=1)
     # dock() / undock(): their waits
     dock_settle_s: float = Field(default=1.0, ge=0.0)
+    # longest wait between checks of a dock / undock's progress and timeouts (status changes wake it sooner)
+    charge_poll_s: float = Field(default=0.25, gt=0.0)
     dock_start_timeout_s: float = Field(default=5.0, gt=0.0)
     dock_timeout_s: float = Field(default=150.0, gt=0.0)
     undock_timeout_s: float = Field(default=45.0, gt=0.0)
@@ -315,6 +317,8 @@ class M20ControllerApi(CompositeResource):
         self._status: dict[str, Any] = {}
         self._status_at = 0.0
         self._charge_job: str | None = None
+        # set as reports arrive, so a brief non-idle state between dock polls still counts
+        self._dock_entered = False
         self._last_goal_cancel = 0.0
         self._battery: dict[str, dict[str, Any]] = {}
         self._state_lock = threading.Lock()
@@ -352,6 +356,11 @@ class M20ControllerApi(CompositeResource):
         with self._state_lock:
             self._status = status
             self._status_at = time.monotonic()
+            if self._charge_job == "dock" and status.get("charger_state") not in (
+                None,
+                CHARGE_IDLE,
+            ):
+                self._dock_entered = True
             self._status_changed.notify_all()
 
     def _on_battery(self, name: str, msg: BatteryState) -> None:
@@ -610,6 +619,7 @@ class M20ControllerApi(CompositeResource):
             raise RuntimeError(f"Not docking: {refusal}.")
         with self._state_lock:
             self._charge_job = "dock"
+            self._dock_entered = False
         self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
         try:
             failure, resume = self._watch_dock()
@@ -632,10 +642,9 @@ class M20ControllerApi(CompositeResource):
             return "Docking cancelled before it started.", False
         self._send("dock_cmd", String("dock"))
         started_at = time.monotonic()
-        entered = False
         error: str | None = None
         while True:
-            self._wait_status(lambda _: self._charge_job != "dock", CHARGE_POLL_S)
+            self._wait_status(lambda _: self._charge_job != "dock", self.config.charge_poll_s)
             if self._charge_job != "dock":
                 return "Docking cancelled by undock.", False
             status = self._charger()
@@ -643,7 +652,8 @@ class M20ControllerApi(CompositeResource):
             if status is None:
                 self._send("dock_cmd", String("cancel"))
                 return "Docking failed: the robot stopped reporting its charge status.", False
-            entered = entered or status != CHARGE_IDLE
+            with self._state_lock:
+                entered = self._dock_entered
             if status == CHARGE_CHARGING:
                 return None, False
             failure = dock_failure(
@@ -708,7 +718,7 @@ class M20ControllerApi(CompositeResource):
     def _watch_undock(self) -> str | None:
         started_at = time.monotonic()
         while True:
-            self._wait_status(lambda _: False, CHARGE_POLL_S)
+            self._wait_status(lambda _: False, self.config.charge_poll_s)
             elapsed = time.monotonic() - started_at
             if elapsed >= CHARGE_COMMAND_GRACE_S:
                 error = self._charge_error()

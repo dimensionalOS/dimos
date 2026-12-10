@@ -321,6 +321,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ciborium"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
+dependencies = [
+ "ciborium-io",
+ "ciborium-ll",
+ "serde",
+]
+
+[[package]]
+name = "ciborium-io"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
+
+[[package]]
+name = "ciborium-ll"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
+dependencies = [
+ "ciborium-io",
+ "half",
+]
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -619,10 +646,11 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=d7c04bf30ba127bb16c49469c94f3adca7d6096f#d7c04bf30ba127bb16c49469c94f3adca7d6096f"
+source = "git+https://github.com/dimensionalOS/dimos?rev=167d4a47e12e0a07dc265274ef7dadb7ee692dc8#167d4a47e12e0a07dc265274ef7dadb7ee692dc8"
 dependencies = [
  "async-channel",
  "byteorder",
+ "ciborium",
  "dimos-module-macros",
  "nalgebra",
  "rayon",
@@ -640,7 +668,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=d7c04bf30ba127bb16c49469c94f3adca7d6096f#d7c04bf30ba127bb16c49469c94f3adca7d6096f"
+source = "git+https://github.com/dimensionalOS/dimos?rev=167d4a47e12e0a07dc265274ef7dadb7ee692dc8#167d4a47e12e0a07dc265274ef7dadb7ee692dc8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1627,18 +1655,18 @@ dependencies = [
 
 [[package]]
 name = "m20-battery"
-version = "0.3.2"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f746f7329f3722bd1033115b956efec93c8f82b82b91806f5193da5952c2b8a"
+checksum = "489177dc486c1f46e36cd35d7cf3bcce4172304076b9ec4406a2f77d0a30b252"
 dependencies = [
  "m20-ecan",
 ]
 
 [[package]]
 name = "m20-ecan"
-version = "0.3.2"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfa26ed71847cf1ee5736706c5d69dcb66d5044c50cd99eb6458412838bfb654"
+checksum = "c03aeb495873831187693532707a00f440c681c1597c13a40710f3eed00ba9e3"
 dependencies = [
  "libc",
 ]
@@ -2572,9 +2600,9 @@ dependencies = [
 
 [[package]]
 name = "robosense-airy"
-version = "0.1.3"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1518f391c051e449d61cafcde26195aa65025538dc631051d2aaab18fd000287"
+checksum = "57561254b62664588ae0e79efa4b66e49e96c6bb605df1608df9ce4c91eeb4d6"
 dependencies = [
  "libc",
  "socket2 0.6.5",

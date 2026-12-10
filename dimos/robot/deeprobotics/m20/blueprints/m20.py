@@ -18,9 +18,9 @@
 ``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
 voxel map, MLS planning, local planner, follower, continuous relocalization and, with the default cloud
 relocalization, the patrol orchestrator (``m20_patrol.toml``: it waits until "patrol" arrives on
-``orchestrator_request``, then patrols the premap's named locations and docks to charge; "stop" ends it). ``sim``
-drives the simulated walking M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one
-nav-bench case driven against it (``dimos nav-bench`` runs it).
+``orchestrator_request``, then patrols the premap's named locations and docks to charge; "stop" ends it;
+``--choice M20Orchestrator=off`` leaves it out). ``sim`` drives the simulated walking M20 with the same navigation stack
+to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against it (``dimos nav-bench`` runs it).
 
 AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the walking policy
 that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
@@ -94,8 +94,12 @@ def m20_nav_stack(
     pre_trace_subsample: int = 5,
     ray_subsample: int = 5,
     emit_every: int = 1,
+    odom_frame: str = "",
 ) -> MetaBlueprint:
-    """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`."""
+    """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
+
+    ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp. The real robot passes `MAP_FRAME`
+    (dimSLAM publishes map -> base_link); empty, as in the sim whose tf is only world -> base_link, matches the whole chain."""
     return autoconnect(
         RayTracingVoxelMap.blueprint(
             voxel_size=VOXEL_SIZE_M,
@@ -111,7 +115,7 @@ def m20_nav_stack(
             tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
             world_frame=WORLD_FRAME,
             # world -> map moves only with corrections, published now and then: match only map down to each scan's stamp
-            odom_frame=MAP_FRAME,
+            odom_frame=odom_frame,
             worker_threads=3,
         ).remappings([(RayTracingVoxelMap, "lidar", lidar)]),
         MLSPlannerNative.blueprint(
@@ -358,7 +362,7 @@ _m20_real = autoconnect(
     # dimSLAM beside the lidar drivers on NOS (their NIC, its free A76 cores), reading the raw sweeps on lidar / lidar_imu
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
-    m20_nav_stack(lidar="deskewed_cloud", emit_every=1),
+    m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
     ChoiceAtom(
         name="M20Relocalization",
         default="cloud",
@@ -371,7 +375,14 @@ _m20_real = autoconnect(
                     attempt_every_sweeps=10,
                 ),
                 # the patrol, idle until "patrol" arrives; only here, as it looks locations up on PremapModule
-                Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+                ChoiceAtom(
+                    name="M20Orchestrator",
+                    default="on",
+                    choices={
+                        "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+                        "off": autoconnect(),
+                    },
+                ),
             ),
             # GSC against the Map Editor's GSC premap (--gscpgo.premap-file): Scan Context + ICP loops into its keyframes
             "gsc": autoconnect(

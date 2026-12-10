@@ -60,7 +60,7 @@ fn post_soft_reset(addr: SocketAddr, timeout: Duration) -> Result<(), String> {
     let mut reply = [0u8; 64];
     // a lidar that resets before answering closes the connection: the request was still taken
     let n = stream.read(&mut reply).unwrap_or(0);
-    let status = String::from_utf8_lossy(&reply[..n]);
+    let status = String::from_utf8_lossy(reply.get(..n).unwrap_or_default());
     match status.split_whitespace().nth(1) {
         None => Ok(()),
         Some(code) if code.starts_with('2') || code.starts_with('3') => Ok(()),
@@ -352,8 +352,8 @@ mod tests {
             power_cycle_max_attempts: 1,
         };
         let fake = Box::new(Fake(calls.clone()));
-        let cycles = Arc::new(Mutex::new(0));
-        let fake_cycle = Box::new(FakeCycle(cycles.clone()));
+        let (cycled, cycle_seen) = std::sync::mpsc::channel();
+        let fake_cycle = Box::new(FakeCycle(cycled));
         let thread = std::thread::spawn(move || {
             run(
                 policy,
@@ -365,18 +365,22 @@ mod tests {
                 rx,
             )
         });
-        std::thread::sleep(Duration::from_millis(300));
+        // the power cycle comes only once both reboots are spent (a failed request still counts as an attempt)
+        cycle_seen.recv().unwrap();
+        assert_eq!(*calls.lock().unwrap(), 2);
         drop(tx);
         thread.join().unwrap();
-        // a failed request still counts as an attempt, so it stops at max_attempts, then one power cycle
         assert_eq!(*calls.lock().unwrap(), 2);
-        assert_eq!(*cycles.lock().unwrap(), 1);
+        assert!(
+            cycle_seen.try_recv().is_err(),
+            "one power cycle, then it gives up"
+        );
     }
 
-    struct FakeCycle(Arc<Mutex<u32>>);
+    struct FakeCycle(std::sync::mpsc::Sender<()>);
     impl PowerCycle for FakeCycle {
         fn power_cycle(&self) -> Result<(), String> {
-            *self.0.lock().unwrap() += 1;
+            self.0.send(()).unwrap();
             Ok(())
         }
     }

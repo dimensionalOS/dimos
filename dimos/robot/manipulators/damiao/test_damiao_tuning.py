@@ -22,13 +22,14 @@ import numpy as np
 import pytest
 
 from dimos.control.calibration._inertial import LinkInertial
-from dimos.robot.manipulators.damiao import arm as arm_module
+from dimos.control.mit import arm as arm_module
+from dimos.control.mit.arm import PhysicalModel
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import (
     TEST_ROBOT,
     make_calibrated_test_robot,
     mass_test_model,
 )
-from dimos.robot.manipulators.damiao.arm import DamiaoArm, PhysicalModel
+from dimos.robot.manipulators.damiao.arm import DamiaoArm
 from dimos.robot.manipulators.damiao.robot import DamiaoProfile, DamiaoRobot
 
 # TEST_ROBOT with gravity compensation on, which floating a joint needs; its
@@ -75,7 +76,7 @@ def test_gains_set_before_enable_apply_from_enable(boundary):
 )
 def test_gains_outside_the_mit_range_are_refused_and_change_nothing(boundary, kp, kd):
     arm = _arm(boundary)
-    with pytest.raises(ValueError, match="outside the Damiao MIT range"):
+    with pytest.raises(ValueError, match="outside the MIT range"):
         arm.set_gains("joint1", kp, kd)
     assert arm.get_gains()["joint1"] == (80.0, 5.0)
 

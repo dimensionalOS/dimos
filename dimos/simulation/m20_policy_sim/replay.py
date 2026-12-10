@@ -584,14 +584,11 @@ def export_for_rust(
 
 
 def load_rust(path: Path, n: int) -> dict[str, np.ndarray]:
-    a = np.fromfile(path, "<f4").reshape(n, 65)
-    return {
-        "kp": a[:, 0:16],
-        "q": a[:, 16:32],
-        "kd": a[:, 32:48],
-        "dq": a[:, 48:64],
-        "enable": a[:, 64] > 0.5,
-    }
+    names = ("kp", "q", "kd", "dq")
+    a = np.fromfile(path, "<f4").reshape(n, len(names) * JOINTS + 1)
+    out = {name: a[:, k * JOINTS : (k + 1) * JOINTS] for k, name in enumerate(names)}
+    out["enable"] = a[:, -1] > 0.5
+    return out
 
 
 # ----------------------------------------------------------------------------------------------------- comparison

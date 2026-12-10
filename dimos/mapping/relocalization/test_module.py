@@ -777,3 +777,30 @@ def test_an_attempt_comes_on_every_nth_complete_sweep(module):
             m._keep_scans()
     # sweeps 3 and 6 of 7
     assert len(changes) == 2
+
+
+def test_a_silent_lidar_does_not_stop_the_attempts(module):
+    m = module(
+        map_frame="premap",
+        relocalize_once=False,
+        live_cloud="lidar",
+        lidar_live_map=True,
+        attempt_after_frames=["front", "rear"],
+        silent_frame_after_s=3.0,
+    )
+    m._tf = SimpleNamespace(
+        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+    )
+    changes = []
+    m._live_changed.subscribe(changes.append)
+    # the rear lidar is just as quiet as one that never lased: front alone does not attempt before the grace ends
+    m._on_scan(_scan_from("front"))
+    m._keep_scans()
+    assert changes == []
+    # past the grace, the front lidar alone paces the attempts, one per sweep
+    m._started_s -= 10.0
+    m._frame_seen_s["front"] = time.monotonic()
+    for _ in range(3):
+        m._on_scan(_scan_from("front"))
+        m._keep_scans()
+    assert len(changes) == 3

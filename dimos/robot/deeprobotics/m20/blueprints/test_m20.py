@@ -46,7 +46,7 @@ from dimos.robot.deeprobotics.m20.blueprints.m20 import (
     m20_nav_stack,
     m20_relocalization,
 )
-from dimos.robot.deeprobotics.m20.constants import NOS_SLAM_CPUS
+from dimos.robot.deeprobotics.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
@@ -219,12 +219,21 @@ def test_navigation_and_relocalization_match_m20() -> None:
     shared = {atom.name for atom in m20_nav_stack().solidify().active_blueprints} | {
         atom.name for atom in m20_relocalization().active_blueprints
     }
-    # only the per-sweep pacing of two lidars differs (checked in its own test)
-    thinning = {"emit_every", "attempt_after_frames", "attempt_every_sweeps"}
+    # only the per-sweep pacing of two lidars differs (checked in its own test), and the real robot matches scans
+    # against the map frame alone (checked in the test below)
+    thinning = {"emit_every", "attempt_after_frames", "attempt_every_sweeps", "odom_frame"}
     for name in shared:
         rust_kwargs = {k: v for k, v in rust[name].kwargs.items() if k not in thinning}
         vendor_kwargs = {k: v for k, v in vendor[name].kwargs.items() if k not in thinning}
         assert (rust[name].module, rust_kwargs) == (vendor[name].module, vendor_kwargs)
+
+
+def test_the_real_ray_tracer_matches_scans_against_the_map_frame_only() -> None:
+    """The sim publishes just world -> base_link, so only the real robot (SLAM's map frame) pins the frame."""
+    atoms = {atom.name: atom for atom in _solid().active_blueprints}
+    assert atoms["raytracingvoxelmap"].kwargs["odom_frame"] == MAP_FRAME
+    sim = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
+    assert sim["raytracingvoxelmap"].kwargs["odom_frame"] == ""
 
 
 def test_dimslam_runs_on_nos_a76_cores() -> None:
@@ -443,3 +452,16 @@ def test_the_patrol_waits_idle_for_a_patrol_request() -> None:
 def test_gsc_runs_no_patrol_as_the_patrol_looks_locations_up_on_the_cloud_relocalizer() -> None:
     blueprint = _solid(M20Relocalization="gsc")
     assert Orchestrator not in {atom.module for atom in blueprint.active_blueprints}
+
+
+def test_the_patrol_is_a_choice_on_by_default() -> None:
+    """M20Orchestrator=off leaves the patrol out; the default (and on) includes it."""
+
+    def has_orchestrator(choices: dict[str, str]) -> bool:
+        return any(
+            atom.module is Orchestrator for atom in m20.solidify(choices=choices).active_blueprints
+        )
+
+    assert has_orchestrator({"M20Mode": "real"})
+    assert has_orchestrator({"M20Mode": "real", "M20Orchestrator": "on"})
+    assert not has_orchestrator({"M20Mode": "real", "M20Orchestrator": "off"})

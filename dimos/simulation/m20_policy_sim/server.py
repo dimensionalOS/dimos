@@ -41,7 +41,7 @@ from typing import Any
 
 import numpy as np
 
-from dimos.simulation.m20_policy_sim.config import LEG_COUNT, load_config
+from dimos.simulation.m20_policy_sim.config import JOINTS, LEG_COUNT, load_config
 from dimos.simulation.m20_policy_sim.controller import JointCommand, leg_pose_for_height
 from dimos.simulation.m20_policy_sim.runner import projected_gravity
 from dimos.simulation.m20_policy_sim.sequences import HEIGHT_MAP_GRID
@@ -132,10 +132,10 @@ class Session:
         while True:
             op = recv_exact(conn, 1)[0]
             if op == 1:
-                v = np.frombuffer(recv_exact(conn, 80 * 8), "<f8").reshape(5, 16)
-                self.world.step(
-                    JointCommand(v[0].copy(), v[1].copy(), v[2].copy(), v[3].copy(), v[4].copy())
-                )
+                # kp, q, kd, dq, tau: one f64 per joint each
+                v = np.frombuffer(recv_exact(conn, 5 * JOINTS * 8), "<f8").reshape(5, JOINTS)
+                kp, q, kd, dq, tau = (row.copy() for row in v)
+                self.world.step(JointCommand(kp, q, kd, dq, tau))
                 self.ticks += 1
                 conn.sendall(self.state())
             elif op == 2:

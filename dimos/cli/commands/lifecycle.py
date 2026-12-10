@@ -166,9 +166,12 @@ def _run_hosted(
                 if global_config.serve_coordinator_rpc:
                     placed = set(placement.values())
                     served = serve_hosted_run_coordinator(
-                        run_coordinator_rpc_name(entry.run_id, d.host_id)
-                        for d in descriptors
-                        if d.name in placed
+                        rpc,
+                        [
+                            run_coordinator_rpc_name(entry.run_id, d.host_id)
+                            for d in descriptors
+                            if d.name in placed
+                        ],
                     )
                 try:
                     stop.wait()

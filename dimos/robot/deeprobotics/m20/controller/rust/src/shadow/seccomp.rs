@@ -78,6 +78,7 @@ pub fn lock_down(input_fds: &[i32]) -> Result<()> {
         len: p.len() as u16,
         filter: p.as_mut_ptr(),
     };
+    // SAFETY: prctl takes integers; seccomp reads prog and the filter it points to, both alive across the call
     unsafe {
         if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
             bail!("PR_SET_NO_NEW_PRIVS: {}", std::io::Error::last_os_error());
@@ -108,6 +109,7 @@ pub fn verify(input_fds: &[i32]) -> Result<String> {
     let eperm =
         |r: isize| r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
     let byte = [0u8; 1];
+    // SAFETY: probes that must fail with EPERM; sendto reads one byte from a live buffer, the rest take integers
     unsafe {
         if !eperm(libc::sendto(
             -1,

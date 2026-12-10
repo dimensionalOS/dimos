@@ -12,11 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""dock() / undock() block and raise on the controller's charger state."""
+"""dock() / undock() block and raise on the controller's charger state (the fake reports its scripted states as the command is sent)."""
 
 from collections.abc import Callable
 import json
-import threading
 from typing import Any
 
 import pytest
@@ -57,8 +56,8 @@ class FakeController(M20ControllerApi, Module):
     def _send(self, port: str, msg: Any) -> None:
         self.sent.append((port, msg))
         if port == "dock_cmd":
-            states = self.on_dock_cmd(msg.data)
-            threading.Thread(target=self.play, args=(states,), daemon=True).start()
+            for state in self.on_dock_cmd(msg.data):
+                self.report(state)
 
     def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
         self.watchers.setdefault(port, []).append(callback)
@@ -67,13 +66,6 @@ class FakeController(M20ControllerApi, Module):
     def report(self, charger: int, state: str = "RlControl") -> None:
         for cb in self.watchers.get("controller_report", []):
             cb(String(json.dumps({"state": state, "charger_state": charger, "gait": "0x3003"})))
-
-    def play(self, states: list[int]) -> None:
-        import time
-
-        for s in states:
-            time.sleep(0.2)
-            self.report(s)
 
 
 @pytest.fixture
