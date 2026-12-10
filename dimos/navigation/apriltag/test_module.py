@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from unittest.mock import PropertyMock, patch
 
-from dimos_lcm.vision_msgs import BoundingBox3D
 import pytest
 
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -27,6 +26,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
