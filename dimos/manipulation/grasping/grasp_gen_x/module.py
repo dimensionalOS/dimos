@@ -26,7 +26,7 @@ from dimos.experimental.isolated_python.module import (
     IsolatedPythonModule,
     IsolatedPythonModuleConfig,
 )
-from dimos.manipulation.grasping.grasp_generator_module import GraspGeneratorModule
+from dimos.manipulation.grasping.grasp_generator_module import GraspFloor, GraspGeneratorModule
 from dimos.msgs.manipulation_msgs.GraspCandidateArray import GraspCandidateArray
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.service.spec import BaseConfig
@@ -72,6 +72,12 @@ class GraspGenXConfig(IsolatedPythonModuleConfig):
     num_samples: PositiveCount = 500
     # How many grasps a call returns at most, best score first.
     max_candidates: PositiveCount = 100
+    # The surface the robot stands on; set, no grasp sends the fingertips into it.
+    floor: GraspFloor | None = None
+    # The tool tip's orientation (x, y, z, w) the arm is most at ease in, e.g. at its
+    # home pose. A parallel gripper holds a grasp either way round; set, each grasp
+    # comes the way round that is nearer this.
+    preferred_orientation: tuple[float, float, float, float] | None = None
 
     # Relational matrix properties cannot be expressed through scalar Field constraints.
     @field_validator("grasp_frame_to_tcp")

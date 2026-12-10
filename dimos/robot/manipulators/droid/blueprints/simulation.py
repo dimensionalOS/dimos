@@ -39,10 +39,14 @@ from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.localize.types import LocalizeParams
 from dimos.robot.manipulators.droid.config import (
+    DROID_GRASP_FLOOR,
     DROID_GRASP_FRAME_TO_TCP,
+    DROID_GRIPPER_OPENING,
     DROID_GRIPPER_SWEEP_VOLUME,
     DROID_GRIPPER_TASK,
+    DROID_HOME_TOOL_ORIENTATION,
     DROID_JOINTS,
+    DROID_PAD_WIDTH,
     DROID_PALM_BEHIND_TCP,
     DROID_SHOULDER_KEEP_OUT,
     droid_coordinator_connection,
@@ -51,6 +55,12 @@ from dimos.robot.manipulators.droid.config import (
 from dimos.simulation.robolab.robolab_connection import RoboLabConnection
 from dimos.simulation.robolab.robolab_sim_module import RoboLabSimModule
 from dimos.visualization.rerun.bridge import RerunBridgeModule
+
+# RoboLab's camera (fx = 500 px) looks down at about 25 degrees from a metre away. One
+# pixel is then 6 mm of an object's top, front to back, and the far edge of the top is
+# all that shows where the object ends: each pixel eroded there moves a grasp 3 mm
+# toward the camera. The depth is exact, so the least erosion is enough.
+_MASK_ERODE_MAX_PX = 1.0
 
 
 class DroidCoordinator(ControlCoordinator):
@@ -113,12 +123,25 @@ droid_robolab_sim = autoconnect(
         # An arm stopped short of its target is held there (RoboLabConnection), and
         # RoboLab then sends the same reading again and again.
         arrival_stall_s=5.0,
+        # The gripper takes about half a second of sim time to close, and Isaac can take
+        # a few hundred ms of wall time for a step: read it slower than Isaac steps.
+        gripper_settle_timeout=15.0,
+        gripper_settle_poll=0.4,
     ),
     # Grasps from an object's point cloud, e.g. ManipulationLocalize.get_pointcloud.
-    HeuristicGraspModule.blueprint(palm_behind_tcp=DROID_PALM_BEHIND_TCP),
+    HeuristicGraspModule.blueprint(
+        floor=DROID_GRASP_FLOOR,
+        palm_behind_tcp=DROID_PALM_BEHIND_TCP,
+        max_opening=DROID_GRIPPER_OPENING,
+        pad_width=DROID_PAD_WIDTH,
+        preferred_orientation=DROID_HOME_TOOL_ORIENTATION,
+    ),
     RoboLabSimModule.blueprint(),
     # RoboLab's camera is fixed, so every sighting comes from one view.
-    ManipulationLocalize.blueprint(world_frame="world", params=LocalizeParams(min_views=1)),
+    ManipulationLocalize.blueprint(
+        world_frame="world",
+        params=LocalizeParams(min_views=1, mask_erode_max_px=_MASK_ERODE_MAX_PX),
+    ),
     droid_coordinator(),
     RerunBridgeModule.blueprint(),
 )
@@ -127,6 +150,8 @@ droid_robolab_sim = autoconnect(
 droid_robolab_graspgenx = GraspGenXModule.blueprint(
     gripper=DROID_GRIPPER_SWEEP_VOLUME,
     grasp_frame_to_tcp=DROID_GRASP_FRAME_TO_TCP,
+    floor=DROID_GRASP_FLOOR,
+    preferred_orientation=DROID_HOME_TOOL_ORIENTATION,
     # Return every sample: the best-scored ones often all come in from one side.
     max_candidates=500,
 )

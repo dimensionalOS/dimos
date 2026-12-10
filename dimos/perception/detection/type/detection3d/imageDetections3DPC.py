@@ -78,8 +78,13 @@ class ImageDetections3DPC(ImageDetections[Detection3DPC]):
         camera_info: CameraInfo,
         world_to_optical_transform: Transform,
         filters: list[PointCloudFilter] | None = None,
+        max_erode_px: float | None = None,
     ) -> ImageDetections3DPC:
-        """Unproject every detection's depth pixels into 3D, dropping empty results."""
+        """Unproject every detection's depth pixels into 3D, dropping empty results.
+
+        ``max_erode_px`` caps how far each mask is eroded first, as in
+        ``Detection3DPC.from_depth``.
+        """
         detections_3d = [
             d3d
             for det in detections_2d
@@ -90,6 +95,7 @@ class ImageDetections3DPC(ImageDetections[Detection3DPC]):
                     camera_info,
                     world_to_optical_transform,
                     filters,
+                    max_erode_px=max_erode_px,
                 )
             )
             is not None

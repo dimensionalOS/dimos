@@ -65,6 +65,9 @@ class LocalizeParams:
     surface_patch_max_rise_m: float = 0.003  # with the drop test, a lift hugging
     surface_patch_min_drop_m: float = -0.02  # the support is surface, not object
     min_points: int = 60  # points on a lift
+    # most pixels a mask is eroded by before its depth is lifted; None erodes by the
+    # mask's size alone, which cuts away a tall object's top seen at a shallow angle
+    mask_erode_max_px: float | None = None
     min_camera_range_m: float = 0.28
     fuse_voxel_m: float = 0.01  # union cloud voxel at merge; 0 concatenates
     plane_keyframes: int = 5

@@ -152,6 +152,7 @@ class Detection3DPC(Detection3D):
         max_depth: float = 10.0,
         depth_gap: float = 0.1,
         mask_scale: float = 0.9,
+        max_erode_px: float | None = None,
     ) -> Detection3DPC | None:
         """Create a Detection3D by unprojecting the detection's depth pixels.
 
@@ -160,7 +161,9 @@ class Detection3DPC(Detection3D):
         depth cluster containing the median survives (``depth_gap`` split) —
         mask/bbox edges bleed into the background across a depth jump. The
         segmentation mask is eroded to ``mask_scale`` of its size first, since
-        the bleed lives on the mask boundary.
+        the bleed lives on the mask boundary. That takes more pixels off a larger
+        mask; ``max_erode_px`` caps it, which keeps a face seen at a shallow angle
+        (a tall object's top, a few pixels deep) from being cut away.
         """
         # no radius_outlier: dense depth clouds make radius search expensive,
         # and the depth-gap cluster above already drops disconnected points
@@ -184,6 +187,8 @@ class Detection3DPC(Detection3D):
                 max_dist = float(dist.max())
                 if max_dist > 1.5:
                     erode_px = max(1.0, (1.0 - mask_scale) * max_dist)
+                    if max_erode_px is not None:
+                        erode_px = min(erode_px, max_erode_px)
                     eroded = dist > erode_px
                     if eroded.any():
                         pixel_mask = eroded

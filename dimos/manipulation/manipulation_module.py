@@ -38,6 +38,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.manipulation.execution_manager import PlanExecutionManager
+from dimos.manipulation.grasp_verification import GraspVerificationConfig, await_gripper_settle
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
     CommandStatus,
@@ -132,6 +133,9 @@ _SHAPE_TO_OBSTACLE_TYPE: dict[str, ObstacleType] = {
 
 # A joint that travels less than this (rad or m) between two readings has not moved.
 _STILL_JOINT_TRAVEL = 1e-3
+# A gripper that did not move and is this far (0-1 of its travel) from where it was sent
+# is blocked, not there already.
+_GRIPPER_BLOCKED_SHORT = 0.1
 
 
 def _keep_out_end(plan: GeneratedPlan, keep_out: Mapping[str, tuple[float, float]]) -> str:
@@ -206,6 +210,13 @@ class ManipulationModuleConfig(ModuleConfig):
     # arrival_stall_tolerance from the end, the result says so: something is in its way.
     arrival_stall_s: float | None = Field(default=None, gt=0.0)
     arrival_stall_tolerance: float = Field(default=0.05, gt=0.0)
+    # When set, set_gripper_position returns once the measured gripper has stopped
+    # moving, or after this many seconds, and says where it stopped. Unset, it returns
+    # at once: a motion sent straight after a close starts before the fingers have closed.
+    gripper_settle_timeout: float | None = Field(default=None, gt=0.0)
+    # How often the gripper is read while it settles. On a simulator slower than the
+    # wall clock, make it longer than a few sim steps: two reads of one step look still.
+    gripper_settle_poll: float = Field(default=0.05, gt=0.0)
     # Trajectory task -> the joints it drives. Empty means the joint trajectory
     # task drives every model joint; joints no task is bound to are preview-only.
     trajectory_tasks: dict[str, list[str]] = Field(default_factory=dict)
@@ -1562,13 +1573,42 @@ class ManipulationModule(Module):
         task_name = self._group_gripper_task(group)
         if task_name is None:
             return CommandResult(CommandStatus.REJECTED, "No unique gripper task for this group")
-        if self._control_coordinator.task_invoke(
+        if not self._control_coordinator.task_invoke(
             task_name,
             "set_normalized",
             {"values": [float(position)]},
         ):
-            return CommandResult(CommandStatus.SUCCEEDED, f"Gripper set to {position:.0%} open")
-        return CommandResult(CommandStatus.FAILED, "Failed to set gripper position")
+            return CommandResult(CommandStatus.FAILED, "Failed to set gripper position")
+        message = f"Gripper set to {position:.0%} open"
+        timeout = self.config.gripper_settle_timeout
+        if timeout is None:
+            return CommandResult(CommandStatus.SUCCEEDED, message)
+        settle = await_gripper_settle(
+            lambda: self._get_group_gripper_position(group),
+            position,
+            GraspVerificationConfig(
+                timeout=timeout,
+                poll_interval=min(self.config.gripper_settle_poll, timeout),
+            ),
+            # Jaws that have not moved by then are not going to.
+            still_after=timeout / 3,
+        )
+        if settle.position is None:
+            return CommandResult(CommandStatus.SUCCEEDED, f"{message}; it reports no position")
+        if not settle.settled:
+            return CommandResult(
+                CommandStatus.SUCCEEDED,
+                f"{message}; after {timeout:.0f} s it is {settle.position:.0%} open "
+                "and has not stopped moving",
+            )
+        opening = min(1.0, max(0.0, settle.position))
+        if not settle.moved and abs(opening - position) > _GRIPPER_BLOCKED_SHORT:
+            return CommandResult(
+                CommandStatus.SUCCEEDED,
+                f"{message}; but it did not move and is still {opening:.0%} open: "
+                "something may be blocking the fingers",
+            )
+        return CommandResult(CommandStatus.SUCCEEDED, f"{message}; it stopped {opening:.0%} open")
 
     def _resolve_pose_group(
         self, planning_group: PlanningGroupID | None

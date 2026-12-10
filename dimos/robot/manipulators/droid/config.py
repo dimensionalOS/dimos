@@ -48,18 +48,28 @@ DROID_GRIPPER_TASK = "arm_gripper"
 # The Robotiq's pads in GraspGenX's convention (approach +Z, jaws closing along X), the
 # origin at RoboLab's gripper base_link: pads 0.1111-0.1491 m out, 85 mm apart open,
 # 22 mm wide, 38 mm deep.
+# The gap between the open pads, metres.
+DROID_GRIPPER_OPENING = 0.085
 DROID_GRIPPER_SWEEP_VOLUME = {
-    "extents_open": (0.085, 0.022, 0.038),
+    "extents_open": (DROID_GRIPPER_OPENING, 0.022, 0.038),
     "offset_open": (0.0, 0.0, 0.1301),
     "extents_half_open": (0.0425, 0.022, 0.038),
     "offset_half_open": (0.0, 0.0, 0.1301),
     "fingertip_depth": 0.1491,
 }
+# RoboLab's table top is at the robot base's height. The open pads end 19 mm past
+# grasp_frame, and the Robotiq's linkage carries them up to 14 mm further out as they close.
+DROID_GRASP_FLOOR = {"z": 0.0, "fingertip_reach": 0.033, "half_opening": 0.0425}
+# grasp_frame at RoboLab's start pose (x, y, z, w): straight down, half a turn about
+# the world's y. A grasp taken this way round leaves panda_joint7 near the middle of its range.
+DROID_HOME_TOOL_ORIENTATION = (0.0, 1.0, 0.0, 0.0)
 # With panda_joint2 near zero the upper arm stands on the base's axis, and joints 1
 # and 3 turn about one line. In RoboLab joint 1 then does not hold its target: within
 # 0.05 rad of zero it ended over 0.05 rad off in 11 of 21 motions, against 9 of 331
 # elsewhere, and coasted up to 1.5 rad past. No motion should end in this band (rad).
 DROID_SHOULDER_KEEP_OUT = {"panda_joint2": (-0.1, 0.1)}
+# A Robotiq 2F-85 finger pad is 22 mm wide.
+DROID_PAD_WIDTH = 0.022
 # The gripper body's front face is 0.090 m out from that origin, so 0.040 m behind
 # grasp_frame: a top-down grasp deeper than that on a tall object rests the body on it.
 DROID_PALM_BEHIND_TCP = 0.040
