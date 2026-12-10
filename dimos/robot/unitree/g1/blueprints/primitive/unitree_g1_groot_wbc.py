@@ -90,8 +90,8 @@ from dimos.robot.unitree.g1.manip_config import G1_TELEOP_ARM_MODEL
 from dimos.robot.unitree.g1.teleop_ik import G1PinkPoseTargetSolver
 from dimos.simulation.engines.mujoco_g1_connection import MujocoG1Connection
 from dimos.simulation.scene_assets.spec import ScenePackage
+from dimos.simulation.scenes.rerun_visual import scene_package_static_entities
 from dimos.utils.data import LfsPath
-from dimos.visualization.rerun.scene_package import scene_package_static_entities
 from dimos.visualization.vis_module import vis_module
 
 # Lazy data handles. LfsPath only triggers the LFS pull on first
