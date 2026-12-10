@@ -203,6 +203,24 @@ def test_run_composition_leaves_blueprint_alone_when_relay_disabled() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "flags", [{"topic_metadata": True}, {"local_relay": True}, {"relay_url": "https://relay.test"}]
+)
+def test_relay_flags_name_the_web_package_when_it_is_missing(
+    monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any]
+) -> None:
+    for hidden in (
+        "dimos.web.relay_bridge.topic_descriptors",
+        "dimos.web.relay_bridge.relay_bridge_module",
+        "dimos.registry.web",
+    ):
+        monkeypatch.setitem(sys.modules, hidden, None)
+    global_config.update(**flags)
+
+    with pytest.raises(RuntimeError, match="need dimos-web: pip install dimos-web"):
+        _with_relay_bridge(RunModuleA.blueprint())
+
+
 def test_list_blueprints_groups_builtin_and_external(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         external,

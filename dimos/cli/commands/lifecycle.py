@@ -39,10 +39,10 @@ from dimos.core.daemon import (
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
+from dimos.core.packages import missing_package
 from dimos.core.run_registry import get_most_recent, is_pid_alive, stop_entry
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
-from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -100,19 +100,25 @@ def _run_registered(
 
 def _with_relay_bridge(blueprint: Blueprint) -> Blueprint:
     """Append one relay bridge to an enabled CLI run after blueprint resolution."""
-    if global_config.topic_metadata:
-        blueprint = with_topic_metadata(blueprint)
-    if not (global_config.local_relay or global_config.relay_url):
-        return blueprint
-
+    # dimos-web is optional for core, so each import waits for a flag that needs it.
     try:
-        from dimos.web.relay_bridge.relay_bridge_module import with_relay_bridge
-    except ImportError as e:
-        raise RuntimeError(
-            "--local-relay/--relay-url need the web extra: `uv sync --extra web --inexact`"
-        ) from e
+        if global_config.topic_metadata:
+            from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
 
-    return with_relay_bridge(blueprint)
+            blueprint = with_topic_metadata(blueprint)
+        if global_config.local_relay or global_config.relay_url:
+            from dimos.web.relay_bridge.relay_bridge_module import with_relay_bridge
+
+            blueprint = with_relay_bridge(blueprint)
+    except ImportError as e:
+        package = missing_package(e)
+        needs = (
+            f"{package}: pip install {package}"
+            if package
+            else "the web extra: `uv sync --extra web --inexact`"
+        )
+        raise RuntimeError(f"--local-relay, --relay-url and --topic-metadata need {needs}") from e
+    return blueprint
 
 
 def _run_hosted(
