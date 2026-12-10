@@ -110,9 +110,7 @@ pub fn apply_realtime(
     Ok(())
 }
 
-/// Read back this thread's placement: exactly `cpu` and SCHED_FIFO at `fifo_priority`, or an error saying what it is.
-/// # Safety
-/// Only libc calls on this thread with live out-parameters; safe to call from any thread.
+/// Read back this thread's placement (exactly `cpu`, SCHED_FIFO at `fifo_priority`) or an error saying what it is; unsafe only for its libc calls.
 #[cfg(target_os = "linux")]
 unsafe fn confirm_realtime(cpu: Option<usize>, fifo_priority: Option<i32>) -> Result<()> {
     let (Some(cpu), Some(prio)) = (cpu, fifo_priority) else {

@@ -315,7 +315,9 @@ impl Drop for ThreadedPolicy {
         lock_slot(&self.shared.0).stop = true;
         self.shared.1.notify_one();
         if let Some(w) = self.worker.take() {
-            let _ = w.join();
+            if w.join().is_err() {
+                tracing::warn!("the policy worker thread panicked");
+            }
         }
     }
 }

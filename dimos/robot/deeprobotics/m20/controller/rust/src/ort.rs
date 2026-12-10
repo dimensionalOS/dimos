@@ -132,9 +132,7 @@ impl Library {
         Ok(lib)
     }
 
-    /// The function in slot `i` as type F.
-    /// # Safety
-    /// `i` must be a slot of the loaded API version and F that slot's documented signature.
+    /// The function in slot `i` as type F (safety: `i` must be a slot of the loaded API version and F its documented signature).
     unsafe fn f<F: Copy>(&self, i: usize) -> F {
         let p = *self.api.add(i);
         std::mem::transmute_copy(&p)
@@ -336,8 +334,7 @@ impl Session {
         result
     }
 
-    /// # Safety
-    /// `v` must be a live float tensor value from this session's run.
+    /// Safety: `v` must be a live float tensor value from this session's run.
     unsafe fn read(&self, v: *mut c_void) -> Result<Vec<f32>> {
         let lib = self.lib;
         let mut info = std::ptr::null_mut();

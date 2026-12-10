@@ -89,7 +89,6 @@ CHARGE_LABELS = {
     CHARGE_ON_DOCK: "on the dock, not charging",
 }
 CHARGE_BUSY_STATES = frozenset({CHARGE_ENTERING, CHARGE_CHARGING, CHARGE_EXITING, CHARGE_ON_DOCK})
-CHARGE_POLL_S = 0.25
 # reports arrive at 2 Hz, so a status read this soon after a command can predate it
 CHARGE_COMMAND_GRACE_S = 1.0
 
@@ -177,6 +176,7 @@ _PYTHON_ONLY = frozenset(
         "vendor_gait_wait_s",
         "gait_command_attempts",
         "dock_settle_s",
+        "charge_poll_s",
         "dock_start_timeout_s",
         "dock_timeout_s",
         "undock_timeout_s",
@@ -243,6 +243,8 @@ class M20ControllerConfig(NativeModuleConfig):
     gait_command_attempts: int = Field(default=2, ge=1)
     # dock() / undock(): their waits
     dock_settle_s: float = Field(default=1.0, ge=0.0)
+    # longest wait between checks of a dock / undock's progress and timeouts (status changes wake it sooner)
+    charge_poll_s: float = Field(default=0.25, gt=0.0)
     dock_start_timeout_s: float = Field(default=5.0, gt=0.0)
     dock_timeout_s: float = Field(default=150.0, gt=0.0)
     undock_timeout_s: float = Field(default=45.0, gt=0.0)
@@ -642,7 +644,7 @@ class M20ControllerApi(CompositeResource):
         started_at = time.monotonic()
         error: str | None = None
         while True:
-            self._wait_status(lambda _: self._charge_job != "dock", CHARGE_POLL_S)
+            self._wait_status(lambda _: self._charge_job != "dock", self.config.charge_poll_s)
             if self._charge_job != "dock":
                 return "Docking cancelled by undock.", False
             status = self._charger()
@@ -716,7 +718,7 @@ class M20ControllerApi(CompositeResource):
     def _watch_undock(self) -> str | None:
         started_at = time.monotonic()
         while True:
-            self._wait_status(lambda _: False, CHARGE_POLL_S)
+            self._wait_status(lambda _: False, self.config.charge_poll_s)
             elapsed = time.monotonic() - started_at
             if elapsed >= CHARGE_COMMAND_GRACE_S:
                 error = self._charge_error()

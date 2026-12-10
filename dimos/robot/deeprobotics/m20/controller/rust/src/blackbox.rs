@@ -242,7 +242,9 @@ fn open_new(
     old.sort();
     let excess = (old.len() + 1).saturating_sub(keep_files.max(1));
     for path in &old[..excess] {
-        let _ = std::fs::remove_file(path);
+        if let Err(error) = std::fs::remove_file(path) {
+            warn!(error = %error, path = %path.display(), "cannot delete an old black-box log");
+        }
     }
     let path = dir.join(format!("{prefix}{}{suffix}", unix_now() as u64));
     let opened = OpenOptions::new()

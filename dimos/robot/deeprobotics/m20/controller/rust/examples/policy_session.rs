@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A session's policy steps, closed loop, against rl_deploy's targets: `policy_session -- SESSION.bin [OUT.tsv]`
+//! A session's policy steps, closed loop, against rl_deploy's targets: `policy_session -- SESSION.bin [OUT.tsv] [--teacher] [--name=value ...]`
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -91,10 +91,10 @@ struct Tolerance {
 }
 
 impl Tolerance {
-    fn from_env() -> Tolerance {
+    fn from_args(args: &[String]) -> Tolerance {
         Tolerance {
-            micro: knob("M20_MATCH_URAD", 1),
-            ulps: knob("M20_MATCH_ULPS", 4),
+            micro: knob(args, "match-urad", 1),
+            ulps: knob(args, "match-ulps", 4),
         }
     }
 
@@ -158,10 +158,15 @@ fn live_quaternion(rpy_deg: [f32; 3]) -> [f64; 4] {
     ]
 }
 
-/// experiment knobs (integers from the environment)
-fn knob(name: &str, default: i64) -> i64 {
-    std::env::var(name)
-        .ok()
+/// `--name=value` from the command line
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter()
+        .find_map(|a| a.strip_prefix("--")?.strip_prefix(name)?.strip_prefix('='))
+}
+
+/// an integer experiment knob, `--name=N`
+fn knob(args: &[String], name: &str, default: i64) -> i64 {
+    flag(args, name)
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
 }
@@ -169,18 +174,23 @@ fn knob(name: &str, default: i64) -> i64 {
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let teacher = args.iter().any(|a| a == "--teacher");
-    let tolerance = Tolerance::from_env();
+    let tolerance = Tolerance::from_args(&args);
+    // --imu-delay-us: when rl_deploy sees a sample after the capture did
+    let imu_delay_s = knob(&args, "imu-delay-us", 0) as f64 * 1e-6;
+    // --lag: how many ticks before the step's on-cadence tick the reply it read is
+    let lag = knob(&args, "lag", 1) as usize;
+    let imu_shift = knob(&args, "imu-shift", 0);
+    let quat_imu = knob(&args, "quat-imu", 0) != 0;
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     let path = files
         .first()
-        .context("usage: policy_session SESSION.bin [OUT.tsv] [--teacher]")?;
+        .context("usage: policy_session SESSION.bin [OUT.tsv] [--teacher] [--name=value ...]")?;
     let mut r = Reader(std::fs::read(path)?, 0);
     assert_eq!(r.take(6), b"M20SS2");
     let rows: Vec<f64> = (0..r.u32()).map(|_| r.f64()).collect();
     let imu: Vec<Imu> = (0..r.u32())
         .map(|_| {
-            // M20_IMU_DELAY_US: when rl_deploy sees a sample after the capture did
-            let t = r.f64() + knob("M20_IMU_DELAY_US", 0) as f64 * 1e-6;
+            let t = r.f64() + imu_delay_s;
             Imu {
                 t,
                 rpy: r.f32s(),
@@ -243,10 +253,10 @@ fn main() -> Result<()> {
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let cfg = Config::load(&manifest.join("m20_controller.toml"))?;
-    let policies = policy_dir(&std::env::var("M20_POLICY_DIR").unwrap_or_default());
+    let policies = policy_dir(flag(&args, "policy-dir").unwrap_or_default());
     let mut runners = RunnerSet::load(&cfg, &policies)?;
-    // M20_DUMP=DIR: each step's network inputs and rl_deploy's output, DIR/<row>.bin
-    let dump = std::env::var("M20_DUMP").ok().map(PathBuf::from);
+    // --dump=DIR: each step's network inputs and rl_deploy's output, DIR/<row>.bin
+    let dump = flag(&args, "dump").map(PathBuf::from);
     if dump.is_some() {
         runners.keep_inputs();
     }
@@ -298,8 +308,8 @@ fn main() -> Result<()> {
                 );
             }
         }
-        let state_row = step.state_row + 1 - knob("M20_LAG", 1) as usize;
-        let s = &imu[(latest(rows[state_row]) as i64 + knob("M20_IMU_SHIFT", 0)).max(0) as usize];
+        let state_row = step.state_row + 1 - lag;
+        let s = &imu[(latest(rows[state_row]) as i64 + imu_shift).max(0) as usize];
         let req = PolicyRequest {
             runner: step.runner.clone(),
             reset: false,
@@ -311,7 +321,7 @@ fn main() -> Result<()> {
                 accel: accel_at[state_row],
                 q: step.q.map(|x| x as f64),
                 dq: step.dq.map(|x| x as f64),
-                imu_rpy_deg: (knob("M20_QUAT_IMU", 0) == 0).then_some(s.rpy),
+                imu_rpy_deg: (!quat_imu).then_some(s.rpy),
                 quat: live_quaternion(s.rpy),
                 ..Default::default()
             },

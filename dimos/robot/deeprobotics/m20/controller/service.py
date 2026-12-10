@@ -88,6 +88,7 @@ class M20ControllerClientConfig(ModuleConfig):
     vendor_gait_wait_s: float = Field(default=3.0, gt=0.0)
     gait_command_attempts: int = Field(default=2, ge=1)
     dock_settle_s: float = Field(default=1.0, ge=0.0)
+    charge_poll_s: float = Field(default=0.25, gt=0.0)
     dock_start_timeout_s: float = Field(default=5.0, gt=0.0)
     dock_timeout_s: float = Field(default=150.0, gt=0.0)
     undock_timeout_s: float = Field(default=45.0, gt=0.0)

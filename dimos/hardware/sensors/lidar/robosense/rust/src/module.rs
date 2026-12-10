@@ -90,6 +90,9 @@ pub struct Config {
     /// Seconds without a sweep before the lidar is rebooted (POST /soft_reset); 0 = off.
     #[validate(range(min = 0.0))]
     no_scan_reboot_s: f64,
+    /// Watchdog checks per no_scan_reboot_s; one check is also the reboot request's timeout.
+    #[validate(range(min = 1))]
+    no_scan_checks: u32,
     /// Before the first sweep, the seconds allowed instead of no_scan_reboot_s.
     #[validate(range(min = 0.0))]
     startup_grace_s: f64,
@@ -326,8 +329,8 @@ impl Airy {
         };
         tracing::info!(%lidar_ip, ?policy, "airy no-scan watchdog on");
         let scans = move || stats.scans.load(Ordering::Relaxed);
-        // checked 20 times per no_scan_reboot_s, so a reboot is at most 5% late; one check is the request's timeout too
-        let period = std::time::Duration::from_secs_f64(c.no_scan_reboot_s / 20.0);
+        let period =
+            std::time::Duration::from_secs_f64(c.no_scan_reboot_s / f64::from(c.no_scan_checks));
         let reboot = Box::new(HttpReboot {
             lidar_ip,
             timeout: period,
@@ -616,7 +619,7 @@ mod tests {
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": null, "mount_xyz": [0.0, 0.0, 0.0], "mount_rpy": [0.0, 0.0, 0.0],
-            "no_scan_reboot_s": 10.0, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3,
+            "no_scan_reboot_s": 10.0, "no_scan_checks": 20, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3,
             "power_cycle_backoff_s": 60.0, "power_cycle_max_attempts": 2
         });
         let config: Config = serde_json::from_value(json.clone()).unwrap();
@@ -645,7 +648,7 @@ mod tests {
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": "base_link", "mount_xyz": [0.32028, 0.0, -0.013],
             "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI],
-            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
+            "no_scan_reboot_s": 0.0, "no_scan_checks": 20, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
             "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
         }))
         .unwrap();
@@ -681,7 +684,7 @@ mod tests {
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": "base_link", "mount_xyz": [-0.32028, 0.0, -0.013], "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, 0.0],
-            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
+            "no_scan_reboot_s": 0.0, "no_scan_checks": 20, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
             "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
         }))
         .unwrap();
