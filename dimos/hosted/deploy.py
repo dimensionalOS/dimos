@@ -107,7 +107,7 @@ def deployed(
     on_log: Callable[[str, str], None] | None = None,
     start_poll: float = 1.0,
 ) -> Iterator[Mapping[str, str]]:
-    """Start one fragment per placed Host; yield module -> Host name; stop them on exit.
+    """Start one fragment per placed Host; yield module -> Host id; stop them on exit.
 
     Unplaced modules go to ``local_host_id``, the daemon serving this machine. ``overrides``
     and ``global_overrides`` are the blueprint root's explicit configuration (see
@@ -131,8 +131,8 @@ def deployed(
     )
     if not fragments:
         raise ValueError("Nothing to place: every module of the Blueprint is disabled")
-    placement = {module: names[host_id] for module, host_id in sorted(assignments.items())}
-    logger.info("Placement", run_id=run_id, placement=placement)
+    placement = dict(sorted(assignments.items()))
+    logger.info("Placement", run_id=run_id, placement={m: names[h] for m, h in placement.items()})
     # A Host answers a start within its own limit, which may exceed the RPC default.
     start_timeouts = {d.host_id: max(rpc_timeout, d.start_timeout) for d in descriptors}
 

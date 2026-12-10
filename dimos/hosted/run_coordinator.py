@@ -95,10 +95,15 @@ class HostedRunCoordinator:
         return self._owners[name]
 
     def _owner_of_class(self, class_name: str) -> CoordinatorRPC:
+        answers = self._ask_all("list_modules")
+        silent = [fragment.name for fragment, modules in answers if modules is None]
+        if silent:
+            # A silent fragment may run the class too, so picking among the rest could act on the wrong one.
+            raise TimeoutError(f"Can't find {class_name!r}: {', '.join(silent)} did not answer")
         owners = [
             fragment
-            for fragment, modules in self._ask_all("list_modules")
-            if any(module.class_name == class_name for module in modules)
+            for fragment, modules in answers
+            if modules is not None and any(module.class_name == class_name for module in modules)
         ]
         if not owners:
             raise ValueError(f"No deployed module with class name {class_name!r}")
@@ -107,18 +112,18 @@ class HostedRunCoordinator:
         return owners[0]
 
     def _gather(self, method: str) -> list[Any]:
-        return [item for _, answer in self._ask_all(method) for item in answer]
+        return [item for _, answer in self._ask_all(method) for item in answer or []]
 
-    def _ask_all(self, method: str) -> list[tuple[CoordinatorRPC, list[Any]]]:
+    def _ask_all(self, method: str) -> list[tuple[CoordinatorRPC, list[Any] | None]]:
         if not self._fragments:
             return []
 
-        def ask(fragment: CoordinatorRPC) -> list[Any]:
+        def ask(fragment: CoordinatorRPC) -> list[Any] | None:
             try:
                 return list(fragment.call(method, rpc_timeout=FRAGMENT_TIMEOUT_S))
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
-                return []
+                return None
 
         with ThreadPoolExecutor(max_workers=len(self._fragments)) as pool:
             answers = list(pool.map(ask, self._fragments))

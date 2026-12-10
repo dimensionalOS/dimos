@@ -82,6 +82,20 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
         coordinator.restart_module_by_name("slam")
 
 
+def test_a_class_command_is_refused_while_a_fragment_that_may_run_the_class_is_silent() -> None:
+    rpc = FakeRPC(
+        {
+            f"{AOS}/list_modules": [SimpleNamespace(class_name="Camera")],
+            f"{AOS}/restart_module_by_class_name": None,
+        }
+    )
+    coordinator = HostedRunCoordinator(rpc, {"camera_a": AOS, "camera_b": GOS})  # type: ignore[arg-type]
+
+    with pytest.raises(TimeoutError, match=GOS):
+        coordinator.restart_module_by_class_name("Camera")
+    assert f"{AOS}/restart_module_by_class_name" not in [topic for topic, _ in rpc.calls]
+
+
 class SlowRPC(FakeRPC):
     """A silent fragment that takes its whole timeout to give up, as a real one does."""
 

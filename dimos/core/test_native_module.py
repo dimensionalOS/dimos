@@ -84,6 +84,15 @@ def read_json_file(path: str) -> dict[str, str]:
     return parse_cli_args(json.loads(Path(path).read_text()))
 
 
+def args_written(path: str) -> bool:
+    """True once the echo binary has finished writing its args to ``path``."""
+    try:
+        read_json_file(path)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+    return True
+
+
 class StubNativeConfig(NativeModuleConfig):
     executable: str = _ECHO
     output_file: str | None = None
@@ -324,7 +333,7 @@ def test_restart_relaunches_the_binary_with_new_config_on_the_same_address(
     blueprint = StubNativeModule.blueprint(output_file=args_file).global_config(viewer="none")
     coordinator = ModuleCoordinator.build(blueprint, module_rpc_namespace=namespace)
     try:
-        wait_until(Path(args_file).exists, timeout=math.inf)
+        wait_until(lambda: args_written(args_file), timeout=math.inf)
         before = read_json_file(args_file)
         address = coordinator.get_instance(StubNativeModule).remote_name
         Path(args_file).unlink()
@@ -334,7 +343,7 @@ def test_restart_relaunches_the_binary_with_new_config_on_the_same_address(
             "stubnativemodule", reload_source=False, config={"some_param": new_param}
         )
 
-        wait_until(Path(args_file).exists, timeout=math.inf)
+        wait_until(lambda: args_written(args_file), timeout=math.inf)
         assert read_json_file(args_file) == {**before, "some_param": str(new_param)}
         assert address.startswith(f"{namespace}/")
         assert coordinator.get_instance(StubNativeModule).remote_name == address

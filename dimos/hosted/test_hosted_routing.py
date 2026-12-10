@@ -220,7 +220,7 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         descriptors=descriptors,
         on_log=lambda host, line: logs.append((host, line)),
     ) as placement:
-        assert placement == {"source": "edge", "relay": "edge", "sink": "base"}
+        assert placement == {"source": "edge-id", "relay": "edge-id", "sink": "base-id"}
 
         # Cross-Host: Relay's counter reaches Sink through both routers.
         _local_bytes(result, timeout=30.0)
@@ -270,7 +270,7 @@ def test_a_module_ref_calls_its_provider_on_another_host(
     with deployed(
         app, root, run_id="refs-1", local_host_id="base-id", descriptors=descriptors
     ) as placement:
-        assert placement == {"adder": "edge", "consumer": "base"}
+        assert placement == {"adder": "edge-id", "consumer": "base-id"}
         deadline = time.monotonic() + 30.0
         while not result.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
