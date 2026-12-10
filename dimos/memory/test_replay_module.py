@@ -29,7 +29,7 @@ from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.stream import Out
-from dimos.memory.replay_module import replay_module
+from dimos.memory.replay_module import recorded_rerun_config, replay_module
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
@@ -160,15 +160,17 @@ def test_stream_named_like_a_module_attribute_is_skipped(
     assert [c.args[1] for c in log.warning.call_args_list] == ["start", "start"]
 
 
-def test_subclass_payload_gets_the_base_port_type(tmp_path: Path) -> None:
-    """A recorded unitree Odometry is a PoseStamped on the wire; the port must say so or a
-    PoseStamped consumer of the same name lands on a different topic."""
-    from dimos.robot.unitree.type.odometry import Odometry
+class RobotPose(PoseStamped):
+    """A robot's own pose class, such as the Odometry of the Go2."""
 
+
+def test_subclass_payload_gets_the_base_port_type(tmp_path: Path) -> None:
+    """A recorded subclass of PoseStamped is a PoseStamped on the wire; the port must say so
+    or a PoseStamped consumer of the same name lands on a different topic."""
     path = tmp_path / "memory.db"
     store = SqliteStore(path=str(path))
     store.start()
-    store.stream("odom", Odometry).append(Odometry(ts=1.0), ts=1.0)
+    store.stream("odom", RobotPose).append(RobotPose(ts=1.0), ts=1.0)
     store.stop()
     assert replay_module(str(path)).__annotations__ == {"odom": Out[PoseStamped]}
 
@@ -251,13 +253,7 @@ def test_slow_stream_setup_does_not_skip_the_first_frames(recording: str) -> Non
     assert [round(t, 3) for t in got["goal"]] == [1.05]
 
 
-def test_recorded_rerun_config_from_run_dir(tmp_path: Path) -> None:
-    from dimos.memory.replay_module import recorded_rerun_config
-
-    db = tmp_path / "20260910-135235-unitree-go2" / "memory.db"
-    cfg = recorded_rerun_config(str(db))
-    assert "world/robot_body" in cfg["static"]
-    assert callable(cfg["blueprint"])  # the live layout, so replay looks like the live run
+def test_recorded_rerun_config_is_empty_without_a_registered_blueprint(tmp_path: Path) -> None:
     assert recorded_rerun_config(str(tmp_path / "downloads" / "x.db")) == {}
     assert recorded_rerun_config(str(tmp_path / "20260910-135235-no-such-bp" / "m.db")) == {}
 

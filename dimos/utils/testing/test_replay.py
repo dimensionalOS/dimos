@@ -13,17 +13,35 @@
 # limitations under the License.
 
 import re
+from typing import Any
 
 import pytest
 from reactivex import operators as ops
 
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.unitree.type.lidar import pointcloud2_from_webrtc_lidar
-from dimos.robot.unitree.type.odometry import Odometry
+from dimos.types.timestamped import to_timestamp
 from dimos.utils.data import get_data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 
 pytestmark = pytest.mark.self_hosted
+
+
+def _pose(raw: dict[str, Any]) -> PoseStamped:
+    """A raw Go2 odometry frame of the recording as a core message."""
+    pose = raw["data"]["pose"]
+    return PoseStamped(
+        ts=to_timestamp(raw["data"]["header"]["stamp"]),
+        frame_id="world",
+        position=[pose["position"][axis] for axis in "xyz"],
+        orientation=[pose["orientation"][axis] for axis in "xyzw"],
+    )
+
+
+def _cloud(raw: dict[str, Any]) -> PointCloud2:
+    """A raw Go2 lidar frame of the recording as a core message."""
+    data = raw["data"]
+    return PointCloud2.from_numpy(data["data"]["points"], frame_id="world", timestamp=data["stamp"])
 
 
 def test_timed_sensor_replay() -> None:
@@ -54,7 +72,7 @@ def test_timed_sensor_replay() -> None:
 
 def test_iterate_ts_no_seek() -> None:
     """Test iterate_ts without seek (start_timestamp=None)"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=Odometry.from_msg)
+    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=_pose)
 
     # Test without seek
     ts_msgs = []
@@ -67,7 +85,7 @@ def test_iterate_ts_no_seek() -> None:
     # Check that we get tuples of (timestamp, data)
     for ts, msg in ts_msgs:
         assert isinstance(ts, float)
-        assert isinstance(msg, Odometry)
+        assert isinstance(msg, PoseStamped)
 
 
 def test_iterate_ts_with_from_timestamp() -> None:
@@ -190,7 +208,7 @@ def test_first_methods() -> None:
     """Test first() and first_timestamp() methods"""
 
     # Test SensorReplay.first()
-    lidar_replay = LegacyPickleStore("office_lidar", autocast=pointcloud2_from_webrtc_lidar)
+    lidar_replay = LegacyPickleStore("office_lidar", autocast=_cloud)
 
     print("first file", lidar_replay.files[0])
     # Verify the first file ends with 000.pickle using regex
@@ -206,11 +224,10 @@ def test_first_methods() -> None:
     first_from_iterate = next(lidar_replay.iterate())
     print("DONE")
     assert type(first_msg) is type(first_from_iterate)
-    # Since pointcloud2_from_webrtc_lidar uses time.time(), timestamps will be slightly different
     assert abs(first_msg.ts - first_from_iterate.ts) < 1.0  # Within 1 second tolerance
 
     # Test TimedSensorReplay.first_timestamp()
-    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=Odometry.from_msg)
+    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=_pose)
     first_ts = odom_store.first_timestamp()
     assert first_ts is not None
     assert isinstance(first_ts, float)
@@ -222,12 +239,12 @@ def test_first_methods() -> None:
     # Test that first() returns just the data
     first_data = odom_store.first()
     assert first_data is not None
-    assert isinstance(first_data, Odometry)
+    assert isinstance(first_data, PoseStamped)
 
 
 def test_find_closest() -> None:
     """Test find_closest method in TimedSensorReplay"""
-    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=Odometry.from_msg)
+    odom_store = LegacyPickleStore("unitree_office_walk/odom", autocast=_pose)
 
     # Get some reference timestamps
     timestamps = []
@@ -240,7 +257,7 @@ def test_find_closest() -> None:
     target_ts = timestamps[5]
     result = odom_store.find_closest(target_ts)
     assert result is not None
-    assert isinstance(result, Odometry)
+    assert isinstance(result, PoseStamped)
 
     # Test between timestamps
     mid_ts = (timestamps[3] + timestamps[4]) / 2
@@ -258,7 +275,7 @@ def test_find_closest() -> None:
     # Test find_closest_seek
     result = odom_store.find_closest_seek(0.5)  # 0.5 seconds from start
     assert result is not None
-    assert isinstance(result, Odometry)
+    assert isinstance(result, PoseStamped)
 
     # Test with negative seek (before start)
     result = odom_store.find_closest_seek(-1.0)

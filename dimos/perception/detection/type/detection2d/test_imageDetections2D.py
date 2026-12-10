@@ -11,17 +11,42 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+
+import numpy as np
 import pytest
 
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 
-pytestmark = pytest.mark.self_hosted
+
+@pytest.fixture
+def imageDetections2d() -> ImageDetections2D:
+    image = Image(data=np.zeros((480, 640, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=12.5)
+    boxes = [
+        ((100.0, 50.0, 251.0, 276.0), 0, 0.9, "person"),
+        ((300.0, 200.0, 380.0, 330.0), 56, 0.7, "chair"),
+        ((20.0, 300.0, 90.0, 420.0), 0, 0.3, "person"),
+    ]
+    return ImageDetections2D(
+        image=image,
+        detections=[
+            Detection2DBBox(
+                bbox=bbox,
+                track_id=-1,
+                class_id=class_id,
+                confidence=confidence,
+                name=name,
+                ts=image.ts,
+                image=image,
+            )
+            for bbox, class_id, confidence, name in boxes
+        ],
+    )
 
 
-def test_from_ros_detection2d_array(get_moment_2d) -> None:
-    moment = get_moment_2d()
-
-    detections2d = moment["detections2d"]
+def test_from_ros_detection2d_array(imageDetections2d: ImageDetections2D) -> None:
+    detections2d = imageDetections2d
 
     test_image = detections2d.image
 

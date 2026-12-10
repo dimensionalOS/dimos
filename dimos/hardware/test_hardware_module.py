@@ -23,6 +23,7 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 
 # Its hardware is described in USD, built as the module is imported.
 pytest.importorskip("pxr")
@@ -34,11 +35,19 @@ from dimos.core.coordination.blueprints import (
     config_defaults,
 )
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.core.module import Module
+from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Stream, Transport
+from dimos.core.testing import NATIVE_ECHO, native_launch_line
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.hardware import hardware_module
 from dimos.hardware.hardware_files import HARDWARE_USD
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
+from dimos.hardware.hardware_module import (
+    HardwareModule,
+    HardwareModuleConfig,
+    Mounts,
+    native_hardware_module,
+)
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.std_msgs.String import String
@@ -778,3 +787,58 @@ def test_a_usd_opened_by_a_relative_path_provides_its_referenced_files(
         assert b'def Xform "part"' in replies[-1].data
     finally:
         arm.stop()
+
+
+class NativeCameraConfig(NativeModuleConfig, HardwareModuleConfig):
+    executable: str = NATIVE_ECHO
+    usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
+    some_param: float = 1.5
+
+
+@native_hardware_module
+class NativeCamera(NativeModule):
+    config: NativeCameraConfig
+
+
+class BackwardsNativeCamera(HardwareModule, NativeModule):
+    config: NativeCameraConfig
+
+
+def test_a_hardware_launch_carries_its_usd(
+    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    # Any rate but the default proves the module's own rate reaches the launch line.
+    rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
+    launch = native_launch_line(
+        monkeypatch, "lcm", NativeCamera, instance_name="go2/camera", static_tf_rate_hz=rate
+    )
+    # Mixing HardwareModule in by hand, in either order, launches the same.
+    backwards = native_launch_line(
+        monkeypatch,
+        "lcm",
+        BackwardsNativeCamera,
+        instance_name="go2/camera",
+        static_tf_rate_hz=rate,
+    )
+    assert backwards == launch
+    assert launch["traits"] == ["tf", "hardware"]
+    assert launch["config"] == {"some_param": 1.5}
+    hardware = launch["hardware"]
+    assert hardware["usd"] == _CAMERA_USD
+    assert hardware["namespace"] == "go2"
+    assert hardware["static_tf_rate_hz"] == rate
+    assert hardware["tf_frames_local"] == [] and hardware["mounts"] == []
+    # Each USD frame path is a role, under the namespace on tf.
+    assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
+
+    # The process publishes tf_static and answers file requests, so the Python wrapper does neither.
+    mocker.patch.object(Module, "start")
+    camera = NativeCamera(executable=NATIVE_ECHO, instance_name="go2/camera")
+    try:
+        publish = mocker.patch.object(camera, "publish_static_tf")
+        provide = mocker.patch.object(camera, "provide_hardware_files")
+        HardwareModule.start(camera)
+        publish.assert_not_called()
+        provide.assert_not_called()
+    finally:
+        camera.stop()

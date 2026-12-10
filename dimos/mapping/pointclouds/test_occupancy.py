@@ -13,26 +13,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pickle
+
 import cv2
 import numpy as np
 from open3d.geometry import PointCloud
 import pytest
 
-from dimos.core.transport import LCMTransport
+from dimos.mapping.occupancy.inflation import simple_inflate
 from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
 from dimos.mapping.pointclouds.occupancy import (
+    general_occupancy,
     height_cost_occupancy,
     simple_occupancy,
 )
 from dimos.mapping.pointclouds.util import read_pointcloud
-from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.memory.vis.space.space import Space
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.data import get_data
-from dimos.utils.testing.moment import OutputMoment
-from dimos.utils.testing.test_moment import Go2Moment
-
-pytestmark = pytest.mark.self_hosted
 
 
 @pytest.fixture
@@ -45,6 +44,7 @@ def big_office() -> PointCloud:
     return read_pointcloud(get_data("big_office.ply"))
 
 
+@pytest.mark.self_hosted
 @pytest.mark.parametrize(
     "occupancy_fn,output_name",
     [
@@ -63,6 +63,7 @@ def test_occupancy(apartment: PointCloud, occupancy_fn, output_name: str) -> Non
     np.testing.assert_array_equal(computed_image, expected_image)
 
 
+@pytest.mark.self_hosted
 @pytest.mark.parametrize(
     "occupancy_fn,output_name",
     [
@@ -81,50 +82,28 @@ def test_occupancy2(big_office, occupancy_fn, output_name):
     np.testing.assert_array_equal(actual, expected_image)
 
 
-class HeightCostMoment(Go2Moment):
-    costmap: OutputMoment[OccupancyGrid] = OutputMoment(LCMTransport("/costmap", OccupancyGrid))
+def test_from_pointcloud() -> None:
+    """Test creating OccupancyGrid from PointCloud2."""
+    file_path = get_data("lcm_msgs") / "sensor_msgs/PointCloud2.pickle"
+    with open(file_path, "rb") as f:
+        lcm_msg = pickle.loads(f.read())
+
+    pointcloud = PointCloud2.lcm_decode(lcm_msg)
+
+    # Convert pointcloud to occupancy grid
+    occupancygrid = general_occupancy(pointcloud, resolution=0.05, min_height=0.1, max_height=2.0)
+    # Apply inflation separately if needed
+    occupancygrid = simple_inflate(occupancygrid, 0.1)
+
+    # Check that grid was created with reasonable properties
+    assert occupancygrid.width > 0
+    assert occupancygrid.height > 0
+    assert occupancygrid.resolution == 0.05
+    assert occupancygrid.frame_id == pointcloud.frame_id
+    assert occupancygrid.occupied_cells > 0  # Should have some occupied cells
 
 
-@pytest.fixture
-def height_cost_moment():
-    moment = HeightCostMoment()
-
-    def get_moment(ts: float, publish: bool = True) -> HeightCostMoment:
-        moment.seek(ts)
-        if moment.lidar.value is not None:
-            costmap = height_cost_occupancy(
-                moment.lidar.value,
-                resolution=0.05,
-                can_pass_under=0.6,
-                can_climb=0.15,
-            )
-            moment.costmap.set(costmap)
-        if publish:
-            moment.publish()
-        return moment
-
-    yield get_moment
-
-    moment.stop()
-
-
-def test_height_cost_occupancy_from_lidar(height_cost_moment) -> None:
-    """Test height_cost_occupancy with real lidar data."""
-    moment = height_cost_moment(1.0)
-
-    costmap = moment.costmap.value
-    assert costmap is not None
-
-    # Basic sanity checks
-    assert costmap.grid is not None
-    assert costmap.width > 0
-    assert costmap.height > 0
-
-    # Costs should be in range -1 to 100 (-1 = unknown)
-    assert costmap.grid.min() >= -1
-    assert costmap.grid.max() <= 100
-
-    # Check we have some unknown, some known
-    known_mask = costmap.grid >= 0
-    assert known_mask.sum() > 0, "Expected some known cells"
-    assert (~known_mask).sum() > 0, "Expected some unknown cells"
+def test_svg_of_a_point_cloud_embeds_its_height_map() -> None:
+    points = np.random.default_rng(0).uniform(-1.0, 1.0, (500, 3))
+    svg = Space().add(PointCloud2.from_numpy(points)).to_svg()
+    assert "data:image/png;base64," in svg

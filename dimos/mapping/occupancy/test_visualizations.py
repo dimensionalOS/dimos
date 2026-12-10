@@ -18,8 +18,16 @@ import cv2
 import numpy as np
 import pytest
 
+from dimos.mapping.occupancy.gradient import gradient
 from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
+from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.utils.data import get_data
+
+
+@pytest.fixture
+def occupancy_gradient() -> OccupancyGrid:
+    occupancy = OccupancyGrid(np.load(get_data("occupancy_simple.npy")))
+    return gradient(occupancy, max_distance=1.5)
 
 
 @pytest.mark.parametrize("palette", ["rainbow", "turbo"])

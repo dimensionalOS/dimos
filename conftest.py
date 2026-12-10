@@ -21,6 +21,7 @@ import os
 import pathlib
 import platform
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -90,9 +91,13 @@ from dotenv import dotenv_values
 import pytest
 import tqdm
 
+from dimos.core import packages
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.coordination.process_lifecycle import spawn_watchdog
 from dimos.utils.testing.waiting import retry_until as _retry_until, wait_until as _wait_until
+
+# Fixtures that the tests of more than one package use.
+pytest_plugins = ["dimos.cli.run_test_support"]
 
 # The first tqdm bar constructed in the process spawns a TMonitor daemon thread that lives until
 # interpreter exit. If that first bar happens inside a test, monitor_threads flags it as a leak. The
@@ -310,6 +315,23 @@ def wait_until():
 def retry_until():
     """Retry an action until a threading.Event fires. See dimos.utils.testing.waiting."""
     return _retry_until
+
+
+@pytest.fixture
+def uninstall(monkeypatch):
+    """Hide a package's distribution metadata, registry file and named modules."""
+
+    def hide(package, *modules):
+        installed_version = packages.installed_version
+        monkeypatch.setattr(
+            packages,
+            "installed_version",
+            lambda name: None if name == package else installed_version(name),
+        )
+        for name in (f"dimos.registry.{package.removeprefix('dimos-')}", *modules):
+            monkeypatch.setitem(sys.modules, name, None)
+
+    return hide
 
 
 @pytest.hookimpl(tryfirst=True)

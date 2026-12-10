@@ -15,6 +15,7 @@
 from dataclasses import dataclass
 from unittest.mock import patch
 
+import pytest
 import rerun as rr
 
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -50,9 +51,9 @@ def _detection_array() -> Detection3DArray:
     det.bbox = BoundingBox3D(
         center=Pose(
             position=Vector3(1.0, 2.0, 3.0),
-            orientation=Quaternion(0.0, 0.0, 0.0, 1.0),
+            orientation=Quaternion(0.0, 0.0, 0.70710678, 0.70710678),
         ),
-        size=Vector3(0.1, 0.1, 0.0),
+        size=Vector3(0.2, 0.4, 0.0),
     )
     return Detection3DArray(
         header=Header(10.0, "world"),
@@ -79,3 +80,31 @@ def test_detection3darray_bridge_attaches_topic_entity_to_message_frame() -> Non
     transform = mock_log.call_args_list[1].args[1]
     assert isinstance(transform, rr.Transform3D)
     assert transform.parent_frame.as_arrow_array().to_pylist() == ["tf#/world"]
+
+
+def test_detection3darray_to_rerun_preserves_wire_pose_size_and_identity() -> None:
+    msg = _detection_array()
+    boxes = msg.to_rerun()
+
+    assert msg.frame_id == "world"
+    assert isinstance(boxes, rr.Boxes3D)
+    assert boxes.centers.as_arrow_array().to_pylist() == [[1.0, 2.0, 3.0]]
+    assert boxes.half_sizes.as_arrow_array().to_pylist()[0] == pytest.approx([0.1, 0.2, 0.0])
+    assert boxes.quaternions.as_arrow_array().to_pylist()[0] == pytest.approx(
+        [0.0, 0.0, 0.70710678, 0.70710678]
+    )
+    assert boxes.labels.as_arrow_array().to_pylist() == ["DICT_APRILTAG_36h11:4 id=4"]
+
+
+def test_detection3darray_to_rerun_empty_array_is_safe() -> None:
+    msg = Detection3DArray(
+        header=Header(12.5, "world"),
+        detections=[],
+        detections_length=0,
+    )
+
+    boxes = msg.to_rerun()
+
+    assert isinstance(boxes, rr.Boxes3D)
+    assert boxes.centers.as_arrow_array().to_pylist() == []
+    assert boxes.labels.as_arrow_array().to_pylist() == []

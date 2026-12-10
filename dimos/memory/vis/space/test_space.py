@@ -331,11 +331,6 @@ class TestSVGRender:
         assert "<image" in svg
         assert "data:image/png;base64," in svg
 
-    def test_point_cloud_renders_image(self):
-        points = np.random.default_rng(0).uniform(-1.0, 1.0, (500, 3))
-        svg = Space().add(PointCloud2.from_numpy(points)).to_svg()
-        assert "data:image/png;base64," in svg
-
     def test_point_cloud_names_the_package_it_needs(self, uninstall):
         uninstall("dimos-mapping", "dimos.mapping.pointclouds.occupancy")
         space = Space().add(PointCloud2.from_numpy(np.zeros((3, 3))))

@@ -16,10 +16,17 @@
 
 import cv2
 import numpy as np
+import pytest
 
 from dimos.mapping.occupancy.inflation import simple_inflate
 from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
+from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.utils.data import get_data
+
+
+@pytest.fixture
+def occupancy() -> OccupancyGrid:
+    return OccupancyGrid(np.load(get_data("occupancy_simple.npy")))
 
 
 def test_inflation(occupancy) -> None:

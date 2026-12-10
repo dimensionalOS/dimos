@@ -25,7 +25,11 @@ from unittest.mock import DEFAULT, MagicMock, call
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
+from typer.testing import CliRunner
 
+import dimos.cli.commands.lifecycle as lifecycle
+from dimos.cli.dimos import main
+from dimos.cli.run_test_support import RunModuleA
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryCancellationResult,
@@ -129,6 +133,39 @@ def test_drake_backend_does_not_require_roboplan(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "roboplan.core", None)
 
     assert ManipulationModule.check_dependencies(world_backend="drake") is None
+
+
+@pytest.mark.parametrize("run_options", [[], ["--daemon"]])
+@pytest.mark.parametrize(
+    "import_error",
+    ["No module named roboplan", "libroboplan_core.so: undefined symbol: example"],
+)
+def test_run_reports_missing_dependency_before_starting(
+    stubbed_run: dict[str, Any],
+    mocker: MockerFixture,
+    run_options: list[str],
+    import_error: str,
+) -> None:
+    hint = (
+        f"Failed to import roboplan.core: {import_error}. "
+        "Install the manipulation extra before selecting the roboplan backend."
+    )
+    mocker.patch.object(
+        RunModuleA, "check_dependencies", side_effect=ManipulationModule.check_dependencies
+    )
+    mocker.patch(
+        "dimos.manipulation.manipulation_module.import_module",
+        side_effect=ImportError(import_error),
+    )
+    fork_daemon = mocker.patch.object(lifecycle, "fork_daemon")
+
+    result = CliRunner().invoke(main, ["run", "alpha", "beta", *run_options])
+
+    assert result.exit_code == 1
+    assert f"Error: {hint}" in result.output
+    assert result.output.count(hint) == 1
+    assert stubbed_run == {}
+    fork_daemon.assert_not_called()
 
 
 def _control_coordinator(

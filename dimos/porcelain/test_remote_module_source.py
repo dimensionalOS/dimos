@@ -216,9 +216,9 @@ def test_connect_unload_stops_stream_subscriptions(client, stream_module, collec
 
 
 def test_connect_run_by_name_adds_module(running_app, client):
-    client.run("mcp-server")
-    assert "McpServer" in client._source.list_module_names()
-    assert "McpServer" in running_app._source.list_module_names()
+    client.run("memory-module")
+    assert "MemoryModule" in client._source.list_module_names()
+    assert "MemoryModule" in running_app._source.list_module_names()
 
 
 @pytest.mark.flaky(reruns=1)

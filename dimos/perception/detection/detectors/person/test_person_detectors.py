@@ -14,8 +14,11 @@
 
 import pytest
 
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.perception.detection.detectors.person.yolo import YoloPersonDetector
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 from dimos.perception.detection.type.detection2d.person import Detection2DPerson
+from dimos.utils.data import get_data
 
 pytestmark = pytest.mark.self_hosted
 
@@ -124,3 +127,42 @@ def test_invalid_keypoint(test_image) -> None:
 
     with pytest.raises(ValueError):
         person.get_keypoint("invalid_keypoint")
+
+
+def test_person_ros_confidence() -> None:
+    """Test that Detection2DPerson preserves confidence when converting to ROS format."""
+
+    # Load test image
+    image_path = get_data("cafe.jpg")
+    image = Image.from_file(image_path)
+
+    # Run pose detection
+    detector = YoloPersonDetector(device="cpu")
+    detections = detector.process_image(image)
+
+    # Find a Detection2DPerson (should have at least one person in cafe.jpg)
+    person_detections = [d for d in detections.detections if isinstance(d, Detection2DPerson)]
+    assert len(person_detections) > 0, "No person detections found in cafe.jpg"
+
+    # Test each person detection
+    for person_det in person_detections:
+        original_confidence = person_det.confidence
+        assert 0.0 <= original_confidence <= 1.0, "Confidence should be between 0 and 1"
+
+        # Convert to ROS format
+        ros_det = person_det.to_ros_detection2d()
+
+        # Extract confidence from ROS message
+        assert len(ros_det.results) > 0, "ROS detection should have results"
+        ros_confidence = ros_det.results[0].hypothesis.score
+
+        # Verify confidence is preserved (allow small floating point tolerance)
+        assert original_confidence == pytest.approx(ros_confidence, abs=0.001), (
+            f"Confidence mismatch: {original_confidence} != {ros_confidence}"
+        )
+
+        print("\nSuccessfully preserved confidence in ROS conversion for Detection2DPerson:")
+        print(f"  Original confidence: {original_confidence:.3f}")
+        print(f"  ROS confidence: {ros_confidence:.3f}")
+        print(f"  Track ID: {person_det.track_id}")
+        print(f"  Visible keypoints: {len(person_det.get_visible_keypoints(threshold=0.3))}/17")

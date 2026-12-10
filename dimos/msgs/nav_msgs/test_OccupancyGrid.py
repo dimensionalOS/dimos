@@ -15,20 +15,14 @@
 
 """Test the OccupancyGrid convenience class."""
 
-import pickle
-
 import numpy as np
 import pytest
 
 from dimos.mapping.occupancy.gradient import gradient
-from dimos.mapping.occupancy.inflation import simple_inflate
-from dimos.mapping.pointclouds.occupancy import general_occupancy
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid, block_max_reduce
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.utils.data import get_data
 
 
 def test_empty_grid() -> None:
@@ -191,27 +185,6 @@ def test_invalid_grid_dimensions() -> None:
     # Test with non-2D array
     with pytest.raises(ValueError, match="Grid must be a 2D array"):
         OccupancyGrid(grid=np.zeros(10), resolution=0.1)
-
-
-def test_from_pointcloud() -> None:
-    """Test creating OccupancyGrid from PointCloud2."""
-    file_path = get_data("lcm_msgs") / "sensor_msgs/PointCloud2.pickle"
-    with open(file_path, "rb") as f:
-        lcm_msg = pickle.loads(f.read())
-
-    pointcloud = PointCloud2.lcm_decode(lcm_msg)
-
-    # Convert pointcloud to occupancy grid
-    occupancygrid = general_occupancy(pointcloud, resolution=0.05, min_height=0.1, max_height=2.0)
-    # Apply inflation separately if needed
-    occupancygrid = simple_inflate(occupancygrid, 0.1)
-
-    # Check that grid was created with reasonable properties
-    assert occupancygrid.width > 0
-    assert occupancygrid.height > 0
-    assert occupancygrid.resolution == 0.05
-    assert occupancygrid.frame_id == pointcloud.frame_id
-    assert occupancygrid.occupied_cells > 0  # Should have some occupied cells
 
 
 def test_gradient() -> None:

@@ -19,7 +19,7 @@ import sys
 import pytest
 import typer
 
-from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
+from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
 from dimos.core.packages import MODULE_OWNERS, MissingPackageError
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.get_all_blueprints import (
@@ -30,37 +30,23 @@ from dimos.robot.get_all_blueprints import (
 
 
 def test_resolve_string_blueprint():
-    bp = get_by_name("demo-mcp-stress-test")
+    bp = get_by_name("replay")
     assert bp is not None
 
 
 def test_resolve_string_module():
-    bp = get_by_name("webcam-module")
+    bp = get_by_name("memory-module")
     assert bp is not None
 
 
 def test_resolve_string_blueprint_or_exit():
-    bp = get_by_name_or_exit("demo-mcp-stress-test")
+    bp = get_by_name_or_exit("replay")
     assert bp is not None
 
 
 def test_resolve_string_module_or_exit():
-    bp = get_by_name_or_exit("webcam-module")
+    bp = get_by_name_or_exit("memory-module")
     assert bp is not None
-
-
-@pytest.mark.parametrize("lookup", [get_by_name, get_by_name_or_exit])
-def test_exported_composition_stays_unresolved(lookup) -> None:
-    blueprint = lookup("demo-capabilities")
-
-    assert isinstance(blueprint, MetaBlueprint)
-    assert {atom.module.__name__ for atom in blueprint.solidify().blueprints} == {
-        "DemoSensors",
-        "DemoRobotActions",
-        "DemoMonitoring",
-        "McpServer",
-        "Agent",
-    }
 
 
 def test_resolve_unknown_name():
@@ -124,7 +110,7 @@ def test_missing_package_is_printed_on_exit(register_import, capsys, lookup, nam
     )
 
 
-@pytest.mark.parametrize("missing", ["dimos.agents.not_there", "not_installed_here"])
+@pytest.mark.parametrize("missing", ["dimos.core.not_there", "not_installed_here"])
 def test_broken_import_keeps_the_module_name(register_import, missing) -> None:
     register_import(missing)
 

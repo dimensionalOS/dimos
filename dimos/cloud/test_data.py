@@ -540,6 +540,22 @@ def test_pull_confines_server_filename(
         assert cloud.pull(r["upload_id"]).parent == db.parent
 
 
+@pytest.mark.parametrize(
+    ("row", "tag"),
+    [
+        (
+            {"id": "abcdef1234567890", "created_at": "2026-08-30T12:00:00+00:00"},
+            "20260830-120000-abcdef12-",
+        ),
+        ({"id": "abcdef1234567890"}, "abcdef12-"),
+    ],
+    ids=["timestamped", "no-timestamp"],
+)
+def test_pull_tag_is_what_the_dataset_resolver_reads(row: dict[str, str], tag: str) -> None:
+    # dimos/memory/cli/test_dataset.py resolves files with these two names.
+    assert cd._tag(row) == tag
+
+
 def test_failed_decode_keeps_existing_dest(env: tuple[CloudData, FakeTransport, Path]) -> None:
     cloud, t, db = env
     r = cloud.upload(db)
