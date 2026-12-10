@@ -184,8 +184,6 @@ dimos/mapping/occupancy/test_path_resampling.py -> dimos.navigation.go2.replanni
 dimos/mapping/pointclouds/test_occupancy.py -> dimos.robot.unitree.go2.test_moment
 dimos/mapping/relocalization/test_blueprints.py -> dimos.experimental.robot.bosdyn.spot.replay
 dimos/mapping/test_voxels.py -> dimos.robot.unitree.go2.test_moment
-dimos/memory/test_voxel_map.py -> dimos.mapping.voxels.module
-dimos/msgs/nav_msgs/test_OccupancyGrid.py -> dimos.mapping.pointclouds.occupancy
 dimos/navigation/bench/test_driver.py -> dimos.simulation.go2_sim.world
 dimos/navigation/bench/test_driver.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_driver.py -> dimos.simulation.sim_world.body
@@ -217,7 +215,6 @@ dimos/perception/stereo/test_rgbd_mesh.py -> dimos.mapping.experimental.mesh
 dimos/perception/stereo/test_rgbd_mesh.py -> dimos.visualization.rerun.bridge
 dimos/porcelain/test_dimos.py -> dimos.agents.mcp.mcp_server
 dimos/porcelain/test_dimos.py -> dimos.agents.skills.demo_calculator_skill
-dimos/robot/assets/test_attachment.py -> dimos.manipulation.planning.groups.discovery
 dimos/simulation/engines/test_mujoco_arm_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.unitree.g1.config

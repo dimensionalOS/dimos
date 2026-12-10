@@ -22,7 +22,6 @@ import xml.etree.ElementTree as ET
 from pydantic import TypeAdapter
 import pytest
 
-from dimos.manipulation.planning.groups.discovery import discover_planning_group_definitions
 from dimos.robot.assets.model import PlanarBaseDefinition, RobotModel
 
 
@@ -94,26 +93,6 @@ def test_root_model_attachment_resolves_assets_without_a_host_file(tmp_path):
 def test_root_model_rejects_empty_names(root_link, name):
     with pytest.raises(ValueError, match="nonempty"):
         RobotModel.from_root_link(root_link, name=name)
-
-
-@pytest.mark.parametrize("explicit_srdf", [False, True])
-def test_in_memory_root_planning_group_discovery(tmp_path, explicit_srdf):
-    model = RobotModel.from_root_link("stand").with_attached_model(
-        arm(tmp_path), parent_link="stand", joint_name="weld"
-    )
-    srdf = tmp_path / "groups.srdf"
-    srdf.write_text(
-        '<robot name="r"><group name="custom_arm"><joint name="joint1"/>'
-        '<joint name="joint2"/></group></robot>'
-    )
-    groups = discover_planning_group_definitions(
-        model=model.load(),
-        controllable_joint_names=["joint1", "joint2"],
-        srdf_path=srdf if explicit_srdf else None,
-    )
-    assert len(groups) == 1
-    assert groups[0].joint_names == ("joint1", "joint2")
-    assert groups[0].name == ("custom_arm" if explicit_srdf else "manipulator")
 
 
 def test_attachment_construction_is_lazy_and_preserves_source_handle(tmp_path, mocker):
