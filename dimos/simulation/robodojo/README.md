@@ -9,21 +9,16 @@ This folder lets the dimos agent and manipulation stack drive RoboDojo's robot. 
 
 ## Status
 
-Checked without Isaac Sim: the bridge's two ends against each other on a fake eval env
-(`test_robodojo_bridge.py`), and `dimos run dual-x5-robodojo-sim` planning and moving both
-arms and a gripper through it.
+Run against RoboDojo (a2bf7a7) in its Docker image on one L4, on `stack_bowls`:
 
-**Not yet run against RoboDojo itself.** To check in the first real run:
+- The launch through `scripts/robodojo.sh eval`, the bridge, depth and the camera matrices.
+- The arm model: the grasp frames it predicts land on the grippers in Isaac's image, for
+  both arms. The camera frame is USD's (the camera looks down -z, y up).
+- Isaac runs about 4 times slower than the wall clock.
+- One full case with an agent: RoboDojo scored it 0.15 (two of three bowls stacked) at
+  the 800-step limit.
 
-- The launch through `scripts/robodojo.sh eval`, and that zenoh and msgpack import in the
-  simulator's Python.
-- Depth and the camera matrices arrive with the generated env_cfg, and the camera frame's
-  convention (assumed USD: the camera looks down -z, y up).
-- The arm model against Isaac: forward kinematics, the grasp frame, the start pose, the
-  gripper's travel in steps.
-- Isaac's speed against the wall clock, for the cases' time limits.
-
-There is no Docker image yet.
+Not checked: the other 53 tasks, the gripper's travel in steps, the wrist cameras.
 
 ## How it works
 
@@ -134,8 +129,17 @@ dimos evals run dimos.evals.suites.robodojo \
     --agent dimos.evals.agents.dimos_agent --tags robodojo_stack_bowls
 ```
 
-With RoboDojo in its Docker image (its `Dockerfile`, plus `pip install eclipse-zenoh==1.10.2
-msgpack`), keep the checkout and its assets on this machine and add:
+With RoboDojo in its Docker image, keep the checkout and its assets on this machine. On
+top of RoboDojo's own `Dockerfile` the image needs:
+
+- `eclipse-zenoh==1.10.2` and `msgpack` in the `RoboDojo` env (`pip install --no-deps`).
+- An env for XPolicyLab's policy server, which needs a newer `websockets` than Isaac Sim
+  allows: `conda create -n XPolicyLab python=3.11`, then `pip install -e XPolicyLab`.
+  Set `ROBODOJO_POLICY_ENV=XPolicyLab`.
+- `python utils/update_embodiment_config_path.py` run once in the container with the
+  assets mounted writable: it writes the `curobo.yml` files RoboDojo loads.
+
+Then:
 
 ```bash
 export ROBODOJO_LAUNCHER=$PWD/dimos/simulation/robodojo/docker_launcher.sh
