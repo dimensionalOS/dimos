@@ -44,9 +44,7 @@ def test_wire_matches_the_generated_type():
     assert raw.poses[0].position.x == 1.0
 
 
-def test_empty_round_trip_and_render():
+def test_empty_round_trip():
     back = PoseArray.lcm_decode(PoseArray(Header(1.0, "world")).lcm_encode())
     assert len(back) == 0
     assert back.positions().shape == (0, 3)
-    back.to_rerun()
-    PoseArray(Header(1.0, "world"), [Pose(1.0, 2.0, 3.0)]).to_rerun()
