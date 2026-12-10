@@ -580,7 +580,7 @@ robots:
             label: Premap (.db/.mcap)
             placeholder: /var/opt/robot/data/recordings/controller/controller_1794171225.mcap
             docs: The saved map the robot relocalizes in and whose named locations the patrol visits.
-          choices: &choices_M20Mode
+          choices: &choices_M20Mode_M20Orchestrator
             M20Mode:
               label: Robot
               description: The real M20, or the simulated one (no robot needed).
