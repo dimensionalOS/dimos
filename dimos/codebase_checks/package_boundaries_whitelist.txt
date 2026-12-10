@@ -182,10 +182,6 @@ dimos/mapping/cli/test_replay_marker.py -> dimos.navigation.go2.loop_closure.uti
 dimos/mapping/occupancy/test_path_mask.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
 dimos/mapping/occupancy/test_path_resampling.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
 dimos/mapping/relocalization/test_blueprints.py -> dimos.experimental.robot.bosdyn.spot.replay
-dimos/memory/cli/test_dataset.py -> dimos.cloud.data
-dimos/memory/cli/test_dataset.py -> dimos.robot.unitree.go2.dds.msgs.ControlEvent
-dimos/memory/cli/test_dataset.py -> dimos.robot.unitree.go2.dds.msgs.Telemetry
-dimos/memory/cli/test_dataset.py -> dimos.robot.unitree.go2.dds.store
 dimos/memory/test_replay_module.py -> dimos.robot.unitree.type.odometry
 dimos/memory/test_voxel_map.py -> dimos.mapping.voxels.module
 dimos/msgs/nav_msgs/test_OccupancyGrid.py -> dimos.mapping.pointclouds.occupancy
