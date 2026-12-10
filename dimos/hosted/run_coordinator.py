@@ -108,19 +108,21 @@ class HostedRunCoordinator:
         return found
 
 
-def serve_hosted_run_coordinator(owners: Mapping[str, str]) -> CoordinatorRPC | None:
-    """Publish a ``Coordinator`` over the fragment coordinators in ``owners``; None (with a warning) if one already answers."""
-    try:
-        served = CoordinatorRPC.serve(HostedRunCoordinator(_client_rpc(), owners))
-    except RuntimeError as error:
-        logger.warning(f"hosted run: not serving Coordinator: {error}")
-        return None
-    return served
-
-
-def _client_rpc() -> RPCSpec:
+def serve_hosted_run_coordinator(owners: Mapping[str, str]) -> Callable[[], None] | None:
+    """Publish a ``Coordinator`` over the fragment coordinators in ``owners`` and return its stop; None (with a warning) if one already answers."""
     from dimos.core.transport_factory import rpc_backend
 
-    rpc = rpc_backend()()
-    rpc.start()
-    return rpc
+    client = rpc_backend()()
+    client.start()
+    try:
+        served = CoordinatorRPC.serve(HostedRunCoordinator(client, owners))
+    except RuntimeError as error:
+        client.stop()
+        logger.warning(f"hosted run: not serving Coordinator: {error}")
+        return None
+
+    def stop() -> None:
+        served.stop()
+        client.stop()
+
+    return stop
