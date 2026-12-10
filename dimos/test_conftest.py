@@ -84,31 +84,40 @@ def test_collection_import_skips_respect_error_for_skips(
     assert "missing_ticket_010_dependency" in result.stdout
 
 
-def test_collection_skips_nested_projects_but_not_workspace_members(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "paths, collected",
+    [
+        ((), {"dimos", "experimental/gateway/tests", "packages/member/python"}),
+        (("packages", "native"), {"packages/member/python"}),
+    ],
+    ids=["testpaths", "packages and native by hand"],
+)
+def test_collection_skips_nested_projects_but_not_workspace_members(
+    tmp_path: Path, paths: tuple[str, ...], collected: set[str]
+) -> None:
     (tmp_path / "pyproject.toml").symlink_to(DIMOS_PROJECT_ROOT / "pyproject.toml")
-    member = tmp_path / "python/member"
-    isolated = member / "isolated"
-    for folder in (tmp_path / "dimos", tmp_path / "experimental/gateway/tests", member, isolated):
-        folder.mkdir(parents=True)
-        (folder / "test_it.py").write_text("def test_it():\n    assert True\n")
-    for project in (member, isolated):
-        (project / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    member = "packages/member/python"
+    # Projects with their own pyproject.toml that are not workspace members.
+    nested = ["packages/member/python/isolated", "packages/member/crates/y/py", "native/python/x"]
+    for folder in ["dimos", "experimental/gateway/tests", member, *nested]:
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "test_it.py").write_text("def test_it():\n    assert True\n")
+    for project in [member, *nested]:
+        (tmp_path / project / "pyproject.toml").write_text("[project]\nname = 'x'\n")
 
     # The subprocess disables third-party plugins, so omit their command-line options.
-    result = _collect(tmp_path, "-o", "addopts=--import-mode=importlib", "-q")
+    result = _collect(tmp_path, "-o", "addopts=--import-mode=importlib", "-q", *paths)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "dimos/test_it.py::test_it" in result.stdout
-    assert "experimental/gateway/tests/test_it.py::test_it" in result.stdout
-    assert "python/member/test_it.py::test_it" in result.stdout
-    assert "isolated/test_it.py" not in result.stdout
+    found = {line.split("::")[0] for line in result.stdout.splitlines() if "::" in line}
+    assert found == {f"{folder}/test_it.py" for folder in collected}
 
 
 def test_collection_imports_a_package_split_across_source_trees(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "pyproject.toml").symlink_to(DIMOS_PROJECT_ROOT / "pyproject.toml")
-    trees = {"root": tmp_path, "member": tmp_path / "python/member"}
+    trees = {"root": tmp_path, "member": tmp_path / "packages/member/python"}
     for name, tree in trees.items():
         package = tree / "split_package"
         package.mkdir(parents=True)
@@ -121,9 +130,9 @@ def test_collection_imports_a_package_split_across_source_trees(
     monkeypatch.setenv("PYTHONPATH", paths, prepend=os.pathsep)
 
     result = _collect(
-        tmp_path, "-o", "addopts=--import-mode=importlib", "-q", "split_package", "python"
+        tmp_path, "-o", "addopts=--import-mode=importlib", "-q", "split_package", "packages"
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "split_package/test_root.py::test_it" in result.stdout
-    assert "python/member/split_package/test_member.py::test_it" in result.stdout
+    assert "packages/member/python/split_package/test_member.py::test_it" in result.stdout

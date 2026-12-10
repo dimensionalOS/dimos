@@ -94,7 +94,7 @@ No other `pyproject.toml` of the [planned package workspace](/docs/development/p
 
 Shared fixtures and collection hooks live in the `conftest.py` at the repository root. They apply to every collected test.
 
-The root run skips a folder with its own `pyproject.toml`, such as the projects below `native/python/`. Those have their own environment and their own pytest run. The packages directly below `python/` are the exception: they are workspace members, and the root run collects them.
+The root run skips a folder with its own `pyproject.toml`, such as the projects below `native/python/`. Those have their own environment and their own pytest run. The workspace members are the exception. A member is the `python/` folder of a package, `packages/<package>/python/`, and the root run collects it. A Python project inside a crate, such as `packages/<package>/crates/<crate>/py/`, is not a member and is skipped.
 
 ## Writing tests
 
