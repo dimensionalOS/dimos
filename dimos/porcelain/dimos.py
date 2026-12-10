@@ -549,6 +549,7 @@ def _describe_module(descriptor: ModuleDescriptor) -> ModuleInfo:
         class_name=descriptor.class_name,
         qualified_path=descriptor.qualified_path,
         documentation=inspect.getdoc(module_class) if module_class is not None else None,
+        shell_helper=module_class.shell_helper if module_class is not None else None,
     )
 
 

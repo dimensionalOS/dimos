@@ -770,6 +770,8 @@ class CalibrationModule(Module):
         robot: The robot its connection deploys, from ``calibration_blueprint``; not a setting.
     """
 
+    shell_helper = "dimos.control.calibration.shell.CalibrationShell"
+
     config: CalibrationModuleConfig
     _connection: ArmConfigSpec
     joint_state: In[JointState]

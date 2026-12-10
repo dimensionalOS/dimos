@@ -26,3 +26,8 @@ all_modules: dict[str, str] = {
     "le-robot-policy-module": "dimos.imitation.policy.lerobot.module.LeRobotPolicyModule",
     "preset-buttons-module": "dimos.imitation.collection.preset_buttons.PresetButtonsModule",
 }
+
+
+all_commands: dict[str, str] = {
+    "imitation": "dimos.imitation.subcommands.imitation",
+}

@@ -15,6 +15,7 @@
 """Ownership and direct sibling requirements for the planned Python distributions."""
 
 from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 
 # Every package lists its blueprints and modules in a file of this folder, named after it.
 REGISTRY = "dimos.registry"
@@ -165,3 +166,14 @@ def installed_version(distribution: str | None) -> str | None:
         return version(distribution) if distribution else None
     except PackageNotFoundError:
         return None
+
+
+def missing_package(error: ImportError) -> str | None:
+    """The dimos package that is not installed and owns the module an import did not find."""
+    package = owner(error.name or "")
+    if package is None or installed_version(package) is not None:
+        return None
+    # Source checkouts can provide the package without distribution metadata.
+    if find_spec(f"{REGISTRY}.{package.removeprefix('dimos-')}") is not None:
+        return None
+    return package

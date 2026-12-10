@@ -14,7 +14,6 @@
 
 import difflib
 from importlib import import_module
-from importlib.util import find_spec
 import re
 from types import ModuleType
 from typing import NoReturn
@@ -22,7 +21,7 @@ from typing import NoReturn
 import typer
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
-from dimos.core.packages import REGISTRY, installed_version, owner
+from dimos.core.packages import missing_package
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.external_blueprints import (
     ExternalBlueprintError,
@@ -65,15 +64,12 @@ def _raise_unknown(name: str, candidates: list[str]) -> NoReturn:
     raise ValueError(msg)
 
 
-def _import_registered(module_path: str, entry: str) -> ModuleType:
+def import_registered(module_path: str, entry: str) -> ModuleType:
     try:
         return import_module(module_path)
     except ModuleNotFoundError as e:
-        package = owner(e.name or "")
-        if package is None or installed_version(package) is not None:
-            raise
-        # Source checkouts can provide the package without distribution metadata.
-        if find_spec(f"{REGISTRY}.{package.removeprefix('dimos-')}") is not None:
+        package = missing_package(e)
+        if package is None:
             raise
         raise MissingPackageError(
             f"{entry} needs {package}: pip install {package}", name=e.name
@@ -84,7 +80,7 @@ def get_blueprint_by_name(name: str) -> Blueprint | MetaBlueprint:
     if name not in all_blueprints:
         _raise_unknown(name, list(all_blueprints.keys()))
     module_path, attr = all_blueprints[name].split(":")
-    module = _import_registered(module_path, f"blueprint {name}")
+    module = import_registered(module_path, f"blueprint {name}")
     return getattr(module, attr)  # type: ignore[no-any-return]
 
 
@@ -107,7 +103,7 @@ def get_module_by_name(name: str) -> Blueprint:
     if name not in all_modules:
         _raise_unknown(name, list(all_modules.keys()))
     module_path, class_name = all_modules[name].rsplit(".", 1)
-    python_module = _import_registered(module_path, f"module {name}")
+    python_module = import_registered(module_path, f"module {name}")
     return getattr(python_module, class_name).blueprint()  # type: ignore[no-any-return]
 
 

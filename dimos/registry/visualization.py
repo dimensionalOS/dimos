@@ -22,3 +22,8 @@ all_modules: dict[str, str] = {
     "rerun-bridge-module": "dimos.visualization.rerun.bridge.RerunBridgeModule",
     "rerun-web-socket-server": "dimos.visualization.rerun.websocket_server.RerunWebSocketServer",
 }
+
+
+all_commands: dict[str, str] = {
+    "rerun-bridge": "dimos.visualization.subcommands.rerun_bridge",
+}

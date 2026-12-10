@@ -149,3 +149,9 @@ all_modules: dict[str, str] = {
     "x-arm-teleop-coordinator": "dimos.robot.manipulators.xarm.blueprints.teleop.XArmTeleopCoordinator",
     "x-arm-twist-coordinator": "dimos.robot.manipulators.xarm.blueprints.teleop.XArmTwistCoordinator",
 }
+
+
+all_commands: dict[str, str] = {
+    "hardware a1z": "dimos.robot.manipulators.subcommands.hardware.a1z",
+    "hardware can": "dimos.robot.manipulators.subcommands.hardware.can",
+}

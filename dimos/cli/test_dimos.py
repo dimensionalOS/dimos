@@ -28,7 +28,6 @@ from typer.testing import CliRunner
 import dimos.cli.commands.info as info
 import dimos.cli.commands.lifecycle as lifecycle
 from dimos.cli.commands.lifecycle import _with_relay_bridge
-import dimos.cli.commands.mcp as mcp
 from dimos.cli.dimos import main, normalize_argv
 import dimos.cli.spy.run_spy as run_spy
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
@@ -135,54 +134,6 @@ def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool)
     assert result.stdout.split() == ["working-directory", expected, "environment"]
 
 
-@pytest.mark.parametrize(
-    ("args", "expected"),
-    [
-        ([], {}),
-        (
-            [
-                "--arg",
-                "x=0.5",
-                "--arg",
-                "enabled=true",
-                "-a",
-                "n=3",
-                "-a",
-                "name=sample",
-                "-a",
-                "missing=null",
-            ],
-            {"x": 0.5, "enabled": True, "n": 3, "name": "sample", "missing": None},
-        ),
-    ],
-)
-def test_mcp_values_reach_adapter(
-    mocker: MockerFixture, args: list[str], expected: dict[str, Any]
-) -> None:
-    mocker.patch.object(run_registry, "list_runs", return_value=[])
-    post = mocker.patch("dimos.agents.mcp.mcp_adapter.requests.post")
-    post.return_value.json.return_value = {
-        "result": {"content": [{"type": "text", "text": "fixture result"}]}
-    }
-
-    result = CliRunner().invoke(main, ["mcp", "call", "inspect", *args])
-
-    assert result.exit_code == 0, result.output + repr(result.exception)
-    post.assert_called_once()
-    assert post.call_args.kwargs["json"]["params"] == {"name": "inspect", "arguments": expected}
-    assert "fixture result" in result.output
-
-
-def test_mcp_malformed_argument_rejected_before_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*args: Any) -> None:
-        raise AssertionError("invalid argument reached adapter")
-
-    monkeypatch.setattr(mcp, "_get_adapter", forbidden)
-    result = CliRunner().invoke(main, ["mcp", "call", "inspect", "--arg", "invalid"])
-    assert result.exit_code == 2, result.output + repr(result.exception)
-    assert "expected KEY=VALUE" in result.output
-
-
 def test_global_help_explains_dtop() -> None:
     result = CliRunner().invoke(main, ["--help"])
 
@@ -232,45 +183,6 @@ def test_show_config_redacts_secrets_including_nested_settings(mocker: MockerFix
     assert "private-" not in result.output
 
 
-def test_rerun_bridge_resolves_its_settings_like_a_blueprint_module(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import dimos.visualization.rerun.bridge as bridge
-
-    recorded: dict[str, Any] = {}
-    monkeypatch.setattr(bridge, "run_bridge", lambda **config: recorded.update(config))
-    monkeypatch.setenv("RERUNBRIDGEMODULE__HOST", "0.0.0.0")
-
-    result = CliRunner().invoke(
-        main,
-        ["rerun-bridge", "--rerun-open", "none", "--rerunbridgemodule.memory-limit", "4GB"],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert recorded == {
-        "host": "0.0.0.0",
-        "rerun_open": "none",
-        "memory_limit": "4GB",
-        "rerun_web": True,
-    }
-    help_output = CliRunner().invoke(main, ["rerun-bridge", "--help"]).output
-    assert "--rerunbridgemodule.host" in help_output
-
-
-def test_rerun_bridge_applies_global_options_given_after_the_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import dimos.visualization.rerun.bridge as bridge
-
-    seen: list[str] = []
-    monkeypatch.setattr(bridge, "run_bridge", lambda **config: seen.append(global_config.transport))
-
-    result = CliRunner().invoke(main, ["rerun-bridge", "--transport", "lcm"])
-
-    assert result.exit_code == 0, result.output
-    assert seen == ["lcm"]
-
-
 def test_run_composition_leaves_blueprint_alone_when_relay_disabled() -> None:
     class Config(ModuleConfig):
         pass
@@ -289,6 +201,25 @@ def test_run_composition_leaves_blueprint_alone_when_relay_disabled() -> None:
             local_relay=original_local_relay,
             relay_url=original_relay_url,
         )
+
+
+@pytest.mark.parametrize(
+    "flags", [{"topic_metadata": True}, {"local_relay": True}, {"relay_url": "https://relay.test"}]
+)
+def test_relay_flags_name_the_web_package_when_it_is_missing(
+    monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any]
+) -> None:
+    monkeypatch.setattr("dimos.core.packages.installed_version", lambda package: None)
+    for hidden in (
+        "dimos.web.relay_bridge.topic_descriptors",
+        "dimos.web.relay_bridge.relay_bridge_module",
+        "dimos.registry.web",
+    ):
+        monkeypatch.setitem(sys.modules, hidden, None)
+    global_config.update(**flags)
+
+    with pytest.raises(RuntimeError, match="need dimos-web: pip install dimos-web"):
+        _with_relay_bridge(RunModuleA.blueprint())
 
 
 def test_list_blueprints_groups_builtin_and_external(monkeypatch: pytest.MonkeyPatch) -> None:

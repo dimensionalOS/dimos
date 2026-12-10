@@ -56,3 +56,6 @@ all_modules: dict[str, str] = {
     "web-xr-teleop-module": "dimos.teleop.webxr.module.WebXRTeleopModule",
     "wrist-camera": "dimos.teleop.hosted.blueprints.cloudflare.WristCamera",
 }
+
+
+all_commands: dict[str, str] = {}

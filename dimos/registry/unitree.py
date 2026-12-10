@@ -87,3 +87,9 @@ all_modules: dict[str, str] = {
     "module-b": "dimos.robot.unitree.demo_error_on_name_conflicts.ModuleB",
     "unitree-skill-container": "dimos.robot.unitree.unitree_skill_container.UnitreeSkillContainer",
 }
+
+
+all_commands: dict[str, str] = {
+    "go2tool": "dimos.robot.unitree.subcommands.go2tool",
+    "hardware g1": "dimos.robot.unitree.subcommands.hardware.g1",
+}

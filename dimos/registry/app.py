@@ -31,3 +31,12 @@ all_modules: dict[str, str] = {
     "world-belief-module": "dimos.experimental.world_belief.worldbelief_module.WorldBeliefModule",
     "world-belief-recorder": "dimos.experimental.world_belief.worldbelief_recorder.WorldBeliefRecorder",
 }
+
+
+all_commands: dict[str, str] = {
+    "data": "dimos.cloud.subcommands.data",
+    "evals": "dimos.evals.subcommands.evals",
+    "login": "dimos.cloud.subcommands.login",
+    "logout": "dimos.cloud.subcommands.logout",
+    "whoami": "dimos.cloud.subcommands.whoami",
+}

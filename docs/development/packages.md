@@ -16,8 +16,7 @@ the planned distributions. The boundary test applies the map to the current chec
    `dimos/registry/<package>.py`. It lists the package's blueprints, modules and commands.
    Core lists the folder. Core never imports a package by name. A command is a file in the
    package's `subcommands/` folder. Packages from outside the repository keep the
-   `dimos.blueprints` entry points. The `subcommands/` folders do not exist yet. Until they
-   do, add commands the way you do today.
+   `dimos.blueprints` entry points.
 6. `@skill` is part of core, so any package can offer skills without the agent. The general
    skill containers in `dimos/agents/skills/` stay in `dimos-agents` and use the capabilities
    they wrap as optional siblings.
@@ -123,12 +122,12 @@ needs an exact file and imported module in the
 Remove the entry when its last matching import disappears. Source and test debt
 are listed separately. Review each optional sibling entry under rule 9.
 
-## The blueprint registry
+## The registry
 
-Each package lists its blueprints and modules in a generated file,
+Each package lists its blueprints, modules and CLI commands in a generated file,
 `dimos/registry/<name>.py`, named after the package without `dimos-`, such as `mapping.py`
 or `app.py`. The generator gives every name to the package that owns its file by the map.
-Run it after adding or renaming a blueprint or module:
+Run it after adding or renaming a blueprint, a module or a command file:
 
 ```bash
 uv run pytest dimos/robot/test_all_blueprints_generation.py
@@ -142,6 +141,40 @@ uv run pytest dimos/robot/test_all_blueprints_generation.py
   `blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents`.
 - All packages of an install have one version. The merge stops when an installed package
   has another version than `dimos-core`.
+
+## CLI commands
+
+A package keeps its commands in a folder called `subcommands/`, one file per command.
+
+| File | Command |
+|---|---|
+| `dimos/mapping/subcommands/map.py` | `dimos map` |
+| `dimos/agents/subcommands/agent_send.py` | `dimos agent-send` |
+| `dimos/robot/unitree/subcommands/hardware/g1.py` | `dimos hardware g1` |
+
+To add a command, add the file and run the generator. It lists the file in `all_commands`
+of the package's registry file. No other file changes.
+
+- The file name is the command name, with `_` for `-`. A name that is a Python keyword
+  gets a trailing `_`: `global_.py` is the command `global`.
+- The file defines `main`, a command function, or `app`, a Typer app. An `app` with one
+  command and no callback is that command, as in Typer itself. Use it when the command
+  needs settings such as `allow_extra_args`, and pass them to `@app.command(...)`.
+- The file is wiring. It imports the code of the command and exposes it. Code that is more
+  than that sits elsewhere in the package.
+- A folder nests the command below a group that exists. `hardware/g1.py` goes below the
+  `hardware` group of core.
+- If a group already has a command or subgroup with that name, the CLI keeps it and
+  prints a warning naming the skipped plugin.
+- A folder cannot sit next to a file of the same name, such as `map.py` and `map/`.
+  Python finds the file first. So a package adds the commands below its own group in the
+  group's file. A folder is for the group of another package.
+- Every `.py` file in the folder is a command, apart from `test_*.py` and `conftest.py`.
+- A command that fails to import stays in `dimos --help`. It prints the import error when
+  it is called.
+
+`dimos/cli/dimos.py` registers the commands of core and nothing else. A
+[test](/dimos/cli/test_plugins.py) holds the list.
 
 ## Finding the code
 

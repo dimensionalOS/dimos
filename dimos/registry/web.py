@@ -23,3 +23,6 @@ all_modules: dict[str, str] = {
     "topic-metadata-module": "dimos.web.relay_bridge.topic_descriptors.TopicMetadataModule",
     "websocket-vis-module": "dimos.web.websocket_vis.websocket_vis_module.WebsocketVisModule",
 }
+
+
+all_commands: dict[str, str] = {}

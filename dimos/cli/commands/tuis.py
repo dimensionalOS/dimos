@@ -49,22 +49,6 @@ def lcmspy(ctx: typer.Context) -> None:
     spy_main()
 
 
-def agentspy(ctx: typer.Context) -> None:
-    """Agent spy tool for monitoring agents."""
-    from dimos.cli.agentspy.agentspy import main as agentspy_main
-
-    sys.argv = ["agentspy", *ctx.args]
-    agentspy_main()
-
-
-def humancli(ctx: typer.Context) -> None:
-    """Interface interacting with agents."""
-    from dimos.cli.human.humanclianim import main as humancli_main
-
-    sys.argv = ["humancli", *ctx.args]
-    humancli_main()
-
-
 def top(ctx: typer.Context) -> None:
     """Live resource monitor TUI."""
     from dimos.cli.dtop import main as dtop_main

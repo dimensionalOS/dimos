@@ -14,8 +14,9 @@
 
 """Assembly of the `dimos` CLI: the root typer app and every command registration.
 
-The commands themselves live in dimos.cli.commands; this module only wires them
-up, in the order that defines `dimos --help`.
+Core's own commands live below dimos.cli and are wired up here, in the order that
+defines `dimos --help`. Every other command is a file in the `subcommands/` folder of
+its package and comes in through the registry. A test keeps it so.
 """
 
 from __future__ import annotations
@@ -53,28 +54,17 @@ if "PYTEST_VERSION" not in os.environ:
     load_cli_dotenv()
 
 from dimos.cli.cache import app as cache_app
-from dimos.cli.can import app as can_app
-from dimos.cli.cloud import login as cloud_login, logout as cloud_logout, whoami as cloud_whoami
-from dimos.cli.commands.agent import agent_app
-from dimos.cli.commands.apriltag import apriltag
-from dimos.cli.commands.cameracalibrate import cameracalibrate
-from dimos.cli.commands.data import data_app
 from dimos.cli.commands.docs import docs
 from dimos.cli.commands.global_options import create_dynamic_callback
 from dimos.cli.commands.graph import graph
 from dimos.cli.commands.host import host_app
-from dimos.cli.commands.imitation import imitation_app
 from dimos.cli.commands.info import list_blueprints, show_config
 from dimos.cli.commands.lifecycle import log_cmd, restart, run, status, stop
-from dimos.cli.commands.map import map_app
-from dimos.cli.commands.mcp import agent_send_cmd, mcp_app
-from dimos.cli.commands.rerun_bridge import rerun_bridge_cmd
 from dimos.cli.commands.topic import topic_app
-from dimos.cli.commands.tuis import agentspy, humancli, lcmspy, spy, top
-from dimos.cli.hardware_cli import app as hardware_app
+from dimos.cli.commands.tuis import lcmspy, spy, top
+from dimos.cli.plugins import add_commands
 from dimos.cli.shell import shell
-from dimos.cli.vqa import app as vqa_app
-from dimos.robot.unitree.go2.cli.go2tool import app as go2tool_app
+from dimos.robot.all_blueprints import all_commands
 
 main = typer.Typer(
     help="Dimensional CLI",
@@ -107,56 +97,34 @@ def cli_main() -> None:
 
 
 main.callback()(create_dynamic_callback())  # type: ignore[no-untyped-call]
-hardware_app.add_typer(can_app, name="can")
-main.add_typer(hardware_app, name="hardware")
-main.add_typer(data_app, name="data")
-main.add_typer(go2tool_app, name="go2tool")
+# The packages put the tools for their hardware below this group.
+main.add_typer(
+    typer.Typer(help="Diagnose and configure robot hardware", no_args_is_help=True),
+    name="hardware",
+)
 main.command()(shell)
 main.add_typer(cache_app, name="cache")
-main.command("login")(cloud_login)
-main.command("logout")(cloud_logout)
-main.command("whoami")(cloud_whoami)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(run)
 main.command()(status)
 main.command()(stop)
 main.command("log")(log_cmd)
-main.add_typer(mcp_app, name="mcp")
 main.add_typer(host_app, name="host")
-main.add_typer(agent_app, name="agent")
-main.command("agent-send")(agent_send_cmd)
 main.command()(restart)
 main.command()(show_config)
 main.command(name="list")(list_blueprints)
 main.command()(graph)
 main.command()(docs)
-main.add_typer(imitation_app, name="imitation")
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(spy)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(lcmspy)
-main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(agentspy)
-main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(humancli)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(top)
 main.add_typer(topic_app, name="topic")
-main.add_typer(map_app, name="map")
-
-from dimos.navigation.bench.cli import app as nav_bench_app
-
-main.add_typer(nav_bench_app, name="nav-bench")
 
 from dimos.memory.cli.app import mem_app
 
 main.add_typer(mem_app, name="mem")
 
-from dimos.evals.cli import app as evals_app
-
-evals_app.add_typer(vqa_app, name="vqa")
-main.add_typer(evals_app, name="evals")
-
-main.command()(cameracalibrate)
-main.command()(apriltag)
-main.command(
-    name="rerun-bridge", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
-)(rerun_bridge_cmd)
-
+# What the other packages bring, from their subcommands/ folders.
+add_commands(main, all_commands)
 
 if __name__ == "__main__":
     cli_main()
