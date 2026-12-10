@@ -18,7 +18,7 @@ from typer.testing import CliRunner
 
 import dimos.cli.commands.lifecycle as lifecycle
 from dimos.cli.dimos import main
-from dimos.cli.testing import RunModuleA
+from dimos.cli.run_test_support import RunModuleA
 from dimos.robot.manipulators.a1z.connection import A1ZConnection
 from dimos.robot.manipulators.a750.connection import A750Connection
 from dimos.robot.manipulators.piper.connection import PiperConnection
