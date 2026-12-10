@@ -257,6 +257,7 @@ async fn exited(pid: i32) {
 }
 
 /// Whether the process has exited and only waits for its parent to collect it.
+#[cfg(target_os = "linux")]
 fn is_zombie(pid: i32) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
         return false;
@@ -264,6 +265,24 @@ fn is_zombie(pid: i32) -> bool {
     // The state follows the name, which is in parentheses and may itself hold any character.
     stat.rsplit_once(") ")
         .is_some_and(|(_, state)| state.starts_with('Z'))
+}
+
+/// Whether the process has exited and only waits for its parent to collect it.
+#[cfg(target_os = "macos")]
+fn is_zombie(pid: i32) -> bool {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // The kernel looks among the zombies only when the argument is not zero.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            1,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    read == size && unsafe { info.assume_init() }.pbi_status == libc::SZOMB
 }
 
 fn megabytes(bytes: u64) -> f64 {

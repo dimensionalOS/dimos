@@ -71,8 +71,7 @@ class RecorderBinaryConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/experimental/memory/transport_recorder"
 
 
-# The kernel keeps the first 15 characters of a process's name, and psutil gives the rest only when it can.
-_PROCESS_NAME = Path(RecorderBinaryConfig.model_fields["executable"].default).name[:15]
+_EXECUTABLE_NAME = Path(RecorderBinaryConfig.model_fields["executable"].default).name
 
 
 def check_rust_recording(g: GlobalConfig = global_config) -> None:
@@ -230,10 +229,11 @@ def _alive(recorder: RecorderEntry) -> bool:
     if not is_pid_alive(recorder.pid):
         return False
     try:
-        name: str = psutil.Process(recorder.pid).name()
-        return name.startswith(_PROCESS_NAME)
+        command = psutil.Process(recorder.pid).cmdline()
     except psutil.Error:
         return False
+    # The executable comes first, or second behind the interpreter that runs it.
+    return any(Path(argument).name == _EXECUTABLE_NAME for argument in command[:2])
 
 
 def recorder_state(recorder: RecorderEntry) -> RecorderState:
