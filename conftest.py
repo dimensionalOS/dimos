@@ -94,6 +94,9 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.coordination.process_lifecycle import spawn_watchdog
 from dimos.utils.testing.waiting import retry_until as _retry_until, wait_until as _wait_until
 
+# Fixtures that the tests of more than one package use.
+pytest_plugins = ["dimos.cli.testing"]
+
 # The first tqdm bar constructed in the process spawns a TMonitor daemon thread that lives until
 # interpreter exit. If that first bar happens inside a test, monitor_threads flags it as a leak. The
 # monitor only re-tunes miniters for smooth interactive rendering, so disable it for tests.
