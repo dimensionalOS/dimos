@@ -12,13 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
+import runpy
 import subprocess
 import sys
 
-from dimos.core.coordination.blueprints import Blueprint
-from dimos.core.coordination.module_coordinator import _log_blueprint_graph
-from dimos.core.module import Module
-from dimos.visualization.rerun.constants import RERUN_BRIDGE_MODULE
+import pytest
+
+from dimos.visualization.vis_module import vis_module
 
 
 def test_a_blueprint_runs_without_the_viewer() -> None:
@@ -31,17 +32,15 @@ def test_a_blueprint_runs_without_the_viewer() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_the_coordinator_finds_the_bridge_by_its_class_name(mocker) -> None:
-    bridge = type(RERUN_BRIDGE_MODULE, (Module,), {})
-    blueprint = Blueprint.create(bridge)
-    coordinator = mocker.Mock()
-    mocker.patch("shutil.which", return_value="/usr/bin/dot")
+def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None:
+    (tmp_path / "rerun.py").touch()
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, "rerun", raising=False)
+    monkeypatch.setitem(sys.modules, "dimos.visualization.rerun.bridge", None)
 
-    _log_blueprint_graph(blueprint, coordinator)
+    # The viewer default is chosen when GlobalConfig is defined.
+    config = runpy.run_path(str(Path(__file__).with_name("global_config.py")))["GlobalConfig"]
 
-    coordinator.get_instance.assert_called_once_with(bridge.name)
-    dot_code, module_names = (
-        coordinator.get_instance.return_value.log_blueprint_graph.call_args.args
-    )
-    assert RERUN_BRIDGE_MODULE in dot_code
-    assert module_names == [RERUN_BRIDGE_MODULE]
+    assert config.model_fields["viewer"].default == "none"
+    with pytest.raises(ImportError, match="needs the visualization extra"):
+        vis_module("rerun")
