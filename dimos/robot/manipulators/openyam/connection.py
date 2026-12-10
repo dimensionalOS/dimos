@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
+import math
 import time
 from typing import Any, Literal
 import uuid
@@ -71,6 +73,20 @@ _JAW = "joint7"
 REFERENCE_TIMEOUT = 0.10
 # Keep accepting the pre-URDF base label for existing typed publishers.
 _LEGACY_TCP_REFERENCE_FRAME = "openyam_base"
+# A joint reference this close to the one that took over from the EE stream is
+# still that hold: about three encoder counts, far below one tick of a real move.
+_HOLD_TOLERANCE = 1e-3
+# An arm this close to the hold stands on it (about 2 mm at the tip): the hold
+# of a still arm is within 2e-3 rad of it, the hold of a moving one 2e-2 or more.
+_HOLD_SETTLED = 5e-3
+# The actor stands a few millimetres and degrees off a pose target it holds. An
+# EE target this close to the TCP pose of the hold is that same place.
+_HOLD_REACH = 0.005
+_HOLD_TURN = math.cos(math.radians(5.0) / 2)
+
+
+def _on_hold(q: Vector, hold: Vector, tolerance: float = _HOLD_TOLERANCE) -> bool:
+    return max(abs(a - b) for a, b in zip(q, hold, strict=True)) <= tolerance
 
 
 class OpenYamPolicyArm(DamiaoArm):
@@ -143,6 +159,10 @@ class OpenYamConnection(DamiaoConnection):
         self._policy_write_until: float | None = None
         self._last_submitted: Goal | None = None
         self._idle_goal: Goal | None = None
+        self._tcp_pose: Callable[[Vector], Vector] | None = None
+        # The joint hold that took over from the EE stream and the EE target the
+        # actor gets for it, while that hold lasts.
+        self._hold: tuple[Vector, Vector] | None = None
 
     @property
     def _uses_policy(self) -> bool:
@@ -174,13 +194,14 @@ class OpenYamConnection(DamiaoConnection):
         fk = PinocchioFK(
             self.config.model, OPENYAM_ARM_JOINTS, self.robot.base_link, (OPENYAM_POLICY_TCP,)
         )
+        self._tcp_pose = lambda q: fk.xyz_wxyz(q, OPENYAM_POLICY_TCP)
         self._tracker = PolicyTracker(
             PolicyTrackerConfig(
                 dof=len(OPENYAM_ARM_JOINTS),
                 history_len=16,
                 period=0.020,
                 joint_bounds=self._bounds,
-                fk=lambda q: fk.xyz_wxyz(q, OPENYAM_POLICY_TCP),
+                fk=self._tcp_pose,
                 model_uri=self.config.model_uri,
                 expected_sha256=self.config.model_sha256,
             ),
@@ -354,6 +375,7 @@ class OpenYamConnection(DamiaoConnection):
             tracker.offer(self._idle_goal)
             return
         old = self._selected
+        goal = self._hold_as_ee_locked(goal, old)
         session = (
             old.session
             if old is not None
@@ -369,8 +391,83 @@ class OpenYamConnection(DamiaoConnection):
         self._selected = replace(goal, session=session, history_session=history_session)
         tracker.offer(self._selected)
 
+    def _hold_as_ee_locked(
+        self, goal: JointGoal | PoseGoal | PositionGoal, old: Goal | None
+    ) -> JointGoal | PoseGoal | PositionGoal:
+        """Give the actor the joint hold that follows EE control as an EE goal.
+
+        When the EE stream ends, the coordinator's joint reference takes over:
+        a constant hold. Switching the actor to joint mode there makes the arm
+        swing, so while that reference stays put the actor keeps the kind of
+        goal it had. Its target is the TCP pose of the hold; when the arm
+        already stands on the hold and the EE target it had is that same place,
+        it keeps that target, so that nothing moves. The goal carries the joint
+        reference's issue time and deadline, so the hold lives exactly as long
+        as the coordinator keeps sending it. A reference that moves away is a
+        real joint command and goes to the actor as such from then on.
+        """
+        hold, self._hold = self._hold, None
+        if (
+            self.config.priority != "ee"
+            or self._tcp_pose is None
+            or not isinstance(goal, JointGoal)
+            or old is None
+            or isinstance(old, JointGoal)
+        ):
+            return goal
+        if hold is None:
+            # Start only straight from a live EE goal, not from an idle gap.
+            if self._idle_goal is not None:
+                return goal
+            pose = self._tcp_pose(goal.target)
+            if isinstance(old, PositionGoal):
+                # Position mode conditions on the grip anchor orientation: keep it.
+                pose = (*pose[:3], *old.target[3:])
+            sample = self._sample
+            if (
+                sample is not None
+                and _on_hold(sample.q, goal.target, _HOLD_SETTLED)
+                and math.dist(old.target[:3], pose[:3]) <= _HOLD_REACH
+                and abs(sum(a * b for a, b in zip(old.target[3:], pose[3:], strict=True)))
+                >= _HOLD_TURN
+            ):
+                pose = old.target
+            hold = (goal.target, pose)
+        elif not _on_hold(goal.target, hold[0]):
+            return goal
+        self._hold = hold
+        kind = PositionGoal if isinstance(old, PositionGoal) else PoseGoal
+        return kind("", goal.issued_at, goal.deadline, hold[1])
+
+    def _hand_over_write_locked(self, now: float) -> bool:
+        """Move the write window from an ended EE stream to the fresh joint reference.
+
+        The window follows the last submitted goal, so it closes together with
+        the last EE goal even while the coordinator's joint reference is fresh
+        and about to take over. Halting there would drop the actor's history
+        for a reference that is accepted a moment later anyway. Once per EE
+        stream, the window moves to that reference's own issue time instead; it
+        is not extended again until the actor writes.
+        """
+        joint, old = self._joint_goal, self._selected
+        if (
+            self.config.priority != "ee"
+            or self._hold is not None
+            or self._idle_goal is not None
+            or old is None
+            or isinstance(old, JointGoal)
+            or now < old.deadline
+            or joint is None
+            or now >= joint.deadline
+        ):
+            return False
+        self._policy_write_until = joint.issued_at + self.config.deadman_timeout_s
+        return True
+
     def _expire_write_locked(self, now: float) -> bool:
         if self._policy_write_until is None or now < self._policy_write_until:
+            return False
+        if self._hand_over_write_locked(now):
             return False
         self.halt()
         return True
@@ -426,6 +523,7 @@ class OpenYamConnection(DamiaoConnection):
         self._joint_goal = self._ee_goal = self._selected = None
         self._last_submitted = self._idle_goal = None
         self._policy_write_until = None
+        self._hold = None
 
     def halt(self) -> None:
         # Fence inference before the stock measured hold. Disable on hold failure.
