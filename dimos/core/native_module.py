@@ -506,6 +506,13 @@ class NativeModule(Module):
             stdin_blob = self._stdin_blob(topics)
             self._launch(self._argv(topics), stdin_blob)
             self._await_registration(registrations)
+        except BaseException:
+            # A process that failed its registration is never kept, so a retry relaunches it.
+            self._end_process()
+            with self._stop_lock:
+                # Only the process ended; the module's own stop() still has to run.
+                self._stopping = False
+            raise
         finally:
             unsubscribe()
             register.stop()
@@ -560,21 +567,26 @@ class NativeModule(Module):
             raise TimeoutError(f"[{self._module_label}] did not register in {timeout}s") from None
         if registration is None:
             raise RuntimeError(f"[{self._module_label}] exited before it registered")
-        self._registered = True
         served = sorted(registration["rpcs"])
         if served != self.native_rpc_names():
             raise RuntimeError(
                 f"[{self._module_label}] serves rpcs {served}, "
                 f"but its @native_rpc methods are {self.native_rpc_names()}"
             )
+        self._registered = True
 
     @rpc
     def stop(self) -> None:
+        if self._end_process():
+            super().stop()
+
+    def _end_process(self) -> bool:
+        """Stop the process; False when another stop is already doing it."""
         # Capture refs under lock, but signal/wait/join outside it to avoid
         # deadlocking with the watchdog's own stop() call.
         with self._stop_lock:
             if self._stopping:
-                return
+                return False
             self._stopping = True
             proc = self._process
             watchdog = self._watchdog
@@ -630,8 +642,7 @@ class NativeModule(Module):
         with self._stop_lock:
             self._watchdog = None
             self._process = None
-
-        super().stop()
+        return True
 
     def _watch_process(self) -> None:
         proc = self._process

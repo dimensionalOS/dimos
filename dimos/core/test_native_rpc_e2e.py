@@ -91,15 +91,15 @@ def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator
     module = Counter(
         executable=str(counter_binary), stop_marker=str(stop_marker), instance_name="counter"
     )
-    # As the coordinator does: build() launches the process, whose own start rpc it then calls.
-    module.build()
-    client = rpc_backend()()
-    client.start()
     try:
-        client.call_sync("counter/start", ((), {}))
-    finally:
-        client.stop()
-    try:
+        # As the coordinator does: build() launches the process, whose own start rpc it then calls.
+        module.build()
+        client = rpc_backend()()
+        client.start()
+        try:
+            client.call_sync("counter/start", ((), {}))
+        finally:
+            client.stop()
         yield module
     finally:
         module.stop()
@@ -142,6 +142,9 @@ def test_start_raises_when_the_rpcs_registered_differ_from_the_stubs(
 ) -> None:
     module = CounterMissingAStub(executable=str(counter_binary), stop_marker=str(stop_marker))
     try:
+        with pytest.raises(RuntimeError, match="serves rpcs"):
+            module.start()
+        # A retry relaunches and checks again, never reusing the process that failed.
         with pytest.raises(RuntimeError, match="serves rpcs"):
             module.start()
     finally:
