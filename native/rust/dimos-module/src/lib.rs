@@ -40,13 +40,8 @@ pub use nalgebra;
 // The launch line a module trait reads, as `ModuleTrait::from_launch` takes it.
 pub use serde_json;
 
-// `lcm_msgs`: the messages dimos-module's APIs take (tf, point clouds, stamps, hardware file requests); module crates re-export these.
-dimos_module_macros::__dimos_module_messages!(
-    sensor_msgs::PointCloud2,
-    std_msgs::String,
-    std_msgs::Time,
-    tf2_msgs::TFMessage
-);
+// Builds and exports lcm_msgs
+dimos_module_macros::__dimos_module_messages!();
 
 /// For code `messages!` generates.
 #[doc(hidden)]

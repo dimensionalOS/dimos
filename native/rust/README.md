@@ -6,17 +6,15 @@
 - **`dimos-usd`**: USD layer work on files only: namespacing, tf frame names, composing hardware USDs.
 - **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate.
 
-Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `<dir>/<pkg>/<Type>.lcm` at compile time, where `dir` is the repo's `dimos/messages` relative to the crate's `Cargo.toml`. In a Nix build the module's flake lays out the crate and those files as in the repo, so the same path works: one `lcm-<pkg>-<Type>` input per file the crate uses (included types too), pinned to a raw GitHub URL that `bin/relock-shared-flakes` moves when the file changes. Call it once at the crate root; its packages land under `crate::lcm_msgs`, e.g. `crate::lcm_msgs::geometry_msgs`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::lcm_msgs`.
+Every dimos message is a type in `dimos_module::lcm_msgs`, one module per package, e.g. `dimos_module::lcm_msgs::geometry_msgs::Twist`. dimos-module generates them at compile time from the `dimos/messages/<pkg>/<Type>.lcm` files of its own checkout, so a module gets the definitions of the dimos-module revision it pins.
 
 ```rust
-dimos_module::messages!(dir = "../../../messages", geometry_msgs::Twist, nav_msgs::Odometry);
-
-use crate::lcm_msgs::geometry_msgs::Twist;
+use dimos_module::lcm_msgs::geometry_msgs::Twist;
 ```
 
 ### Your own messages
 
-A module outside this repo can define its own messages in .lcm files next to its crate and list their paths (relative to the crate's `Cargo.toml`) in the same call. They may use any package name and any dimos message as a field type; files listed together can use each other's types.
+A module can define its own messages in .lcm files next to its crate and list their paths (relative to the crate's `Cargo.toml`) in `dimos_module::messages!`, called once at the crate root. Their packages land under `crate::lcm_msgs`. They may use any package name and any dimos message as a field type; files listed together can use each other's types.
 
 ```lcm
 // msgs/Waypoint.lcm
@@ -31,7 +29,7 @@ struct Waypoint
 ```
 
 ```rust
-dimos_module::messages!(dir = "../dimos/dimos/messages", geometry_msgs::Twist, "msgs/Waypoint.lcm");
+dimos_module::messages!("msgs/Waypoint.lcm");
 
 use crate::lcm_msgs::my_robot_msgs::Waypoint;
 ```
@@ -41,9 +39,7 @@ A type with the same `package.Name` as a dimos message is a compile error.
 ## Writing a module
 
 ```rust
-dimos_module::messages!(dir = "../../../messages", geometry_msgs::Twist);
-
-use crate::lcm_msgs::geometry_msgs::Twist;
+use dimos_module::lcm_msgs::geometry_msgs::Twist;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 
 #[native_config]

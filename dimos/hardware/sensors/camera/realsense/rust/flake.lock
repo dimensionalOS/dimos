@@ -199,54 +199,6 @@
         "type": "github"
       }
     },
-    "lcm-sensor_msgs-CameraInfo": {
-      "flake": false,
-      "locked": {
-        "narHash": "sha256-3yhNkI3kI8pRan911rjYPsDfv9Jdia/OhQUGx6poljg=",
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/CameraInfo.lcm"
-      },
-      "original": {
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/CameraInfo.lcm"
-      }
-    },
-    "lcm-sensor_msgs-Image": {
-      "flake": false,
-      "locked": {
-        "narHash": "sha256-O47PAnTJGRIAe9u4ywhAuFW68Tfb8yT7OOaREpyU0+k=",
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"
-      },
-      "original": {
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"
-      }
-    },
-    "lcm-sensor_msgs-Imu": {
-      "flake": false,
-      "locked": {
-        "narHash": "sha256-NHjqbQnOo+ArgvATWhN+z+zXtkhm0FWnp+2S1eoR/c8=",
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Imu.lcm"
-      },
-      "original": {
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Imu.lcm"
-      }
-    },
-    "lcm-sensor_msgs-RegionOfInterest": {
-      "flake": false,
-      "locked": {
-        "narHash": "sha256-0aaXRTz7r0WAo7LR4Ry9tDcAQ6/GaAk0Ll4O2K1C4tU=",
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
-      },
-      "original": {
-        "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
-      }
-    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -340,10 +292,6 @@
       "inputs": {
         "crate2nix": "crate2nix",
         "flake-utils": "flake-utils",
-        "lcm-sensor_msgs-CameraInfo": "lcm-sensor_msgs-CameraInfo",
-        "lcm-sensor_msgs-Image": "lcm-sensor_msgs-Image",
-        "lcm-sensor_msgs-Imu": "lcm-sensor_msgs-Imu",
-        "lcm-sensor_msgs-RegionOfInterest": "lcm-sensor_msgs-RegionOfInterest",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }

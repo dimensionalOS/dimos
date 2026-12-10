@@ -13,35 +13,22 @@
     dimos-local-planner.inputs.nix-filter.follows = "nix-filter";
     dimos-local-planner.inputs.flake-utils.follows = "flake-utils";
     dimos-local-planner.inputs.crate2nix.follows = "crate2nix";
-    # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-std_msgs-Bool = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/std_msgs/Bool.lcm"; flake = false; };
   };
 
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, dimos-local-planner, ... }@inputs:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, dimos-local-planner }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         name = "dimos-trajectory-follower";
-        here = "dimos/navigation/trajectory_follower/rust";
+        here = "navigation/trajectory_follower/rust";
 
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
-        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
-        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
-          let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
-          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
-        # The two crates and the .lcm files at their repo-relative places, so the path dependency and messages!' dir resolve.
+        # The two crates at the same relative places as in the repo, so the path dependency resolves.
         src = pkgs.runCommand "${name}-src" { } ''
-          mkdir -p $out/${here} $out/dimos/navigation/local_planner
+          mkdir -p $out/${here} $out/navigation/local_planner
           cp -r ${own}/. $out/${here}
-          cp -r ${dimos-local-planner} $out/dimos/navigation/local_planner/rust
-          chmod -R u+w $out
-          ${addMessages "$out/dimos/messages" inputs}
-          ${addMessages "$out/dimos/messages" dimos-local-planner.inputs}
+          cp -r ${dimos-local-planner} $out/navigation/local_planner/rust
         '';
-        # messages!' dir points outside a crate's folder, so these crates build from the whole src.
-        wholeSrc = { ${name} = here; dimos-local-planner = "dimos/navigation/local_planner/rust"; };
-        fromWholeSrc = crate: pkgs.lib.optionalAttrs (wholeSrc ? ${crate.crateName}) { inherit src; workspace_member = wholeSrc.${crate.crateName}; };
         generated = crate2nix.tools.${system}.generatedCargoNix {
           inherit name src;
           cargoToml = "${here}/Cargo.toml";
@@ -55,7 +42,7 @@
             # stabby-macros writes the builder's core count (NUM_JOBS) into its code; one value makes every machine's copy match.
             (cratePkgs.buildRustCrate.override {
               defaultCrateOverrides = cratePkgs.defaultCrateOverrides // { stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; }; };
-            }) (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs
+            }) (crate // pkgs.lib.optionalAttrs
               (mode != null && builtins.elem crate.crateName ours)
               ({
                 release = false;

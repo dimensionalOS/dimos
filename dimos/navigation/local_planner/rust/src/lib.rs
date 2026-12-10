@@ -16,22 +16,6 @@
 //! no threads), budgeted for one core on a shared RK3588.
 //! The algorithm is planner.rs.
 
-#[cfg(feature = "module")]
-dimos_module::messages!(
-    dir = "../../../messages",
-    geometry_msgs::Point,
-    geometry_msgs::Pose,
-    geometry_msgs::PoseStamped,
-    geometry_msgs::Quaternion,
-    geometry_msgs::Twist,
-    geometry_msgs::Vector3,
-    nav_msgs::Path,
-    sensor_msgs::PointCloud2,
-    sensor_msgs::PointField,
-    std_msgs::Header,
-    std_msgs::Time
-);
-
 pub mod clearance;
 pub mod emb;
 pub mod geom;
