@@ -50,6 +50,9 @@ pub(crate) struct TfDecl {
     pub(crate) frames: BTreeMap<String, String>,
     /// (parent frame id, child frame id) for every edge the module publishes.
     pub(crate) edges: Vec<(String, String)>,
+    /// Edges its publishes silently leave out instead of refusing (a hardware module's moving joints publish_dynamic_tf does not name).
+    #[serde(default)]
+    pub(crate) dropped_edges: Vec<(String, String)>,
     /// The module opted out: its tf publishes any edge and looks up any frame.
     pub(crate) skip_tf_checks: bool,
 }
@@ -104,10 +107,11 @@ impl std::ops::Index<&str> for Frames {
     }
 }
 
-/// What a checked tf handle refuses: any edge outside `edges`, any lookup outside `frames`.
+/// What a checked tf handle refuses: any edge outside `edges`, any lookup outside `frames`; it leaves out `dropped`.
 #[derive(Debug)]
 struct Checks {
     edges: HashSet<(String, String)>,
+    dropped: HashSet<(String, String)>,
     frames: HashSet<String>,
 }
 
@@ -116,6 +120,7 @@ impl Checks {
         (!decl.skip_tf_checks).then(|| {
             Arc::new(Self {
                 edges: decl.edges.iter().cloned().collect(),
+                dropped: decl.dropped_edges.iter().cloned().collect(),
                 frames: decl.frames.values().cloned().collect(),
             })
         })
@@ -507,6 +512,23 @@ impl Tf {
     /// The transforms also feed the local graph, so a lookup right after sees
     /// them without waiting for the transport round trip.
     pub async fn publish(&self, transforms: &[Transform]) -> io::Result<()> {
+        let kept: Vec<Transform>;
+        let mut transforms = transforms;
+        // A checked module's dropped edges are left out, silently.
+        if let Some(checks) = self.checks.as_ref().filter(|c| !c.dropped.is_empty()) {
+            let dropped = |t: &Transform| {
+                checks
+                    .dropped
+                    .contains(&(t.parent.clone(), t.child.clone()))
+            };
+            if transforms.iter().any(dropped) {
+                kept = transforms.iter().filter(|t| !dropped(t)).cloned().collect();
+                if kept.is_empty() {
+                    return Ok(());
+                }
+                transforms = &kept;
+            }
+        }
         // A checked tf or hardware module refuses the whole message if any edge is undeclared.
         if let Some(checks) = &self.checks {
             if let Some(t) = transforms
@@ -1493,6 +1515,7 @@ mod tests {
                 .map(|(role, id)| (role.to_string(), id.to_string()))
                 .collect(),
             edges: vec![("world".to_string(), "go2/base_link".to_string())],
+            dropped_edges: vec![("go2/base_link".to_string(), "go2/wheel".to_string())],
             skip_tf_checks,
         };
         let (tx, rx) = mpsc::channel(8);
@@ -1514,6 +1537,23 @@ mod tests {
             .await
             .expect("a declared edge publishes");
         assert!(rx.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_checked_tf_leaves_out_a_dropped_edge_silently() {
+        let (tf, mut rx) = checked_tf(false);
+        let wheel = Transform::new("go2/base_link", "go2/wheel", 1.0, Isometry3::identity());
+        tf.publish(std::slice::from_ref(&wheel))
+            .await
+            .expect("a dropped edge is not an error");
+        assert!(rx.try_recv().is_err());
+
+        let declared = Transform::new("world", "go2/base_link", 1.0, Isometry3::identity());
+        tf.publish(&[wheel, declared])
+            .await
+            .expect("the rest publishes");
+        let sent = crate::lcm_msgs::tf2_msgs::TFMessage::decode(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(sent.transforms.len(), 1);
     }
 
     #[test]

@@ -22,6 +22,7 @@
     lcm-nav_msgs-Odometry = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/nav_msgs/Odometry.lcm"; flake = false; };
     lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
     lcm-sensor_msgs-Imu = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/Imu.lcm"; flake = false; };
+    lcm-sensor_msgs-JointState = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/JointState.lcm"; flake = false; };
     lcm-sensor_msgs-NavSatStatus = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/NavSatStatus.lcm"; flake = false; };
     lcm-sensor_msgs-PointCloud2 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointCloud2.lcm"; flake = false; };
     lcm-sensor_msgs-PointField = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointField.lcm"; flake = false; };
@@ -90,6 +91,8 @@
                     dimos-module-macros = _: { inherit src; workspace_member = "native/rust/dimos-module-macros"; };
                     # Its tests' messages! find dimos/messages by walking up from the crate.
                     dimos-module = _: { inherit src; workspace_member = "native/rust/dimos-module"; };
+                    # Its messages! reads ../../../dimos/messages too.
+                    dimos-hardware-loader = _: { inherit src; workspace_member = "native/rust/dimos-hardware-loader"; };
                   };
                 }) (crate // pkgs.lib.optionalAttrs
                   (mode != null && builtins.elem crate.crateName firstParty)

@@ -260,7 +260,9 @@ def _mimic_of(prim: Prim) -> tuple[str, float, float] | None:
         return None
     gearing = prim.GetAttribute(f"{instance}:gearing").Get() or 0.0
     offset = prim.GetAttribute(f"{instance}:offset").Get() or 0.0
-    return leaders[0].name, -float(gearing), -float(offset)
+    # Named as joint_state names it, like the follower: its displayName, else its prim name.
+    leader = frame_name(prim.GetStage().GetPrimAtPath(leaders[0]))
+    return leader, -float(gearing), -float(offset)
 
 
 def _axis_of(prim: Prim) -> NDArray[np.float64]:

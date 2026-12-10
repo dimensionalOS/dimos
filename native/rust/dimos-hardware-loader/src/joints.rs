@@ -49,7 +49,7 @@ pub(crate) struct Joint {
 /// A joint position's effect: a turn about (or a slide along) `axis`, in the child's frame, by the position.
 #[derive(Clone, Debug)]
 pub(crate) struct Moving {
-    /// Its prim's name: what joint_state calls it, under the hardware's namespace.
+    /// Its name (displayName, else prim name): what joint_state calls it, under the hardware's namespace.
     pub name: String,
     pub axis: Unit<Vector3<f64>>,
     pub prismatic: bool,
@@ -59,7 +59,7 @@ pub(crate) struct Moving {
 /// A joint that follows another (PhysxMimicJointAPI): it sits where position + gearing * leader + offset = 0.
 #[derive(Clone, Debug)]
 pub(crate) struct Mimic {
-    /// The leader joint's prim name.
+    /// The leader joint's name (displayName, else prim name).
     pub leader: String,
     pub gearing: f64,
     pub offset: f64,
@@ -125,7 +125,7 @@ pub(crate) fn default_prim(stage: &usd::Stage) -> Result<Option<usd::Prim>> {
         .then_some(prim))
 }
 
-/// A joint's name: its displayName, else its prim name.
+/// A joint's name, as joint_state names it: its displayName, else its prim name.
 fn frame_name(prim: &usd::Prim) -> Result<String> {
     let display: Option<String> = prim
         .metadata("displayName")
@@ -247,7 +247,7 @@ fn moving_of(
         JointAxis::Z => Vector3::z(),
     };
     Ok(Some(Moving {
-        name: prim.path().name().unwrap_or_default().to_string(),
+        name: frame_name(prim)?,
         axis: Unit::new_normalize(rot1 * along),
         prismatic,
         mimic: mimic_of(prim, axis)?,
@@ -264,6 +264,11 @@ fn mimic_of(prim: &usd::Prim, axis: JointAxis) -> Result<Option<Mimic>> {
     let Some(leader) = leaders.first() else {
         return Ok(None);
     };
+    // Named as joint_state names it, like the follower: its displayName, else its prim name.
+    let leader = prim
+        .stage()
+        .prim(leader.clone())
+        .map_err(failed("reading a joint's mimic"))?;
     let number = |field: &str| -> Result<f64> {
         Ok(prim
             .attribute(format!("{instance}:{field}"))
@@ -272,7 +277,7 @@ fn mimic_of(prim: &usd::Prim, axis: JointAxis) -> Result<Option<Mimic>> {
             .unwrap_or(0.0) as f64)
     };
     Ok(Some(Mimic {
-        leader: leader.name().unwrap_or_default().to_string(),
+        leader: frame_name(&leader)?,
         gearing: number("gearing")?,
         offset: number("offset")?,
     }))
