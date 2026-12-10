@@ -309,6 +309,38 @@ def run_build(tmp_path: Path, mocker, *, build_native: bool) -> Path:
     return sentinel
 
 
+def _wait_for_file(path: str) -> None:
+    for _ in range(50):
+        if Path(path).exists():
+            return
+        time.sleep(_WATCHDOG_POLL_INTERVAL)
+
+
+def test_restart_relaunches_the_binary_with_new_config_on_the_same_address(
+    args_file: str,
+) -> None:
+    """A fragment's restart relaunches the binary under its Host's rpc namespace, on the same topics."""
+    namespace = "runs/run-1/hosts/aos/modules"
+    blueprint = StubNativeModule.blueprint(output_file=args_file).global_config(viewer="none")
+    coordinator = ModuleCoordinator.build(blueprint, module_rpc_namespace=namespace)
+    try:
+        _wait_for_file(args_file)
+        before = read_json_file(args_file)
+        address = coordinator.get_instance(StubNativeModule).remote_name
+        Path(args_file).unlink()
+
+        coordinator.restart_module(
+            "stubnativemodule", reload_source=False, config={"some_param": 3.5}
+        )
+
+        _wait_for_file(args_file)
+        assert read_json_file(args_file) == {**before, "some_param": "3.5"}
+        assert address.startswith(f"{namespace}/")
+        assert coordinator.get_instance(StubNativeModule).remote_name == address
+    finally:
+        coordinator.stop()
+
+
 def test_existing_executable_skips_build(tmp_path: Path, mocker) -> None:
     assert not run_build(tmp_path, mocker, build_native=False).exists()
 

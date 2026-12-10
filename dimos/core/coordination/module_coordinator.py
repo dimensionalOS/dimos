@@ -771,8 +771,10 @@ class ModuleCoordinator(Resource):
             for (consumer, ref_name), target in self._resolved_module_refs.items()
             if target == name
         ]
+        old_proxy = self._deployed_modules[name]
+        # A ref to a module on another Host has no local proxy, so keep the client it had.
         outbound_refs = [
-            (ref_name, target)
+            (ref_name, target, getattr(old_proxy, ref_name, None))
             for (consumer, ref_name), target in self._resolved_module_refs.items()
             if consumer == name
         ]
@@ -821,8 +823,8 @@ class ModuleCoordinator(Resource):
             consumer_proxy.set_module_ref(ref_name, new_proxy)  # type: ignore[attr-defined]
             self._resolved_module_refs[consumer_key, ref_name] = name
 
-        for ref_name, target_key in outbound_refs:
-            target_proxy = self._deployed_modules.get(target_key)
+        for ref_name, target_key, old_target in outbound_refs:
+            target_proxy = self._deployed_modules.get(target_key, old_target)
             if target_proxy is None:
                 continue
             setattr(new_proxy, ref_name, target_proxy)

@@ -892,6 +892,10 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
         assert module_b is not None
         assert module_b.module_a_rpc_name() == rpc_name
         assert module_b.what_is_as_name() == "A, Module A"
+
+        consumer.restart_module("moduleb", reload_source=False)
+
+        assert consumer.get_instance(ModuleB).what_is_as_name() == "A, Module A"
     finally:
         consumer.stop()
         provider.stop()
