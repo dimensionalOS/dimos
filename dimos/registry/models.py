@@ -21,3 +21,6 @@ all_blueprints: dict[str, str] = {}
 all_modules: dict[str, str] = {
     "semantic-search": "dimos.memory.semantic_search.SemanticSearch",
 }
+
+
+all_commands: dict[str, str] = {}

@@ -50,3 +50,6 @@ all_modules: dict[str, str] = {
     "r1-pro-lio": "dimos.robot.galaxea.r1pro.lio.R1ProLio",
     "r1-pro-point-lio": "dimos.robot.galaxea.r1pro.lio.R1ProPointLio",
 }
+
+
+all_commands: dict[str, str] = {}

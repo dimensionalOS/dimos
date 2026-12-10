@@ -32,3 +32,6 @@ all_modules: dict[str, str] = {
     "trajectory-follower-native": "dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative",
     "wavefront-frontier-explorer": "dimos.navigation.experimental.frontier_exploration.wavefront_frontier_goal_selector.WavefrontFrontierExplorer",
 }
+
+
+all_commands: dict[str, str] = {}

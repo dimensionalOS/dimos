@@ -30,3 +30,6 @@ all_modules: dict[str, str] = {
     "pick-and-place-module": "dimos.manipulation.pick_and_place_module.PickAndPlaceModule",
     "urdf-manager-point-clearing": "dimos.robot.urdf_manager_point_clearing.UrdfManagerPointClearing",
 }
+
+
+all_commands: dict[str, str] = {}

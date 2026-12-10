@@ -15,6 +15,7 @@
 import ast
 from collections.abc import Generator
 import difflib
+import keyword
 import os
 from pathlib import Path
 import subprocess
@@ -26,9 +27,11 @@ from dimos.core.packages import REGISTRY, owner
 from dimos.robot import all_blueprints as merged
 from dimos.robot.get_all_blueprints import class_name_to_registry_key
 
-# The blueprints and the modules of one package, each by its name.
-Registry = tuple[dict[str, str], dict[str, str]]
+# The blueprints, the modules and the commands of one package, each by its name.
+Registry = tuple[dict[str, str], dict[str, str], dict[str, str]]
 REGISTRY_FOLDER = REGISTRY.rpartition(".")[2]
+# A package keeps its CLI commands in a folder of this name, one file per command.
+COMMANDS_FOLDER = "subcommands"
 
 IGNORED_FILES: set[str] = {
     "dimos/robot/all_blueprints.py",
@@ -103,12 +106,10 @@ def test_all_blueprints_is_current() -> None:
             )
 
     # The files are current, so the merged view has to hold what they list.
-    assert merged.all_blueprints == {
-        name: path for blueprints, _ in registries.values() for name, path in blueprints.items()
-    }
-    assert merged.all_modules == {
-        name: path for _, modules in registries.values() for name, path in modules.items()
-    }
+    for index, view in enumerate((merged.all_blueprints, merged.all_modules, merged.all_commands)):
+        assert view == {
+            name: path for registry in registries.values() for name, path in registry[index].items()
+        }
 
 
 def _get_base_class_names(node: ast.ClassDef) -> list[str]:
@@ -213,19 +214,23 @@ def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
     )
     module_classes = _build_module_class_set([path for _, path, _ in files])
 
+    command_files: dict[str, str] = {}
     for module_name, file_path, root in files:
         blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
         # Only register modules from production files (skip test, deprecated, core)
         if not _is_production_module_file(file_path, root):
             module_vars = []
-        if not blueprint_vars and not module_vars:
+        command = _command_name(module_name)
+        if not blueprint_vars and not module_vars and command is None:
             continue
 
         package = owner(module_name)
         if package is None:
             raise ValueError(f"No package owns {module_name}. See docs/development/packages.md.")
         registry_file = root / REGISTRY_FOLDER / f"{package.removeprefix('dimos-')}.py"
-        all_blueprints, all_modules = registries.setdefault(registry_file, ({}, {}))
+        all_blueprints, all_modules, all_commands = registries.setdefault(
+            registry_file, ({}, {}, {})
+        )
 
         for var_name in blueprint_vars:
             full_path = f"{module_name}:{var_name}"
@@ -235,8 +240,26 @@ def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
         for class_name in module_vars:
             all_modules[class_name_to_registry_key(class_name)] = f"{module_name}.{class_name}"
 
+        if command is not None:
+            if command in command_files:
+                raise ValueError(
+                    f"Two files define the command {command!r}: "
+                    f"{command_files[command]} and {module_name}"
+                )
+            command_files[command] = module_name
+            all_commands[command] = module_name
+
+    for module_name in command_files.values():
+        # Python finds the file first, so nothing below a folder of the same name imports.
+        hidden = [other for other in command_files.values() if other.startswith(f"{module_name}.")]
+        if hidden:
+            raise ValueError(
+                f"{module_name} is a file, so {hidden[0]} cannot be imported. "
+                f"Add the command in the file, or keep the folder in another {COMMANDS_FOLDER}/."
+            )
+
     owners: dict[str, Path] = {}
-    for registry_file, (blueprints, modules) in registries.items():
+    for registry_file, (blueprints, modules, _) in registries.items():
         for name in sorted(blueprints.keys() | modules.keys()):
             if name in owners:
                 raise ValueError(
@@ -250,9 +273,26 @@ def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
     return registries
 
 
+def _command_name(module_name: str) -> str | None:
+    """The command that a file below a commands folder is, such as `hardware g1`."""
+    *folders, name = module_name.split(".")
+    if COMMANDS_FOLDER not in folders or name.startswith("test_") or name == "conftest":
+        return None
+    words = [*folders[folders.index(COMMANDS_FOLDER) + 1 :], name]
+    return " ".join(_command_word(word) for word in words)
+
+
+def _command_word(name: str) -> str:
+    """`agent_send` is `agent-send`. `global_` is `global`, which no file can be called."""
+    if name.endswith("_") and keyword.iskeyword(name[:-1]):
+        name = name[:-1]
+    return name.replace("_", "-")
+
+
 def _generate_registry_content(
     all_blueprints: dict[str, str],
     all_modules: dict[str, str],
+    all_commands: dict[str, str],
 ) -> str:
     lines = [
         "# Copyright 2025-2026 Dimensional Inc.",
@@ -276,6 +316,9 @@ def _generate_registry_content(
         "",
         "",
         *_dict_lines("all_modules", all_modules),
+        "",
+        "",
+        *_dict_lines("all_commands", all_commands),
         "",
     ]
 
@@ -406,6 +449,7 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
         root / "registry/mapping.py": (
             {"host-blueprint": "dimos.mapping.contract:host_blueprint"},
             {"host-contract": "dimos.mapping.contract.HostContract"},
+            {},
         )
     }
 
@@ -428,9 +472,10 @@ def test_each_package_lists_its_own_names_next_to_its_files(
         root / "registry/drone.py": (
             {"camera": "dimos.robot.drone.camera:camera", "fly": "dimos.robot.drone.camera:fly"},
             {},
+            {},
         ),
-        root / "registry/web.py": ({}, {"server": "dimos.web.server.Server"}),
-        member / "registry/mapping.py": ({"voxels": "dimos.mapping.voxels:voxels"}, {}),
+        root / "registry/web.py": ({}, {"server": "dimos.web.server.Server"}, {}),
+        member / "registry/mapping.py": ({"voxels": "dimos.mapping.voxels:voxels"}, {}, {}),
     }
 
 
@@ -446,9 +491,66 @@ def test_a_name_that_two_packages_define_fails(tmp_path: Path, control_entry: st
 
 
 def test_an_empty_dictionary_is_generated_on_one_line() -> None:
-    content = _generate_registry_content({}, {"server": "dimos.web.server.Server"})
+    content = _generate_registry_content({}, {"server": "dimos.web.server.Server"}, {})
 
     assert "all_blueprints: dict[str, str] = {}\n" in content
     assert (
         'all_modules: dict[str, str] = {\n    "server": "dimos.web.server.Server",\n}\n' in content
     )
+
+
+def _write_empty_files(root: Path, names: list[str]) -> None:
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("")
+
+
+def test_a_file_in_a_commands_folder_is_a_command_of_its_package(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    _write_empty_files(
+        root,
+        [
+            "mapping/subcommands/map.py",
+            "mapping/subcommands/test_map.py",
+            "mapping/subcommands/conftest.py",
+            "agents/subcommands/agent_send.py",
+            "robot/unitree/subcommands/hardware/g1.py",
+            "robot/unitree/subcommands/map/global_.py",
+        ],
+    )
+
+    assert _scan_for_blueprints([root]) == {
+        root / "registry/agents.py": (
+            {},
+            {},
+            {"agent-send": "dimos.agents.subcommands.agent_send"},
+        ),
+        root / "registry/mapping.py": ({}, {}, {"map": "dimos.mapping.subcommands.map"}),
+        root / "registry/unitree.py": (
+            {},
+            {},
+            {
+                "hardware g1": "dimos.robot.unitree.subcommands.hardware.g1",
+                "map global": "dimos.robot.unitree.subcommands.map.global_",
+            },
+        ),
+    }
+
+
+def test_a_command_that_two_files_define_fails(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    _write_empty_files(root, ["mapping/subcommands/map.py", "robot/unitree/subcommands/map.py"])
+
+    with pytest.raises(
+        ValueError,
+        match=r"'map': dimos\.mapping\.subcommands\.map and dimos\.robot\.unitree\.subcommands\.map",
+    ):
+        _scan_for_blueprints([root])
+
+
+def test_a_command_file_next_to_a_folder_of_its_name_fails(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    _write_empty_files(root, ["evals/subcommands/evals.py", "evals/subcommands/evals/vqa.py"])
+
+    with pytest.raises(ValueError, match=r"dimos\.evals\.subcommands\.evals is a file"):
+        _scan_for_blueprints([root])

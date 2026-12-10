@@ -40,3 +40,6 @@ all_modules: dict[str, str] = {
     "spatial-memory": "dimos.perception.experimental.spatial_perception.SpatialMemory",
     "temporal-memory": "dimos.perception.experimental.temporal_memory.temporal_memory.TemporalMemory",
 }
+
+
+all_commands: dict[str, str] = {}
