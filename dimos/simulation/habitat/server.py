@@ -17,6 +17,7 @@
 
 Runs under python 3.9 in its own env, so: no dimos imports, no 3.10+ syntax
 (``test_server.py`` enforces both). setup.py's generated dimos/msgs/raw provides the encoders.
+HabitatConnection passes the folders of ``dimos.msgs`` in ``DIMOS_MSGS_PATH``.
 
 Reads one JSON line on stdin: ``topics`` (port -> zenoh key), ``config``, ``session``.
 """
@@ -28,6 +29,7 @@ from enum import Enum
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -39,11 +41,12 @@ import numpy.typing as npt
 import zenoh
 
 # setup.py's generated dimos/msgs/raw, without running dimos/__init__.py (it needs python 3.10+).
-_DIMOS_DIR = Path(__file__).resolve().parents[2]
 if "dimos" not in sys.modules:
-    # An empty dimos package; dimos.msgs and dimos.msgs.raw below it import as plain folders.
+    # Empty dimos and dimos.msgs packages; dimos.msgs.raw below them imports as a plain folder.
     sys.modules["dimos"] = types.ModuleType("dimos")
-    sys.modules["dimos"].__path__ = [str(_DIMOS_DIR)]
+    sys.modules["dimos"].__path__ = []
+    sys.modules["dimos.msgs"] = types.ModuleType("dimos.msgs")
+    sys.modules["dimos.msgs"].__path__ = os.environ["DIMOS_MSGS_PATH"].split(os.pathsep)
 
 from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
