@@ -249,6 +249,7 @@ all_modules = {
     "control-coordinator": "dimos.control.coordinator.ControlCoordinator",
     "cost-mapper": "dimos.mapping.costmapper.CostMapper",
     "damiao-coordinator": "dimos.robot.manipulators.damiao.damiao_blueprint.DamiaoCoordinator",
+    "damiao-mujoco-sim": "dimos.robot.manipulators.damiao.mujoco_sim.DamiaoMujocoSim",
     "damiao-teleop-coordinator": "dimos.robot.manipulators.damiao.damiao_blueprint.DamiaoTeleopCoordinator",
     "damiao-twist-coordinator": "dimos.robot.manipulators.damiao.damiao_blueprint.DamiaoTwistCoordinator",
     "dan-holonomic-tc": "dimos.navigation.experimental.dannav.holonomic_tc.module.DanHolonomicTC",
