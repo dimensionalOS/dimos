@@ -204,9 +204,6 @@ dimos/perception/detection/conftest.py -> dimos.perception.detection.detectors.d
 dimos/perception/detection/conftest.py -> dimos.robot.unitree.go2.connection
 dimos/perception/detection/conftest.py -> dimos.robot.unitree.type.odometry
 dimos/perception/detection/detectors/test_dfine.py -> dimos.perception.detection.module2D
-dimos/perception/detection/type/detection2d/test_person.py -> dimos.perception.detection.detectors.person.yolo
-dimos/perception/detection/type/detection3d/test_marker.py -> dimos.perception.fiducial.marker_pose
-dimos/perception/detection/type/test_object3d.py -> dimos.perception.experimental.moduleDB
 dimos/perception/fiducial/blueprints/test_desk_marker_tf.py -> dimos.hardware.sensors.camera.module
 dimos/perception/fiducial/blueprints/test_desk_marker_tf.py -> dimos.hardware.sensors.camera.webcam
 dimos/perception/localize/test_dandetect.py -> dimos.models.embedding.base
