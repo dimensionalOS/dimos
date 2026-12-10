@@ -135,6 +135,26 @@ with name_missing_package("an SVG of a PointCloud2"):
 MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping
 ```
 
+## Tests
+
+A test belongs to the highest package it needs (rule 2). The check reads the imports of
+test files too. It cannot see a blueprint started by name, a pickle that names a class or a
+fixture from the `conftest.py` of another package.
+
+- A test of core starts modules and blueprints of core. `memory-module` is a registered
+  module of core that runs without settings, and `replay` is a blueprint of core.
+- A test of core may read the recording of a robot by name with `get_data`. It turns the raw
+  frames into core messages itself and does not import the types of the robot.
+- A test that checks a file of core together with another package stays next to that file.
+  The [package map](/dimos/core/packages.py) names the test file with the package that owns
+  it, such as `dimos.memory.cli.test_render_store`.
+- The map also names the test of a file that core owns inside the folder of another
+  package, such as `dimos.agents.test_annotation`. Without that line the test belongs to the
+  package of the folder.
+- A `conftest.py` serves the tests below its folder in the same package. A fixture for
+  tests of several packages lives in the root `conftest.py`, or in a support module that
+  the root `conftest.py` loads, such as [`dimos/cli/run_test_support.py`](/dimos/cli/run_test_support.py).
+
 ## The registry
 
 Each package lists its blueprints, modules and CLI commands in a generated file,
