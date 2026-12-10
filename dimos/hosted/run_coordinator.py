@@ -12,15 +12,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A hosted run's ``Coordinator``: lists every fragment's modules and sends restart/unload to the fragment running the module."""
+"""The ``Coordinator`` RPC service for a hosted run: one view over every fragment's coordinator.
+
+A hosted run has no single coordinator; each Host's fragment serves its own under
+``runs/<run>/hosts/<host>/coordinator``. Clients that look for ``Coordinator`` (``Dimos.connect()``,
+Desktop's gateway, the Controller's RPC buttons) get this instead: ``list_modules`` and ``list_streams``
+gathered from every fragment, and restart and unload sent to the fragment that runs the module. Module RPCs
+need nothing more, their names are global.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
-from dimos.hosted.deploy import DESCRIBE_TIMEOUT
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -29,6 +36,10 @@ if TYPE_CHECKING:
     from dimos.protocol.rpc.spec import RPCSpec
 
 logger = setup_logger()
+
+# A fragment that doesn't answer within this is left out of a listing rather than stalling it. Fragments are asked
+# at the same time, and this stays well under the 5 s a client allows for the whole call.
+FRAGMENT_TIMEOUT_S = 2.0
 
 
 class HostedRunCoordinator:
@@ -86,11 +97,8 @@ class HostedRunCoordinator:
     def _owner_of_class(self, class_name: str) -> CoordinatorRPC:
         owners = [
             fragment
-            for fragment in self._fragments
-            if any(
-                module.class_name == class_name
-                for module in fragment.call("list_modules", rpc_timeout=DESCRIBE_TIMEOUT)
-            )
+            for fragment, modules in self._ask_all("list_modules")
+            if any(module.class_name == class_name for module in modules)
         ]
         if not owners:
             raise ValueError(f"No deployed module with class name {class_name!r}")
@@ -99,30 +107,33 @@ class HostedRunCoordinator:
         return owners[0]
 
     def _gather(self, method: str) -> list[Any]:
-        found: list[Any] = []
-        for fragment in self._fragments:
+        return [item for _, answer in self._ask_all(method) for item in answer]
+
+    def _ask_all(self, method: str) -> list[tuple[CoordinatorRPC, list[Any]]]:
+        if not self._fragments:
+            return []
+
+        def ask(fragment: CoordinatorRPC) -> list[Any]:
             try:
-                found.extend(fragment.call(method, rpc_timeout=DESCRIBE_TIMEOUT))
+                return list(fragment.call(method, rpc_timeout=FRAGMENT_TIMEOUT_S))
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
-        return found
+                return []
+
+        with ThreadPoolExecutor(max_workers=len(self._fragments)) as pool:
+            answers = list(pool.map(ask, self._fragments))
+        return list(zip(self._fragments, answers, strict=True))
 
 
-def serve_hosted_run_coordinator(owners: Mapping[str, str]) -> Callable[[], None] | None:
-    """Publish a ``Coordinator`` over the fragment coordinators in ``owners`` and return its stop; None (with a warning) if one already answers."""
-    from dimos.core.transport_factory import rpc_backend
+def serve_hosted_run_coordinator(rpc: RPCSpec, owners: Mapping[str, str]) -> CoordinatorRPC | None:
+    """Publish a ``Coordinator`` over the given fragment coordinators; None (with a warning) if one already answers.
 
-    client = rpc_backend()()
-    client.start()
+    ``rpc`` reaches the fragments: the client of the Host router that deployed them (``root_rpc``). A default peer
+    session would not link to that router, which has multicast off, and every fragment would time out.
+    """
     try:
-        served = CoordinatorRPC.serve(HostedRunCoordinator(client, owners))
+        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, owners))
     except RuntimeError as error:
-        client.stop()
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None
-
-    def stop() -> None:
-        served.stop()
-        client.stop()
-
-    return stop
+    return served

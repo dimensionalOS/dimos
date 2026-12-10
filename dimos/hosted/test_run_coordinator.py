@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -33,15 +34,15 @@ class FakeRPC:
         self.calls.append((topic, args))
         if topic not in self.answers:
             raise TimeoutError(topic)
-        return self.answers[topic], lambda: None
+        return self.answers[topic], None
 
 
 def test_lists_every_fragments_modules_and_streams_and_skips_a_silent_one() -> None:
     rpc = FakeRPC(
         {
-            f"{AOS}/list_modules": ["controller", "imu"],
-            f"{GOS}/list_modules": ["planner"],
-            f"{GOS}/list_streams": ["odom"],
+            "runs/r/hosts/aos/coordinator/list_modules": ["controller", "imu"],
+            "runs/r/hosts/gos/coordinator/list_modules": ["planner"],
+            "runs/r/hosts/gos/coordinator/list_streams": ["odom"],
         }
     )
     coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
@@ -79,3 +80,21 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     ]
     with pytest.raises(ValueError, match="not deployed"):
         coordinator.restart_module_by_name("slam")
+
+
+class SlowRPC(FakeRPC):
+    """A silent fragment that takes its whole timeout to give up, as a real one does."""
+
+    def call_sync(self, topic: str, args: Any, rpc_timeout: float | None = None) -> tuple[Any, Any]:
+        if topic not in self.answers:
+            time.sleep(0.5)
+        return super().call_sync(topic, args, rpc_timeout)
+
+
+def test_silent_fragments_are_waited_on_together_not_one_after_another() -> None:
+    rpc = SlowRPC({"runs/r/hosts/gos/coordinator/list_modules": ["planner"]})
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
+
+    started = time.monotonic()
+    assert coordinator.list_modules() == ["planner"]
+    assert time.monotonic() - started < 0.9  # two 0.5 s silences in sequence would take 1.0 s

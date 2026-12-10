@@ -39,7 +39,7 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
-from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
+from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import IO, In, Out
 from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
@@ -107,6 +107,11 @@ class StubNativeModule(NativeModule):
 
 class StubBuildModule(NativeModule):
     pass
+
+
+class StubRpcModule(NativeModule):
+    @native_rpc
+    def set_gain(self, gain: float) -> bool: ...
 
 
 class StubIoModule(NativeModule):
@@ -467,6 +472,96 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     session = _launch(monkeypatch, "zenoh")["session"]
     assert session["mode"] == "peer"
     assert session["connect"] == ["tcp/192.0.2.10:7447"]
+
+
+def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
+
+    def address(name: str) -> dict[str, str]:
+        return {"name": name, "request": f"/rpc/{name}/req", "response": f"/rpc/{name}/res"}
+
+    assert rpc == {
+        "calls": {"set_gain": address("gain/set_gain")},
+        "start": address("gain/start"),
+        "stop": address("gain/stop"),
+        "register": {"channel": None, "kind": "module", "name": "gain"},
+    }
+
+
+def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "zenoh", StubRpcModule, instance_name="gain")["rpc"]
+    assert rpc["calls"]["set_gain"] == {
+        "name": "gain/set_gain",
+        "key": "dimos/rpc/gain/set_gain",
+        "error_encoding": "dimos/rpc-exception",
+    }
+
+
+class StubLifecycleModule(NativeModule):
+    native_lifecycle = True
+
+
+def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "lcm", StubLifecycleModule, instance_name="gain")["rpc"]
+    assert rpc["start"]["name"] == "gain/start"
+    assert rpc["stop"]["name"] == "gain/stop"
+
+
+def _recording_rpc() -> Any:
+    """The real rpc backend, also recording every name a module serves on it."""
+
+    class Recording(rpc_backend()):  # type: ignore[misc]
+        served: list[str]
+
+        def serve_rpc(self, f: Any, name: str) -> Any:
+            self.served = [*getattr(self, "served", []), name]
+            return super().serve_rpc(f, name)
+
+    return Recording
+
+
+def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
+    module = StubRpcModule(executable=_ECHO, instance_name="gain", rpc_transport=_recording_rpc())
+    plain = StubBuildModule(executable=_ECHO, instance_name="plain", rpc_transport=_recording_rpc())
+    try:
+        assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(module.rpc.served)
+        assert {"plain/start", "plain/stop"} <= set(plain.rpc.served)
+    finally:
+        module.stop()
+        plain.stop()
+
+
+def test_native_rpcs_need_the_stdin_line() -> None:
+    module = StubRpcModule(executable=_ECHO)
+    try:
+        with pytest.raises(ValueError, match="stdin_config"):
+            module.start()
+    finally:
+        module.stop()
+
+
+class StubLifecycleEchoModule(NativeModule):
+    config: StubNativeConfig
+    native_lifecycle = True
+
+
+def test_start_raises_when_the_process_exits_before_registering() -> None:
+    module = StubLifecycleEchoModule(stdin_config=True, die_after=0)
+    try:
+        with pytest.raises(RuntimeError, match="exited before it registered"):
+            module.start()
+    finally:
+        module.stop()
+
+
+def test_start_raises_when_the_process_never_registers() -> None:
+    # The stub never registers, so even a zero wait times out; nothing depends on machine speed.
+    module = StubLifecycleEchoModule(stdin_config=True, rpc_timeouts={"start": 0})
+    try:
+        with pytest.raises(TimeoutError, match="did not register"):
+            module.start()
+    finally:
+        module.stop()
 
 
 class StubTfConfig(NativeModuleConfig, TfModuleConfig):

@@ -1,6 +1,6 @@
-# Calibrate a Damiao arm
+# Calibrate an MIT-mode arm
 
-The calibration walks one Damiao arm through fitting its link masses and its kp/kd gains, and saves them to one file per arm that the arm loads every time it starts. `dimos run <robot>-calibrate` runs it and `dimos shell` drives it.
+The calibration walks one arm driven joint by joint in MIT mode (today, the Damiao arms) through fitting its link masses and its kp/kd gains, and saves them to one file per arm that the arm loads every time it starts. `dimos run <robot>-calibrate` runs it and `dimos shell` drives it.
 It works with every robot that has a `<robot>-calibrate` blueprint: `openyam`, `dual-openyam`, `metal`, `dual-metal`, `b601-dm` and `openarm`.
 
 ## Before you start

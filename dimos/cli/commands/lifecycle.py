@@ -162,22 +162,23 @@ def _run_hosted(
                     typer.echo(f"{host:>16}  {module}")
                 typer.echo("Running; Ctrl-C stops every fragment")
                 entry.save()
-                stop_coordinator = None
+                served = None
                 if global_config.serve_coordinator_rpc:
                     host_ids = {d.name: d.host_id for d in descriptors}
-                    stop_coordinator = serve_hosted_run_coordinator(
+                    served = serve_hosted_run_coordinator(
+                        rpc,
                         {
                             module: run_coordinator_rpc_name(entry.run_id, host_ids[host])
                             for module, host in placement.items()
-                        }
+                        },
                     )
                 try:
                     stop.wait()
                 except KeyboardInterrupt:
                     pass
                 finally:
-                    if stop_coordinator is not None:
-                        stop_coordinator()
+                    if served is not None:
+                        served.stop()
     except (RuntimeError, TimeoutError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
