@@ -290,11 +290,17 @@ def test_a_named_map_is_found_and_names_the_frame(make, tmp_path):
 def test_which_map_to_load():
     one = ["/tf", "map/v1/cloud", "map/v1/named_locations"]
     assert map_names(one) == {"v1": "map/v1/cloud"}
-    assert resolve_map(one, None) == ("map/v1/cloud", "map/v1", "map/v1/named_locations")
+    assert resolve_map(one, None) == (
+        "map/v1/cloud",
+        "map/v1",
+        "map/v1/named_locations",
+        "map/v1/fiducials",
+    )
     assert resolve_map(["map/v1/cloud"], None) == (
         "map/v1/cloud",
         "map/v1",
         "map/v1/named_locations",
+        "map/v1/fiducials",
     )
     with pytest.raises(ValueError, match="no map in the recording"):
         resolve_map(["map_cloud", "/tf"], None)
@@ -302,16 +308,23 @@ def test_which_map_to_load():
     assert sorted(map_names(two)) == ["v1", "v2"]
     with pytest.raises(ValueError, match="2 maps in the recording"):
         resolve_map(two, None)
-    assert resolve_map(two, "map/v2/cloud") == ("map/v2/cloud", "map/v2", "map/v2/named_locations")
+    assert resolve_map(two, "map/v2/cloud") == (
+        "map/v2/cloud",
+        "map/v2",
+        "map/v2/named_locations",
+        "map/v2/fiducials",
+    )
     assert resolve_map(["global_map", "named_locations"], "global_map") == (
         "global_map",
         "global_map",
         "named_locations",
+        "fiducials",
     )
     assert resolve_map(["/global_map"], "/global_map") == (
         "/global_map",
         "global_map",
         "named_locations",
+        "fiducials",
     )
     with pytest.raises(ValueError, match="has no 'nope' stream"):
         resolve_map(two, "nope")
@@ -319,6 +332,7 @@ def test_which_map_to_load():
         "/map/v3/cloud",
         "map/v3",
         "map/v3/named_locations",
+        "map/v3/fiducials",
     )
 
 

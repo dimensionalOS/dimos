@@ -25,10 +25,14 @@ from dimos.mapping.relocalization import module as relocalization
 from dimos.mapping.relocalization.cloud_relocalizer import MID360, CloudRelocalizer
 from dimos.mapping.relocalization.module import PremapModule
 from dimos.mapping.relocalization.utils import LiveMap
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Header import Header
+from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
 
@@ -701,3 +705,82 @@ def test_clouds_without_a_transform_are_skipped(module):
     m._relocalize(PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="nowhere"))
     assert attempts == []
     assert m._refusals == 0
+
+
+def _tags(poses, frame_id, ts):
+    """Tag id -> its pose in *frame_id*, as the detector publishes them."""
+    header = Header(ts, frame_id)
+    detections = [
+        Detection3D(
+            header=header,
+            id=tag_id,
+            bbox=BoundingBox3D(
+                center=Pose(position=tf.translation, orientation=tf.rotation),
+                size=Vector3(0.16, 0.16, 0.0),
+            ),
+        )
+        for tag_id, tf in poses.items()
+    ]
+    return Detection3DArray(header=header, detections=detections, detections_length=len(detections))
+
+
+def test_tags_replace_a_wrong_fix_whole_then_ease_it_and_keep_lidar_out(module, tmp_path):
+    from dimos.memory.store.sqlite import SqliteStore
+
+    tag = Transform(translation=Vector3(-0.9, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
+    path = tmp_path / "tagged.db"
+    with SqliteStore(path=str(path)) as store:
+        store.stream("map_v1_cloud", PointCloud2).append(
+            PointCloud2.from_numpy(np.zeros((5, 3), dtype=np.float32), timestamp=0.0), ts=0.0
+        )
+        store.stream("map_v1_fiducials", Detection3DArray).append(
+            _tags({"25": tag}, "map/v1", 0.0), ts=0.0
+        )
+    m = module(relocalize_once=False, fix_smoothing_s=2.0)
+    m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
+    m.tf = SimpleNamespace(publish=lambda _: None)
+    camera = Transform(translation=Vector3(0.5, 0.0, 0.0), frame_id="map", child_frame_id="camera")
+    m._tf = SimpleNamespace(
+        get=lambda parent, child, *_, **__: camera
+        if (parent, child) == ("map", "camera")
+        else None,
+        dispose=lambda: None,
+    )
+    m._resolve_map(str(path))
+    m._load_fiducials(str(path))
+    # Lidar put the premap 3 m from where it is
+    m.submit(_fix(5.0, child_frame_id="map/v1"))
+
+    def see(premap_x, until):
+        """Half a second of the tag seen with the premap *premap_x* along the odometry frame, then a solve."""
+        seen = camera.inverse() + _fix(premap_x, frame_id="map", child_frame_id="map/v1") + tag
+        for i in reversed(range(15)):
+            msg = _tags({"25": seen}, "camera", until - i / 30.0)
+            m._on_detections(msg)
+        m._relocalize_tags(msg)
+
+    see(2.0, until=100.0)
+    np.testing.assert_allclose(m._map_fix.translation.x, 2.0, atol=1e-6)
+    # One time constant later the tag says 3 m, and the fix goes 1 - 1/e of the way
+    see(3.0, until=102.0)
+    eased = 3.0 - np.exp(-1.0)
+    np.testing.assert_allclose(m._map_fix.translation.x, eased, atol=1e-6)
+
+    starts = []
+
+    class FakeRelocalizer:
+        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
+            starts.append(initial_fix.translation.x)
+            return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
+
+    m._relocalizer = FakeRelocalizer()
+
+    def cloud(ts):
+        points = np.zeros((3, 3), dtype=np.float32)
+        return PointCloud2.from_numpy(points, frame_id="map", timestamp=ts)
+
+    # Inside the tag hold lidar does not run; after it, ICP starts from the fix the tags left
+    m._relocalize(cloud(103.0))
+    assert starts == []
+    m._relocalize(cloud(104.5))
+    np.testing.assert_allclose(starts, [eased], atol=1e-6)

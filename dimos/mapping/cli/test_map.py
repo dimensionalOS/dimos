@@ -25,11 +25,18 @@ import typer
 from typer.testing import CliRunner
 
 from dimos.mapping.cli.map import main
+from dimos.mapping.relocalization.utils import load_fiducials
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Header import Header
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.vision_msgs.Detection3D import Detection3D
+from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.navigation.go2.loop_closure.premap import Premap
 from dimos.perception.fiducial.test_helpers import (
     camera_info,
@@ -175,6 +182,56 @@ def test_map_exports_identify_compatible_blueprints(
     assert len(Premap.load(tmp_path / "source.map.db")) == 1
     with SqliteStore(path=tmp_path / "source_map.db", read_only=True) as store:
         assert store.list_streams() == ["map_v1_cloud"]
+
+
+def test_map_export_places_the_recordings_tags_in_the_map(
+    tmp_path: Path, map_app: typer.Typer, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("gtsam")  # no Python 3.10 wheel on Linux
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "source.db"
+    with SqliteStore(path=source) as store:
+        cloud = PointCloud2.from_numpy(
+            np.random.default_rng(0).normal(size=(100, 3)).astype(np.float32),
+            frame_id="world",
+            timestamp=100.0,
+        )
+        store.stream("lidar", PointCloud2).append(
+            cloud, ts=100.0, pose=Transform(translation=Vector3(1.0, 0.0, 0.0))
+        )
+        # A still camera sees tag 25 for half a second
+        for i in range(30):
+            ts = 99.8 + i * 0.05
+            camera = Transform(
+                translation=Vector3(1.0, 0.0, 0.5), frame_id="world", child_frame_id="camera", ts=ts
+            )
+            store.stream("tf", TFMessage).append(TFMessage(camera), ts=ts)
+        for i in range(15):
+            ts = 100.0 + i / 30.0
+            header = Header(ts, "camera")
+            seen = Detection3D(
+                header=header,
+                id="25",
+                bbox=BoundingBox3D(
+                    center=Pose(position=Vector3(0.0, 0.2, 1.0)), size=Vector3(0.1, 0.1, 0.0)
+                ),
+            )
+            store.stream("detections", Detection3DArray).append(
+                Detection3DArray(header=header, detections=[seen], detections_length=1),
+                ts=ts,
+            )
+        mocker.patch("dimos.memory.cli.dataset.open_store", return_value=store)
+        result = CliRunner().invoke(
+            map_app,
+            [str(source), "--export-cloud", "--device", "CPU:0", "--block-count", "16", "--no-gui"],
+        )
+
+    assert result.exit_code == 0, result.output
+    mocker.stopall()
+    tags = load_fiducials(str(tmp_path / "source_map.db"), "map/v1/fiducials")
+    assert list(tags) == ["25"]
+    assert tags["25"].frame_id == "map/v1"
+    np.testing.assert_allclose(tags["25"].translation.to_numpy(), [1.0, 0.2, 1.5], atol=1e-6)
 
 
 @pytest.mark.parametrize("pgo_tol", ["0", "0.3"])

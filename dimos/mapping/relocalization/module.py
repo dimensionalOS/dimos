@@ -17,6 +17,8 @@
 With a ``live_cloud`` it also matches that cloud against the premap (FPFH+RANSAC then ICP) and
 publishes the fix; other strategies read ``self.premap`` after ``super().start()`` and call
 :meth:`PremapModule.submit`.
+With a tag map in the map file, ``detections`` of those tags place the fix too, and lidar stays
+out while they are in view.
 Named locations live in the ``map`` frame; ``named_locations`` carries the whole list both ways
 (last writer wins). They persist only in the map file, so edits made without a recording are lost.
 """
@@ -42,14 +44,17 @@ from dimos.mapping.relocalization.cloud_relocalizer import (
     CloudRelocalizer,
     RelocalizeConfig,
 )
+from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig, FiducialRelocalizer
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
     LiveMap,
     blend,
+    load_fiducials,
     load_locations,
     load_premap,
     moved,
     resolve_map,
+    sightings_of,
     window,
     yaw_deg,
 )
@@ -59,6 +64,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
     InteractiveMarkerUpdate,
     named_pose,
@@ -119,6 +125,8 @@ class Config(ModuleConfig):
     match_interval_s: float = 1.0
     # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
     fix_smoothing_s: float = 2.0
+    # Tag relocalization, on when the map file has a fiducials stream with tags in it
+    fiducials: FiducialConfig = FiducialConfig()
 
 
 class PremapModule(Module):
@@ -142,6 +150,8 @@ class PremapModule(Module):
     local_map: In[PointCloud2]
     # TODO: clean up relocalization once the ray tracer outputs a CloudUpdate message: remove the scan input and only use that
     lidar: In[PointCloud2]
+    # Tags in the camera optical frame their header names, as FiducialDetector publishes them
+    detections: In[Detection3DArray]
 
     _placed: bool = False
 
@@ -169,8 +179,17 @@ class PremapModule(Module):
         self._live_changed: Subject[None] = Subject()
         self._center: tuple[float, float] | None = None
         self._refusals = 0
-        # Stamp of the cloud the last accepted fix came from
+        # Stamp of the cloud or the tag sighting the last accepted fix came from
         self._fix_ts: float | None = None
+        self._fiducials_stream: str | None = None
+        self._fiducials: FiducialRelocalizer | None = None
+        # Whether a tag estimate has set the fix: the first applies whole, later ones are eased in
+        self._grounded = False
+        # Stamp of the latest tag estimate
+        self._tag_stamp: float | None = None
+        # Frames with tags since the last tag solve, and those of them with no tf at their stamp
+        self._tag_frames = 0
+        self._tag_frames_without_tf = 0
 
     @rpc
     def start(self) -> None:
@@ -190,8 +209,80 @@ class PremapModule(Module):
             return
         self._load_premap(self.config.map_file)
         logger.info(f"Relocalization module started: map_file={self.config.map_file!r}")
+        self._load_fiducials(self.config.map_file)
+        if self._fiducials is not None:
+            self._start_fiducials()
         if self.config.live_cloud != "none":
             self._start_matching()
+
+    def _load_fiducials(self, map_file: str) -> None:
+        assert self._fiducials_stream is not None, "_resolve_map runs before this"
+        source = str(resolve_named_path(map_file, Path(map_file).suffix))
+        tag_map = load_fiducials(source, self._fiducials_stream)
+        if not tag_map:
+            logger.info("relocalize tags: off, the map has no tags")
+            return
+        # Tags are in premap coordinates whatever frame their writer named
+        for pose in tag_map.values():
+            pose.frame_id = self.map_frame
+        logger.info(f"relocalize tags: on, the map has tags {sorted(tag_map)}")
+        self._fiducials = FiducialRelocalizer(tag_map, self.config.fiducials)
+
+    def _start_fiducials(self) -> None:
+        interval = self.config.match_interval_s
+        throttle = [ops.throttle_first(interval)] if interval > 0 else []
+        self.register_disposable(
+            self.detections.observable()  # type: ignore[no-untyped-call]
+            .pipe(
+                ops.filter(lambda _: not (self._placed and self.config.relocalize_once)),
+                ops.do_action(self._on_detections),
+                *throttle,
+            )
+            .subscribe(self._relocalize_tags)
+        )
+
+    def _on_detections(self, msg: Detection3DArray) -> None:
+        """Hand each detected tag to the estimator, placed in the live frame by the tf at the frame's stamp."""
+        assert self._fiducials is not None
+        if not msg.detections_length:
+            return
+        self._tag_frames += 1
+        found = sightings_of(
+            msg, self.tfbuffer, self._live_frame, self.config.fiducials.tf_tolerance_s
+        )
+        if found is None:
+            self._tag_frames_without_tf += 1
+            return
+        for sighting in found:
+            self._fiducials.add(sighting)
+
+    def _relocalize_tags(self, msg: Detection3DArray) -> None:
+        assert self._fiducials is not None
+        frames, without_tf = self._tag_frames, self._tag_frames_without_tf
+        self._tag_frames = self._tag_frames_without_tf = 0
+        if without_tf:
+            logger.warning(
+                f"tags: {without_tf} of {frames} frames skipped, no transform from "
+                f"{msg.frame_id!r} to {self._live_frame!r} at their stamp"
+            )
+        tf = self._fiducials.solve()
+        if tf is None:
+            return
+        stamp = tf.ts
+        if self._split:
+            tf = self._world_to_map() + tf
+        if self._grounded:
+            tf = self._smoothed(tf, stamp)
+        self._grounded = True
+        self._tag_stamp = self._fix_ts = stamp
+        logger.info(f"relocalize tags: tags={self._fiducials.used}")
+        self.submit(tf, "tags")
+
+    def _tags_in_view(self, ts: float) -> bool:
+        """Whether a tag estimate is recent enough at *ts* that lidar stays out."""
+        return (
+            self._tag_stamp is not None and ts - self._tag_stamp <= self.config.fiducials.tag_hold_s
+        )
 
     def _start_matching(self) -> None:
         assert self.premap is not None
@@ -291,6 +382,8 @@ class PremapModule(Module):
 
     def _relocalize(self, msg: PointCloud2) -> None:
         assert self._relocalizer is not None
+        if self._tags_in_view(msg.ts):
+            return
         t0 = time.monotonic()
         # The cloud is in the frame its mapper works in: world, or the map frame the fixes move
         world_to_cloud = self.frame_to(self.config.world_frame, msg.frame_id)
@@ -312,6 +405,9 @@ class PremapModule(Module):
             logger.exception("relocalize() failed")
             return
         self.relocalization_strength.publish(Float32(float(attempt.result.fitness)))
+        # A tag estimate may have landed while the match ran
+        if self._tags_in_view(msg.ts):
+            return
         tf = None if attempt.fix is None else world_to_cloud + attempt.fix
         dt = time.monotonic() - t0
         if tf is None:
@@ -378,14 +474,15 @@ class PremapModule(Module):
         path = resolve_named_path(map_file, Path(map_file).suffix)
         with open_store(path, decode_metadata=True) as store:
             streams = store.list_streams()
-        self._cloud_stream, self._map_frame, self._locations_stream = resolve_map(
-            streams, self.config.cloud_stream
+        self._cloud_stream, self._map_frame, self._locations_stream, self._fiducials_stream = (
+            resolve_map(streams, self.config.cloud_stream)
         )
         logger.info(
             "map chosen",
             stream=self._cloud_stream,
             map_frame=self.map_frame,
             locations_stream=self._locations_stream,
+            fiducials_stream=self._fiducials_stream,
         )
 
     def _load_premap(self, map_file: str) -> None:
