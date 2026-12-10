@@ -22,13 +22,17 @@
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
         here = "dimos/experimental/memory/transport_recorder";
         shared = "native/rust";
+        messages = "dimos/messages";
+        # The repo an input was fetched from. Nix 2.28 gives a non-flake input as the whole repo,
+        # and Nix 2.34 as the directory its url names.
+        repo = input: input.sourceInfo or input;
         # The crates and dimos/messages at their places in the repo, so the path dependencies resolve
         # and the macros crate finds the definitions.
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here} $out/native
           cp -r ${own}/. $out/${here}
-          cp -r ${dimos-messages} $out/dimos/messages
-          cp -r ${dimos-module-crates} $out/${shared}
+          cp -r ${repo dimos-messages}/${messages} $out/${messages}
+          cp -r ${repo dimos-module-crates}/${shared} $out/${shared}
           chmod -R u+w $out
         '';
         # Each reads dimos/messages or a sibling crate, so they build from the whole src.
