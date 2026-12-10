@@ -36,6 +36,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.navigation.scan_context.module import ScanContextConfig
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -128,10 +129,10 @@ class PGOConfig(NativeModuleConfig):
     # min occupied Scan-Context cells (0 = off)
     closure_min_occupancy: int = 80
 
-    # the scan_context module's num_rings, num_sectors and top_k (keep them equal)
-    scan_context_num_rings: int = 20
-    scan_context_num_sectors: int = 60
-    scan_context_top_k: int = 10
+    # the scan_context module's num_rings, num_sectors and top_k (set these to match if you change its settings)
+    scan_context_num_rings: int = ScanContextConfig.model_fields["num_rings"].default
+    scan_context_num_sectors: int = ScanContextConfig.model_fields["num_sectors"].default
+    scan_context_top_k: int = ScanContextConfig.model_fields["top_k"].default
     # a scan's reach (pressure sensor range, extension spacing) holds this share of its points
     scan_reach_share: float = 0.95
     # recompute the loop-overlap pressure every this-many-th scan if the graph changed (0 = never)
