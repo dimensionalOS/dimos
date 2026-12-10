@@ -16,7 +16,6 @@
 
 from dimos.control.coordinator import TaskConfig
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
-from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
 from dimos.manipulation.visualization.config import ManipulationVisualizationConfig
 from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
@@ -27,6 +26,7 @@ from dimos.robot.manipulators.damiao.damiao_blueprint import (
     arm_remaps,
 )
 from dimos.robot.manipulators.dual_openyam.blueprints.basic import (
+    dual_openyam_planner,
     dual_openyam_trajectory_task,
 )
 from dimos.robot.manipulators.dual_openyam.config import (
@@ -105,15 +105,7 @@ def build_dual_openyam_webxr(
             ),
             arm_connection(DualOpenYamConnection),
         ).remappings(arm_remaps(DualOpenYamConnection, DamiaoTeleopCoordinator)),
-        ManipulationModule.blueprint(
-            gripper_tasks={
-                "left_manipulator": "left_arm_gripper",
-                "right_manipulator": "right_arm_gripper",
-            },
-            model=_dual_openyam_webxr_model,
-            kinematics=_dual_openyam_webxr_pink,
-            visualization=visualization,
-        ),
+        dual_openyam_planner(kinematics=_dual_openyam_webxr_pink, visualization=visualization),
     ).remappings(
         [
             (ArmTeleopModule, "left_controller_output", "left_cartesian_command"),

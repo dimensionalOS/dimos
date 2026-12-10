@@ -33,7 +33,6 @@ from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.stream import In
 from dimos.hardware.controllers.joycon.joycon_module import JoyconConnectionModule
-from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Bool import Bool
@@ -43,13 +42,13 @@ from dimos.robot.manipulators.damiao.damiao_blueprint import (
     arm_declaration,
     arm_remaps,
 )
+from dimos.robot.manipulators.dual_openyam.blueprints.basic import dual_openyam_planner
 from dimos.robot.manipulators.dual_openyam.config import (
     DUAL_OPENYAM_ARM_LEADERS,
     DUAL_OPENYAM_HOME_PER_ARM,
     DUAL_OPENYAM_LEADERS,
     DUAL_OPENYAM_SIDES,
     dual_openyam_arm_joints,
-    dual_openyam_model_config,
 )
 from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnection
 from dimos.robot.manipulators.feetech.connection import (
@@ -69,10 +68,6 @@ DUAL_OPENYAM_WRIST_JOINTS = ("joint4", "joint5", "joint6")
 # about 10 ms of lag, and a reading every coordinator tick halves each ramp.
 DUAL_OPENYAM_LEADER_FILTER_CUTOFF_HZ = 6.0
 DUAL_OPENYAM_LEADER_RATE_HZ = 100.0
-DUAL_OPENYAM_GRIPPER_TASKS = {
-    "left_manipulator": "left_arm_gripper",
-    "right_manipulator": "right_arm_gripper",
-}
 # Every arm joint the leaders drive, as the coordinator names it.
 DUAL_OPENYAM_LEADER_JOINTS = [
     f"arm/{motor.joint}" for bus in DUAL_OPENYAM_LEADERS.buses for motor in bus.motors
@@ -248,18 +243,12 @@ def dual_openyam_leader_control() -> MetaBlueprint:
     ).remappings(arm_remaps(DualOpenYamConnection, DualOpenYamLeaderCoordinator))
 
 
-def _manipulation() -> Blueprint:
-    return ManipulationModule.blueprint(
-        gripper_tasks=DUAL_OPENYAM_GRIPPER_TASKS,
-        model=dual_openyam_model_config(robot="arm"),
-        visualization=ViserVisualizationConfig(),
-    )
-
-
 # The leader serial ports given select the sides; --simulation mocks the CAN, and
 # the leaders too when no serial port is given.
 dual_openyam_leader_teleop = autoconnect(
-    dual_openyam_leaders(), dual_openyam_leader_control(), _manipulation()
+    dual_openyam_leaders(),
+    dual_openyam_leader_control(),
+    dual_openyam_planner(visualization=ViserVisualizationConfig()),
 )
 
 # Leaders without trigger servos; Joy-Cons drive the jaws and pause following.
@@ -267,5 +256,5 @@ dual_openyam_joycon_leader_teleop = autoconnect(
     dual_openyam_leaders(DualOpenYamLeaderArmConnection),
     JoyconConnectionModule.blueprint(),
     dual_openyam_leader_control(),
-    _manipulation(),
+    dual_openyam_planner(visualization=ViserVisualizationConfig()),
 )

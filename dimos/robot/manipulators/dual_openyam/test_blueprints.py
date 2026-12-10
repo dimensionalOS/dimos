@@ -20,10 +20,13 @@ from pytest_mock import MockerFixture
 
 from dimos.control.tasks.teleop_ik_task.teleop_ik_task import TeleopIKTask
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.all_blueprints import all_blueprints
+from dimos.robot.get_all_blueprints import get_blueprint_by_name
 from dimos.robot.manipulators.damiao._damiao_test_helpers import mock_connection_rig
 from dimos.robot.manipulators.damiao.damiao_blueprint import DamiaoTeleopCoordinator
 from dimos.robot.manipulators.dual_openyam.blueprints.teleop import (
@@ -33,16 +36,42 @@ from dimos.robot.manipulators.dual_openyam.blueprints.teleop import (
 from dimos.robot.manipulators.dual_openyam.config import (
     DUAL_OPENYAM_HOME_PER_ARM,
     dual_openyam_arm_joints,
+    dual_openyam_model_config,
 )
 from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnection
 from dimos.robot.manipulators.dual_openyam.teleop_ik import (
     DualOpenYamPinkPoseTargetSolver,
 )
+from dimos.robot.urdf_manager import UrdfManager
 from dimos.teleop.webxr.controller_types import Buttons
 
 
 def _module_kwargs(blueprint: Blueprint, module_type: type) -> dict[str, Any]:
     return next(atom.kwargs for atom in blueprint.blueprints if atom.module is module_type)
+
+
+@pytest.mark.self_hosted
+def test_every_blueprint_serves_the_robot_with_one_tf_parent_per_link() -> None:
+    model = dual_openyam_model_config(robot="arm")
+    description = model.model.load()
+    links = {description.root_link, *(joint.child_link for joint in description.joints)}
+    # Calibration runs the connection without a coordinator: no joint state to draw from.
+    names = [name for name in all_blueprints if "dual-openyam" in name and "calibrate" not in name]
+
+    for name in names:
+        blueprint = autoconnect(get_blueprint_by_name(name)).solidify()
+        servers = [atom.kwargs for atom in blueprint.blueprints if atom.module is UrdfManager]
+        planners = [
+            atom.kwargs for atom in blueprint.blueprints if atom.module is ManipulationModule
+        ]
+        assert len(servers) == 1, name
+        assert servers[0]["model"] == model.model, name
+        if planners:
+            # The planner puts every link on tf, so UrdfManager must not.
+            assert set(planners[0]["model"].tf_extra_links) == links, name
+            assert servers[0]["publish_joint_tf"] is False, name
+        else:
+            assert servers[0].get("publish_joint_tf", True), name
 
 
 def test_webxr_blueprint_selects_physical_hardware_from_both_can_ports() -> None:
