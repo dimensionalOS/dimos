@@ -34,7 +34,6 @@ GradeKind = Literal["lifted"]
 XARM_EVAL_BLUEPRINT = ["xarm-perception-sim", "observe-skill"]
 XARM_EVAL_DISABLE = (
     "manipulation-localize",
-    "pick-and-place-module",
     "heuristic-grasp-module",
 )
 

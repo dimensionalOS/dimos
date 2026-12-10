@@ -21,7 +21,6 @@ from typing import Any, Literal
 
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
-from dimos.manipulation.planning.spec.gripper import GripperConfig
 from dimos.mapping.pointclouds.riding_box_filter import RidingBox
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -50,24 +49,6 @@ XARM_GRIPPER_COLLISION_EXCLUSIONS: list[tuple[str, str]] = [
     ("link6", "left_outer_knuckle"),
     ("link6", "right_outer_knuckle"),
 ]
-
-
-def xarm_gripper_config(prefix: str = "", *, robot: str | None = None) -> GripperConfig:
-    """Which xArm Gripper links may touch a grasped object, and how it closes.
-
-    drive_joint runs 0.0 (open) to 0.85 rad (closed); the other knuckles and
-    fingers mimic it in the URDF.
-
-    Args:
-        prefix: Prefix the robot model puts on every link and joint name.
-        robot: The robot the model names its joints under, e.g. "arm" for
-            "arm/drive_joint"; see ``xarm_model``.
-    """
-    joint_prefix = f"{robot}/" if robot else prefix
-    return GripperConfig(
-        pad_links=(f"{prefix}left_finger", f"{prefix}right_finger"),
-        finger_joints={f"{joint_prefix}drive_joint": (0.0, 0.85)},
-    )
 
 
 # The open xArm Gripper on link_tcp, flange to fingertips, left out of the voxel map: the
@@ -324,7 +305,6 @@ def make_xarm_model_config(
         ],
         auto_convert_meshes=True,
         collision_exclusion_pairs=collision_exclusions if xarm_gripper else [],
-        gripper=xarm_gripper_config(prefix, robot=robot) if xarm_gripper else None,
         tf_extra_links=[f"{prefix}{link}" for link in (tf_extra_links or [])],
         home_joints=home_joints or [0.0] * dof,
         pre_grasp_offset=pre_grasp_offset,

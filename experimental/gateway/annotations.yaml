@@ -149,7 +149,6 @@ modules:
   le-robot-policy-module: {abilities: [learned-policy]}
   local-planner-native: {abilities: [navigation]}
   manipulation-module: {abilities: [arm-control, motion-planning]}
-  manipulation-skills: {abilities: [grasping]}
   map-compress-module: {abilities: [remote-teleop]}
   marker-detection-stream-module: {abilities: [fiducial-markers]}
   marker-tf-module: {abilities: [fiducial-markers]}
@@ -172,7 +171,6 @@ modules:
   person-tracker: {abilities: [object-tracking]}
   pgo-voxel-mapper: {abilities: [mapping, loop-closure]}
   phone-teleop-module: {abilities: [phone-teleop]}
-  pick-and-place-module: {abilities: [grasping]}
   point-lio: {abilities: [lidar-odometry]}
   point-nav-skill-container: {abilities: [navigation]}
   pointlio-recorder: {abilities: [recording]}
@@ -684,10 +682,6 @@ robots:
           description: Move a real xArm6's end and its gripper from the Desktop Manipulation app, through XArmConnection.
           recommended_config:
           - {module: xarmconnection, field: ip, label: xArm6 IP, placeholder: 192.168.1.185, required: true}
-        xarm-perception-sim-agent:
-          title: xArm pick and place agent (sim)
-          description: The simulated pick-and-place stack plus an AI agent with manipulation skills.
-          recommended_config: []
         hybrid-teleop-sim:
           title: xArm pick and place with operator hold (sim)
           description: 'Simulated xArm7 pick and place that an operator can hold, jog by hand, release and e-stop: no robot needed.'
@@ -697,18 +691,13 @@ robots:
           description: The simulated xArm7 operator-hold stack that also records the wrist camera and joint positions into episodes.
           recommended_config: []
         xarm-grasp-agent:
-          title: xArm pick and place agent
-          description: Pick-and-place on a real xArm plus an AI agent with manipulation skills.
+          title: xArm perception agent
+          description: The xArm grasping stack, on a real xArm or in MuJoCo, plus an AI agent that finds objects. The agent cannot move the arm.
           recommended_config: *xarm7_connection_config
           choices: *choices_arm
         xarm-grasp-graspgenx:
           title: xArm pick and place (GraspGenX)
           description: The xArm grasping stack with GraspGenX grasp generation.
-          recommended_config: *xarm7_connection_config
-          choices: *choices_arm
-        xarm-grasp-graspgenx-agent:
-          title: xArm GraspGenX agent
-          description: GraspGenX grasping plus an AI agent with manipulation skills.
           recommended_config: *xarm7_connection_config
           choices: *choices_arm
         xarm6-grasp:
@@ -726,11 +715,6 @@ robots:
           title: xArm7 motion planning
           description: Motion planning and execution for an xArm7.
           recommended_config: &xarm7_hardware_config [*xarm7_connection_ip]
-          choices: *choices_arm
-        xarm7-planner-coordinator-agent:
-          title: xArm7 planning agent
-          description: xArm7 motion planning plus an AI agent with manipulation skills.
-          recommended_config: *xarm7_hardware_config
           choices: *choices_arm
         xarm6-planner-coordinator:
           title: xArm6 motion planning
