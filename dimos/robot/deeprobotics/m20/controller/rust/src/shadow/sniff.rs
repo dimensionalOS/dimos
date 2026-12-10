@@ -204,6 +204,7 @@ pub mod socket {
     impl Sniffer {
         /// Only UDP to ports lo_port..=hi_port reaches the process (a kernel filter: lidar traffic is never copied).
         pub fn open(interface: &str, lo_port: u16, hi_port: u16) -> Result<Sniffer> {
+            // SAFETY: socket(2) takes only integers
             let fd = unsafe {
                 libc::socket(
                     libc::AF_PACKET,
@@ -216,15 +217,23 @@ pub mod socket {
                     .context("AF_PACKET socket (needs CAP_NET_RAW)");
             }
             let name = CString::new(interface)?;
+            // SAFETY: name is a NUL-terminated string that outlives the call
             let ifindex = unsafe { libc::if_nametoindex(name.as_ptr()) } as i32;
             if ifindex == 0 {
+                // SAFETY: fd was opened above and nothing else holds it
                 unsafe { libc::close(fd) };
                 bail!("no interface {interface}");
             }
-            let mut sll: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
-            sll.sll_family = libc::AF_PACKET as u16;
-            sll.sll_protocol = ETH_P_IP.to_be();
-            sll.sll_ifindex = ifindex;
+            let sll = libc::sockaddr_ll {
+                sll_family: libc::AF_PACKET as u16,
+                sll_protocol: ETH_P_IP.to_be(),
+                sll_ifindex: ifindex,
+                sll_hatype: 0,
+                sll_pkttype: 0,
+                sll_halen: 0,
+                sll_addr: [0; 8],
+            };
+            // SAFETY: sll lives across the call and the length passed is its size
             let r = unsafe {
                 libc::bind(
                     fd,
@@ -233,6 +242,7 @@ pub mod socket {
                 )
             };
             if r < 0 {
+                // SAFETY: fd was opened above and nothing else holds it
                 unsafe { libc::close(fd) };
                 return Err(io::Error::last_os_error()).context("bind AF_PACKET");
             }
@@ -244,6 +254,7 @@ pub mod socket {
 
     impl Drop for Sniffer {
         fn drop(&mut self) {
+            // SAFETY: the sniffer owns fd and nothing uses it after drop
             unsafe { libc::close(self.fd) };
         }
     }
@@ -274,6 +285,7 @@ pub mod socket {
             len: prog.len() as u16,
             filter: prog.as_mut_ptr(),
         };
+        // SAFETY: fprog and the prog it points to live across the call and the length passed is fprog's size
         let r = unsafe {
             libc::setsockopt(
                 fd,
@@ -304,12 +316,14 @@ pub mod socket {
                 revents: 0,
             })
             .collect();
+        // SAFETY: fds is a live array of fds.len() pollfds
         let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
         if r <= 0 {
             return;
         }
         for p in fds.iter().filter(|p| p.revents & libc::POLLIN != 0) {
             loop {
+                // SAFETY: the kernel writes at most buf.len() bytes into buf
                 let n = unsafe {
                     libc::recv(
                         p.fd,
@@ -321,7 +335,7 @@ pub mod socket {
                 if n <= 0 {
                     break;
                 }
-                f(&buf[..n as usize]);
+                f(buf.get(..n as usize).unwrap_or_default());
             }
         }
     }

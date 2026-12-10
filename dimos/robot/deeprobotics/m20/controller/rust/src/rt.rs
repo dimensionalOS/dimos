@@ -79,6 +79,7 @@ pub fn apply_realtime(
     fifo_priority: Option<i32>,
     lock_memory: bool,
 ) -> Result<()> {
+    // SAFETY: mlockall and sched_* take integers or a live cpu_set_t/sched_param; all-zero is a valid cpu_set_t
     #[cfg(target_os = "linux")]
     unsafe {
         if lock_memory && libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) != 0 {
@@ -110,6 +111,8 @@ pub fn apply_realtime(
 }
 
 /// Read back this thread's placement: exactly `cpu` and SCHED_FIFO at `fifo_priority`, or an error saying what it is.
+/// # Safety
+/// Only libc calls on this thread with live out-parameters; safe to call from any thread.
 #[cfg(target_os = "linux")]
 unsafe fn confirm_realtime(cpu: Option<usize>, fifo_priority: Option<i32>) -> Result<()> {
     let (Some(cpu), Some(prio)) = (cpu, fifo_priority) else {
@@ -168,6 +171,7 @@ fn sleep_until(deadline: Instant, slack: Duration) {
             tv_nsec: 0,
         };
         let _ = slack;
+        // SAFETY: clock_gettime writes one timespec into ts
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
         // the wait is under a period, so these conversions cannot truncate
         let wait = deadline - now;
@@ -177,6 +181,7 @@ fn sleep_until(deadline: Instant, slack: Duration) {
             tv_nsec: (total_ns % 1_000_000_000) as libc::c_long,
         };
         loop {
+            // SAFETY: target lives across the call; the remaining-time pointer may be null with TIMER_ABSTIME
             let r = unsafe {
                 libc::clock_nanosleep(
                     libc::CLOCK_MONOTONIC,
