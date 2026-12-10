@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -128,7 +128,20 @@ class PinkIK(_PinkSolverCore):
             if check_collision and not world.check_config_collision_free(result.joint_state):
                 fallback_result = _collision_failure(result)
                 continue
-            return result
+            return self._out_of_keep_out(
+                result,
+                None,
+                lambda start, held: self._solve_targets(
+                    targets=[(model_context, target_model)],
+                    seed_q=self._q_from_dimos_positions(model_context, start),
+                    lower_limits=lower_limits,
+                    upper_limits=upper_limits,
+                    position_tolerance=position_tolerance,
+                    orientation_tolerance=orientation_tolerance,
+                    locked_joint_positions=held,
+                ),
+                lambda found: not check_collision or world.check_config_collision_free(found),
+            )
 
         if fallback_result is not None:
             return fallback_result
@@ -244,11 +257,74 @@ class PinkIK(_PinkSolverCore):
             if check_collision and not world.check_config_collision_free(result.joint_state):
                 fallback_result = _collision_failure(result)
                 continue
+            result = self._out_of_keep_out(
+                result,
+                selected_index_set,
+                lambda start, held: self._solve_targets(
+                    targets=targets,
+                    seed_q=self._q_from_dimos_positions(targets[0][0], start),
+                    lower_limits=lower_limits,
+                    upper_limits=upper_limits,
+                    position_tolerance=position_tolerance,
+                    orientation_tolerance=orientation_tolerance,
+                    locked_joint_positions={**locked_positions, **held},
+                ),
+                lambda found: not check_collision or world.check_config_collision_free(found),
+            )
             return _selected_result(result, selection.joint_names)
 
         if fallback_result is not None:
             return fallback_result
         return _failure(IKStatus.NO_SOLUTION, f"Pink IK failed after {max_attempts} attempts")
+
+    def _out_of_keep_out(
+        self,
+        result: IKResult,
+        movable: Collection[int] | None,
+        solve_held: Callable[[NDArray[np.float64], Mapping[int, float]], IKResult],
+        usable: Callable[[JointState], bool],
+    ) -> IKResult:
+        """A solution like ``result`` with no joint inside its keep-out band.
+
+        A joint the solve left inside its band is put on the band's nearer edge and
+        held there while the other joints are solved again from where they are; the
+        farther edge is tried next. ``result`` comes back as it is when it is clear
+        of every band, and when no edge gives a solution.
+
+        Args:
+            result: A solution that reaches the targets.
+            movable: The joints the solve may move, by index; None is all of them.
+            solve_held: Solves again from the positions given, with the joints in
+                the mapping (index -> rad) held where the mapping says.
+            usable: Whether a solution found this way can be used.
+        """
+        state = result.joint_state
+        if state is None:
+            return result
+        for joint, (low, high) in self.config.joint_keep_out.items():
+            indices = [
+                index
+                for index, name in enumerate(state.name)
+                if name == joint or name.endswith(f"/{joint}")
+            ]
+            if not indices or (movable is not None and indices[0] not in movable):
+                continue
+            index, value = indices[0], float(state.position[indices[0]])
+            if not low < value < high:
+                continue
+            for edge in sorted((low, high), key=lambda edge: abs(edge - value)):
+                start = np.array(state.position, dtype=np.float64)
+                start[index] = edge
+                try:
+                    again = solve_held(start, {index: edge})
+                except Exception:
+                    # Whatever goes wrong here, there is a solution already.
+                    continue
+                if again.is_success() and again.joint_state is not None:
+                    if usable(again.joint_state):
+                        result, state = again, again.joint_state
+                        break
+        return result
 
     def _solve_targets(
         self,

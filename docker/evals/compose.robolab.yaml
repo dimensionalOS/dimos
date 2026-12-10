@@ -1,0 +1,23 @@
+# Overlay: RoboLab cases (dimos/simulation/robolab/README.md). Isaac Sim on the GPU, the
+# host checkout's unpacked data, and caches that outlive a container.
+#   export EVALS_IMAGE=dimos-evals:robolab
+#   export COMPOSE_FILE=docker/evals/compose.yaml:docker/evals/compose.robolab.yaml
+services:
+  worker:
+    gpus: all
+    environment:
+      # Isaac renders through Vulkan: it needs the driver's graphics libraries too.
+      NVIDIA_DRIVER_CAPABILITIES: all
+      DIMOS_TRANSPORT: zenoh
+      HF_HOME: /cache/huggingface
+      # The dimos agent's web view is not used in a worker.
+      RELAYBRIDGEMODULE__WEB_BUILD: "false"
+      RELAYBRIDGEMODULE__OPEN_BROWSER: "false"
+    volumes:
+      # The image has no data/: the robot model and the segmentation model come from the host.
+      - ../../data:/app/data:ro
+      # Model weights and Isaac's shader caches, kept from one container to the next.
+      - ${ROBOLAB_CACHE_DIR:-./eval-runs/robolab-cache}/huggingface:/cache/huggingface
+      - ${ROBOLAB_CACHE_DIR:-./eval-runs/robolab-cache}/ov:/root/.cache/ov
+      - ${ROBOLAB_CACHE_DIR:-./eval-runs/robolab-cache}/ov:/cache/ov
+      - ${ROBOLAB_CACHE_DIR:-./eval-runs/robolab-cache}/kit:/isaac-sim/kit/cache
