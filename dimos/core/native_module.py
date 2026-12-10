@@ -368,10 +368,6 @@ class NativeModule(Module):
         """The rpcs the process serves at this module's address, so Python must not."""
         return frozenset(self.native_rpc_names())
 
-    def _hook_address(self, hook: str) -> str:
-        """Where the process serves its start or stop hook, apart from this module's own start and stop."""
-        return f"{self._rpc_address}/_native_{hook}"
-
     @rpc
     def build(self) -> None:
         if self.native_rpc_names() and not self._sends_the_launch_line:
@@ -480,6 +476,7 @@ class NativeModule(Module):
 
         section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
         if self._serves_rpcs:
+            # The process's hooks, apart from this module's own start and stop, which call them.
             section["start"] = address("_native_start")
             section["stop"] = address("_native_stop")
             section["register"] = {
@@ -494,7 +491,7 @@ class NativeModule(Module):
         if self._serves_rpcs:
             self._launch_serving_process()
             timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
-            self.rpc.call_sync(self._hook_address("start"), ((), {}), rpc_timeout=timeout)
+            self.rpc.call_sync(f"{self._rpc_address}/_native_start", ((), {}), rpc_timeout=timeout)
             # After the process's hook, so a subclass's own start finds the process running.
             super().start()
             return
@@ -631,7 +628,7 @@ class NativeModule(Module):
             # The stop hook runs, then the process exits; SIGTERM below only if it does not.
             try:
                 self.rpc.call_sync(
-                    self._hook_address("stop"),
+                    f"{self._rpc_address}/_native_stop",
                     ((), {}),
                     rpc_timeout=self.config.shutdown_timeout,
                 )
