@@ -23,7 +23,6 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "memory-module": "dimos.memory.module.MemoryModule",
-    "orchestrator": "dimos.orchestration.orchestrator.Orchestrator",
     "recorder": "dimos.memory.module.Recorder",
     "replay-module": "dimos.memory.replay_module.ReplayModule",
     "rust-recorder": "dimos.experimental.memory.rust_recorder.RustRecorder",
