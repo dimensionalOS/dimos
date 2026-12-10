@@ -44,7 +44,7 @@ class LocalModuleSource(ModuleSource):
     def __init__(self, coordinator: ModuleCoordinator) -> None:
         self._coordinator = coordinator
 
-    def list_module_names(self) -> list[str]:
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
         return self._coordinator.list_module_names()
 
     def list_module_descriptors(self) -> list[ModuleDescriptor]:
