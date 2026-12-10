@@ -35,7 +35,6 @@ from dimos.manipulation.grasping.grasp_gen_x.module import GraspGenXModule
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
-from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.localize.types import LocalizeParams
@@ -115,7 +114,6 @@ droid_robolab_sim = autoconnect(
         # RoboLab then sends the same reading again and again.
         arrival_stall_s=5.0,
     ),
-    ManipulationSkills.blueprint(),
     # Grasps from an object's point cloud, e.g. ManipulationLocalize.get_pointcloud.
     HeuristicGraspModule.blueprint(palm_behind_tcp=DROID_PALM_BEHIND_TCP),
     RoboLabSimModule.blueprint(),
