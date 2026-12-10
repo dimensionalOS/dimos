@@ -531,6 +531,14 @@ def test_a_subclass_may_name_its_usd_s_frames_and_edges_by_role() -> None:
         arm.stop()
 
 
+def test_a_role_edge_naming_a_moving_joint_it_does_not_publish_is_not_its_edge() -> None:
+    arm = AliasedArm(instance_name="left/arm", publish_dynamic_tf=[])
+    try:
+        assert ("left/body", "left/elbow") not in arm.tf_edge_ids
+    finally:
+        arm.stop()
+
+
 @pytest.mark.parametrize(
     "estimate",
     [

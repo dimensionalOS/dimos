@@ -16,7 +16,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cache, cached_property
@@ -361,10 +361,10 @@ class HardwareModule(TfModule):
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
         # The moving joints it does not publish belong to whatever does, not to it.
         _, others = dynamic_tf_edges(usd, config.publish_dynamic_tf)
+        # Compared as frame ids, so a declared role edge naming an unpublished joint is dropped too.
         edges = {
-            (frames[parent], frames[child])
-            for parent, child in {*config.tf_edges, *usd.tf_edges} - others
-        }
+            (frames[parent], frames[child]) for parent, child in {*config.tf_edges, *usd.tf_edges}
+        } - {(frames[parent], frames[child]) for parent, child in others}
         if config.attached_to is not None:
             edges.add((namespace, frames[config.usd.top_frame]))
         return edges
@@ -613,17 +613,14 @@ class HardwareModule(TfModule):
 _NativeClass = TypeVar("_NativeClass", bound=type[NativeModule])
 
 
-def _kept(transforms: Iterable[Transform], dropped: frozenset[tuple[str, str]]) -> list[Transform]:
-    return [t for t in transforms if (t.frame_id, t.child_frame_id) not in dropped]
-
-
 class _KeptEdgesIO(_DeclaredEdgesIO):
     """A HardwareModule's ``tf`` port: the moving joints publish_dynamic_tf does not name are left out, silently."""
 
     owner: "HardwareModule"
 
     def publish(self, msg: TFMessage) -> None:
-        kept = _kept(msg.transforms, self.owner.tf_dropped_edge_ids)
+        dropped = self.owner.tf_dropped_edge_ids
+        kept = [t for t in msg.transforms if (t.frame_id, t.child_frame_id) not in dropped]
         if kept:
             super().publish(msg if len(kept) == len(msg.transforms) else TFMessage(*kept))
 
@@ -636,7 +633,7 @@ class _KeptEdgesTF(TF):
         self._dropped = dropped
 
     def publish(self, *transforms: Transform) -> None:
-        kept = _kept(transforms, self._dropped)
+        kept = [t for t in transforms if (t.frame_id, t.child_frame_id) not in self._dropped]
         if kept:
             super().publish(*kept)
 
