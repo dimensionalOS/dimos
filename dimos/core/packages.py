@@ -59,6 +59,7 @@ MODULE_OWNERS = {
     "dimos.mapping.utils.distance": "dimos-core",
     "dimos.mapping.voxels.keys": "dimos-core",
     "dimos.memory": "dimos-core",
+    "dimos.memory.cli.test_render_store": "app",
     "dimos.memory.semantic_search": "dimos-models",
     "dimos.message_codegen": "app",
     "dimos.messages": "dimos-core",
