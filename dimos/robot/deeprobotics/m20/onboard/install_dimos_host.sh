@@ -33,6 +33,14 @@ stage() {
     git -c core.hooksPath=/dev/null fetch -q "$src" HEAD
     # LFS assets stay pointers: dimos fetches the data it needs on first use.
     GIT_LFS_SKIP_SMUDGE=1 git -c advice.detachedHead=false checkout -q --force --detach FETCH_HEAD
+    # The robot's meshes are the exception: the controller serves them to viewers as-is, and a pointer would not render.
+    meshes=dimos/robot/deeprobotics/m20/assets/meshes
+    git -C "$src" lfs pull --include="$meshes/*"
+    if grep -rlq '^version https://git-lfs' "$src/$meshes"; then
+        echo "the M20 meshes in $src/$meshes are still LFS pointers; run 'git lfs pull' there" >&2
+        return 1
+    fi
+    rsync -a --delete "$src/$meshes/" "$dest/$meshes/"
     git -C "$src" diff HEAD --binary > "$dest/.gos_uncommitted.patch"
     [ ! -s "$dest/.gos_uncommitted.patch" ] || git apply "$dest/.gos_uncommitted.patch"
     rm -f "$dest/.gos_uncommitted.patch"

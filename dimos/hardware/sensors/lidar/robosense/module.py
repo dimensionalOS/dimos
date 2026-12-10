@@ -29,9 +29,9 @@ The vendor driver can keep running: the sockets share the ports and multicast de
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-import urllib.request
 
 from pydantic import Field
+import requests
 
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
@@ -126,18 +126,21 @@ class AiryConfig(NativeModuleConfig):
 
 def soft_reset(lidar_ip: str, timeout_s: float = 3.0) -> None:
     """Reboot one Airy through its web server: the POST its Firmware_Update page sends (no power rail is touched)."""
-    request = urllib.request.Request(
-        f"http://{lidar_ip}/soft_reset",
-        data=b"",
-        method="POST",
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout_s):
-            pass
-    except ConnectionError:
-        # the lidar can reset before it answers; the request was taken
+        response = requests.post(
+            f"http://{lidar_ip}/soft_reset",
+            data=b"",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=timeout_s,
+        )
+        response.raise_for_status()
+    except requests.Timeout:
+        # the lidar can reset right after taking the POST and go quiet; a refused connection is still an error
         pass
+    except requests.ConnectionError as error:
+        # reset mid-answer: the request was taken. Refused (nothing listening) never reached the lidar.
+        if "refused" in str(error).lower():
+            raise
 
 
 def _resolved_host_ip(config: AiryConfig) -> str | None:

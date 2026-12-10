@@ -92,8 +92,12 @@ def m20_nav_stack(
     pre_trace_subsample: int = 5,
     ray_subsample: int = 5,
     emit_every: int = 1,
+    odom_frame: str = "",
 ) -> MetaBlueprint:
-    """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`."""
+    """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
+
+    ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp. The real robot passes `MAP_FRAME`
+    (dimSLAM publishes map -> base_link); empty, as in the sim whose tf is only world -> base_link, matches the whole chain."""
     return autoconnect(
         RayTracingVoxelMap.blueprint(
             voxel_size=VOXEL_SIZE_M,
@@ -109,7 +113,7 @@ def m20_nav_stack(
             tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
             world_frame=WORLD_FRAME,
             # world -> map moves only with corrections, published now and then: match only map down to each scan's stamp
-            odom_frame=MAP_FRAME,
+            odom_frame=odom_frame,
             worker_threads=3,
         ).remappings([(RayTracingVoxelMap, "lidar", lidar)]),
         MLSPlannerNative.blueprint(
@@ -356,7 +360,7 @@ _m20_real = autoconnect(
     # dimSLAM beside the lidar drivers on NOS (their NIC, its free A76 cores), reading the raw sweeps on lidar / lidar_imu
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
-    m20_nav_stack(lidar="deskewed_cloud", emit_every=1),
+    m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
     # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
     m20_relocalization(
         lidar="deskewed_cloud",

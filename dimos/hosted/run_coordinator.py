@@ -72,19 +72,17 @@ class HostedRunCoordinator:
         return found
 
 
-def serve_hosted_run_coordinator(fragment_names: Iterable[str]) -> CoordinatorRPC | None:
-    """Publish a ``Coordinator`` over the given fragment coordinators; None (with a warning) if one already answers."""
+def serve_hosted_run_coordinator(
+    rpc: RPCSpec, fragment_names: Iterable[str]
+) -> CoordinatorRPC | None:
+    """Publish a ``Coordinator`` over the given fragment coordinators; None (with a warning) if one already answers.
+
+    ``rpc`` reaches the fragments: the client of the Host router that deployed them (``root_rpc``). A default peer
+    session would not link to that router, which has multicast off, and every fragment would time out.
+    """
     try:
-        served = CoordinatorRPC.serve(HostedRunCoordinator(_client_rpc(), fragment_names))
+        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, fragment_names))
     except RuntimeError as error:
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None
     return served
-
-
-def _client_rpc() -> RPCSpec:
-    from dimos.core.transport_factory import rpc_backend
-
-    rpc = rpc_backend()()
-    rpc.start()
-    return rpc

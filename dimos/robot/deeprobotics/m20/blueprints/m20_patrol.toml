@@ -18,6 +18,7 @@ dock_attempts = 3
 CHARGING = 1
 DISCHARGING = 2
 NOT_CHARGING = 3
+FULL = 4
 PREEMPTED = 2
 SUCCEEDED = 3
 ABORTED = 4
@@ -116,7 +117,7 @@ goto = "Depleted"
 name = "Start"
 
 [[node.transition]]
-if = "power == CHARGING || power == NOT_CHARGING"
+if = "power == CHARGING || power == NOT_CHARGING || power == FULL"
 goto = "Charging"
 
 [[node.transition]]
@@ -220,7 +221,7 @@ goto = "Patrol"
 name = "Arrive"
 
 [[node.transition]]
-if = "power == CHARGING || power == NOT_CHARGING"
+if = "power == CHARGING || power == NOT_CHARGING || power == FULL"
 goto = "TopUp"
 
 [[node.transition]]
@@ -351,7 +352,7 @@ goto = "Redocking"
 name = "Filling"
 
 [[node.transition]]
-if = "power != CHARGING"
+if = "power != CHARGING && power != FULL"
 goto = "Stalled"
 
 # A bad contact, or a robot knocked off the charger, docks again after a minute.
@@ -359,7 +360,7 @@ goto = "Stalled"
 name = "Stalled"
 
 [[node.transition]]
-if = "power == CHARGING"
+if = "power == CHARGING || power == FULL"
 goto = "Filling"
 
 [[node.transition]]
@@ -418,7 +419,7 @@ if = "request == 'stop'"
 goto = "Idle"
 
 [[node.transition]]
-if = "power == CHARGING || power == NOT_CHARGING"
+if = "power == CHARGING || power == NOT_CHARGING || power == FULL"
 goto = "Mission"
 set = { "dock.tries" = "0", "dock.wait" = "0", "dock.hold" = "0" }
 

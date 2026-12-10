@@ -27,7 +27,7 @@
 //! Every frame is published as it arrives; a publish still in flight when newer data lands makes the older data be
 //! skipped (latest wins).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -338,6 +338,8 @@ struct Latest {
     hes_status: watch::Sender<Option<Int32>>,
     hardware_estop: watch::Sender<Option<Bool>>,
     hard_stop: Arc<crate::commands::HardStop>,
+    /// the docking sequence's charger state (`basic_server::charger_state_of`), for the battery's power status; 0 until it says
+    charger_state: Arc<AtomicI32>,
     handler: FrameHandler,
 }
 
@@ -353,6 +355,13 @@ impl Latest {
                     right,
                     combined,
                 } = *b;
+                let mut combined = combined;
+                // the patrol reads the dock from this status: on the dock, the dock sequence says so, not the packs' current
+                combined.power_supply_status = crate::publish::convert::status_on_dock(
+                    combined.power_supply_status as i8,
+                    self.charger_state.load(Ordering::Relaxed),
+                    combined.percentage,
+                ) as u8;
                 self.left.send_replace(Some(left));
                 self.right.send_replace(Some(right));
                 self.battery.send_replace(Some(combined));
@@ -460,6 +469,7 @@ impl M20Controller {
             hes_status,
             hardware_estop,
             hard_stop: self.shared.hard_stop.clone(),
+            charger_state: Arc::new(AtomicI32::new(0)),
             handler: FrameHandler::new(&config.frame_id),
         };
         let shared = self.shared.clone();
@@ -788,6 +798,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let app_packs = shared.app.clone();
     let mut battery_reports = 0u64;
     let battery_log = battery_log(config);
+    let charger_state = latest.charger_state.clone();
     let sink: Sink = Box::new(move |t, direction, frame| {
         if let Some(reading) = charge_reading(direction, frame, battery_reports + 1) {
             battery_reports += 1;
@@ -870,6 +881,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             if let Ok(mut slot) = dock_seen.lock() {
                 *slot = Some(s.clone());
             }
+            charger_state.store(crate::basic_server::charger_state_of(s), Ordering::Relaxed);
             let data = serde_json::to_string(s).unwrap_or_default();
             dock_status.send_replace(Some(std_msgs::String { data }));
         }),
