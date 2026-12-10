@@ -32,7 +32,6 @@ dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.validation
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.kinematics.config
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.spec.config
-dimos/core/demos/stress_test_blueprint.py -> dimos.agents.mcp.mcp_server
 dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.ray_tracing.module
 dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.voxels.module
 dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
