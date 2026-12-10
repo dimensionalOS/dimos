@@ -114,7 +114,7 @@ package.entities
 
 ### Rerun
 
-`dimos/visualization/rerun/scene_package.py` resolves the package, selects the
+`dimos/simulation/scenes/rerun_visual.py` resolves the package, selects the
 Rerun visual with `browser_visual_path("rerun")`, and logs:
 
 ```text

@@ -30,11 +30,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from dimos.control.connection.connection_module import ConnectionConfig
-from dimos.control.coordinator import ControlCoordinator, TaskConfig
+from dimos.control.coordinator import TaskConfig
 from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
-from dimos.core.stream import In, Out, TransportSpec
+from dimos.core.stream import TransportSpec
 from dimos.core.transport import ZenohTransport
 from dimos.hardware.sensors.camera.v4l2.module import V4L2Camera
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
@@ -46,7 +46,6 @@ from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic, Zenoh
 from dimos.robot.galaxea.r1pro.config import (
     R1PRO_CHASSIS_LIDAR_HOST_IP,
@@ -58,33 +57,14 @@ from dimos.robot.galaxea.r1pro.connection import (
     R1ProConnection,
     R1ProConnectionConfig,
 )
+from dimos.robot.galaxea.r1pro.coordinator import R1ProCoordinator
 from dimos.robot.galaxea.r1pro.head_cameras import (
     HeadCameraInfo,
     HeadLeftCamera,
     HeadRightCamera,
 )
 from dimos.robot.galaxea.r1pro.lio import R1ProLio, R1ProLioConfig, R1ProPointLio
-from dimos.visualization.rerun.bridge import RerunBridgeModule
-from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
-from dimos.visualization.vis_module import require_rerun
-
-
-class R1ProCoordinator(ControlCoordinator):
-    """The R1 Pro driven through ``R1ProConnection``, robot name "r1pro".
-
-    ``r1pro_position_command`` carries the 18 upper-body joints' targets and
-    ``r1pro_velocity_command`` the native body forward/lateral/turn velocities;
-    ``r1pro_joint_state`` is the joint
-    feedback and ``r1pro_imu`` the chassis IMU (the torso IMU stays on the
-    bus, as before).
-    """
-
-    r1pro_position_command: Out[JointState]
-    r1pro_velocity_command: Out[JointState]
-    r1pro_joint_state: In[JointState]
-    r1pro_imu: In[Imu]
-    left_gripper_command: In[Float32]
-    right_gripper_command: In[Float32]
+from dimos.visualization.vis_module import vis_module
 
 
 def _r1pro_rerun_blueprint() -> Any:
@@ -162,16 +142,8 @@ rerun_config = {
 }
 
 
-def r1pro_visualization() -> Blueprint | MetaBlueprint:
-    if global_config.viewer == "rerun":
-        require_rerun()
-        return autoconnect(
-            RerunBridgeModule.blueprint(**rerun_config),
-            RerunWebSocketServer.blueprint(),
-        )
-    if global_config.viewer == "none":
-        return Blueprint(blueprints=())
-    raise ValueError(f"Unsupported viewer: {global_config.viewer}")
+def r1pro_visualization() -> MetaBlueprint:
+    return vis_module(global_config.viewer, rerun_config=rerun_config)
 
 
 def _zenoh_transport(
@@ -361,16 +333,17 @@ def r1pro_lidar_odometry() -> MetaBlueprint:
 
 
 # n_workers keeps the 100 Hz coordinator tick loop out of the interpreter running the connection's sensor threads.
-r1pro_coordinator = (
-    autoconnect(
-        r1pro_visualization(),
-        # Off, so base_link has exactly one parent: Point-LIO's, through the mount.
-        r1pro_control(publish_odom_tf=False),
-        r1pro_lidar_odometry(),
-    )
-    .remappings(
-        # Drive the base from the viewer.
+r1pro_coordinator = autoconnect(
+    r1pro_visualization(),
+    # Off, so base_link has exactly one parent: Point-LIO's, through the mount.
+    r1pro_control(publish_odom_tf=False),
+    r1pro_lidar_odometry(),
+).global_config(n_workers=4)
+
+if global_config.viewer == "rerun":
+    # Only the viewer provides the websocket teleop stream.
+    from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
+
+    r1pro_coordinator = r1pro_coordinator.remappings(
         [(RerunWebSocketServer, "tele_cmd_vel", "twist_command")]
     )
-    .global_config(n_workers=4)
-)

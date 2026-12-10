@@ -22,6 +22,7 @@ import numpy as np
 
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.helpers import needs_rerun
 
 # Import LCM types
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import (
@@ -57,6 +58,7 @@ def _get_colormap_lut(name: str) -> np.ndarray:
     return (cmap(t)[:, :3] * 255).astype(np.uint8)  # type: ignore[no-any-return]
 
 
+@needs_rerun
 def register_colormap_annotation(name: str = "turbo") -> None:
     """Register a colormap as AnnotationContext so Rerun resolves colors viewer-side."""
     import rerun as rr
@@ -937,6 +939,7 @@ class PointCloud2(Timestamped):
             return 0
         return int(self._pcd_tensor.point["positions"].shape[0])
 
+    @needs_rerun
     def to_rerun(
         self,
         voxel_size: float = 0.05,

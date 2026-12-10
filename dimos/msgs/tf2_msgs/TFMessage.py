@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.tf2_msgs.TFMessage import TFMessage as LCMTFMessage
 
 if TYPE_CHECKING:
@@ -34,6 +35,7 @@ AXIS_WIDTH_UI_POINTS = 2.0
 AXIS_COLORS = [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
 
 
+@needs_rerun
 def _triad(length: float):  # type: ignore[no-untyped-def]
     """XYZ arrows, red green blue."""
     import rerun as rr
@@ -69,6 +71,7 @@ class TfFrameTree:
         if learned:
             self._redraw()
 
+    @needs_rerun
     def _place(self, frame: str, walked: frozenset[str]) -> tuple[str, int]:
         import rerun as rr
 
@@ -79,6 +82,7 @@ class TfFrameTree:
         parent_path, parent_depth = self._place(parent, walked | {frame})
         return f"{parent_path}/{part}", parent_depth + 1
 
+    @needs_rerun
     def _redraw(self) -> None:
         import rerun as rr
 
@@ -175,6 +179,7 @@ class TFMessage:
             )
         return "\n".join(lines)
 
+    @needs_rerun
     def to_rerun(self, tree: TfFrameTree | None = None) -> list[tuple[str, Archetype]]:
         """Convert to (entity_path, archetype) pairs to log to rerun.
 

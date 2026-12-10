@@ -14,12 +14,36 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
+from collections.abc import Callable
+from functools import lru_cache, wraps
 import importlib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
+
+from dimos.visualization.rerun.constants import VIEWER_MISSING
 
 if TYPE_CHECKING:
     from dimos.msgs.protocol import DimosMsg
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def needs_rerun(function: Callable[P, R]) -> Callable[P, R]:
+    """Name what to install when a function that imports rerun finds no rerun.
+
+    It converts the error of the import. It does not look for rerun before each call.
+    """
+
+    @wraps(function)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return function(*args, **kwargs)
+        except ModuleNotFoundError as error:
+            if error.name != "rerun":
+                raise
+            raise ImportError(VIEWER_MISSING) from error
+
+    return wrapper
 
 
 def lcm_msg_type(msg_name: str) -> type[Any]:

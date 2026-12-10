@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:
@@ -78,6 +79,7 @@ class TriangleMesh(Timestamped):
         )
         return cls(v, f, n, (i, j, k), ts, colors=c)
 
+    @needs_rerun
     def to_rerun(self) -> Archetype:
         import rerun as rr
 

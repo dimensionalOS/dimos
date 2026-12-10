@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Rerun visualization defaults and type aliases.
+"""Rerun visualization defaults, type aliases and the check for the optional viewer.
 
 This module is intentionally free of heavy imports so it can be
 loaded from lightweight entry-points like ``global_config`` and
@@ -20,6 +20,7 @@ loaded from lightweight entry-points like ``global_config`` and
 framework.
 """
 
+import importlib.util
 from typing import Literal, TypeAlias
 
 ViewerBackend: TypeAlias = Literal["rerun", "none"]
@@ -32,3 +33,25 @@ RERUN_WEB_VIEWER_PORT = 9878
 
 RERUN_WEBSOCKET_PORT = 3030
 RERUN_WEBSOCKET_URL = f"ws://localhost:{RERUN_WEBSOCKET_PORT}/ws"
+
+VIEWER_MISSING = (
+    "viewer=rerun needs the visualization extra: "
+    "pip install 'dimos[visualization]', or pass --viewer none"
+)
+_BRIDGE_MODULE = "dimos.visualization.rerun.bridge"
+
+
+def is_rerun_bridge(module: type) -> bool:
+    """Identify the built-in bridge without importing the optional viewer."""
+    return module.__module__ == _BRIDGE_MODULE and module.__qualname__ == "RerunBridgeModule"
+
+
+def viewer_installed() -> bool:
+    """Whether the Rerun SDK and the bridge can be imported. Core runs without either."""
+    return all(map(importlib.util.find_spec, ("rerun", _BRIDGE_MODULE)))
+
+
+def require_rerun() -> None:
+    """Fail with what to install when the Rerun SDK or the bridge is missing."""
+    if not viewer_installed():
+        raise ImportError(VIEWER_MISSING)

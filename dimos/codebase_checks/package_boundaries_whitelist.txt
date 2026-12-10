@@ -32,7 +32,6 @@ dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.validation
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.kinematics.config
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.spec.config
-dimos/core/coordination/module_coordinator.py -> dimos.visualization.rerun.bridge
 dimos/core/demos/stress_test_blueprint.py -> dimos.agents.mcp.mcp_server
 dimos/core/testing.py -> dimos.robot.unitree.type.lidar
 dimos/core/testing.py -> dimos.robot.unitree.type.odometry
@@ -60,11 +59,8 @@ dimos/mapping/osm/demo_osm.py -> dimos.agents.skills.osm
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.codec
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.store
 dimos/memory/cli/render.py -> dimos.mapping.experimental.mesh
-dimos/memory/cli/render.py -> dimos.visualization.rerun.init
 dimos/memory/module.py -> dimos.memory.semantic_search
-dimos/memory/replay_module.py -> dimos.visualization.rerun.bridge
 dimos/memory/vectorstore/sqlite.py -> dimos.models.embedding.base
-dimos/memory/vis/space/rerun.py -> dimos.visualization.rerun.init
 dimos/memory/vis/space/svg.py -> dimos.mapping.pointclouds.occupancy
 dimos/navigation/bench/driver.py -> dimos.simulation.sim_world.world_spec
 dimos/navigation/bench/ground_truth.py -> dimos.simulation.scenes.mjcf
@@ -130,11 +126,6 @@ dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.common.mixed
 dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.piper.blueprints.teleop
 dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.xarm.blueprints.teleop
 dimos/teleop/webxr/extensions.py -> dimos.manipulation.manipulation_spec
-dimos/visualization/rerun/scene_package.py -> dimos.simulation.scene_assets.spec
-dimos/visualization/rerun/scene_package.py -> dimos.simulation.scenes.catalog
-dimos/visualization/vis_module.py -> dimos.visualization.rerun.bridge
-dimos/visualization/vis_module.py -> dimos.visualization.rerun.websocket_server
-dimos/visualization/vis_module.py -> dimos.web.websocket_vis.websocket_vis_module
 
 # To fix, test files
 dimos/agents/skills/test_google_maps_skill_container.py -> dimos.mapping.google_maps.models
@@ -270,8 +261,6 @@ dimos/utils/testing/test_legacy_pickle.py -> dimos.robot.unitree.type.vector
 dimos/utils/testing/test_moment.py -> dimos.robot.unitree.go2.connection
 dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.lidar
 dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.odometry
-dimos/visualization/rerun/test_bridge_config.py -> dimos.simulation.scene_assets.spec
-dimos/visualization/rerun/test_scene_package.py -> dimos.simulation.scene_assets.spec
 dimos/web/relay_bridge/test_relay_bridge_module.py -> dimos.simulation.mujoco.constants
 dimos/web/websocket_vis/test_websocket_vis_module.py -> dimos.visualization.rerun.bridge
 
@@ -284,6 +273,11 @@ dimos/mapping/cli/view.py -> dimos.visualization.rerun.init
 dimos/mapping/experimental/mesh.py -> dimos.visualization.rerun.bridge
 dimos/mapping/ray_tracing/viz.py -> dimos.visualization.rerun.bridge
 dimos/mapping/relocalization/tune.py -> dimos.visualization.rerun.init
+dimos/memory/cli/render.py -> dimos.visualization.rerun.init
+dimos/memory/vis/space/rerun.py -> dimos.visualization.rerun.init
 dimos/navigation/global_planner/mls_planner/viz.py -> dimos.visualization.rerun.bridge
 dimos/perception/localize/tools/tool_localize.py -> dimos.visualization.rerun.init
 dimos/simulation/habitat/blueprints.py -> dimos.visualization.rerun.websocket_server
+dimos/visualization/vis_module.py -> dimos.visualization.rerun.bridge
+dimos/visualization/vis_module.py -> dimos.visualization.rerun.websocket_server
+dimos/visualization/vis_module.py -> dimos.web.websocket_vis.websocket_vis_module

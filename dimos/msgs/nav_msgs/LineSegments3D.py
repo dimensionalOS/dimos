@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, BinaryIO
 
 import numpy as np
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:
@@ -126,6 +127,7 @@ class LineSegments3D(Timestamped):
             seq=seq,
         )
 
+    @needs_rerun
     def to_rerun(self, z_offset: float = 0.0, radii: float = 0.04) -> Archetype:
         """Render as ``rr.LineStrips3D``, green to red by log-scale weight."""
         import rerun as rr

@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
 import time
 from typing import Any
@@ -31,6 +34,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.utils.testing.install import link_dimos
 
 
 @pytest.fixture
@@ -256,6 +260,42 @@ def test_recorded_rerun_config_from_run_dir(tmp_path: Path) -> None:
     assert callable(cfg["blueprint"])  # the live layout, so replay looks like the live run
     assert recorded_rerun_config(str(tmp_path / "downloads" / "x.db")) == {}
     assert recorded_rerun_config(str(tmp_path / "20260910-135235-no-such-bp" / "m.db")) == {}
+
+
+def test_headless_replay_runs_without_the_recording_blueprint(
+    recording, tmp_path, monkeypatch
+) -> None:
+    run_dir = tmp_path / "20260910-135235-unitree-go2"
+    run_dir.mkdir()
+    database = Path(recording).rename(run_dir / "memory.db")
+    # Hide the original blueprint in both the CLI and its forkserver workers.
+    (tmp_path / "sitecustomize.py").write_text(
+        "import sys\nsys.modules['dimos.robot.unitree.go2.blueprints.smart.unitree_go2'] = None\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", link_dimos(tmp_path), prepend=os.pathsep)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("VIEWER", "rerun")
+
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "dimos.cli.dimos",
+            "--viewer",
+            "none",
+            "--replay-db",
+            str(database),
+            "run",
+            "replay",
+            "--replay.exit-on-end=true",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
 
 
 def test_dataset_path_resolves_names_and_skips_the_default(recording: str) -> None:

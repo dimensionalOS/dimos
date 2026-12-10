@@ -17,9 +17,10 @@ from typing import Any
 
 import pytest
 
-from dimos.protocol.encode.cbor import encode
+from dimos.protocol.encode.cbor import decode, encode
 from dimos.simulation.scene_assets.spec import SceneMeshAlignment, ScenePackage
-from dimos.visualization.rerun.scene_package import (
+from dimos.simulation.scenes.rerun_visual import (
+    SceneVisualFactory,
     resolve_scene_package_for_rerun,
     scene_alignment_matrix,
     scene_package_static_entities,
@@ -91,6 +92,16 @@ def test_missing_visual_does_not_add_static_scene(tmp_path: Path) -> None:
     ).write_metadata()
 
     assert scene_package_static_entities(composed_path) == {}
+
+
+def test_scene_visual_factory_crosses_the_worker_pipe(tmp_path: Path) -> None:
+    scene = SceneVisualFactory(tmp_path / "missing.glb", SceneMeshAlignment())
+
+    # Worker deployment transports the bridge's constructor kwargs over a multiprocessing pipe.
+    static = decode(encode({"world/scene": scene}))
+
+    assert static == {"world/scene": scene}
+    assert static["world/scene"](None) == []
 
 
 def test_scene_alignment_matrix_keeps_z_up_when_requested() -> None:

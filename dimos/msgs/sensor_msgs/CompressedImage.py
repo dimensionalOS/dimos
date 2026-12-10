@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.sensor_msgs.CompressedImage import CompressedImage as LCMCompressedImage
 from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped, to_human_readable
@@ -164,6 +165,7 @@ class CompressedImage(Timestamped):
             ts=msg.header.stamp.sec + msg.header.stamp.nsec / 1e9,
         )
 
+    @needs_rerun
     def to_rerun(self) -> Any:
         import rerun as rr
 
