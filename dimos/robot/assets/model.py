@@ -388,6 +388,8 @@ class RobotModel:
     _fixed_joints: tuple[str, ...] = ()
     _renamed_joints: tuple[tuple[str, str], ...] = ()
     _joint_position_limits: tuple[_JointPositionLimits, ...] = ()
+    # (joint, xyz, rpy) per joint whose placement on its parent link is replaced.
+    _joint_origins: tuple[tuple[str, Vector, Vector], ...] = ()
     _joint_velocity_limits: tuple[tuple[str, float], ...] = ()
     _subtree_root_link: str | None = None
     _removed_joint_subtrees: tuple[str, ...] = ()
@@ -605,6 +607,18 @@ class RobotModel:
             ),
         )
 
+    def with_joint_origin(self, name: str, *, xyz: Vector, rpy: Vector) -> RobotModel:
+        """Return a model with one joint placed differently on its parent link.
+
+        Args:
+            name: The joint to move.
+            xyz: Its position on the parent link, metres.
+            rpy: Its roll, pitch and yaw on the parent link, radians.
+        """
+        if not all(math.isfinite(value) for value in (*xyz, *rpy)):
+            raise ValueError("Joint origin must be finite")
+        return replace(self, _joint_origins=(*self._joint_origins, (name, xyz, rpy)))
+
     def with_joint_velocity_limits(self, limits: Mapping[str, float]) -> RobotModel:
         """Replace named joint velocity limits in every planning backend."""
         if not limits or any(not math.isfinite(value) or value <= 0 for value in limits.values()):
@@ -702,6 +716,8 @@ class RobotModel:
             xml = _set_joints_fixed(xml, self._fixed_joints)
         if self._mimic_joints:
             xml = _set_mimic_joints(xml, self._mimic_joints)
+        if self._joint_origins:
+            xml = _set_joint_origins(xml, self._joint_origins)
         if self._joint_position_limits:
             xml = _set_joint_position_limits(xml, self._joint_position_limits)
         if self._joint_velocity_limits:
@@ -1091,6 +1107,21 @@ def _set_joint_position_limits(
             raise ValueError(f"Joint has no position limits: {replacement.name}")
         limit.set("lower", str(replacement.lower))
         limit.set("upper", str(replacement.upper))
+    return ET.tostring(root, encoding="unicode")
+
+
+def _set_joint_origins(xml: str, origins: tuple[tuple[str, Vector, Vector], ...]) -> str:
+    root = ET.fromstring(xml)
+    joints = {joint.get("name"): joint for joint in root.findall("joint")}
+    for name, xyz, rpy in origins:
+        joint = joints.get(name)
+        if joint is None:
+            raise ValueError(f"Joint not found: {name}")
+        origin = joint.find("origin")
+        if origin is None:
+            origin = ET.SubElement(joint, "origin")
+        origin.set("xyz", _vector_text(xyz))
+        origin.set("rpy", _vector_text(rpy))
     return ET.tostring(root, encoding="unicode")
 
 
