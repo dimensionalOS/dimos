@@ -851,10 +851,12 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
 ) -> None:
     recorder = RecorderEntry(pid=1, path="memory.mcap", log="recorder.log")
     started: list[tuple[bool, str, str]] = []
+    entries: list[RunEntry] = []
 
     def start(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
         assert entry.zenoh is not None
         started.append(("blueprint" in stubbed_run, entry.zenoh.key_prefix, file_name))
+        entries.append(entry)
         return recorder
 
     # The stub blueprints have no streams for --record-topics to select.
@@ -868,6 +870,8 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
 
     assert result.exit_code == 0, result.output
     assert started == [(False, "dimos/", "memory.mcap")]
+    # The run's entry holds the recorder, which is where status and stop find it.
+    assert entries[0].recorders == [recorder]
     stop.assert_called_once_with(recorder, force=False)
     assert "Recording finished: memory.mcap" in result.output
 

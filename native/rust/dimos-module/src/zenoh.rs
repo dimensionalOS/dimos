@@ -523,7 +523,7 @@ mod tests {
 
     /// Session in a test topology, discovery off so only the dialed endpoints
     /// can produce a link.
-    async fn open_session(mode: &str, connect: &[&str], listen: &[&str]) -> Session {
+    async fn open_topology_session(mode: &str, connect: &[&str], listen: &[&str]) -> Session {
         let config = settings(topology(mode, connect, listen))
             .zenoh_config()
             .expect("valid settings apply");
@@ -555,7 +555,7 @@ mod tests {
             .expect("open from launch");
 
         // The listen endpoint reached zenoh only if a peer can dial it.
-        let peer = open_session("peer", &[&endpoint], &[]).await;
+        let peer = open_topology_session("peer", &[&endpoint], &[]).await;
         await_connect(
             &peer,
             std::slice::from_ref(&endpoint),
@@ -582,8 +582,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn await_connect_returns_once_the_endpoint_links() {
         let endpoint = free_endpoint();
-        let _router = open_session("router", &[], &[&endpoint]).await;
-        let peer = open_session("peer", &[&endpoint], &[]).await;
+        let _router = open_topology_session("router", &[], &[&endpoint]).await;
+        let peer = open_topology_session("peer", &[&endpoint], &[]).await;
 
         let started = Instant::now();
         await_connect(
@@ -635,7 +635,7 @@ mod tests {
     async fn await_connect_gives_up_after_the_timeout() {
         // Nothing listens here, so the endpoint never links.
         let endpoint = free_endpoint();
-        let peer = open_session("peer", &[&endpoint], &[]).await;
+        let peer = open_topology_session("peer", &[&endpoint], &[]).await;
 
         let started = Instant::now();
         await_connect(
@@ -652,7 +652,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn await_connect_is_skipped_without_endpoints_or_timeout() {
-        let peer = open_session("peer", &[], &[]).await;
+        let peer = open_topology_session("peer", &[], &[]).await;
         let started = Instant::now();
         await_connect(&peer, &[], Mode::Peer, Duration::from_secs(30)).await;
         await_connect(&peer, &[free_endpoint()], Mode::Peer, Duration::ZERO).await;
@@ -663,8 +663,8 @@ mod tests {
     async fn client_await_is_satisfied_by_one_of_its_alternatives() {
         let endpoint = free_endpoint();
         let unreachable = free_endpoint();
-        let _router = open_session("router", &[], &[&endpoint]).await;
-        let client = open_session("client", &[&endpoint, &unreachable], &[]).await;
+        let _router = open_topology_session("router", &[], &[&endpoint]).await;
+        let client = open_topology_session("client", &[&endpoint, &unreachable], &[]).await;
 
         let started = Instant::now();
         await_connect(

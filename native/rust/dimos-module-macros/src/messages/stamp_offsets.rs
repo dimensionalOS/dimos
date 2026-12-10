@@ -24,7 +24,9 @@ use std::collections::BTreeMap;
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::quote;
 
-use super::{is_primitive, parse_source, primitive_size, qualified, LcmStruct, ALL_FILES};
+use super::{
+    is_primitive, lcm_fingerprint, parse_source, primitive_size, qualified, LcmStruct, ALL_FILES,
+};
 
 const FINGERPRINT_BYTES: usize = 8;
 const TIME_TYPES: [&str; 2] = ["std_msgs.Time", "builtin_interfaces.Time"];
@@ -59,7 +61,7 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let structs = embedded_structs().map_err(|e| syn::Error::new(Span::call_site(), e))?;
     let stamped = structs.keys().filter_map(|name| {
         let stamp = first_stamp(&structs, name)?.after(FINGERPRINT_BYTES);
-        let fingerprint = fingerprint(&structs, name, &mut Vec::new());
+        let fingerprint = lcm_fingerprint(&structs, name);
         let (seconds, count) = (stamp.seconds, option_tokens(stamp.count));
         Some(quote!(#name => (#fingerprint, #seconds, #count)))
     });
@@ -108,24 +110,6 @@ fn definition<'a>(structs: &'a Structs, ty: &str) -> &'a LcmStruct {
     structs
         .get(ty)
         .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"))
-}
-
-/// The fingerprint a payload of the type starts with, which lcm-gen works out from the type's
-/// own hash and those of the types nested in it. `parents` are the types being worked out.
-fn fingerprint<'a>(structs: &'a Structs, ty: &str, parents: &mut Vec<&'a str>) -> u64 {
-    let (name, s) = structs
-        .get_key_value(ty)
-        .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"));
-    if parents.contains(&name.as_str()) {
-        return 0;
-    }
-    parents.push(name);
-    let mut hash = s.hash;
-    for member in s.members.iter().filter(|member| !is_primitive(&member.ty)) {
-        hash = hash.wrapping_add(fingerprint(structs, &member_type(s, member), parents));
-    }
-    parents.pop();
-    hash.rotate_left(1)
 }
 
 /// The bytes a type takes in every message, or None when that depends on the message.
@@ -232,14 +216,5 @@ mod tests {
         // A stamp outside a header is some other time, here when the goal was set.
         assert_eq!(stamp("p.Goal"), None);
         assert_eq!(stamp("std_msgs.String"), None);
-    }
-
-    #[test]
-    fn fingerprints_are_the_ones_payloads_start_with() {
-        let structs = embedded_structs().unwrap();
-        let fingerprint = |name| fingerprint(&structs, name, &mut Vec::new());
-        // What the generated Python classes pack ahead of a message. A TFMessage nests three levels.
-        assert_eq!(fingerprint("std_msgs.Header"), 0x2FDB11453BE64AF7);
-        assert_eq!(fingerprint("tf2_msgs.TFMessage"), 0xC2B8A1C33A8923EC);
     }
 }

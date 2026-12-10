@@ -41,7 +41,7 @@ from dimos.core.daemon import (
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
-from dimos.core.run_registry import get_most_recent, is_pid_alive, stop_entry
+from dimos.core.run_registry import RunZenoh, get_most_recent, is_pid_alive, stop_entry
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
@@ -144,7 +144,6 @@ def _run_hosted(
     """Place the Blueprint on the live Hosts and stream their logs until Ctrl-C or SIGTERM."""
     import threading
 
-    from dimos.core.run_registry import RunZenoh
     from dimos.core.transport_factory import zenoh_prefix
     from dimos.hosted.client import root_rpc
     from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
@@ -257,7 +256,7 @@ def run(
         stream_topics,
     )
     from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
-    from dimos.core.run_registry import RunEntry, RunZenoh, cleanup_stale, generate_run_id
+    from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
     from dimos.core.transport_factory import session_config, zenoh_prefix
     from dimos.experimental.memory.rust_cli_recorder import (
         RecorderStartError,

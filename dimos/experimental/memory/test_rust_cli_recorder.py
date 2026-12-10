@@ -155,6 +155,18 @@ def test_start_never_overwrites_a_recording(
     assert not (fake_recorder / "config.json").exists()
 
 
+def test_start_reads_no_other_recorder_s_log(
+    tmp_path: Path, fake_recorder: Path, start: Callable[[], RecorderEntry]
+) -> None:
+    log = tmp_path / "logs" / "recorder-memory.log"
+    log.parent.mkdir(parents=True)
+    log.write_text(READY_MESSAGE)
+
+    with pytest.raises(RecorderStartError, match="another recorder's log"):
+        start()
+    assert not (fake_recorder / "config.json").exists()
+
+
 def test_the_rust_engine_records_only_mcap_over_zenoh() -> None:
     check_rust_recording(GlobalConfig(record="mcap", record_engine="rust", transport="zenoh"))
     with pytest.raises(ValueError, match="--record-engine python for SQLite"):

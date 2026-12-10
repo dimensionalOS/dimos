@@ -136,3 +136,24 @@ def test_a_recording_started_while_another_is_stopped_stays_registered(
 
     assert result.exit_code == 0, result.output
     assert RunEntry.load(running.registry_path).recorders == [started]
+
+
+def test_stop_leaves_no_entry_for_an_instance_that_exited_meanwhile(
+    running: RunEntry, mocker: MockerFixture
+) -> None:
+    running.recorders.append(RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log"))
+    running.save()
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
+
+    def stop(recorder: RecorderEntry, *, force: bool) -> bool:
+        # The instance exits while the file is finished, and removes its entry.
+        running.remove()
+        return True
+
+    mocker.patch.object(rust_cli_recorder, "stop_recorder", side_effect=stop)
+
+    result = CliRunner().invoke(record_app, ["stop"])
+
+    assert result.exit_code == 0, result.output
+    assert "Recording finished: memory-120000.mcap" in result.output
+    assert not running.registry_path.exists()

@@ -19,7 +19,6 @@
 //! the process it watches exits.
 
 use std::collections::HashSet;
-use std::ffi::{CStr, CString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
@@ -28,7 +27,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dimos_module::warn_throttled;
-use dimos_transport_recorder::{stream_name, Options, Recorder, Stats};
+use dimos_transport_recorder::{stream_name, Options, Recorder, Stats, Topics};
 use serde::Deserialize;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::Notify;
@@ -72,17 +71,14 @@ type Recording = Arc<RwLock<Option<Recorder>>>;
 /// Which of the run's keys are recorded.
 struct Selection {
     key_prefix: String,
-    topics: Vec<CString>,
+    topics: Topics,
     /// The keys recorded so far, so each is logged once.
     seen: RwLock<HashSet<String>>,
 }
 
 impl Selection {
     fn selects(&self, key: &str) -> bool {
-        let Ok(stream) = CString::new(stream_name(key, &self.key_prefix)) else {
-            return false;
-        };
-        self.topics.iter().any(|glob| matches(glob, &stream))
+        self.topics.select(&stream_name(key, &self.key_prefix))
     }
 
     /// True the first time it is asked about `key`.
@@ -90,13 +86,6 @@ impl Selection {
         !self.seen.read().unwrap().contains(key)
             && self.seen.write().unwrap().insert(key.to_owned())
     }
-}
-
-/// Whether `name` matches `glob` as Python's fnmatch reads it, which `dimos run` checks the
-/// globs with. No glob is malformed to either: what is not a pattern stands for itself.
-fn matches(glob: &CStr, name: &CStr) -> bool {
-    // Python has no escapes: a backslash stands for itself.
-    unsafe { libc::fnmatch(glob.as_ptr(), name.as_ptr(), libc::FNM_NOESCAPE) == 0 }
 }
 
 fn main() -> ExitCode {
@@ -155,11 +144,7 @@ async fn run(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let selection = Selection {
         key_prefix: config.key_prefix.clone(),
-        topics: config
-            .topics
-            .iter()
-            .map(|glob| CString::new(glob.as_str()))
-            .collect::<Result<_, _>>()?,
+        topics: Topics::new(&config.topics)?,
         seen: RwLock::new(HashSet::new()),
     };
     let options = Options {

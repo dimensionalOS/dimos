@@ -169,8 +169,15 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
     # Without the run's id, so the sweep of a run's leftover processes never kills it mid-file.
     env = {key: value for key, value in os.environ.items() if key != DIMOS_RUN_ID_ENV}
     env["RUST_LOG"] = f"{level},{ZENOH_LOG_DIRECTIVES},{_LOG_TARGET}={own_level}"
-    # It logs to a file, never to a pipe, so it outlives whoever started it.
-    with open(log, "ab") as errors:
+    # It logs to a file, never to a pipe, so it outlives whoever started it. The file is this
+    # recorder's alone, since its state is read from the lines in it.
+    try:
+        errors = open(log, "xb")
+    except FileExistsError as error:
+        raise RecorderStartError(
+            f"{log} is another recorder's log, so {path.name} is taken"
+        ) from error
+    with errors:
         process = subprocess.Popen(
             [executable],
             env=env,

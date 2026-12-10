@@ -38,6 +38,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use glob::{Pattern, PatternError};
 use mcap::records::MessageHeader;
 use mcap::{Compression, McapError, WriteOptions, Writer};
 
@@ -401,6 +402,64 @@ pub fn stream_name(key: &str, key_prefix: &str) -> String {
     port.replace('/', "_")
 }
 
+/// The streams a recording keeps: those whose name one of the `--record-topics` globs matches.
+pub struct Topics(Vec<Pattern>);
+
+impl Topics {
+    /// Read `globs` as Python's fnmatch reads them, which is what dimos checks them with.
+    pub fn new<Glob: AsRef<str>>(globs: &[Glob]) -> Result<Self, PatternError> {
+        let patterns = globs
+            .iter()
+            .map(|glob| Pattern::new(&fnmatch_glob(glob.as_ref())));
+        Ok(Self(patterns.collect::<Result<_, _>>()?))
+    }
+
+    pub fn select(&self, stream: &str) -> bool {
+        self.0.iter().any(|glob| glob.matches(stream))
+    }
+}
+
+/// An fnmatch glob as the glob crate reads it. The two differ where the glob crate has paths in
+/// mind: to fnmatch a run of stars is one star, and a bracket that nothing closes is itself.
+fn fnmatch_glob(glob: &str) -> String {
+    let chars: Vec<char> = glob.chars().collect();
+    let mut read = String::with_capacity(glob.len());
+    let mut at = 0;
+    while at < chars.len() {
+        match chars[at] {
+            '*' => {
+                read.push('*');
+                at += chars[at..].iter().take_while(|c| **c == '*').count();
+            }
+            '[' => {
+                // A set may be negated, and its first member may be a closing bracket.
+                let mut members = at + 1;
+                members += usize::from(chars.get(members) == Some(&'!'));
+                members += usize::from(chars.get(members) == Some(&']'));
+                let closed = chars
+                    .get(members..)
+                    .and_then(|rest| rest.iter().position(|c| *c == ']'));
+                match closed {
+                    Some(length) => {
+                        let end = members + length + 1;
+                        read.extend(&chars[at..end]);
+                        at = end;
+                    }
+                    None => {
+                        read.push_str("[[]");
+                        at += 1;
+                    }
+                }
+            }
+            other => {
+                read.push(other);
+                at += 1;
+            }
+        }
+    }
+    read
+}
+
 /// The topic a key is written under. A typed key has the run's prefix written as `dimos/`, and
 /// readers find the port and type from that. An untyped key is written without the prefix, and
 /// readers name the stream by what is left.
@@ -518,6 +577,21 @@ mod tests {
             },
         );
         assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn reads_topic_globs_as_fnmatch_does() {
+        let selects = |glob: &str, stream: &str| Topics::new(&[glob]).unwrap().select(stream);
+        assert!(selects("o?om", "odom"));
+        assert!(selects("[a-c]x", "bx"));
+        assert!(selects("[!c]*", "odom") && !selects("[!c]*", "color_image"));
+        // Where the glob crate alone reads another grammar, or none.
+        assert!(selects("odom**", "odom_filtered"));
+        assert!(selects("[abc", "[abc") && !selects("[abc", "a"));
+        // Only an exclamation mark negates a set.
+        assert!(selects("[^c]*", "color_image") && !selects("[^c]*", "odom"));
+        assert!(!selects("[[:alpha:]]x", "ax"));
+        assert!(Topics::new(&["rear_*", "odom"]).unwrap().select("odom"));
     }
 
     #[test]
