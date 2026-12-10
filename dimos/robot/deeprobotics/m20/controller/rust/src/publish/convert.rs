@@ -364,10 +364,19 @@ mod tests {
     fn the_docks_charger_state_decides_the_status_on_and_near_the_dock() {
         use BatteryState as B;
         let idle = B::POWER_SUPPLY_STATUS_NOT_CHARGING;
-        assert_eq!(status_on_dock(idle, 2, 0.5), B::POWER_SUPPLY_STATUS_CHARGING);
-        assert_eq!(status_on_dock(idle, 5, 0.5), B::POWER_SUPPLY_STATUS_NOT_CHARGING);
+        assert_eq!(
+            status_on_dock(idle, 2, 0.5),
+            B::POWER_SUPPLY_STATUS_CHARGING
+        );
+        assert_eq!(
+            status_on_dock(idle, 5, 0.5),
+            B::POWER_SUPPLY_STATUS_NOT_CHARGING
+        );
         assert_eq!(status_on_dock(idle, 5, 1.0), B::POWER_SUPPLY_STATUS_FULL);
-        assert_eq!(status_on_dock(idle, 1, 1.0), B::POWER_SUPPLY_STATUS_DISCHARGING);
+        assert_eq!(
+            status_on_dock(idle, 1, 1.0),
+            B::POWER_SUPPLY_STATUS_DISCHARGING
+        );
         // idle: no word on the dock, the packs' own reading stands
         assert_eq!(status_on_dock(idle, 0, 1.0), idle);
     }
