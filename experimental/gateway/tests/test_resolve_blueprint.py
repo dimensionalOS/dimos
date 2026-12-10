@@ -37,8 +37,6 @@ from experimental.gateway.composition import composition, to_yaml
 DIMOS_REACT_TAG = "v0.3.23"
 # the YAML reader Desktop and the app parse composition_yaml with
 YAML_VERSION = "2.9.1"
-# pick sets per blueprint: the defaults, then one option changed at a time, until this many
-MOST_PICK_SETS = 32
 
 RUNNER = """
 import { parse } from "npm:yaml@YAML_VERSION"
@@ -91,13 +89,53 @@ def resolved_in_typescript(cases: list[dict[str, Any]], tmp_path: Path) -> list[
     return answer
 
 
+def every_pick_set(tree: dict[str, Any]) -> list[dict[str, str]]:
+    """As many distinct pick sets as the blueprint has options: the defaults first, then one option changed at a time from those found."""
+    most = sum(len(choice["options"]) for choice in choices.every_choice(tree["choices"]))
+    required = {
+        choice["id"]: choice["options"][0]["value"]
+        for choice in choices.every_choice(tree["choices"])
+        if choice["default"] is None
+    }
+
+    def active(picks: dict[str, str]) -> dict[str, str] | None:
+        # a pick under an option no longer picked is dropped, not refused
+        reached: dict[str, str] = {}
+
+        def walk(level: list[dict[str, Any]]) -> None:
+            for choice in level:
+                value = picks.get(choice["id"], choice["default"])
+                option = next((each for each in choice["options"] if each["value"] == value), None)
+                if value is not None and option is not None:
+                    reached[choice["id"]] = value
+                    walk(option["choices"])
+
+        walk(tree["choices"])
+        try:
+            return choices.active_picks(tree, reached)
+        except choices.ChoicesError:
+            return None
+
+    start = active(required)
+    found = [] if start is None else [start]
+    for base in found:
+        for choice in choices.every_choice(tree["choices"]):
+            if choice["id"] not in base:
+                continue
+            for option in choice["options"]:
+                picks = active({**base, choice["id"]: option["value"]})
+                if picks is not None and picks not in found and len(found) < most:
+                    found.append(picks)
+    return found
+
+
 def cases(blueprint: Any, name: str) -> tuple[list[dict[str, Any]], list[Any]]:
     """Each pick set's composition and picks, and what Python resolves it to (or that it refuses)."""
     tree = choices.describe(name, blueprint)
     # as the endpoint serves it: YAML, a repeated part written once
     composed = to_yaml(json.loads(json.dumps(composition(blueprint))))
     asked, expected = [], []
-    for picks in choices.every_pick_set(tree, MOST_PICK_SETS):
+    for picks in every_pick_set(tree):
         asked.append({"blueprint": name, "composition_yaml": composed, "picks": picks})
         try:
             expected.append(json.loads(json.dumps(choices.resolve(blueprint, picks)["modules"])))

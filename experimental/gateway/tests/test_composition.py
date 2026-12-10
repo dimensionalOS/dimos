@@ -34,15 +34,63 @@ from dimos.core.transport import LCMTransport
 from dimos.protocol.service.system_configurator.base import SystemConfigurator
 from dimos.spec.utils import Spec
 from experimental.gateway import constants
-from experimental.gateway.composition import (
-    FIELDS,
-    NOT_SERIALIZED,
-    OPERATIONS,
-    composition,
-    tagged,
-    to_yaml,
-)
+from experimental.gateway.composition import composition, tagged, to_yaml
+from experimental.gateway.introspect import type_name
 from experimental.gateway.state import State
+
+# every stored field of dimos/core/coordination/blueprints.py's dataclasses (and TransportSpec), and where composition() shows it
+FIELDS: dict[str, dict[str, str]] = {
+    "StreamRef": {"name": "streams key", "type": "streams.type", "direction": "streams.direction"},
+    "ModuleRef": {
+        "name": "module_refs key",
+        "spec": "module_refs.spec",
+        "optional": "module_refs.optional",
+    },
+    "HostedPlacement": {
+        "module_names": "hosted call (modules, when not the whole node)",
+        "host": "hosted.host",
+        "tags": "hosted.tags",
+        "local": "hosted.local",
+        "prefer": "hosted.prefer",
+        "minimum": "hosted.minimum",
+    },
+    "BlueprintAtom": {
+        "kwargs": "kwargs",
+        "module": "module",
+        "streams": "streams",
+        "module_refs": "module_refs",
+        "instance_name": "name, and the namespace calls that prefixed it",
+    },
+    "Blueprint": {
+        "blueprints": "a module node (or blueprint.modules for several)",
+        "disabled_modules_tuple": "disabled_modules call",
+        "transport_map": "transports call",
+        "global_config_overrides": "global_config call",
+        "remapping_map": "remappings and namespace calls",
+        "requirement_checks": "requirements call",
+        "configurator_checks": "configurators call",
+        "hosted_placements": "hosted calls",
+    },
+    "ChoiceAtom": {"name": "choice", "choices": "choices", "default": "default"},
+    "MetaBlueprint": {"blueprints": "autoconnect", "_operations": "calls"},
+    "_BlueprintOperation": {"method": "calls key", "args": "calls value", "kwargs": "calls value"},
+    "TransportSpec": {
+        "cls": "transport.$type",
+        "args": "transport.args",
+        "kwargs": "transport.kwargs",
+    },
+}
+# every BlueprintProtocol method composition() serves: a call on a node, as {method: its arguments}
+OPERATIONS = (
+    "remappings",
+    "namespace",
+    "transports",
+    "global_config",
+    "disabled_modules",
+    "hosted",
+    "requirements",
+    "configurators",
+)
 
 CLASSES = {
     **{name: getattr(blueprints, name) for name in FIELDS if hasattr(blueprints, name)},
@@ -50,12 +98,10 @@ CLASSES = {
 }
 
 
-def test_every_stored_field_is_served_or_excluded_with_a_reason() -> None:
+def test_every_stored_field_is_served() -> None:
     assert set(CLASSES) == set(FIELDS)
     for name, cls in CLASSES.items():
-        stored = {field.name for field in dataclasses.fields(cls)}
-        excluded = {field for owner, field in NOT_SERIALIZED if owner == name}
-        assert stored == set(FIELDS[name]) | excluded, name
+        assert {field.name for field in dataclasses.fields(cls)} == set(FIELDS[name]), name
 
 
 def test_every_blueprint_operation_is_served() -> None:
@@ -158,7 +204,10 @@ def test_the_tree_reads_as_the_code_wrote_it() -> None:
     # Camera.blueprint(...), its class's streams and config, and every call made on it in the order the code makes them
     assert (camera["module"], camera["name"]) == (f"{__name__}.Camera", "camera")
     assert camera["kwargs"]["mode"] == "video"
-    assert camera["kwargs"]["calibration"] == {"$type": "pathlib.PosixPath", "value": "front.yaml"}
+    assert camera["kwargs"]["calibration"] == {
+        "$type": type_name(type(Path())),
+        "value": "front.yaml",
+    }
     assert camera["kwargs"]["api_key"] == constants.HIDDEN
     assert camera["streams"] == {
         "image": {"direction": "out", "type": "int"},

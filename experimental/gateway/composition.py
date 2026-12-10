@@ -28,61 +28,6 @@ from typing import Any
 
 from experimental.gateway import constants
 
-# every stored field of dimos/core/coordination/blueprints.py's dataclasses (and TransportSpec), and where the tree shows it
-FIELDS: dict[str, dict[str, str]] = {
-    "StreamRef": {"name": "streams key", "type": "streams.type", "direction": "streams.direction"},
-    "ModuleRef": {
-        "name": "module_refs key",
-        "spec": "module_refs.spec",
-        "optional": "module_refs.optional",
-    },
-    "HostedPlacement": {
-        "module_names": "hosted call (modules, when not the whole node)",
-        "host": "hosted.host",
-        "tags": "hosted.tags",
-        "local": "hosted.local",
-        "prefer": "hosted.prefer",
-        "minimum": "hosted.minimum",
-    },
-    "BlueprintAtom": {
-        "kwargs": "kwargs",
-        "module": "module",
-        "streams": "streams",
-        "module_refs": "module_refs",
-        "instance_name": "name, and the namespace calls that prefixed it",
-    },
-    "Blueprint": {
-        "blueprints": "a module node (or blueprint.modules for several)",
-        "disabled_modules_tuple": "disabled_modules call",
-        "transport_map": "transports call",
-        "global_config_overrides": "global_config call",
-        "remapping_map": "remappings and namespace calls",
-        "requirement_checks": "requirements call",
-        "configurator_checks": "configurators call",
-        "hosted_placements": "hosted calls",
-    },
-    "ChoiceAtom": {"name": "choice", "choices": "choices", "default": "default"},
-    "MetaBlueprint": {"blueprints": "autoconnect", "_operations": "calls"},
-    "_BlueprintOperation": {"method": "calls key", "args": "calls value", "kwargs": "calls value"},
-    "TransportSpec": {
-        "cls": "transport.$type",
-        "args": "transport.args",
-        "kwargs": "transport.kwargs",
-    },
-}
-# (class, field) left out, and why; empty: everything stored is served
-NOT_SERIALIZED: dict[tuple[str, str], str] = {}
-# every BlueprintProtocol method: a call on a node, as {method: its arguments}
-OPERATIONS = (
-    "remappings",
-    "namespace",
-    "transports",
-    "global_config",
-    "disabled_modules",
-    "hosted",
-    "requirements",
-    "configurators",
-)
 ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
 
 
@@ -111,12 +56,6 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
         return {"$type": _path(type(value)), "repr": ADDRESS.sub("", repr(value))}
     deeper = functools.partial(tagged, within=within | {id(value)})
 
-    def fields(items: Mapping[Any, Any]) -> dict[str, Any]:
-        return {
-            str(key): constants.HIDDEN if _secret(key) else deeper(item)
-            for key, item in items.items()
-        }
-
     if isinstance(value, type):
         return {"$class": _path(value)}
     if isinstance(value, enum.Enum):
@@ -128,7 +67,10 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
         return {"$type": _path(type(value)), "value": str(catalog_value(value)[0])}
     if isinstance(value, Mapping):
         if all(isinstance(key, str) for key in value):
-            return fields(value)
+            return {
+                key: constants.HIDDEN if _secret(key) else deeper(item)
+                for key, item in value.items()
+            }
         return {
             "$type": "dict",
             "items": [[deeper(key), deeper(item)] for key, item in value.items()],
@@ -148,18 +90,18 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
             "kwargs": deeper(value.keywords),
         }
     if isinstance(value, BaseModel):
-        return {"$type": _path(type(value)), "fields": fields(dict(value))}
+        return {"$type": _path(type(value)), "fields": deeper(dict(value))}
     if dataclasses.is_dataclass(value):
         return {
             "$type": _path(type(value)),
-            "fields": fields(
+            "fields": deeper(
                 {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
             ),
         }
     encode = getattr(value, "cbor_encode", None)
     if callable(encode):
         # transports and configurators cross processes as these plain fields
-        return {"$type": _path(type(value)), "fields": fields(encode())}
+        return {"$type": _path(type(value)), "fields": deeper(dict(encode()))}
     if callable(value) and hasattr(value, "__qualname__"):
         return {"$function": f"{getattr(value, '__module__', '')}.{value.__qualname__}"}
     if type(value).__module__ == "numpy" or type(value).__module__.startswith("numpy."):
@@ -167,21 +109,16 @@ def tagged(value: Any, within: frozenset[int] = frozenset()) -> Any:
     attributes = _attributes(value)
     if attributes:
         # a plain object (a message, a pose): its public attributes
-        return {"$type": _path(type(value)), "fields": fields(attributes)}
+        return {"$type": _path(type(value)), "fields": deeper(attributes)}
     return {"$type": _path(type(value)), "repr": ADDRESS.sub("", repr(value))}
 
 
 def _attributes(value: Any) -> dict[str, Any]:
     """An object's public data attributes, from its __slots__ (every class's) and its __dict__."""
-    names = [
-        name
-        for cls in type(value).__mro__
-        for name in (
-            [cls.__slots__]
-            if isinstance(getattr(cls, "__slots__", ()), str)
-            else getattr(cls, "__slots__", ())
-        )
-    ]
+    names: list[str] = []
+    for cls in type(value).__mro__:
+        slots = getattr(cls, "__slots__", ())
+        names += [slots] if isinstance(slots, str) else list(slots)
     names += list(getattr(value, "__dict__", {}))
     found = {}
     for name in dict.fromkeys(names):
@@ -279,7 +216,7 @@ def _call(operation: Any) -> dict[str, Any]:
         return {method: _namespace(args[0], kwargs.get("shared", ()), kwargs.get("share_tf", True))}
     if method in ("requirements", "configurators"):
         return {method: tagged(args)}
-    # a call this gateway doesn't know yet: test_composition fails until it's named in OPERATIONS
+    # a call this gateway doesn't know yet: a test fails until it's named in test_composition.OPERATIONS
     return {method: {"args": tagged(args), "kwargs": tagged(kwargs)}}
 
 
@@ -530,4 +467,5 @@ def to_yaml(tree: Any) -> str:
 
     Dumper.add_representer(list, short_list)
     Dumper.add_representer(dict, mapping)
-    return str(yaml.dump(shared(tree, None), Dumper=Dumper, sort_keys=False, width=120))
+    # never wrapped: a line breaks only where the tree does, as code writes it
+    return str(yaml.dump(shared(tree, None), Dumper=Dumper, sort_keys=False, width=math.inf))
