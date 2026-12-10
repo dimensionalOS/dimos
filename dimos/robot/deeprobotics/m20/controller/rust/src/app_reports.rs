@@ -141,11 +141,12 @@ pub struct ErrorEntry {
     pub component: u32,
 }
 
-/// The ErrorList entries for a controller fault (its joint by name in `joint_names`) and the battery level.
+/// The ErrorList entries for a controller fault (its joint by name in `joint_names`), the battery level and empty bays.
 pub fn errors_of(
     fault: Option<&str>,
     joint_names: &[String],
     battery: Option<BatteryLevel>,
+    empty_bays: Option<[bool; 2]>,
 ) -> Vec<ErrorEntry> {
     let mut out = Vec::new();
     if let Some(f) = fault {
@@ -166,7 +167,17 @@ pub fn errors_of(
             error_code: 0x8103,
             component: 0,
         }),
-        _ => {}
+        // ours: the vendor has no empty-bay code, so its low-battery warning with the empty bays (bit 0 left, 1 right)
+        _ => {
+            let bays = empty_bays.unwrap_or_default();
+            let component = (bays[0] as u32) | (bays[1] as u32) << 1;
+            if component != 0 {
+                out.push(ErrorEntry {
+                    error_code: 0x8102,
+                    component,
+                });
+            }
+        }
     }
     out
 }
@@ -216,7 +227,12 @@ impl RobotView {
             direction,
             charger_state: dock.map_or(0, crate::basic_server::charger_state_of),
             hard_stop,
-            errors: errors_of(c.fault.as_deref(), &cfg.robot.joint_names, s.battery),
+            errors: errors_of(
+                c.fault.as_deref(),
+                &cfg.robot.joint_names,
+                s.battery,
+                s.empty_bays,
+            ),
         }
     }
 }
@@ -645,6 +661,7 @@ mod tests {
             Some("joint fl_knee NaN (31 readings)"),
             &names,
             Some(BatteryLevel::Warning),
+            Some([false, true]),
         );
         assert_eq!(
             e,
@@ -659,7 +676,17 @@ mod tests {
                 }
             ]
         );
-        assert!(errors_of(Some("policy stalled"), &names, None).is_empty());
+        assert!(errors_of(Some("policy stalled"), &names, None, None).is_empty());
+        // an empty bay with the level normal: the low-battery warning, the bay as its component
+        let normal = Some(BatteryLevel::Normal);
+        assert_eq!(
+            errors_of(None, &names, normal, Some([false, true])),
+            [ErrorEntry {
+                error_code: 0x8102,
+                component: 0b10
+            }]
+        );
+        assert!(errors_of(None, &names, normal, Some([false, false])).is_empty());
         let r = RobotView {
             errors: e,
             ..Default::default()

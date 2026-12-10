@@ -69,6 +69,10 @@ pub struct ControllerStatus {
     pub charging: bool,
     /// rl_deploy's battery level (normal, warning under 21 %, error under 6 % or at 54 V); none before a report
     pub battery: Option<crate::battery::BatteryLevel>,
+    /// the battery bays with no pack (left, right); none before a report
+    pub empty_bays: Option<[bool; 2]>,
+    /// why the operator's stand-up is refused (battery.require_both_packs), while it is
+    pub stand_refused: Option<String>,
     /// the app's joint zeroing (ResetJointsZero): running, how many ended, the last one's code
     pub joint_zero: crate::joint_zero::Report,
 }
@@ -127,6 +131,11 @@ impl ControllerStatus {
             dock_active: dock.is_some_and(|d| d.active),
             charging: dock.is_some_and(|d| d.charging),
             battery: tick.state.battery,
+            empty_bays: tick.state.empty_bays,
+            stand_refused: c
+                .stand_refused()
+                .then(|| c.missing_pack().map(str::to_string))
+                .flatten(),
             joint_zero: Default::default(),
         }
     }
@@ -148,7 +157,7 @@ impl ControllerStatus {
                 self.usage_mode,
             ),
             self.hard_stop,
-            self.battery,
+            (self.battery, self.empty_bays, &self.stand_refused),
             self.joint_zero,
         )
     }
@@ -292,6 +301,8 @@ mod tests {
             dock_active: false,
             charging: false,
             battery: None,
+            empty_bays: None,
+            stand_refused: None,
             joint_zero: Default::default(),
         };
         let mut log = StatusLog::new(0.01);

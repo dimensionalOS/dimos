@@ -408,6 +408,9 @@ pub struct BatteryConfig {
     /// ours: at the error level stand-ups are refused and a standing robot stops and lies down
     #[serde(default)]
     pub act_on_error: bool,
+    /// ours: with a bay empty stand-ups and undocks are refused (one pack may trip on a stand or gait surge)
+    #[serde(default = "yes")]
+    pub require_both_packs: bool,
 }
 
 /// Params that share one range (a pose: each alone may reach its end, together they share it).
@@ -990,6 +993,7 @@ impl Config {
         self.states.rl_control.zero_command = ZeroCommand::default();
         self.dock.sequence.abort_on_fault = false;
         self.battery.act_on_error = false;
+        self.battery.require_both_packs = false;
         self.states.stand_up.lie_down_at_start_when_up = false;
         self.states.joint_damping.lie_down_first = false;
         self.states.joint_damping.lie_down_first_on_command = false;

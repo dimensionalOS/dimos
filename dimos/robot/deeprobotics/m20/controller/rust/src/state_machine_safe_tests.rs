@@ -286,3 +286,48 @@ fn a_battery_at_its_error_level_lies_down_and_refuses_a_stand() {
     run(&mut c, &mut s, &cmd, 100, &mut p);
     assert_eq!(c.state, State::RlControl);
 }
+
+#[test]
+fn an_empty_battery_bay_refuses_a_stand_but_keeps_a_standing_robot_up() {
+    let cfg = config();
+    // standing: it keeps running, and still lies down when asked
+    let (mut c, mut s, mut p, cmd) = standing_in_rl(cfg.clone());
+    s.empty_bays = Some([false, true]);
+    run(&mut c, &mut s, &cmd, 100, &mut p);
+    assert_eq!(c.state, State::RlControl);
+    assert!(c.missing_pack().is_some() && !c.stand_refused());
+    let lie = UserCommand {
+        target: Target::LieDown,
+        ..Default::default()
+    };
+    let lie_ticks = (2.0 * cfg.states.lie_down.phase_s * 1000.0) as usize + 10;
+    run(&mut c, &mut s, &lie, 3000 + lie_ticks, &mut p);
+    assert_eq!(c.state, State::LieDown);
+    // lying: a stand is refused
+    let stand = UserCommand {
+        target: Target::Stand,
+        ..Default::default()
+    };
+    run(&mut c, &mut s, &stand, 100, &mut p);
+    assert_eq!(c.state, State::LieDown);
+    assert!(c.stand_refused());
+    // the pack back in its bay: the stand goes ahead
+    s.empty_bays = Some([false, false]);
+    run(&mut c, &mut s, &stand, 1, &mut p);
+    assert_eq!(c.state, State::StandUp);
+    assert!(!c.stand_refused() && c.missing_pack().is_none());
+    // damping is never refused
+    s.empty_bays = Some([true, false]);
+    let damp = UserCommand {
+        target: Target::JointDamping,
+        ..Default::default()
+    };
+    run(&mut c, &mut s, &damp, 2000, &mut p);
+    assert_ne!(c.state, State::StandUp);
+    assert_ne!(c.state, State::RlControl);
+    // rl_deploy's: no check
+    let (mut c, mut s, mut p, cmd) = standing_in_rl(cfg.rl_deploy());
+    s.empty_bays = Some([false, true]);
+    run(&mut c, &mut s, &cmd, 1, &mut p);
+    assert!(c.missing_pack().is_none());
+}

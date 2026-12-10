@@ -41,6 +41,8 @@ pub struct BatteryFeed {
     cfg: BatteryConfig,
     watch: BatteryWatch,
     pub level: Option<BatteryLevel>,
+    /// the newest report's empty bays (left, right)
+    pub empty_bays: Option<[bool; 2]>,
 }
 
 #[cfg(feature = "ecan")]
@@ -50,6 +52,7 @@ impl BatteryFeed {
             cfg,
             watch: BatteryWatch::default(),
             level: None,
+            empty_bays: None,
         }
     }
 
@@ -61,7 +64,26 @@ impl BatteryFeed {
                 level_percent: p.level_percent,
             });
             self.level = Some(self.watch.see(&self.cfg, &packs));
+            self.empty_bays = Some(empty_bays(&packs));
         }
+    }
+}
+
+/// The bays with no pack (left, right): charge_manager counts a pack by its level (battery_level != 0), an empty bay reads 0 %.
+pub fn empty_bays(packs: &[PackReading; 2]) -> [bool; 2] {
+    packs.map(|p| p.level_percent == 0)
+}
+
+/// Why a stand-up or an undock is refused with `empty_bays` (left, right) under `[battery] require_both_packs`.
+pub fn missing_pack(cfg: &BatteryConfig, empty_bays: Option<[bool; 2]>) -> Option<&'static str> {
+    if !cfg.require_both_packs {
+        return None;
+    }
+    match empty_bays? {
+        [true, true] => Some("no battery pack reports a level (battery.require_both_packs)"),
+        [true, false] => Some("the left battery bay is empty (battery.require_both_packs)"),
+        [false, true] => Some("the right battery bay is empty (battery.require_both_packs)"),
+        [false, false] => None,
     }
 }
 
@@ -133,5 +155,24 @@ mod tests {
         assert_eq!(w.see(&c, &packs(54.0, 90)), BatteryLevel::Error);
         assert_eq!(w.see(&c, &packs(57.0, 90)), BatteryLevel::Error);
         assert_eq!(w.see(&c, &packs(58.0, 90)), BatteryLevel::Normal);
+    }
+
+    #[test]
+    fn an_empty_bay_is_a_missing_pack_when_both_are_required() {
+        let mut c = cfg();
+        assert!(c.require_both_packs);
+        let mut one = packs(83.0, 90);
+        one[1] = PackReading {
+            voltage_v: 0.0,
+            level_percent: 0,
+        };
+        assert_eq!(empty_bays(&one), [false, true]);
+        assert_eq!(empty_bays(&packs(83.0, 90)), [false, false]);
+        assert!(missing_pack(&c, Some(empty_bays(&one))).is_some_and(|w| w.contains("right")));
+        assert_eq!(missing_pack(&c, Some([false, false])), None);
+        // no battery report yet (sim, replays): nothing is refused
+        assert_eq!(missing_pack(&c, None), None);
+        c.require_both_packs = false;
+        assert_eq!(missing_pack(&c, Some([false, true])), None);
     }
 }

@@ -43,6 +43,8 @@ pub struct RobotState {
     pub imu_age_s: Option<f64>,
     /// the battery level from the newest battery report, when the source has them
     pub battery: Option<crate::battery::BatteryLevel>,
+    /// the newest battery report's empty bays (left, right), when the source has them
+    pub empty_bays: Option<[bool; 2]>,
 }
 
 /// Per joint (robot order) what the motor board reports besides the joint state.

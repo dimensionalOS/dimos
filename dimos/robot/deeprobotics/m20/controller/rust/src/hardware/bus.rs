@@ -360,6 +360,7 @@ impl BusHardware {
         s.imu_rpy_deg = imu.rpy_deg;
         s.imu_age_s = imu.age_s;
         s.battery = self.battery.as_ref().and_then(|b| b.level);
+        s.empty_bays = self.battery.as_ref().and_then(|b| b.empty_bays);
         Ok(s)
     }
 }

@@ -82,6 +82,9 @@ status-word fault damps at once. rl_deploy has none of the three new faults (Con
 - A panic in the tick: the loop catches it and sends joint_damping's gains for the shutdown's damping ticks.
 - Battery (`[battery]`, IsBatteryNormal 0x174e30's levels in controller_report): rl_deploy only reports them; at the
   error level (every pack under 6 %, or at 54 V until 58 V) ours refuses stand-ups and lies a standing robot down.
+- An empty battery bay (`battery.require_both_packs`; a pack reporting 0 %): rl_deploy stands, walks and undocks on
+  one pack, which may trip its overcurrent protection on a stand or gait surge; ours refuses stand-ups and undocks
+  (a standing robot keeps running) and shows the app the low-battery warning (0x8102) with the empty bay.
 - The gait clocks (`timing.gait_clock_wrap`): rl_deploy's f32 step counter grows while it stands until +1 is lost at
   2^24 steps (93 h) and the clock freezes; ours restarts it at each period's wrap (the same values until then).
 

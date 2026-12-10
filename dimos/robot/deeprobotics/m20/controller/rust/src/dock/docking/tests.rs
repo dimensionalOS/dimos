@@ -34,6 +34,7 @@ fn standing(runner: &str) -> View {
         stand_in: false,
         gait: 0x3003,
         state_ticks: 10_000,
+        missing_pack: None,
     }
 }
 
@@ -355,6 +356,21 @@ fn start_up_lying_on_the_dock_charging_takes_the_charge_and_undocks() {
     assert!(b.k.request(Request::Undock, &lying()).is_ok());
     b.run(30_000, Some(docked(0.0, 0.0)), 0);
     assert_ne!(b.k.phase(), Phase::Charging);
+}
+
+#[test]
+fn an_empty_battery_bay_refuses_the_undock_but_not_a_stop() {
+    let mut b = Boot::new();
+    b.run(10_000, None, 0);
+    assert_eq!(b.k.phase(), Phase::Charging);
+    let mut one_pack = lying();
+    one_pack.missing_pack = Some("the right battery bay is empty (battery.require_both_packs)");
+    let refused = b.k.request(Request::Undock, &one_pack);
+    assert!(refused.is_err_and(|why| why.contains("right battery bay")));
+    b.run(20_000, Some(docked(0.0, 0.0)), 0);
+    assert_eq!(b.k.phase(), Phase::Charging, "still charging, lying");
+    // a stop is never refused
+    assert!(b.k.request(Request::Cancel, &one_pack).is_ok());
 }
 
 #[test]

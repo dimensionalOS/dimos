@@ -987,6 +987,8 @@ voltage_clear_v = 58.0
 warning_percent = 21
 error_percent = 6
 act_on_error = true
+# ours: with a bay empty (a pack reporting 0 %) no stand-up or undock; a robot already up keeps running
+require_both_packs = true
 
 # DdsInterface::HandlerVel 0x163710: /REAL_STEER (m/s, m/s, rad/s) over these by the commanded gait (UC+0x10) on receipt
 [real_steer]

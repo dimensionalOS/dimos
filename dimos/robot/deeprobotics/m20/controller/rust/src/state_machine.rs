@@ -506,6 +506,10 @@ pub struct Controller {
     sensors_ok: bool,
     /// rl_control ticks since the last policy result (safety.policy_missed_steps)
     since_result: u64,
+    /// why stand-ups and undocks are refused now (battery.require_both_packs: a bay is empty)
+    missing_pack: Option<&'static str>,
+    /// this tick's stand-up was refused for `missing_pack`
+    stand_refused: bool,
 }
 
 impl Controller {
@@ -571,6 +575,8 @@ impl Controller {
             zero_standing: false,
             sensors_ok: true,
             since_result: 0,
+            missing_pack: None,
+            stand_refused: false,
         }
     }
 
@@ -590,6 +596,16 @@ impl Controller {
     /// A stand-in policy is running (rl_control's entry, a gait switch's, or zero_command's stand), not the gait's runner.
     pub fn in_stand_in(&self) -> bool {
         self.stand_in.is_some() || self.zero_standing
+    }
+
+    /// Why stand-ups and undocks are refused (battery.require_both_packs: a bay is empty), if they are.
+    pub fn missing_pack(&self) -> Option<&'static str> {
+        self.missing_pack
+    }
+
+    /// The operator's stand-up is being refused (for `missing_pack`).
+    pub fn stand_refused(&self) -> bool {
+        self.stand_refused
     }
 
     pub fn last_targets(&self) -> Option<&Targets> {
@@ -879,6 +895,14 @@ impl Controller {
                 (_, Target::Stand) => Target::Passive,
                 (_, t) => t,
             };
+        }
+        // ours (battery.require_both_packs): with a bay empty no stand-up; a robot already up keeps running
+        self.missing_pack = crate::battery::missing_pack(&self.cfg.battery, s.empty_bays);
+        self.stand_refused = self.missing_pack.is_some()
+            && !matches!(self.state, State::RlControl | State::StandUp)
+            && matches!(target, Target::Stand | Target::RlControl);
+        if self.stand_refused {
+            target = Target::Passive;
         }
         let damping = self.state != State::JointDamping
             && (target == Target::JointDamping

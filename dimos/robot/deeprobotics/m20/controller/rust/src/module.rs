@@ -1007,8 +1007,12 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
                     height_incl_wheel_m = full.height_incl_wheel_m,
                     usage_mode = full.usage_mode,
                     dock_phase = ?full.dock_phase,
+                    empty_bays = ?full.empty_bays,
                     "controller status"
                 );
+                if let Some(why) = &full.stand_refused {
+                    warn!(%why, "stand-up refused");
+                }
             }
             if logged || tick.stats.ticks % status_every == 0 {
                 let data = serde_json::to_string(&full).unwrap_or_default();

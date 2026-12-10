@@ -94,6 +94,8 @@ pub struct View {
     pub gait: u32,
     /// control ticks the controller has been in `state`
     pub state_ticks: u64,
+    /// why the controller refuses stand-ups (battery.require_both_packs: a bay is empty), if it does
+    pub missing_pack: Option<&'static str>,
 }
 
 impl View {
@@ -108,6 +110,7 @@ impl View {
         self.fault = c.fault.is_some();
         self.stand_in = c.in_stand_in();
         self.gait = c.gait();
+        self.missing_pack = c.missing_pack();
         if self.runner.as_deref() != c.current_runner() {
             self.runner = c.current_runner().map(String::from);
         }
@@ -955,14 +958,18 @@ impl Docking {
                 if self.core.is_none() {
                     return Err("charge_manager.toml is not read yet".into());
                 }
+                // ours (battery.require_both_packs): the undock stands up and switches gaits, which one pack may not carry
+                let stands = self.phase == Phase::Charging
+                    || self.lying()
+                    || (!self.active() && self.error_code.is_some());
+                if let (true, Some(why)) = (stands, view.missing_pack) {
+                    return Err(format!("undock refused: {why}"));
+                }
                 if self.active() && self.phase != Phase::Charging {
                     if self.undocking() {
                         return Err(format!("an undock is under way ({:?})", self.phase));
                     }
-                    if matches!(
-                        self.phase,
-                        Phase::SitHold | Phase::LyingDown | Phase::ConfirmCharge
-                    ) {
+                    if self.lying() {
                         // past SitDown goToPileAction checks only command 2: the charge check runs, then the undock
                         self.undock_pending = true;
                         return Ok(());
@@ -989,6 +996,14 @@ impl Docking {
                 Ok(())
             }
         }
+    }
+
+    /// Past SitDown, before the charging loop: lying on the dock.
+    fn lying(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::SitHold | Phase::LyingDown | Phase::ConfirmCharge
+        )
     }
 
     /// An undock (or a give-up's back-off) under way, not a dock.
