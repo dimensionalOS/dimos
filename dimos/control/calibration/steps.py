@@ -51,7 +51,7 @@ from dimos.control.calibration.step_analysis import (
     rest_noise,
     sweep_friction_nm,
 )
-from dimos.robot.manipulators.damiao.arm import MIT_KD_MAX, MIT_KP_MAX
+from dimos.control.mit.arm import MIT_KD_MAX, MIT_KP_MAX
 
 if TYPE_CHECKING:
     from dimos.control.calibration.module import Calibration
