@@ -29,6 +29,7 @@ from math import inf
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dimos.core.packages import missing_package
 from dimos.utils.data import generated_sibling, writable_data_path
 from dimos.utils.executable import find_executable, spawn_detached
 from dimos.visualization.rerun.constants import require_rerun
@@ -101,6 +102,19 @@ def _frame_first_seen(
                     missing.discard(t.child_frame_id)
                     seen[t.child_frame_id] = min(obs.ts, seen.get(t.child_frame_id, obs.ts))
     return seen
+
+
+def _mesh_colours() -> Any:
+    """The bridge's mesh theme, or None when dimos-mapping is missing. Core runs without it."""
+    try:
+        from dimos.mapping.experimental.mesh import MeshColours
+    except ModuleNotFoundError as error:
+        package = missing_package(error)
+        if package is None:
+            raise
+        print(f"  meshes keep their default colour: colours by height need {package}")
+        return None
+    return MeshColours()
 
 
 def _open_viewer(rrd: str) -> None:
@@ -206,7 +220,9 @@ def render_store(
             print(f"  {image_name}: pinhole from camera_info (frame {frame!r} at +{at - t0:.2f}s)")
 
     tf_tree = TfFrameTree()
-    mesh_colours: Any = None
+    # Only a store with a mesh loads the theme.
+    has_mesh = any(isinstance(f.data, TriangleMesh) for _, _, f in renderable)
+    mesh_colours = _mesh_colours() if has_mesh else None
     path_colours: dict[str, tuple[int, int, int]] = {}
     for name, stream, _ in renderable:
         path = entity(name)
@@ -225,13 +241,13 @@ def render_store(
                         rr.log(tf_path, arch)
                     report(obs)
                     continue
-                if isinstance(obs.data, TriangleMesh):  # the bridge's mesh theme
-                    if mesh_colours is None:
-                        from dimos.mapping.experimental.mesh import MeshColours
-
-                        mesh_colours = MeshColours()
-                    for entry in mesh_colours(obs.data):
-                        rr.log(entry.path, entry.archetype, static=entry.static)
+                if isinstance(obs.data, TriangleMesh):
+                    if mesh_colours is not None:  # the bridge's mesh theme
+                        for entry in mesh_colours(obs.data):
+                            rr.log(entry.path, entry.archetype, static=entry.static)
+                    else:  # an entity per chunk, or each chunk would replace the one before
+                        chunk = "_".join(map(str, obs.data.key))
+                        rr.log(f"{path}/{chunk}", obs.data.to_rerun(), static=True)
                     report(obs)
                     continue
                 if isinstance(obs.data, NavPath):  # thin, at true height, one colour per stream
