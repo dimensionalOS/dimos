@@ -298,10 +298,10 @@ A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_co
 
 ## RPCs served by a Python module
 
-A native process can also be Python, for code that needs its own interpreter or environment (Habitat runs python 3.9 from conda). It subclasses `NativeProcess` from [native_python.py](/dimos/core/native_python.py), which needs only zenoh and cbor2, not dimos. Its `@rpc` methods are written like any module's, and `start` and `stop` are its hooks:
+A native process can also be Python, for code that needs its own interpreter or environment (Habitat runs python 3.9 from conda). It subclasses `NativeProcess` from [process.py](/dimos/native_python/process.py), which needs only zenoh and cbor2, not dimos. Its `@rpc` methods are written like any module's, and `start` and `stop` are its hooks:
 
 ```python skip
-from dimos.core.native_python import NativeProcess, rpc
+from dimos.native_python.process import NativeProcess, rpc
 
 
 class GainDemoProcess(NativeProcess):
@@ -323,10 +323,10 @@ if __name__ == "__main__":
     GainDemoProcess.main()
 ```
 
-The wrapper names the class as its `process_class` and gets a forwarding RPC for each `@rpc` method, so it never writes `@native_rpc` stubs:
+The wrapper is a `PythonNativeModule` that names the class as its `process_class` and gets a forwarding RPC for each `@rpc` method, so it never writes `@native_rpc` stubs:
 
 ```python skip
-class GainDemo(NativeModule):
+class GainDemo(PythonNativeModule):
     config: GainDemoConfig  # stdin_config = True
     process_class = GainDemoProcess
 ```

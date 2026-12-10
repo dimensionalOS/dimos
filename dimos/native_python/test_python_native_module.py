@@ -25,10 +25,12 @@ import sys
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.core import native_python
+from dimos.core.core import rpc as module_rpc
 from dimos.core.global_config import global_config
-from dimos.core.native_module import NativeModule, NativeModuleConfig
-from dimos.core.native_python import NativeProcess, rpc
+from dimos.core.native_module import NativeModuleConfig
+from dimos.native_python import process as native_python
+from dimos.native_python.module import PythonNativeModule
+from dimos.native_python.process import NativeProcess, rpc
 
 
 class CounterProcess(NativeProcess):
@@ -63,7 +65,7 @@ class CounterConfig(NativeModuleConfig):
     fail_start: bool = False
 
 
-class Counter(NativeModule):
+class Counter(PythonNativeModule):
     config: CounterConfig
     process_class = CounterProcess
 
@@ -73,7 +75,7 @@ def executable(tmp_path: Path) -> str:
     script = tmp_path / "counter"
     script.write_text(
         f'#!/bin/sh\nexec "{sys.executable}" -c '
-        '"from dimos.core.test_native_python import CounterProcess; CounterProcess.main()"\n'
+        '"from dimos.native_python.test_python_native_module import CounterProcess; CounterProcess.main()"\n'
     )
     script.chmod(0o755)
     return str(script)
@@ -162,12 +164,12 @@ def test_the_sdk_is_standalone_and_py39() -> None:
     assert "from __future__ import annotations" in source
 
 
-class CounterWithItsOwnDescribe(NativeModule):
+class CounterWithItsOwnDescribe(PythonNativeModule):
     config: CounterConfig
     process_class = CounterProcess
     started_in_python = False
 
-    @rpc
+    @module_rpc
     def describe(self, label: str, digits: int = 2) -> str:
         return f"{label} from the wrapper"
 

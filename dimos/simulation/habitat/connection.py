@@ -23,7 +23,6 @@ from pydantic import Field
 
 from dimos.core.native_module import (
     LogFormat,
-    NativeModule,
     NativeModuleConfig,
     prebuilt_native_dir,
 )
@@ -35,8 +34,9 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
+from dimos.native_python.module import PythonNativeModule
 from dimos.simulation.habitat.constants import HABITAT_ROOT, HM3D_EXAMPLE_DATASET_CONFIG
-from dimos.simulation.habitat.server import HabitatProp
+from dimos.simulation.habitat.server import HabitatProp, HabitatServer
 
 
 def _default_scene_dataset_config(config: dict[str, Any]) -> str:
@@ -94,10 +94,11 @@ class HabitatConnectionConfig(NativeModuleConfig):
     scan_frame: str = "world"
 
 
-class HabitatConnection(NativeModule):
+class HabitatConnection(PythonNativeModule):
     """Drive a Habitat scene with Twist; publish what a depth robot would see."""
 
     config: HabitatConnectionConfig
+    process_class = HabitatServer
 
     cmd_vel: In[Twist]
 

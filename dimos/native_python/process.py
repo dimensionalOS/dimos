@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A Python native module's process side (like the Rust SDK); python 3.9 with only zenoh and cbor2, no dimos."""
+"""A Python native module's process side (like the Rust SDK); python 3.9 with only zenoh and cbor2, no dimos imports."""
 
 from __future__ import annotations
 
@@ -30,9 +30,6 @@ import cbor2
 import zenoh
 
 F = TypeVar("F", bound=Callable[..., Any])
-
-# dimos/protocol/encode/cbor.py wraps every python tuple in this tag.
-_TAG_TUPLE = 4040
 
 logger = logging.getLogger(__name__)
 
@@ -99,14 +96,6 @@ def publish_once_heard(z: Any, key: str, payload: bytes) -> None:
     publisher.undeclare()
 
 
-def _untag(*args: Any) -> Any:
-    # cbor2 5 calls tag_hook(decoder, tag), cbor2 6 calls tag_hook(tag, immutable).
-    tag = next(a for a in args if isinstance(a, cbor2.CBORTag))
-    if tag.tag == _TAG_TUPLE:
-        return tuple(tag.value)
-    raise TypeError(f"argument holds a python-only type (CBOR tag {tag.tag})")
-
-
 class NativeProcess:
     """Start/stop hooks and @rpc methods, run one call at a time on the main thread, rpcs only after start."""
 
@@ -115,6 +104,8 @@ class NativeProcess:
         self.topics: dict[str, str] = launch["topics"]
         self.config: dict[str, Any] = launch.get("config") or {}
         self.session = zenoh_session(launch.get("session") or {})
+        # The tag dimos wraps every tuple in, sent by the wrapper since this file can't import dimos.
+        self._tuple_tag: int = launch["python"]["tuple_tag"]
         # Every call, and any failure a worker thread reports, reaches the main thread here.
         self._calls: queue.Queue[tuple[str, Any]] = queue.Queue()
 
@@ -208,7 +199,7 @@ class NativeProcess:
             payload = query.payload
             args, kwargs = ((), {})
             if payload is not None:
-                args, kwargs = cbor2.loads(payload.to_bytes(), tag_hook=_untag)
+                args, kwargs = cbor2.loads(payload.to_bytes(), tag_hook=self._untag)
             result = method(*args, **kwargs)
             if not nowait:
                 query.reply(query.key_expr, cbor2.dumps(result))
@@ -220,6 +211,13 @@ class NativeProcess:
             return False
         finally:
             query.drop()
+
+    def _untag(self, *args: Any) -> Any:
+        # cbor2 5 calls tag_hook(decoder, tag), cbor2 6 calls tag_hook(tag, immutable).
+        tag = next(a for a in args if isinstance(a, cbor2.CBORTag))
+        if tag.tag == self._tuple_tag:
+            return tuple(tag.value)
+        raise TypeError(f"argument holds a python-only type (CBOR tag {tag.tag})")
 
     @staticmethod
     def _encode_error(error: Exception) -> bytes:

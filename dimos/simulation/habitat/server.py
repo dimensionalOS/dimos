@@ -45,7 +45,6 @@ if "dimos" not in sys.modules:
     sys.modules["dimos"] = types.ModuleType("dimos")
     sys.modules["dimos"].__path__ = [str(_DIMOS_DIR)]
 
-from dimos.core.native_python import NativeProcess
 from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.raw.geometry_msgs.Transform import Transform
@@ -64,6 +63,7 @@ from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.raw.vision_msgs.Detection3DArray import Detection3DArray as LCMDetection3DArray
 from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
 from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
+from dimos.native_python.process import NativeProcess
 
 _spec = importlib.util.spec_from_file_location(
     "_habitat_frames", Path(__file__).parent / "frames.py"

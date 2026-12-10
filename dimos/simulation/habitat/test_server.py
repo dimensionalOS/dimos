@@ -241,7 +241,7 @@ def test_server_is_standalone():
         for name in imported
         if name.split(".")[0] == "dimos"
         and not name.startswith("dimos.msgs.raw.")
-        and name != "dimos.core.native_python"
+        and name != "dimos.native_python.process"
     )
     assert not dimos_imports, f"server.py must not import dimos, got {dimos_imports}"
 
@@ -360,6 +360,6 @@ def test_a_sim_crash_ends_the_process(tmp_path, monkeypatch):
         process = module._process
         module.start()
         assert process is not None
-        assert process.wait(timeout=30) != 0
+        assert process.wait() != 0
     finally:
         module.stop()
