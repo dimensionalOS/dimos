@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The blueprints and modules of every dimos package that is here.
+"""The blueprints, modules and CLI commands of every dimos package that is here.
 
 Each package lists its own in a generated file, `dimos/registry/<package>.py`. The folder
 is listed and not looked up through entry points, so this also works when dimos runs from
@@ -29,9 +29,10 @@ class MixedVersionsError(RuntimeError):
     """Two dimos packages of this install have different versions."""
 
 
-def _merge() -> tuple[dict[str, str], dict[str, str]]:
+def _merge() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     blueprints: dict[str, str] = {}
     modules: dict[str, str] = {}
+    commands: dict[str, str] = {}
     core = owner(__name__)
     core_version = installed_version(core)
     for info in pkgutil.iter_modules(importlib.import_module(REGISTRY).__path__):
@@ -49,7 +50,12 @@ def _merge() -> tuple[dict[str, str], dict[str, str]]:
         registry = importlib.import_module(name)
         blueprints.update(registry.all_blueprints)
         modules.update(registry.all_modules)
-    return dict(sorted(blueprints.items())), dict(sorted(modules.items()))
+        commands.update(registry.all_commands)
+    return (
+        dict(sorted(blueprints.items())),
+        dict(sorted(modules.items())),
+        dict(sorted(commands.items())),
+    )
 
 
-all_blueprints, all_modules = _merge()
+all_blueprints, all_modules, all_commands = _merge()

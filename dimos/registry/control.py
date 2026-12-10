@@ -32,3 +32,6 @@ all_modules: dict[str, str] = {
     "path-following-coordinator": "dimos.control.path_following_coordinator.PathFollowingCoordinator",
     "teleop-control-coordinator": "dimos.control.teleop_coordinator.TeleopControlCoordinator",
 }
+
+
+all_commands: dict[str, str] = {}

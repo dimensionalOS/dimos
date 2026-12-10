@@ -65,7 +65,7 @@ def _raise_unknown(name: str, candidates: list[str]) -> NoReturn:
     raise ValueError(msg)
 
 
-def _import_registered(module_path: str, entry: str) -> ModuleType:
+def import_registered(module_path: str, entry: str) -> ModuleType:
     try:
         return import_module(module_path)
     except ModuleNotFoundError as e:
@@ -84,7 +84,7 @@ def get_blueprint_by_name(name: str) -> Blueprint | MetaBlueprint:
     if name not in all_blueprints:
         _raise_unknown(name, list(all_blueprints.keys()))
     module_path, attr = all_blueprints[name].split(":")
-    module = _import_registered(module_path, f"blueprint {name}")
+    module = import_registered(module_path, f"blueprint {name}")
     return getattr(module, attr)  # type: ignore[no-any-return]
 
 
@@ -107,7 +107,7 @@ def get_module_by_name(name: str) -> Blueprint:
     if name not in all_modules:
         _raise_unknown(name, list(all_modules.keys()))
     module_path, class_name = all_modules[name].rsplit(".", 1)
-    python_module = _import_registered(module_path, f"module {name}")
+    python_module = import_registered(module_path, f"module {name}")
     return getattr(python_module, class_name).blueprint()  # type: ignore[no-any-return]
 
 

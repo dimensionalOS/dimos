@@ -48,3 +48,6 @@ all_modules: dict[str, str] = {
     "vlm-agent": "dimos.agents.vlm_agent.VLMAgent",
     "voice-input": "dimos.agents.voice_input.VoiceInput",
 }
+
+
+all_commands: dict[str, str] = {}
