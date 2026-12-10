@@ -16,8 +16,6 @@ dimos/agents/skills/person_follow.py -> dimos.robot.unitree.mujoco_connection
 dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_spec
 dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_task
 dimos/agents/skills/visual_servoing/query.py -> dimos.models.qwen.bbox
-dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.relay_bridge_module
-dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.topic_descriptors
 dimos/cli/shell.py -> dimos.control.calibration.shell
 dimos/control/blueprints/mobile.py -> dimos.robot.flowbase.connection
 dimos/control/blueprints/mobile.py -> dimos.robot.manipulators.common.mock
@@ -280,6 +278,8 @@ dimos/web/relay_bridge/test_relay_bridge_module.py -> dimos.simulation.mujoco.co
 dimos/web/websocket_vis/test_websocket_vis_module.py -> dimos.visualization.rerun.bridge
 
 # Optional, by design (rule 9)
+dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.relay_bridge_module
+dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.topic_descriptors
 dimos/hardware/sensors/lidar/pointlio/scripts/pcap_to_db.py -> dimos.visualization.rerun.init
 dimos/mapping/cli/map.py -> dimos.visualization.rerun.init
 dimos/mapping/cli/view.py -> dimos.visualization.rerun.init
