@@ -90,6 +90,7 @@ dimos/memory/cli/render.py -> dimos.mapping.experimental.mesh
 dimos/memory/cli/render.py -> dimos.visualization.rerun.init
 dimos/memory/module.py -> dimos.memory.semantic_search
 dimos/memory/replay_module.py -> dimos.visualization.rerun.bridge
+dimos/memory/vectorstore/sqlite.py -> dimos.models.embedding.base
 dimos/memory/vis/space/rerun.py -> dimos.visualization.rerun.init
 dimos/memory/vis/space/svg.py -> dimos.mapping.pointclouds.occupancy
 dimos/navigation/bench/driver.py -> dimos.simulation.sim_world.world_spec
@@ -161,7 +162,6 @@ dimos/visualization/rerun/scene_package.py -> dimos.simulation.scenes.catalog
 dimos/visualization/vis_module.py -> dimos.visualization.rerun.bridge
 dimos/visualization/vis_module.py -> dimos.visualization.rerun.websocket_server
 dimos/visualization/vis_module.py -> dimos.web.websocket_vis.websocket_vis_module
-dimos/web/fastapi_server.py -> dimos.stream.audio.decode
 
 # To fix, test files
 dimos/agents/skills/test_google_maps_skill_container.py -> dimos.mapping.google_maps.models
@@ -211,6 +211,7 @@ dimos/control/test_frame_pose_tf.py -> dimos.robot.manipulators.common.coordinat
 dimos/core/test_core.py -> dimos.robot.unitree.type.odometry
 dimos/core/test_mcp_integration.py -> dimos.agents.mcp.mcp_adapter
 dimos/core/test_mcp_integration.py -> dimos.agents.mcp.mcp_server
+dimos/core/test_native_module.py -> dimos.hardware.hardware_module
 dimos/core/test_native_module.py -> dimos.hardware.sensors.camera.v4l2.module
 dimos/core/test_native_module.py -> dimos.mapping.dim_slam.dim_slam
 dimos/core/test_native_module.py -> dimos.perception.depth2depth_cloud.module
@@ -222,6 +223,8 @@ dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.dataprep.
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.teleop.webxr.module
 dimos/hardware/sensors/lidar/pointlio/test_wiring.py -> dimos.robot.test_all_blueprints
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
+dimos/manipulation/planning/backends/test_drake.py -> dimos.robot.manipulators.xarm.config
+dimos/manipulation/planning/backends/test_roboplan.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/planning/test_gripper_contact.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.dual_makermods_metal.blueprints.basic
 dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.dual_openyam.blueprints.basic
@@ -234,6 +237,7 @@ dimos/manipulation/test_damiao_gripper_bindings.py -> dimos.robot.manipulators.o
 dimos/manipulation/test_manipulation_module.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/test_manipulation_primitives.py -> dimos.robot.manipulators.dual_openyam.config
 dimos/manipulation/test_manipulation_primitives.py -> dimos.robot.manipulators.openyam.config
+dimos/manipulation/test_manipulation_primitives.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/test_manipulation_skills_unit.py -> dimos.robot.manipulators.common.agent_prompts
 dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.openyam.blueprints.basic
 dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.openyam.blueprints.teleop
@@ -241,6 +245,7 @@ dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.seee
 dimos/manipulation/test_roboplan_integration.py -> dimos.robot.manipulators.xarm.config
 dimos/mapping/cli/test_map.py -> dimos.navigation.go2.loop_closure.premap
 dimos/mapping/cli/test_map.py -> dimos.perception.fiducial.test_helpers
+dimos/mapping/cli/test_rename.py -> dimos.models.embedding.base
 dimos/mapping/cli/test_replay_marker.py -> dimos.navigation.go2.loop_closure.utils.markers_rrd
 dimos/mapping/occupancy/test_path_mask.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
 dimos/mapping/occupancy/test_path_resampling.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
@@ -295,6 +300,7 @@ dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.manipulator
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.unitree.g1.config
 dimos/simulation/m20_sim/test_world.py -> dimos.robot.deeprobotics.m20.constants
 dimos/teleop/webxr/test_blueprints.py -> dimos.robot.manipulators.common.blueprints
+dimos/utils/testing/test_legacy_pickle.py -> dimos.robot.unitree.type.vector
 dimos/utils/testing/test_moment.py -> dimos.robot.unitree.go2.connection
 dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.lidar
 dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.odometry
