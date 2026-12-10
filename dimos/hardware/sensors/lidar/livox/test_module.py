@@ -22,7 +22,7 @@ import pytest
 
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.hardware_module import HardwareModuleConfig
-from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config, _resolved_host_ip
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 
 _RUST_SRC = Path(__file__).parent / "rust" / "src"
 
@@ -71,18 +71,3 @@ def test_empty_pcap_is_rejected() -> None:
 def test_frame_id_is_refused() -> None:
     with pytest.raises(ValidationError, match="tf_frames_local"):
         Mid360Config(frame_id="mid360_link")
-
-
-def test_pcap_mode_skips_host_ip_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "dimos.hardware.sensors.lidar.livox.module.resolve_host_ip",
-        lambda lidar_ip, host_ip, label: "10.0.0.1",
-    )
-    assert _resolved_host_ip(Mid360Config(pcap="capture.pcap", host_ip=None)) is None
-    assert _resolved_host_ip(Mid360Config(host_ip=None, lidar_ip="10.0.0.2")) == "10.0.0.1"
-
-
-@pytest.mark.parametrize("lidar_ip", [None, ""])
-def test_live_mode_requires_lidar_ip(lidar_ip: str | None) -> None:
-    with pytest.raises(RuntimeError, match="MID360__LIDAR_IP"):
-        _resolved_host_ip(Mid360Config(lidar_ip=lidar_ip))

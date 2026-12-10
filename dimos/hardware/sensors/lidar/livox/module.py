@@ -33,11 +33,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field, field_validator
 
-from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
 from dimos.hardware.hardware_module import HardwareModuleConfig, native_hardware_module
-from dimos.hardware.sensors.lidar.livox.net import resolve_host_ip
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_CMD_DATA_PORT,
     SDK_HOST_CMD_DATA_PORT,
@@ -128,33 +126,12 @@ class Mid360Config(NativeModuleConfig, HardwareModuleConfig):
         return config
 
 
-def _resolved_host_ip(config: Mid360Config) -> str | None:
-    """Live mode derives host_ip from a NIC on the lidar's subnet. Replay skips it."""
-    if config.pcap is not None:
-        return config.host_ip
-    if not config.lidar_ip:
-        raise RuntimeError(
-            "Mid360: lidar_ip is not set. Pass --mid360.lidar-ip, set it in the blueprint, "
-            "or set MID360__LIDAR_IP in the environment."
-        )
-    return resolve_host_ip(config.lidar_ip, config.host_ip, label="Mid360")
-
-
 @native_hardware_module
 class Mid360(NativeModule, perception.Lidar, perception.IMU):
     config: Mid360Config
 
     lidar: Out[PointCloud2]
     imu: Out[Imu]
-
-    @rpc
-    def start(self) -> None:
-        self.config.host_ip = _resolved_host_ip(self.config)
-        super().start()
-
-    @rpc
-    def stop(self) -> None:
-        super().stop()
 
 
 # Verify protocol port compliance (mypy will flag missing ports)
