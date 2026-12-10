@@ -147,8 +147,11 @@ def owner(module: str) -> str | None:
     if module == "dimos":
         return MODULE_OWNERS["dimos.__init__"]
     if module.startswith(f"{REGISTRY}."):
-        package = f"dimos-{module.removeprefix(f'{REGISTRY}.')}"
-        return package if package in REQUIRES else None
+        # The file is named after the package without dimos-. The application has no prefix.
+        name = module.removeprefix(f"{REGISTRY}.")
+        return next(
+            (package for package in REQUIRES if package.removeprefix("dimos-") == name), None
+        )
     while module:
         if module in MODULE_OWNERS:
             return MODULE_OWNERS[module]
