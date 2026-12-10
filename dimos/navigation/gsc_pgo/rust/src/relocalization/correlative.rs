@@ -179,12 +179,12 @@ impl Table {
     }
     fn squared_at(&self, p: [f64; 3]) -> f64 {
         let mut index = 0usize;
-        for a in 0..3 {
-            let c = ((p[a] - self.origin[a]) / self.cell).floor();
-            if !(c >= 0.0 && c < self.size[a] as f64) {
+        for ((value, origin), size) in p.iter().zip(self.origin).zip(self.size) {
+            let c = ((value - origin) / self.cell).floor();
+            if !(c >= 0.0 && c < size as f64) {
                 return self.cap_squared as f64;
             }
-            index = index * self.size[a] + c as usize;
+            index = index * size + c as usize;
         }
         self.squared[index] as f64
     }
