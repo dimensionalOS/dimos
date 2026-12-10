@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib.metadata import EntryPoint
 import inspect
 import os
@@ -26,6 +27,7 @@ from typing import Any
 
 import typer
 
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.experimental.isolated_python.module import IsolatedPythonModule, contract_rpc_names
 from dimos.protocol.encode.cbor import decode
 from dimos.spec.utils import _signatures_compatible
@@ -77,6 +79,15 @@ def validate_runtime(
             raise TypeError(f"{runtime.__name__}.{name} has an incompatible signature")
 
 
+def _apply_global_config(kwargs: Mapping[str, Any]) -> None:
+    """Apply the parent worker's GlobalConfig snapshot to this runtime process."""
+    host_config = kwargs.get("g")
+    if isinstance(host_config, dict):
+        global_config.update(**host_config)
+    elif isinstance(host_config, GlobalConfig):
+        global_config.update(**host_config.model_dump())
+
+
 def main(
     declaration: str = typer.Option(..., "--declaration"),
     implementation: str = typer.Option(..., "--implementation"),
@@ -93,6 +104,7 @@ def main(
             raise TypeError(f"{implementation!r} is not an IsolatedPythonModule subclass")
         validate_runtime(declaration_class, runtime_class)
         kwargs = decode(sys.stdin.buffer.read())
+        _apply_global_config(kwargs)
         kwargs["instance_name"] = instance_name
         # The child serves the private address passed by its parent. The config
         # it inherits contains the public address of the worker-side module.

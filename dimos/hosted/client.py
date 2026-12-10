@@ -38,7 +38,9 @@ ResponseT = TypeVar("ResponseT")
 def root_rpc(connect: list[str]) -> Iterator[ZenohRPC]:
     """An RPC client of the router at ``connect``, on its own session, for the block."""
     pool = ZenohSessionPool()
-    rpc = ZenohRPC(session_pool=pool, mode="client", connect=connect, multicast=False)
+    # The Host control plane is shared across all runs (dimos/rpc/hosts/<host_id>/*),
+    # independent of any ZENOH_DOMAIN configured for individual runs.
+    rpc = ZenohRPC(session_pool=pool, domain="", mode="client", connect=connect, multicast=False)
     with ExitStack() as cleanup:
         cleanup.callback(pool.close_all)
         rpc.start()

@@ -12,12 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable
+from contextlib import ExitStack
+from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
+from dimos.core.coordination.coordinator_rpc import (
+    CoordinatorAlreadyRunningError,
+    CoordinatorRPC,
+)
+from dimos.core.global_config import global_config
 from dimos.protocol.rpc.spec import RPCSpec
 
 
@@ -145,3 +152,59 @@ def test_serve_and_connect_use_selected_rpc_name(mocker) -> None:
         mocker.call(f"{name}/ping", ([], {}), rpc_timeout=0.25),
         mocker.call(f"{name}/ping", ([], {}), rpc_timeout=None),
     ]
+
+
+class _FakeCoordinator:
+    def __init__(self, label: str) -> None:
+        self._label = label
+
+    def ping(self) -> str:
+        return "pong"
+
+    def whoami(self) -> str:
+        return self._label
+
+    @property
+    def rpcs(self) -> dict[str, Callable[..., Any]]:
+        return {
+            "ping": self.ping,
+            "whoami": self.whoami,
+        }
+
+
+def test_zenoh_domains_isolate_default_coordinator_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    with ExitStack() as cleanup:
+        monkeypatch.setattr(global_config, "zenoh_domain", "alpha")
+        alpha_server = CoordinatorRPC.serve(_FakeCoordinator("alpha"))
+        cleanup.callback(alpha_server.stop)
+
+        # A second coordinator on a different domain coexists without colliding.
+        monkeypatch.setattr(global_config, "zenoh_domain", "beta")
+        beta_server = CoordinatorRPC.serve(_FakeCoordinator("beta"))
+        cleanup.callback(beta_server.stop)
+
+        # Clients attach strictly to their own domain.
+        monkeypatch.setattr(global_config, "zenoh_domain", "alpha")
+        alpha_client = CoordinatorRPC.connect(timeout=2.0)
+        cleanup.callback(alpha_client.stop)
+        assert alpha_client.call("whoami") == "alpha"
+
+        monkeypatch.setattr(global_config, "zenoh_domain", "beta")
+        beta_client = CoordinatorRPC.connect(timeout=2.0)
+        cleanup.callback(beta_client.stop)
+        assert beta_client.call("whoami") == "beta"
+
+        # A third domain (and the default domain) cannot see alpha or beta.
+        monkeypatch.setattr(global_config, "zenoh_domain", "gamma")
+        with pytest.raises(TimeoutError):
+            CoordinatorRPC.connect(timeout=0.3)
+
+        monkeypatch.setattr(global_config, "zenoh_domain", "")
+        with pytest.raises(TimeoutError):
+            CoordinatorRPC.connect(timeout=0.3)
+
+        # Duplicate Coordinator inside the SAME domain is still rejected.
+        monkeypatch.setattr(global_config, "zenoh_domain", "alpha")
+        with pytest.raises(CoordinatorAlreadyRunningError, match="domain 'alpha'"):
+            CoordinatorRPC.reserve(CoordinatorRPC.NAME)

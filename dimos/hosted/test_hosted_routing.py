@@ -41,8 +41,10 @@ import pytest
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
+from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.hosted.client import root_rpc
 from dimos.hosted.config import HostConfig
 from dimos.hosted.daemon import HostDaemon
 from dimos.hosted.deploy import deployed, wait_for_hosts
@@ -350,3 +352,62 @@ def test_a_connect_seed_is_linked_when_it_comes_up_and_when_it_comes_back(tmp_pa
         # The seed comes back on the same port and is relinked.
         with two.serve():
             assert hosts_seen_by_one(one_rpc, ("one-id", "two-id"), 30.0)
+
+
+def test_host_control_plane_ignores_process_zenoh_domain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HostDaemon, root_rpc, and probe stay on the default dimos/rpc/hosts/* namespace."""
+    monkeypatch.setattr(global_config, "zenoh_domain", "office2")
+    port = _free_port()
+    daemon = HostDaemon(
+        HostConfig(name="lab", listen=f"tcp/127.0.0.1:{port}", autodiscovery=False),
+        host_id="lab-id",
+        revision=code_revision(),
+        log_root=tmp_path / "lab",
+    )
+    with daemon.serve() as daemon_rpc:
+        assert daemon_rpc.domain == ""
+        with root_rpc([daemon.client_endpoint]) as client_rpc:
+            assert client_rpc.domain == ""
+            descriptors = wait_for_hosts(client_rpc, {"lab"}, timeout=10.0)
+            assert [d.host_id for d in descriptors] == ["lab-id"]
+
+        found = merge(probe_all([daemon.client_endpoint], timeout=2.0))
+        assert [f.descriptor.host_id for f in found] == ["lab-id"]
+
+
+def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
+    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC], tmp_path: Path, wait_until: Any
+) -> None:
+    edge_rpc, _base_rpc, root = hosts
+    result = tmp_path / "answer.txt"
+    app = (
+        autoconnect(
+            Adder.blueprint().hosted(host="edge"),
+            Consumer.blueprint(result_path=str(result)).hosted(host="base"),
+        )
+        .solidify()
+        .global_config(n_workers=1)
+    )
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    with deployed(
+        app, root, run_id="scoped-run-1", local_host_id="base-id", descriptors=descriptors
+    ):
+        wait_until(result.exists, timeout=30.0)
+        assert result.read_text() == "42"
+
+        edge_zid = str(edge_rpc.session.zid())
+        prefix = f"@/{edge_zid}/router/queryable/"
+        queryables = [
+            str(r.ok.key_expr).removeprefix(prefix)
+            for r in edge_rpc.session.get(f"{prefix}**", timeout=2.0)
+            if r.ok is not None
+        ]
+        assert any(
+            q == "dimos-domains/scoped-run-1/rpc/runs/scoped-run-1/hosts/edge-id/modules/adder/add"
+            for q in queryables
+        ), queryables
+        assert not any(q.startswith("dimos/rpc/runs/scoped-run-1/") for q in queryables), queryables
+        assert not any(q.startswith("dimos/rpc/Coordinator/") for q in queryables), queryables

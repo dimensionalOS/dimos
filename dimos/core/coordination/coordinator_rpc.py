@@ -24,6 +24,7 @@ from filelock import FileLock
 from dimos.constants import RUNTIME_DIR
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import rpc_backend
+from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -162,9 +163,12 @@ class CoordinatorRPC:
         ]
         try:
             if answered.wait(0.5):
+                domain_suffix = (
+                    f" (domain {rpc.domain!r})" if isinstance(rpc, ZenohRPC) and rpc.domain else ""
+                )
                 raise CoordinatorAlreadyRunningError(
                     f"another {name} service is already running on the "
-                    f"{global_config.transport} bus. Run `dimos stop` first."
+                    f"{global_config.transport} bus{domain_suffix}. Run `dimos stop` first."
                 )
         finally:
             for cancel in cancels:

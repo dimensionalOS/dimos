@@ -64,7 +64,7 @@ Reaching off the machine is opt-in
 
 Every one of these unpins the listener back to zenoh's all-interfaces default.
 
-`--zenoh-domain office2` (or `ZENOH_DOMAIN=office2`) keeps every stream of the run under
+`--zenoh-domain office2` (or `ZENOH_DOMAIN=office2`) keeps every stream and RPC of the run under
 `dimos-domains/office2/` instead of `dimos/`, so runs sharing a fabric never cross. A hosted
 run (`Blueprint.hosted()`, placed on `dimos host` daemons) gets its run id as its domain. A
 rerun bridge listens to every domain and drops the domain from entity paths, so a viewer that
