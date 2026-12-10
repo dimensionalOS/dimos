@@ -14,10 +14,12 @@
 
 """Dual OpenYAM coordinator and planner through one connection."""
 
+from typing import Any
+
 from dimos.control.coordinator import TaskConfig
 from dimos.control.tasks.trajectory_task.trajectory_task import JOINT_TRAJECTORY_TASK_NAME
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
-from dimos.robot.manipulators.common.blueprints import planner
+from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.robot.manipulators.damiao.damiao_blueprint import (
     DamiaoCoordinator,
     arm_connection,
@@ -28,6 +30,7 @@ from dimos.robot.manipulators.dual_openyam.config import (
     dual_openyam_model_config,
 )
 from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnection
+from dimos.robot.urdf_manager import UrdfManager
 
 _dual_openyam = dual_openyam_model_config(robot="arm")
 
@@ -67,14 +70,30 @@ def dual_openyam_control() -> MetaBlueprint:
     ).remappings(arm_remaps(DualOpenYamConnection, DamiaoCoordinator))
 
 
-coordinator_dual_openyam = dual_openyam_control().remappings([])
-dual_openyam_planner_coordinator = autoconnect(
-    planner(
-        model=_dual_openyam,
-        gripper_tasks={
-            "left_manipulator": "left_arm_gripper",
-            "right_manipulator": "right_arm_gripper",
-        },
-    ),
-    dual_openyam_control(),
+def dual_openyam_planner(**kwargs: Any) -> MetaBlueprint:
+    """The planner for both arms, with their URDF served to web 3D views.
+
+    The planner puts every link on tf, so UrdfManager leaves joint tf off: a
+    link must have one tf parent.
+
+    Args:
+        kwargs: More ManipulationModule settings, e.g. ``visualization``.
+    """
+    return autoconnect(
+        ManipulationModule.blueprint(
+            model=_dual_openyam,
+            gripper_tasks={
+                "left_manipulator": "left_arm_gripper",
+                "right_manipulator": "right_arm_gripper",
+            },
+            **kwargs,
+        ),
+        UrdfManager.blueprint(model=_dual_openyam.model, publish_joint_tf=False),
+    )
+
+
+# No planner here, so UrdfManager puts the joints on tf itself.
+coordinator_dual_openyam = autoconnect(
+    dual_openyam_control(), UrdfManager.blueprint(model=_dual_openyam.model)
 )
+dual_openyam_planner_coordinator = autoconnect(dual_openyam_planner(), dual_openyam_control())
