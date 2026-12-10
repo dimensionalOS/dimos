@@ -45,6 +45,7 @@ MODULE_OWNERS = {
     "dimos.experimental": "app",
     "dimos.experimental.isolated_python": "dimos-core",
     "dimos.experimental.memory": "dimos-core",
+    "dimos.experimental.memory.test_rust_recorder_e2e": "app",
     "dimos.hardware": "dimos-hardware",
     "dimos.hardware.sensors.camera.spec": "dimos-core",
     "dimos.hosted": "dimos-core",
