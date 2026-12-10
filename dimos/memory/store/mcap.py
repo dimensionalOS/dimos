@@ -118,7 +118,8 @@ def _ros_to_lcm(ros: Any, lcm_type: Any) -> Any:
     for name, kind, dims in zip(
         lcm_type.__slots__, lcm_type.__typenames__, lcm_type.__dimensions__, strict=True
     ):
-        value = getattr(ros, "nanosec" if name == "nsec" else name, None)
+        ros_name = "nanosec" if name == "nsec" else name
+        value = getattr(ros, ros_name, getattr(ros, ros_name.lower(), None))
         if value is None:  # a `_length` field, or one ROS 2 dropped (Header.seq)
             continue
         if kind not in _LCM_PRIMITIVES:
