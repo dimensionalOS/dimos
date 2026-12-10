@@ -39,7 +39,7 @@ pub mod reg {
 
 /// One request: transaction id, protocol, length (register + params), register, params.
 pub fn request(transaction: u16, register: u8, params: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(7 + params.len());
+    let mut frame = Vec::new();
     frame.extend_from_slice(&transaction.to_be_bytes());
     frame.extend_from_slice(&PROTOCOL.to_be_bytes());
     frame.extend_from_slice(&((params.len() + 1) as u16).to_be_bytes());
@@ -155,7 +155,10 @@ pub fn parse_version(text: &str) -> Option<Version> {
                 .map(str::parse)
                 .collect::<Result<_, _>>()
                 .ok()?;
-            (parts.len() == 3).then(|| (parts[0], parts[1], parts[2]))
+            match parts[..] {
+                [major, minor, patch] => Some((major, minor, patch)),
+                _ => None,
+            }
         })
         .next_back()?;
     Some(Version {

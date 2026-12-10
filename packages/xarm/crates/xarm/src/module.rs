@@ -259,7 +259,7 @@ macro_rules! xarm_module {
             #[frames]
             frames: dimos_module::Frames,
 
-            // Where JointEstimator says the joints are, which joint targets go by.
+            // Where another module says the joints are on tf, which joint targets go by with joints_from_tf.
             #[tf]
             tf: dimos_module::Tf,
 
@@ -295,12 +295,6 @@ macro_rules! xarm_module {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // The drivers' own expansion, checked here where the macro lives.
-    #[allow(dead_code)]
-    mod expands {
-        crate::xarm_module!(XArm6, 6);
-    }
 
     fn joints() -> Joints {
         Joints::new("arm/link_base", 6)

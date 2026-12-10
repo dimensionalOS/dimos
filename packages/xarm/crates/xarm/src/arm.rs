@@ -43,6 +43,9 @@ const GRIPPER_ENABLE: u16 = 0x0100;
 const GRIPPER_TARGET: u16 = 0x0700;
 const GRIPPER_POSITION: u16 = 0x0702;
 
+/// The controller always carries seven joints; a six-joint arm's seventh is 0.
+const JOINT_SLOTS: usize = 7;
+
 /// The controller's modes and states this driver uses.
 pub const MODE_SERVO: u8 = 1;
 pub const MODE_VELOCITY: u8 = 4;
@@ -259,17 +262,23 @@ impl Arm {
             self.timeouts.reply,
         )?;
         let values = protocol::read_f32s(&reply.data);
-        if values.len() < 21 {
-            return Err(ArmError::Refused(format!(
-                "get_joint_states: {} values, expected 21",
-                values.len()
-            )));
+        let mut kinds = values
+            .as_chunks::<JOINT_SLOTS>()
+            .0
+            .iter()
+            .map(|kind| kind.to_vec());
+        match (kinds.next(), kinds.next(), kinds.next()) {
+            (Some(position), Some(velocity), Some(effort)) => Ok(JointStates {
+                position,
+                velocity,
+                effort,
+            }),
+            _ => Err(ArmError::Refused(format!(
+                "get_joint_states: {} values, expected {}",
+                values.len(),
+                3 * JOINT_SLOTS
+            ))),
         }
-        Ok(JointStates {
-            position: values[0..7].to_vec(),
-            velocity: values[7..14].to_vec(),
-            effort: values[14..21].to_vec(),
-        })
     }
 
     /// The tool port's baud rate.
@@ -364,5 +373,9 @@ impl Arm {
 
 /// `values` padded with zeros to the controller's seven joints.
 fn padded(values: &[f64]) -> impl Iterator<Item = f64> + '_ {
-    values.iter().copied().chain(std::iter::repeat(0.0)).take(7)
+    values
+        .iter()
+        .copied()
+        .chain(std::iter::repeat(0.0))
+        .take(JOINT_SLOTS)
 }

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Where the arm joints are now, read back from the joint edges an estimator (JointEstimator) publishes on tf: each edge undone into its joint's angle, then carried linearly from its last two samples to now.
+//! Where the arm joints are now, read back from the joint edges another module publishes on tf: each edge undone into its joint's angle, then carried linearly from its last two samples to now.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -45,7 +45,6 @@ _MAX_VELOCITY = "physxJoint:maxJointVelocity"
 
 
 class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
-    build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
     # The frame the joint names sit beside: joint1 is named beside link_base's frame id.
     tf_frames_local: dict[str, str] = Field(default_factory=lambda: {"link_base": "xarm/link_base"})
@@ -107,14 +106,16 @@ def _slowest_arm_joint_speed(usd: str) -> float:
     return min(limits)
 
 
-class XArm6Config(XArmConfig):
+class XArm6Config(XArmConfig, NativeModuleConfig):
     source_dir: str | None = "packages/xarm/modules/xarm6_driver"
+    build_command: str | None = "nix build -L path:."
     executable: str = "result/bin/xarm6_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm6.usda")
 
 
-class XArm7Config(XArmConfig):
+class XArm7Config(XArmConfig, NativeModuleConfig):
     source_dir: str | None = "packages/xarm/modules/xarm7_driver"
+    build_command: str | None = "nix build -L path:."
     executable: str = "result/bin/xarm7_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm7.usda")
 
@@ -140,9 +141,8 @@ class _XArm(NativeModule):
 
 def _tf_joints(usd: UsdModel, frame_ids: dict[str, str]) -> list[dict[str, Any]]:
     """Each arm joint (joint1, joint2, ...) in order: its tf edge and its placement, to read its angle back from tf."""
-    arm = sorted(
-        (j for j in usd.joints if re.fullmatch(r"joint\d+", j.name)), key=lambda j: int(j.name[5:])
-    )
+    numbered = [(m, j) for j in usd.joints if (m := re.fullmatch(r"joint(\d+)", j.name))]
+    arm = [j for _, j in sorted(numbered, key=lambda pair: int(pair[0][1]))]
     return [
         {
             "parent": frame_ids[j.parent_link],
