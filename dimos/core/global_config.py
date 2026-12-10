@@ -17,7 +17,6 @@
 Module and subsystem settings belong to their owners' configuration classes.
 """
 
-import importlib.util
 import os
 from pathlib import Path
 from typing import Any, Literal, TypeAlias
@@ -38,7 +37,7 @@ from dimos.core.domain_id import (
     domain_env_alias,
     workspace_dotenv_paths,
 )
-from dimos.visualization.rerun.constants import ViewerBackend
+from dimos.visualization.rerun.constants import ViewerBackend, viewer_installed
 
 TransportBackend: TypeAlias = Literal["lcm", "zenoh"]
 # How one zenoh session joins the network.
@@ -120,7 +119,7 @@ class GlobalConfig(BaseSettings):
         ),
     )
     # rerun is the `visualization` extra; without it there is no viewer
-    viewer: ViewerBackend = "rerun" if importlib.util.find_spec("rerun") else "none"
+    viewer: ViewerBackend = "rerun" if viewer_installed() else "none"
     n_workers: int = 2
     scene_package: str | None = None
     robot_model: str | None = None

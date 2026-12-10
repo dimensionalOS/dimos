@@ -46,6 +46,7 @@ from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
+from dimos.visualization.rerun.constants import RERUN_BRIDGE_MODULE
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -452,12 +453,11 @@ def recorded_rerun_config(dataset: str) -> dict[str, Any]:
         return {}
     from dimos.robot.all_blueprints import all_blueprints
     from dimos.robot.get_all_blueprints import get_blueprint_by_name
-    from dimos.visualization.rerun.bridge import RerunBridgeModule
 
     if name not in all_blueprints:
         return {}
     for atom in autoconnect(get_blueprint_by_name(name)).solidify().blueprints:
-        if atom.module is RerunBridgeModule:
+        if atom.module.__name__ == RERUN_BRIDGE_MODULE:
             return {k: atom.kwargs[k] for k in _VIS_KEYS if k in atom.kwargs}
     return {}
 
