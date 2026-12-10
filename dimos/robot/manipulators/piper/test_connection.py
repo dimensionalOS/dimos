@@ -434,7 +434,10 @@ def test_stopping_sends_the_arm_home_then_puts_it_in_its_emergency_stop(
 def test_a_failed_start_puts_the_arm_in_its_emergency_stop(
     rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    tried: list[float] = []
+
     def stuck(self: PiperPositionArm, home: list[float], timeout_s: float = 0.0) -> None:
+        tried.append(timeout_s)
         raise PiperError("the arm did not reach home")
 
     monkeypatch.setattr(PiperPositionArm, "_go_home", stuck)
@@ -442,6 +445,27 @@ def test_a_failed_start_puts_the_arm_in_its_emergency_stop(
     with pytest.raises(PiperError):
         rig(sdk)
     assert sdk.calls[-2:] == [("MotionCtrl_1", (0x01, 0, 0), {}), ("DisconnectPort", (), {})]
+    # Not sent toward home a second time on the way out.
+    assert len(tried) == 1
+
+
+def test_clearing_errors_clears_and_turns_on_the_gripper_again(rig: Callable[..., Rig]) -> None:
+    r = rig()
+    wait_until(lambda: bool(r.readings()), timeout=2.0)
+    r.sdk.ctrl_mode, r.sdk.motors_on = STANDBY, False
+    wait_until(lambda: "stopped outside DimOS" in r.last_error(), timeout=2.0)
+    before = len(r.sdk.sent("GripperCtrl"))
+
+    r.module.clear_errors()
+
+    # Off with its errors cleared, then on.
+    assert [args[2] for args in r.sdk.sent("GripperCtrl")[before:]] == [0x02, 0x01]
+
+
+def test_a_position_mode_piper_serves_its_module_config(rig: Callable[..., Rig]) -> None:
+    config = rig().module.get_config()
+    assert config["can_port"] == PORT
+    assert config["mit"] is False
 
 
 def test_a_home_outside_the_limits_is_refused_before_the_arm_is_touched(

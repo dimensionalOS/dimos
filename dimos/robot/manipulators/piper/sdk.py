@@ -168,9 +168,15 @@ class PiperSdk:
         sdk = self.sdk
         self._touched = True
         if not self.taking_commands():
+            try:
+                # Where the arm is before the reset: what a zero report just after it gives way to.
+                self.joints()
+            except RuntimeError:
+                pass
             sdk.MotionCtrl_1(RESET, 0, 0)
-            self._reset_at = time.monotonic()
             time.sleep(_RESET_SETTLE_S)
+            # The glitch is measured from when the readings resume, not from the reset.
+            self._reset_at = time.monotonic()
         settled_from: float | None = None
 
         def settled() -> bool:

@@ -230,7 +230,10 @@ class PiperConnection(ConnectionModule):
 
     @rpc
     def get_config(self) -> dict[str, Any]:
-        """How the arm is driven now: ``ArmConfigState`` as a dict, by arm id. MIT mode only."""
+        """How the arm is driven now: ``ArmConfigState`` as a dict, by arm id, in MIT mode;
+        the module's config in position mode."""
+        if not self.config.mit:
+            return super().get_config()
         with self._hardware_lock:
             return self._calibration.state(
                 self._mit_arm(), teach=False, deadman_timeout_s=self.config.deadman_timeout_s

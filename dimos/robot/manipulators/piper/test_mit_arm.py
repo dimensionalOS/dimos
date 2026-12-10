@@ -302,6 +302,40 @@ def test_an_all_zero_report_just_after_a_reset_keeps_the_last_positions(
     assert arm.read().position == [0.0] * 6
 
 
+def test_an_all_zero_report_as_the_arm_comes_back_from_a_reset_is_not_a_target(
+    piper: FakePiper, clock: Clock
+) -> None:
+    """With the real settle time: the glitch window runs from when readings resume."""
+
+    class Glitchy(FakePiper):
+        zero_until = 0.0
+
+        def MotionCtrl_1(self, *args: int) -> None:
+            super().MotionCtrl_1(*args)
+            if args[0] == 0x02:
+                self.zero_until = time.monotonic() + 0.55
+
+        def GetArmJointMsgs(self) -> Any:
+            real = self.positions
+            if time.monotonic() < self.zero_until:
+                self.positions = [0.0] * 6
+            try:
+                return super().GetArmJointMsgs()
+            finally:
+                self.positions = real
+
+    glitchy = Glitchy()
+    glitchy_arm = PiperMitArm(PIPER_MIT, "can0", sdk_factory=lambda port: glitchy)
+    glitchy_arm.connect()
+    try:
+        glitchy_arm.enable()
+        held = [frame[1:] for frame in glitchy.frames if frame[0] == "JointCtrl"]
+        assert held
+        assert all(any(angles) for angles in held)
+    finally:
+        glitchy_arm.disable()
+
+
 def test_a_reading_fails_once_the_feedback_stops(
     arm: PiperMitArm, piper: FakePiper, clock: Clock
 ) -> None:

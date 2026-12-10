@@ -126,12 +126,13 @@ class PiperPositionArm:
     def enable(self) -> None:
         """Bring the arm up holding where it is, turn its gripper on, and move it home."""
         self.recover()
-        if self._gripper:
-            gap = max(0, round(self._sdk.gripper() * SDK_PER_M))
-            self._sdk.sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_OFF_CLEARED, 0)
-            self._sdk.sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_ON, 0)
         if self._home is not None:
-            self._go_home(self._home)
+            try:
+                self._go_home(self._home)
+            except BaseException:
+                # Not enabled, so disabling does not drive on toward home: it stops the arm.
+                self._enabled = False
+                raise
 
     def recover(self) -> None:
         """Bring the arm up again, holding where it is, after a fault.
@@ -142,6 +143,11 @@ class PiperPositionArm:
         self._sdk.bring_up(self._speed_percent, _POSITION_SETTLE_S)
         # So a joint target right after this has a reading to check, before the reader runs.
         self._measured = self._sdk.joints()
+        if self._gripper:
+            # Errors cleared, then on, at the gap it is at: after a fault as well as at start-up.
+            gap = max(0, round(self._sdk.gripper() * SDK_PER_M))
+            self._sdk.sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_OFF_CLEARED, 0)
+            self._sdk.sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_ON, 0)
         self._enabled = True
         self._faulted = False
 
