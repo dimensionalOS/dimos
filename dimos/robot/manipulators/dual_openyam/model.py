@@ -31,17 +31,14 @@ DUAL_OPENYAM_PACKAGE_PATHS: dict[str, Path] = {
 DUAL_OPENYAM_FINGER_JOINTS = tuple(
     f"{side}_finger_{jaw}_joint" for side in ("left", "right") for jaw in ("left", "right")
 )
-# The workcell package also holds the rig's measured joint-1 range and joint-3 zero
-# offsets. The arms do not use them yet: joint 1 keeps -150 to 180 deg and joint 3
-# keeps the i2rt zero. Fingers stay at zero, closed: the jaws are driven as one
-# opening per gripper.
+# Joint 3 uses the rig's calibrated zero, built into the workcell model. Joint 1
+# keeps -150 to 180 deg instead of the workcell's measured range. Fingers stay at
+# zero, closed: the jaws are driven as one opening per gripper.
 DUAL_OPENYAM_MODEL = (
     RobotModel.from_file(DUAL_OPENYAM_MODEL_PATH, package_paths=DUAL_OPENYAM_PACKAGE_PATHS)
     .with_fixed_joints(*DUAL_OPENYAM_FINGER_JOINTS)
     .with_joint_position_limits("left_joint1", lower=-2.61799, upper=3.14159)
     .with_joint_position_limits("right_joint1", lower=-2.61799, upper=3.14159)
-    .with_joint_origin("left_joint3", xyz=(4.08431e-07, -0.0688, 0.264), rpy=(0.0, 0.0, -3.14159))
-    .with_joint_origin("right_joint3", xyz=(4.08431e-07, -0.0688, 0.264), rpy=(0.0, 0.0, -3.14159))
 )
 DUAL_OPENYAM_SOURCE_PATH = DUAL_OPENYAM_PACKAGE / "SOURCE.md"
 DUAL_OPENYAM_ABC_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "ABC_LICENSE"
