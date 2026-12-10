@@ -184,3 +184,36 @@ def test_state_projection_requires_exact_canonical_names() -> None:
     ).tolist() == [1.0, 2.0, 3.0]
     with pytest.raises(ValueError, match="missing"):
         filter_joint_state_to_selected_joints(state, ("missing",))
+
+
+def _arm(tmp_path: Path) -> RobotModel:
+    source = tmp_path / "arm.urdf"
+    source.write_text("""<robot name="arm">
+      <link name="base"/><link name="wrist"/><link name="tool"/>
+      <joint name="joint1" type="revolute"><parent link="base"/><child link="wrist"/>
+        <axis xyz="0 1 0"/><limit lower="-1" upper="2" velocity="3" effort="4"/></joint>
+      <joint name="joint2" type="revolute"><parent link="wrist"/><child link="tool"/>
+        <mimic joint="joint1" multiplier="-1" offset="0.2"/>
+        <limit lower="-1" upper="2" velocity="3" effort="4"/></joint>
+    </robot>""")
+    return RobotModel.from_file(source)
+
+
+@pytest.mark.parametrize("explicit_srdf", [False, True])
+def test_in_memory_root_planning_group_discovery(tmp_path: Path, explicit_srdf: bool) -> None:
+    model = RobotModel.from_root_link("stand").with_attached_model(
+        _arm(tmp_path), parent_link="stand", joint_name="weld"
+    )
+    srdf = tmp_path / "groups.srdf"
+    srdf.write_text(
+        '<robot name="r"><group name="custom_arm"><joint name="joint1"/>'
+        '<joint name="joint2"/></group></robot>'
+    )
+    groups = discover_planning_group_definitions(
+        model=model.load(),
+        controllable_joint_names=["joint1", "joint2"],
+        srdf_path=srdf if explicit_srdf else None,
+    )
+    assert len(groups) == 1
+    assert groups[0].joint_names == ("joint1", "joint2")
+    assert groups[0].name == ("custom_arm" if explicit_srdf else "manipulator")
