@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
 import os
 from pathlib import Path
 import re
@@ -21,6 +20,7 @@ import subprocess
 import sys
 from typing import Any
 
+from pydantic import model_validator
 import pytest
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
@@ -30,47 +30,18 @@ import dimos.cli.commands.lifecycle as lifecycle
 from dimos.cli.commands.lifecycle import _with_relay_bridge
 from dimos.cli.dimos import main, normalize_argv
 import dimos.cli.spy.run_spy as run_spy
+from dimos.cli.testing import RunModuleA, RunModuleB
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
 import dimos.core.coordination.module_coordinator as module_coordinator
-import dimos.core.coordination.process_lifecycle as process_lifecycle
 import dimos.core.daemon as core_daemon
 from dimos.core.daemon import install_signal_handlers
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 import dimos.core.run_registry as run_registry
-from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.robot import external_blueprints as external
 import dimos.robot.get_all_blueprints as get_all_blueprints
 from dimos.robot.get_all_blueprints import get_by_name_or_exit
-from dimos.robot.manipulators.a1z.connection import A1ZConnection
-from dimos.robot.manipulators.a750.connection import A750Connection
-from dimos.robot.manipulators.piper.connection import PiperConnection
-from dimos.robot.manipulators.xarm.connection import XArmConnection
-from dimos.robot.unitree.g1.effectors.high_level.webrtc import G1HighLevelWebRtc
-from dimos.robot.unitree.go2.connection import GO2Connection
-from dimos.robot.unitree.go2.fleet_connection import Go2FleetConnection
-import dimos.utils.cache as cache_utils
-import dimos.utils.logging_config as logging_config
 from dimos.utils.testing.install import link_dimos
-
-
-class RunConfigA(ModuleConfig):
-    map_file: str | None = None
-    entity_prefix: str = "world"
-    daemon: str = "module-default"
-
-
-class RunModuleA(Module):
-    config: RunConfigA
-
-
-class RunConfigB(ModuleConfig):
-    map_file: str | None = None
-    lookahead: float = 1.0
-
-
-class RunModuleB(Module):
-    config: RunConfigB
 
 
 @pytest.mark.parametrize(
@@ -262,99 +233,6 @@ def test_list_blueprints_reports_external_discovery_errors(
 
     assert result.exit_code == 1
     assert "external metadata is invalid" in result.output
-
-
-@pytest.fixture
-def isolated_cache_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cache_utils, "_CACHE_LOCK_DIR", tmp_path / "cache-users")
-    monkeypatch.setattr(cache_utils, "_CACHE_GATE_PATH", tmp_path / "cache-clean.lock")
-
-
-@pytest.fixture
-def stubbed_run(
-    isolated_cache_locks: None,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[dict[str, Any]]:
-    """Drive `dimos run` through parsing without starting processes."""
-    recorded: dict[str, Any] = {}
-    original_global_config = global_config.model_dump()
-
-    class FakeCoordinator:
-        n_modules = 1
-        transports: dict[tuple[str, type], Any] = {}
-
-        @classmethod
-        def build(
-            cls,
-            blueprint: Any,
-            parsed_config: Any = None,
-            *,
-            reserve_rpc_name: str | None = None,
-            module_rpc_namespace: str | None = None,
-            remote_module_refs: Any = None,
-        ) -> "FakeCoordinator":
-            recorded["blueprint"] = blueprint
-            recorded["parsed_config"] = parsed_config
-            return cls()
-
-        def health_check(self) -> bool:
-            return True
-
-        def start_rpc_service(self, *, name: str | None = None) -> None:
-            return None
-
-        def stop(self) -> None:
-            return None
-
-        def suppress_console(self) -> None:
-            return None
-
-        def loop(self) -> None:
-            return None
-
-    class FakeEntry:
-        def __init__(self, **fields: Any) -> None:
-            recorded["entry"] = fields
-            self.run_id = fields["run_id"]
-            self.log_dir = fields["log_dir"]
-
-        def save(self) -> None:
-            return None
-
-        def remove(self) -> None:
-            return None
-
-    blueprints = {
-        "alpha": RunModuleA.blueprint(),
-        "beta": RunModuleB.blueprint(),
-    }
-    modules = {
-        "runmodulea": RunModuleA.blueprint(),
-        "runmoduleb": RunModuleB.blueprint(),
-    }
-
-    global_config.update(local_relay=False, relay_url=None)
-    monkeypatch.setattr(module_coordinator, "ModuleCoordinator", FakeCoordinator)
-    monkeypatch.setattr(run_registry, "RunEntry", FakeEntry)
-    monkeypatch.setattr(run_registry, "cleanup_stale", lambda: 0)
-    monkeypatch.setattr(run_registry, "generate_run_id", lambda name: f"test-{name}")
-    monkeypatch.setattr(process_lifecycle, "spawn_watchdog", lambda *args, **kwargs: None)
-    monkeypatch.setattr(core_daemon, "install_signal_handlers", lambda *args, **kwargs: None)
-    monkeypatch.setattr(lifecycle, "LOG_DIR", tmp_path / "logs")
-    monkeypatch.setattr(logging_config, "set_run_log_dir", lambda path: None)
-    monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", blueprints.__getitem__)
-    monkeypatch.setattr(
-        get_all_blueprints,
-        "get_module_by_name_or_exit",
-        lambda name: modules[name.lower()],
-    )
-    monkeypatch.setenv("DIMOS_RUN_ID", "")
-
-    try:
-        yield recorded
-    finally:
-        global_config.update(**original_global_config)
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
@@ -553,27 +431,11 @@ def test_run_resolves_nested_choices_loaded_from_the_registry(stubbed_run, monke
 
 
 @pytest.mark.parametrize("run_options", [[], ["--daemon"]])
-@pytest.mark.parametrize(
-    "import_error",
-    ["No module named roboplan", "libroboplan_core.so: undefined symbol: example"],
-)
 def test_run_reports_missing_dependency_before_starting(
-    stubbed_run: dict[str, Any],
-    mocker: MockerFixture,
-    run_options: list[str],
-    import_error: str,
+    stubbed_run: dict[str, Any], mocker: MockerFixture, run_options: list[str]
 ) -> None:
-    hint = (
-        f"Failed to import roboplan.core: {import_error}. "
-        "Install the manipulation extra before selecting the roboplan backend."
-    )
-    mocker.patch.object(
-        RunModuleA, "check_dependencies", side_effect=ManipulationModule.check_dependencies
-    )
-    mocker.patch(
-        "dimos.manipulation.manipulation_module.import_module",
-        side_effect=ImportError(import_error),
-    )
+    hint = "Failed to import planner: No module named planner. Install the planning extra."
+    mocker.patch.object(RunModuleA, "check_dependencies", side_effect=ImportError(hint))
     fork_daemon = mocker.patch.object(lifecycle, "fork_daemon")
 
     result = CliRunner().invoke(main, ["run", "alpha", "beta", *run_options])
@@ -581,40 +443,8 @@ def test_run_reports_missing_dependency_before_starting(
     assert result.exit_code == 1
     assert f"Error: {hint}" in result.output
     assert result.output.count(hint) == 1
-    assert stubbed_run == {}
-    fork_daemon.assert_not_called()
-
-
-@pytest.mark.parametrize("run_options", [[], ["--daemon"]])
-@pytest.mark.parametrize(
-    ("module", "dependency", "hint"),
-    [
-        (A1ZConnection, "a1z.robots.get_robot", "bin/hardware/a1z/setup"),
-        (A750Connection, "a750_control", "uv pip install a750-control"),
-        (PiperConnection, "piper_sdk", "uv sync --extra control"),
-        (XArmConnection, "xarm.wrapper", "uv sync --extra control"),
-    ],
-)
-@pytest.mark.parametrize(
-    "import_error", [ModuleNotFoundError("SDK missing"), ImportError("undefined symbol: example")]
-)
-def test_run_reports_unavailable_arm_sdk_before_starting(
-    stubbed_run, mocker, run_options, module, dependency, hint, import_error
-) -> None:
-    # Exercise the arm's check without resolving hardware URDFs during config validation.
-    mocker.patch.object(RunModuleA, "check_dependencies", side_effect=module.check_dependencies)
-    import_sdk = mocker.patch(f"{module.__module__}.import_module", side_effect=import_error)
-    fork_daemon = mocker.patch.object(lifecycle, "fork_daemon")
-
-    result = CliRunner().invoke(main, ["run", "alpha", *run_options])
-
-    assert result.exit_code == 1, result.output
-    assert "SDK unavailable" in result.output
-    assert str(import_error) in result.output
-    assert result.output.count(hint) == 1
     assert "Traceback" not in result.output
     assert stubbed_run == {}
-    import_sdk.assert_called_once_with(dependency)
     fork_daemon.assert_not_called()
 
 
@@ -666,25 +496,27 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     assert "Error: no live Host named or identified by 'robot-host'" in result.output
 
 
-@pytest.mark.parametrize(
-    ("module", "options", "message"),
-    [
-        (GO2Connection, [], "No robot IP specified"),
-        (GO2Connection, ["--robot-ip", ""], "No robot IP specified"),
-        (GO2Connection, ["--go2connection.ip", " "], "No robot IP specified"),
-        (Go2FleetConnection, [], "No robot IPs specified"),
-        (Go2FleetConnection, ["--go2fleetconnection.ips", "[]"], "No robot IPs specified"),
-        (G1HighLevelWebRtc, [], "No robot IP specified"),
-    ],
-)
-def test_run_rejects_missing_robot_addresses_before_build(
-    stubbed_run, monkeypatch, tmp_path, module, options, message
+class AddressConfig(ModuleConfig):
+    address: str | None = None
+
+    @model_validator(mode="after")
+    def _address_is_set(self) -> "AddressConfig":
+        if self.address is None or not self.address.strip():
+            raise ValueError("No address specified")
+        return self
+
+
+class AddressModule(Module):
+    config: AddressConfig
+
+
+@pytest.mark.parametrize("options", [[], ["--addressmodule.address", " "]])
+def test_run_rejects_invalid_module_configuration_before_build(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str]
 ) -> None:
-    monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", lambda _: module.blueprint())
-    monkeypatch.setenv("ROBOT_IP", "null")
-    monkeypatch.setenv("ROBOT_IPS", "null")
-    monkeypatch.setenv("REPLAY", "false")
-    monkeypatch.setenv("SIMULATION", "")
+    monkeypatch.setattr(
+        get_all_blueprints, "get_by_name_or_exit", lambda _: AddressModule.blueprint()
+    )
 
     result = CliRunner().invoke(
         main, ["run", "robot", "--config", str(tmp_path / "absent.json"), *options]
@@ -692,7 +524,7 @@ def test_run_rejects_missing_robot_addresses_before_build(
 
     assert result.exit_code == 2, result.output
     assert "Invalid blueprint configuration" in result.output
-    assert message in result.output
+    assert "No address specified" in result.output
     assert "blueprint" not in stubbed_run
     assert "entry" not in stubbed_run
 

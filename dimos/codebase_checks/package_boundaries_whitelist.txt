@@ -127,14 +127,6 @@ dimos/agents/skills/test_teleop_skills.py -> dimos.control.tasks.operator_hold_t
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_skills
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_spec
 dimos/agents/skills/test_unitree_skill_container.py -> dimos.robot.unitree.unitree_skill_container
-dimos/cli/test_dimos.py -> dimos.manipulation.manipulation_module
-dimos/cli/test_dimos.py -> dimos.robot.manipulators.a1z.connection
-dimos/cli/test_dimos.py -> dimos.robot.manipulators.a750.connection
-dimos/cli/test_dimos.py -> dimos.robot.manipulators.piper.connection
-dimos/cli/test_dimos.py -> dimos.robot.manipulators.xarm.connection
-dimos/cli/test_dimos.py -> dimos.robot.unitree.g1.effectors.high_level.webrtc
-dimos/cli/test_dimos.py -> dimos.robot.unitree.go2.connection
-dimos/cli/test_dimos.py -> dimos.robot.unitree.go2.fleet_connection
 dimos/control/calibration/conftest.py -> dimos.robot.manipulators.damiao.connection
 dimos/control/calibration/conftest.py -> dimos.robot.manipulators.dual_openyam.config
 dimos/control/calibration/conftest.py -> dimos.robot.manipulators.seeed_b601_dm.config
