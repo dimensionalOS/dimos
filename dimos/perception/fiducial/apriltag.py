@@ -351,8 +351,8 @@ class TagRequest:
     """One `dimos apriltag` invocation: what to generate, and where it goes.
 
     Holds the whole configuration so the CLI stays a thin adapter — it declares the flags,
-    hands them over, and prints what comes back. `dimos.perception.fiducial.apriltag3d` is imported
-    lazily, so a PDF-only run never pulls in the mesh stack.
+    hands them over, and prints what comes back. `dimos.perception.fiducial.apriltag3d` is
+    imported lazily, so a PDF-only run never pulls in the mesh stack.
     """
 
     ids: list[int]
