@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from dimos.utils.data import generated_sibling, writable_data_path
 from dimos.utils.executable import find_executable, spawn_detached
+from dimos.visualization.rerun.constants import require_rerun
 
 if TYPE_CHECKING:
     from dimos.memory.store.base import Store
@@ -126,6 +127,7 @@ def render_store(
     (``<root>/<name>``) — except a stream whose name matches ``root``'s last
     segment, which stays at ``<root>`` itself. Returns the ``.rrd`` path.
     """
+    require_rerun()
     import rerun as rr
 
     from dimos.core.introspection.utils import GROUP_COLORS
