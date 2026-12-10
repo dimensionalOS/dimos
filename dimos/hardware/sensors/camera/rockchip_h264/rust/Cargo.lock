@@ -1909,9 +1909,9 @@ dependencies = [
 
 [[package]]
 name = "rockchip-h264"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0307200de2e905f7d4a390634c8d62a563a7806a85ca6bd2dde29aa34afe4456"
+checksum = "149c17d75632dfdcfe434193fc82487408644e66cd6ccf4793bd49de099716b3"
 dependencies = [
  "anyhow",
  "libc",

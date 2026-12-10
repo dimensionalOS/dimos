@@ -1304,9 +1304,9 @@ dependencies = [
 
 [[package]]
 name = "m20-ctrlmcu"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3984e4d619779daabb79ad1174fa2c1a12fe919a14a8a2eaa9d2a6aa24099e1e"
+checksum = "db704738e6000604fedb71f2942a13b0e044b451fbed8a20f64ba21747d2aa71"
 dependencies = [
  "libc",
 ]
