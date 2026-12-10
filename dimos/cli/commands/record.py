@@ -22,7 +22,7 @@ import time
 
 import typer
 
-from dimos.core.run_registry import RecorderEntry, RunEntry, list_runs
+from dimos.core.run_registry import RecorderEntry, RunEntry, list_runs, registry_lock
 
 record_app = typer.Typer(help="Record a running DimOS instance")
 
@@ -57,15 +57,16 @@ def _save_recorders(
     """Add and remove recorders in the registry entry of a running instance.
 
     The entry is read again first: another ``dimos record`` may have changed it since
-    ``entry`` was loaded.
+    ``entry`` was loaded. The registry lock is held from that read to the save.
     """
-    try:
-        saved = RunEntry.load(entry.registry_path)
-    except FileNotFoundError:
-        # The instance exited meanwhile, and took its entry with it.
-        return
-    saved.recorders = [r for r in saved.recorders if r not in stopped] + list(started)
-    saved.save()
+    with registry_lock():
+        try:
+            saved = RunEntry.load(entry.registry_path)
+        except FileNotFoundError:
+            # The instance exited meanwhile, and took its entry with it.
+            return
+        saved.recorders = [r for r in saved.recorders if r not in stopped] + list(started)
+        saved.save()
 
 
 def _running(run_id: str) -> RunEntry:

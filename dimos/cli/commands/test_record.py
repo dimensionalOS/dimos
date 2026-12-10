@@ -15,6 +15,7 @@
 import os
 from pathlib import Path
 
+from filelock import Timeout
 import pytest
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
@@ -135,6 +136,30 @@ def test_a_recording_started_while_another_is_stopped_stays_registered(
     result = CliRunner().invoke(record_app, ["stop"])
 
     assert result.exit_code == 0, result.output
+    assert RunEntry.load(running.registry_path).recorders == [started]
+
+
+def test_no_other_command_changes_the_recorders_while_one_saves_its_change(
+    running: RunEntry, mocker: MockerFixture
+) -> None:
+    started = RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=started)
+    save = RunEntry.save
+    refused: list[bool] = []
+
+    def save_as_another_command_tries(entry: RunEntry) -> None:
+        try:
+            run_registry.registry_lock().acquire(timeout=0)
+        except Timeout:
+            refused.append(True)
+        save(entry)
+
+    mocker.patch.object(RunEntry, "save", save_as_another_command_tries)
+
+    result = CliRunner().invoke(record_app, ["start"])
+
+    assert result.exit_code == 0, result.output
+    assert refused == [True]
     assert RunEntry.load(running.registry_path).recorders == [started]
 
 

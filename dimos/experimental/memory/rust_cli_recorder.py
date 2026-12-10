@@ -186,8 +186,12 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
             start_new_session=True,
         )
     assert process.stdin is not None
-    process.stdin.write(json.dumps(config).encode() + b"\n")
-    process.stdin.close()
+    try:
+        process.stdin.write(json.dumps(config).encode() + b"\n")
+        process.stdin.close()
+    except BrokenPipeError:
+        # It exited before it read its config. The wait below reports that.
+        pass
     recorder = RecorderEntry(pid=process.pid, path=str(path), log=str(log))
 
     deadline = time.monotonic() + _READY_TIMEOUT

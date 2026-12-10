@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -47,7 +46,7 @@ from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Mapping
 
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint
@@ -79,7 +78,10 @@ def _run_registered(
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
 ) -> None:
-    """run_coordinator with ``entry`` in the registry from readiness until exit."""
+    """run_coordinator with ``entry`` in the registry from readiness until exit.
+
+    At exit every recording of the run is finished, the ones ``dimos record start`` began too.
+    """
 
     def ready(coordinator: ModuleCoordinator) -> None:
         entry.mcp_url = _mcp_url(blueprint, coordinator)
@@ -97,14 +99,15 @@ def _run_registered(
             on_ready=ready,
         )
     finally:
-        entry.remove()
+        stop_recorders(entry.unregister())
 
 
-@contextmanager
-def _recorded(entry: RunEntry) -> Iterator[None]:
-    """Record the run with the Rust engine, from before anything is deployed until its file is finished."""
+def _record(entry: RunEntry) -> None:
+    """Start recording the run with the Rust engine, when the flags ask for it.
+
+    Call it before anything is deployed. The file is finished when the run leaves the registry.
+    """
     if not global_config.record or global_config.record_engine != "rust":
-        yield
         return
     from dimos.experimental.memory.rust_cli_recorder import start_recorder
 
@@ -112,10 +115,6 @@ def _recorded(entry: RunEntry) -> Iterator[None]:
     # Saved with the entry once the run is ready.
     entry.recorders.append(recorder)
     typer.echo(f"Recording to {recorder.path}")
-    try:
-        yield
-    finally:
-        stop_recorders([recorder])
 
 
 def _with_relay_bridge(blueprint: Blueprint) -> Blueprint:
@@ -169,10 +168,8 @@ def _run_hosted(
     entry.zenoh = RunZenoh(zenoh_prefix(domain), client.to_wire())
     try:
         typer.echo("Waiting for Hosts...")
-        with (
-            _recorded(entry),
-            root_rpc(connect) as rpc,
-        ):
+        _record(entry)
+        with root_rpc(connect) as rpc:
             descriptors = wait_for_hosts(rpc, named, tag_sets=tag_sets)
             with deployed(
                 blueprint,
@@ -196,7 +193,7 @@ def _run_hosted(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     finally:
-        entry.remove()
+        stop_recorders(entry.unregister())
 
 
 def _mcp_url(blueprint: Blueprint, coordinator: ModuleCoordinator) -> str | None:
@@ -482,7 +479,8 @@ def run(
         try:
             # The launcher's exit released the pre-fork cache-usage marker (shared
             # flock); hold a fresh one for the daemon's lifetime.
-            with cache_usage_guard(), _recorded(entry):
+            with cache_usage_guard():
+                _record(entry)
                 _run_registered(blueprint, parsed_config, entry, on_ready=ready)
         except Exception as exc:
             if started:
@@ -499,8 +497,8 @@ def run(
             os._exit(1)
     else:
         try:
-            with _recorded(entry):
-                _run_registered(blueprint, parsed_config, entry)
+            _record(entry)
+            _run_registered(blueprint, parsed_config, entry)
         except (CoordinatorAlreadyRunningError, RecorderStartError) as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(1) from exc

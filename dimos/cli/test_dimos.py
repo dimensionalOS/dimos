@@ -405,6 +405,9 @@ def stubbed_run(
         def remove(self) -> None:
             return None
 
+        def unregister(self) -> list[RecorderEntry]:
+            return self.recorders
+
     blueprints = {
         "alpha": RunModuleA.blueprint(),
         "beta": RunModuleB.blueprint(),
@@ -1253,4 +1256,26 @@ def test_run_registered_keeps_the_entry_from_readiness_until_exit(
 
     assert seen == [False, True]
     assert entry.mcp_url == "http://127.0.0.1:9990/mcp"
+    assert not entry.registry_path.exists()
+
+
+def test_a_run_finishes_the_recordings_started_while_it_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = run_registry.RunEntry("run-1", os.getpid(), "bp", "now", str(tmp_path))
+    attached = RecorderEntry(pid=7, path="memory-120000.mcap", log="recorder.log")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", return_value=attached)
+    stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+
+    def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
+        on_ready(None)
+        # From another terminal, while the run is going.
+        assert CliRunner().invoke(main, ["record", "start"]).exit_code == 0
+
+    monkeypatch.setattr(lifecycle, "run_coordinator", fake_run)
+    monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: None)
+    lifecycle._run_registered("bp", "cfg", entry)  # type: ignore[arg-type]
+
+    stop.assert_called_once_with(attached, force=False)
     assert not entry.registry_path.exists()

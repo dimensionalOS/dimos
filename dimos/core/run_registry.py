@@ -25,6 +25,8 @@ import secrets
 import signal
 import time
 
+from filelock import FileLock
+
 from dimos.constants import RUN_SHUTDOWN_TIMEOUT, STATE_DIR
 from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, without_secret_values
 from dimos.core.coordination.process_lifecycle import (
@@ -36,6 +38,13 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 REGISTRY_DIR = STATE_DIR / "runs"
+
+
+def registry_lock() -> FileLock:
+    """Held from the read of an entry to the save of its change, so no other process's change is lost."""
+    REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
+    # not *.json, so list_runs never reads it
+    return FileLock(REGISTRY_DIR / "registry.lock")
 
 
 def _without_secret_options(argv: list[str]) -> list[str]:
@@ -106,6 +115,17 @@ class RunEntry:
     def remove(self) -> None:
         """Delete this entry from disk."""
         self.registry_path.unlink(missing_ok=True)
+
+    def unregister(self) -> list[RecorderEntry]:
+        """Delete this entry from disk. Returns its recorders, with the ones other processes saved in it."""
+        with registry_lock():
+            try:
+                recorders = RunEntry.load(self.registry_path).recorders
+            except FileNotFoundError:
+                # Never saved: the run ended before it was ready.
+                recorders = self.recorders
+            self.remove()
+        return recorders
 
     @classmethod
     def load(cls, path: Path) -> RunEntry:
