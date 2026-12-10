@@ -93,6 +93,8 @@ class DimosBridge:
         self._camera_every = max(1, camera_every)
         self._idle_timeout_s = idle_timeout_s
         self._pace = pace
+        # Kept: zenoh closes a session nothing holds, and its publishers with it.
+        self._session = session
         self._state_pub = session.declare_publisher(f"{prefix}/state")
         self._camera_pub = session.declare_publisher(f"{prefix}/camera")
         self._status_pub = session.declare_publisher(f"{prefix}/status")
