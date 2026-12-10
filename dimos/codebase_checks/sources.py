@@ -38,7 +38,10 @@ def source_dirs() -> dict[Path, str]:
 
 def dimos_dirs() -> list[Path]:
     """The folders whose files are imported as `dimos.*`."""
-    roots = [DIMOS_PROJECT_ROOT / "dimos", *sorted(DIMOS_PROJECT_ROOT.glob("python/*/dimos"))]
+    roots = [
+        DIMOS_PROJECT_ROOT / "dimos",
+        *sorted(DIMOS_PROJECT_ROOT.glob("packages/*/python/dimos")),
+    ]
     return [root for root in roots if root.is_dir()]
 
 
