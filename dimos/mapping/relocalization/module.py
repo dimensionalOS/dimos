@@ -187,8 +187,9 @@ class PremapModule(Module):
         self._grounded = False
         # Stamp of the latest tag estimate
         self._tag_stamp: float | None = None
-        # Detections are being dropped for want of a tf at their stamp, warned once per spell
-        self._tags_without_tf = False
+        # Frames with tags since the last tag solve, and those of them with no tf at their stamp
+        self._tag_frames = 0
+        self._tag_frames_without_tf = 0
 
     @rpc
     def start(self) -> None:
@@ -245,21 +246,25 @@ class PremapModule(Module):
         assert self._fiducials is not None
         if not msg.detections_length:
             return
-        live = self._live_frame
-        found = sightings_of(msg, self.tfbuffer, live, self.config.fiducials.tf_tolerance_s)
+        self._tag_frames += 1
+        found = sightings_of(
+            msg, self.tfbuffer, self._live_frame, self.config.fiducials.tf_tolerance_s
+        )
         if found is None:
-            if not self._tags_without_tf:
-                logger.warning(
-                    f"tags skipped: no transform from {msg.frame_id!r} to {live!r} at their stamp"
-                )
-            self._tags_without_tf = True
+            self._tag_frames_without_tf += 1
             return
-        self._tags_without_tf = False
         for sighting in found:
             self._fiducials.add(sighting)
 
-    def _relocalize_tags(self, _: Detection3DArray) -> None:
+    def _relocalize_tags(self, msg: Detection3DArray) -> None:
         assert self._fiducials is not None
+        frames, without_tf = self._tag_frames, self._tag_frames_without_tf
+        self._tag_frames = self._tag_frames_without_tf = 0
+        if without_tf:
+            logger.warning(
+                f"tags: {without_tf} of {frames} frames skipped, no transform from "
+                f"{msg.frame_id!r} to {self._live_frame!r} at their stamp"
+            )
         tf = self._fiducials.solve()
         if tf is None:
             return
