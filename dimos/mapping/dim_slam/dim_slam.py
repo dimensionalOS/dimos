@@ -124,8 +124,10 @@ class DimSlamConfig(NativeModuleConfig):
     executable: str = "result/bin/dim_slam"
     # A literal so bin/native-modules can read it: CI builds `default`, which needs
     # no GPU. The variant this machine needs is chosen in model_post_init.
-    build_command: str | None = "nix build -L path:."
-    alternate_builds: ClassVar[tuple[str, ...]] = ("nix build -L path:.#thor",)
+    build_command: str | None = "nix build -L -f ../../../../native/rust dim-slam-module"
+    alternate_builds: ClassVar[tuple[str, ...]] = (
+        "nix build -L -f ../../../../native/rust dim-slam-module.thor",
+    )
     stdin_config: bool = True
     extra_env: dict[str, str] = Field(default_factory=driver_env)
 
@@ -257,8 +259,9 @@ class DimSlamConfig(NativeModuleConfig):
     def model_post_init(self, context: Any, /) -> None:
         super().model_post_init(context)
         # An install runs the variant it ships, whatever this machine would ask for.
-        if self.build_command == "nix build -L path:." and self.prebuilt_executable() is None:
-            self.build_command = f"nix build -L path:.#{sdk_variant()}"
+        default = type(self).model_fields["build_command"].default
+        if self.build_command == default and self.prebuilt_executable() is None:
+            self.build_command = f"{default}.{sdk_variant()}"
 
 
 class DimSlam(NativeModule):

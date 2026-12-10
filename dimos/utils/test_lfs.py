@@ -87,8 +87,8 @@ def test_known_object_roundtrip():
     assert len(body) == KNOWN_SIZE
 
 
-def test_the_rust_flake_fetches_the_current_usd_fixtures():
-    """native/rust/flake.nix names the USD fixture archive by its LFS object, since a nix build there can't see data/.lfs."""
+def test_the_rust_workspace_fetches_the_current_usd_fixtures():
+    """native/rust/usd-fixtures.nix names the USD fixture archive by its LFS object, since a checkout may hold only the pointer."""
     root = Path(__file__).parents[2]
     archive = (root / "data/.lfs/dimos_module_usd_fixtures.tar.gz").read_bytes()
     if archive.startswith(b"version https://git-lfs"):
@@ -97,5 +97,5 @@ def test_the_rust_flake_fetches_the_current_usd_fixtures():
         size = int(re.search(r"size (\d+)", pointer).group(1))
     else:
         oid, size = hashlib.sha256(archive).hexdigest(), len(archive)
-    flake = (root / "native/rust/flake.nix").read_text()
-    assert f'oid = "{oid}"; size = {size};' in flake
+    fixtures = (root / "native/rust/usd-fixtures.nix").read_text()
+    assert f'oid = "{oid}"; size = {size};' in fixtures

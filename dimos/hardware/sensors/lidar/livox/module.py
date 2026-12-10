@@ -55,7 +55,7 @@ from dimos.spec import perception
 class Mid360Config(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
     executable: str = "result/bin/mid360_native"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-livox"
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
     # None derives host_ip from a NIC on the lidar's subnet; a box with two links

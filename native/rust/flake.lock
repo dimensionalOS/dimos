@@ -52,6 +52,53 @@
         "type": "github"
       }
     },
+    "cu-vslam-rs": {
+      "inputs": {
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1788061359,
+        "narHash": "sha256-nO9tQNKxCvvoeRhy5/BwB6sl9E4dUK+tXCif5uofTxQ=",
+        "owner": "jeff-hykin",
+        "repo": "cu_vslam_rs",
+        "rev": "6b0a6bd05be61eed33e3d2ee351398a7dcd3b654",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jeff-hykin",
+        "repo": "cu_vslam_rs",
+        "type": "github"
+      }
+    },
+    "depth2depth": {
+      "inputs": {
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1791857561,
+        "narHash": "sha256-XmB4XTzdWc9wv2qX/kv8zBJ7Ed4fp9AKDwK1KY68yDo=",
+        "owner": "jeff-hykin",
+        "repo": "depth2depth",
+        "rev": "6553b739826cfc8e37e4550536a7ccbdbfc890dc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jeff-hykin",
+        "ref": "v0.4.1",
+        "repo": "depth2depth",
+        "type": "github"
+      }
+    },
     "devshell": {
       "inputs": {
         "nixpkgs": [
@@ -70,24 +117,6 @@
       "original": {
         "owner": "numtide",
         "repo": "devshell",
-        "type": "github"
-      }
-    },
-    "dimos-messages": {
-      "flake": false,
-      "locked": {
-        "dir": "dimos/messages",
-        "lastModified": 1796785112,
-        "narHash": "sha256-LitQfIlTpcR3hQ7dW/OY02ARC2TM0NFEQ51KPoc93ME=",
-        "owner": "dimensionalOS",
-        "repo": "dimos",
-        "rev": "913ba6b26661bac049030610977553b8e5171927",
-        "type": "github"
-      },
-      "original": {
-        "dir": "dimos/messages",
-        "owner": "dimensionalOS",
-        "repo": "dimos",
         "type": "github"
       }
     },
@@ -217,21 +246,6 @@
         "type": "github"
       }
     },
-    "nix-filter": {
-      "locked": {
-        "lastModified": 1757882181,
-        "narHash": "sha256-+cCxYIh2UNalTz364p+QYmWHs0P+6wDhiWR4jDIKQIU=",
-        "owner": "numtide",
-        "repo": "nix-filter",
-        "rev": "59c44d1909c72441144b93cf0f054be7fe764de5",
-        "type": "github"
-      },
-      "original": {
-        "owner": "numtide",
-        "repo": "nix-filter",
-        "type": "github"
-      }
-    },
     "nix-test-runner": {
       "flake": false,
       "locked": {
@@ -309,9 +323,9 @@
     "root": {
       "inputs": {
         "crate2nix": "crate2nix",
-        "dimos-messages": "dimos-messages",
+        "cu-vslam-rs": "cu-vslam-rs",
+        "depth2depth": "depth2depth",
         "flake-utils": "flake-utils",
-        "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }
     },

@@ -31,13 +31,13 @@ jobs:
       - name: uv lock
         run: uv lock
 
-      - name: Did native/ or a module's flake or Cargo files change, or does a pin miss this commit's code?
+      - name: Did native/cpp, a flake or a Cargo file change, or does a pin miss this commit's code?
         id: shared
         run: |
           set -euo pipefail
           base=${{ github.event.pull_request.base.sha }}
           git fetch --quiet --depth 1 origin "$base"
-          if git diff --quiet "$base" HEAD -- native '*flake.nix' '*flake.lock' '*Cargo.toml' '*Cargo.lock' \
+          if git diff --quiet "$base" HEAD -- native/cpp '*flake.nix' '*flake.lock' '*Cargo.toml' '*Cargo.lock' \
             && python3 bin/relock-shared-flakes --check; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -46,7 +46,7 @@ jobs:
       - name: Install Nix
         if: steps.shared.outputs.changed == 'true'
         run: bash docker/ros/install-nix.sh
-      - name: Relock the modules onto this revision
+      - name: Relock the flakes onto this revision
         if: steps.shared.outputs.changed == 'true'
         run: python3 bin/relock-shared-flakes
 

@@ -15,13 +15,13 @@ path = "src/bin/local_planner.rs"
 required-features = ["module"]
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3c6c0b1b7399e34b6c9f903e737a1318ef1750d", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
-tracing = { version = "0.1", optional = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
-validator = { version = "0.21", features = ["derive"], optional = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+dimos-module = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
+validator = { workspace = true, features = ["derive"], optional = true }
 
 [features]
 # Nothing by default: `module` is the native module that runs on the robot.
@@ -34,7 +34,3 @@ test-bodies = []
 [[test]]
 name = "invariants"
 required-features = ["test-bodies"]
-
-[profile.release]
-lto = "thin"
-codegen-units = 1

@@ -12,27 +12,15 @@ name = "mid360_native"
 path = "src/main.rs"
 
 [dependencies]
-livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3c6c0b1b7399e34b6c9f903e737a1318ef1750d" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-socket2 = "0.6"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-tracing = "0.1"
-validator = { version = "0.21", features = ["derive"] }
+livox-wire = { workspace = true }
+dimos-module = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+socket2 = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 serial_test = { version = "4", features = ["file_locks"] }
-tempfile = "3"
-
-[workspace]
-
-[profile.release]
-lto = "thin"
-codegen-units = 1
-
-[profile.dev]
-debug = 0
-
-[profile.test]
-debug = 0
+tempfile = { workspace = true }

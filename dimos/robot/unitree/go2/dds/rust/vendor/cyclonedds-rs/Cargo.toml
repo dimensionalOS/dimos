@@ -28,5 +28,3 @@ shm = []
 # fails on them. Opt back in with --features shm against an Iceoryx-enabled
 # CycloneDDS (and a RouDi daemon at runtime).
 default = []
-
-[workspace]

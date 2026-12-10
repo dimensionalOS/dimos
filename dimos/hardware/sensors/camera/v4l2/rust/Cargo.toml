@@ -14,12 +14,12 @@ name = "v4l2_camera"
 path = "src/bin/v4l2_camera.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3c6c0b1b7399e34b6c9f903e737a1318ef1750d" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
-serde = { version = "1", features = ["derive"] }
-tracing = "0.1"
-validator = { version = "0.21", features = ["derive"] }
-turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake"] }
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+turbojpeg = { workspace = true, features = ["cmake"] }
 libc = "0.2"
 
 [build-dependencies]

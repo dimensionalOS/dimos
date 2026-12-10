@@ -42,7 +42,7 @@ class Depth2DepthCloudConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/perception/depth2depth_cloud/rust"
     executable: str = "result/bin/depth2depth_cloud"
     # The default uses the CPU (Metal on a Mac). Supported NVIDIA hosts select TensorRT.
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-depth2depth-cloud"
     stdin_config: bool = True
     # frame_id is also a NativeModuleConfig field; listed so it still crosses to the Rust config.
     base_fields: frozenset[str] = frozenset({"frame_id"})
@@ -98,12 +98,13 @@ class Depth2DepthCloudConfig(NativeModuleConfig):
     @model_validator(mode="after")
     def _tensorrt_on_nvidia(self) -> Depth2DepthCloudConfig:
         # An install runs the variant it ships, whatever this machine would ask for.
+        default = type(self).model_fields["build_command"].default
         if (
-            self.build_command == "nix build -L path:."
+            self.build_command == default
             and self.prebuilt_executable() is None
             and supports_tensorrt_build()
         ):
-            self.build_command = "nix build -L path:.#tensorrt"
+            self.build_command = f"{default}.tensorrt"
         return self
 
     @field_validator("decode_scale")

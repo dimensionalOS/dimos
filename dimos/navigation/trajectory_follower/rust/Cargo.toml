@@ -18,12 +18,12 @@ required-features = ["module"]
 [dependencies]
 # The body the law is parameterized from.
 dimos-local-planner = { path = "../../local_planner/rust", default-features = false }
-serde = { version = "1", features = ["derive"], optional = true }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3c6c0b1b7399e34b6c9f903e737a1318ef1750d", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
-tracing = { version = "0.1", optional = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
-validator = { version = "0.21", features = ["derive"], optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+dimos-module = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
+validator = { workspace = true, features = ["derive"], optional = true }
 
 [features]
 # Nothing by default: the plain crate holds the law, and the module feature adds the native module.
@@ -33,13 +33,4 @@ module = ["dimos-local-planner/module", "dep:serde", "dep:dimos-module", "dep:to
 # `cargo test --features module` also runs the module's own tests.
 [dev-dependencies]
 dimos-local-planner = { path = "../../local_planner/rust", default-features = false, features = ["test-bodies"] }
-serde_json = "1"
-
-[profile.release]
-lto = "thin"
-codegen-units = 1
-
-[profile.dev]
-debug = 0
-
-[workspace]
+serde_json = { workspace = true }

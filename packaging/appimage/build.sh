@@ -170,7 +170,7 @@ stage_native() {
   log "native: Nix-built module binaries"
   "$REPO/bin/native-modules" --build
   if [[ "$ARCH" == x86_64 ]]; then
-    (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L path:.#x86_64-cuda12)
+    (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L -f ../../../../native/rust dim-slam-module.x86_64-cuda12)
   fi
   bash "$HERE/native.sh" "$OUT"
   if [[ "$ARCH" == x86_64 ]]; then link_cuda; fi

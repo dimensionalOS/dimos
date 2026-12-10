@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
-"""Relock every module onto the pushed revision that holds this commit's shared code.
+"""Relock every flake onto the pushed revision that holds this commit's shared code.
 
-The shared code lives in this repository: native/cpp is a flake input of the C++
-modules, native/rust/dimos-module a git dependency of the rust ones, and
-dimos/messages is built into dimos-module's macro crate. A change
-there lands while every module still pins the revision before it, and the modules
-keep building against the older code.
+native/cpp is a flake input of the flakes that build against it. A change there
+lands while those flakes still pin the revision before it, and they keep building
+against the older code.
 
 This cannot be fixed at commit time. A lock records the hash of the *fetched*
 tree, so the revision has to be on the remote to lock it -- and an unpushed commit
 is not there to fetch. The fix belongs after the push, which is where autofix.ci
-runs. `nix flake update` and `cargo update` cannot do it: they resolve a branch,
-and this commit's tree is on no branch until it merges. So the pin is the nearest
-pushed commit (HEAD or an ancestor) holding the same tree: `nix flake prefetch`
-writes the flake.lock node, the cargo dependency is a `rev =` this script moves
-before `cargo update`, and crate-hashes.json beside each Cargo.lock lets crate2nix
-fetch that one revision instead of every ref of the monorepo.
+runs. `nix flake update` cannot do it: it resolves a branch, and this commit's
+tree is on no branch until it merges. So the pin is the nearest pushed commit
+(HEAD or an ancestor) holding the same tree, which `nix flake prefetch` writes
+into the flake.lock node.
 
 Only refs/heads/*, refs/tags/* and refs/pull/*/head count as pushed: GitHub
 rewrites a pull request's merge ref, so a pin on it would rot.
@@ -23,6 +19,12 @@ rewrites a pull request's merge ref, so a pin on it would rot.
 What counts as stale is the pinned *content*, not the revision. A pin may name an
 older commit quite legitimately -- what matters is that the shared tree at that
 commit is the tree in this one.
+
+The rust crates need none of this: they are one cargo workspace, and a crate
+depends on the shared ones by path. What the workspace does need is
+crate-hashes.json beside the root Cargo.lock, which lets crate2nix fetch each
+git dependency at its one revision instead of every ref of its repository. This
+script keeps that file listing exactly the lock's git dependencies.
 
 Stdlib only, so it runs on a bare `python3` like the other bin/ scripts.
 """
@@ -35,7 +37,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -47,7 +48,6 @@ else:
     import tomli as tomllib
 
 OWNER, NAME = "dimensionalOS", "dimos"
-GIT_URL = f"https://github.com/{OWNER}/{NAME}"
 
 REPO_ROOT = Path(
     subprocess.run(
@@ -55,12 +55,6 @@ REPO_ROOT = Path(
     ).stdout.strip()
 )
 
-# dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "<sha>" }
-_GIT_DEP = re.compile(
-    rf'^(?P<name>[\w-]+) = \{{ git = "{re.escape(GIT_URL)}", rev = "(?P<rev>[0-9a-f]{{40}})"(?P<rest>[^}}\n]*)\}}$',
-    re.MULTILINE,
-)
-_LOCK_SOURCE = f"git+{GIT_URL}?"
 _GIT_SOURCE = re.compile(r"^git\+(?P<url>[^?#]+)(?:\?(?P<query>[^#]*))?#(?P<rev>[0-9a-f]{40})$")
 _FETCH_LOCK = threading.Lock()
 
@@ -224,52 +218,19 @@ def relock_flake(lock: Path) -> tuple[Path, bool, list[str]]:
     return lock, after != before, failures
 
 
-# --- Cargo.lock: the rust modules' dimos-module dependency ----------------------
+# --- crate-hashes.json: the workspace's git dependencies -----------------------
+
+CARGO_LOCK = REPO_ROOT / "Cargo.lock"
+CRATE_HASHES = REPO_ROOT / "crate-hashes.json"
 
 
-def cargo_manifests() -> list[Path]:
-    """Every Cargo.toml depending on a crate of this repository."""
-    manifests = [REPO_ROOT / p for p in _git("ls-files", "*Cargo.toml").splitlines()]
-    return [m for m in manifests if _GIT_DEP.search(m.read_text())]
-
-
-@cache
-def _all_crate_trees() -> dict[str, tuple[str, ...]]:
-    """Crate name -> the repo-relative directories it is built from, for every crate in this repository."""
-    trees = {}
-    for p in _git("ls-files", "*Cargo.toml").splitlines():
-        package = tomllib.loads((REPO_ROOT / p).read_text()).get("package", {})
-        if "name" not in package:
-            continue
-        subdir = Path(p).parent.as_posix()
-        # The message definitions the crate's build.rs embeds.
-        messages = package.get("metadata", {}).get("dimos", {}).get("messages")
-        embedded = (os.path.normpath(f"{subdir}/{messages}"),) if messages else ()
-        trees[package["name"]] = (subdir, *embedded)
-    return trees
-
-
-def _crate_trees(name: str) -> tuple[str, ...]:
-    """The repo-relative directories a crate of this repository is built from. Empty for an unknown crate."""
-    return _all_crate_trees().get(name, ())
-
-
-def _git_packages(lock: Path) -> list[tuple[str, str, str]]:
-    """(name, version, source) of every package the lock takes from a git repository."""
-    packages = tomllib.loads(lock.read_text()).get("package", [])
+def _git_packages() -> list[tuple[str, str, str]]:
+    """(name, version, source) of every package the workspace lock takes from a git repository."""
+    packages = tomllib.loads(CARGO_LOCK.read_text()).get("package", [])
     return [
         (p["name"], p["version"], p["source"])
         for p in packages
         if p.get("source", "").startswith("git+")
-    ]
-
-
-def _pinned_crates(lock: Path) -> list[tuple[str, str, str]]:
-    """(name, version, rev) of every package the lock takes from this repository."""
-    return [
-        (name, version, source.rsplit("#", 1)[1])
-        for name, version, source in _git_packages(lock)
-        if source.startswith(_LOCK_SOURCE)
     ]
 
 
@@ -288,8 +249,6 @@ def _source_hash(source: str) -> str:
     if parsed is None:
         raise RuntimeError(f"unrecognised git source {source!r}")
     url, rev = parsed.group("url"), parsed.group("rev")
-    if url.removesuffix(".git") == GIT_URL:
-        return prefetch(_tarball(rev))["hash"]
     query = parse_qs(parsed.group("query") or "")
     if "branch" in query:
         ref = f"&ref=refs/heads/{query['branch'][0]}"
@@ -300,96 +259,43 @@ def _source_hash(source: str) -> str:
     return prefetch(f"git+{url}?rev={rev}{ref}&submodules=1")["hash"]
 
 
-def _hashes_file(manifest: Path) -> Path:
-    return manifest.with_name("crate-hashes.json")
+def _recorded_hashes() -> dict[str, str]:
+    return json.loads(CRATE_HASHES.read_text()) if CRATE_HASHES.is_file() else {}
 
 
-def _stale_pin(manifest: Path, lock: Path) -> list[str]:
-    """Why the pin on this repository's crates is not this commit's; empty when it is."""
-    revs = {m.group("rev") for m in _GIT_DEP.finditer(manifest.read_text())}
-    stale = []
-    for name, _, rev in _pinned_crates(lock):
-        if rev not in revs:
-            stale.append(f"{name}: Cargo.lock pins {rev[:10]}, Cargo.toml another revision")
-        subdirs = _crate_trees(name)
-        pinned = {subdir: tree_at(rev, subdir) for subdir in subdirs}
-        if not subdirs or any(
-            tree is not None and tree != tree_at("HEAD", subdir) for subdir, tree in pinned.items()
-        ):
-            stale.append(f"{name} @ {rev[:10]}")
-    return stale
-
-
-def _missing_hashes(manifest: Path, lock: Path) -> list[str]:
-    """Git dependencies crate-hashes.json does not cover; crate2nix would fetch every ref."""
-    if not manifest.with_name("flake.nix").is_file():
-        return []
-    path = _hashes_file(manifest)
-    hashes = json.loads(path.read_text()) if path.is_file() else {}
-    return [
-        f"{name}: no hash in crate-hashes.json"
-        for name, version, source in _git_packages(lock)
-        if _hash_key(name, version, source) not in hashes
+def stale_crate_hashes() -> list[str]:
+    """Git dependencies crate-hashes.json lacks, and entries no dependency has; crate2nix refuses either."""
+    wanted = {_hash_key(*package) for package in _git_packages()}
+    recorded = set(_recorded_hashes())
+    return [f"no hash for {key}" for key in sorted(wanted - recorded)] + [
+        f"a hash for {key}, which Cargo.lock does not name" for key in sorted(recorded - wanted)
     ]
 
 
-def stale_cargo_pins(manifest: Path) -> list[str]:
-    """Why this module's git dependencies are not as they should be; empty when they are."""
-    lock = manifest.with_name("Cargo.lock")
-    if not lock.is_file():
-        return ["no Cargo.lock"]
-    return _stale_pin(manifest, lock) + _missing_hashes(manifest, lock)
-
-
-def relock_cargo(manifest: Path) -> tuple[Path, bool, list[str]]:
-    """Move one module's `rev =`, its Cargo.lock and its crate-hashes.json onto HEAD's tree."""
-    lock, hashes_file = manifest.with_name("Cargo.lock"), _hashes_file(manifest)
-    if not stale_cargo_pins(manifest):
-        return manifest, False, []
-    files = (manifest, lock, hashes_file)
-    before = {p: p.read_text() if p.is_file() else None for p in files}
-
-    if _stale_pin(manifest, lock):
-        names = [m.group("name") for m in _GIT_DEP.finditer(manifest.read_text())]
-        crates = {name for name, _, _ in _pinned_crates(lock)} | set(names)
-        subdirs = tuple(sorted({d for c in crates for d in _crate_trees(c)}))
-        rev = pushed_revision_holding(subdirs)
-        if rev is None:
-            return manifest, False, [_unpushed(manifest, " and ".join(subdirs))]
-        manifest.write_text(
-            _GIT_DEP.sub(
-                lambda m: f'{m.group("name")} = {{ git = "{GIT_URL}", rev = "{rev}"{m.group("rest")}}}',
-                before[manifest],
-            )
-        )
-        cargo = shutil.which("cargo")
-        if cargo is None:
-            message = f"{_rel(manifest)}: cargo is not installed; Cargo.lock cannot follow the rev"
-            return manifest, True, [message]
-        proc = subprocess.run(
-            [cargo, "update", "--quiet", *(f"--package={name}" for name in names)],
-            cwd=manifest.parent,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
-            return manifest, True, [f"{_rel(manifest)}: cargo update\n{proc.stderr}"]
-
+def relock_crate_hashes() -> tuple[Path, bool, list[str]]:
+    """Make crate-hashes.json list exactly the workspace lock's git dependencies."""
+    if not stale_crate_hashes():
+        return CRATE_HASHES, False, []
+    recorded = _recorded_hashes()
+    try:
+        hashes = {
+            key: recorded.get(key) or _source_hash(package[2])
+            for package in _git_packages()
+            for key in [_hash_key(*package)]
+        }
+    except RuntimeError as error:
+        return CRATE_HASHES, False, [str(error)]
     # crate2nix diffs this file against what it would generate, byte for byte: every git
     # dependency, keys sorted, two-space indent, no final newline.
-    hashes = {_hash_key(*package): _source_hash(package[2]) for package in _git_packages(lock)}
-    hashes_file.write_text(json.dumps(hashes, indent=2, sort_keys=True))
-    changed = any(before[p] != (p.read_text() if p.is_file() else None) for p in files)
-    return manifest, changed, []
+    CRATE_HASHES.write_text(json.dumps(hashes, indent=2, sort_keys=True))
+    return CRATE_HASHES, True, []
 
 
 def stale_pins() -> dict[str, list[str]]:
-    """Every lock or manifest whose in-repo pins do not hold this commit's tree, with what is stale."""
+    """Every lock whose in-repo pins do not hold this commit's tree, and a crate-hashes.json that misses the cargo lock, with what is stale."""
     stale = {_rel(lock): names for lock in flake_locks() if (names := stale_flake_inputs(lock))}
-    stale |= {
-        _rel(manifest): why for manifest in cargo_manifests() if (why := stale_cargo_pins(manifest))
-    }
+    if why := stale_crate_hashes():
+        stale[_rel(CRATE_HASHES)] = why
     return stale
 
 
@@ -400,11 +306,11 @@ def main() -> int:
             print(f"stale {path}: {', '.join(names)}")
         return 1 if stale else 0
 
-    locks, manifests = flake_locks(), cargo_manifests()
-    workers = int(os.environ.get("RELOCK_WORKERS") or min(8, len(locks) + len(manifests) or 1))
+    locks = flake_locks()
+    workers = int(os.environ.get("RELOCK_WORKERS") or min(8, len(locks) or 1))
     touched, failed = [], []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(relock_flake, locks)) + list(pool.map(relock_cargo, manifests))
+        results = [*pool.map(relock_flake, locks), relock_crate_hashes()]
     for path, changed, failures in results:
         if changed:
             touched.append(_rel(path))
@@ -415,7 +321,7 @@ def main() -> int:
     for message in failed:
         print(f"FAIL  {message}", file=sys.stderr)
     if not touched and not failed:
-        print("every module already pins the shared code as it is in this commit")
+        print("every lock already pins the shared code as it is in this commit")
     return 1 if failed else 0
 
 
