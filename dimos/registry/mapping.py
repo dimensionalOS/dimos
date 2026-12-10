@@ -36,3 +36,6 @@ all_modules: dict[str, str] = {
     "riding-box-filter": "dimos.mapping.pointclouds.riding_box_filter.RidingBoxFilter",
     "voxel-grid-mapper": "dimos.mapping.voxels.module.VoxelGridMapper",
 }
+
+
+all_commands: dict[str, str] = {}

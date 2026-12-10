@@ -72,8 +72,10 @@ from dimos.cli.commands.rerun_bridge import rerun_bridge_cmd
 from dimos.cli.commands.topic import topic_app
 from dimos.cli.commands.tuis import agentspy, humancli, lcmspy, spy, top
 from dimos.cli.hardware_cli import app as hardware_app
+from dimos.cli.plugins import add_commands
 from dimos.cli.shell import shell
 from dimos.cli.vqa import app as vqa_app
+from dimos.robot.all_blueprints import all_commands
 from dimos.robot.unitree.go2.cli.go2tool import app as go2tool_app
 
 main = typer.Typer(
@@ -157,6 +159,8 @@ main.command(
     name="rerun-bridge", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
 )(rerun_bridge_cmd)
 
+# What the other packages bring, from their subcommands/ folders.
+add_commands(main, all_commands)
 
 if __name__ == "__main__":
     cli_main()

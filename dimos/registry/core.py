@@ -29,3 +29,6 @@ all_modules: dict[str, str] = {
     "static-tf-publisher": "dimos.protocol.tf.static_tf_publisher.StaticTfPublisher",
     "urdf-manager": "dimos.robot.urdf_manager.UrdfManager",
 }
+
+
+all_commands: dict[str, str] = {}

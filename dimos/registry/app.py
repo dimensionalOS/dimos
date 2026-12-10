@@ -31,3 +31,6 @@ all_modules: dict[str, str] = {
     "world-belief-module": "dimos.experimental.world_belief.worldbelief_module.WorldBeliefModule",
     "world-belief-recorder": "dimos.experimental.world_belief.worldbelief_recorder.WorldBeliefRecorder",
 }
+
+
+all_commands: dict[str, str] = {}

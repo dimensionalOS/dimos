@@ -32,3 +32,6 @@ all_modules: dict[str, str] = {
     "sim-go2-world": "dimos.simulation.go2_sim.world.SimGo2World",
     "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
 }
+
+
+all_commands: dict[str, str] = {}

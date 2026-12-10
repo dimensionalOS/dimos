@@ -37,4 +37,4 @@ def test_packages_of_different_versions_are_refused(installed_versions: dict[str
 
 
 def test_packages_of_one_version_are_merged(installed_versions: dict[str, str]) -> None:
-    assert merged._merge() == (merged.all_blueprints, merged.all_modules)
+    assert merged._merge() == (merged.all_blueprints, merged.all_modules, merged.all_commands)

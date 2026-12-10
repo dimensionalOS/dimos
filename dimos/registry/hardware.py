@@ -45,3 +45,6 @@ all_modules: dict[str, str] = {
     "webcam-module": "dimos.hardware.sensors.camera.module.WebcamModule",
     "zed-camera": "dimos.hardware.sensors.camera.zed.camera.ZEDCamera",
 }
+
+
+all_commands: dict[str, str] = {}
