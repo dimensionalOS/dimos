@@ -63,7 +63,8 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     )
     coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS})  # type: ignore[arg-type]
 
-    coordinator.restart_module_by_name("controller", config={"rate": 50})
+    new_config = {"rate": 1}
+    coordinator.restart_module_by_name("controller", config=new_config)
     coordinator.unload_module_by_name("controller")
     coordinator.restart_module_by_class_name("Controller", reload_source=False)
 
@@ -71,7 +72,7 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     assert forwarded == [
         (
             f"{AOS}/restart_module_by_name",
-            (["controller"], {"reload_source": True, "config": {"rate": 50}}),
+            (["controller"], {"reload_source": True, "config": new_config}),
         ),
         (f"{AOS}/unload_module_by_name", (["controller"], {})),
         (f"{AOS}/restart_module_by_class_name", (["Controller"], {"reload_source": False})),
