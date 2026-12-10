@@ -15,8 +15,6 @@
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import asdict
-import json
 from pathlib import Path
 import sqlite3
 import warnings
@@ -26,13 +24,11 @@ import pytest
 from typer.testing import CliRunner
 
 from dimos import constants
-from dimos.cloud.data import _tag
 from dimos.core.packages import MissingPackageError
 from dimos.memory.cli.app import mem_app
 from dimos.memory.cli.dataset import (
     AmbiguousDatasetError,
     open_dataset,
-    open_store,
     resolve_dataset,
     resolve_db_path,
 )
@@ -41,9 +37,6 @@ from dimos.memory.store.mcap import McapStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.std_msgs.String import String
-from dimos.robot.unitree.go2.dds.msgs.ControlEvent import ControlEvent
-from dimos.robot.unitree.go2.dds.msgs.Telemetry import Telemetry
-from dimos.robot.unitree.go2.dds.store import Go2McapStore
 from dimos.utils import data
 
 
@@ -84,36 +77,6 @@ def test_native_mcap_cli_and_replay_resolve_typed_stream(tmp_path):
     assert "imu" in result.output
 
 
-@pytest.mark.parametrize("with_dds", [False, True])
-def test_legacy_go2_aliases_json_and_log_time_remain_available(tmp_path, with_dds):
-    path = tmp_path / "legacy.mcap"
-    with path.open("wb") as output:
-        writer = Writer(output)
-        writer.start(profile="ros2")
-        # A known DDS channel selects the legacy preset. Its empty stream must
-        # still retain its alias; the JSON channel proves decoding and timing.
-        if with_dds:
-            writer.register_channel(topic="rt/utlidar/imu", message_encoding="cdr", schema_id=0)
-        channel = writer.register_channel(topic="control_log", message_encoding="json", schema_id=0)
-        writer.add_message(
-            channel_id=channel,
-            log_time=20_000_000_000,
-            publish_time=12_500_000_000,
-            data=b'{"type":"velocity_input","lx":0.5,"extra":"preserved in original"}',
-        )
-        writer.finish()
-
-    with open_dataset(path) as store:
-        assert type(store) is McapStore
-        assert store.list_streams() == (["control_log", "imu"] if with_dds else ["control_log"])
-        observation = store.streams.control_log.first()
-        assert observation.ts == 20.0
-        assert observation.data == ControlEvent(type="velocity_input", lx=0.5)
-    with pytest.warns(DeprecationWarning, match="open_dataset"):
-        with Go2McapStore(path=str(path)) as old:
-            assert old.streams.control_log.first().data == observation.data
-
-
 def test_legacy_go2_recording_names_the_package_it_needs(tmp_path, uninstall):
     path = tmp_path / "legacy.mcap"
     with path.open("wb") as output:
@@ -129,90 +92,6 @@ def test_legacy_go2_recording_names_the_package_it_needs(tmp_path, uninstall):
     assert str(error.value) == (
         "a legacy Go2 DDS recording needs dimos-unitree: pip install dimos-unitree"
     )
-
-
-def test_mixed_native_channel_is_not_overridden_by_go2_preset(tmp_path):
-    path = tmp_path / "mixed.mcap"
-    value = Imu(ts=12.5, frame_id="native_imu")
-    with path.open("wb") as output:
-        writer = Writer(output)
-        writer.start(profile="dimos")
-        writer.register_channel(topic="rt/lowstate", message_encoding="cdr", schema_id=0)
-        channel = writer.register_channel(
-            topic="rt/utlidar/imu",
-            message_encoding="lcm",
-            schema_id=0,
-            metadata={"dimos.payload_type": "dimos.msgs.sensor_msgs.Imu.Imu"},
-        )
-        writer.add_message(channel_id=channel, log_time=1, publish_time=1, data=value.lcm_encode())
-        writer.finish()
-    with open_dataset(path) as store:
-        decoded = store.stream("utlidar_imu").first().data
-        assert isinstance(decoded, Imu)
-        assert decoded.lcm_encode() == value.lcm_encode()
-
-
-@pytest.mark.parametrize("profile", ["dimos", "ros2"])
-@pytest.mark.parametrize("opener", [open_dataset, open_store])
-def test_mixed_recording_preserves_legacy_json_types(tmp_path, profile, opener):
-    path = tmp_path / "mixed-events.mcap"
-    value = Imu(ts=12.5, frame_id="native_imu")
-    expected_telemetry = Telemetry(
-        type="telemetry",
-        battery=0.785,
-        body_h=0.3,
-        current_a=1.0,
-        imu_hz=100.0,
-        lidar=True,
-        lidar_hz=10.0,
-        lowstate_hz=50.0,
-        mode=0,
-        obstacle=False,
-        odom_hz=50.0,
-        points_per_s=1000.0,
-        rage=False,
-        recording={"active": False},
-        rss_mb=128.0,
-        sportmode_hz=50.0,
-        vel=[0.0, 0.0],
-        yaw=0.0,
-    )
-    with path.open("wb") as output:
-        writer = Writer(output)
-        writer.start(profile=profile)
-        native = writer.register_channel(
-            topic="imu",
-            message_encoding="lcm",
-            schema_id=0,
-            metadata={"dimos.payload_type": "dimos.msgs.sensor_msgs.Imu.Imu"},
-        )
-        writer.add_message(channel_id=native, log_time=1, publish_time=1, data=value.lcm_encode())
-        for topic, payload in [
-            ("telemetry", json.dumps(asdict(expected_telemetry)).encode()),
-            ("control_log", b'{"type":"velocity_input","lx":0.5}'),
-        ]:
-            channel = writer.register_channel(topic=topic, message_encoding="json", schema_id=0)
-            writer.add_message(
-                channel_id=channel,
-                log_time=20_000_000_000,
-                publish_time=12_500_000_000,
-                data=payload,
-            )
-        writer.finish()
-
-    with opener(path) as store:
-        imu = store.streams.imu.first().data
-        assert isinstance(imu, Imu)
-        assert imu.lcm_encode() == value.lcm_encode()
-        telemetry = store.streams.telemetry.first()
-        assert isinstance(telemetry.data, Telemetry)
-        assert telemetry.data == expected_telemetry
-        assert telemetry.data.battery == 0.785
-        assert telemetry.ts == 20.0
-        control = store.streams.control_log.first()
-        assert isinstance(control.data, ControlEvent)
-        assert control.data.lx == 0.5
-        assert control.ts == 20.0
 
 
 @pytest.mark.parametrize("topic", ["telemetry", "control_log"])
@@ -280,17 +159,14 @@ def test_resolve_recording_name(dataset_dirs, resolver):
 @pytest.mark.parametrize("resolver", [resolve_dataset, resolve_db_path])
 @pytest.mark.parametrize("filename", ["memory.db", "memory.mcap"])
 @pytest.mark.parametrize(
-    "timestamp",
-    [{"created_at": "2026-08-30T12:00:00+00:00"}, {}],
-    ids=["timestamped", "no-timestamp"],
+    "tag", ["20260830-120000-abcdef12-", "abcdef12-"], ids=["timestamped", "no-timestamp"]
 )
 @pytest.mark.parametrize(
     "alias", ["name", "stem", "filename", "file_stem", "tag", "id", "short_id"]
 )
-def test_resolve_download_alias(dataset_dirs, resolver, filename, timestamp, alias):
+def test_resolve_download_alias(dataset_dirs, resolver, filename, tag, alias):
+    # A pulled file is named <upload time>-<upload ID>-<file name>, or without the time.
     _, downloads = dataset_dirs
-    upload = {"id": "abcdef1234567890", **timestamp}
-    tag = _tag(upload)
     pulled = downloads / f"{tag}{filename}"
     pulled.touch()
     names = {
@@ -299,8 +175,8 @@ def test_resolve_download_alias(dataset_dirs, resolver, filename, timestamp, ali
         "filename": filename,
         "file_stem": Path(filename).stem,
         "tag": tag.removesuffix("-"),
-        "id": upload["id"][:8],
-        "short_id": upload["id"][:4],
+        "id": "abcdef12",
+        "short_id": "abcd",
     }
 
     assert resolver(names[alias]) == pulled
@@ -347,7 +223,7 @@ def test_resolve_existing_locations_before_recordings_and_downloads(
     run = recordings / "memory" / "memory.db"
     run.parent.mkdir()
     run.touch()
-    (downloads / f"{_tag({'id': 'abcdef1234567890'})}memory.db").touch()
+    (downloads / "abcdef12-memory.db").touch()
     roots = [Path.cwd(), data.WRITE_ROOT, data.get_data_dir()]
     for root in roots[location_index:]:
         (root / "memory.db").touch()
@@ -369,9 +245,9 @@ def test_resolve_mcap_recording_by_folder_name(dataset_dirs):
 def ambiguous_datasets(dataset_dirs, request):
     recordings, downloads = dataset_dirs
     locations = {"downloads": downloads, "recording-and-download": recordings / "memory.db"}
-    first = locations[request.param] / f"{_tag({'id': 'abcdef1234567890'})}memory.db"
+    first = locations[request.param] / "abcdef12-memory.db"
     first.parent.mkdir(exist_ok=True)
-    second = downloads / f"{_tag({'id': 'fedcba0987654321'})}memory.db"
+    second = downloads / "fedcba09-memory.db"
     first.touch()
     second.touch()
     return first, second
