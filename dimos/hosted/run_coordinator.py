@@ -23,6 +23,7 @@ gathered from every fragment. Module RPCs need nothing more, their names are glo
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
@@ -35,8 +36,9 @@ if TYPE_CHECKING:
 
 logger = setup_logger()
 
-# a fragment that doesn't answer within this is left out of a listing rather than stalling it
-FRAGMENT_TIMEOUT_S = 5.0
+# A fragment that doesn't answer within this is left out of a listing rather than stalling it. Fragments are asked
+# at the same time, and this stays well under the 5 s a client allows for the whole call.
+FRAGMENT_TIMEOUT_S = 2.0
 
 
 class HostedRunCoordinator:
@@ -63,13 +65,19 @@ class HostedRunCoordinator:
         return self._gather("list_streams")
 
     def _gather(self, method: str) -> list[Any]:
-        found: list[Any] = []
-        for fragment in self._fragments:
+        if not self._fragments:
+            return []
+
+        def ask(fragment: CoordinatorRPC) -> list[Any]:
             try:
-                found.extend(fragment.call(method, rpc_timeout=FRAGMENT_TIMEOUT_S))
+                return list(fragment.call(method, rpc_timeout=FRAGMENT_TIMEOUT_S))
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
-        return found
+                return []
+
+        with ThreadPoolExecutor(max_workers=len(self._fragments)) as pool:
+            answers = list(pool.map(ask, self._fragments))
+        return [item for answer in answers for item in answer]
 
 
 def serve_hosted_run_coordinator(

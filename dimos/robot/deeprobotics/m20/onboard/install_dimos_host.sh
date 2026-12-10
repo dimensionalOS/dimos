@@ -41,6 +41,8 @@ stage() {
         return 1
     fi
     rsync -a --delete "$src/$meshes/" "$dest/$meshes/"
+    # Without git-lfs here, the real meshes would show up as changed binaries and give this copy another revision than GOS.
+    git ls-files -z -- "$meshes" | xargs -0 git update-index --assume-unchanged
     git -C "$src" diff HEAD --binary > "$dest/.gos_uncommitted.patch"
     [ ! -s "$dest/.gos_uncommitted.patch" ] || git apply "$dest/.gos_uncommitted.patch"
     rm -f "$dest/.gos_uncommitted.patch"
