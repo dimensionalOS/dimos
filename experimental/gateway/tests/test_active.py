@@ -739,6 +739,7 @@ def camera_module(checkout: Path) -> Path:
     (robot.parent / "__init__.py").write_text(real + extend)
     (robot / "all_blueprints.py").write_text(
         'all_blueprints = {}\nall_modules = {"demo": "dimos.robot.camera.Camera"}\n'
+        "all_commands = {}\n"
     )
     source = robot / "camera.py"
     source.write_text(

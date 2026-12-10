@@ -159,7 +159,7 @@ of the package's registry file. No other file changes.
   gets a trailing `_`: `global_.py` is the command `global`.
 - The file defines `main`, a command function, or `app`, a Typer app. An `app` with one
   command and no callback is that command, as in Typer itself. Use it when the command
-  needs settings such as `allow_extra_args`.
+  needs settings such as `allow_extra_args`, and pass them to `@app.command(...)`.
 - The file is wiring. It imports the code of the command and exposes it. Code that is more
   than that sits elsewhere in the package.
 - A folder nests the command below a group that exists. `hardware/g1.py` goes below the
