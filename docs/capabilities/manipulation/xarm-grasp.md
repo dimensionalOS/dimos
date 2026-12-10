@@ -2,7 +2,7 @@
 
 Two blueprints, differing only in which grasp provider they compose. Both carry
 the control coordinator, the wrist camera, localize and
-pick-and-place; both run on the real arm by default and switch to the MuJoCo
+the planner; both run on the real arm by default and switch to the MuJoCo
 room scene with `--simulation`:
 
 | Blueprint | Grasps |
@@ -17,8 +17,9 @@ dimos run xarm-grasp-graspgenx --simulation mujoco               # the room scen
 
 On hardware the arm is driven through `XArmConnection` and needs its address, from the flag above or `XARMCONNECTION__IP`. With `--simulation` everything runs in MuJoCo.
 `xarm6-grasp` and `xarm6-grasp-graspgenx` are the same stack on an xArm6, on hardware only; its wrist-camera mount reuses the xArm7's calibration.
-`xarm-grasp-agent` and `xarm-grasp-graspgenx-agent` add an MCP agent over the
-top; drive those with `dimos agent-send "..."`.
+`xarm-grasp-agent` adds an MCP agent over the top, on hardware or with
+`--simulation mujoco`; drive it with `dimos agent-send "..."`. The agent finds objects and adds
+surfaces; it cannot move the arm. Pick through the Python API, as below.
 
 GraspGenX requires Linux x86_64, a CUDA 12.8-compatible GPU, and `uv >=0.9.25`.
 The first launch prepares its isolated Python 3.12 environment and downloads the
@@ -72,21 +73,11 @@ RealSense and MuJoCo camera. The self filter drops a whole cloud if its full
 joint state or sensor/base TF is missing at capture time.
 
 Because the target object is itself mapped geometry, a collision-checked plan
-into it can only ever be rejected. The pregrasp-to-grasp leg and the retreat are
-therefore straight-line `move_linear` servos with collision checking off; only
-the approach to the pregrasp pose is a checked plan.
-
-For that checked approach, and for every plan made while the object is held,
-`PickAndPlaceModule` asks `PointCloudBoxFilter.set_box` to leave out the cells
-in a box around the target's point cloud, grown by `target_clearance` (3 cm on
-each side, which also covers the table cells under it). Once the jaws have
-closed on the object, the same box is set again on the tool tip's TF frame, so
-it moves with the gripper: the wrist camera keeps mapping whatever the gripper
-holds. Each change re-sends the last map at once. The box is cleared when the
-pick ends without holding anything, or once the arm has backed away after a
-release. Neighbouring objects stay obstacles: a pregrasp that would sweep the
-gripper into the object next to the target is still refused, with
-`IK failed: COLLISION` as the reason.
+into it can only ever be rejected. So move to a pre-grasp point, `pre_grasp_offset`
+back along the grasp's approach, with a checked plan, then go the last leg in a
+straight line with `move_linear` and collision checking off. `ManipulationLocalize.ignore_object`, `hold_object` and
+`release_object` keep the target out of the planner's voxel map meanwhile (see
+below). Neighbouring objects stay obstacles.
 
 ## Seeing the proposals
 
@@ -162,9 +153,7 @@ print(localize.localize(",".join(XARM_GRASP_PROMPTS), -30.0, 30.0))
 objects are not an expected scan count. The default OWLv2 configuration requires
 a score of at least 0.40 and two distinct camera positions per instance. Low
 confidence or a single view can leave a visible object out of the answer.
-To pick, hand `pick_object`
-an `id`, or a label only one object has. Choose the target by where it actually is
-rather than by name:
+Choose the target by where it actually is rather than by name:
 
 ```python skip
 objects = localize.scan(XARM_GRASP_PROMPTS, window_s=30.0)
@@ -185,10 +174,40 @@ can_candidates = [
     if abs(obj["position"][0] - 0.57) < 0.05 and abs(obj["position"][1]) < 0.05
 ]
 assert len(can_candidates) == 1, "Expected one verified can near (0.57, 0.00); inspect the scan before picking"
-pick = app.PickAndPlaceModule.pick_object(can_candidates[0]["id"])
-print(pick)
+```
 
-app.PickAndPlaceModule.place_at(0.45, -0.25, 0.25)
+Then pick it with the Arm SDK and the module RPCs. A grasp is a tool pose: move
+there, then close the gripper. The arm moves in along the grasp's own approach
+(its z axis), so the same steps work for side grasps from GraspGenX. This
+sequence has not been run yet:
+
+```python skip
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
+arm = Arm.from_app(app)
+localize = app.ManipulationLocalize
+offset = app.ManipulationModule.get_model_info()["pre_grasp_offset"]
+can = can_candidates[0]["id"]
+cloud = localize.get_pointcloud(can)
+grasp = app.HeuristicGraspModule.propose_grasps_for(cloud)["grasps"][0]
+at = Vector3(*grasp["position"])
+# The gripper moves in along its own z axis, so the pre-grasp sits `offset` back along -z.
+back = Quaternion(*grasp["orientation"]).rotate_vector(Vector3(0.0, 0.0, -offset))
+pre = at + back
+localize.ignore_object(can)                      # the can is not an obstacle now
+arm.open_gripper()
+arm.move_pose([pre.x, pre.y, pre.z], orientation=grasp["orientation"])
+arm.move_linear(-back.x, -back.y, -back.z, check_collision=False)  # in along the approach
+arm.close_gripper()
+localize.hold_object(can)                        # the can rides on the gripper
+arm.move_linear(dz=0.10)                         # lift
+# Place on the same table: lower until the tool is 1 cm above the height it grasped at.
+arm.move_pose([0.45, -0.25, at.z + 0.10], orientation=grasp["orientation"])
+arm.move_linear(dz=-0.09, check_collision=False)
+arm.open_gripper()
+arm.move_linear(back.x, back.y, back.z)          # back out the way it came in
+localize.release_object()                        # the camera maps it where it now is
 ```
 
 `find_surface` measures the table from the same memory: each flat surface's height,
@@ -209,8 +228,7 @@ surface, since a part the camera has not seen is left out; `clear_surface` remov
 print(localize.add_surface(start=-30.0, duration=30.0))
 ```
 
-Picking with the arm directly, without `PickAndPlaceModule`, three skills keep the object
-out of the planner's voxel map. The gripper itself never enters it (`XARM_GRIPPER_MAP_CUT`):
+Three skills keep the object being picked out of the planner's voxel map. The gripper itself never enters it (`XARM_GRIPPER_MAP_CUT`):
 
 ```python skip
 localize.ignore_object("<object_id>")   # before the approach
@@ -223,12 +241,8 @@ localize.release_object()               # the camera maps it where it now is
 Release after moving up off the object. A grasp generator sees only what the camera saw,
 from above mostly the top face, so check a grasp's height against the surface it stands on.
 
-`pick_object` generates the grasps itself, so there is no separate grasp call.
-It opens the gripper, plans to the pregrasp, servos in, closes, verifies, and
-retreats; with a learned provider it walks the ranked candidates until one is
-reachable, and the result metadata carries the winning rank, its score and the
-candidate count. To inspect grasps without moving the arm, call `propose_grasps`
-on the provider directly:
+To get grasps, call the provider directly. They are not checked for reach or
+collisions; try the next one if the planner refuses a grasp:
 
 ```python skip
 cloud = localize.get_pointcloud("<object_id>")

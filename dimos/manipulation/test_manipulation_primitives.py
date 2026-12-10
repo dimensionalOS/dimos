@@ -12,24 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Behavior tests for the primitive manipulation RPCs and skill adapter."""
+"""Behavior tests for the primitive manipulation RPCs."""
 
-from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, call
 
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
     CommandStatus,
     ExecutionResult,
     ExecutionStatus,
-    ManipulationSpec,
-    PlanningGroupInfo,
-    PlanResult,
     PlanStatus,
 )
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
@@ -358,31 +353,3 @@ def test_omitted_group_selects_unique_capable_group(module_factory) -> None:
 
     assert not isinstance(result, CommandResult)
     assert result.id == "tool"
-
-
-@pytest.fixture
-def skills() -> Iterator[ManipulationSkills]:
-    adapter = ManipulationSkills()
-    yield adapter
-    adapter.stop()
-
-
-def test_legacy_skill_adapter_delegates_to_primitive_rpcs(
-    skills: ManipulationSkills,
-    mocker: MockerFixture,
-) -> None:
-    manipulation = mocker.Mock(spec=ManipulationSpec)
-    manipulation.list_planning_groups.return_value = (
-        PlanningGroupInfo("tool", ("j0",), "base", "tcp", False),
-    )
-    manipulation.plan_to_joints.return_value = PlanResult(PlanStatus.SUCCEEDED, plan=_plan())
-    manipulation.execute.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
-    skills.manipulation = manipulation
-
-    result = skills.move_to_joints("0.25")
-
-    assert "COMPLETED" in result.message
-    target = manipulation.plan_to_joints.call_args.args[0]["tool"]
-    assert target.name == ["j0"]
-    assert target.position == [0.25]
-    manipulation.execute.assert_called_once_with(blocking=True)

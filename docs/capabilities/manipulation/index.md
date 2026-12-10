@@ -82,7 +82,7 @@ dimos run xarm7-planner-coordinator \
 ```
 
 The same nested shorthand applies to the `ManipulationModule` composed by
-pick-and-place blueprints:
+other manipulation blueprints:
 
 ```bash
 dimos run xarm-perception-sim \
@@ -440,6 +440,10 @@ telemetry snapshots.
 dimos run xarm-grasp-agent --xarmconnection.ip <ip>
 ```
 
+The agent finds objects and adds surfaces for the planner. It cannot move the
+arm or the gripper; drive those through the
+[Python API](/docs/capabilities/manipulation/python_api.md).
+
 For a simulation walkthrough, see [Agentic xArm simulation](/docs/capabilities/manipulation/agentic.md).
 
 ## Architecture
@@ -518,9 +522,8 @@ planner is locked for its whole native call.
 | `dual-xarm6-planner-coordinator` | Dual XArm6 planning with mock coordinator hardware |
 | `r1pro-planar-preview` | R1 Pro planar-base, torso, and bimanual planning preview with fake hardware |
 | [`xarm-grasp`](/docs/capabilities/manipulation/xarm-grasp.md) | XArm7 grasping stack, on hardware or in MuJoCo |
-| `xarm-grasp-agent` | The grasping stack + LLM agent |
+| [`xarm-grasp-agent`](/docs/capabilities/manipulation/agentic.md) | The grasping stack + LLM agent (perception skills only), on hardware or in MuJoCo |
 | `xarm-perception-sim` | XArm7 simulation perception stack |
-| [`xarm-perception-sim-agent`](/docs/capabilities/manipulation/agentic.md) | XArm7 simulation perception stack + LLM agent |
 
 ## Supported Robots
 

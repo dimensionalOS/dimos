@@ -12,40 +12,33 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Agentic xArm manipulation blueprints."""
+"""The agentic xArm blueprint: the xArm grasping stack plus an MCP agent.
+
+On hardware by default; ``--simulation mujoco`` runs the same stack in MuJoCo.
+The agent finds objects and describes the scene to the planner; it has no skills
+that move the arm or the gripper. Drive those through the dimos Python API.
+"""
 
 from __future__ import annotations
 
 from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.robot.manipulators.common.agent_prompts import (
-    BASE_MANIPULATION_AGENT_SYSTEM_PROMPT,
     MANIPULATION_AGENT_SYSTEM_PROMPT,
     MANIPULATION_SIM_SCAN_PROMPT,
 )
-from dimos.robot.manipulators.xarm.blueprints.basic import xarm7_planner_coordinator
 from dimos.robot.manipulators.xarm.blueprints.grasp import (
     SIMULATED,
     XARM_GRASP_PROMPTS,
     xarm_grasp,
-    xarm_grasp_graspgenx,
 )
-from dimos.robot.manipulators.xarm.blueprints.simulation import xarm_perception_sim
 
 _grasp_agent_prompt = MANIPULATION_AGENT_SYSTEM_PROMPT
 if SIMULATED:
     _grasp_agent_prompt += MANIPULATION_SIM_SCAN_PROMPT.format(
         objects=", ".join(XARM_GRASP_PROMPTS)
     )
-
-xarm7_planner_coordinator_agent = autoconnect(
-    xarm7_planner_coordinator,
-    ManipulationSkills.blueprint(),
-    McpServer.blueprint(),
-    Agent.blueprint(system_prompt=BASE_MANIPULATION_AGENT_SYSTEM_PROMPT),
-)
 
 # The stack already carries a detector and a segmenter; adding the agent on top
 # packs them into one worker, where the detector's lazy transformers import fails
@@ -55,22 +48,3 @@ xarm_grasp_agent = autoconnect(
     McpServer.blueprint(),
     Agent.blueprint(system_prompt=_grasp_agent_prompt),
 ).global_config(n_workers=6)
-
-xarm_grasp_graspgenx_agent = autoconnect(
-    xarm_grasp_graspgenx,
-    McpServer.blueprint(),
-    Agent.blueprint(system_prompt=_grasp_agent_prompt),
-).global_config(n_workers=6)
-
-xarm_perception_sim_agent = autoconnect(
-    xarm_perception_sim,
-    McpServer.blueprint(),
-    Agent.blueprint(
-        system_prompt=MANIPULATION_AGENT_SYSTEM_PROMPT
-        + MANIPULATION_SIM_SCAN_PROMPT.format(
-            # Search labels for the default data/xarm7/scene.xml.
-            objects="red cube, blue cube, green block, yellow bar, orange cylinder, "
-            "purple ball, teal ball, basket, red bowl, blue bowl",
-        )
-    ),
-)

@@ -24,7 +24,6 @@ from dimos.manipulation.grasping.grasp_generator_module import (
     _approach_angle,
 )
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
-from dimos.manipulation.pick_and_place_module import PickAndPlaceModule
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -90,8 +89,9 @@ def test_the_approach_angle_is_measured_along_the_pick_motion() -> None:
         position=Vector3(0.1, 0.0, 0.2),
         orientation=Quaternion.from_euler(Vector3(-2.6, 0.4, 0.9)),
     )
-    pregrasp = PickAndPlaceModule._offset_pose(grasp, 0.1)
-    motion = (grasp.position - pregrasp.position).normalize()
+    # The pre-grasp sits 0.1 m back along the gripper's -z.
+    pregrasp = grasp.position + grasp.orientation.rotate_vector(Vector3(0.0, 0.0, -0.1))
+    motion = (grasp.position - pregrasp).normalize()
 
     assert _approach_angle(grasp, motion) == pytest.approx(0.0, abs=1e-5)
     assert _approach_angle(grasp, -motion) == pytest.approx(180.0, abs=1e-5)

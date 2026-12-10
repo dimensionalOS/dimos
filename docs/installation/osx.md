@@ -24,20 +24,24 @@ See the [Zenoh transport guide](/docs/usage/transports/index.md#zenoh) for what 
 
 Use these steps if you need to install without the guided script.
 
+<!-- TODO: Remove libjpeg-turbo when scripts/install.sh drops it. -->
+
 ```sh skip
 # Install Homebrew first if it is not installed.
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 eval "$(/opt/homebrew/bin/brew shellenv)"
-brew install gnu-sed gcc portaudio git-lfs pre-commit libsndfile pkg-config
+brew install gnu-sed gcc portaudio git-lfs libjpeg-turbo pre-commit libsndfile pkg-config
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
 ### Library environment
 
+<!-- TODO: Increase to 3.14 after release, together with LIBRARY_PYTHON in scripts/install.sh. -->
+
 ```sh skip
 mkdir dimos-app && cd dimos-app
-uv venv --python 3.14
+uv venv --python 3.12
 source .venv/bin/activate
 uv pip install --torch-backend cpu 'dimos[base,unitree,sim,drone]'
 uv run dimos --help
