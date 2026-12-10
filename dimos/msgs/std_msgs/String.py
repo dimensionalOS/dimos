@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.std_msgs.String import String as LCMString
 
 if TYPE_CHECKING:
@@ -34,6 +35,7 @@ class String(LCMString):  # type: ignore[misc]
         """Initialize String with data value."""
         self.data = data
 
+    @needs_rerun
     def to_rerun(self) -> Archetype:
         import rerun as rr
 
