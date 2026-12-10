@@ -41,8 +41,7 @@ dimos restart          # stop + re-run with same original args
 |-----------|-------|----------|-------|------------|-------|
 | `unitree-go2-agentic` | Go2 | real | via Agent | ✓ | McpServer live |
 | `unitree-g1` | G1 | real / sim | — | — | Onboard DDS + nav on G1; GR00T whole-body control with `--simulation` |
-| `xarm-grasp-agent` | xArm | real | gpt-5.6-luna | ✓ | Manipulation + perception + agent |
-| `xarm-perception-sim-agent` | xArm | sim | gpt-5.6-luna | ✓ | Manipulation + perception + agent, sim |
+| `xarm-grasp-agent` | xArm | real / sim | gpt-5.6-luna | ✓ | Manipulation + perception + agent; the agent has perception skills only |
 | `xarm7-planner-coordinator` | xArm7 | real | — | — | Trajectory planner coordinator |
 | `teleop-webxr-xarm7` | xArm7 | real | — | — | WebXR teleop |
 | `dual-xarm6-planner-coordinator` | xArm6×2 | mock | — | — | Dual-arm motion planner |
@@ -222,7 +221,7 @@ Shared runtime config. Values cascade: defaults → blueprint → JSON config �
 
 ### Global flags
 
-Every `GlobalConfig` field is a CLI flag: `--robot-ip`, `--simulation [mujoco|dimsim]` (bare `--simulation` means `mujoco`), `--replay/--no-replay`, `--viewer {rerun|none}`, `--n-workers`, etc. Flags override `.env` and env vars.
+Every `GlobalConfig` field is a CLI flag: `--robot-ip`, `--simulation [mujoco|dimsim|robolab]` (bare `--simulation` means `mujoco`), `--replay/--no-replay`, `--viewer {rerun|none}`, `--n-workers`, etc. Flags override `.env` and env vars.
 
 ### Core commands
 

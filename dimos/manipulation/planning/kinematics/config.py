@@ -47,6 +47,11 @@ class PinkKinematicsConfig(BaseConfig):
     orientation_cost: float = 1.0
     posture_cost: float = 1e-3
     joint_limit_posture_margin: float = Field(default=0.0, ge=0.0)
+    # Joint name -> (low, high), rad: a band of that joint's range a solution should
+    # not end in, e.g. where two of the arm's axes line up and it loses a freedom. A
+    # solution inside a band is solved again with the joint held on the band's edge;
+    # it is kept as it is only when that finds nothing.
+    joint_keep_out: dict[str, tuple[float, float]] = Field(default_factory=dict)
     lm_damping: float = 1e-6
     gain: float = 0.5
     safety_break: bool = True

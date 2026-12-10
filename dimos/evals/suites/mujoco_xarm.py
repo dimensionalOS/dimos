@@ -30,7 +30,6 @@ TRACKED = ("orange_cylinder", "red_cube", "blue_bowl")
 
 PERCEPTION_MODULES = (
     "manipulation-localize",
-    "pick-and-place-module",
     "heuristic-grasp-module",
 )
 

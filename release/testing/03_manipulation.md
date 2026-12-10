@@ -72,7 +72,7 @@ The scene contains six objects, but `scan` returns only verified detections, not
 
 This pick-and-place check requires a verified can near `(0.57, 0.00)`, regardless of its label or how many other objects were found. If it is missing, stop the check and inspect the `verification '<label>'` lines in the blueprint log for scores and view counts. Capture additional views with the target visible and keep both poses inside the scan's time window before retrying. Report a missing can as a perception failure, not a successful pick-and-place test.
 
-...then select the can by position and pick it:
+...then select the can by position and pick it with the Arm SDK and the module RPCs. This sequence has not been run yet; report any step that fails:
 
 ```python
 can_candidates = [
@@ -80,29 +80,62 @@ can_candidates = [
     if abs(o["position"][0] - 0.57) < 0.05 and abs(o["position"][1]) < 0.05
 ]
 assert len(can_candidates) == 1, "Expected one verified can near (0.57, 0.00); inspect the scan before picking"
-app.PickAndPlaceModule.pick_object(can_candidates[0]["id"])
-app.PickAndPlaceModule.place_at(0.45, -0.25, 0.25)
+
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
+arm = Arm.from_app(app)
+localize = app.ManipulationLocalize
+offset = app.ManipulationModule.get_model_info()["pre_grasp_offset"]
+can = can_candidates[0]["id"]
+cloud = localize.get_pointcloud(can)
+grasp = app.HeuristicGraspModule.propose_grasps_for(cloud)["grasps"][0]
+at = Vector3(*grasp["position"])
+# The gripper moves in along its own z axis, so the pre-grasp sits `offset` back along -z.
+back = Quaternion(*grasp["orientation"]).rotate_vector(Vector3(0.0, 0.0, -offset))
+pre = at + back
+localize.ignore_object(can)                      # the can is not an obstacle now
+arm.open_gripper()
+arm.move_pose([pre.x, pre.y, pre.z], orientation=grasp["orientation"])
+arm.move_linear(-back.x, -back.y, -back.z, check_collision=False)  # in along the approach
+arm.close_gripper()
+localize.hold_object(can)                        # the can rides on the gripper
+arm.move_linear(dz=0.10)                         # lift
+# Place on the same table: lower until the tool is 1 cm above the height it grasped at.
+arm.move_pose([0.45, -0.25, at.z + 0.10], orientation=grasp["orientation"])
+arm.move_linear(dz=-0.09, check_collision=False)
+arm.open_gripper()
+arm.move_linear(back.x, back.y, back.z)          # back out the way it came in
+localize.release_object()                        # the camera maps it where it now is
 ```
 
-Expected result: the scan includes a verified can, the pick returns "Pick complete", the place returns "Place complete", and Viser shows the arm lifting the can and setting it down. There is no fixed expected scan count. Restart the blueprint before another pick. `xarm-grasp-graspgenx` is the same check with learned grasps, and needs a CUDA 12.8 GPU.
+Expected result: the scan includes a verified can, each arm call returns a succeeded result, and Viser shows the arm lifting the can and setting it down near `(0.45, -0.25)`. There is no fixed expected scan count. Restart the blueprint before another pick. `xarm-grasp-graspgenx` is the same check with learned grasps from `app.GraspGenXModule.propose_grasps_for`, and needs a CUDA 12.8 GPU. A learned grasp can come in from the side; the sequence moves in along each grasp's own approach.
 
 ## 3.4 Agentic xArm in MuJoCo
 
 Needs the agent credentials and a CUDA or MPS GPU, see [Agentic xArm simulation](../../docs/capabilities/manipulation/agentic.md).
 
 ```bash
-uv run dimos run xarm-perception-sim-agent
+uv run dimos run xarm-grasp-agent --simulation mujoco
 # In another terminal:
-uv run dimos mcp call get_robot_state
-# localize confirms an object from two camera poses, so look from a second one first
-uv run dimos mcp call move_to_pose --json-args '{"x": 0.4, "y": 0.1, "z": 0.35}'
-uv run dimos mcp call localize --json-args '{"objects": "red cube", "start": -30, "duration": 30}'
+uv run dimos shell
+```
+
+The agent has no skills that move the arm. localize confirms an object from two camera poses, so move the arm to a second one from the shell:
+
+```python
+from dimos.manipulation.sdk import Arm
+Arm.from_app(app).move_linear(dy=0.08)
+```
+
+```bash
+uv run dimos mcp call localize --json-args '{"objects": "gray can", "start": -30, "duration": 30}'
 uv run humancli
 ```
 
 * In `humancli` send "Scan for objects." and then "Move 10 cm to the left."
 
-Expected result: MuJoCo shows the arm on a table with small blocks, balls, two bowls and a basket. `get_robot_state` prints the joints, end-effector pose and gripper state, `localize` reports the red cube with an `id`, the agent lists the objects it found, and the arm moves 10 cm sideways.
+Expected result: MuJoCo shows the arm in the room scene from 3.3. The arm moves 8 cm sideways, `localize` reports the gray can with an `id`, the agent lists the objects it found, and it says it cannot move the arm.
 
 ## 3.5 WebXR headset teleop
 

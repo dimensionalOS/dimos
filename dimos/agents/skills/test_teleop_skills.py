@@ -12,33 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""TeleopSkills: what request_operator asks the coordinator for, and what never asks for the hold."""
+"""TeleopSkills: what request_operator asks the coordinator for."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
-from dimos.agents.capabilities import CapabilityRegistry
-from dimos.agents.mcp.mcp_server import app, handle_request
 from dimos.agents.skill_result import SkillResult
 from dimos.agents.skills.teleop_skills import TeleopSkills
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.operator_hold_task.operator_hold_spec import OperatorHoldSpec
 from dimos.control.tasks.operator_hold_task.operator_hold_task import OperatorHoldStatus
-from dimos.core.module import Module
-from dimos.manipulation.manipulation_skills import ManipulationSkills
-from dimos.manipulation.manipulation_spec import (
-    ExecutionResult,
-    ExecutionStatus,
-    PlanningGroupInfo,
-    PlanResult,
-    PlanStatus,
-)
 from dimos.spec.utils import spec_annotation_compliance
 
 
@@ -99,60 +86,3 @@ def test_request_operator_is_the_only_skill_and_waits_on_nothing(teleop: TeleopS
     # No acknowledge or release skill: only the operator ends a hold. No
     # capability either, so a running move cannot make the request wait.
     assert [(s.func_name, s.uses) for s in teleop.get_skills()] == [("request_operator", ())]
-
-
-def _failing_manipulation(failure: str) -> MagicMock:
-    manipulation = MagicMock()
-    manipulation.list_planning_groups.return_value = (
-        PlanningGroupInfo(
-            id="arm", joint_names=("j1",), base_frame="world", tip_frame="tcp", has_gripper=False
-        ),
-    )
-    manipulation.plan_to_joints.return_value = PlanResult(PlanStatus.SUCCEEDED)
-    manipulation.execute.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
-    if failure == "planner raises":
-        manipulation.plan_to_joints.side_effect = RuntimeError("planner crashed")
-    elif failure == "no plan":
-        manipulation.plan_to_joints.return_value = PlanResult(PlanStatus.FAILED, "no path")
-    else:
-        manipulation.execute.return_value = ExecutionResult(ExecutionStatus.FAULT, "arm fault")
-    return manipulation
-
-
-def _call_tool(
-    modules: list[Module], name: str, arguments: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> dict[str, Any]:
-    """Call one skill through the MCP server, as an agent would."""
-    skills = [info for module in modules for info in module.get_skills()]
-    rpc_calls = {
-        info.func_name: getattr(module, info.func_name)
-        for module in modules
-        for info in module.get_skills()
-    }
-    monkeypatch.setattr(app.state, "skills_by_name", {s.func_name: s for s in skills})
-    monkeypatch.setattr(app.state, "cap_registry", CapabilityRegistry())
-    request = {"method": "tools/call", "id": 1, "params": {"name": name, "arguments": arguments}}
-    response = asyncio.run(handle_request(request, skills, rpc_calls))
-    assert response is not None
-    return response
-
-
-@pytest.mark.parametrize("failure", ["planner raises", "no plan", "execution fault"])
-def test_a_failing_manipulation_skill_does_not_request_the_hold(
-    teleop: TeleopSkills,
-    coordinator: FakeCoordinator,
-    monkeypatch: pytest.MonkeyPatch,
-    failure: str,
-) -> None:
-    manipulation = ManipulationSkills()
-    manipulation.manipulation = _failing_manipulation(failure)
-    try:
-        response = _call_tool(
-            [manipulation, teleop], "move_to_joints", {"joints": "0.5"}, monkeypatch
-        )
-    finally:
-        manipulation.stop()
-
-    text = response["result"]["content"][0]["text"]
-    assert any(word in text for word in ("planner crashed", "no path", "arm fault"))
-    assert coordinator.calls == []

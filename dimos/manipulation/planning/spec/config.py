@@ -22,10 +22,8 @@ from typing import Any
 from pydantic import Field, field_validator
 
 from dimos.core.module import ModuleConfig
-from dimos.manipulation.grasp_verification import GraspVerificationConfig
 from dimos.manipulation.planning.groups.identifiers import assert_valid_joint_names
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
-from dimos.manipulation.planning.spec.gripper import GripperConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.assets.model import RobotModel
 
@@ -59,13 +57,10 @@ class RobotModelConfig(ModuleConfig):
     collision_exclusion_pairs: list[tuple[str, str]] = Field(default_factory=list)
     # TF publishing for extra links (e.g., camera mount)
     tf_extra_links: list[str] = Field(default_factory=list)
-    # Home/observe joint configuration for go_home skill
+    # Home/observe joint configuration (the arm's home preset)
     home_joints: list[float] | None = None
     # Pre-grasp offset distance in meters (along approach direction)
     pre_grasp_offset: float = 0.10
-    # Gripper feedback thresholds for pick/place.
-    grasp_verification: GraspVerificationConfig = Field(default_factory=GraspVerificationConfig)
-    gripper: GripperConfig | None = None
 
     @field_validator("base_pose", mode="before")
     @classmethod

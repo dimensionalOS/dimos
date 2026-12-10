@@ -12,28 +12,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Behavior tests for the primitive manipulation RPCs and skill adapter."""
+"""Behavior tests for the primitive manipulation RPCs."""
 
-from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, call
 
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
     CommandStatus,
     ExecutionResult,
     ExecutionStatus,
-    ManipulationSpec,
-    PlanningGroupInfo,
-    PlanResult,
     PlanStatus,
 )
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
+from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.enums import PlanningStatus
 from dimos.manipulation.planning.spec.models import GeneratedPlan
@@ -112,6 +108,45 @@ def test_move_linear_uses_world_relative_target_and_default_speed(
     execute.assert_called_once_with(blocking=False, timeout=None, plan_id=generated.plan_id)
 
 
+def _linear_move_ending_at(module_factory, mocker: MockerFixture, end: float):
+    """move_linear on a module whose j0 keeps out of (-0.1, 0.1), the path ending at ``end``."""
+    module = module_factory()
+    _set_groups(module, _model())
+    module.config.kinematics = PinkKinematicsConfig(joint_keep_out={"j0": (-0.1, 0.1)})
+    module._backend = MagicMock()
+    plan = _plan()
+    plan.trajectory.points[-1] = TrajectoryPoint(positions=[end], time_from_start=1.0)
+    module._backend.plan_cartesian.return_value = plan
+    mocker.patch.object(
+        module,
+        "_resolve_group_plan_start",
+        return_value=(MagicMock(), JointState(name=["j0"], position=[0.3])),
+    )
+    execute = mocker.patch.object(
+        module, "execute", return_value=ExecutionResult(ExecutionStatus.ACCEPTED)
+    )
+    return module.move_linear(dz=-0.05, blocking=False), execute
+
+
+def test_move_linear_refuses_a_path_ending_in_a_keep_out_band(
+    module_factory, mocker: MockerFixture
+) -> None:
+    result, execute = _linear_move_ending_at(module_factory, mocker, end=0.02)
+
+    assert not result.succeeded
+    assert "keep-out" in result.plan.message
+    execute.assert_not_called()
+
+
+def test_move_linear_runs_a_path_ending_outside_the_keep_out_bands(
+    module_factory, mocker: MockerFixture
+) -> None:
+    result, execute = _linear_move_ending_at(module_factory, mocker, end=-0.15)
+
+    assert result.succeeded
+    execute.assert_called_once()
+
+
 def test_get_state_returns_every_group_with_presets(module_factory) -> None:
     module = module_factory()
     _set_groups(module, _model(home=[0.3]))
@@ -161,6 +196,40 @@ def test_set_gripper_position_routes_normalized_command(module_factory) -> None:
     module._control_coordinator.task_invoke.assert_called_once_with(
         "arm_gripper", "set_normalized", {"values": [0.4]}
     )
+
+
+def _stopped_arm(module_factory, at: float):
+    """A module that waits for joint1 to reach 1.0 rad, with the arm at rest at ``at``."""
+    module = module_factory()
+    module.config.arrival_tolerance = 0.01
+    module.config.arrival_timeout = 5.0
+    module.config.arrival_stall_s = 0.2
+    module._world_monitor = MagicMock()
+    module._world_monitor.get_current_joint_state.return_value = JointState(
+        name=["joint1"], position=[at]
+    )
+    module._dispatched_goal = {"joint1": 1.0}
+    return module
+
+
+def test_an_arm_stopped_far_from_the_trajectory_end_is_reported_at_once(module_factory) -> None:
+    module = _stopped_arm(module_factory, at=0.8)
+    done = ExecutionResult(ExecutionStatus.COMPLETED, "Trajectory completed")
+
+    result = module._wait_for_arrival(done)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert result.message == (
+        "Trajectory completed. The arm stopped 0.200 short of the trajectory end "
+        "and is not moving: something may be in its way"
+    )
+
+
+def test_an_arm_stopped_close_to_the_trajectory_end_has_arrived(module_factory) -> None:
+    module = _stopped_arm(module_factory, at=0.97)
+    done = ExecutionResult(ExecutionStatus.COMPLETED, "Trajectory completed")
+
+    assert module._wait_for_arrival(done) == done
 
 
 def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factory) -> None:
@@ -284,31 +353,3 @@ def test_omitted_group_selects_unique_capable_group(module_factory) -> None:
 
     assert not isinstance(result, CommandResult)
     assert result.id == "tool"
-
-
-@pytest.fixture
-def skills() -> Iterator[ManipulationSkills]:
-    adapter = ManipulationSkills()
-    yield adapter
-    adapter.stop()
-
-
-def test_legacy_skill_adapter_delegates_to_primitive_rpcs(
-    skills: ManipulationSkills,
-    mocker: MockerFixture,
-) -> None:
-    manipulation = mocker.Mock(spec=ManipulationSpec)
-    manipulation.list_planning_groups.return_value = (
-        PlanningGroupInfo("tool", ("j0",), "base", "tcp", False),
-    )
-    manipulation.plan_to_joints.return_value = PlanResult(PlanStatus.SUCCEEDED, plan=_plan())
-    manipulation.execute.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
-    skills.manipulation = manipulation
-
-    result = skills.move_to_joints("0.25")
-
-    assert "COMPLETED" in result.message
-    target = manipulation.plan_to_joints.call_args.args[0]["tool"]
-    assert target.name == ["j0"]
-    assert target.position == [0.25]
-    manipulation.execute.assert_called_once_with(blocking=True)

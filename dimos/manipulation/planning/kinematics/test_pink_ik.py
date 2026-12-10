@@ -1318,7 +1318,11 @@ def test_solve_targets_reports_non_convergence(mocker: MockerFixture) -> None:
     assert "did not converge" in result.message
 
 
-def test_pose_target_solve_constrains_joints_outside_planning_group(tmp_path: Path) -> None:
+def _waist_chain_case(
+    tmp_path: Path, ik: PinkIK
+) -> tuple[Any, PlanningGroup, JointState, PoseStamped, list[str]]:
+    """A seven-joint arm on a three-joint waist, and a pose its arm can reach from
+    the seed: the world, the arm's group, the seed, the pose, the arm's joints."""
     model_path = tmp_path / "locked_waist_chain.urdf"
     model_path.write_text(_LOCKED_WAIST_CHAIN_URDF)
     joint_names = [
@@ -1378,7 +1382,6 @@ def test_pose_target_solve_constrains_joints_outside_planning_group(tmp_path: Pa
         def is_collision_free(self, ctx: object) -> bool:
             return True
 
-    ik = PinkIK(PinkIKConfig(max_iterations=100))
     context = ik._build_robot_context(prepared, "tool")
     target_positions = seed_positions.copy()
     target_positions[3:] += np.array(
@@ -1386,18 +1389,45 @@ def test_pose_target_solve_constrains_joints_outside_planning_group(tmp_path: Pa
     )
     target_q = ik._q_from_dimos_positions(context, target_positions)
     target_pose = matrix_to_pose(ik._current_frame_matrix(context, target_q))
+    pose = PoseStamped(position=target_pose.position, orientation=target_pose.orientation)
+    return cast("Any", World()), group, seed, pose, arm_names
+
+
+def test_pose_target_solve_constrains_joints_outside_planning_group(tmp_path: Path) -> None:
+    ik = PinkIK(PinkIKConfig(max_iterations=100))
+    world, group, seed, pose, arm_names = _waist_chain_case(tmp_path, ik)
 
     result = ik.solve_pose_targets(
-        cast("Any", World()),
-        {group: PoseStamped(position=target_pose.position, orientation=target_pose.orientation)},
-        seed=seed,
-        check_collision=False,
-        max_attempts=1,
+        world, {group: pose}, seed=seed, check_collision=False, max_attempts=1
     )
 
     assert result.status == IKStatus.SUCCESS
     assert result.joint_state is not None
     assert result.joint_state.name == arm_names
+    assert result.position_error <= 0.001
+    assert result.orientation_error <= 0.01
+
+
+def test_a_pose_is_reached_with_a_joint_kept_out_of_its_band(tmp_path: Path) -> None:
+    plain = PinkIK(PinkIKConfig(max_iterations=100))
+    world, group, seed, pose, arm_names = _waist_chain_case(tmp_path, plain)
+    roll = arm_names.index("shoulder_roll")
+    first = plain.solve_pose_targets(
+        world, {group: pose}, seed=seed, check_collision=False, max_attempts=1
+    )
+    assert first.joint_state is not None
+    inside = float(first.joint_state.position[roll])
+    band = (inside - 0.03, inside + 0.05)
+
+    ik = PinkIK(PinkIKConfig(max_iterations=100, joint_keep_out={"shoulder_roll": band}))
+    result = ik.solve_pose_targets(
+        world, {group: pose}, seed=seed, check_collision=False, max_attempts=1
+    )
+
+    assert result.status == IKStatus.SUCCESS
+    assert result.joint_state is not None
+    # The arm has a joint to spare: the same pose, with this one on the nearer edge.
+    assert result.joint_state.position[roll] == pytest.approx(band[0], abs=1e-6)
     assert result.position_error <= 0.001
     assert result.orientation_error <= 0.01
 
