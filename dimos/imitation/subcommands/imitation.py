@@ -22,7 +22,6 @@ import subprocess
 from rich.console import Console
 import typer
 
-from dimos.cli.imitation_inspect import print_inspection
 from dimos.constants import STATE_DIR
 from dimos.experimental.isolated_python.module import (
     isolated_python_environment,
@@ -30,12 +29,13 @@ from dimos.experimental.isolated_python.module import (
 )
 from dimos.imitation.dataprep.build import inspect_dataset, inspect_recording
 from dimos.imitation.dataprep.formats.lerobot.adapter import lerobot_project, run_lerobot_dataprep
+from dimos.imitation.dataprep.inspection import print_inspection
 from dimos.imitation.dataprep.schema import OutputConfig, RecordingSchema
 from dimos.imitation.tui import ControlApp, ControlSession
 from dimos.porcelain.dimos import Dimos
 from dimos.utils.cache import cache_usage_guard
 
-imitation_app = typer.Typer(help="Operate running collection/policy modules and prepare datasets")
+app = typer.Typer(help="Operate running collection/policy modules and prepare datasets")
 
 
 def _default_dataset(recording: Path) -> Path:
@@ -49,7 +49,7 @@ def _require_new_path(path: Path) -> Path:
     return resolved
 
 
-@imitation_app.command()
+@app.command()
 def control() -> None:
     """Attach episode and policy controls to the running learning stack."""
     driver = None
@@ -68,7 +68,7 @@ def control() -> None:
             driver.stop()
 
 
-@imitation_app.command()
+@app.command()
 def prepare(
     recording: Path = typer.Argument(..., help="Collection directory containing schema.json"),
     output: Path | None = typer.Option(None, "--output", help="New LeRobot dataset directory"),
@@ -97,7 +97,7 @@ def prepare(
     typer.echo(f"Wrote dataset: {result}")
 
 
-@imitation_app.command()
+@app.command()
 def inspect(
     artifact: Path,
     json_output: bool = typer.Option(False, "--json", help="Print the complete result as JSON"),
@@ -121,7 +121,7 @@ def inspect(
         print_inspection(info, console=Console(highlight=False), verbose=verbose)
 
 
-@imitation_app.command()
+@app.command()
 def visualize(
     path: Path = typer.Argument(..., help="Local prepared LeRobot dataset directory"),
     episode: int = typer.Option(0, "--episode", min=0, help="Zero-based episode index"),
@@ -168,7 +168,7 @@ def visualize(
         raise typer.Exit(result.returncode)
 
 
-@imitation_app.command(
+@app.command(
     context_settings={
         "allow_extra_args": True,
         "ignore_unknown_options": True,

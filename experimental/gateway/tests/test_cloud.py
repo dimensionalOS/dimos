@@ -22,7 +22,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
-from dimos.cli import cloud
+from dimos.cloud import auth
 from experimental.gateway import uploads
 from experimental.gateway.state import State
 
@@ -197,9 +197,9 @@ def test_device_login_then_logout(
             else {"status": "pending"}
         )
 
-    # TODO(core): dimos.cli.cloud should expose device login / key storage publicly
-    monkeypatch.setattr(cloud, "_post", post)
-    monkeypatch.setattr(cloud, "_store", stored.append)
+    # TODO(core): dimos.cloud.auth should expose device login / key storage publicly
+    monkeypatch.setattr(auth, "_post", post)
+    monkeypatch.setattr(auth, "_store", stored.append)
     monkeypatch.setattr(uploads, "account", lambda: logged_in_account(bool(stored)))
     pending = client.post("/cloud/login").json()
     assert pending["state"] == "pending" and pending["code"] == "ABCD"
@@ -212,7 +212,7 @@ def test_device_login_then_logout(
         forgot.append(1)
         stored.clear()
 
-    monkeypatch.setattr(cloud, "_forget", forget)
+    monkeypatch.setattr(auth, "_forget", forget)
     logged_out = client.delete("/cloud/login").json()
     assert logged_out["loggedIn"] is False and logged_out["login"]["state"] == "idle"
     assert forgot == [1]
@@ -239,9 +239,9 @@ def test_deleting_a_login_cancels_it_when_pending_and_logs_out_otherwise(
         return {"status": "pending"}
 
     forgot: list[int] = []
-    # TODO(core): dimos.cli.cloud should expose device login / key storage publicly
-    monkeypatch.setattr(cloud, "_post", post)
-    monkeypatch.setattr(cloud, "_forget", lambda: forgot.append(1))
+    # TODO(core): dimos.cloud.auth should expose device login / key storage publicly
+    monkeypatch.setattr(auth, "_post", post)
+    monkeypatch.setattr(auth, "_forget", lambda: forgot.append(1))
     monkeypatch.setattr(uploads, "account", lambda: logged_in_account(False))
     assert client.post("/cloud/login").json()["state"] == "pending"
     assert client.delete("/cloud/login").json()["login"]["state"] == "idle"
@@ -270,9 +270,9 @@ def test_a_login_cancelled_while_its_token_request_is_out_stores_nothing(
         release_token.wait(10)
         return {"status": "ok", "api_key": "key", "email": "a@b.c"}
 
-    # TODO(core): dimos.cli.cloud should expose device login / key storage publicly
-    monkeypatch.setattr(cloud, "_post", post)
-    monkeypatch.setattr(cloud, "_store", stored.append)
+    # TODO(core): dimos.cloud.auth should expose device login / key storage publicly
+    monkeypatch.setattr(auth, "_post", post)
+    monkeypatch.setattr(auth, "_store", stored.append)
     monkeypatch.setattr(uploads, "account", lambda: logged_in_account(bool(stored)))
     state: State = client.app.state.gateway  # type: ignore[attr-defined]
     monkeypatch.setattr(state.uploads, "logged_in", lambda: woken.append(1))
@@ -405,9 +405,9 @@ def test_the_login_after_a_state_answers_once_the_login_moves_on(
             else {"status": "pending"}
         )
 
-    # TODO(core): dimos.cli.cloud should expose device login / key storage publicly
-    monkeypatch.setattr(cloud, "_post", post)
-    monkeypatch.setattr(cloud, "_store", lambda key: None)
+    # TODO(core): dimos.cloud.auth should expose device login / key storage publicly
+    monkeypatch.setattr(auth, "_post", post)
+    monkeypatch.setattr(auth, "_store", lambda key: None)
     monkeypatch.setattr(uploads, "account", lambda: logged_in_account(approve.is_set()))
     assert client.post("/cloud/login").json()["state"] == "pending"
     # an answer that differs already comes at once
@@ -447,7 +447,7 @@ def test_an_upload_carries_its_own_transfer_settings(
             return {"upload_id": "cloud-1", "skipped": False, "quota": {}}
 
     monkeypatch.setattr("dimos.cloud.data.CloudData", FakeCloudData)
-    monkeypatch.setattr(cloud, "api_key", lambda: "key")
+    monkeypatch.setattr(auth, "api_key", lambda: "key")
     queued = state.uploads.get(upload["id"])
     assert queued is not None
     state.uploads._transfer(str(recording), None, None, lambda *args: None, queued["settings"])

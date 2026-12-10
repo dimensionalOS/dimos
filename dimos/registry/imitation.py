@@ -28,4 +28,6 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "imitation": "dimos.imitation.subcommands.imitation",
+}

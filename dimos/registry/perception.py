@@ -42,4 +42,7 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "apriltag": "dimos.perception.subcommands.apriltag",
+    "cameracalibrate": "dimos.perception.subcommands.cameracalibrate",
+}

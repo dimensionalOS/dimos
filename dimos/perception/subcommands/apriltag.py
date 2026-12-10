@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The apriltag command; the implementation lives in dimos.cli.apriltag."""
+"""The apriltag command; the implementation lives in dimos.perception.fiducial.apriltag."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from pathlib import Path
 import typer
 
 
-def apriltag(
+def main(
     out: Path = typer.Option(Path("apriltags.pdf"), "--out", "-o", help="Output PDF path"),
     ids: str = typer.Option("0-11", "--ids", help="ID spec, e.g. '0-49' or '0,1,5,10-20'"),
     size_mm: float = typer.Option(
@@ -86,7 +86,7 @@ def apriltag(
     ),
 ) -> None:
     """Generate a printable AprilTag/ArUco PDF, optionally with 3D-printable STLs."""
-    from dimos.cli.apriltag import TagRequest, parse_id_spec
+    from dimos.perception.fiducial.apriltag import TagRequest, parse_id_spec
 
     try:
         request = TagRequest(
