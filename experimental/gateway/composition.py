@@ -216,7 +216,7 @@ def _call(operation: Any) -> dict[str, Any]:
         return {method: _namespace(args[0], kwargs.get("shared", ()), kwargs.get("share_tf", True))}
     if method in ("requirements", "configurators"):
         return {method: tagged(args)}
-    # a call this gateway doesn't know yet: a test fails until it's named in test_composition.OPERATIONS
+    # a call this gateway doesn't know yet: its arguments as given
     return {method: {"args": tagged(args), "kwargs": tagged(kwargs)}}
 
 

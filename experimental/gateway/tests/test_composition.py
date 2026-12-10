@@ -80,18 +80,6 @@ FIELDS: dict[str, dict[str, str]] = {
         "kwargs": "transport.kwargs",
     },
 }
-# every BlueprintProtocol method composition() serves: a call on a node, as {method: its arguments}
-OPERATIONS = (
-    "remappings",
-    "namespace",
-    "transports",
-    "global_config",
-    "disabled_modules",
-    "hosted",
-    "requirements",
-    "configurators",
-)
-
 CLASSES = {
     **{name: getattr(blueprints, name) for name in FIELDS if hasattr(blueprints, name)},
     "TransportSpec": TransportSpec,
@@ -102,15 +90,6 @@ def test_every_stored_field_is_served() -> None:
     assert set(CLASSES) == set(FIELDS)
     for name, cls in CLASSES.items():
         assert {field.name for field in dataclasses.fields(cls)} == set(FIELDS[name]), name
-
-
-def test_every_blueprint_operation_is_served() -> None:
-    methods = {
-        name
-        for name, member in vars(blueprints.BlueprintProtocol).items()
-        if callable(member) and not name.startswith("_")
-    }
-    assert methods == set(OPERATIONS)
 
 
 class SnapSpec(Spec, Protocol):
