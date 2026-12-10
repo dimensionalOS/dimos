@@ -34,11 +34,17 @@ RERUN_WEB_VIEWER_PORT = 9878
 RERUN_WEBSOCKET_PORT = 3030
 RERUN_WEBSOCKET_URL = f"ws://localhost:{RERUN_WEBSOCKET_PORT}/ws"
 
+MESH_ENTITY = "world/mesh"
+
 VIEWER_MISSING = (
     "viewer=rerun needs the visualization extra: "
     "pip install 'dimos[visualization]', or pass --viewer none"
 )
 _BRIDGE_MODULE = "dimos.visualization.rerun.bridge"
+
+
+def mesh_chunk_path(key: tuple[int, int, int]) -> str:
+    return f"{MESH_ENTITY}/{key[0]}_{key[1]}_{key[2]}"
 
 
 def is_rerun_bridge(module: type) -> bool:
