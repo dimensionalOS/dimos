@@ -357,3 +357,12 @@ class TestDescribeTask:
         assert ("twist_command", "broadcast") in desc["streams"]
         assert "reset_runtime_state" in desc["commands"]
         assert desc["commands"]["reset_runtime_state"]["params"] == ["reactivate"]
+        assert desc["commands"]["reset_runtime_state"]["parameters"] == [
+            {
+                "name": "reactivate",
+                "type": "bool | None",
+                "default": "None",
+                "required": False,
+                "choices": [True, False, None],
+            }
+        ]
