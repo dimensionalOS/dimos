@@ -144,7 +144,7 @@ npx add-mcp http://localhost:9990/mcp --name dimos
 npx add-mcp list
 ```
 
-To test without robot hardware or an API key, start `dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill` (or `dimos run mcp-server` for a server-only smoke test). See the [MCP server README](/dimos/agents/mcp/README.md) for setup details and MCP Inspector.
+To try this without a robot or an API key, start `dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill` (or `dimos run mcp-server` to run just the server). See the [MCP server README](/dimos/agents/mcp/README.md) for global setup and MCP Inspector.
 
 ## Input Methods
 

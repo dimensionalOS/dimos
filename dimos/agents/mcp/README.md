@@ -30,7 +30,7 @@ npx add-mcp list -g   # global
 uv run dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill
 ```
 
-For a quick server-only smoke test without downloading replay data, run `uv run dimos run mcp-server`. For a real Go2, replace `--replay` with `--robot-ip <IP>` (and omit the `--disable` flags if you also want the built-in `Agent` with `OPENAI_API_KEY`).
+To start just the MCP server without downloading replay data, run `uv run dimos run mcp-server`. On a real Go2, replace `--replay` with `--robot-ip <IP>` (and drop the `--disable` flags if you also want the built-in `Agent` with `OPENAI_API_KEY`).
 
 **Terminal 2** - Check exposed tools:
 ```bash
