@@ -18,9 +18,35 @@ from textwrap import dedent
 
 import pytest
 import typer
+from typer.main import get_group
 from typer.testing import CliRunner
 
+from dimos.cli.dimos import main
 from dimos.cli.plugins import add_commands
+from dimos.robot.all_blueprints import all_commands
+
+# What dimos/cli/dimos.py may register itself. Every other command is a file in the
+# subcommands/ folder of its package. See docs/development/packages.md.
+CORE_COMMANDS = {
+    "cache",
+    "docs",
+    "graph",
+    "hardware",
+    "host",
+    "lcmspy",
+    "list",
+    "log",
+    "mem",
+    "restart",
+    "run",
+    "shell",
+    "show-config",
+    "spy",
+    "status",
+    "stop",
+    "top",
+    "topic",
+}
 
 HELLO = """
     def main(name: str) -> None:
@@ -57,6 +83,17 @@ def write_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> WriteComm
         return commands
 
     return write
+
+
+def test_dimos_registers_only_the_commands_of_core() -> None:
+    group = get_group(main)
+    brought = {name for name in all_commands if " " not in name}
+
+    assert set(group.commands) - brought == CORE_COMMANDS
+    # A group of core that the packages fill.
+    hardware = group.commands["hardware"]
+    assert isinstance(hardware, typer.core.TyperGroup)
+    assert {f"hardware {name}" for name in hardware.commands} <= all_commands.keys()
 
 
 def test_a_main_function_is_a_command_and_an_app_is_a_group(
