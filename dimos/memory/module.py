@@ -29,6 +29,7 @@ from reactivex.disposable import Disposable
 from dimos.constants import RECORDINGS_DIR, WRITE_ROOT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In
 from dimos.memory.store.null import NullStore
 from dimos.memory.store.sqlite import SqliteStore
@@ -42,6 +43,10 @@ if TYPE_CHECKING:
     from reactivex.abc import DisposableBase
 
     from dimos.core.stream import Out
+    from dimos.memory.semantic_search import (
+        SemanticSearch as SemanticSearch,
+        SemanticSearchConfig as SemanticSearchConfig,
+    )
     from dimos.msgs.geometry_msgs.Pose import Pose
 
 logger = setup_logger()
@@ -412,3 +417,13 @@ class Recorder(MemoryModule):
                 pass
 
         self.register_disposable(Disposable(self.tf.subscribe(on_tf)))
+
+
+def __getattr__(name: str) -> object:
+    if name in ("SemanticSearch", "SemanticSearchConfig"):
+        # Resolve the original exports lazily because dimos-models is optional.
+        with name_missing_package(name):
+            import dimos.memory.semantic_search as semantic_search
+
+        return getattr(semantic_search, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

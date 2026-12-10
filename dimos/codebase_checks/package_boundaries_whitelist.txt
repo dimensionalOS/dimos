@@ -261,6 +261,7 @@ dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.codec
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.store
 dimos/memory/cli/render.py -> dimos.mapping.experimental.mesh
 dimos/memory/cli/render.py -> dimos.visualization.rerun.init
+dimos/memory/module.py -> dimos.memory.semantic_search
 dimos/memory/vis/space/rerun.py -> dimos.visualization.rerun.init
 dimos/memory/vis/space/svg.py -> dimos.mapping.pointclouds.occupancy
 dimos/navigation/global_planner/mls_planner/viz.py -> dimos.visualization.rerun.bridge

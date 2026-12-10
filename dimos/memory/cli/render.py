@@ -25,6 +25,7 @@ logged once as a Pinhole on their matching image entity (see
 
 from __future__ import annotations
 
+from functools import cache
 from math import inf
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -32,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from dimos.core.packages import missing_package
 from dimos.utils.data import generated_sibling, writable_data_path
 from dimos.utils.executable import find_executable, spawn_detached
-from dimos.visualization.rerun.constants import require_rerun
+from dimos.visualization.rerun.constants import mesh_chunk_path, require_rerun
 
 if TYPE_CHECKING:
     from dimos.memory.store.base import Store
@@ -220,9 +221,8 @@ def render_store(
             print(f"  {image_name}: pinhole from camera_info (frame {frame!r} at +{at - t0:.2f}s)")
 
     tf_tree = TfFrameTree()
-    # Only a store with a mesh loads the theme.
-    has_mesh = any(isinstance(f.data, TriangleMesh) for _, _, f in renderable)
-    mesh_colours = _mesh_colours() if has_mesh else None
+    # MeshColours tracks heights across chunks in this recording.
+    get_mesh_colours = cache(_mesh_colours)
     path_colours: dict[str, tuple[int, int, int]] = {}
     for name, stream, _ in renderable:
         path = entity(name)
@@ -242,12 +242,12 @@ def render_store(
                     report(obs)
                     continue
                 if isinstance(obs.data, TriangleMesh):
+                    mesh_colours = get_mesh_colours()
                     if mesh_colours is not None:  # the bridge's mesh theme
                         for entry in mesh_colours(obs.data):
                             rr.log(entry.path, entry.archetype, static=entry.static)
                     else:  # an entity per chunk, or each chunk would replace the one before
-                        chunk = "_".join(map(str, obs.data.key))
-                        rr.log(f"{path}/{chunk}", obs.data.to_rerun(), static=True)
+                        rr.log(mesh_chunk_path(obs.data.key), obs.data.to_rerun(), static=True)
                     report(obs)
                     continue
                 if isinstance(obs.data, NavPath):  # thin, at true height, one colour per stream

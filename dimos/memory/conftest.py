@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from dimos.core import packages
 from dimos.memory.blobstore.file import FileBlobStore
 from dimos.memory.blobstore.memory import MemoryBlobStore
 from dimos.memory.blobstore.sqlite import SqliteBlobStore
@@ -40,13 +41,15 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def uninstall(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Make a dimos package look as if it were not installed.
-
-    Hides its registry file and the modules named: their import fails and
-    find_spec() returns None.
-    """
+    """Hide a package's distribution metadata, registry file and named modules."""
 
     def hide(package: str, *modules: str) -> None:
+        installed_version = packages.installed_version
+        monkeypatch.setattr(
+            packages,
+            "installed_version",
+            lambda name: None if name == package else installed_version(name),
+        )
         for name in (f"dimos.registry.{package.removeprefix('dimos-')}", *modules):
             monkeypatch.setitem(sys.modules, name, None)
 
