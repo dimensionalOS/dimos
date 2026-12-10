@@ -20,12 +20,13 @@ fails the diagnostic is "the LFS server returned X" rather than the looser
 """
 
 import hashlib
-from pathlib import Path
 import re
 import urllib.request
 
 import pytest
 import requests
+
+from dimos.constants import DIMOS_PROJECT_ROOT
 
 LFS_URL = "https://lfs.dimensionalos.com/dimensionalOS/dimos"
 
@@ -92,7 +93,7 @@ def test_rust_and_python_read_the_same_usd_fixtures():
 
     native/rust/flake.nix holds all 64 digits of its SHA-256, the others the first 32.
     """
-    root = Path(__file__).parents[2]
+    root = DIMOS_PROJECT_ROOT
     flake = (root / "native/rust/flake.nix").read_text()
     reference_hash = re.search(r'sha256 = "([0-9a-f]{64})";', flake).group(1)[:32]
     helpers = sorted((root / "native/rust").glob("*/tests/common/fixtures.rs"))
