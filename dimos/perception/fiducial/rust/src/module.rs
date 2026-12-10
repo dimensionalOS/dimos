@@ -27,7 +27,7 @@ use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::lcm_msgs::vision_msgs::{
     BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose,
 };
-use dimos_module::tf::Frames;
+use dimos_module::tf::{Frames, Tf};
 use dimos_module::{native_config, warn_throttled, Input, Module, Output};
 use locus_core::CameraIntrinsics;
 use tokio::sync::watch;
@@ -95,6 +95,10 @@ pub struct FiducialDetector {
 
     #[output(encode = Detection3DArray::encode)]
     detections: Output<Detection3DArray>,
+
+    /// Never published on: the Python `TfModule` always sends a `tf` topic, and a port nothing claims makes the process exit at startup.
+    #[tf]
+    _tf: Tf,
 
     #[frames]
     frames: Frames,
