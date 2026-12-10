@@ -182,8 +182,8 @@ dependencies = [
 
 [project.scripts]
 lcmspy = "dimos.cli.spy.run_spy:lcm_main"
-agentspy = "dimos.cli.agentspy.agentspy:main"
-humancli = "dimos.cli.human.humanclianim:main"
+agentspy = "dimos.agents.agentspy.agentspy:main"
+humancli = "dimos.agents.humancli.humanclianim:main"
 dimos = "dimos.cli.entry:main"
 rerun-bridge = "dimos.cli.entry:rerun_bridge"
 doclinks = "dimos.cli.doclinks:main"

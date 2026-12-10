@@ -23,7 +23,7 @@ from typing import Any, Protocol
 
 from dimos.agents.harness.runtime.load import load
 from dimos.agents.mcp.spec import McpServerSpec
-from dimos.cli.commands.agent import _node_environment
+from dimos.agents.subcommands.agent import _node_environment
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.transport import LCMTransport
 from dimos.msgs.std_msgs.String import String
