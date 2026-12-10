@@ -50,7 +50,7 @@ def load_pxr() -> Pxr:
                 pass
             try:
                 from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdSkel, UsdUtils, Vt
-            except ImportError as exc:  # pragma: no cover - only where the extra is absent
+            except ImportError as exc:  # pragma: no cover - only where usd-core has no wheel
                 raise ImportError(_NO_USD) from exc
             _PXR = Pxr(
                 Gf=Gf,

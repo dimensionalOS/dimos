@@ -35,7 +35,7 @@ from pydantic import Field, field_validator
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
-from dimos.hardware.hardware_module import HardwareModuleConfig, native_hardware_module
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_CMD_DATA_PORT,
     SDK_HOST_CMD_DATA_PORT,
@@ -126,8 +126,7 @@ class Mid360Config(NativeModuleConfig, HardwareModuleConfig):
         return config
 
 
-@native_hardware_module
-class Mid360(NativeModule, perception.Lidar, perception.IMU):
+class Mid360(NativeModule, HardwareModule, perception.Lidar, perception.IMU):
     config: Mid360Config
 
     lidar: Out[PointCloud2]
