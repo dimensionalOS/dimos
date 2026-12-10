@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, BinaryIO
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.geometry_msgs.PoseArray import PoseArray as LCMPoseArray
 from dimos.msgs.std_msgs.Header import Header
 
@@ -101,6 +102,7 @@ class PoseArray(LCMPoseArray):  # type: ignore[misc]
         """Pose positions, (N, 3)."""
         return np.array([[p.x, p.y, p.z] for p in self.poses], dtype=np.float64).reshape(-1, 3)
 
+    @needs_rerun
     def to_rerun(self, color: tuple[int, int, int] = (255, 0, 0), length: float = 0.1) -> Archetype:
         """Render as ``rr.Arrows3D``, one arrow along each pose's x axis."""
         import rerun as rr
