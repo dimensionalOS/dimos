@@ -183,45 +183,6 @@ def test_show_config_redacts_secrets_including_nested_settings(mocker: MockerFix
     assert "private-" not in result.output
 
 
-def test_rerun_bridge_resolves_its_settings_like_a_blueprint_module(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import dimos.visualization.rerun.bridge as bridge
-
-    recorded: dict[str, Any] = {}
-    monkeypatch.setattr(bridge, "run_bridge", lambda **config: recorded.update(config))
-    monkeypatch.setenv("RERUNBRIDGEMODULE__HOST", "0.0.0.0")
-
-    result = CliRunner().invoke(
-        main,
-        ["rerun-bridge", "--rerun-open", "none", "--rerunbridgemodule.memory-limit", "4GB"],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert recorded == {
-        "host": "0.0.0.0",
-        "rerun_open": "none",
-        "memory_limit": "4GB",
-        "rerun_web": True,
-    }
-    help_output = CliRunner().invoke(main, ["rerun-bridge", "--help"]).output
-    assert "--rerunbridgemodule.host" in help_output
-
-
-def test_rerun_bridge_applies_global_options_given_after_the_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import dimos.visualization.rerun.bridge as bridge
-
-    seen: list[str] = []
-    monkeypatch.setattr(bridge, "run_bridge", lambda **config: seen.append(global_config.transport))
-
-    result = CliRunner().invoke(main, ["rerun-bridge", "--transport", "lcm"])
-
-    assert result.exit_code == 0, result.output
-    assert seen == ["lcm"]
-
-
 def test_run_composition_leaves_blueprint_alone_when_relay_disabled() -> None:
     class Config(ModuleConfig):
         pass

@@ -53,23 +53,16 @@ if "PYTEST_VERSION" not in os.environ:
     load_cli_dotenv()
 
 from dimos.cli.cache import app as cache_app
-from dimos.cli.cloud import login as cloud_login, logout as cloud_logout, whoami as cloud_whoami
-from dimos.cli.commands.apriltag import apriltag
-from dimos.cli.commands.cameracalibrate import cameracalibrate
-from dimos.cli.commands.data import data_app
 from dimos.cli.commands.docs import docs
 from dimos.cli.commands.global_options import create_dynamic_callback
 from dimos.cli.commands.graph import graph
 from dimos.cli.commands.host import host_app
-from dimos.cli.commands.imitation import imitation_app
 from dimos.cli.commands.info import list_blueprints, show_config
 from dimos.cli.commands.lifecycle import log_cmd, restart, run, status, stop
-from dimos.cli.commands.rerun_bridge import rerun_bridge_cmd
 from dimos.cli.commands.topic import topic_app
 from dimos.cli.commands.tuis import lcmspy, spy, top
 from dimos.cli.plugins import add_commands
 from dimos.cli.shell import shell
-from dimos.cli.vqa import app as vqa_app
 from dimos.robot.all_blueprints import all_commands
 
 main = typer.Typer(
@@ -108,12 +101,8 @@ main.add_typer(
     typer.Typer(help="Diagnose and configure robot hardware", no_args_is_help=True),
     name="hardware",
 )
-main.add_typer(data_app, name="data")
 main.command()(shell)
 main.add_typer(cache_app, name="cache")
-main.command("login")(cloud_login)
-main.command("logout")(cloud_logout)
-main.command("whoami")(cloud_whoami)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(run)
 main.command()(status)
 main.command()(stop)
@@ -124,7 +113,6 @@ main.command()(show_config)
 main.command(name="list")(list_blueprints)
 main.command()(graph)
 main.command()(docs)
-main.add_typer(imitation_app, name="imitation")
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(spy)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(lcmspy)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(top)
@@ -134,16 +122,6 @@ from dimos.memory.cli.app import mem_app
 
 main.add_typer(mem_app, name="mem")
 
-from dimos.evals.cli import app as evals_app
-
-evals_app.add_typer(vqa_app, name="vqa")
-main.add_typer(evals_app, name="evals")
-
-main.command()(cameracalibrate)
-main.command()(apriltag)
-main.command(
-    name="rerun-bridge", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
-)(rerun_bridge_cmd)
 
 # What the other packages bring, from their subcommands/ folders.
 add_commands(main, all_commands)

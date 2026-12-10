@@ -23,9 +23,9 @@ from click import unstyle
 import pytest
 from typer.testing import CliRunner
 
-from dimos.cli.commands.imitation import imitation_app
 from dimos.cli.dimos import main
 from dimos.imitation.dataprep.schema import RecordingSchema
+from dimos.imitation.subcommands.imitation import app
 from dimos.robot.manipulators.openyam.blueprints.learning_collection import openyam_teach_collection
 from dimos.utils.data import get_project_root
 
@@ -50,20 +50,20 @@ def test_root_registers_imitation_when_removing_the_legacy_dataprep_command():
 
 
 def test_help_exposes_attached_controls_and_no_workflow_launcher():
-    result = CliRunner().invoke(imitation_app, ["--help"])
+    result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
     for command in ("control", "prepare", "inspect", "visualize", "train"):
         assert command in result.output
-    assert CliRunner().invoke(imitation_app, ["list"]).exit_code == 2
-    assert CliRunner().invoke(imitation_app, ["run"]).exit_code == 2
-    assert CliRunner().invoke(imitation_app, ["control", "--module", "foo"]).exit_code == 2
+    assert CliRunner().invoke(app, ["list"]).exit_code == 2
+    assert CliRunner().invoke(app, ["run"]).exit_code == 2
+    assert CliRunner().invoke(app, ["control", "--module", "foo"]).exit_code == 2
 
 
 def test_control_only_connects_and_detaches(mocker):
-    driver = mocker.patch("dimos.cli.commands.imitation.Dimos.connect").return_value
-    session = mocker.patch("dimos.cli.commands.imitation.ControlSession").return_value
-    ui = mocker.patch("dimos.cli.commands.imitation.ControlApp")
-    result = CliRunner().invoke(imitation_app, ["control"])
+    driver = mocker.patch("dimos.imitation.subcommands.imitation.Dimos.connect").return_value
+    session = mocker.patch("dimos.imitation.subcommands.imitation.ControlSession").return_value
+    ui = mocker.patch("dimos.imitation.subcommands.imitation.ControlApp")
+    result = CliRunner().invoke(app, ["control"])
     assert result.exit_code == 0, result.output
     ui.return_value.run.assert_called_once_with()
     session.close.assert_called_once_with()
@@ -72,9 +72,9 @@ def test_control_only_connects_and_detaches(mocker):
 
 @pytest.mark.parametrize("error", [LookupError("no controls"), ValueError("ambiguous")])
 def test_discovery_errors_close_connection_and_explain_failure(error, mocker):
-    driver = mocker.patch("dimos.cli.commands.imitation.Dimos.connect").return_value
-    mocker.patch("dimos.cli.commands.imitation.ControlSession", side_effect=error)
-    result = CliRunner().invoke(imitation_app, ["control"])
+    driver = mocker.patch("dimos.imitation.subcommands.imitation.Dimos.connect").return_value
+    mocker.patch("dimos.imitation.subcommands.imitation.ControlSession", side_effect=error)
+    result = CliRunner().invoke(app, ["control"])
     assert result.exit_code == 1
     assert str(error) in result.output
     driver.stop.assert_called_once_with()
@@ -91,8 +91,10 @@ def recording(tmp_path):
 
 def test_prepare_uses_saved_schema_not_robot_lookup(recording, tmp_path, mocker):
     output = tmp_path / "dataset"
-    prepare = mocker.patch("dimos.cli.commands.imitation.run_lerobot_dataprep", return_value=output)
-    result = CliRunner().invoke(imitation_app, ["prepare", str(recording), "--output", str(output)])
+    prepare = mocker.patch(
+        "dimos.imitation.subcommands.imitation.run_lerobot_dataprep", return_value=output
+    )
+    result = CliRunner().invoke(app, ["prepare", str(recording), "--output", str(output)])
     assert result.exit_code == 0, result.output
     config = prepare.call_args.args[0]
     assert config.source == str(recording / "recording.mcap")
@@ -121,7 +123,7 @@ def test_prepare_failure_summary_omits_install_log_and_traceback(recording, tmp_
         ),
     )
 
-    result = CliRunner().invoke(imitation_app, ["prepare", str(recording), "--output", str(output)])
+    result = CliRunner().invoke(app, ["prepare", str(recording), "--output", str(output)])
 
     assert result.exit_code == 1
     failure_lines = [line for line in result.stderr.splitlines() if "Preparation failed:" in line]
@@ -159,16 +161,14 @@ def test_prepare_announces_environment_only_when_missing(recording, tmp_path, mo
         "dimos.imitation.dataprep.formats.lerobot.adapter._run_with_progress", side_effect=run
     )
 
-    result = CliRunner().invoke(imitation_app, ["prepare", str(recording), "--output", str(output)])
+    result = CliRunner().invoke(app, ["prepare", str(recording), "--output", str(output)])
 
     assert result.exit_code == 0, result.output
     assert result.stdout == f"Wrote dataset: {output}\n"
 
 
 def test_prepare_rejects_existing_output(recording, tmp_path):
-    result = CliRunner().invoke(
-        imitation_app, ["prepare", str(recording), "--output", str(tmp_path)]
-    )
+    result = CliRunner().invoke(app, ["prepare", str(recording), "--output", str(tmp_path)])
     assert result.exit_code == 2
     assert "already exists" in result.output
 
@@ -182,11 +182,9 @@ def test_prepare_requires_collection_directory_with_schema(source, tmp_path, moc
     (tmp_path / "empty").mkdir()
     (tmp_path / "schema-directory" / "schema.json").mkdir(parents=True)
     output = tmp_path / "dataset"
-    prepare = mocker.patch("dimos.cli.commands.imitation.run_lerobot_dataprep")
+    prepare = mocker.patch("dimos.imitation.subcommands.imitation.run_lerobot_dataprep")
 
-    result = CliRunner().invoke(
-        imitation_app, ["prepare", str(tmp_path / source), "--output", str(output)]
-    )
+    result = CliRunner().invoke(app, ["prepare", str(tmp_path / source), "--output", str(output)])
 
     assert result.exit_code == 2
     assert "Expected a collection directory containing" in unstyle(result.output)
@@ -198,10 +196,10 @@ def test_prepare_requires_collection_directory_with_schema(source, tmp_path, moc
 
 def test_prepare_reports_inaccessible_schema(recording, tmp_path, mocker):
     output = tmp_path / "dataset"
-    prepare = mocker.patch("dimos.cli.commands.imitation.run_lerobot_dataprep")
+    prepare = mocker.patch("dimos.imitation.subcommands.imitation.run_lerobot_dataprep")
     mocker.patch.object(Path, "is_file", side_effect=PermissionError("Permission denied"))
 
-    result = CliRunner().invoke(imitation_app, ["prepare", str(recording), "--output", str(output)])
+    result = CliRunner().invoke(app, ["prepare", str(recording), "--output", str(output)])
 
     message = " ".join(unstyle(result.output).replace("│", "").split())
     assert result.exit_code == 2
@@ -214,10 +212,10 @@ def test_prepare_reports_inaccessible_schema(recording, tmp_path, mocker):
 @pytest.mark.parametrize("flags", [["--json"], ["--json", "--verbose"]])
 def test_inspect_reads_recording_schema(recording, mocker, flags):
     inspect = mocker.patch(
-        "dimos.cli.commands.imitation.inspect_recording",
+        "dimos.imitation.subcommands.imitation.inspect_recording",
         return_value={"episodes": 2, "rate": 30.000210029462686},
     )
-    result = CliRunner().invoke(imitation_app, ["inspect", str(recording), *flags])
+    result = CliRunner().invoke(app, ["inspect", str(recording), *flags])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {"episodes": 2, "rate": 30.000210029462686}
     assert inspect.call_args.args == (recording / "recording.mcap",)
@@ -226,7 +224,7 @@ def test_inspect_reads_recording_schema(recording, mocker, flags):
 @pytest.mark.parametrize("flags", [[], ["--verbose"]])
 def test_inspect_defaults_to_human_output(recording, mocker, flags):
     mocker.patch(
-        "dimos.cli.commands.imitation.inspect_recording",
+        "dimos.imitation.subcommands.imitation.inspect_recording",
         return_value={
             "format": "recording",
             "path": str(recording / "recording.mcap"),
@@ -238,7 +236,7 @@ def test_inspect_defaults_to_human_output(recording, mocker, flags):
             "incomplete_episodes": [],
         },
     )
-    result = CliRunner().invoke(imitation_app, ["inspect", str(recording), *flags])
+    result = CliRunner().invoke(app, ["inspect", str(recording), *flags])
     assert result.exit_code == 0, result.output
     assert "No episodes" in result.output
     assert "1,953" in result.output
@@ -248,9 +246,10 @@ def test_inspect_defaults_to_human_output(recording, mocker, flags):
 @pytest.mark.parametrize("flags", [[], ["--json"], ["--verbose"]])
 def test_inspect_preserves_failure_exit_code(recording, mocker, flags):
     mocker.patch(
-        "dimos.cli.commands.imitation.inspect_recording", side_effect=ValueError("bad payload")
+        "dimos.imitation.subcommands.imitation.inspect_recording",
+        side_effect=ValueError("bad payload"),
     )
-    result = CliRunner().invoke(imitation_app, ["inspect", str(recording), *flags])
+    result = CliRunner().invoke(app, ["inspect", str(recording), *flags])
     assert result.exit_code == 1
     assert "Inspection failed: bad payload" in result.output
 
@@ -265,7 +264,7 @@ def test_inspect_dataset_json_keeps_environment_progress_on_stderr(tmp_path, moc
         ),
     )
 
-    result = CliRunner().invoke(imitation_app, ["inspect", str(tmp_path), "--json"])
+    result = CliRunner().invoke(app, ["inspect", str(tmp_path), "--json"])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"format": "lerobot"}
@@ -286,7 +285,7 @@ def test_inspect_dataset_reports_error_separately_from_install_log(tmp_path, moc
         ),
     )
 
-    result = CliRunner().invoke(imitation_app, ["inspect", str(tmp_path), "--json"])
+    result = CliRunner().invoke(app, ["inspect", str(tmp_path), "--json"])
 
     assert result.exit_code == 1
     assert result.stderr.splitlines()[-1] == (
@@ -301,11 +300,10 @@ def test_train_forwards_arguments_and_exit_code(mocker, monkeypatch, tmp_path):
     monkeypatch.setenv("UV_PYTHON", "3.10")
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/host/env")
     run = mocker.patch(
-        "dimos.cli.commands.imitation.subprocess.run", return_value=mocker.Mock(returncode=17)
+        "dimos.imitation.subcommands.imitation.subprocess.run",
+        return_value=mocker.Mock(returncode=17),
     )
-    result = CliRunner().invoke(
-        imitation_app, ["train", "--policy.type=act", "--dataset.repo_id=local/test"]
-    )
+    result = CliRunner().invoke(app, ["train", "--policy.type=act", "--dataset.repo_id=local/test"])
     assert result.exit_code == 17
     assert "cwd" not in run.call_args.kwargs
     assert "UV_PYTHON" not in run.call_args.kwargs["env"]
@@ -330,7 +328,8 @@ def visualization(tmp_path, monkeypatch, mocker):
     monkeypatch.setattr("dimos.utils.cache._CACHE_LOCK_DIR", tmp_path / "locks")
     monkeypatch.setattr("dimos.utils.cache._CACHE_GATE_PATH", tmp_path / "gate.lock")
     run = mocker.patch(
-        "dimos.cli.commands.imitation.subprocess.run", return_value=mocker.Mock(returncode=0)
+        "dimos.imitation.subcommands.imitation.subprocess.run",
+        return_value=mocker.Mock(returncode=0),
     )
     return dataset, run
 
@@ -340,7 +339,7 @@ def test_visualize_launches_local_viewer(visualization, monkeypatch, flags, epis
     dataset, run = visualization
     monkeypatch.setenv("HF_HUB_OFFLINE", "0")
     monkeypatch.setenv("VIRTUAL_ENV", "/host/venv")
-    result = CliRunner().invoke(imitation_app, ["visualize", dataset.name, *flags])
+    result = CliRunner().invoke(app, ["visualize", dataset.name, *flags])
     assert result.exit_code == 0, result.output
     project = get_project_root() / "native/python/lerobot"
     assert run.call_args.args[0] == [
@@ -375,7 +374,7 @@ def test_visualize_isolates_layouts_for_directories_with_same_basename(visualiza
     (other / "meta" / "info.json").write_text("{}")
     identities = []
     for path in (dataset, other):
-        result = CliRunner().invoke(imitation_app, ["visualize", str(path)])
+        result = CliRunner().invoke(app, ["visualize", str(path)])
         assert result.exit_code == 0, result.output
         command = run.call_args.args[0]
         identities.append(command[command.index("--repo-id") + 1])
@@ -388,7 +387,7 @@ def test_visualize_preserves_identity_across_equivalent_paths_and_episodes(visua
     alias.symlink_to(dataset, target_is_directory=True)
     identities = []
     for path, episode in [(dataset.name, 0), (str(dataset), 0), (str(alias), 1)]:
-        result = CliRunner().invoke(imitation_app, ["visualize", path, "--episode", str(episode)])
+        result = CliRunner().invoke(app, ["visualize", path, "--episode", str(episode)])
         assert result.exit_code == 0, result.output
         command = run.call_args.args[0]
         identities.append(command[command.index("--repo-id") + 1])
@@ -422,7 +421,7 @@ def test_visualize_rejects_invalid_input(visualization, tmp_path, kind, message,
         path = dataset
         flags = ["--episode", "-1"]
     result = CliRunner().invoke(
-        imitation_app,
+        app,
         ["visualize", str(path), *flags],
         env={"FORCE_COLOR": "1" if force_color else None, "NO_COLOR": None if force_color else "1"},
     )
@@ -434,14 +433,14 @@ def test_visualize_rejects_invalid_input(visualization, tmp_path, kind, message,
 def test_visualize_propagates_viewer_failure(visualization):
     dataset, run = visualization
     run.return_value.returncode = 17
-    result = CliRunner().invoke(imitation_app, ["visualize", str(dataset)])
+    result = CliRunner().invoke(app, ["visualize", str(dataset)])
     assert result.exit_code == 17
 
 
 def test_visualize_reports_missing_launcher(visualization):
     dataset, run = visualization
     run.side_effect = FileNotFoundError("uv")
-    result = CliRunner().invoke(imitation_app, ["visualize", str(dataset)])
+    result = CliRunner().invoke(app, ["visualize", str(dataset)])
     assert result.exit_code == 1
     assert "uv" in result.output
 
@@ -449,7 +448,7 @@ def test_visualize_reports_missing_launcher(visualization):
 def test_visualize_can_be_interrupted(visualization):
     dataset, run = visualization
     run.side_effect = KeyboardInterrupt
-    result = CliRunner().invoke(imitation_app, ["visualize", str(dataset)])
+    result = CliRunner().invoke(app, ["visualize", str(dataset)])
     assert result.exit_code == 130
     assert list((dataset.parent / "locks").iterdir()) == []
 
@@ -458,7 +457,7 @@ def test_visualize_can_be_interrupted(visualization):
 def test_visualize_help_does_not_launch_viewer(visualization, force_color):
     _, run = visualization
     result = CliRunner().invoke(
-        imitation_app,
+        app,
         ["visualize", "--help"],
         env={"FORCE_COLOR": "1" if force_color else None, "NO_COLOR": None if force_color else "1"},
     )

@@ -21,7 +21,10 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from dimos.cli.cameracalibrate.cameracalibrate import (
+from dimos.cli.dimos import main as dimos_app
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo as DimosCameraInfo
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.perception.cameracalibrate.cameracalibrate import (
     CalibrationAbortedError,
     DistortionModel,
     app,
@@ -32,9 +35,6 @@ from dimos.cli.cameracalibrate.cameracalibrate import (
     load_frames_from_folder,
     write_camera_info_yaml,
 )
-from dimos.cli.dimos import main as dimos_app
-from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo as DimosCameraInfo
-from dimos.msgs.sensor_msgs.Image import Image
 
 
 def _synthetic_chessboard_gray(
