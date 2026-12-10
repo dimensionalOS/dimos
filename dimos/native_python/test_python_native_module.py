@@ -25,11 +25,9 @@ import sys
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.core.core import rpc as module_rpc
 from dimos.core.global_config import global_config
-from dimos.core.native_module import NativeModuleConfig
+from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.native_python import process as native_python
-from dimos.native_python.module import PythonNativeModule
 from dimos.native_python.process import NativeProcess, rpc
 
 
@@ -65,7 +63,7 @@ class CounterConfig(NativeModuleConfig):
     fail_start: bool = False
 
 
-class Counter(PythonNativeModule):
+class Counter(NativeModule):
     config: CounterConfig
     process_class = CounterProcess
 
@@ -164,24 +162,16 @@ def test_the_sdk_is_standalone_and_py39() -> None:
     assert "from __future__ import annotations" in source
 
 
-class CounterWithItsOwnDescribe(PythonNativeModule):
+class CounterWithItsOwnDescribe(NativeModule):
     config: CounterConfig
     process_class = CounterProcess
-    started_in_python = False
 
-    @module_rpc
+    @rpc
     def describe(self, label: str, digits: int = 2) -> str:
         return f"{label} from the wrapper"
 
-    def start(self) -> None:
-        super().start()
-        # Runs after the process's start hook, so the process already answers.
-        self.started_in_python = self.add(0) == 0
 
-
-def test_a_wrapper_overrides_a_process_rpc_and_keeps_its_own_start(
-    monkeypatch, executable: str, stop_marker: Path
-) -> None:
+def test_a_wrapper_overrides_a_process_rpc(monkeypatch, executable: str, stop_marker: Path) -> None:
     monkeypatch.setattr(global_config, "transport", "zenoh")
     module = CounterWithItsOwnDescribe(
         executable=executable,
@@ -192,7 +182,6 @@ def test_a_wrapper_overrides_a_process_rpc_and_keeps_its_own_start(
     try:
         module.build()
         module.start()
-        assert module.started_in_python
         assert module.describe("x") == "x from the wrapper"
         assert module.add(2) == 2
     finally:

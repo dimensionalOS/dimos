@@ -323,10 +323,10 @@ if __name__ == "__main__":
     GainDemoProcess.main()
 ```
 
-The wrapper is a `PythonNativeModule` that names the class as its `process_class` and gets a forwarding RPC for each `@rpc` method, so it never writes `@native_rpc` stubs:
+The wrapper names the class as its `process_class` and gets a forwarding RPC for each `@rpc` method, so it never writes `@native_rpc` stubs:
 
 ```python skip
-class GainDemo(PythonNativeModule):
+class GainDemo(NativeModule):
     config: GainDemoConfig  # stdin_config = True
     process_class = GainDemoProcess
 ```

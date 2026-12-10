@@ -51,6 +51,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
+from dimos.protocol.encode.cbor import TAG_TUPLE
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
@@ -454,9 +455,10 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
 
     assert rpc == {
         "calls": {"set_gain": address("gain/set_gain")},
-        "start": address("gain/_native_start"),
-        "stop": address("gain/_native_stop"),
+        "start": address("gain/start"),
+        "stop": address("gain/stop"),
         "register": {"channel": None, "kind": "module", "name": "gain"},
+        "tuple_tag": TAG_TUPLE,
     }
 
 
@@ -469,10 +471,10 @@ def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
     }
 
 
-def test_start_and_stop_hooks_reach_every_launch_line(monkeypatch) -> None:
+def test_start_and_stop_reach_every_launch_line(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", instance_name="gain")["rpc"]
-    assert rpc["start"]["name"] == "gain/_native_start"
-    assert rpc["stop"]["name"] == "gain/_native_stop"
+    assert rpc["start"]["name"] == "gain/start"
+    assert rpc["stop"]["name"] == "gain/stop"
 
 
 def _recording_rpc() -> Any:
@@ -488,15 +490,13 @@ def _recording_rpc() -> Any:
     return Recording
 
 
-def test_python_serves_start_and_stop_and_leaves_native_rpcs_to_the_process() -> None:
+def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
     module = StubRpcModule(
         executable=_ECHO, stdin_config=True, instance_name="gain", rpc_transport=_recording_rpc()
     )
     plain = StubBuildModule(executable=_ECHO, instance_name="plain", rpc_transport=_recording_rpc())
     try:
-        # A subclass's own start and stop still run; they call the process's hooks.
-        assert {"gain/start", "gain/stop"} <= set(module.rpc.served)
-        assert "gain/set_gain" not in module.rpc.served
+        assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(module.rpc.served)
         assert {"plain/start", "plain/stop"} <= set(plain.rpc.served)
     finally:
         module.stop()

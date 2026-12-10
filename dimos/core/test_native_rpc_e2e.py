@@ -105,8 +105,8 @@ def test_start_runs_the_rust_start_before_returning(counter: Counter) -> None:
 
 def test_the_stop_rpc_runs_the_rust_stop_and_replies(counter: Counter, stop_marker: Path) -> None:
     counter.add(3)
-    # The stop hook Python's stop() calls: its reply arrives once the Rust stop has run.
-    result, _ = counter.rpc.call_sync("counter/_native_stop", ((), {}))
+    # The stop rpc Python's stop() sends: its reply arrives once the Rust stop has run.
+    result, _ = counter.rpc.call_sync("counter/stop", ((), {}))
     assert result is None
     assert stop_marker.read_text() == "stopped at 3"
 

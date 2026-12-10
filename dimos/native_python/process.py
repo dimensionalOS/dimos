@@ -104,8 +104,6 @@ class NativeProcess:
         self.topics: dict[str, str] = launch["topics"]
         self.config: dict[str, Any] = launch.get("config") or {}
         self.session = zenoh_session(launch.get("session") or {})
-        # The tag dimos wraps every tuple in, sent by the wrapper since this file can't import dimos.
-        self._tuple_tag: int = launch["python"]["tuple_tag"]
         # Every call, and any failure a worker thread reports, reaches the main thread here.
         self._calls: queue.Queue[tuple[str, Any]] = queue.Queue()
 
@@ -150,6 +148,7 @@ class NativeProcess:
             for name, address in addresses.items()
         ]
         self._error_encoding = section["start"]["error_encoding"]
+        self._tuple_tag: int = section["tuple_tag"]
         register = section["register"]
         registration = {"kind": register["kind"], "name": register["name"], "rpcs": served}
         publish_once_heard(self.session, register["channel"], cbor2.dumps(registration))
