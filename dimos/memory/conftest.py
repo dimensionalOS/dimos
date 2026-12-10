@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import sqlite3
+import sys
 import tempfile
 from typing import TYPE_CHECKING, cast
 
@@ -30,11 +31,26 @@ from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from dimos.memory.blobstore.base import BlobStore
     from dimos.memory.store.base import Store
+
+
+@pytest.fixture
+def uninstall(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Make a dimos package look as if it were not installed.
+
+    Hides its registry file and the modules named: their import fails and
+    find_spec() returns None.
+    """
+
+    def hide(package: str, *modules: str) -> None:
+        for name in (f"dimos.registry.{package.removeprefix('dimos-')}", *modules):
+            monkeypatch.setitem(sys.modules, name, None)
+
+    return hide
 
 
 @pytest.fixture

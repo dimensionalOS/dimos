@@ -21,7 +21,7 @@ from typing import NoReturn
 import typer
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
-from dimos.core.packages import missing_package
+from dimos.core.packages import MissingPackageError, name_missing_package
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.external_blueprints import (
     ExternalBlueprintError,
@@ -45,10 +45,6 @@ class OptionalDependencyError(ImportError):
     """A blueprint could not import because an optional dependency is missing."""
 
 
-class MissingPackageError(ModuleNotFoundError):
-    """A registry entry could not import because a dimos package is not installed."""
-
-
 def class_name_to_registry_key(class_name: str) -> str:
     """Convert a CamelCase class name to its kebab-case registry key."""
     s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", class_name)
@@ -65,15 +61,8 @@ def _raise_unknown(name: str, candidates: list[str]) -> NoReturn:
 
 
 def import_registered(module_path: str, entry: str) -> ModuleType:
-    try:
+    with name_missing_package(entry):
         return import_module(module_path)
-    except ModuleNotFoundError as e:
-        package = missing_package(e)
-        if package is None:
-            raise
-        raise MissingPackageError(
-            f"{entry} needs {package}: pip install {package}", name=e.name
-        ) from e
 
 
 def get_blueprint_by_name(name: str) -> Blueprint | MetaBlueprint:

@@ -53,10 +53,6 @@ dimos/mapping/osm/demo_osm.py -> dimos.agents.agent
 dimos/mapping/osm/demo_osm.py -> dimos.agents.mcp.mcp_server
 dimos/mapping/osm/demo_osm.py -> dimos.agents.skills.demo_robot
 dimos/mapping/osm/demo_osm.py -> dimos.agents.skills.osm
-dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.codec
-dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.store
-dimos/memory/cli/render.py -> dimos.mapping.experimental.mesh
-dimos/memory/vis/space/svg.py -> dimos.mapping.pointclouds.occupancy
 dimos/navigation/bench/driver.py -> dimos.simulation.sim_world.world_spec
 dimos/navigation/bench/ground_truth.py -> dimos.simulation.scenes.mjcf
 dimos/navigation/bench/ground_truth.py -> dimos.simulation.scenes.procedural
@@ -261,8 +257,12 @@ dimos/mapping/cli/view.py -> dimos.visualization.rerun.init
 dimos/mapping/experimental/mesh.py -> dimos.visualization.rerun.bridge
 dimos/mapping/ray_tracing/viz.py -> dimos.visualization.rerun.bridge
 dimos/mapping/relocalization/tune.py -> dimos.visualization.rerun.init
+dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.codec
+dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.store
+dimos/memory/cli/render.py -> dimos.mapping.experimental.mesh
 dimos/memory/cli/render.py -> dimos.visualization.rerun.init
 dimos/memory/vis/space/rerun.py -> dimos.visualization.rerun.init
+dimos/memory/vis/space/svg.py -> dimos.mapping.pointclouds.occupancy
 dimos/navigation/global_planner/mls_planner/viz.py -> dimos.visualization.rerun.bridge
 dimos/perception/localize/tools/tool_localize.py -> dimos.visualization.rerun.init
 dimos/simulation/habitat/blueprints.py -> dimos.visualization.rerun.websocket_server
