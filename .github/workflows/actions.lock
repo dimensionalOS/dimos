@@ -77,6 +77,7 @@ workflows:
         - 'astral-sh/setup-uv@v10.2.0'
         - 'denoland/setup-deno@v2.0.5'
         - 'pypa/cibuildwheel@v4.2.1'
+    '.github/workflows/retry-ci.yml': []
     '.github/workflows/runner-health.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/stale.yml':

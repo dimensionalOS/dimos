@@ -14,7 +14,8 @@ on:
 concurrency:
   # Cancels runs from previous pushes in a PR.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  # A retry of an older commit must not cancel CI for a newer push.
+  cancel-in-progress: ${{ github.run_attempt == '1' }}
 
 permissions: {}
 
@@ -1405,11 +1406,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run --project .github/benchmark-analysis python bin/benchmark-analysis data.js --create-issues
 
-  # Cross-job fail-fast: GitHub Actions only fail-fasts within a matrix,
-  # not across sibling jobs. This watcher fires the moment `tests` fails
-  # and cancels the whole workflow run.
+  # Let the first attempt finish so retry-ci sees a failure and can retry the
+  # failed jobs. Cancelling the whole run here would hide that failure.
   fail-fast:
-    if: failure()
+    if: failure() && github.run_attempt != '1'
     needs: [tests]
     runs-on: ubuntu-latest
     permissions:
