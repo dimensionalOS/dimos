@@ -68,6 +68,9 @@ dimos/core/testing.py -> dimos.robot.unitree.type.lidar
 dimos/core/testing.py -> dimos.robot.unitree.type.odometry
 dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.ray_tracing.module
 dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py -> dimos.mapping.voxels.module
+dimos/imitation/collection/blueprint.py -> dimos.hardware.sensors.camera.realsense.camera
+dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.blueprints
+dimos/imitation/collection/blueprint.py -> dimos.teleop.webxr.headset_feed
 dimos/mapping/cli/map.py -> dimos.navigation.go2.loop_closure.pgo
 dimos/mapping/cli/map.py -> dimos.navigation.go2.loop_closure.pgo_map
 dimos/mapping/cli/map.py -> dimos.navigation.go2.loop_closure.premap
@@ -223,6 +226,10 @@ dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.dataprep.
 dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.teleop.webxr.module
 dimos/hardware/sensors/lidar/pointlio/test_wiring.py -> dimos.robot.test_all_blueprints
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
+dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
+dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.module
+dimos/imitation/collection/test_composition.py -> dimos.hardware.sensors.camera.realsense.camera
+dimos/imitation/collection/test_episode_monitor.py -> dimos.teleop.webxr.module
 dimos/manipulation/planning/backends/test_drake.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/planning/backends/test_roboplan.py -> dimos.robot.manipulators.xarm.config
 dimos/manipulation/planning/test_gripper_contact.py -> dimos.robot.manipulators.xarm.config
