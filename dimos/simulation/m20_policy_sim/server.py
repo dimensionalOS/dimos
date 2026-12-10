@@ -134,7 +134,8 @@ class Session:
             if op == 1:
                 # kp, q, kd, dq, tau: one f64 per joint each
                 v = np.frombuffer(recv_exact(conn, 5 * JOINTS * 8), "<f8").reshape(5, JOINTS)
-                self.world.step(JointCommand(*(row.copy() for row in v)))
+                kp, q, kd, dq, tau = (row.copy() for row in v)
+                self.world.step(JointCommand(kp, q, kd, dq, tau))
                 self.ticks += 1
                 conn.sendall(self.state())
             elif op == 2:

@@ -28,6 +28,7 @@ The vendor driver can keep running: the sockets share the ports and multicast de
 
 from __future__ import annotations
 
+import ipaddress
 from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
@@ -36,12 +37,12 @@ import requests
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
-from dimos.hardware.sensors.lidar.livox.net import resolve_host_ip
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.spec import perception
+from dimos.utils.generic import get_local_ips
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -151,6 +152,27 @@ def soft_reset(lidar_ip: str, timeout_s: float) -> None:
         # reset mid-answer: the request was taken. Refused (nothing listening) never reached the lidar.
         if "refused" in str(error).lower():
             raise
+
+
+def resolve_host_ip(lidar_ip: str, configured: str | None, *, label: str) -> str:
+    """``configured`` when it is a local address, else the local NIC on the lidar's /24; RuntimeError when there is none.
+
+    No bind test: the Airy's sockets share their ports with the vendor driver.
+    """
+    local_ips = [ip for ip, _iface in get_local_ips()]
+    if configured and configured in local_ips:
+        return configured
+    try:
+        lidar_net = ipaddress.IPv4Network(f"{lidar_ip}/24", strict=False)
+        on_subnet = [ip for ip in local_ips if ipaddress.IPv4Address(ip) in lidar_net]
+    except ValueError:
+        on_subnet = []
+    if not on_subnet:
+        raise RuntimeError(
+            f"{label}: no local address on {lidar_ip}'s subnet (local: {', '.join(local_ips) or 'none'}); "
+            "bring up the lidar NIC or set host_ip"
+        )
+    return on_subnet[0]
 
 
 def _resolved_host_ip(config: AiryConfig) -> str | None:
