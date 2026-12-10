@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from math import inf
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from dimos.memory.codecs.json import JsonCodec
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.lz4 import Lz4Codec
 from dimos.memory.store.mcap import InvalidMcapError, McapStore
+from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.std_msgs.String import String as LcmString
@@ -38,6 +40,7 @@ from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
 mcap_writer = pytest.importorskip("mcap.writer", reason="mcap not installed")
+mcap_reader = pytest.importorskip("mcap.reader", reason="mcap not installed")
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -719,3 +722,74 @@ def test_size_leaves_out_a_channel_record_between_messages(tmp_path: Path) -> No
     with McapStore(path=str(path)) as store:
         assert store.stream("first").size_bytes() == 3
         assert store.stream("second").size_bytes() == 3
+
+
+def _write_ticks(path: Path, times: list[tuple[int, int]], metadata: dict[str, str]) -> None:
+    """A codecless ``ticks`` channel with one message per (log time, publish time), in ns."""
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output)
+        writer.start(profile="dimos", library="test")
+        channel_id = writer.register_channel(
+            topic="ticks", message_encoding="raw", schema_id=0, metadata=metadata
+        )
+        for log_time, publish_time in times:
+            writer.add_message(
+                channel_id=channel_id, log_time=log_time, publish_time=publish_time, data=b"tick"
+            )
+        writer.finish()
+
+
+def test_time_bound_stops_the_read_of_a_log_time_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "long.mcap"
+    _write_ticks(path, [(second * 10**9, second * 10**9) for second in range(50)], {})
+    read: list[int] = []  # log time of every message the mcap reader hands out
+    iter_messages = mcap_reader.SeekingReader.iter_messages
+
+    def recording(reader: Any, *args: Any, **kwargs: Any) -> Any:
+        for item in iter_messages(reader, *args, **kwargs):
+            read.append(item[2].log_time)
+            yield item
+
+    monkeypatch.setattr(mcap_reader.SeekingReader, "iter_messages", recording)
+
+    with McapStore(path=str(path)) as store:
+        ticks: Stream[bytes] = store.stream("ticks")
+        window = [(obs.id, obs.ts) for obs in ticks.time_range(-inf, 3.0)]
+        assert window == [(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)]
+        assert [obs.ts for obs in ticks.before(3.0)] == [0.0, 1.0, 2.0]
+        assert max(read) == 3 * 10**9
+
+        # A reversed read is not cut short, so ids still count back from the last message.
+        newest = ticks.time_range(-inf, 3.0).last()
+        assert (newest.id, newest.ts) == (3, 3.0)
+
+
+def test_time_bound_keeps_matches_that_round_onto_it(tmp_path: Path) -> None:
+    path = tmp_path / "epoch.mcap"
+    base = 1_780_097_576_471_363_500
+    _write_ticks(path, [(base + step * 50, 0) for step in range(-8, 9)], {})
+    bound = base / 1e9
+
+    with McapStore(path=str(path)) as store:
+        ticks: Stream[bytes] = store.stream("ticks")
+        # A float second holds about 238 ns at this scale: ids 9 to 12 were logged up to
+        # 200 ns after the bound and still carry its timestamp.
+        whole = [obs.id for obs in ticks if obs.ts <= bound]
+        assert whole == list(range(13))
+        assert [obs.id for obs in ticks.time_range(-inf, bound)] == whole
+
+
+def test_time_bound_reads_a_publish_time_channel_whole(tmp_path: Path) -> None:
+    path = tmp_path / "late.mcap"
+    # The last message was published inside the window and logged after one outside it.
+    _write_ticks(
+        path,
+        [(1 * 10**9, 1 * 10**9), (5 * 10**9, 5 * 10**9), (6 * 10**9, 2 * 10**9)],
+        {"dimos.observation_time": "publish_time"},
+    )
+
+    with McapStore(path=str(path)) as store:
+        ticks: Stream[bytes] = store.stream("ticks")
+        assert [obs.ts for obs in ticks.time_range(-inf, 3.0)] == [1.0, 2.0]
