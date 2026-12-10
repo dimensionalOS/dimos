@@ -249,7 +249,7 @@ _ALSO_BUILT_FROM = {"dimos-module-macros": ("dimos/messages",)}
 
 
 def _crate_trees(name: str) -> tuple[str, ...]:
-    """The repo-relative directories a crate of this repository is built from; empty for an unknown crate."""
+    """The repo-relative directories a crate of this repository is built from. Empty for an unknown crate."""
     subdir = _crate_dirs().get(name)
     return (subdir, *_ALSO_BUILT_FROM.get(name, ())) if subdir else ()
 

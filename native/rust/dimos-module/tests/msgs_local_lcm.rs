@@ -71,7 +71,7 @@ fn local_messages_round_trip() {
 }
 
 #[test]
-fn dimos_types_they_include_are_dimos_modules() {
+fn dimos_types_they_include_come_from_dimos_module() {
     let header: dimos_module::lcm_msgs::std_msgs::Header = route().waypoints[0].header.clone();
     assert_eq!(header.frame_id, "map");
     let _pose: dimos_module::lcm_msgs::geometry_msgs::Pose = Waypoint::default().pose;
