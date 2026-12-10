@@ -18,7 +18,7 @@
 ``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
 voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
 (``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
-locations and docks to charge; "stop" ends it). ``sim`` drives the simulated walking
+locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out). ``sim`` drives the simulated walking
 M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against
 it (``dimos nav-bench`` runs it).
 
@@ -364,7 +364,14 @@ _m20_real = autoconnect(
         attempt_every_sweeps=10,
     ),
     # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
-    Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+    ChoiceAtom(
+        name="M20Orchestrator",
+        default="on",
+        choices={
+            "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+            "off": autoconnect(),
+        },
+    ),
 ).global_config(
     n_workers=5,
     transport="zenoh",

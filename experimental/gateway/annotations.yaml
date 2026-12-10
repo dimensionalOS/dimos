@@ -578,6 +578,8 @@ robots:
           - module: premapmodule
             field: map_file
             label: Premap (.db/.mcap)
+            placeholder: /var/opt/robot/data/recordings/controller/controller_1794171225.mcap
+            docs: The saved map the robot relocalizes in and whose named locations the patrol visits.
           choices: &choices_M20Mode
             M20Mode:
               label: Robot
@@ -586,6 +588,12 @@ robots:
                 real: {label: Real M20}
                 sim: {label: Simulation}
                 sim-bench: {label: Nav-bench case, description: One nav-bench case against the simulated M20.}
+            M20Orchestrator:
+              label: Patrol
+              description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low). Real M20 only.
+              options:
+                'on': {label: Patrol}
+                'off': {label: No patrol}
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.

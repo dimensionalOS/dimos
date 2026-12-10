@@ -425,3 +425,16 @@ def test_the_patrol_waits_idle_for_a_patrol_request() -> None:
     assert [(t.on, t.if_, t.goto) for t in idle.transitions] == [
         ("Orchestrator.orchestrator_request", "request == 'patrol'", "Mission")
     ]
+
+
+def test_the_patrol_is_a_choice_on_by_default() -> None:
+    """M20Orchestrator=off leaves the patrol out; the default (and on) includes it."""
+
+    def has_orchestrator(choices: dict[str, str]) -> bool:
+        return any(
+            atom.module is Orchestrator for atom in m20.solidify(choices=choices).active_blueprints
+        )
+
+    assert has_orchestrator({"M20Mode": "real"})
+    assert has_orchestrator({"M20Mode": "real", "M20Orchestrator": "on"})
+    assert not has_orchestrator({"M20Mode": "real", "M20Orchestrator": "off"})
