@@ -17,14 +17,14 @@ from types import SimpleNamespace
 
 from typer.testing import CliRunner
 
-from dimos.cli import hardware_cli
-from dimos.cli.hardware import a1z as a1z_cli
+from dimos.cli.dimos import main
+from dimos.robot.manipulators.subcommands.hardware import a1z as a1z_cli
 
 runner = CliRunner()
 
 
 def test_hardware_namespace_exposes_a1z_diagnostics_and_configuration() -> None:
-    result = runner.invoke(hardware_cli.app, ["a1z", "--help"])
+    result = runner.invoke(main, ["hardware", "a1z", "--help"])
 
     assert result.exit_code == 0, result.output
     assert "doctor" in result.output

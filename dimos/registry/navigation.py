@@ -34,4 +34,6 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "nav-bench": "dimos.navigation.subcommands.nav_bench",
+}
