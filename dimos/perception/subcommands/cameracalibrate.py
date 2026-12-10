@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The cameracalibrate command; the implementation lives in dimos.cli.cameracalibrate."""
+"""The cameracalibrate command; the implementation lives in dimos.perception.cameracalibrate."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from click import ClickException
 import typer
 
 
-def cameracalibrate(
+def main(
     source: str = typer.Option(..., "--source", help="Frame source: webcam, folder, or topic"),
     device_index: int = typer.Option(0, "--device-index", help="Webcam device index"),
     images: Path | None = typer.Option(
@@ -64,7 +64,10 @@ def cameracalibrate(
 ) -> None:
     """Calibrate camera intrinsics and write ROS CameraInfo YAML."""
     # Load the numpy-based implementation only when this command is used.
-    from dimos.cli.cameracalibrate.cameracalibrate import CalibrationAbortedError, run_calibration
+    from dimos.perception.cameracalibrate.cameracalibrate import (
+        CalibrationAbortedError,
+        run_calibration,
+    )
 
     if preview_out is not None and out is None:
         raise typer.BadParameter("preview output requires --out")

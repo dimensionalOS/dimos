@@ -20,7 +20,7 @@ from pathlib import Path
 
 import typer
 
-data_app = typer.Typer(help="Dimensional cloud data", no_args_is_help=True)
+app = typer.Typer(help="Dimensional cloud data", no_args_is_help=True)
 
 _SINCE_UNITS = {"m": 60, "h": 3600, "d": 86400}
 
@@ -31,7 +31,7 @@ def _since_s(s: str | None) -> float | None:
     return float(s[:-1]) * _SINCE_UNITS[s[-1]] if s[-1] in _SINCE_UNITS else float(s)
 
 
-@data_app.command()
+@app.command()
 def upload(
     path: Path | None = typer.Argument(None, help="Recording or file; default: newest recording"),
     robot: str | None = typer.Option(None, "--robot", help="Robot id for attribution"),
@@ -46,7 +46,7 @@ def upload(
     cli.upload(path, robot, kind, _since_s(since), chunk)
 
 
-@data_app.command("ls")
+@app.command("ls")
 def data_ls() -> None:
     """List cloud uploads: interactive browser on a terminal, plain table when piped."""
     from dimos.cloud import cli
@@ -54,7 +54,7 @@ def data_ls() -> None:
     cli.ls()
 
 
-@data_app.command()
+@app.command()
 def pull(
     upload_id: str | None = typer.Argument(None, help="Id or prefix from `ls`; default: newest"),
     dest: Path | None = typer.Option(None, "--dest"),
@@ -64,14 +64,14 @@ def pull(
     cli.pull(upload_id, dest)
 
 
-@data_app.command("status")
+@app.command("status")
 def data_status(upload_id: str) -> None:
     from dimos.cloud import cli
 
     cli.status(upload_id)
 
 
-@data_app.command()
+@app.command()
 def quota() -> None:
     from dimos.cloud import cli
 

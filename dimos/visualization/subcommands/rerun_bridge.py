@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The rerun-bridge command; the implementation lives in dimos.visualization.rerun."""
+"""`dimos rerun-bridge`; the implementation lives in dimos.visualization.rerun."""
 
 from __future__ import annotations
 
@@ -22,8 +22,11 @@ import typer
 
 from dimos.core.global_config import global_config
 
+app = typer.Typer()
 
-def rerun_bridge_cmd(
+
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def main(
     ctx: typer.Context,
     options: list[str] | None = typer.Argument(
         None, help="Bridge settings, e.g. --rerun-open web --memory-limit 4GB"

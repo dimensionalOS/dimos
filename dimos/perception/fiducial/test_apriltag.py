@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from dimos.cli.apriltag import (
+from dimos.perception.fiducial.apriltag import (
     TagRequest,
     _grid_layout,
     display_color,

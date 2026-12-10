@@ -33,4 +33,10 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "data": "dimos.cloud.subcommands.data",
+    "evals": "dimos.evals.subcommands.evals",
+    "login": "dimos.cloud.subcommands.login",
+    "logout": "dimos.cloud.subcommands.logout",
+    "whoami": "dimos.cloud.subcommands.whoami",
+}

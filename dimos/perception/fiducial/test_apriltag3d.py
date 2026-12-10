@@ -19,8 +19,8 @@ import numpy as np
 import pytest
 import trimesh
 
-from dimos.cli.apriltag import cell_matrix
-from dimos.cli.apriltag3d import (
+from dimos.perception.fiducial.apriltag import cell_matrix
+from dimos.perception.fiducial.apriltag3d import (
     TagParts,
     build_tag_meshes,
     generate_3d,

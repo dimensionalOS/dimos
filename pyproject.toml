@@ -185,7 +185,7 @@ lcmspy = "dimos.cli.spy.run_spy:lcm_main"
 agentspy = "dimos.agents.agentspy.agentspy:main"
 humancli = "dimos.agents.humancli.humanclianim:main"
 dimos = "dimos.cli.entry:main"
-rerun-bridge = "dimos.cli.entry:rerun_bridge"
+rerun-bridge = "dimos.visualization.rerun.entry:main"
 doclinks = "dimos.cli.doclinks:main"
 dtop = "dimos.cli.dtop:main"
 

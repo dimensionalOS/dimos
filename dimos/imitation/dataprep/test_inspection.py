@@ -18,7 +18,7 @@ from io import StringIO
 import pytest
 from rich.console import Console
 
-from dimos.cli.imitation_inspect import print_inspection
+from dimos.imitation.dataprep.inspection import print_inspection
 
 
 @pytest.fixture

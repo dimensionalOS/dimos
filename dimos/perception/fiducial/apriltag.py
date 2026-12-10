@@ -351,7 +351,7 @@ class TagRequest:
     """One `dimos apriltag` invocation: what to generate, and where it goes.
 
     Holds the whole configuration so the CLI stays a thin adapter — it declares the flags,
-    hands them over, and prints what comes back. `dimos.cli.apriltag3d` is imported
+    hands them over, and prints what comes back. `dimos.perception.fiducial.apriltag3d` is imported
     lazily, so a PDF-only run never pulls in the mesh stack.
     """
 
@@ -417,7 +417,11 @@ class TagRequest:
         return rows if not self.three_d else rows + self._describe_3d()
 
     def _describe_3d(self) -> list[tuple[str, str]]:
-        from dimos.cli.apriltag3d import hole_spacing_mm, plate_footprint_mm, plate_size_mm
+        from dimos.perception.fiducial.apriltag3d import (
+            hole_spacing_mm,
+            plate_footprint_mm,
+            plate_size_mm,
+        )
 
         plate = plate_size_mm(self.family, self.size_mm, self.margin_cells)
         width, height = plate_footprint_mm(plate, self.hole_dia_mm, self.mounted)
@@ -473,7 +477,7 @@ class TagRequest:
             )
         ]
         if out_dir is not None:
-            from dimos.cli.apriltag3d import generate_3d
+            from dimos.perception.fiducial.apriltag3d import generate_3d
 
             written += generate_3d(
                 self.ids,
