@@ -38,7 +38,6 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field
 
-from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.nav_msgs.Odometry import Odometry
@@ -150,14 +149,6 @@ class PointLio(NativeModule, perception.Lidar, perception.Odometry):
     lidar: Out[PointCloud2]
     odometry: Out[Odometry]
     tf: Out[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-
-    @rpc
-    def stop(self) -> None:
-        super().stop()
 
 
 # Verify protocol port compliance (mypy will flag missing ports)
