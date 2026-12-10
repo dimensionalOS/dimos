@@ -27,23 +27,23 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out, RemoteOut
 from dimos.core.testing import MockRobotClient
 from dimos.core.transport import LCMTransport, pLCMTransport
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.encode.cbor import decode, encode
-from dimos.robot.unitree.type.odometry import Odometry
 from dimos.utils.testing.waiting import wait_until
 
 
 class OdometryPublisher(Module):
-    odometry: Out[Odometry]
+    odometry: Out[PoseStamped]
 
     @rpc
-    def publish(self, odom: Odometry) -> None:
+    def publish(self, odom: PoseStamped) -> None:
         self.odometry.publish(odom)
 
 
 class SubscriberBase(Module):
-    sub1_msgs: list[Odometry]
-    sub2_msgs: list[Odometry]
+    sub1_msgs: list[PoseStamped]
+    sub2_msgs: list[PoseStamped]
 
     def __init__(self, **kwargs: Any) -> None:
         self.sub1_msgs = []
@@ -88,7 +88,7 @@ class SubscriberBase(Module):
 
 
 class ClassicSubscriber(SubscriberBase):
-    odom: In[Odometry]
+    odom: In[PoseStamped]
     unsub: Callable[[], None] | None = None
     unsub2: Callable[[], None] | None = None
 
@@ -111,7 +111,7 @@ class ClassicSubscriber(SubscriberBase):
 
 
 class RXPYSubscriber(SubscriberBase):
-    odom: In[Odometry]
+    odom: In[PoseStamped]
     unsub: Callable[[], None] | None = None
     unsub2: Callable[[], None] | None = None
 
@@ -184,7 +184,7 @@ def test_subscription(dimos, subscriber_class) -> None:
     robot = dimos.deploy(MockRobotClient)
 
     robot.lidar.transport = SpyLCMTransport("/lidar", PointCloud2)
-    robot.odometry.transport = SpyLCMTransport("/odom", Odometry)
+    robot.odometry.transport = SpyLCMTransport("/odom", PoseStamped)
     robot.mov.transport = pLCMTransport("/mov")
 
     subscriber = dimos.deploy(subscriber_class)
@@ -223,7 +223,7 @@ def test_subscription(dimos, subscriber_class) -> None:
 @pytest.fixture
 def odometry_publisher(dimos):
     publisher = dimos.deploy(OdometryPublisher)
-    with SpyLCMTransport("/test_get_next/odom", Odometry) as transport:
+    with SpyLCMTransport("/test_get_next/odom", PoseStamped) as transport:
         publisher.odometry.transport = transport
         publisher.start()
         yield publisher
@@ -237,7 +237,7 @@ def test_get_next(dimos, odometry_publisher) -> None:
     # get_next's timeout on a loaded runner. Publish only what we test.
     with ThreadPoolExecutor(max_workers=1) as executor:
         for x in (1.0, 2.0):
-            expected = Odometry(position=[x, 0.0, 0.0], ts=x, frame_id="world")
+            expected = PoseStamped(position=[x, 0.0, 0.0], ts=x, frame_id="world")
             received = executor.submit(subscriber.get_next)
             wait_until(lambda: subscriber.active_subscribers() == 1, timeout=5.0)
             assert not received.done()
@@ -245,7 +245,7 @@ def test_get_next(dimos, odometry_publisher) -> None:
             odometry_publisher.publish(expected)
 
             odom = received.result(timeout=5.0)
-            assert isinstance(odom, Odometry)
+            assert isinstance(odom, PoseStamped)
             assert odom == expected
             assert odom.ts == expected.ts
             assert odom.frame_id == expected.frame_id
@@ -257,7 +257,7 @@ def test_hot_getter(dimos) -> None:
     robot = dimos.deploy(MockRobotClient)
 
     robot.lidar.transport = SpyLCMTransport("/lidar", PointCloud2)
-    robot.odometry.transport = SpyLCMTransport("/odom", Odometry)
+    robot.odometry.transport = SpyLCMTransport("/odom", PoseStamped)
     robot.mov.transport = pLCMTransport("/mov")
 
     subscriber = dimos.deploy(RXPYSubscriber)
@@ -271,7 +271,7 @@ def test_hot_getter(dimos) -> None:
     odom = subscriber.get_hot()
     subscriber.stop_hot_getter()
 
-    assert isinstance(odom, Odometry)
+    assert isinstance(odom, PoseStamped)
     time.sleep(0.3)
 
     # there are no subs
@@ -282,7 +282,7 @@ def test_hot_getter(dimos) -> None:
     time.sleep(0.3)
 
     next_odom = subscriber.get_hot()
-    assert isinstance(next_odom, Odometry)
+    assert isinstance(next_odom, PoseStamped)
     assert next_odom != odom
     subscriber.stop_hot_getter()
 
@@ -309,13 +309,13 @@ def test_out_publish_reaches_subscribers_after_one_unsubscribes_mid_publish() ->
 
 def test_module_stream_crosses_processes_as_a_remote_handle() -> None:
     owner = SimpleNamespace(ref=Actor(None, None, worker_id=1, module_id=2))
-    out = Out(Odometry, "odom", owner=owner)
+    out = Out(PoseStamped, "odom", owner=owner)
     remote = decode(encode(out))
     assert type(remote) is RemoteOut
-    assert remote.type is Odometry and remote.name == "odom"
+    assert remote.type is PoseStamped and remote.name == "odom"
     assert (remote.owner._worker_id, remote.owner._module_id) == (1, 2)
     assert remote.transport is None
 
     # encode() turns whatever a hook raises into a TypeError that names the path.
     with pytest.raises(TypeError, match=r"In at value: .*owner ref"):
-        encode(In(Odometry, "odom"))
+        encode(In(PoseStamped, "odom"))
