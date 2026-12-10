@@ -24,6 +24,7 @@ from dimos.imitation.dataprep.schema import FeatureSpec
 from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.manipulators.damiao.damiao_blueprint import robot_cameras
 from dimos.robot.manipulators.dual_openyam.blueprints.teleop import build_dual_openyam_webxr
 from dimos.robot.manipulators.dual_openyam.joints import DUAL_OPENYAM_JOINTS
 
@@ -74,23 +75,28 @@ dual_openyam_quest_collection = autoconnect(
     collect(profile=_profile),
     EpisodeMonitorModule.blueprint(instance_name="episodes"),
     build_dual_openyam_webxr(visualization=ViserVisualizationConfig(host="0.0.0.0")),
-    WebcamModule.blueprint(
-        instance_name="left_wrist",
-        hardware=WebcamConfig(camera_index=0, fps=30, frame_id_prefix="left_wrist_image"),
-        frame_id="left_wrist_camera_link",
+    robot_cameras(
+        autoconnect(
+            WebcamModule.blueprint(
+                instance_name="left_wrist",
+                hardware=WebcamConfig(camera_index=0, fps=30, frame_id_prefix="left_wrist_image"),
+                frame_id="left_wrist_camera_link",
+            ),
+            WebcamModule.blueprint(
+                instance_name="right_wrist",
+                hardware=WebcamConfig(camera_index=1, fps=30, frame_id_prefix="right_wrist_image"),
+                frame_id="right_wrist_camera_link",
+            ),
+        ).remappings(
+            [
+                ("left_wrist", "color_image", "left_wrist_image"),
+                ("left_wrist", "camera_info", "left_wrist_camera_info"),
+                ("left_wrist", "tf", "left_wrist_tf"),
+                ("right_wrist", "color_image", "right_wrist_image"),
+                ("right_wrist", "camera_info", "right_wrist_camera_info"),
+                ("right_wrist", "tf", "right_wrist_tf"),
+            ]
+        ),
+        streams={f"{side}_wrist_color_image": f"{side}_wrist_image" for side in ("left", "right")},
     ),
-    WebcamModule.blueprint(
-        instance_name="right_wrist",
-        hardware=WebcamConfig(camera_index=1, fps=30, frame_id_prefix="right_wrist_image"),
-        frame_id="right_wrist_camera_link",
-    ),
-).remappings(
-    [
-        ("left_wrist", "color_image", "left_wrist_image"),
-        ("left_wrist", "camera_info", "left_wrist_camera_info"),
-        ("left_wrist", "tf", "left_wrist_tf"),
-        ("right_wrist", "color_image", "right_wrist_image"),
-        ("right_wrist", "camera_info", "right_wrist_camera_info"),
-        ("right_wrist", "tf", "right_wrist_tf"),
-    ]
 )

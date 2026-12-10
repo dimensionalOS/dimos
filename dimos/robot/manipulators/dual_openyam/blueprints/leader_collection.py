@@ -22,6 +22,7 @@ from dimos.imitation.collection.recorder import collect
 from dimos.imitation.dataprep.schema import FeatureSpec
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.manipulators.damiao.damiao_blueprint import robot_cameras
 from dimos.robot.manipulators.dual_openyam.blueprints.leader_teleop import (
     dual_openyam_leader_teleop,
 )
@@ -95,5 +96,7 @@ learning_collect_leader_dual_openyam = autoconnect(
     collect(profile=dual_openyam_leader_collection_profile()),
     EpisodeMonitorModule.blueprint(instance_name="episodes"),
     dual_openyam_leader_teleop,
-    *[dual_openyam_collection_camera(name) for name in DUAL_OPENYAM_CAMERAS],
+    robot_cameras(
+        autoconnect(*[dual_openyam_collection_camera(name) for name in DUAL_OPENYAM_CAMERAS])
+    ),
 )

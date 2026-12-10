@@ -15,11 +15,14 @@
 """Coordinator types and explicit composition helpers for Damiao deployments.
 
 Blueprints wire a coordinator and a connection themselves with ``autoconnect``,
-exactly like the xArm ones. The only shared helpers are the two declarations
-that must agree with the connection: the simulation swap and the stream remaps.
+exactly like the xArm ones. The only shared helpers are the declarations that
+must agree with the connection: the simulation swaps of the connection and the
+cameras, and the stream remaps.
 """
 
 from __future__ import annotations
+
+from collections.abc import Mapping
 
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection.mock_joint_connection import MockJointConnection
@@ -36,6 +39,9 @@ from dimos.robot.manipulators.common.coordinators import ArmTwistCoordinator
 from dimos.robot.manipulators.damiao.connection import DamiaoConnection
 from dimos.robot.manipulators.damiao.robot import DamiaoRobot, MujocoScene
 from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
+
+# The name MujocoSimModule runs under, which apps and config look for.
+SIM_INSTANCE = "mujocosimmodule"
 
 
 class DamiaoCoordinator(ControlCoordinator):
@@ -134,8 +140,7 @@ def _mujoco_connection(
     return autoconnect(
         MujocoArmConnection.blueprint(**declaration.model_dump()),
         DamiaoMujocoSim.blueprint(
-            # The name MujocoSimModule runs under, which apps and config look for.
-            instance_name="mujocosimmodule",
+            instance_name=SIM_INSTANCE,
             robot_mjcf=scene.robot,
             robot_meshdir=scene.meshdir,
             scene_xml=scene.world,
@@ -144,7 +149,32 @@ def _mujoco_connection(
             headless=True,
             enable_color=False,
             enable_depth=False,
+            # The colour stream the rig's camera blueprints ask of each D405.
+            cameras=list(scene.cameras),
+            width=640,
+            height=480,
+            fps=30,
         ),
+    )
+
+
+def robot_cameras(
+    cameras: Blueprint | MetaBlueprint, streams: Mapping[str, str] | None = None
+) -> Blueprint | MetaBlueprint:
+    """The real camera modules, or under ``--simulation`` none: the MuJoCo sim renders them.
+
+    The sim publishes each camera of the robot's ``MujocoScene`` on
+    ``<name>_color_image`` and ``<name>_camera_info``.
+
+    Args:
+        cameras: The camera modules on the real robot.
+        streams: Sim ports renamed to the streams these cameras publish on,
+            e.g. ``{"left_wrist_color_image": "left_wrist_image"}``.
+    """
+    if not global_config.simulation:
+        return cameras
+    return autoconnect().remappings(
+        [(SIM_INSTANCE, port, stream) for port, stream in (streams or {}).items()]
     )
 
 

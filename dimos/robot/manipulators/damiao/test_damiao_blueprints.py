@@ -14,6 +14,8 @@
 
 """Every retained entry uses one connection and one consistent deployed schema."""
 
+from typing import get_type_hints
+
 import mujoco
 import pytest
 
@@ -21,7 +23,11 @@ from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.contract.limits import movable_joints
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionStatus
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.global_config import global_config
+from dimos.core.stream import Out
+from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.robot.all_blueprints import all_blueprints
@@ -30,6 +36,8 @@ from dimos.robot.manipulators.damiao.connection import (
     DamiaoConnection,
     zero_stiffness_joints,
 )
+from dimos.robot.manipulators.damiao.damiao_blueprint import robot_cameras
+from dimos.robot.manipulators.damiao.mujoco_sim import DamiaoMujocoSim
 from dimos.robot.manipulators.dual_makermods_metal.blueprints.basic import (
     dual_makermods_metal_planner_coordinator,
 )
@@ -37,6 +45,14 @@ from dimos.robot.manipulators.dual_openyam.blueprints.basic import (
     coordinator_dual_openyam,
     dual_openyam_control,
     dual_openyam_planner_coordinator,
+)
+from dimos.robot.manipulators.dual_openyam.blueprints.leader_collection import (
+    DUAL_OPENYAM_CAMERAS,
+    dual_openyam_collection_camera,
+    dual_openyam_leader_collection_profile,
+)
+from dimos.robot.manipulators.dual_openyam.blueprints.leader_teleop import (
+    dual_openyam_leader_control,
 )
 from dimos.robot.manipulators.dual_openyam.blueprints.teleop import teleop_webxr_dual_openyam
 from dimos.robot.manipulators.dual_openyam.config import DUAL_OPENYAM
@@ -184,6 +200,21 @@ def test_simulation_runs_dual_openyam_in_mujoco(mocker):
     actuated = [model.joint(model.actuator_trnid[index, 0]).name for index in range(model.nu)]
     declaration = ConnectionConfig.model_validate(connection.kwargs)
     assert actuated == [joint.name for joint in movable_joints(declaration.model)]
+
+
+@pytest.mark.self_hosted
+def test_simulation_renders_the_collection_cameras_on_their_streams(mocker):
+    mocker.patch.object(global_config, "simulation", "mujoco")
+    cameras = autoconnect(*[dual_openyam_collection_camera(name) for name in DUAL_OPENYAM_CAMERAS])
+    blueprint = autoconnect(dual_openyam_leader_control(), robot_cameras(cameras)).solidify()
+    assert not any(atom.module is RealSenseCamera for atom in blueprint.blueprints)
+    [sim] = [atom for atom in blueprint.blueprints if atom.module is DamiaoMujocoSim]
+    # The recorder takes each camera from the stream the real D405 published on.
+    profile = dual_openyam_leader_collection_profile()
+    recorded = {spec.stream for spec in profile.observations.values() if spec.message_type is Image}
+    assert recorded == {f"{name}_color_image" for name in sim.kwargs["cameras"]}
+    ports = get_type_hints(DamiaoMujocoSim)
+    assert all(ports[stream] == Out[Image] for stream in recorded)
 
 
 def test_blueprint_composition_is_coordinator_connection_and_remaps():
