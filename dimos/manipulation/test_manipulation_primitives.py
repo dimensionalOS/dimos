@@ -34,6 +34,7 @@ from dimos.manipulation.manipulation_spec import (
 )
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
+from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.enums import PlanningStatus
 from dimos.manipulation.planning.spec.models import GeneratedPlan
@@ -110,6 +111,45 @@ def test_move_linear_uses_world_relative_target_and_default_speed(
     assert generate.call_args.kwargs["check_collision"] is True
     assert generate.call_args.kwargs["speed_scale"] == pytest.approx(0.5)
     execute.assert_called_once_with(blocking=False, timeout=None, plan_id=generated.plan_id)
+
+
+def _linear_move_ending_at(module_factory, mocker: MockerFixture, end: float):
+    """move_linear on a module whose j0 keeps out of (-0.1, 0.1), the path ending at ``end``."""
+    module = module_factory()
+    _set_groups(module, _model())
+    module.config.kinematics = PinkKinematicsConfig(joint_keep_out={"j0": (-0.1, 0.1)})
+    module._backend = MagicMock()
+    plan = _plan()
+    plan.trajectory.points[-1] = TrajectoryPoint(positions=[end], time_from_start=1.0)
+    module._backend.plan_cartesian.return_value = plan
+    mocker.patch.object(
+        module,
+        "_resolve_group_plan_start",
+        return_value=(MagicMock(), JointState(name=["j0"], position=[0.3])),
+    )
+    execute = mocker.patch.object(
+        module, "execute", return_value=ExecutionResult(ExecutionStatus.ACCEPTED)
+    )
+    return module.move_linear(dz=-0.05, blocking=False), execute
+
+
+def test_move_linear_refuses_a_path_ending_in_a_keep_out_band(
+    module_factory, mocker: MockerFixture
+) -> None:
+    result, execute = _linear_move_ending_at(module_factory, mocker, end=0.02)
+
+    assert not result.succeeded
+    assert "keep-out" in result.plan.message
+    execute.assert_not_called()
+
+
+def test_move_linear_runs_a_path_ending_outside_the_keep_out_bands(
+    module_factory, mocker: MockerFixture
+) -> None:
+    result, execute = _linear_move_ending_at(module_factory, mocker, end=-0.15)
+
+    assert result.succeeded
+    execute.assert_called_once()
 
 
 def test_get_state_returns_every_group_with_presets(module_factory) -> None:

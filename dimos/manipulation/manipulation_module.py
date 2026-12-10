@@ -134,6 +134,28 @@ _SHAPE_TO_OBSTACLE_TYPE: dict[str, ObstacleType] = {
 _STILL_JOINT_TRAVEL = 1e-3
 
 
+def _keep_out_end(plan: GeneratedPlan, keep_out: Mapping[str, tuple[float, float]]) -> str:
+    """Why the plan's last point is inside a keep-out band, or "" when it is not.
+
+    Args:
+        plan: A plan that succeeded.
+        keep_out: Joint name -> (low, high), rad, as in PinkKinematicsConfig.
+    """
+    points = plan.trajectory.points
+    if not keep_out or not points:
+        return ""
+    end = points[-1].positions
+    for index, name in enumerate(plan.trajectory.joint_names):
+        for joint, (low, high) in keep_out.items():
+            if (name == joint or name.endswith(f"/{joint}")) and low < end[index] < high:
+                return (
+                    f"the path ends with {joint} at {end[index]:.3f} rad, inside its keep-out "
+                    f"band ({low:.2f}, {high:.2f}) where the arm is hard to control; "
+                    "go to a nearby pose with move_pose first, then move in a line from there"
+                )
+    return ""
+
+
 class ManipulationModuleConfig(ModuleConfig):
     """Configuration for ManipulationModule."""
 
@@ -984,6 +1006,14 @@ class ManipulationModule(Module):
             except TrajectoryParametrizationError as exc:
                 self._finish(planning_epoch, f"Failed to materialize plan: {exc}")
                 return None
+            # The IK solver keeps pose targets out of the keep-out bands; a Cartesian
+            # path is not solved by it, so its end is checked here.
+            kinematics = self.config.kinematics
+            if plan.is_success() and isinstance(kinematics, PinkKinematicsConfig):
+                reason = _keep_out_end(plan, kinematics.joint_keep_out)
+                if reason:
+                    self._finish(planning_epoch, f"Cartesian planning failed: {reason}")
+                    return None
             return self._store_generated_plan(plan, "Cartesian planning failed", planning_epoch)
 
     @rpc
