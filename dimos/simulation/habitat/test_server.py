@@ -20,9 +20,12 @@ messages and import fine here, so the wire format is testable without habitat in
 
 import ast
 from pathlib import Path
+import sys
 
 import numpy as np
 
+from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.core.global_config import global_config
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
@@ -30,6 +33,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.simulation.habitat import server
+from dimos.simulation.habitat.connection import HabitatConnection
 
 SERVER_PY = Path(server.__file__)
 
@@ -267,3 +271,61 @@ def test_every_frames_attribute_used_by_server_exists():
     }
     missing = sorted(name for name in used if not hasattr(frames_mod, name))
     assert not missing, f"server.py calls frames.{missing} which frames.py does not define"
+
+
+_STUB_SERVER = """
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from dimos.simulation.habitat import server
+
+marker = Path(sys.argv[-1])
+
+
+class StubHost:
+    labels = []
+
+    def __init__(self, cfg):
+        marker.write_text("started")
+
+    def intrinsics(self):
+        return {"fx": 2.0, "fy": 2.0, "cx": 2.0, "cy": 2.0, "width": 4.0, "height": 4.0}
+
+    def step(self, vx, vy, wz, dt):
+        obs = {"rgb": np.zeros((4, 4, 3), np.uint8), "depth": np.ones((4, 4), np.float32)}
+        return np.zeros(3), 0.0, obs
+
+
+server.HabitatHost = StubHost
+server.main()
+marker.write_text(marker.read_text() + ", stopped")
+"""
+
+
+def test_the_server_registers_and_serves_its_own_start_and_stop(tmp_path, monkeypatch):
+    """Built like any native module, with the sim swapped for a stub: start loads it, stop ends the loop."""
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    script = tmp_path / "server_stub.py"
+    script.write_text(_STUB_SERVER)
+    executable = tmp_path / "habitat-native"
+    executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    executable.chmod(0o755)
+    marker = tmp_path / "marker"
+    module = HabitatConnection(
+        executable=str(executable),
+        source_dir=None,
+        build_command=None,
+        extra_args=[str(marker)],
+        extra_env={"PYTHONPATH": str(DIMOS_PROJECT_ROOT)},
+        instance_name="habitat",
+    )
+    try:
+        module.build()
+        assert not marker.exists(), "the sim loads on start, not when the process launches"
+        module.start()
+        assert marker.read_text() == "started"
+    finally:
+        module.stop()
+    assert marker.read_text() == "started, stopped"

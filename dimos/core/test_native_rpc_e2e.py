@@ -60,7 +60,6 @@ class CounterConfig(NativeModuleConfig):
 
 class Counter(NativeModule):
     config: CounterConfig
-    native_lifecycle = True
 
     @native_rpc
     def add(self, amount: float) -> float: ...
@@ -131,7 +130,6 @@ def test_a_failing_rust_start_raises_from_start(
 
 class CounterMissingAStub(NativeModule):
     config: CounterConfig
-    native_lifecycle = True
 
     @native_rpc
     def add(self, amount: float) -> float: ...

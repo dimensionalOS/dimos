@@ -90,9 +90,14 @@ def _publisher(topic: ZenohTopic, pool: ZenohSessionPool, endpoint: str) -> Zeno
     )
 
 
+def _hand_launch_line(recorder: RustRecorder, topics: dict[str, str]) -> bytes:
+    """The recorder's launch line without its start/stop rpcs, so a hand-spawned one starts without waiting for a start call."""
+    launch = json.loads(recorder._stdin_blob(topics))
+    launch["rpc"] = {"calls": {}}
+    return json.dumps(launch).encode() + b"\n"
+
+
 class InteropRustRecorder(RustRecorder):
-    # These tests spawn the recorder by hand, so it starts without waiting for a start call.
-    native_lifecycle = False
     status: In[String]
     color_image: In[Image]
     imu: In[Imu]
@@ -282,8 +287,6 @@ def _capture_native_artifact(
             profile=profile, recording=tmp_path / "session", format=store_kind
         ).active_blueprints[0]
         recorder = atom.module(**atom.kwargs, **kwargs)
-        # Spawned by hand below, so it starts without waiting for a start call.
-        recorder.native_lifecycle = False
         artifact = Path(recorder.config.store.path)
     elif store_kind == "mcap":
         # Generic recording must not pick up unrelated neighboring sidecars.
@@ -300,7 +303,7 @@ def _capture_native_artifact(
     specs = recorder._stream_specs()
     recorder._prepare_store(specs)
     recorder.config.streams = specs
-    launch = recorder._stdin_blob(recorder._collect_topics())
+    launch = _hand_launch_line(recorder, recorder._collect_topics())
 
     env = {
         **os.environ,
@@ -531,7 +534,7 @@ def test_tf_records_over_zenoh_and_replays_through_python(
     specs = recorder._stream_specs()
     recorder._prepare_store(specs)
     recorder.config.streams = specs
-    launch = recorder._stdin_blob({"tf": topic.key_expr})
+    launch = _hand_launch_line(recorder, {"tf": topic.key_expr})
 
     env = {
         **os.environ,

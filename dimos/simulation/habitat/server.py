@@ -29,11 +29,14 @@ import importlib.util
 import json
 import math
 from pathlib import Path
+import queue
 import sys
+import threading
 import time
 import types
 from typing import Any, NamedTuple
 
+import cbor2
 import numpy as np
 import numpy.typing as npt
 import zenoh
@@ -495,6 +498,68 @@ def zenoh_session(session: dict[str, Any]) -> Any:
     return zenoh.open(cfg)
 
 
+class Lifecycle:
+    """This module's start and stop rpcs, served and registered on zenoh the way a Rust module does."""
+
+    def __init__(self, z: Any, rpc: dict[str, Any]) -> None:
+        self.calls: queue.Queue[tuple[str, Any]] = queue.Queue()
+        # Launched without a wrapper: start at once, stop on SIGTERM.
+        self.served = "start" in rpc
+        if not self.served:
+            return
+        self._error_encoding = rpc["start"]["error_encoding"]
+        self._queryables = [
+            z.declare_queryable(
+                rpc[hook]["key"],
+                lambda query, hook=hook: self.calls.put((hook, query)),
+                complete=True,
+            )
+            for hook in ("start", "stop")
+        ]
+        register = rpc["register"]
+        registration = {"kind": register["kind"], "name": register["name"], "rpcs": []}
+        publish_once_heard(z, register["channel"], cbor2.dumps(registration))
+
+    def stop_call(self) -> Any:
+        """A pending stop call, or None; a repeated start is answered and dropped."""
+        while not self.calls.empty():
+            hook, query = self.calls.get()
+            if hook == "stop":
+                return query
+            self.reply(query)
+        return None
+
+    def reply(self, query: Any, error: Exception | None = None) -> None:
+        # python's call_nowait marks its query with an attachment and wants no reply.
+        if query.attachment is None:
+            if error is None:
+                query.reply(query.key_expr, cbor2.dumps(None))
+            else:
+                exception = {
+                    "type_name": type(error).__name__,
+                    "type_module": "builtins",
+                    "args": [str(error)],
+                    "traceback": f"{type(error).__name__}: {error} (raised in habitat)",
+                }
+                query.reply_err(cbor2.dumps(exception), encoding=self._error_encoding)
+        query.drop()
+
+
+def publish_once_heard(z: Any, key: str, payload: bytes) -> None:
+    """Put once a subscriber is routed: a put made before zenoh routes it is dropped."""
+    publisher = z.declare_publisher(key.lstrip("/"))
+    heard = threading.Event()
+    listener = publisher.declare_matching_listener(
+        lambda status: heard.set() if status.matching else None
+    )
+    if publisher.matching_status.matching:
+        heard.set()
+    heard.wait()
+    publisher.put(payload)
+    listener.undeclare()
+    publisher.undeclare()
+
+
 def main() -> None:
     launch = json.loads(sys.stdin.readline())
     topics: dict[str, str] = launch["topics"]
@@ -518,7 +583,20 @@ def main() -> None:
     if "cmd_vel" in topics:
         z.declare_subscriber(topics["cmd_vel"], on_cmd_vel)
 
-    host = HabitatHost(cfg)
+    lifecycle = Lifecycle(z, launch.get("rpc") or {})
+    start = lifecycle.calls.get() if lifecycle.served else None
+    if start is not None and start[0] == "stop":
+        # Stopped before it started: nothing to stop.
+        lifecycle.reply(start[1])
+        return
+    try:
+        host = HabitatHost(cfg)
+    except Exception as exc:
+        if start is not None:
+            lifecycle.reply(start[1], exc)
+        raise
+    if start is not None:
+        lifecycle.reply(start[1])
     k = host.intrinsics()
     log("ready: {} fx={:.1f}".format(cfg.get("scene_id"), k["fx"]))
 
@@ -542,6 +620,10 @@ def main() -> None:
     prev: tuple[np.ndarray, float, float] | None = None
     next_tick = last = time.time()
     while True:
+        stop = lifecycle.stop_call()
+        if stop is not None:
+            lifecycle.reply(stop)
+            return
         now = time.time()
         # Integrate real elapsed time (clamped): a fixed dt under-drives on overrun.
         step_dt = min(now - last, 2.0 * dt)
