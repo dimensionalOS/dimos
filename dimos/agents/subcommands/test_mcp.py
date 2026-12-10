@@ -14,6 +14,7 @@
 
 import os
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -21,7 +22,9 @@ from pytest_mock import MockerFixture
 import requests
 from typer.testing import CliRunner
 
+import dimos.agents.subcommands.mcp as mcp
 from dimos.cli.dimos import main
+import dimos.core.run_registry as run_registry
 from dimos.core.run_registry import RunEntry
 
 
@@ -207,3 +210,51 @@ def test_tool_status_comes_from_flag_independently_of_text(post: MagicMock) -> N
 
     assert result.exit_code == 0
     assert result.stdout == "Error: last run failed\nRetry succeeded\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], {}),
+        (
+            [
+                "--arg",
+                "x=0.5",
+                "--arg",
+                "enabled=true",
+                "-a",
+                "n=3",
+                "-a",
+                "name=sample",
+                "-a",
+                "missing=null",
+            ],
+            {"x": 0.5, "enabled": True, "n": 3, "name": "sample", "missing": None},
+        ),
+    ],
+)
+def test_mcp_values_reach_adapter(
+    mocker: MockerFixture, args: list[str], expected: dict[str, Any]
+) -> None:
+    mocker.patch.object(run_registry, "list_runs", return_value=[])
+    post = mocker.patch("dimos.agents.mcp.mcp_adapter.requests.post")
+    post.return_value.json.return_value = {
+        "result": {"content": [{"type": "text", "text": "fixture result"}]}
+    }
+
+    result = CliRunner().invoke(main, ["mcp", "call", "inspect", *args])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    post.assert_called_once()
+    assert post.call_args.kwargs["json"]["params"] == {"name": "inspect", "arguments": expected}
+    assert "fixture result" in result.output
+
+
+def test_mcp_malformed_argument_rejected_before_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: Any) -> None:
+        raise AssertionError("invalid argument reached adapter")
+
+    monkeypatch.setattr(mcp, "_get_adapter", forbidden)
+    result = CliRunner().invoke(main, ["mcp", "call", "inspect", "--arg", "invalid"])
+    assert result.exit_code == 2, result.output + repr(result.exception)
+    assert "expected KEY=VALUE" in result.output
