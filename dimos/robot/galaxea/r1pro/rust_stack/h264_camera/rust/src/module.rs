@@ -65,7 +65,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(name = "r1pro_h264_camera", setup = start)]
+#[module(setup = start)]
 pub struct R1ProH264Camera {
     #[output(encode = CompressedVideo::encode)]
     video: Output<CompressedVideo>,

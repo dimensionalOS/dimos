@@ -236,7 +236,7 @@ fn odometry_message(config: &Config, odometry: &WheelOdometry) -> Odometry {
 // Off Linux nothing reads the bus, so the feedback outputs are never published.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Module)]
-#[module(name = "r1pro_canfd", setup = start)]
+#[module(setup = start)]
 pub struct R1ProCanFd {
     #[output(encode = Imu::encode)]
     chassis_imu: Output<Imu>,
