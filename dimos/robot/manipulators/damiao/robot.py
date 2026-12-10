@@ -117,11 +117,15 @@ class MujocoScene:
             ``joint_names``, in that order and in the real joints' units.
         meshdir: The folder holding the robot's mesh files.
         world: The MJCF of the world; the robot's origin is at its origin.
+        cameras: The MJCF cameras the sim renders. Each publishes on
+            ``<name>_color_image`` and ``<name>_camera_info``, the streams of
+            the real camera it stands in for.
     """
 
     robot: Path
     meshdir: Path
     world: Path
+    cameras: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

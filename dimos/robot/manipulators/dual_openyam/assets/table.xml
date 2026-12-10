@@ -1,26 +1,43 @@
-<mujoco model="dual_openyam_table">
+<mujoco model="dual_openyam_workcell">
   <!--
-    A floor and a plain table. The table top is at z = 0, where the robot's
-    base stands; the arms reach toward +x.
+    The Dual OpenYAM rig in the calibration's rig frame (metres): origin midway
+    between the arm bases at the bottom of the base blocks, x toward the table,
+    y toward the left arm, z up. The table top is at z -0.0346.
+
+    Table, plate, wall and objects are placed from the overhead camera's view
+    of the rig. The overhead camera is the calibrated D405: its colour optical
+    frame turned 180 deg about x, since a MuJoCo camera looks along -z with +y up.
   -->
   <visual>
-    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.3 0.3 0.3"/>
   </visual>
 
   <asset>
-    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3" width="512" height="512"/>
-    <material name="grid" texture="grid" texrepeat="4 4" texuniform="true"/>
+    <!-- The red party cup's outside, drawn solid: the hull of its foot and rim. -->
+    <mesh name="cup" vertex="0.03 0 0 0.0277 0.0115 0 0.0212 0.0212 0 0.0115 0.0277 0 0 0.03 0 -0.0115 0.0277 0 -0.0212 0.0212 0 -0.0277 0.0115 0 -0.03 0 0 -0.0277 -0.0115 0 -0.0212 -0.0212 0 -0.0115 -0.0277 0 0 -0.03 0 0.0115 -0.0277 0 0.0212 -0.0212 0 0.0277 -0.0115 0 0.047 0 0.108 0.0434 0.018 0.108 0.0332 0.0332 0.108 0.018 0.0434 0.108 0 0.047 0.108 -0.018 0.0434 0.108 -0.0332 0.0332 0.108 -0.0434 0.018 0.108 -0.047 0 0.108 -0.0434 -0.018 0.108 -0.0332 -0.0332 0.108 -0.018 -0.0434 0.108 0 -0.047 0.108 0.018 -0.0434 0.108 0.0332 -0.0332 0.108 0.0434 -0.018 0.108"/>
   </asset>
 
   <worldbody>
-    <light pos="0.3 0 2" dir="0 0 -1" directional="true"/>
-    <geom name="floor" type="plane" size="0 0 0.05" pos="0 0 -0.75" material="grid"/>
-    <body name="table">
-      <geom name="table_top" type="box" size="0.5 0.6 0.02" pos="0.25 0 -0.02" rgba="0.6 0.45 0.3 1"/>
-      <geom name="table_leg_1" type="box" size="0.03 0.03 0.365" pos="-0.2 0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
-      <geom name="table_leg_2" type="box" size="0.03 0.03 0.365" pos="-0.2 -0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
-      <geom name="table_leg_3" type="box" size="0.03 0.03 0.365" pos="0.7 0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
-      <geom name="table_leg_4" type="box" size="0.03 0.03 0.365" pos="0.7 -0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
+    <light pos="0.3 0 1.5" dir="0.1 0.1 -1" diffuse="0.7 0.7 0.7"/>
+    <geom name="floor" type="plane" size="2 2 0.1" pos="0 0 -0.75" rgba="0.35 0.35 0.37 1"/>
+    <geom name="table" type="box" size="0.47 0.65 0.02" pos="0.17 0 -0.0546" rgba="0.93 0.93 0.95 1"/>
+    <geom name="mount" type="box" size="0.14 0.5 0.0173" pos="-0.01 0 -0.0173" rgba="0.05 0.05 0.06 1"/>
+    <geom name="wall" type="box" size="0.01 0.9 0.825" pos="0.65 0 0.075" rgba="0.8 0.8 0.78 1"/>
+    <camera name="overhead" pos="-0.01676 0.01263 0.4152" quat="0.688681 0.190219 -0.20986 -0.667454" fovy="58"/>
+
+    <body name="cup" pos="0.33 0.28 -0.0346">
+      <freejoint name="cup"/>
+      <geom name="cup" type="mesh" mesh="cup" mass="0.03" rgba="0.78 0.05 0.08 1"/>
+    </body>
+    <body name="bottle" pos="0.41 0.05 -0.0346">
+      <freejoint name="bottle"/>
+      <geom name="bottle" type="cylinder" size="0.03 0.065" pos="0 0 0.065" mass="0.28" rgba="0.05 0.06 0.08 1"/>
+      <geom name="bottle_neck" type="cylinder" size="0.016 0.02" pos="0 0 0.15" mass="0.02" rgba="0.12 0.12 0.13 1"/>
+      <geom name="bottle_label" type="cylinder" size="0.0303 0.028" pos="0 0 0.06" contype="0" conaffinity="0" density="0" rgba="0.1 0.3 0.42 1"/>
+    </body>
+    <body name="rubiks_cube" pos="0.37 -0.09 -0.0061" quat="0.965926 0 0 0.258819">
+      <freejoint name="rubiks_cube"/>
+      <geom name="rubiks_cube" type="box" size="0.0285 0.0285 0.0285" mass="0.09" rgba="0.03 0.03 0.03 1"/>
     </body>
   </worldbody>
 </mujoco>

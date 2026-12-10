@@ -1,8 +1,12 @@
 <mujoco model="dual_openyam">
   <!--
-    The two OpenYAM arms of data/dual_openyam_abc_box_v2/dual_openyam.urdf, with
-    their jaws. Meshes are in that package's assets folder; MujocoSimModule
-    sets it through robot_meshdir.
+    The two OpenYAM arms of data/dual_openyam_workcell_v7/dual_openyam.urdf, with
+    their jaws, at the calibrated base poses of that URDF. Meshes are in that
+    package's assets folder; MujocoSimModule sets it through robot_meshdir.
+
+    Each gripper carries its wrist D405, in the housing box of the URDF: the lens
+    on the box's front face, looking 45 deg down toward the fingertips, image up
+    toward the gripper's top (-x). Not calibrated: placed from the bracket sketch.
 
     The actuators drive the real robot's joints, in its order: left_joint1-6,
     right_joint1-6 (rad), then left_gripper and right_gripper (0 closed, 1 open).
@@ -43,44 +47,46 @@
 
   <worldbody>
     <body name="dual_openyam_base">
-      <body name="left_base" pos="0 0.31 0">
+      <body name="left_base" pos="-0.00862 0.22219 -0.00559">
         <inertial pos="-3.83909e-05 2.40069e-05 0.0247678" quat="0.706731 0.707482 -0.000498952 0.000671146" mass="0.873654" diaginertia="0.00169404 0.00157059 0.000678306"/>
-        <geom pos="0.0374957 0.0464006 0.187501" quat="-1.29867e-06 -0.707108 -1.29868e-06 0.707105" rgba="0.317647 0.121569 0.498039 1" mesh="base"/>
+        <geom pos="0.0374957 0.0464006 0.187501" quat="-1.29867e-06 -0.707108 -1.29868e-06 0.707105" rgba="0.1 0.1 0.11 1" mesh="base"/>
         <body name="left_link1" pos="-2.49778e-07 -9.17402e-13 0.068" quat="-1.29867e-06 -0.707108 -1.29868e-06 0.707105" gravcomp="1">
           <inertial pos="-0.0233636 -0.00172503 -0.00727828" quat="0.350044 0.317088 -0.649919 0.595424" mass="0.101218" diaginertia="0.000134913 0.000106251 4.71815e-05"/>
           <joint name="left_joint1" range="-2.61799 3.14159" axis="-1 0 0"/>
-          <geom pos="-0.119501 -0.0464 -0.0374968" rgba="0.72549 0.45098 0.317647 1" mesh="link1"/>
+          <geom pos="-0.119501 -0.0464 -0.0374968" rgba="0.1 0.1 0.11 1" mesh="link1"/>
           <body name="left_link2" pos="-0.0455 -0.0339 -0.02" quat="1.32679e-06 0 0 -1" gravcomp="1">
             <inertial pos="0.000134495 -0.0331253 0.129165" quat="1 0.000113255 1.56201e-05 -8.02079e-05" mass="1.46908" diaginertia="0.0146686 0.014599 0.000800088"/>
             <joint name="left_joint2" range="0 3.66519" axis="0 1 0"/>
-            <geom pos="-0.0740001 -0.08025 -0.0174977" rgba="0 0.4 0.6 1" mesh="link2"/>
+            <geom pos="-0.0740001 -0.08025 -0.0174977" rgba="0.1 0.1 0.11 1" mesh="link2"/>
             <body name="left_link3" pos="4.08431e-07 -0.0688 0.264" quat="1.32679e-06 0 0 -1" gravcomp="1">
               <inertial pos="-0.0556042 -0.0340514 -0.135083" quat="0.990999 0.0051834 0.0472806 0.125137" mass="0.982553" diaginertia="0.00765198 0.0076296 0.000876442"/>
               <joint name="left_joint3" range="0 3.14159" axis="0 1 0"/>
-              <geom pos="-0.0740003 -0.0813 -0.281499" rgba="0.552941 0.580392 0.203922 1" mesh="link3"/>
+              <geom pos="-0.0740003 -0.0813 -0.281499" rgba="0.1 0.1 0.11 1" mesh="link3"/>
               <body name="left_link4" pos="-0.0600003 -0.0688 -0.244999" gravcomp="1">
                 <inertial pos="-0.0550959 0.032726 -0.0575534" quat="0.127536 0.44423 0.0147443 0.886666" mass="0.462165" diaginertia="0.000787888 0.00076643 0.00028779"/>
                 <joint name="left_joint4" range="-1.69297 1.5708" axis="0 1 0"/>
-                <geom pos="-0.0140003 -0.0125 -0.0364989" rgba="0.545098 0.52549 0.419608 1" mesh="link4"/>
+                <geom pos="-0.0140003 -0.0125 -0.0364989" rgba="0.1 0.1 0.11 1" mesh="link4"/>
                 <body name="left_link5" pos="-0.0405003 0.0338995 -0.0739989" gravcomp="1">
                   <inertial pos="0.0375847 -3.55003e-05 -0.000825911" quat="0.661372 -0.253166 -0.247107 0.661387" mass="0.403307" diaginertia="0.000219794 0.000195686 0.000169647"/>
                   <joint name="left_joint5" range="-1.5708 1.5708" axis="1 0 0"/>
-                  <geom pos="0.0265 -0.0463995 0.0375" rgba="0.827451 0.623529 0.784314 1" mesh="link5"/>
+                  <geom pos="0.0265 -0.0463995 0.0375" rgba="0.1 0.1 0.11 1" mesh="link5"/>
                   <body name="left_gripper" pos="0.0404996 2.39858e-07 -0.0356" gravcomp="1">
                     <inertial pos="-3.57064e-05 0.000249371 -0.0293133" quat="0.667981 0.744113 -0.0043308 0.00882784" mass="0.553219" diaginertia="0.000409687 0.000369758 0.000324415"/>
                     <joint name="left_joint6" range="-2.0944 2.0944" axis="0 0 -1"/>
-                    <geom pos="-0.014 -0.0463995 0.0731" rgba="0.109804 0.286275 0.0117647 1" mesh="gripper"/>
+                    <geom pos="-0.014 -0.0463995 0.0731" rgba="0.1 0.1 0.11 1" mesh="gripper"/>
                     <body name="left_tip_left" pos="-0.0239931 0.0445119 -0.0566829" gravcomp="1">
                       <inertial pos="0.014584 -0.042586 -0.0228318" quat="0.80517 -0.425818 -0.124987 0.393393" mass="0.069657" diaginertia="6.18569e-05 5.94605e-05 2.79862e-05"/>
                       <joint name="left_joint7" type="slide" class="finger" range="-0.04695 0" axis="0 1 0"/>
-                      <geom pos="0.00999321 -0.0914614 0.129783" rgba="0.596078 0.788235 0.921569 1" mesh="tip_left"/>
+                      <geom pos="0.00999321 -0.0914614 0.129783" rgba="0.1 0.1 0.11 1" mesh="tip_left"/>
                     </body>
                     <body name="left_tip_right" pos="0.0239931 -0.0445119 -0.0566829" gravcomp="1">
                       <inertial pos="-0.014584 0.042586 -0.0228318" quat="0.80517 0.425818 0.124987 0.393393" mass="0.069657" diaginertia="6.18569e-05 5.94605e-05 2.79862e-05"/>
                       <joint name="left_joint8" type="slide" class="finger" range="-0.04695 0" axis="0 -1 0"/>
-                      <geom pos="-0.0379932 -0.00133753 0.129783" rgba="0.596078 0.788235 0.921569 1" mesh="tip_right"/>
+                      <geom pos="-0.0379932 -0.00133753 0.129783" rgba="0.1 0.1 0.11 1" mesh="tip_right"/>
                     </body>
                     <site name="left_grasp_frame" pos="0 0 -0.1"/>
+                    <camera name="left_wrist" pos="-0.085 0 -0.0582" xyaxes="0 1 0 -0.7071 0 -0.7071" fovy="58"/>
+                    <geom name="left_wrist_camera" type="box" size="0.0115 0.021 0.021" pos="-0.0931 0 -0.0501" xyaxes="0.7071 0 -0.7071 0 -1 0" contype="0" conaffinity="0" rgba="0.1 0.1 0.11 1"/>
                     <body name="left_gripper_driver" gravcomp="1">
                       <inertial pos="0 0 0" mass="0.001" diaginertia="1e-6 1e-6 1e-6"/>
                       <joint name="left_gripper" class="jaw" range="0 1"/>
@@ -92,44 +98,46 @@
           </body>
         </body>
       </body>
-      <body name="right_base" pos="0 -0.31 0">
+      <body name="right_base" pos="0.00862 -0.22219 0.00559" quat="0.999304 -0.032517 0.014623 0.010943">
         <inertial pos="-3.83909e-05 2.40069e-05 0.0247678" quat="0.706731 0.707482 -0.000498952 0.000671146" mass="0.873654" diaginertia="0.00169404 0.00157059 0.000678306"/>
-        <geom pos="0.0374957 0.0464006 0.187501" quat="-1.29867e-06 -0.707108 -1.29868e-06 0.707105" rgba="0.317647 0.121569 0.498039 1" mesh="base"/>
+        <geom pos="0.0374957 0.0464006 0.187501" quat="-1.29867e-06 -0.707108 -1.29868e-06 0.707105" rgba="0.1 0.1 0.11 1" mesh="base"/>
         <body name="right_link1" pos="-2.49778e-07 -9.17402e-13 0.068" quat="-1.29867e-06 -0.707108 -1.29868e-06 0.707105" gravcomp="1">
           <inertial pos="-0.0233636 -0.00172503 -0.00727828" quat="0.350044 0.317088 -0.649919 0.595424" mass="0.101218" diaginertia="0.000134913 0.000106251 4.71815e-05"/>
           <joint name="right_joint1" range="-2.61799 3.14159" axis="-1 0 0"/>
-          <geom pos="-0.119501 -0.0464 -0.0374968" rgba="0.72549 0.45098 0.317647 1" mesh="link1"/>
+          <geom pos="-0.119501 -0.0464 -0.0374968" rgba="0.1 0.1 0.11 1" mesh="link1"/>
           <body name="right_link2" pos="-0.0455 -0.0339 -0.02" quat="1.32679e-06 0 0 -1" gravcomp="1">
             <inertial pos="0.000134495 -0.0331253 0.129165" quat="1 0.000113255 1.56201e-05 -8.02079e-05" mass="1.46908" diaginertia="0.0146686 0.014599 0.000800088"/>
             <joint name="right_joint2" range="0 3.66519" axis="0 1 0"/>
-            <geom pos="-0.0740001 -0.08025 -0.0174977" rgba="0 0.4 0.6 1" mesh="link2"/>
+            <geom pos="-0.0740001 -0.08025 -0.0174977" rgba="0.1 0.1 0.11 1" mesh="link2"/>
             <body name="right_link3" pos="4.08431e-07 -0.0688 0.264" quat="1.32679e-06 0 0 -1" gravcomp="1">
               <inertial pos="-0.0556042 -0.0340514 -0.135083" quat="0.990999 0.0051834 0.0472806 0.125137" mass="0.982553" diaginertia="0.00765198 0.0076296 0.000876442"/>
               <joint name="right_joint3" range="0 3.14159" axis="0 1 0"/>
-              <geom pos="-0.0740003 -0.0813 -0.281499" rgba="0.552941 0.580392 0.203922 1" mesh="link3"/>
+              <geom pos="-0.0740003 -0.0813 -0.281499" rgba="0.1 0.1 0.11 1" mesh="link3"/>
               <body name="right_link4" pos="-0.0600003 -0.0688 -0.244999" gravcomp="1">
                 <inertial pos="-0.0550959 0.032726 -0.0575534" quat="0.127536 0.44423 0.0147443 0.886666" mass="0.462165" diaginertia="0.000787888 0.00076643 0.00028779"/>
                 <joint name="right_joint4" range="-1.69297 1.5708" axis="0 1 0"/>
-                <geom pos="-0.0140003 -0.0125 -0.0364989" rgba="0.545098 0.52549 0.419608 1" mesh="link4"/>
+                <geom pos="-0.0140003 -0.0125 -0.0364989" rgba="0.1 0.1 0.11 1" mesh="link4"/>
                 <body name="right_link5" pos="-0.0405003 0.0338995 -0.0739989" gravcomp="1">
                   <inertial pos="0.0375847 -3.55003e-05 -0.000825911" quat="0.661372 -0.253166 -0.247107 0.661387" mass="0.403307" diaginertia="0.000219794 0.000195686 0.000169647"/>
                   <joint name="right_joint5" range="-1.5708 1.5708" axis="1 0 0"/>
-                  <geom pos="0.0265 -0.0463995 0.0375" rgba="0.827451 0.623529 0.784314 1" mesh="link5"/>
+                  <geom pos="0.0265 -0.0463995 0.0375" rgba="0.1 0.1 0.11 1" mesh="link5"/>
                   <body name="right_gripper" pos="0.0404996 2.39858e-07 -0.0356" gravcomp="1">
                     <inertial pos="-3.57064e-05 0.000249371 -0.0293133" quat="0.667981 0.744113 -0.0043308 0.00882784" mass="0.553219" diaginertia="0.000409687 0.000369758 0.000324415"/>
                     <joint name="right_joint6" range="-2.0944 2.0944" axis="0 0 -1"/>
-                    <geom pos="-0.014 -0.0463995 0.0731" rgba="0.109804 0.286275 0.0117647 1" mesh="gripper"/>
+                    <geom pos="-0.014 -0.0463995 0.0731" rgba="0.1 0.1 0.11 1" mesh="gripper"/>
                     <body name="right_tip_left" pos="-0.0239931 0.0445119 -0.0566829" gravcomp="1">
                       <inertial pos="0.014584 -0.042586 -0.0228318" quat="0.80517 -0.425818 -0.124987 0.393393" mass="0.069657" diaginertia="6.18569e-05 5.94605e-05 2.79862e-05"/>
                       <joint name="right_joint7" type="slide" class="finger" range="-0.04695 0" axis="0 1 0"/>
-                      <geom pos="0.00999321 -0.0914614 0.129783" rgba="0.596078 0.788235 0.921569 1" mesh="tip_left"/>
+                      <geom pos="0.00999321 -0.0914614 0.129783" rgba="0.1 0.1 0.11 1" mesh="tip_left"/>
                     </body>
                     <body name="right_tip_right" pos="0.0239931 -0.0445119 -0.0566829" gravcomp="1">
                       <inertial pos="-0.014584 0.042586 -0.0228318" quat="0.80517 0.425818 0.124987 0.393393" mass="0.069657" diaginertia="6.18569e-05 5.94605e-05 2.79862e-05"/>
                       <joint name="right_joint8" type="slide" class="finger" range="-0.04695 0" axis="0 -1 0"/>
-                      <geom pos="-0.0379932 -0.00133753 0.129783" rgba="0.596078 0.788235 0.921569 1" mesh="tip_right"/>
+                      <geom pos="-0.0379932 -0.00133753 0.129783" rgba="0.1 0.1 0.11 1" mesh="tip_right"/>
                     </body>
                     <site name="right_grasp_frame" pos="0 0 -0.1"/>
+                    <camera name="right_wrist" pos="-0.085 0 -0.0582" xyaxes="0 1 0 -0.7071 0 -0.7071" fovy="58"/>
+                    <geom name="right_wrist_camera" type="box" size="0.0115 0.021 0.021" pos="-0.0931 0 -0.0501" xyaxes="0.7071 0 -0.7071 0 -1 0" contype="0" conaffinity="0" rgba="0.1 0.1 0.11 1"/>
                     <body name="right_gripper_driver" gravcomp="1">
                       <inertial pos="0 0 0" mass="0.001" diaginertia="1e-6 1e-6 1e-6"/>
                       <joint name="right_gripper" class="jaw" range="0 1"/>
