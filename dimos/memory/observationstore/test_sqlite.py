@@ -17,7 +17,7 @@ import warnings
 import numpy as np
 import pytest
 
-from dimos.models.embedding.base import Embedding
+from dimos.memory.type.embedding import Embedding
 
 
 @pytest.mark.parametrize(

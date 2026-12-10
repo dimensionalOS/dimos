@@ -25,9 +25,9 @@ import numpy as np
 import pytest
 
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.type.embedding import Embedding
 from dimos.memory.type.observation import EmbeddedObservation, Observation
 from dimos.memory.vectorstore.sqlite import SqliteVectorStore
-from dimos.models.embedding.base import Embedding
 
 if TYPE_CHECKING:
     from pathlib import Path
