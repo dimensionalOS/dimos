@@ -23,7 +23,12 @@ from pydantic import BeforeValidator
 from dimos.memory.backend import Backend
 from dimos.memory.blobstore.base import BlobStore
 from dimos.memory.blobstore.sqlite import SqliteBlobStore
-from dimos.memory.codecs.base import codec_id
+from dimos.memory.codecs.base import (
+    canonical_payload_module,
+    codec_from_id,
+    codec_id,
+    resolve_payload_type,
+)
 from dimos.memory.observationstore.sqlite import SqliteObservationStore
 from dimos.memory.registry import RegistryStore, deserialize_component, qual
 from dimos.memory.store.base import Store, StoreConfig
@@ -106,8 +111,6 @@ class SqliteStore(Store):
 
     def _assemble_backend(self, name: str, stored: dict[str, Any]) -> Backend[Any]:
         """Reconstruct a Backend from a stored config dict."""
-        from dimos.memory.codecs.base import codec_from_id, resolve_payload_type
-
         payload_module = stored["payload_module"]
         codec = codec_from_id(stored["codec_id"], payload_module)
         data_type = resolve_payload_type(payload_module)
@@ -174,13 +177,13 @@ class SqliteStore(Store):
 
         if stored is not None:
             # Load path: validate type, assemble from stored config
-            if payload_type is not None:
-                actual_module = f"{payload_type.__module__}.{payload_type.__qualname__}"
-                if actual_module != stored["payload_module"]:
-                    raise ValueError(
-                        f"Stream {name!r} was created with type {stored['payload_module']}, "
-                        f"but opened with {actual_module}"
-                    )
+            if payload_type is not None and qual(payload_type) != canonical_payload_module(
+                stored["payload_module"]
+            ):
+                raise ValueError(
+                    f"Stream {name!r} was created with type {stored['payload_module']}, "
+                    f"but opened with {qual(payload_type)}"
+                )
             return self._assemble_backend(name, stored)
 
         # Create path: inject conn-shared defaults, then delegate to base

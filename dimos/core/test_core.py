@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from threading import Event
 import time
 
 import pytest
@@ -65,6 +66,18 @@ def navigation():
         yield nav
     finally:
         nav.stop()
+
+
+def test_mock_robot_publishes_after_restart(mocker):
+    robot = MockRobotClient()
+    mocker.patch.object(robot.mov, "subscribe")
+    pose = Event()
+    robot.odometry.subscribe(lambda _: pose.set())
+
+    for _ in range(2):
+        pose.clear()
+        with robot:
+            assert pose.wait(timeout=5.0)
 
 
 def test_classmethods(navigation) -> None:
