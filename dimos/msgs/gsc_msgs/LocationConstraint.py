@@ -12,10 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""LocationConstraint: THE constraint message — factor injection AND map bridging.
-
-The consolidation of the old ``MapConstraint`` (multi-map bridging) into the
-GTSAM-shaped constraint (Jeff): one message serves both consumers.
+"""LocationConstraint: an observed pose of a named location, used as a pose-graph factor and to bridge maps.
 
 - The PGO turns one into its own pose node (placed from interpolated odometry at
   ``ts``) and a ``BetweenFactor(node, location)`` whose noise model is
@@ -25,14 +22,14 @@ GTSAM-shaped constraint (Jeff): one message serves both consumers.
   which map's frame system each observation lives in.
 
 Field meanings:
-- ``to_id``: the location variable's identity — URL-like or a random UUID
+- ``to_id``: the location variable's identity, URL-like or a random UUID
   (e.g. ``apriltag://36h11/40cm/5``, ``reloc://map0/dim_city``, ``gps://fix``).
   The URL form encodes the exact source so identical tag numbers from different
   families/sizes can't false-bridge. Constraints sharing a ``to_id`` observe the
-  same variable — which is what closes loops and bridges maps.
+  same variable, which is what closes loops and bridges maps.
 - ``map_id``: which map's frame system this observation is in (multi-map
   bridging). Single-graph consumers (the PGO) ignore it; ``""`` is fine there.
-- ``frame_id``: the "from" — the OBSERVATION frame the ``pose`` is relative to
+- ``frame_id``: the "from", the OBSERVATION frame the ``pose`` is relative to
   (camera frame for a tag, odom frame for a reloc fix), NOT the map root, so the
   uncertainty stays honest. MultiMap resolves it to the map root via the map's
   recorded tf at ``ts``; the PGO currently enforces ``frame_id == body_frame``.
@@ -42,10 +39,9 @@ Field meanings:
   position-only fix) get a huge variance on the rotation block.
 - ``constraint_instance_id``: identifies this specific external instance. A
   later constraint reusing the same instance id REPLACES the earlier one
-  (rolling revision — e.g. a perceiver refining a tag lock); a fresh id per
+  (rolling revision, e.g. a perceiver refining a tag lock); a fresh id per
   event means additive observations (e.g. successive reloc fixes, which
-  averaging consumers want to keep). This subsumes the old ``replacement``
-  time-window mechanism.
+  averaging consumers want to keep).
 - ``kind``: optional coarse category ("apriltag"/"reloc"/"ui_click"/...). When
   left empty it defaults to the ``to_id`` URL scheme (``reloc://...`` ->
   ``"reloc"``), so URL-style producers get it for free.
@@ -87,7 +83,7 @@ class LocationConstraint(Timestamped):
     msg_name = "gsc_msgs.LocationConstraint"
 
     ts: float
-    to_id: str  # location variable id — URL-like or UUID; the bridge/loop key
+    to_id: str  # location variable id, URL-like or UUID; the bridge/loop key
     map_id: str  # whose frame system (multi-map); "" for single-graph consumers
     frame_id: str  # the "from": the observation frame the pose is relative to
     kind: str  # optional category; defaults to the to_id URL scheme
@@ -176,7 +172,7 @@ class LocationConstraint(Timestamped):
         covariance = list(struct.unpack_from(">36d", buf, offset))
         offset += _COVARIANCE_LENGTH * 8
         tail: list[str] = []
-        for _ in range(2):  # map_id, kind — absent on pre-merge payloads
+        for _ in range(2):  # map_id, kind, absent on shorter payloads
             if offset + 4 > len(buf):
                 tail.append("")
                 continue
