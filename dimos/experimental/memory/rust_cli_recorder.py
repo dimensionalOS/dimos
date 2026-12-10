@@ -194,7 +194,12 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
         pass
     recorder = RecorderEntry(pid=process.pid, path=str(path), log=str(log))
 
-    deadline = time.monotonic() + _READY_TIMEOUT
+    # It is ready once its session links, which can take as long as the run's connect timeout.
+    connect_ms = entry.zenoh.session.get("connect_timeout_ms", 0)
+    ready_timeout = _READY_TIMEOUT + (
+        connect_ms / 1000 if isinstance(connect_ms, (int, float)) else 0
+    )
+    deadline = time.monotonic() + ready_timeout
     while not _logged(recorder, READY_MESSAGE):
         if process.poll() is not None:
             raise RecorderStartError(
@@ -204,7 +209,7 @@ def start_recorder(entry: RunEntry, *, file_name: str, topics: str) -> RecorderE
             process.kill()
             process.wait()
             raise RecorderStartError(
-                f"Rust recorder did not report ready within {_READY_TIMEOUT:g}s, see {log}"
+                f"Rust recorder did not report ready within {ready_timeout:g}s, see {log}"
             )
         time.sleep(0.02)
     threading.Thread(
