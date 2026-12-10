@@ -15,6 +15,7 @@
 from collections.abc import Callable
 import importlib
 from pathlib import Path
+import runpy
 from textwrap import dedent
 
 import pytest
@@ -22,7 +23,7 @@ import typer
 from typer.main import get_group
 from typer.testing import CliRunner
 
-from dimos.cli.dimos import main
+from dimos.cli import dimos as cli
 from dimos.cli.plugins import add_commands
 from dimos.robot.all_blueprints import all_commands
 
@@ -86,15 +87,15 @@ def write_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> WriteComm
     return write
 
 
-def test_dimos_registers_only_the_commands_of_core() -> None:
-    group = get_group(main)
-    brought = {name for name in all_commands if " " not in name}
+def test_dimos_registers_only_the_commands_of_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dimos.robot.all_blueprints.all_commands", {})
+    group = get_group(runpy.run_path(cli.__file__)["main"])
 
-    assert set(group.commands) - brought == CORE_COMMANDS
+    assert set(group.commands) == CORE_COMMANDS
     # A group of core that the packages fill.
     hardware = group.commands["hardware"]
     assert isinstance(hardware, typer.core.TyperGroup)
-    assert {f"hardware {name}" for name in hardware.commands} <= all_commands.keys()
+    assert hardware.commands == {}
 
 
 def test_every_command_of_the_registry_loads() -> None:
@@ -144,9 +145,11 @@ def test_a_command_goes_below_the_group_its_name_gives(
     tools = """
         import typer
 
-        app = typer.Typer()
-        app.command()(lambda: print("first tool"))
-        app.command()(lambda: print("second tool"))
+        def initialize():
+            print("ready")
+
+        app = typer.Typer(callback=initialize)
+        app.command("first")(lambda: print("first tool"))
     """
     add_commands(
         root,
@@ -161,7 +164,28 @@ def test_a_command_goes_below_the_group_its_name_gives(
 
     assert "arm" in runner.invoke(root, ["hardware", "--help"]).output
     assert runner.invoke(root, ["hardware", "arm", "Ada"]).output == "hello Ada\n"
-    assert runner.invoke(root, ["tools", "extra", "Ada"]).output == "hello Ada\n"
+    assert runner.invoke(root, ["tools", "first"]).output == "ready\nfirst tool\n"
+    assert runner.invoke(root, ["tools", "extra", "Ada"]).output == "ready\nhello Ada\n"
+
+
+def test_a_plugin_cannot_replace_an_existing_command_or_group(
+    root: typer.Typer, write_commands: WriteCommands, capsys: pytest.CaptureFixture[str]
+) -> None:
+    maps = typer.Typer()
+
+    @maps.command()
+    def show_map() -> None:
+        typer.echo("original map")
+
+    root.add_typer(maps, name="map")
+    add_commands(root, write_commands("unitree", {"hardware": HELLO, "map show-map": HELLO}))
+
+    warnings = capsys.readouterr().err
+    assert "`dimos hardware` is already registered" in warnings
+    assert "`dimos map show-map` is already registered" in warnings
+    runner = CliRunner()
+    assert "Hardware tools" in runner.invoke(root, ["hardware", "--help"]).output
+    assert runner.invoke(root, ["map", "show-map"]).output == "original map\n"
 
 
 def test_an_app_with_one_command_is_that_command(

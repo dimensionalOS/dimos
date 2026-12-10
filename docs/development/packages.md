@@ -164,6 +164,8 @@ of the package's registry file. No other file changes.
   than that sits elsewhere in the package.
 - A folder nests the command below a group that exists. `hardware/g1.py` goes below the
   `hardware` group of core.
+- If a group already has a command or subgroup with that name, the CLI keeps it and
+  prints a warning naming the skipped plugin.
 - A folder cannot sit next to a file of the same name, such as `map.py` and `map/`.
   Python finds the file first. So a package adds the commands below its own group in the
   group's file. A folder is for the group of another package.

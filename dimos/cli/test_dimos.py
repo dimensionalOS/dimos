@@ -209,6 +209,7 @@ def test_run_composition_leaves_blueprint_alone_when_relay_disabled() -> None:
 def test_relay_flags_name_the_web_package_when_it_is_missing(
     monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any]
 ) -> None:
+    monkeypatch.setattr("dimos.core.packages.installed_version", lambda package: None)
     for hidden in (
         "dimos.web.relay_bridge.topic_descriptors",
         "dimos.web.relay_bridge.relay_bridge_module",
