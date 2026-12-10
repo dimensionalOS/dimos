@@ -126,8 +126,9 @@ are listed separately. Review each optional sibling entry under rule 9.
 ## The blueprint registry
 
 Each package lists its blueprints and modules in a generated file,
-`dimos/registry/<package>.py`. The generator gives every name to the package that owns its
-file by the map. Run it after adding or renaming a blueprint or module:
+`dimos/registry/<name>.py`, named after the package without `dimos-`, such as `mapping.py`
+or `app.py`. The generator gives every name to the package that owns its file by the map.
+Run it after adding or renaming a blueprint or module:
 
 ```bash
 uv run pytest dimos/robot/test_all_blueprints_generation.py
