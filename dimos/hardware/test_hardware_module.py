@@ -478,6 +478,23 @@ def test_a_static_tf_rate_of_zero_publishes_static_edges_only_on_tf_static(clock
     assert clock.slept == []
 
 
+def test_publishing_hardware_frames_does_not_subscribe_to_tf(clock, mocker):
+    arm = Arm(instance_name="left/arm")
+    wire = _Wire()
+    arm.set_transport("tf", wire)
+    subscribe = mocker.spy(wire, "subscribe")
+    try:
+        arm.publish_static_tf()
+        assert clock.stopped.wait(timeout=2.0)
+        arm.tf.publish(TFMessage(*arm.moving_transforms({"elbow": 1.0}, ts=2.0)))
+
+        subscribe.assert_not_called()
+        assert len(wire.sent) == 4
+        assert wire.sent[-1].transforms[0].child_frame_id == "left/arm/base/forearm"
+    finally:
+        arm.stop()
+
+
 def test_a_subclass_publishes_its_moving_edges_through_the_checked_tf_port() -> None:
     arm = Arm(instance_name="left/arm")
     _, sent = _listening(arm)
