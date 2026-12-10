@@ -74,7 +74,8 @@ def test_arm_bases_sit_where_the_rig_calibration_put_them() -> None:
         assert error.magnitude() < 1e-4
 
 
-def test_both_arm_chains_are_symmetric_and_use_two_rad_s_limits() -> None:
+def test_arm_chains_match_except_the_calibrated_joint3_zero_and_use_two_rad_s_limits() -> None:
+    calibration = json.loads(DUAL_OPENYAM_CALIBRATION_PATH.read_text())
     root = _tree()
     for index in range(1, 7):
         left = _joint(root, f"left_joint{index}")
@@ -84,10 +85,19 @@ def test_both_arm_chains_are_symmetric_and_use_two_rad_s_limits() -> None:
             left_element = left.find(element_name)
             right_element = right.find(element_name)
             assert left_element is not None and right_element is not None
-            assert left_element.attrib == right_element.attrib
+            if index != 3 or element_name != "origin":
+                assert left_element.attrib == right_element.attrib
         limit = left.find("limit")
         assert limit is not None
         assert float(limit.attrib["velocity"]) == 2.0
+    for side in ("left", "right"):
+        origin = _joint(root, f"{side}_joint3").find("origin")
+        assert origin is not None
+        assert origin.attrib["xyz"] == "4.08431e-07 -0.0688 0.264"
+        # The calibrated zero is a pitch about joint 3's own axis (y).
+        roll, pitch, yaw = (float(value) for value in origin.attrib["rpy"].split())
+        assert (roll, yaw) == (0.0, -3.14159)
+        assert pitch == calibration["arms"][side]["joint_zero_offsets_rad"]["joint3"]
 
 
 def test_model_exposes_twelve_arm_joints_and_fixed_finger_geometry() -> None:
