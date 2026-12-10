@@ -213,8 +213,6 @@ dimos/perception/localize/test_dandetect.py -> dimos.models.embedding.base
 dimos/perception/localize/test_module.py -> dimos.models.embedding.base
 dimos/perception/stereo/test_rgbd_mesh.py -> dimos.mapping.experimental.mesh
 dimos/perception/stereo/test_rgbd_mesh.py -> dimos.visualization.rerun.bridge
-dimos/porcelain/test_dimos.py -> dimos.agents.mcp.mcp_server
-dimos/porcelain/test_dimos.py -> dimos.agents.skills.demo_calculator_skill
 dimos/simulation/engines/test_mujoco_arm_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.unitree.g1.config
