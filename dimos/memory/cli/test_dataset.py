@@ -27,6 +27,7 @@ from typer.testing import CliRunner
 
 from dimos import constants
 from dimos.cloud.data import _tag
+from dimos.core.packages import MissingPackageError
 from dimos.memory.cli.app import mem_app
 from dimos.memory.cli.dataset import (
     AmbiguousDatasetError,
@@ -111,6 +112,23 @@ def test_legacy_go2_aliases_json_and_log_time_remain_available(tmp_path, with_dd
     with pytest.warns(DeprecationWarning, match="open_dataset"):
         with Go2McapStore(path=str(path)) as old:
             assert old.streams.control_log.first().data == observation.data
+
+
+def test_legacy_go2_recording_names_the_package_it_needs(tmp_path, uninstall):
+    path = tmp_path / "legacy.mcap"
+    with path.open("wb") as output:
+        writer = Writer(output)
+        writer.start(profile="ros2")
+        writer.register_channel(topic="rt/utlidar/imu", message_encoding="cdr", schema_id=0)
+        writer.finish()
+    uninstall("dimos-unitree", "dimos.robot.unitree.go2.dds.codec")
+
+    with pytest.raises(MissingPackageError) as error:
+        open_dataset(path)
+
+    assert str(error.value) == (
+        "a legacy Go2 DDS recording needs dimos-unitree: pip install dimos-unitree"
+    )
 
 
 def test_mixed_native_channel_is_not_overridden_by_go2_preset(tmp_path):
