@@ -18,6 +18,7 @@ import importlib
 from typing import Any, Protocol, TypeVar, runtime_checkable
 
 T = TypeVar("T")
+_LEGACY_EMBEDDING_TYPE = "dimos.models.embedding.base.Embedding"
 
 
 @runtime_checkable
@@ -95,8 +96,15 @@ def _class_to_id(codec: Any) -> str:
     return name.lower()
 
 
+def canonical_payload_module(payload_module: str) -> str:
+    """Resolve the persisted type name used before Embedding moved to core."""
+    if payload_module == _LEGACY_EMBEDDING_TYPE:
+        return "dimos.memory.type.embedding.Embedding"
+    return payload_module
+
+
 def resolve_payload_type(payload_module: str) -> type[Any]:
-    parts = payload_module.rsplit(".", 1)
+    parts = canonical_payload_module(payload_module).rsplit(".", 1)
     if len(parts) != 2:
         raise ValueError(f"Cannot resolve payload type from {payload_module!r}")
     mod = importlib.import_module(parts[0])
@@ -129,5 +137,5 @@ def _make_one(name: str, payload_module: str, inner: Codec[Any] | None = None) -
     if name == "pickle":
         from dimos.memory.codecs.pickle import PickleCodec
 
-        return PickleCodec()
+        return PickleCodec(legacy_embedding=payload_module == _LEGACY_EMBEDDING_TYPE)
     raise ValueError(f"Unknown codec: {name!r}")

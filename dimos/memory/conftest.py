@@ -18,11 +18,13 @@ from __future__ import annotations
 
 from contextlib import closing
 import sqlite3
+import sys
 import tempfile
 from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from dimos.core import packages
 from dimos.memory.blobstore.file import FileBlobStore
 from dimos.memory.blobstore.memory import MemoryBlobStore
 from dimos.memory.blobstore.sqlite import SqliteBlobStore
@@ -30,11 +32,28 @@ from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from dimos.memory.blobstore.base import BlobStore
     from dimos.memory.store.base import Store
+
+
+@pytest.fixture
+def uninstall(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Hide a package's distribution metadata, registry file and named modules."""
+
+    def hide(package: str, *modules: str) -> None:
+        installed_version = packages.installed_version
+        monkeypatch.setattr(
+            packages,
+            "installed_version",
+            lambda name: None if name == package else installed_version(name),
+        )
+        for name in (f"dimos.registry.{package.removeprefix('dimos-')}", *modules):
+            monkeypatch.setitem(sys.modules, name, None)
+
+    return hide
 
 
 @pytest.fixture

@@ -14,6 +14,8 @@
 
 """Ownership and direct sibling requirements for the planned Python distributions."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 
@@ -177,3 +179,25 @@ def missing_package(error: ImportError) -> str | None:
     if find_spec(f"{REGISTRY}.{package.removeprefix('dimos-')}") is not None:
         return None
     return package
+
+
+class MissingPackageError(ModuleNotFoundError):
+    """An import failed because a dimos package is not installed."""
+
+
+@contextmanager
+def name_missing_package(what: str) -> Iterator[None]:
+    """Name the dimos package to install when an import in the block does not find it.
+
+    `what` starts the message: "<what> needs dimos-mapping: pip install dimos-mapping".
+    Any other failed import passes through unchanged.
+    """
+    try:
+        yield
+    except ModuleNotFoundError as error:
+        package = missing_package(error)
+        if package is None:
+            raise
+        raise MissingPackageError(
+            f"{what} needs {package}: pip install {package}", name=error.name
+        ) from error

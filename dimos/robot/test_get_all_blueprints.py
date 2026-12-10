@@ -20,10 +20,9 @@ import pytest
 import typer
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
-from dimos.core.packages import MODULE_OWNERS
+from dimos.core.packages import MODULE_OWNERS, MissingPackageError
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.get_all_blueprints import (
-    MissingPackageError,
     get_by_name,
     get_by_name_or_exit,
     get_module_by_name_or_exit,

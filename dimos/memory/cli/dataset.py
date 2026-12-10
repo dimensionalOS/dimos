@@ -28,6 +28,7 @@ import re
 from typing import TYPE_CHECKING
 
 from dimos import constants
+from dimos.core.packages import name_missing_package
 from dimos.utils import data
 
 if TYPE_CHECKING:
@@ -66,11 +67,13 @@ def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bo
             )
         }
         if legacy_topics:
+            # Core runs without dimos-unitree. Only such a recording needs its codecs.
+            with name_missing_package("a legacy Go2 DDS recording"):
+                from dimos.robot.unitree.go2.dds.codec import GO2_CODECS
+                from dimos.robot.unitree.go2.dds.store import STREAMS
+
             # Inject only legacy channels: a mixed file's native channels must
             # still select their own codec from encoding/type metadata.
-            from dimos.robot.unitree.go2.dds.codec import GO2_CODECS
-            from dimos.robot.unitree.go2.dds.store import STREAMS
-
             return McapStore(
                 path=s,
                 codecs={

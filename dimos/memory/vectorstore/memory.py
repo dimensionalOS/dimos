@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from dimos.memory.vectorstore.base import VectorStore, VectorStoreConfig
 
 if TYPE_CHECKING:
-    from dimos.models.embedding.base import Embedding
+    from dimos.memory.type.embedding import Embedding
 
 
 class MemoryVectorStoreConfig(VectorStoreConfig):

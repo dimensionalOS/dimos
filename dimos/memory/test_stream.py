@@ -740,7 +740,7 @@ class TestLiveMode:
 
         import numpy as np
 
-        from dimos.models.embedding.base import Embedding
+        from dimos.memory.type.embedding import Embedding
 
         vec = Embedding(vector=np.array([1.0, 0.0, 0.0]))
         with pytest.raises(TypeError, match="requires finite data"):

@@ -26,8 +26,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from dimos.memory.buffer import BackpressureBuffer
+    from dimos.memory.type.embedding import Embedding
     from dimos.memory.type.observation import Observation
-    from dimos.models.embedding.base import Embedding
 
 
 @dataclass(frozen=True)

@@ -29,6 +29,7 @@ from reactivex.disposable import Disposable
 from dimos.constants import RECORDINGS_DIR, WRITE_ROOT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.packages import name_missing_package
 from dimos.core.stream import In
 from dimos.memory.store.null import NullStore
 from dimos.memory.store.sqlite import SqliteStore
@@ -419,10 +420,10 @@ class Recorder(MemoryModule):
 
 
 def __getattr__(name: str) -> object:
-    # SemanticSearch moved to semantic_search.py, which loads torch. Resolve the
-    # old import path lazily so importing this module stays cheap.
     if name in ("SemanticSearch", "SemanticSearchConfig"):
-        from dimos.memory import semantic_search
+        # Resolve the original exports lazily because dimos-models is optional.
+        with name_missing_package(name):
+            import dimos.memory.semantic_search as semantic_search
 
         return getattr(semantic_search, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

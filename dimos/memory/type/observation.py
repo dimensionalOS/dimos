@@ -30,7 +30,7 @@ else:
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from dimos.models.embedding.base import Embedding
+    from dimos.memory.type.embedding import Embedding
 
 T = TypeVar("T")
 R = TypeVar("R")

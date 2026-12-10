@@ -21,6 +21,7 @@ all_blueprints: dict[str, str] = {
     "demo-capabilities": "dimos.agents.demos.demo_capabilities:demo_capabilities",
     "demo-google-maps-skill": "dimos.agents.skills.demo_google_maps_skill:demo_google_maps_skill",
     "demo-gps-nav": "dimos.agents.skills.demo_gps_nav:demo_gps_nav",
+    "demo-mcp-stress-test": "dimos.agents.blueprints.demo_mcp_stress_test:demo_mcp_stress_test",
     "demo-skill": "dimos.agents.skills.demo_skill:demo_skill",
 }
 

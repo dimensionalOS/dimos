@@ -30,7 +30,7 @@ from dimos.memory.vectorstore.base import VectorStore
 
 if TYPE_CHECKING:
     from dimos.memory.store.base import Store
-    from dimos.models.embedding.base import Embedding
+    from dimos.memory.type.embedding import Embedding
 
 pytestmark = pytest.mark.self_hosted
 
@@ -183,8 +183,8 @@ class TestStoreBasic:
     def test_append_with_embedding(self, session: Store) -> None:
         import numpy as np
 
+        from dimos.memory.type.embedding import Embedding
         from dimos.memory.type.observation import EmbeddedObservation
-        from dimos.models.embedding.base import Embedding
 
         s = session.stream("vectors", str)
         emb = Embedding(vector=np.array([1.0, 0.0, 0.0], dtype=np.float32))
@@ -195,7 +195,7 @@ class TestStoreBasic:
     def test_search_top_k(self, session: Store) -> None:
         import numpy as np
 
-        from dimos.models.embedding.base import Embedding
+        from dimos.memory.type.embedding import Embedding
 
         def _emb(v: list[float]) -> Embedding:
             a = np.array(v, dtype=np.float32)
@@ -414,7 +414,7 @@ class TestStoreDelegation:
     def test_append_embedding_calls_vector_put(self, spy_session) -> None:
         import numpy as np
 
-        from dimos.models.embedding.base import Embedding
+        from dimos.memory.type.embedding import Embedding
 
         def _emb(v: list[float]) -> Embedding:
             a = np.array(v, dtype=np.float32)
@@ -431,7 +431,7 @@ class TestStoreDelegation:
     def test_search_calls_vector_search(self, spy_session) -> None:
         import numpy as np
 
-        from dimos.models.embedding.base import Embedding
+        from dimos.memory.type.embedding import Embedding
 
         def _emb(v: list[float]) -> Embedding:
             a = np.array(v, dtype=np.float32)
@@ -481,8 +481,8 @@ class TestStandaloneComponents:
     def test_vector_store_standalone(self, tmp_path) -> None:
         import numpy as np
 
+        from dimos.memory.type.embedding import Embedding
         from dimos.memory.vectorstore.sqlite import SqliteVectorStore
-        from dimos.models.embedding.base import Embedding
 
         db = str(tmp_path / "vec.db")
         with SqliteVectorStore(path=db) as store:

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from threading import Event
 import time
 
 import pytest
@@ -22,17 +23,17 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.core.testing import MockRobotClient
 from dimos.core.transport import LCMTransport, pLCMTransport
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.encode.cbor import decode, encode
-from dimos.robot.unitree.type.odometry import Odometry
 
 
 class Navigation(Module):
     mov: Out[Vector3]
     lidar: In[PointCloud2]
     target_position: In[Vector3]
-    odometry: In[Odometry]
+    odometry: In[PoseStamped]
 
     odom_msg_count = 0
     lidar_msg_count = 0
@@ -65,6 +66,18 @@ def navigation():
         yield nav
     finally:
         nav.stop()
+
+
+def test_mock_robot_publishes_after_restart(mocker):
+    robot = MockRobotClient()
+    mocker.patch.object(robot.mov, "subscribe")
+    pose = Event()
+    robot.odometry.subscribe(lambda _: pose.set())
+
+    for _ in range(2):
+        pose.clear()
+        with robot:
+            assert pose.wait(timeout=5.0)
 
 
 def test_classmethods(navigation) -> None:
