@@ -20,7 +20,7 @@ import pytest
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
-from dimos.cli.testing import CLI_MUST_NOT_IMPORT, leaked_modules
+from dimos.cli.run_test_support import CLI_MUST_NOT_IMPORT, leaked_modules
 from dimos.core.testing import run_daemon_over_zenoh
 from dimos.robot import get_all_blueprints
 from dimos.robot.unitree.g1.effectors.high_level.webrtc import G1HighLevelWebRtc

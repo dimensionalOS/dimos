@@ -29,8 +29,8 @@ import dimos.cli.commands.info as info
 import dimos.cli.commands.lifecycle as lifecycle
 from dimos.cli.commands.lifecycle import _with_relay_bridge
 from dimos.cli.dimos import main, normalize_argv
+from dimos.cli.run_test_support import RunModuleA, RunModuleB
 import dimos.cli.spy.run_spy as run_spy
-from dimos.cli.testing import RunModuleA, RunModuleB
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
 import dimos.core.coordination.module_coordinator as module_coordinator
 import dimos.core.daemon as core_daemon

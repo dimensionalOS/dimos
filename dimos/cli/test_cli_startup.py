@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 
-from dimos.cli.testing import CLI_MUST_NOT_IMPORT, leaked_modules
+from dimos.cli.run_test_support import CLI_MUST_NOT_IMPORT, leaked_modules
 
 # CI runners are slower — give generous headroom but still catch gross regressions.
 HELP_TIMEOUT_SECONDS = 8

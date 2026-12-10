@@ -29,7 +29,7 @@ from typer.testing import CliRunner
 
 import dimos.cli.commands.lifecycle as lifecycle
 from dimos.cli.dimos import main
-from dimos.cli.testing import RunModuleA
+from dimos.cli.run_test_support import RunModuleA
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryCancellationResult,
