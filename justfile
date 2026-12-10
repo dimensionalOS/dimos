@@ -1,14 +1,14 @@
-ptm:
+ptm can="can1" camera_serial="CP0T963000Z7":
   uv run dimos run piper-policy-teleop \
-    --piperconnection.can-port can1 \
-    --wristcamera.hardware.usb-serial CP0T963000Z7
+    --piperconnection.can-port {{can}} \
+    --wristcamera.hardware.usb-serial {{camera_serial}}
 
-human:
-  uv run dimos run demo_piper_policy_teleop_human \
-    --piperconnection.can-port can1 \
-    --wristcamera.hardware.usb-serial CP0T963000Z7
+human can="can1" camera_serial="CP0T963000Z7":
+  uv run dimos run demo-piper-policy-teleop-human \
+    --piperconnection.can-port {{can}} \
+    --wristcamera.hardware.usb-serial {{camera_serial}}
 
-policy:
-  uv run dimos run demo_piper_policy_teleop_policy \
-    --piperconnection.can-port can1 \
-    --wristcamera.hardware.usb-serial CP0T963000Z7
+policy can="can1" camera_serial="CP0T963000Z7":
+  uv run dimos run demo-piper-policy-teleop-policy \
+    --piperconnection.can-port {{can}} \
+    --wristcamera.hardware.usb-serial {{camera_serial}}
