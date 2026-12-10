@@ -49,6 +49,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
 )
 from dimos.control.tick_loop import TickLoop
 from dimos.core.core import rpc
+from dimos.core.introspection.module.info import describe_parameters
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -732,7 +733,20 @@ class ControlCoordinator(Module):
                 if not callable(handler):
                     continue
                 sig = inspect.signature(handler)
-                commands[name] = {"signature": str(sig), "params": list(sig.parameters)}
+                parameters = describe_parameters(handler)
+                for parameter in parameters:
+                    provider = parameter.get("choices_from")
+                    if provider and provider not in self._task_commands.get(task_name, frozenset()):
+                        raise ValueError(
+                            f"{task_name}.{name}: choice provider {provider!r} is not declared"
+                        )
+                commands[name] = {
+                    "signature": str(sig),
+                    "params": list(sig.parameters),
+                    "parameters": parameters,
+                    "doc": inspect.getdoc(handler) or "",
+                    "owner": f"{type(task).__module__}.{type(task).__qualname__}",
+                }
             streams = sorted(
                 (stream, routing.value)
                 for stream, entries in self._routes.items()
