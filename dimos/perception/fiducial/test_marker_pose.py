@@ -14,6 +14,7 @@
 
 import cv2
 import numpy as np
+import pytest
 
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -71,6 +72,23 @@ def test_estimate_marker_pose_roundtrip() -> None:
     np.testing.assert_allclose(rvec.reshape(3), rvec0.reshape(3), atol=1e-3)
     np.testing.assert_allclose(tvec.reshape(3), tvec0.reshape(3), atol=1e-3)
     assert marker_reprojection_error(corners, marker_length, k, dist, rvec, tvec) < 0.01
+
+
+def test_marker_reprojection_error_of_one_shifted_corner() -> None:
+    marker_length = 0.16
+    h = marker_length / 2.0
+    obj = np.array([[-h, h, 0.0], [h, h, 0.0], [h, -h, 0.0], [-h, -h, 0.0]], dtype=np.float32)
+    k = np.array([[420.0, 0.0, 60.0], [0.0, 420.0, 50.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    dist = np.zeros((5, 1), dtype=np.float64)
+    rvec = np.array([[0.05], [-0.02], [0.01]], dtype=np.float64)
+    tvec = np.array([[0.1], [-0.05], [1.8]], dtype=np.float64)
+    projected, _jac = cv2.projectPoints(obj, rvec, tvec, k, dist)
+    corners = projected.reshape(4, 2).astype(np.float32)
+    corners[1] += np.array([3.0, -4.0], dtype=np.float32)
+
+    error = marker_reprojection_error(corners, marker_length, k, dist, rvec, tvec)
+
+    assert error == pytest.approx(2.5)
 
 
 def test_marker_corners_to_bbox_accepts_aruco_shapes() -> None:
