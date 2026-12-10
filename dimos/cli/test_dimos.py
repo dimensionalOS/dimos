@@ -157,19 +157,19 @@ def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool)
     ],
 )
 def test_mcp_values_reach_adapter(
-    monkeypatch: pytest.MonkeyPatch, args: list[str], expected: dict[str, Any]
+    mocker: MockerFixture, args: list[str], expected: dict[str, Any]
 ) -> None:
-    calls: list[tuple[str, dict[str, Any]]] = []
+    mocker.patch.object(run_registry, "list_runs", return_value=[])
+    post = mocker.patch("dimos.agents.mcp.mcp_adapter.requests.post")
+    post.return_value.json.return_value = {
+        "result": {"content": [{"type": "text", "text": "fixture result"}]}
+    }
 
-    class Adapter:
-        def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-            calls.append((name, arguments))
-            return {"content": [{"text": "fixture result"}]}
-
-    monkeypatch.setattr(mcp, "_get_adapter", lambda timeout: Adapter())
     result = CliRunner().invoke(main, ["mcp", "call", "inspect", *args])
+
     assert result.exit_code == 0, result.output + repr(result.exception)
-    assert calls == [("inspect", expected)]
+    post.assert_called_once()
+    assert post.call_args.kwargs["json"]["params"] == {"name": "inspect", "arguments": expected}
     assert "fixture result" in result.output
 
 
@@ -782,12 +782,20 @@ def test_daemon_reuses_identity_only_for_exec_handoff(
     else:
         monkeypatch.delenv("_DIMOS_DAEMON_STATUS_FD", raising=False)
     monkeypatch.setattr(lifecycle, "fork_daemon", lambda path: (123, 7))
-    monkeypatch.setattr(lifecycle, "read_daemon_status", lambda fd: {"ok": True, "n_modules": 1})
+    daemon_status = {
+        "ok": True,
+        "n_modules": 1,
+        "pid": 4567,
+        "mcp_url": None,
+    }
+    monkeypatch.setattr(lifecycle, "read_daemon_status", lambda fd: daemon_status)
 
     result = CliRunner().invoke(main, ["run", "alpha", "--daemon"])
 
     assert result.exit_code == 0, result.output
     assert f"Run ID:    {expected_run_id}" in result.output
+    assert "4567" in result.output
+    assert "MCP:" not in result.output
 
 
 def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any]) -> None:
@@ -1004,7 +1012,7 @@ def test_run_rejects_removed_legacy_option(
 
     assert result.exit_code == 2
     assert "removed" in result.output.lower()
-    assert "--map-file" in result.output
+    assert "--help" in result.output
     assert "parsed_config" not in stubbed_run
 
 

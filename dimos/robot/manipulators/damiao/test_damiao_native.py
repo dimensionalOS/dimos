@@ -23,6 +23,7 @@ import can_motor_control
 import numpy as np
 import pytest
 
+from dimos.control.mit import arm as mit_arm
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.damiao import arm as common
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import TEST_ROBOT
@@ -84,7 +85,7 @@ def test_gross_feedback_fault_disables_even_if_disable_fails(make_rig, boundary)
 
 
 def test_arm_modes_and_preflight_precede_enable(make_rig, boundary, mocker):
-    gravity = mocker.spy(common.PhysicalModel, "gravity")
+    gravity = mocker.spy(mit_arm.PhysicalModel, "gravity")
     make_rig()
     native = boundary[0]
     assert native.groups["left_arm"].modes == ["mit"]
@@ -169,7 +170,7 @@ def test_tick_failure_latches_feedback_fault(make_rig, boundary):
 
 
 def test_gravity_preflight_fails_before_enable(connection_class, boundary, mocker):
-    mocker.patch.object(common.PhysicalModel, "gravity", side_effect=ValueError("invalid gravity"))
+    mocker.patch.object(mit_arm.PhysicalModel, "gravity", side_effect=ValueError("invalid gravity"))
     module = connection_class()
     with pytest.raises(ValueError, match="invalid gravity"):
         module.start()

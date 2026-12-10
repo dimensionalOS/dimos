@@ -17,7 +17,7 @@
 from collections import defaultdict
 from functools import cached_property
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias, TypeVar, cast, get_type_hints
 
 from pydantic import Field, model_validator
 
@@ -61,16 +61,55 @@ class TfModuleConfig(ModuleConfig):
         return self
 
 
+_ModuleClass = TypeVar("_ModuleClass", bound=type[Module])
+
+
+def mixed_in(
+    cls: _ModuleClass, base: type[Module], config_base: type[ModuleConfig]
+) -> _ModuleClass:
+    """``cls`` with ``base`` mixed in after its own bases, under the same name (so pickling finds it); its config must already have ``config_base``'s fields."""
+    config = get_type_hints(cls).get("config")
+    if not (isinstance(config, type) and issubclass(config, config_base)):
+        raise TypeError(
+            f"{cls.__name__}'s config must subclass {config_base.__name__} to be a {base.__name__}"
+        )
+    if issubclass(cls, base):
+        return cls
+    namespace = {
+        "__module__": cls.__module__,
+        "__qualname__": cls.__qualname__,
+        "__doc__": cls.__doc__,
+    }
+    return cast("_ModuleClass", type(cls.__name__, (cls, base), namespace))
+
+
+def native_tf_module(cls: _ModuleClass) -> _ModuleClass:
+    """Make a NativeModule a TfModule: its process gets its frames and edges in the launch line's tf section (Rust ``TF_MODULE`` in ``#[module(traits(...))]``)."""
+    return mixed_in(cls, TfModule, TfModuleConfig)
+
+
 class TfModule(Module):
     """Its ``tf`` port and ``tfbuffer`` publish only the edges in ``tf_edges``, unless ``skip_tf_checks``."""
 
     config: TfModuleConfig
     tf: IO[TFMessage]
+    # A native process gets these in its launch line's tf section, not its config.
+    native_launch_fields: ClassVar[frozenset[str]] = frozenset(TfModuleConfig.model_fields)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         if not self.config.skip_tf_checks:
             self.tf = _DeclaredEdgesIO(TFMessage, "tf", self)
+
+    def native_launch_section(self) -> dict[str, Any]:
+        """A native process's tf section (Rust ``TF_MODULE`` in ``#[module(traits(...))]``): its frames, edges and whether to check them."""
+        return {
+            "tf": {
+                "frames": self.tf_frames,
+                "edges": sorted(self.tf_edge_ids),
+                "skip_tf_checks": self.config.skip_tf_checks,
+            }
+        }
 
     @cached_property
     def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
