@@ -404,7 +404,8 @@ def test_external_package_uses_standard_blueprint_entrypoint(tmp_path, monkeypat
 @pytest.mark.parametrize("format,payload", [("mcap", "recording.mcap"), ("sqlite", "recording.db")])
 def test_collection_config_roundtrip_keeps_derived_store(tmp_path, format, payload):
     config = CollectionModuleConfig(recording=tmp_path / "session", format=format)
-    restored = CollectionModuleConfig.model_validate(config.model_dump())
+    # unset fields are dropped on the way to the worker, as the blueprint config parser does
+    restored = CollectionModuleConfig.model_validate(config.model_dump(exclude_unset=True))
     assert restored.store.path == str(tmp_path / "session" / payload)
     assert restored.to_config_dict() == config.to_config_dict()
 
