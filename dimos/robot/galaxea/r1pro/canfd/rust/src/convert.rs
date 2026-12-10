@@ -14,10 +14,10 @@
 
 //! One CAN frame -> dimos messages in SI units (wheel speeds stay the vendor's contact-patch m/s, unverified).
 
-use lcm_msgs::diagnostic_msgs::{DiagnosticArray, DiagnosticStatus, KeyValue};
-use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
-use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
-use lcm_msgs::std_msgs::{Bool, Header, Time};
+use crate::lcm_msgs::diagnostic_msgs::{DiagnosticArray, DiagnosticStatus, KeyValue};
+use crate::lcm_msgs::geometry_msgs::{Quaternion, Vector3};
+use crate::lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
+use crate::lcm_msgs::std_msgs::{Bool, Header, Time};
 use r1_canfd::arm::{ArmFeedback, GripperFeedback, MotorTemperatures};
 use r1_canfd::chassis::MotorStatus;
 use r1_canfd::imu::ImuLocation;

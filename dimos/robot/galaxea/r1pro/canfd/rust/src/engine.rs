@@ -14,8 +14,8 @@
 
 //! The send side without IO: r1-canfd's commanders and trackers, stepped by the module into a [`FrameSink`].
 
-use lcm_msgs::geometry_msgs::Twist as TwistMsg;
-use lcm_msgs::sensor_msgs::JointState;
+use crate::lcm_msgs::geometry_msgs::Twist as TwistMsg;
+use crate::lcm_msgs::sensor_msgs::JointState;
 use r1_canfd::arm::Side;
 use r1_canfd::commander::{ChassisAuthority, Commanders, FrameSink};
 use r1_canfd::decode::Decoded;

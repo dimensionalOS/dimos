@@ -60,13 +60,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dimos_lcm.diagnostic_msgs import DiagnosticArray
 from pydantic import Field
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.diagnostic_msgs.DiagnosticArray import DiagnosticArray
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState

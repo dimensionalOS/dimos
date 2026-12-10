@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use dimos_r1pro_canfd::convert::{convert, Message, Naming};
-use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
+use dimos_r1pro_canfd::lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
 use r1_canfd::candump;
 
 const PREFIX: &str = "r1pro/";
@@ -53,7 +53,7 @@ struct Published {
     joint_state: Vec<JointState>,
     wheel_state: Vec<JointState>,
     estop: usize,
-    diagnostics: Vec<lcm_msgs::diagnostic_msgs::DiagnosticArray>,
+    diagnostics: Vec<dimos_r1pro_canfd::lcm_msgs::diagnostic_msgs::DiagnosticArray>,
     frame_stamps_ns: Vec<u64>,
 }
 
@@ -80,7 +80,7 @@ fn replay() -> Published {
     published
 }
 
-fn stamp_ns(header: &lcm_msgs::std_msgs::Header) -> u64 {
+fn stamp_ns(header: &dimos_r1pro_canfd::lcm_msgs::std_msgs::Header) -> u64 {
     header.stamp.sec as u64 * 1_000_000_000 + header.stamp.nsec as u64
 }
 

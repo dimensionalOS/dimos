@@ -17,7 +17,7 @@
 use std::path::Path;
 
 use dimos_r1pro_canfd::engine::{Command, Engine};
-use lcm_msgs::sensor_msgs::JointState;
+use dimos_r1pro_canfd::lcm_msgs::sensor_msgs::JointState;
 use r1_canfd::arm::{ArmFeedback, Side};
 use r1_canfd::candump;
 use r1_canfd::commander::ChassisAuthority;

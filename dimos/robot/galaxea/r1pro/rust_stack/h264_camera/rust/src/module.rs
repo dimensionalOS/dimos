@@ -14,14 +14,14 @@
 
 //! A V4L2 camera encoded to H.264 on the Orin's NVENC (jetson-h264), published as `CompressedVideo`.
 
+use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::{native_config, Module, Output};
-use lcm_msgs::foxglove_msgs::CompressedVideo;
 use tracing::warn;
 #[cfg(target_os = "linux")]
 use {
+    crate::lcm_msgs::builtin_interfaces::Time,
     jetson_h264::v4l2::{Capture, Image, Memory},
     jetson_h264::Encoder,
-    lcm_msgs::builtin_interfaces::Time,
     std::time::Duration,
     tracing::info,
 };

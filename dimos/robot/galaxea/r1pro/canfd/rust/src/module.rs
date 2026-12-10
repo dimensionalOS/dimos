@@ -19,18 +19,18 @@ use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use dimos_module::{native_config, Input, Module, Output};
-use lcm_msgs::diagnostic_msgs::DiagnosticArray;
-use lcm_msgs::geometry_msgs::Twist;
+use crate::lcm_msgs::diagnostic_msgs::DiagnosticArray;
+use crate::lcm_msgs::geometry_msgs::Twist;
 #[cfg(target_os = "linux")]
-use lcm_msgs::geometry_msgs::{
+use crate::lcm_msgs::geometry_msgs::{
     Point, Pose, PoseWithCovariance, Quaternion, Transform, TransformStamped, TwistWithCovariance,
     Vector3,
 };
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
-use lcm_msgs::std_msgs::{Bool, Float32};
-use lcm_msgs::tf2_msgs::TFMessage;
+use crate::lcm_msgs::nav_msgs::Odometry;
+use crate::lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
+use crate::lcm_msgs::std_msgs::{Bool, Float32};
+use crate::lcm_msgs::tf2_msgs::TFMessage;
+use dimos_module::{native_config, Input, Module, Output};
 use r1_canfd::arm::Side;
 use r1_canfd::commander::{ChassisAuthority, FrameSink, FAN_PERIOD_S, FAN_THERMAL_ZONE};
 use r1_canfd::encode::OutgoingFrame;
