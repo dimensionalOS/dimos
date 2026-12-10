@@ -39,6 +39,7 @@ MODULE_OWNERS = {
     "dimos.control": "dimos-control",
     "dimos.core": "dimos-core",
     "dimos.core.test_build_native_modules": "app",
+    "dimos.core.test_builtin_native_modules": "app",
     "dimos.e2e_tests": "app",
     "dimos.evals": "app",
     "dimos.experimental": "app",
