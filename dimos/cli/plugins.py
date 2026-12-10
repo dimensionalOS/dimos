@@ -21,9 +21,11 @@ a command function.
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import copy
 from types import ModuleType
 
 import typer
+from typer.main import get_group
 
 from dimos.robot.get_all_blueprints import import_registered
 
@@ -33,6 +35,7 @@ _ANY_ARGUMENTS = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 def add_commands(root: typer.Typer, commands: dict[str, str]) -> None:
     """Add each command to the group its name gives: `hardware g1` goes below `hardware`."""
+    registered: dict[typer.Typer, set[str]] = {}
     # In sorted order a group comes before the commands below it.
     for name, module_path in sorted(commands.items()):
         *groups, word = name.split()
@@ -40,6 +43,12 @@ def add_commands(root: typer.Typer, commands: dict[str, str]) -> None:
         if parent is None:
             # The file of the group failed to import. That command reports it.
             continue
+        if parent not in registered:
+            registered[parent] = set(get_group(parent).commands)
+        if word in registered[parent]:
+            typer.echo(f"Skipping {module_path}: `dimos {name}` is already registered.", err=True)
+            continue
+        registered[parent].add(word)
         try:
             _add(parent, word, import_registered(module_path, f"command {name}"))
         except Exception as error:
@@ -59,11 +68,16 @@ def _add(parent: typer.Typer, name: str, module: ModuleType) -> None:
     app: typer.Typer | None = getattr(module, "app", None)
     if app is None:
         parent.command(name)(module.main)
-    elif app.registered_callback or app.registered_groups or len(app.registered_commands) != 1:
+    elif (
+        app.registered_callback
+        or app.info.callback
+        or app.registered_groups
+        or len(app.registered_commands) != 1
+    ):
         parent.add_typer(app, name=name)
     else:
         # Typer runs an app with one command and no callback as that command. So does this.
-        [command] = app.registered_commands
+        command = copy(app.registered_commands[0])
         command.name = name
         parent.registered_commands.append(command)
 
