@@ -71,17 +71,12 @@ from dimos.control.connection.connection_module import ConnectionConfig, Connect
 from dimos.control.contract.convert import joint_state_to_values
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import limits as limits_of, movable_joints
+from dimos.control.mit.arm import MIT_KD_MAX, MIT_KP_MAX, ArmReading, check_mit_gains
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.damiao.arm import (
-    MIT_KD_MAX,
-    MIT_KP_MAX,
-    ArmReading,
-    DamiaoArm,
-    check_mit_gains,
-)
+from dimos.robot.manipulators.damiao.arm import DamiaoArm
 from dimos.robot.manipulators.damiao.robot import DamiaoRobot
 from dimos.utils.logging_config import setup_logger
 

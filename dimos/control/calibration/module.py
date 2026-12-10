@@ -53,7 +53,6 @@ from dimos.control.calibration.schema import (
 from dimos.control.calibration.spec import (
     ArmCalibrationSpec,
     arm_name,
-    motor_torque_limit_nm,
     specs_from_damiao_robot,
 )
 from dimos.control.calibration.step_analysis import RestNoise, StepMetrics
@@ -71,7 +70,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.service.spec import BaseConfig
-from dimos.robot.manipulators.damiao.robot import DamiaoRobot
+from dimos.robot.manipulators.damiao.robot import DamiaoRobot, motor_torque_limit_nm
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
 
