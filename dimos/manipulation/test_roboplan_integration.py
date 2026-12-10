@@ -16,6 +16,7 @@
 
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import numpy as np
@@ -43,6 +44,9 @@ from dimos.manipulation.planning.trajectory_generator.config import (
     RoboPlanTOPPRAParametrizationConfig,
     SimpleTrapezoidParametrizationConfig,
 )
+from dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer import (
+    RoboPlanTOPPRAParametrizer,
+)
 from dimos.manipulation.planning.trajectory_generator.simple_parametrizer import (
     SimpleTrapezoidParametrizer,
 )
@@ -60,6 +64,7 @@ from dimos.robot.manipulators.seeed_b601_dm.blueprints.basic import (
 from dimos.robot.manipulators.xarm.config import (
     make_dual_xarm6_model_config,
     make_xarm6_model_config,
+    make_xarm7_model_config,
 )
 from dimos.utils.transform_utils import pose_to_matrix
 
@@ -68,10 +73,7 @@ pytestmark = pytest.mark.self_hosted
 
 @pytest.fixture
 def roboplan_types() -> tuple[type[Any], type[Any]]:
-    """Reload real bindings after any fake-binding tests in the same pytest process."""
-    world_type = importlib.reload(roboplan_world_module).RoboPlanWorld
-    planner_type = importlib.reload(roboplan_planner_module).RoboPlanPlanner
-    return world_type, planner_type
+    return roboplan_world_module.RoboPlanWorld, roboplan_planner_module.RoboPlanPlanner
 
 
 def _sync_zero_state(
@@ -352,7 +354,7 @@ def test_real_attach_uses_the_live_state_not_the_last_checked_one(scalar_world):
     assert world.check_config_collision_free(at(0.7))
 
 
-def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types, monkeypatch):
+def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types):
     world = scalar_world
     group = world.all_planning_group()
     with world.parametrization_model() as model:
@@ -368,14 +370,7 @@ def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_t
     result = planner.plan_joint_path(world, start, goal, timeout=1.0)
     assert result.status == PlanningStatus.SUCCESS, result.message
     selection = world._planning_groups.select(("arm",))
-    # The integration fixture reloads World after fake bindings. Restore the
-    # parametrizer's type binding after this test so earlier imports stay valid.
-    parameterizer_module = importlib.import_module(
-        "dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer"
-    )
-    monkeypatch.setattr(parameterizer_module, "RoboPlanWorld", type(world))
-    parameterizer_type = parameterizer_module.RoboPlanTOPPRAParametrizer
-    plan = parameterizer_type(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
+    plan = RoboPlanTOPPRAParametrizer(RoboPlanTOPPRAParametrizationConfig()).materialize_plan(
         world, selection, result
     )
     np.testing.assert_allclose(plan.trajectory.points[0].positions, [0.0])
@@ -521,3 +516,41 @@ def test_materialized_cartesian_plan_respects_reduced_joint_speeds(
     assert np.max(np.abs(velocities) / limits) <= 1.01
     assert np.max(np.abs(np.diff(positions, axis=0) / np.diff(times)[:, None]) / limits) <= 1.01
     assert np.linalg.norm(positions[-1] - positions[0]) > 0.01
+
+
+def test_real_xarm7_carries_a_held_box_clear_of_the_table(roboplan_types):
+    config = make_xarm7_model_config(add_gripper=True)
+    prepared = prepare_robot_model(config)
+    world = roboplan_types[0]()
+    world.load_model(prepared)
+    world.finalize()
+    names = list(config.joint_names)
+
+    def at(joint4: float) -> JointState:
+        return JointState(name=names, position=[0.0, 0.2, 0.0, joint4, 0.0, 1.0, 0.0])
+
+    def box(name: str, position: list[float], size: tuple[float, float, float]) -> Obstacle:
+        return Obstacle(
+            name=name,
+            obstacle_type=ObstacleType.BOX,
+            dimensions=size,
+            pose=PoseStamped(frame_id="world", position=position),
+        )
+
+    world.sync_from_joint_state(at(1.2))
+    with world.scratch_context() as ctx:
+        x, y, z = (float(v) for v in world.get_link_pose(ctx, "link_tcp")[:3, 3])
+    table_top = z - 0.05
+    world.add_obstacle(box("table", [x, y, table_top - 0.015], (0.6, 0.6, 0.03)))
+    world.add_obstacle(box("held", [x, y, table_top + 0.03], (0.04, 0.04, 0.04)))
+    monitor = SimpleNamespace(
+        get_prepared_model=lambda: prepared,
+        planning_groups=PlanningGroupRegistry(config.planning_groups),
+    )
+    hand = ManipulationModule._hand_links(SimpleNamespace(_world_monitor=monitor), "link_tcp")  # type: ignore[arg-type]
+    assert world.attach_obstacle("held", "link_tcp", hand)
+
+    assert world.check_config_collision_free(at(1.2))
+    assert not world.check_config_collision_free(at(1.14))
+    assert world.remove_obstacle("held")
+    assert world.check_config_collision_free(at(1.14))

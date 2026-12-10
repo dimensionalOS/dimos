@@ -346,7 +346,6 @@ all_modules = {
     "navigation-skill-container": "dimos.agents.skills.navigation.NavigationSkillContainer",
     "object-db-module": "dimos.perception.experimental.moduleDB.ObjectDBModule",
     "object-tracker2-d": "dimos.perception.experimental.object_tracker_2d.ObjectTracker2D",
-    "object-tracker3-d": "dimos.perception.experimental.object_tracker_3d.ObjectTracker3D",
     "object-tracking": "dimos.perception.experimental.object_tracker.ObjectTracking",
     "observe-skill": "dimos.agents.skills.observe_skill.ObserveSkill",
     "odometry-hist": "dimos.mapping.odometry_hist.OdometryHist",

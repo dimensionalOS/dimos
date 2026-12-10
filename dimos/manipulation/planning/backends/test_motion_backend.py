@@ -15,12 +15,14 @@
 """Behaviour every MotionBackend must share, run against each backend."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from dimos.manipulation.planning.backends.drake import DrakeBackend
 from dimos.manipulation.planning.backends.mock import MockMotionBackend
 from dimos.manipulation.planning.backends.motion_backend import MotionBackend
 from dimos.manipulation.planning.groups.models import (
@@ -71,9 +73,28 @@ def _mock_without_cartesian() -> MockMotionBackend:
     return backend
 
 
-BACKENDS = [pytest.param(lambda: MockMotionBackend(_WORLD), id="mock")]
-BACKENDS_THAT_CARRY = list(BACKENDS)
-BACKENDS_WITHOUT_CARTESIAN = [pytest.param(_mock_without_cartesian, id="mock-no-cartesian")]
+def _roboplan() -> MotionBackend:
+    # RoboPlan's planners ship in the planning extra, which only the self-hosted runner installs.
+    roboplan = pytest.importorskip("dimos.manipulation.planning.backends.roboplan")
+    backend: MotionBackend = roboplan.RoboPlanBackend(_WORLD)
+    return backend
+
+
+def _drake() -> MotionBackend:
+    # Drake ships in the planning extra, which only the self-hosted runner installs.
+    pytest.importorskip("pydrake")
+    return DrakeBackend(_WORLD)
+
+
+ROBOPLAN = pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted)
+DRAKE = pytest.param(_drake, id="drake", marks=pytest.mark.self_hosted)
+BACKENDS = [pytest.param(lambda: MockMotionBackend(_WORLD), id="mock"), ROBOPLAN, DRAKE]
+# DrakeWorld cannot attach an obstacle to a link.
+BACKENDS_THAT_CARRY = [param for param in BACKENDS if param.id != "drake"]
+BACKENDS_WITHOUT_CARTESIAN = [
+    pytest.param(_mock_without_cartesian, id="mock-no-cartesian"),
+    DRAKE,
+]
 
 
 @pytest.fixture
@@ -234,6 +255,22 @@ def test_refused_obstacle_raises_and_keeps_the_scene(backend: MotionBackend) -> 
 
     assert not backend.is_collision_free(state)
     assert not backend.remove_obstacle("other")
+
+
+# The mock loads no meshes, so it cannot tell a missing file from a real one.
+@pytest.mark.parametrize("backend", [ROBOPLAN, DRAKE], indirect=True)
+def test_obstacle_the_scene_cannot_load_raises_and_keeps_the_old_one(
+    backend: MotionBackend, tmp_path: Path
+) -> None:
+    backend.add_obstacle(_box("cage", 0.0, size=1.0))
+    missing = replace(
+        _box("cage", 5.0), obstacle_type=ObstacleType.MESH, mesh_path=str(tmp_path / "no.stl")
+    )
+
+    with pytest.raises(ValueError):
+        backend.replace_obstacle(missing)
+
+    assert not backend.is_collision_free(_state(0.0, 0.0))
 
 
 def test_obstacle_around_the_base_makes_the_robot_collide(backend: MotionBackend) -> None:
