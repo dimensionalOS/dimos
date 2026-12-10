@@ -19,6 +19,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from textwrap import dedent
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -425,6 +426,26 @@ def test_external_sqlite_vectors_search_after_reopen(tmp_path: Path) -> None:
     with SqliteStore(path=metadata, must_exist=True) as store:
         reopened = store.stream("notes", str)
         assert [obs.data for obs in reopened.search(query, k=2).to_list()] == ["north", "east"]
+
+
+def test_reopen_legacy_embedding_payload_without_models(tmp_path, monkeypatch):
+    path = tmp_path / "legacy.db"
+    old_module = "dimos.models.embedding.base"
+    vector = _emb([0, 1, 0])
+    # Write both the registry and the pickle as they appeared before Embedding moved.
+    with monkeypatch.context() as legacy:
+        module = ModuleType(old_module)
+        legacy.setattr(module, "Embedding", Embedding, raising=False)
+        legacy.setitem(sys.modules, old_module, module)
+        legacy.setattr(Embedding, "__module__", old_module)
+        with SqliteStore(path=path) as store:
+            store.stream("vectors", Embedding).append(vector, ts=1.0)
+
+    monkeypatch.setitem(sys.modules, old_module, None)
+    with SqliteStore(path=path, read_only=True) as store:
+        restored = store.stream("vectors", Embedding).first().data
+        assert isinstance(restored, Embedding)
+        np.testing.assert_array_equal(restored.to_numpy(), vector.to_numpy())
 
 
 def test_sqlite_vectors_work_without_torch(tmp_path: Path) -> None:

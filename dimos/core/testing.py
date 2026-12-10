@@ -42,7 +42,7 @@ class MockRobotClient(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._stop_event = Event()
-        self._thread = None
+        self._thread: Thread | None = None
 
     def mov_callback(self, msg) -> None:  # type: ignore[no-untyped-def]
         self.mov_msg_count += 1
@@ -56,8 +56,9 @@ class MockRobotClient(Module):
         # the next pose never sit behind it.
         PointCloud2.lcm_warmup()
 
-        self._thread = Thread(target=self.odomloop)  # type: ignore[assignment]
-        self._thread.start()  # type: ignore[attr-defined]
+        self._stop_event.clear()
+        self._thread = Thread(target=self.odomloop)
+        self._thread.start()
         self.mov.subscribe(self.mov_callback)
 
     @rpc
