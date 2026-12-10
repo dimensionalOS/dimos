@@ -14,6 +14,7 @@
 from typing import Any, TypedDict
 
 from dimos.msgs.geometry_msgs.PoseStamped import XyzJson
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.vision_msgs.Detection3DArray import (
     Detection3DArray as LCMDetection3DArray,
 )
@@ -60,6 +61,7 @@ class Detection3DArray(LCMDetection3DArray):  # type: ignore[misc]
             )
         return out
 
+    @needs_rerun
     def to_rerun(self) -> Any:
         """Convert detections to a Rerun Boxes3D archetype."""
         import rerun as rr

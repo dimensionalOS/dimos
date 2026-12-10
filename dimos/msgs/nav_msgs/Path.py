@@ -18,6 +18,7 @@ import time
 from typing import TYPE_CHECKING, BinaryIO
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.geometry_msgs.Point import Point as LCMPoint
 from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
 from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
@@ -186,6 +187,7 @@ class Path(Timestamped):
         """Clear all poses from this path (mutable)."""
         self.poses.clear()
 
+    @needs_rerun
     def to_rerun(
         self,
         color: tuple[int, int, int] = (0, 255, 128),

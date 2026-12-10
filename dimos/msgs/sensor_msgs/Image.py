@@ -26,6 +26,7 @@ import reactivex as rx
 from reactivex import operators as ops
 import simplejpeg
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
 from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped, TimestampedBufferCollection, to_human_readable
@@ -336,6 +337,7 @@ class Image(Timestamped):
             )
         raise ValueError(f"Unsupported format: {self.format}")
 
+    @needs_rerun
     def to_rerun(self) -> Any:
         """Convert to a Rerun archetype: JPEG-encoded for color images, raw for depth."""
         import rerun as rr
