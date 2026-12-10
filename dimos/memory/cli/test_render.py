@@ -38,6 +38,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.shape_msgs.TriangleMesh import TriangleMesh
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.spec import NO_HEADING
 
@@ -313,3 +314,24 @@ def test_render_store_themes_meshes(tmp_path, monkeypatch) -> None:  # type: ign
     paths = [p for p, _ in logged]
     assert "mesh" not in paths
     assert sum(p.startswith("world/mesh/") for p in paths) == 2  # geometry + turbo colours
+
+
+def test_render_store_draws_meshes_without_mapping(tmp_path, monkeypatch, capsys, uninstall):
+    uninstall("dimos-mapping", "dimos.mapping.experimental.mesh")
+    logged: list[str] = []
+    real_log = rr.log
+    monkeypatch.setattr(
+        rr, "log", lambda path, *a, **k: (logged.append(path), real_log(path, *a, **k))
+    )
+    verts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 1]], np.float32)
+    faces = np.array([[0, 1, 2]])
+    with MemoryStore() as store:
+        meshes = store.stream("mesh", TriangleMesh)
+        meshes.append(TriangleMesh(verts, faces), ts=1.0)
+        meshes.append(TriangleMesh(verts, faces, key=(1, 0, 0)), ts=2.0)
+        out = render_store(store, out=str(tmp_path / "e.rrd"), no_gui=True)
+
+    # One entity per chunk and no turbo colours. rerun_init() logs the root.
+    assert [path for path in logged if path != "/"] == ["mesh/0_0_0", "mesh/1_0_0"]
+    assert "colours by height need dimos-mapping" in capsys.readouterr().out
+    assert _written(out)
