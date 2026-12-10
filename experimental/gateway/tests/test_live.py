@@ -291,7 +291,7 @@ class Unreachable(RPCClient):
 
 
 class UnreachableSource:
-    def list_module_names(self) -> list[str]:
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
         return ["Camera", "robot0/speaker"]
 
     def get_module(self, name: str) -> Any:
@@ -310,6 +310,22 @@ def test_a_peek_of_unreachable_modules_ends_at_its_timeout(
     started = time.monotonic()
     assert client.get("/active/streams/image/peek?timeout=0.2").status_code == 504
     assert time.monotonic() - started < 2
+
+
+class SilentCoordinator(UnreachableSource):
+    """A coordinator that never answers which modules are running."""
+
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
+        raise TimeoutError
+
+
+def test_a_peek_ends_at_its_timeout_when_the_coordinator_is_silent(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    porcelain = Dimos()
+    porcelain._source = SilentCoordinator()  # type: ignore[assignment]
+    monkeypatch.setattr(FakeDimos, "peek_stream", lambda _, *args: porcelain.peek_stream(*args))
+    assert client.get("/active/streams/image/peek?timeout=0.2").status_code == 504
 
 
 def test_a_stream_already_being_peeked_is_busy(

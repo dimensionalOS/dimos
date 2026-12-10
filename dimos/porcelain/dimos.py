@@ -398,7 +398,10 @@ class Dimos:
 
         # one deadline for the whole scan, so an unreachable module can't hold the caller past `timeout`
         deadline = time.monotonic() + timeout
-        module_names = source.list_module_names()
+        try:
+            module_names = source.list_module_names(timeout)
+        except TimeoutError:
+            return None
         for module_name in module_names:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
