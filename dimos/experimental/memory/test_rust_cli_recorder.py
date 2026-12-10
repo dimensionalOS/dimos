@@ -136,7 +136,7 @@ def test_force_stop_leaves_the_file_unfinished(start: Callable[[], RecorderEntry
 def test_start_fails_when_the_recorder_exits_before_it_is_ready(
     fake_recorder: Path, start: Callable[[], RecorderEntry]
 ) -> None:
-    (fake_recorder / "dimos-transport-recorder").write_text("#!/bin/sh\nexit 3\n")
+    (fake_recorder / "dimos-transport-recorder").write_text("#!/bin/sh\nread -r config\nexit 3\n")
 
     with pytest.raises(RecorderStartError, match="exited with status 3"):
         start()

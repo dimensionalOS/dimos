@@ -24,6 +24,7 @@ import re
 import secrets
 import signal
 import time
+from typing import Any
 
 from filelock import FileLock
 
@@ -77,6 +78,12 @@ class RunZenoh:
 
     key_prefix: str
     session: dict[str, object]
+
+
+def _known_fields(cls: type, data: dict[str, Any]) -> dict[str, Any]:
+    """``data`` without the keys ``cls`` does not know, which a newer dimos version may have added."""
+    valid = {f.name for f in fields(cls)}
+    return {key: value for key, value in data.items() if key in valid}
 
 
 @dataclass
@@ -136,8 +143,11 @@ class RunEntry:
         valid = {f.name for f in fields(cls)}
         known = {k: v for k, v in data.items() if k in valid}
         if known.get("zenoh") is not None:
-            known["zenoh"] = RunZenoh(**known["zenoh"])
-        known["recorders"] = [RecorderEntry(**recorder) for recorder in known.get("recorders", [])]
+            known["zenoh"] = RunZenoh(**_known_fields(RunZenoh, known["zenoh"]))
+        known["recorders"] = [
+            RecorderEntry(**_known_fields(RecorderEntry, recorder))
+            for recorder in known.get("recorders", [])
+        ]
         return cls(**known)
 
 

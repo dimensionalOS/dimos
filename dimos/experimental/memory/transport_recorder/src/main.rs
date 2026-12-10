@@ -31,7 +31,7 @@ use dimos_transport_recorder::{stream_name, Options, Recorder, Stats, Topics};
 use serde::Deserialize;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::Notify;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use zenoh::sample::{Sample, SampleKind};
 
@@ -185,8 +185,13 @@ async fn run(
     info!(reason, "{FINISHING_MESSAGE}");
 
     health.abort();
-    subscriber.undeclare().await?;
-    session.close().await?;
+    // The file is finished whatever the teardown returns.
+    if let Err(error) = subscriber.undeclare().await {
+        warn!(%error, "could not undeclare the subscriber");
+    }
+    if let Err(error) = session.close().await {
+        warn!(%error, "could not close the zenoh session");
+    }
     let recorder = recording
         .write()
         .unwrap()

@@ -408,6 +408,8 @@ def run(
         config_overrides=global_option_overrides,
         original_argv=sys.argv,
     )
+    # The build applies these values anyway. The recorder needs them now, to reach the run's session.
+    global_config.update(**parsed_config.global_config_values())
     session = session_config()
     if isinstance(session, ZenohConfig):
         entry.zenoh = RunZenoh(zenoh_prefix(), session.to_wire())
