@@ -2,7 +2,7 @@
 # Fetch every dataset the code references, so no test downloads inside its own timeout.
 set -euo pipefail
 # The files that are imported as dimos.*, as in dimos/codebase_checks/sources.py.
-sources=('dimos/*.py' 'python/*/dimos/*.py')
+sources=('dimos/*.py' 'packages/*/python/dimos/*.py')
 
 { git grep -hIE '[0-9a-f]{32}/' -- "${sources[@]}" || true; } | .venv/bin/python -c '
 import sys

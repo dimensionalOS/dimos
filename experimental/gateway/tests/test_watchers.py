@@ -57,10 +57,10 @@ def watchers(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     "folder",
     [
         "dimos/robot",
-        "python/dimos-unitree/dimos/robot",
+        "packages/dimos-unitree/python/dimos/robot",
         # the generated lists of names: a new blueprint is listed once its package's file is regenerated
         "dimos/registry",
-        "python/dimos-unitree/dimos/registry",
+        "packages/dimos-unitree/python/dimos/registry",
     ],
 )
 def test_a_blueprint_file_or_registry_file_added_relists(
