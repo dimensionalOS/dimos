@@ -37,7 +37,7 @@
         name = "dimos-r1pro-floor-prior";
         here = "robot/galaxea/r1pro/floor_prior/rust";
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
-        # The two crates at their repo-relative places, so the path dependency resolves.
+        # The two crates at the same relative places as in the repo, so the path dependency resolves.
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here} $out/perception/depth2depth_cloud
           cp -r ${own}/. $out/${here}

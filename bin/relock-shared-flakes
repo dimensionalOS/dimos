@@ -234,24 +234,24 @@ def cargo_manifests() -> list[Path]:
 
 
 @cache
-def _crate_dirs() -> dict[str, str]:
-    """Crate name -> its repo-relative directory, for every crate in this repository."""
-    dirs = {}
+def _all_crate_trees() -> dict[str, tuple[str, ...]]:
+    """Crate name -> the repo-relative directories it is built from, for every crate in this repository."""
+    trees = {}
     for p in _git("ls-files", "*Cargo.toml").splitlines():
-        name = tomllib.loads((REPO_ROOT / p).read_text()).get("package", {}).get("name")
-        if name:
-            dirs[name] = Path(p).parent.as_posix()
-    return dirs
-
-
-# dimos-module-macros/build.rs embeds every .lcm file, so that folder is part of the crate.
-_ALSO_BUILT_FROM = {"dimos-module-macros": ("dimos/messages",)}
+        package = tomllib.loads((REPO_ROOT / p).read_text()).get("package", {})
+        if "name" not in package:
+            continue
+        subdir = Path(p).parent.as_posix()
+        # The message definitions the crate's build.rs embeds.
+        messages = package.get("metadata", {}).get("dimos", {}).get("messages")
+        embedded = (os.path.normpath(f"{subdir}/{messages}"),) if messages else ()
+        trees[package["name"]] = (subdir, *embedded)
+    return trees
 
 
 def _crate_trees(name: str) -> tuple[str, ...]:
     """The repo-relative directories a crate of this repository is built from. Empty for an unknown crate."""
-    subdir = _crate_dirs().get(name)
-    return (subdir, *_ALSO_BUILT_FROM.get(name, ())) if subdir else ()
+    return _all_crate_trees().get(name, ())
 
 
 def _git_packages(lock: Path) -> list[tuple[str, str, str]]:

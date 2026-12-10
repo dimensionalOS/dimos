@@ -491,6 +491,30 @@ def test_module_locks_pin_the_shared_code_as_it_is_now() -> None:
     )
 
 
+@pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs a git checkout to list the crates")
+def test_a_changed_message_makes_the_macro_crate_pin_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dimos-module-macros embeds dimos/messages, so a pin from before a .lcm change is stale."""
+    rev = "a" * 40
+    manifest = tmp_path / "Cargo.toml"
+    manifest.write_text(f'dimos-module = {{ git = "{_RELOCK.GIT_URL}", rev = "{rev}" }}\n')
+    lock = tmp_path / "Cargo.lock"
+    lock.write_text(
+        "[[package]]\n"
+        'name = "dimos-module-macros"\n'
+        'version = "0.1.0"\n'
+        f'source = "git+{_RELOCK.GIT_URL}?rev={rev}#{rev}"\n'
+    )
+
+    def only_the_messages_differ(at: str, subdir: str) -> str:
+        return f"{subdir} at {at}" if subdir == "dimos/messages" else subdir
+
+    monkeypatch.setattr(_RELOCK, "tree_at", only_the_messages_differ)
+
+    assert _RELOCK._stale_pin(manifest, lock) == [f"dimos-module-macros @ {rev[:10]}"]
+
+
 _BUILD_EDGES = ("nixpkgs", "dimos-native-rust", "dimos-native-cpp")
 
 

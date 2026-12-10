@@ -519,7 +519,7 @@ fn generate<'a>(structs: impl IntoIterator<Item = &'a LcmStruct>) -> TokenStream
     }
     out.push_str("}\n");
     out.parse()
-        .expect("dimos_module::messages! generated code that does not tokenize")
+        .expect("generated lcm_msgs code does not tokenize")
 }
 
 /// `pkg.Name` for a member type, which may name a type in its own package without one.
@@ -1184,8 +1184,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(packages.contains(&"geometry_msgs".to_string()));
-        assert!(packages.contains(&"std_msgs".to_string()));
+        let expected: BTreeSet<&str> = ALL_FILES
+            .iter()
+            .map(|(key, _)| key.split('/').next().unwrap())
+            .collect();
+        assert_eq!(packages, expected.into_iter().collect::<Vec<_>>());
     }
 
     /// A fresh dir under the system temp dir with `files` written into it.

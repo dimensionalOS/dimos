@@ -19,7 +19,15 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let messages_dir = manifest_dir.join("../../../dimos/messages");
+    let manifest: toml::Table = std::fs::read_to_string(manifest_dir.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let messages_dir = manifest_dir.join(
+        manifest["package"]["metadata"]["dimos"]["messages"]
+            .as_str()
+            .unwrap(),
+    );
     let messages_dir = messages_dir.canonicalize().unwrap_or_else(|e| {
         panic!(
             "{}: {e} (dimos-module-macros reads the dimos messages from <dimos repo>/dimos/messages)",
