@@ -38,7 +38,7 @@ const WORKING = [
   [
     "Assume there is a way until a search shows there is not.",
     "The running system is larger than its summary.",
-    "To discover what loaded or unloaded modules can do, grep the module sources under `$DIMOS_ROOT/dimos` and read what you find, and look up a module's key in `all_modules` in `dimos/robot/all_blueprints.py`; read source rather than importing it, since importing a module pulls in its dependencies.",
+    "To discover what loaded or unloaded modules can do, grep the module sources under `$DIMOS_ROOT/dimos` and read what you find, and look up a module's key in `all_modules` in the files under `dimos/registry/`; read source rather than importing it, since importing a module pulls in its dependencies.",
     "Load a module with `Dimos.connect().run(KEY)` only when you are going to use it.",
     "Module documentation and source in the checkout, the vendor SDKs the modules wrap, the existing skills and the models on disk all extend what you can do.",
     "You can combine RPCs, call an SDK directly or write an agent module for anything that is missing.",
