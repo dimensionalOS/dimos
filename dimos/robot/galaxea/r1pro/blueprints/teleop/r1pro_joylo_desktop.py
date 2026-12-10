@@ -106,7 +106,11 @@ def _external_camera() -> Blueprint:
 
 
 def make_joylo_desktop(
-    *, recording: bool = False, impedance: bool = False, arm_driver: bool = False
+    *,
+    recording: bool = False,
+    impedance: bool = False,
+    arm_driver: bool = False,
+    headset_only: bool = False,
 ) -> MetaBlueprint:
     """Hardware teleop: control and cameras on the robot, leaders and Joy-Cons here.
 
@@ -115,9 +119,12 @@ def make_joylo_desktop(
             laptop's external camera. The run then needs --recorder.recording
             (a new folder on the robot) and --episodes.task.
         impedance, arm_driver: As in make_joylo_real.
+        headset_only: Drive with a headset alone: no leader arms, Joy-Cons or
+            laptop camera, and the headset's controllers move the arms from the start.
     """
     collection = r1pro_collection(
-        wrist_shape=HARDWARE_WRIST_SHAPE, extra_inputs={"external_color": CompressedImage}
+        wrist_shape=HARDWARE_WRIST_SHAPE,
+        extra_inputs=None if headset_only else {"external_color": CompressedImage},
     )
     operator = autoconnect(
         _operator_blueprint(filter_cutoff_hz=_LEADER_FILTER_CUTOFF_HZ),
@@ -133,6 +140,7 @@ def make_joylo_desktop(
                 publish_odom_tf=True,
                 enable_wrist_color=True,
                 webxr=not impedance,
+                teleop_source="webxr" if headset_only else "leader",
                 impedance=impedance,
                 arm_driver=arm_driver,
                 arm_rate=_ARM_RATE,
@@ -143,7 +151,7 @@ def make_joylo_desktop(
             *([] if impedance else [_webxr_blueprint(), _webxr_joystick_blueprint()]),
             _vision,
         ).hosted(tags={"r1pro": True}),
-        operator.hosted(local=True),
+        *([] if headset_only else [operator.hosted(local=True)]),
         UsdManager.blueprint(model=_model, unchanged_tf_hz=15).hosted(local=True),
     ).global_config(viewer="none", transport="zenoh", n_workers=11)
 
@@ -154,3 +162,7 @@ r1pro_openarm_joylo_collect = autoconnect(make_joylo_desktop(recording=True))
 
 r1pro_openarm_joylo_impedance = autoconnect(make_joylo_desktop(impedance=True))
 r1pro_openarm_joylo_driver = autoconnect(make_joylo_desktop(impedance=True, arm_driver=True))
+
+# A Quest or Pico headset alone, through its browser's WebXR page.
+r1pro_quest_real = autoconnect(make_joylo_desktop(headset_only=True))
+r1pro_quest_collect = autoconnect(make_joylo_desktop(recording=True, headset_only=True))

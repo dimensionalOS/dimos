@@ -49,7 +49,11 @@ from dimos.robot.galaxea.r1pro.joylo_coordinator import (
 )
 from dimos.robot.galaxea.r1pro.joylo_module import R1ProJoylo
 from dimos.robot.galaxea.r1pro.leader import R1ProLeaderConnection
-from dimos.robot.galaxea.r1pro.teleop_coordinator import R1ProTeleopCoordinator, shared_teleop_tasks
+from dimos.robot.galaxea.r1pro.teleop_coordinator import (
+    R1ProTeleopCoordinator,
+    TeleopSource,
+    shared_teleop_tasks,
+)
 from dimos.robot.galaxea.r1pro.webxr import R1ProWebXR, R1ProWebXRJoystick
 from dimos.teleop.joycon.joycon_module import JoyConTeleopModule
 from dimos.teleop.webxr.controller_types import Buttons
@@ -183,6 +187,7 @@ def _control_blueprint(
     motion_limits: dict[str, MotionGroup],
     velocity_limits: dict[str, float],
     webxr: bool = True,
+    teleop_source: TeleopSource = "leader",
     arm_impedance: TaskConfig | None = None,
 ) -> MetaBlueprint:
     """JoyLo and the one coordinator on a robot connection, hardware or simulated.
@@ -198,7 +203,11 @@ def _control_blueprint(
         arm_impedance: Optional arm task for the simulated motor-command connection.
         webxr: Add the headset tasks and the leader/headset handover; without it
             the coordinator takes the leaders only.
+        teleop_source: With webxr, the device that moves the arms at start:
+            "leader", "webxr" (the headset's controllers) or "hands".
     """
+    if teleop_source != "leader" and not webxr:
+        raise ValueError("teleop_source other than 'leader' requires webxr=True")
     coordinator: type[JoyloInputs] = R1ProTeleopCoordinator if webxr else R1ProJoyloCoordinator
     command_ports: tuple[str, ...] = ("position_command", "velocity_command")
     if arm_impedance is not None:
@@ -211,6 +220,7 @@ def _control_blueprint(
             R1ProJoylo.blueprint(**joylo),
             coordinator.blueprint(
                 instance_name="ControlCoordinator",
+                **({"teleop_source": teleop_source} if webxr else {}),
                 connections=[
                     ConnectionConfig(
                         source=declaration.source,

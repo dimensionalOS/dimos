@@ -34,6 +34,7 @@ from dimos.robot.galaxea.r1pro.connection import (
 )
 from dimos.robot.galaxea.r1pro.joylo import ARMS, TORSO, JoyloConfig
 from dimos.robot.galaxea.r1pro.motion import motion_groups
+from dimos.robot.galaxea.r1pro.teleop_coordinator import TeleopSource
 
 _declaration = R1ProConnectionConfig(
     boot_vendor_stack=False,
@@ -53,6 +54,7 @@ def make_joylo_real(
     publish_odom_tf: bool = True,
     enable_wrist_color: bool = True,
     webxr: bool = False,
+    teleop_source: TeleopSource = "leader",
     impedance: bool = False,
     arm_driver: bool = False,
     arm_rate: float = 0.75,
@@ -62,6 +64,7 @@ def make_joylo_real(
     """Compose hardware control with an explicit owner for odometry and wrist video.
 
     Args:
+        teleop_source: With webxr, the device that moves the arms at start.
         impedance: The arms follow the leaders as springs, through the WIM node.
         arm_driver: With impedance, the r1pro-control driver moves the arms and the
             torso instead, over Zenoh; HDAS keeps the grippers and the chassis.
@@ -121,6 +124,7 @@ def make_joylo_real(
         motion_limits=motion_groups(arm_rate=arm_rate, arm_ceiling=arm_ceiling),
         velocity_limits={**dict.fromkeys(ARMS, 1.0), **dict.fromkeys(TORSO, 0.5)},
         webxr=webxr,
+        teleop_source=teleop_source,
     ).global_config(viewer="none", transport="zenoh", n_workers=3)
 
 

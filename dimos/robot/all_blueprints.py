@@ -145,6 +145,8 @@ all_blueprints = {
     "r1pro-openarm-joylo-real": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_openarm_joylo_real",
     "r1pro-openarm-joylo-sim2": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo:r1pro_openarm_joylo_sim2",
     "r1pro-planar-preview": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_planar_preview:r1pro_planar_preview",
+    "r1pro-quest-collect": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_quest_collect",
+    "r1pro-quest-real": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_quest_real",
     "r1pro-teleop": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_teleop:r1pro_teleop",
     "r1pro-vr-teleop": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_vr_teleop:r1pro_vr_teleop",
     "r1pro-vr-teleop-real": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_vr_teleop:r1pro_vr_teleop_real",
