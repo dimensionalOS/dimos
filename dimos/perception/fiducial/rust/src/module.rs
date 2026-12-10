@@ -36,11 +36,6 @@ use crate::detect::{intrinsics, Observation, Rejected, Settings, TagDetector};
 use crate::frames::{from_image, seconds, Gray, VideoDecoder};
 use crate::tracking::{Region, Tracker};
 
-const STATS_EVERY: Duration = Duration::from_secs(10);
-const THROTTLE: Duration = Duration::from_secs(5);
-/// Video packets waiting for the decoder, more are dropped.
-const VIDEO_QUEUE: usize = 120;
-
 #[native_config]
 #[derive(Clone)]
 pub struct Config {
@@ -68,6 +63,21 @@ pub struct Config {
     /// Tags whose pose reprojects their corners worse than this RMS, pixels, are dropped.
     #[validate(range(exclusive_min = 0.0, max = 100.0))]
     max_reprojection_px: f64,
+    /// How long frames stay at the track rate after the last tag seen, seconds.
+    #[validate(range(exclusive_min = 0.0))]
+    track_grace_s: f64,
+    /// A tracking window reaches at least this far past each tag, pixels.
+    #[validate(range(min = 0.0))]
+    window_min_margin_px: f64,
+    /// Video packets waiting for the decoder, more are dropped.
+    #[validate(range(min = 1))]
+    video_queue: usize,
+    /// Seconds between stats lines.
+    #[validate(range(exclusive_min = 0.0))]
+    stats_interval_s: f64,
+    /// Seconds between repeats of the same warning.
+    #[validate(range(exclusive_min = 0.0))]
+    warn_interval_s: f64,
 }
 
 #[derive(Module)]
@@ -138,6 +148,8 @@ struct Shared {
     tracker: Mutex<Tracker>,
     camera: Mutex<Option<Camera>>,
     dropped_packets: AtomicUsize,
+    warn_interval: Duration,
+    stats_interval: Duration,
 }
 
 /// The latest CameraInfo and the intrinsics it gives.
@@ -165,7 +177,7 @@ impl Intake {
                 self.frames.send_replace(Some(Arc::new(frame)));
                 self.shared.frames_passed.fetch_add(1, Ordering::Relaxed);
             }
-            Err(error) => warn_throttled!(THROTTLE, %error, "frame not used"),
+            Err(error) => warn_throttled!(self.shared.warn_interval, %error, "frame not used"),
         }
     }
 }
@@ -178,9 +190,16 @@ impl Pipeline {
     ) -> Self {
         let shared = Arc::new(Shared {
             frames_passed: AtomicUsize::new(0),
-            tracker: Mutex::new(Tracker::new(config.search_rate_hz, config.track_rate_hz)),
+            tracker: Mutex::new(Tracker::new(
+                config.search_rate_hz,
+                config.track_rate_hz,
+                config.track_grace_s,
+                config.window_min_margin_px,
+            )),
             camera: Mutex::new(None),
             dropped_packets: AtomicUsize::new(0),
+            warn_interval: Duration::from_secs_f64(config.warn_interval_s),
+            stats_interval: Duration::from_secs_f64(config.stats_interval_s),
         });
         let settings = Settings {
             tag_size_m: config.tag_size_m,
@@ -191,7 +210,7 @@ impl Pipeline {
             max_reprojection_px: config.max_reprojection_px,
         };
         let (frames, latest) = watch::channel(None);
-        let (video, packets) = sync_channel::<CompressedVideo>(VIDEO_QUEUE);
+        let (video, packets) = sync_channel::<CompressedVideo>(config.video_queue);
         let intake = Intake { shared, frames };
         let decode_intake = intake.clone();
         let detect_shared = Arc::clone(&intake.shared);
@@ -207,7 +226,7 @@ impl Pipeline {
                             }
                             Ok(None) => {}
                             Err(error) => {
-                                warn_throttled!(THROTTLE, %error, "video packet not decoded")
+                                warn_throttled!(decode_intake.shared.warn_interval, %error, "video packet not decoded")
                             }
                         }
                     }
@@ -318,9 +337,9 @@ impl Stats {
         self.detect += detect;
     }
 
-    /// One stats line every `STATS_EVERY`, then the counts start over.
+    /// One stats line every `stats_interval`, then the counts start over.
     fn log_if_due(&mut self, shared: &Shared) {
-        if self.since.elapsed() < STATS_EVERY {
+        if self.since.elapsed() < shared.stats_interval {
             return;
         }
         info!(
@@ -357,6 +376,7 @@ fn run_detector(
             &shared.tracker,
             &mut detector,
             &mut stats,
+            shared.warn_interval,
         ) else {
             continue;
         };
@@ -374,15 +394,16 @@ fn detect_frame(
     tracker: &Mutex<Tracker>,
     detector: &mut TagDetector,
     stats: &mut Stats,
+    warn_interval: Duration,
 ) -> Option<Detection3DArray> {
     let Some(camera) = camera else {
-        warn_throttled!(THROTTLE, "no CameraInfo yet, frames skipped");
+        warn_throttled!(warn_interval, "no CameraInfo yet, frames skipped");
         return None;
     };
     let intrinsics = camera.intrinsics.as_ref().ok()?;
     if (camera.info.width as usize, camera.info.height as usize) != (frame.width, frame.height) {
         warn_throttled!(
-            THROTTLE,
+            warn_interval,
             frame = %format!("{}x{}", frame.width, frame.height),
             camera_info = %format!("{}x{}", camera.info.width, camera.info.height),
             "frame size differs from CameraInfo, frames skipped"
@@ -402,7 +423,7 @@ fn detect_frame(
     let (observations, rejected) = match found {
         Ok(found) => found,
         Err(error) => {
-            warn_throttled!(THROTTLE, %error, "detection failed");
+            warn_throttled!(warn_interval, %error, "detection failed");
             return None;
         }
     };
@@ -574,11 +595,18 @@ mod tests {
             intrinsics: intrinsics(&info),
             info,
         };
-        let tracker = Mutex::new(Tracker::new(2.0, 30.0));
+        let tracker = Mutex::new(Tracker::new(2.0, 30.0, 0.5, 64.0));
         let mut detector = TagDetector::new(settings());
         let mut stats = Stats::new();
         let mut detect = |frame: &Gray, camera: Option<&Camera>| {
-            detect_frame(frame, camera, &tracker, &mut detector, &mut stats)
+            detect_frame(
+                frame,
+                camera,
+                &tracker,
+                &mut detector,
+                &mut stats,
+                Duration::from_secs(5),
+            )
         };
 
         let first = gray(luma.clone(), 100, 0);

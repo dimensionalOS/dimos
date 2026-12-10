@@ -16,11 +16,6 @@
 
 use crate::detect::{Observation, Window};
 
-/// How long frames stay at the track rate after the last tag seen, seconds.
-const GRACE_S: f64 = 0.5;
-/// A window reaches at least this far past each tag, pixels.
-const MIN_MARGIN_PX: f64 = 64.0;
-
 /// Where to detect in one frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Region {
@@ -31,6 +26,10 @@ pub enum Region {
 pub struct Tracker {
     search_interval_s: f64,
     track_interval_s: f64,
+    /// How long frames stay at the track rate after the last tag seen, seconds.
+    grace_s: f64,
+    /// A window reaches at least this far past each tag, pixels.
+    min_margin_px: f64,
     /// Stamp of the last frame offered.
     offered: Option<f64>,
     /// Stamp of the last frame let through.
@@ -46,10 +45,12 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    pub fn new(search_rate_hz: f64, track_rate_hz: f64) -> Self {
+    pub fn new(search_rate_hz: f64, track_rate_hz: f64, grace_s: f64, min_margin_px: f64) -> Self {
         Self {
             search_interval_s: 1.0 / search_rate_hz,
             track_interval_s: 1.0 / track_rate_hz,
+            grace_s,
+            min_margin_px,
             offered: None,
             passed: None,
             searched: None,
@@ -68,7 +69,7 @@ impl Tracker {
         self.offered = Some(stamp);
         let tracking = self
             .seen
-            .is_some_and(|seen| stamp >= seen && stamp - seen < GRACE_S);
+            .is_some_and(|seen| stamp >= seen && stamp - seen < self.grace_s);
         let interval = if tracking {
             self.track_interval_s
         } else {
@@ -89,7 +90,7 @@ impl Tracker {
         {
             return Region::Full;
         }
-        Region::Window(window_around(&self.tags, width, height))
+        Region::Window(window_around(&self.tags, self.min_margin_px, width, height))
     }
 
     /// The tags detected under `region` in the frame captured at `stamp`.
@@ -116,11 +117,11 @@ fn elapsed(last: Option<f64>, stamp: f64, interval_s: f64) -> bool {
     last.is_none_or(|last| stamp - last >= interval_s || stamp < last)
 }
 
-/// Every tag's corners grown by its side, at least `MIN_MARGIN_PX`, clipped to the frame.
-fn window_around(tags: &[Observation], width: usize, height: usize) -> Window {
+/// Every tag's corners grown by its side, at least `min_margin_px`, clipped to the frame.
+fn window_around(tags: &[Observation], min_margin_px: f64, width: usize, height: usize) -> Window {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for tag in tags {
-        let margin = tag.side_px.max(MIN_MARGIN_PX);
+        let margin = tag.side_px.max(min_margin_px);
         for [x, y] in tag.corners_px {
             x0 = x0.min(x - margin);
             y0 = y0.min(y - margin);
@@ -161,7 +162,7 @@ mod tests {
 
     #[test]
     fn searches_slowly_tracks_in_a_window_and_falls_back_on_a_miss() {
-        let mut tracker = Tracker::new(2.2, 40.0);
+        let mut tracker = Tracker::new(2.2, 40.0, 0.5, 64.0);
         let passed = |tracker: &mut Tracker, frames: Range<usize>| {
             frames.filter(|n| tracker.pass(t(*n))).count()
         };
@@ -208,7 +209,7 @@ mod tests {
     fn a_rate_matching_the_camera_keeps_every_frame_despite_jitter() {
         let jittered = |n: usize| t(n) + if n.is_multiple_of(2) { 0.001 } else { -0.001 };
         let passed = |rate_hz: f64| {
-            let mut tracker = Tracker::new(rate_hz, rate_hz);
+            let mut tracker = Tracker::new(rate_hz, rate_hz, 0.5, 64.0);
             (0..30).filter(|n| tracker.pass(jittered(*n))).count()
         };
         assert_eq!(passed(30.0), 30);

@@ -50,6 +50,16 @@ class FiducialDetectorConfig(NativeModuleConfig):
     min_side_px: float = Field(default=16.0, ge=0.0, le=10000.0)
     # Tags whose pose reprojects their corners worse than this RMS in pixels are dropped
     max_reprojection_px: float = Field(default=2.0, gt=0.0, le=100.0)
+    # How long frames stay at the track rate after the last tag seen, seconds
+    track_grace_s: float = Field(default=0.5, gt=0.0)
+    # A tracking window reaches at least this far past each tag, pixels
+    window_min_margin_px: float = Field(default=64.0, ge=0.0)
+    # Video packets waiting for the decoder, more are dropped
+    video_queue: int = Field(default=120, ge=1)
+    # Seconds between stats lines
+    stats_interval_s: float = Field(default=10.0, gt=0.0)
+    # Seconds between repeats of the same warning
+    warn_interval_s: float = Field(default=5.0, gt=0.0)
 
 
 class FiducialDetector(NativeModule):
