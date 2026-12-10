@@ -20,10 +20,15 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
+from typer.testing import CliRunner
 
+from dimos.cli.dimos import main
 from dimos.control.calibration import shell
-from dimos.control.calibration.module import CalibrationStatus
+from dimos.control.calibration.module import CalibrationModule, CalibrationStatus
 from dimos.control.calibration.shell import CalibrationShell
+from dimos.core.introspection.module.info import ModuleInfo
+from dimos.porcelain.dimos import Dimos
 
 
 def frame(
@@ -180,3 +185,32 @@ def test_status_answer_and_abort_are_the_rpcs() -> None:
 
     assert cal.status() is asking and cal.arm == "toy"
     assert cal.answer("go") == "ok" and cal.abort() == "aborting" and module.aborted
+
+
+def test_dimos_shell_binds_cal_to_a_deployed_calibration_module_and_says_so(
+    mocker: MockerFixture,
+) -> None:
+    app = mocker.Mock(spec=Dimos)
+    app.list_modules.return_value = [
+        ModuleInfo(
+            name="CalibrationModule",
+            instance_name="CalibrationModule",
+            class_name="CalibrationModule",
+            shell_helper=CalibrationModule.shell_helper,
+        ),
+    ]
+    proxy = app.get_module.return_value
+    proxy.status.return_value.arm = "dual_openyam/left"
+    mocker.patch("dimos.cli.shell._is_interactive_terminal", return_value=True)
+    mocker.patch("dimos.cli.shell.Dimos.connect", return_value=app)
+    mocker.patch("dimos.cli.shell.get_most_recent", return_value=None)
+    start_ipython = mocker.patch("IPython.start_ipython")
+
+    result = CliRunner().invoke(main, ["shell"])
+
+    assert result.exit_code == 0, result.output
+    app.get_module.assert_called_once_with("CalibrationModule")
+    cal = start_ipython.call_args.kwargs["user_ns"]["cal"]
+    assert isinstance(cal, CalibrationShell)
+    assert cal.status() is proxy.status.return_value
+    assert "cal: calibration of dual_openyam/left; cal.run() to start" in result.output

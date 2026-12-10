@@ -38,8 +38,14 @@ class CalibrationShell:
         proxy: The deployed module, as ``app.CalibrationModule``.
     """
 
+    name = "cal"
+
     def __init__(self, proxy: Any) -> None:
         self._proxy = proxy
+
+    @property
+    def banner(self) -> str:
+        return f"cal: calibration of {self.arm}; cal.run() to start"
 
     @property
     def arm(self) -> str:
