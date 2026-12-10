@@ -102,7 +102,8 @@ def code_revision() -> str:
         return package_version("dimos")
     try:
         commit = _git("rev-parse", "HEAD").strip()
-        diff = _git("diff", "HEAD")
+        # Full blob ids: git shortens them by repo size, so the same change hashed differently per clone.
+        diff = _git("diff", "HEAD", "--full-index", "--no-ext-diff", "--no-color")
     except (OSError, subprocess.CalledProcessError):
         return package_version("dimos")
     return f"{commit}+{hashlib.sha256(diff.encode()).hexdigest()[:8]}" if diff else commit
