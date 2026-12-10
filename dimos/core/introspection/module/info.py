@@ -133,6 +133,7 @@ class ModuleInfo:
     class_name: str | None = None
     qualified_path: str | None = None
     documentation: str | None = None
+    shell_helper: str | None = None
 
     def __repr__(self) -> str:
         instance_name = self.instance_name or self.name
