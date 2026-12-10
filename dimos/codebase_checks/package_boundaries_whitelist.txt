@@ -143,11 +143,6 @@ dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.kinema
 dimos/control/tasks/test_pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/test_pose_target_ik.py -> dimos.robot.manipulators.xarm.config
 dimos/control/test_frame_pose_tf.py -> dimos.robot.manipulators.common.coordinators
-dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.collection.profile
-dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.collection.recorder
-dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.dataprep.core
-dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.imitation.dataprep.schema
-dimos/experimental/memory/test_rust_recorder_e2e.py -> dimos.teleop.webxr.module
 dimos/hardware/sensors/lidar/pointlio/test_wiring.py -> dimos.robot.test_all_blueprints
 dimos/imitation/collection/test_blueprint.py -> dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop
 dimos/imitation/collection/test_blueprint.py -> dimos.teleop.webxr.extensions
