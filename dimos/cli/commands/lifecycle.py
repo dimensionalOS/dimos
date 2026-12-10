@@ -164,7 +164,7 @@ def _run_hosted(
                 entry.save()
                 served = None
                 if global_config.serve_coordinator_rpc:
-                    host_ids = {d.name: d.host_id for d in descriptors}
+                    host_ids = {descriptor.name: descriptor.host_id for descriptor in descriptors}
                     served = serve_hosted_run_coordinator(
                         rpc,
                         {
