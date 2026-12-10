@@ -18,7 +18,6 @@ dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.o
 dimos/agents/skills/visual_servoing/query.py -> dimos.models.qwen.bbox
 dimos/cli/cloud.py -> dimos.cloud.cloud_request
 dimos/cli/cloud.py -> dimos.cloud.config
-dimos/cli/commands/agent.py -> dimos.agents.harness.runtime.load
 dimos/cli/commands/data.py -> dimos.cloud.cli
 dimos/cli/commands/imitation.py -> dimos.imitation.dataprep.build
 dimos/cli/commands/imitation.py -> dimos.imitation.dataprep.formats.lerobot.adapter
@@ -26,7 +25,6 @@ dimos/cli/commands/imitation.py -> dimos.imitation.dataprep.schema
 dimos/cli/commands/imitation.py -> dimos.imitation.tui
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.relay_bridge_module
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.topic_descriptors
-dimos/cli/commands/mcp.py -> dimos.agents.mcp.mcp_adapter
 dimos/cli/commands/rerun_bridge.py -> dimos.visualization.rerun.bridge
 dimos/cli/dimos.py -> dimos.evals.cli
 dimos/cli/shell.py -> dimos.control.calibration.shell
@@ -163,7 +161,6 @@ dimos/agents/skills/test_teleop_skills.py -> dimos.control.tasks.operator_hold_t
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_skills
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_spec
 dimos/agents/skills/test_unitree_skill_container.py -> dimos.robot.unitree.unitree_skill_container
-dimos/cli/commands/test_agent.py -> dimos.agents.harness.runtime.load
 dimos/cli/commands/test_imitation.py -> dimos.imitation.dataprep.schema
 dimos/cli/commands/test_imitation.py -> dimos.robot.manipulators.openyam.blueprints.learning_collection
 dimos/cli/test_dimos.py -> dimos.manipulation.manipulation_module

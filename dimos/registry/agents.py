@@ -50,4 +50,10 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "agent": "dimos.agents.subcommands.agent",
+    "agent-send": "dimos.agents.subcommands.agent_send",
+    "agentspy": "dimos.agents.subcommands.agentspy",
+    "humancli": "dimos.agents.subcommands.humancli",
+    "mcp": "dimos.agents.subcommands.mcp",
+}
