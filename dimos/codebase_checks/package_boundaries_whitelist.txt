@@ -130,8 +130,6 @@ dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.common.mixed
 dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.piper.blueprints.teleop
 dimos/teleop/webxr/blueprints.py -> dimos.robot.manipulators.xarm.blueprints.teleop
 dimos/teleop/webxr/extensions.py -> dimos.manipulation.manipulation_spec
-dimos/visualization/rerun/scene_package.py -> dimos.simulation.scene_assets.spec
-dimos/visualization/rerun/scene_package.py -> dimos.simulation.scenes.catalog
 dimos/visualization/vis_module.py -> dimos.visualization.rerun.bridge
 dimos/visualization/vis_module.py -> dimos.visualization.rerun.websocket_server
 dimos/visualization/vis_module.py -> dimos.web.websocket_vis.websocket_vis_module
@@ -270,8 +268,6 @@ dimos/utils/testing/test_legacy_pickle.py -> dimos.robot.unitree.type.vector
 dimos/utils/testing/test_moment.py -> dimos.robot.unitree.go2.connection
 dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.lidar
 dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.odometry
-dimos/visualization/rerun/test_bridge_config.py -> dimos.simulation.scene_assets.spec
-dimos/visualization/rerun/test_scene_package.py -> dimos.simulation.scene_assets.spec
 dimos/web/relay_bridge/test_relay_bridge_module.py -> dimos.simulation.mujoco.constants
 dimos/web/websocket_vis/test_websocket_vis_module.py -> dimos.visualization.rerun.bridge
 
