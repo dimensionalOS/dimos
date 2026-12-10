@@ -17,8 +17,14 @@ import pytest
 
 from dimos.mapping.occupancy.gradient import gradient, voronoi_gradient
 from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
+from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.utils.data import get_data
+
+
+@pytest.fixture
+def occupancy() -> OccupancyGrid:
+    return OccupancyGrid(np.load(get_data("occupancy_simple.npy")))
 
 
 @pytest.mark.parametrize("method", ["simple", "voronoi"])

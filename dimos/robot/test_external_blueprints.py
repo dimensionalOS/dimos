@@ -386,7 +386,7 @@ def test_mixed_builtin_and_external_names_resolve_before_composition(
     )
 
     mixed_blueprint = autoconnect(
-        get_by_name("demo-mcp-stress-test"), get_by_name("my-test-stack.demo")
+        get_by_name("memory-module"), get_by_name("my-test-stack.demo")
     ).solidify()
 
     assert any(atom.module is ExternalTestModule for atom in mixed_blueprint.blueprints)
