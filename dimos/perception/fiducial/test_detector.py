@@ -35,23 +35,15 @@ def test_every_field_the_rust_config_requires_is_sent() -> None:
     assert set(config.to_config_dict()) - set(TfModuleConfig.model_fields) == rust_fields
 
 
-def test_each_tag_frame_hangs_off_the_camera() -> None:
-    config = FiducialDetectorConfig(
-        tag_size_m=0.16,
-        tf_frames_local={"camera": "front/optical"},
-        tf_frames_global={"tag_7": "door", "tag_3": "dock"},
-    )
-    assert config.tf_edges == [("camera", "tag_3"), ("camera", "tag_7")]
-
-
-def test_the_blueprint_checks_see_the_tag_edges() -> None:
+def test_it_publishes_no_tf_edges() -> None:
     kwargs = {
         "tf_frames_local": {"camera": "optical"},
         "tf_frames_global": {"tag_7": "door"},
-        "tf_edges": [],
     }
+    config = FiducialDetectorConfig(tag_size_m=0.16, **kwargs)
+    assert config.tf_edges == []
     atom = BlueprintAtom.create(FiducialDetector, {**kwargs, "instance_name": "front/fiducial"})
-    assert FiducialDetector.edge_ids_of(atom) == {("front/optical", "door")}
+    assert FiducialDetector.edge_ids_of(atom) == set()
 
 
 @pytest.mark.parametrize(
@@ -59,10 +51,11 @@ def test_the_blueprint_checks_see_the_tag_edges() -> None:
     [
         {"tf_frames_global": {"tag_7": "door"}},
         {"tf_frames_local": {"camera": "optical"}, "tf_frames_global": {"door": "door"}},
+        {"tf_frames_local": {"camera": "optical"}, "tf_frames_global": {"tag_07": "door"}},
         {
             "tf_frames_local": {"camera": "optical"},
             "tf_frames_global": {"tag_7": "door"},
-            "tf_edges": [("tag_7", "camera")],
+            "tf_edges": [("camera", "tag_7")],
         },
     ],
 )

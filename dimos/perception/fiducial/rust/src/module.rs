@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `fiducial_detector`: tag36h11 detections with poses in the camera optical frame, and camera -> tag on tf for the tags given a frame.
+//! `fiducial_detector`: tag36h11 detections, each a camera -> tag measurement named by the tag's frame.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
@@ -27,7 +27,7 @@ use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::lcm_msgs::vision_msgs::{
     BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose,
 };
-use dimos_module::tf::{Frames, Tf, Transform};
+use dimos_module::tf::Frames;
 use dimos_module::{native_config, warn_throttled, Input, Module, Output};
 use locus_core::CameraIntrinsics;
 use tokio::sync::watch;
@@ -96,9 +96,6 @@ pub struct FiducialDetector {
     #[output(encode = Detection3DArray::encode)]
     detections: Output<Detection3DArray>,
 
-    #[tf]
-    tf: Tf,
-
     #[frames]
     frames: Frames,
 
@@ -113,7 +110,6 @@ impl FiducialDetector {
         self.pipeline = Some(Pipeline::start(
             &self.config,
             self.detections.clone(),
-            self.tf.clone(),
             self.frames.clone(),
             tokio::runtime::Handle::current(),
         ));
@@ -195,7 +191,6 @@ impl Pipeline {
     pub fn start(
         config: &Config,
         output: Output<Detection3DArray>,
-        tf: Tf,
         tf_frames: Frames,
         runtime: tokio::runtime::Handle,
     ) -> Self {
@@ -246,7 +241,7 @@ impl Pipeline {
             std::thread::Builder::new()
                 .name("fiducial-detect".into())
                 .spawn(move || {
-                    run_detector(&detect_shared, latest, settings, &output, &tf, &tf_frames, &runtime)
+                    run_detector(&detect_shared, latest, settings, &output, &tf_frames, &runtime)
                 })
                 .expect("spawn the detect thread"),
         ];
@@ -374,7 +369,6 @@ fn run_detector(
     mut frames: watch::Receiver<Option<Arc<Gray>>>,
     settings: Settings,
     output: &Output<Detection3DArray>,
-    tf: &Tf,
     tf_frames: &Frames,
     runtime: &tokio::runtime::Handle,
 ) {
@@ -401,17 +395,10 @@ fn run_detector(
             camera_frame,
             &frame.stamp,
             detector.tag_size_m(),
+            |id| tf_frames.get(&format!("tag_{id}")),
         );
         if runtime.block_on(output.publish(&msg)).is_err() {
             return;
-        }
-        let transforms = tag_transforms(&observations, camera_frame, frame.seconds(), |id| {
-            tf_frames.get(&format!("tag_{id}"))
-        });
-        if !transforms.is_empty() {
-            if let Err(error) = runtime.block_on(tf.publish(&transforms)) {
-                warn_throttled!(shared.warn_interval, %error, "tag transforms not published");
-            }
         }
         stats.log_if_due(shared);
     }
@@ -465,28 +452,13 @@ fn detect_frame(
     Some(observations)
 }
 
-/// camera -> tag at `ts` for each tag `tag_frame` gives a frame, the others stay off tf.
-pub fn tag_transforms<'a>(
-    observations: &[Observation],
-    camera_frame: &str,
-    ts: f64,
-    tag_frame: impl Fn(u32) -> Option<&'a str>,
-) -> Vec<Transform> {
-    observations
-        .iter()
-        .filter_map(|tag| {
-            let child = tag_frame(tag.id)?;
-            Some(Transform::new(camera_frame, child, ts, tag.camera_from_tag))
-        })
-        .collect()
-}
-
-/// One message per processed frame, empty when it held no tags.
-pub fn detections_message(
+/// One message per processed frame, empty when it held no tags; each detection's id is the tag's frame, `tag_<id>` when `tag_frame` gives none.
+pub fn detections_message<'a>(
     observations: &[Observation],
     frame_id: &str,
     stamp: &Time,
     tag_size_m: f64,
+    tag_frame: impl Fn(u32) -> Option<&'a str>,
 ) -> Detection3DArray {
     let header = Header {
         seq: 0,
@@ -537,7 +509,7 @@ pub fn detections_message(
                         z: 0.0,
                     },
                 },
-                id: tag.id.to_string(),
+                id: tag_frame(tag.id).map_or_else(|| format!("tag_{}", tag.id), str::to_string),
             }
         })
         .collect();
@@ -585,13 +557,19 @@ mod tests {
         let mut detector = TagDetector::new(settings());
         for (i, frame) in frames.iter().enumerate() {
             let (observations, _) = detector.detect(frame, &intrinsics).unwrap();
-            let msg = detections_message(&observations, &frame.frame_id, &frame.stamp, TAG_SIZE_M);
+            let msg = detections_message(
+                &observations,
+                &frame.frame_id,
+                &frame.stamp,
+                TAG_SIZE_M,
+                |_| None,
+            );
             assert_eq!(msg.header.frame_id, "front_camera_optical");
             let nsec = i as i32 * FRAME_NSEC;
             assert_eq!(msg.header.stamp, Time { sec: SEC, nsec });
             assert_eq!(msg.detections.len(), 1);
             let tag = &msg.detections[0];
-            assert_eq!(tag.id, "7");
+            assert_eq!(tag.id, "tag_7");
             let p = &tag.bbox.center.position;
             let error = (nalgebra::Vector3::new(p.x, p.y, p.z) - truth.translation.vector).norm();
             assert!(error < 0.01, "{error} m");
@@ -659,25 +637,24 @@ mod tests {
     }
 
     #[test]
-    fn only_tags_with_a_frame_go_on_tf_under_the_camera() {
-        let truth = tilted_tag();
+    fn a_detection_is_named_by_its_tags_frame() {
         let tag = |id| Observation {
             id,
             corners_px: [[0.0; 2]; 4],
-            camera_from_tag: truth,
+            camera_from_tag: tilted_tag(),
             covariance: None,
             side_px: 20.0,
         };
-        let transforms = tag_transforms(&[tag(7), tag(8)], "front/optical", 12.5, |id| {
-            (id == 7).then_some("door")
-        });
-        assert_eq!(transforms.len(), 1);
-        let t = &transforms[0];
-        assert_eq!(
-            (t.parent.as_str(), t.child.as_str(), t.ts),
-            ("front/optical", "door", 12.5)
+        let stamp = Time { sec: SEC, nsec: 0 };
+        let msg = detections_message(
+            &[tag(7), tag(8)],
+            "front/optical",
+            &stamp,
+            TAG_SIZE_M,
+            |id| (id == 7).then_some("door"),
         );
-        assert_eq!(t.translation(), truth.translation.vector);
-        assert_eq!(t.rotation(), truth.rotation);
+        let ids: Vec<_> = msg.detections.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["door", "tag_8"]);
+        assert_eq!(msg.header.frame_id, "front/optical");
     }
 }

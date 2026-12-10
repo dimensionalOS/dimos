@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""tag36h11 AprilTag detection: poses in the camera optical frame, and on tf for the tags given a frame."""
+"""tag36h11 AprilTag detection: camera -> tag measurements, each named by the tag's frame."""
 
 from __future__ import annotations
 
@@ -68,8 +68,8 @@ class FiducialDetectorConfig(NativeModuleConfig, TfModuleConfig):
 
     @model_validator(mode="before")
     @classmethod
-    def _tag_edges(cls, values: Any) -> Any:
-        """``tf_frames_local`` names the camera, ``tf_frames_global`` one ``tag_<id>`` role per tag put on tf; the edges follow from them."""
+    def _tag_frames(cls, values: Any) -> Any:
+        """``tf_frames_local`` names the camera, ``tf_frames_global`` one ``tag_<id>`` role per named tag; it owns no tf edges."""
         if not isinstance(values, dict):
             return values
         if "camera" not in values.get("tf_frames_local", {}):
@@ -77,18 +77,16 @@ class FiducialDetectorConfig(NativeModuleConfig, TfModuleConfig):
                 "tf_frames_local needs a 'camera' role: the optical frame tag poses are relative to"
             )
         tags = values.get("tf_frames_global", {})
-        bad = sorted(role for role in tags if not re.fullmatch(r"tag_\d+", role))
+        bad = sorted(
+            role for role in tags if not re.fullmatch(r"tag_(0|[1-9][0-9]*)", role, re.ASCII)
+        )
         if bad:
             raise ValueError(f"tf_frames_global roles {bad} are not tag_<id>")
-        edges = camera_to_tag_edges(tags)
-        if values.get("tf_edges") and sorted(map(tuple, values["tf_edges"])) != edges:
-            raise ValueError(f"tf_edges follow from the tag frames ({edges}); leave them unset")
-        return {**values, "tf_edges": edges}
-
-
-def camera_to_tag_edges(tags: dict[str, str]) -> list[tuple[str, str]]:
-    """(camera role, tag role) for every tag that has a frame."""
-    return [("camera", role) for role in sorted(tags)]
+        if values.get("tf_edges"):
+            raise ValueError(
+                "tf_edges must be empty: sightings go out as detections, and whatever merges them owns the tag's tf edge"
+            )
+        return values
 
 
 @native_tf_module
@@ -98,7 +96,8 @@ class FiducialDetector(NativeModule):
     Each detection's ``id`` is the tag id and ``bbox.center`` its pose in the ``camera`` frame (an optical frame).
     The tag's axes are x right, y up and z out of its face, seen from the front.
     ``results[0].pose`` carries the same pose with its covariance.
-    A tag with a ``tag_<id>`` role in ``tf_frames_global`` is also published on tf, camera -> tag.
+    Each detection's ``id`` is the tag's frame from its ``tag_<id>`` role in ``tf_frames_global``, ``tag_<id>`` without one.
+    Nothing goes on tf: a tag seen by several cameras has one owner, whatever merges the sightings (e.g. GSC).
     """
 
     config: FiducialDetectorConfig
@@ -110,12 +109,7 @@ class FiducialDetector(NativeModule):
 
     @classmethod
     def edge_ids_of(cls, atom: BlueprintAtom) -> set[tuple[str, str]]:
-        # The blueprint checks see the kwargs, not the validated config, so derive the edges here too.
-        frames = cls.frame_ids_of(atom)
-        return {
-            (frames[parent], frames[child])
-            for parent, child in camera_to_tag_edges(atom.kwargs["tf_frames_global"])
-        }
+        return set()
 
 
 if TYPE_CHECKING:
