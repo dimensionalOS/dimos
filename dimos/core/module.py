@@ -99,6 +99,14 @@ class PeekNotFound:
         return "<PeekNotFound>"
 
 
+def _run_loop(loop: asyncio.AbstractEventLoop) -> None:
+    try:
+        loop.run_forever()
+    finally:
+        # A stopped loop that is never closed warns (ResourceWarning) when it is collected.
+        loop.close()
+
+
 def get_loop() -> tuple[asyncio.AbstractEventLoop, threading.Thread | None]:
     try:
         running_loop = asyncio.get_running_loop()
@@ -108,7 +116,7 @@ def get_loop() -> tuple[asyncio.AbstractEventLoop, threading.Thread | None]:
         asyncio.set_event_loop(loop)
         loop.set_task_factory(_logging_task_factory)
 
-        thr = threading.Thread(target=loop.run_forever, daemon=True)
+        thr = threading.Thread(target=_run_loop, args=(loop,), daemon=True)
         thr.start()
         return loop, thr
 

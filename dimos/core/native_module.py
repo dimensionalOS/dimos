@@ -41,6 +41,7 @@ Example usage::
 
 from __future__ import annotations
 
+from collections.abc import Collection
 import contextlib
 import enum
 import functools
@@ -239,8 +240,8 @@ class NativeModuleConfig(ModuleConfig):
             )
         return self
 
-    def _ignore_fields(self) -> set[str]:
-        return set(NativeModuleConfig.model_fields) - self.base_fields
+    def _ignore_fields(self, exclude: Collection[str] = ()) -> set[str]:
+        return (set(NativeModuleConfig.model_fields) | set(exclude)) - self.base_fields
 
     def to_config_dict(self) -> dict[str, Any]:
         """Module-specific config fields as a plain dict, for the stdin JSON."""
@@ -253,9 +254,9 @@ class NativeModuleConfig(ModuleConfig):
             if k not in ignore_fields and (v is not None or k in self.base_fields)
         }
 
-    def to_cli_args(self) -> list[str]:
-        """Convert subclass config fields to CLI args (--name value)."""
-        ignore_fields = self._ignore_fields()
+    def to_cli_args(self, exclude: Collection[str] = ()) -> list[str]:
+        """Convert subclass config fields to CLI args (--name value); ``exclude`` names fields sent elsewhere."""
+        ignore_fields = self._ignore_fields(exclude)
         args: list[str] = []
         for f in self.__class__.model_fields:
             if f in ignore_fields:
@@ -411,26 +412,56 @@ class NativeModule(Module):
         cmd = [self._executable]
         for name, topic_str in topics.items():
             cmd.extend([f"--{name}", topic_str])
-        cmd.extend(self.config.to_cli_args())
+        cmd.extend(self.config.to_cli_args(self._launch_section_fields()))
         cmd.extend(self.config.extra_args)
         return cmd
 
     def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
-        config_dict = self.config.to_config_dict()
+        # Fields a launch section carries stay out of the config.
+        config_dict = {
+            k: v
+            for k, v in self.config.to_config_dict().items()
+            if k not in self._launch_section_fields()
+        }
         if "frame_id_prefix" in self.config.base_fields:
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
+        sections = self._launch_sections()
         blob: dict[str, Any] = {
+            "traits": list(sections),
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
             "rpc": self._rpc_section(),
+            **sections,
         }
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
+
+    @property
+    def _sends_the_launch_line(self) -> bool:
+        """Whether the process gets the stdin launch line: when asked, and always for a module with a launch section, which reaches it no other way."""
+        return self.config.stdin_config or any(
+            "native_launch_section" in vars(base) for base in type(self).__mro__
+        )
+
+    def _launch_sections(self) -> dict[str, Any]:
+        """Each base's own ``native_launch_section`` (name -> section), most basic first; the names are the launch's traits, which its Rust ``#[module(traits(...))]`` must match."""
+        sections: dict[str, Any] = {}
+        for base in reversed(type(self).__mro__):
+            if "native_launch_section" in vars(base):
+                sections.update(vars(base)["native_launch_section"](self))
+        return sections
+
+    @classmethod
+    def _launch_section_fields(cls) -> frozenset[str]:
+        """The config fields a base's launch section carries (its ``native_launch_fields``), which leave the config."""
+        return frozenset().union(
+            *(vars(base).get("native_launch_fields", ()) for base in cls.__mro__)
+        )
 
     def _rpc_section(self) -> dict[str, Any]:
         """Where the process serves each rpc and registers, so it never has to know how Python names them."""
@@ -471,13 +502,13 @@ class NativeModule(Module):
         topics = self._collect_topics()
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
+        stdin_blob = self._stdin_blob(topics) if self._sends_the_launch_line else None
         self._registrations = None
         self._launch(self._argv(topics), stdin_blob)
 
     def _launch_serving_process(self) -> None:
         """Launch the process and wait until it registers its rpcs; a running one is kept."""
-        if not self.config.stdin_config:
+        if not self._sends_the_launch_line:
             raise ValueError(
                 f"[{self._module_label}] has @native_rpc methods or native_lifecycle, whose "
                 "address only reaches the process on the stdin line; set stdin_config"

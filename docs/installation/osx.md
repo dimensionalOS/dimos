@@ -1,14 +1,14 @@
 # macOS installation
 
-Use the official installer on macOS 14 or newer:
+Use the official installer on macOS 15 or newer:
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
 ```
 
-macOS 14 is the supported minimum for the current installer. The default developer environment includes ONNX Runtime 1.24.1 and Drake 1.45.0, whose Apple Silicon wheels require macOS 14. Some older library combinations may work on earlier macOS releases, but this installer does not support or validate those combinations.
+Python 3.14 needs Drake 1.47 or newer, which only ships Apple Silicon wheels for macOS 15; that sets the minimum. Older macOS releases are not supported or validated.
 
-The installer sets up Homebrew dependencies, uv, Python 3.12, and dimOS. Choose **library** for the published package or **dev** for a source checkout. Follow the printed activation command when it finishes.
+The installer sets up Homebrew dependencies, uv, Python, and dimOS. Choose **library** for the published package or **dev** for a source checkout. Follow the printed activation command when it finishes.
 
 Apple Silicon is the target macOS configuration. macOS CI is paused because runner capacity is exhausted; the current installer needs local validation. Package and hardware support can differ from Linux.
 
@@ -24,16 +24,20 @@ See the [Zenoh transport guide](/docs/usage/transports/index.md#zenoh) for what 
 
 Use these steps if you need to install without the guided script.
 
+<!-- TODO: Remove libjpeg-turbo when scripts/install.sh drops it. -->
+
 ```sh skip
 # Install Homebrew first if it is not installed.
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 eval "$(/opt/homebrew/bin/brew shellenv)"
-brew install gnu-sed gcc portaudio git-lfs pre-commit libsndfile pkg-config
+brew install gnu-sed gcc portaudio git-lfs libjpeg-turbo pre-commit libsndfile pkg-config
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
 ### Library environment
+
+<!-- TODO: Increase to 3.14 after release, together with LIBRARY_PYTHON in scripts/install.sh. -->
 
 ```sh skip
 mkdir dimos-app && cd dimos-app
@@ -48,7 +52,7 @@ uv run dimos --help
 ```sh skip
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/dimensionalOS/dimos.git
 cd dimos
-uv sync --locked --python 3.12 --extra manipulation --extra unitree --extra cpu --group tests --group lint
+uv sync --locked --python 3.14 --extra manipulation --extra unitree --extra cpu --group tests --group lint
 source .venv/bin/activate
 uv run --no-sync dimos --help
 ```

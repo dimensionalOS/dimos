@@ -154,7 +154,7 @@ def parts_file(cloud: CloudData, t: FakeTransport, dir_: Path) -> Path:
 
 def recording(dir_: Path, age_s: float = 3600) -> Path:
     db = dir_ / "session_go2_1.db"
-    with sqlite3.connect(db) as c:
+    with contextlib.closing(sqlite3.connect(db)) as c, c:
         c.execute("CREATE TABLE _streams (name TEXT PRIMARY KEY, config TEXT NOT NULL)")
         c.execute(
             "INSERT INTO _streams VALUES ('/lidar', ?)", (json.dumps({"transport": "zenoh"}),)
