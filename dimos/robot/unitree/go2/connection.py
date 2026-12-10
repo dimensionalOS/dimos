@@ -62,9 +62,9 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.transform_utils import pose_to_values
 
 if sys.version_info < (3, 13):
-    from typing_extensions import Self, TypeVar
+    from typing_extensions import Self
 else:
-    from typing import Self, TypeVar
+    from typing import Self
 
 logger = setup_logger()
 
@@ -258,9 +258,6 @@ def make_connection(
 
 
 _REPLAY_IPS = ("fake", "mock", "replay")
-
-
-_Config = TypeVar("_Config", bound=ConnectionConfig, default=ConnectionConfig)
 
 
 class GO2Connection(ConnectionModule, Camera, Pointcloud):

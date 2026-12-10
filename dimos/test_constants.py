@@ -36,9 +36,11 @@ def test_working_files_use_the_checkout_or_state_directory(
         [
             sys.executable,
             "-c",
-            "import json\nfrom dimos import constants as c\n"
-            "print(json.dumps([c.IS_CHECKOUT, c.WRITE_ROOT, c.LOG_DIR, c.RECORDINGS_DIR, "
-            "c.DOWNLOADS_DIR], default=str))",
+            (
+                "import json\nfrom dimos import constants as c\n"
+                "print(json.dumps([c.IS_CHECKOUT, c.WRITE_ROOT, c.LOG_DIR, c.RECORDINGS_DIR, "
+                "c.DOWNLOADS_DIR], default=str))"
+            ),
         ],
         cwd=tmp_path,
         text=True,

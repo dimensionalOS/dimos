@@ -262,7 +262,7 @@ def _surface(yaw_deg=0.0, center=(0.5, 0.0, 0.08), size=(0.8, 0.5), points=4000,
     }
 
 
-_SURFACE_SETTINGS = dict(margin=0.05, thickness=0.03, cut_above=0.01, cut_below=0.02)
+_SURFACE_SETTINGS = {"margin": 0.05, "thickness": 0.03, "cut_above": 0.01, "cut_below": 0.02}
 
 
 def test_table_box_is_the_measured_outline_a_margin_wider():

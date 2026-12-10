@@ -11,7 +11,7 @@ from dimos.protocol.service.spec import Configurable
 
 class BlobStore(Configurable, CompositeResource):
     def put(self, stream_name: str, key: int, data: bytes) -> None: ...
-    def get(self, stream_name: str, key: int) -> bytes: ...    # raises KeyError if missing
+    def get(self, stream_name: str, key: int) -> bytes: ...  # raises KeyError if missing
     def delete(self, stream_name: str, key: int) -> None: ...  # raises KeyError if missing
 ```
 
@@ -73,9 +73,9 @@ WHERE m.ts > ?
 
 ```python
 # Per-stream blob store choice
-poses = store.stream("poses", PoseStamped)                              # default, lazy
-images = store.stream("images", Image, eager_blobs=True)                # eager
-images = store.stream("images", Image, blob_store=file_blobs)           # override
+poses = store.stream("poses", PoseStamped)  # default, lazy
+images = store.stream("images", Image, eager_blobs=True)  # eager
+images = store.stream("images", Image, blob_store=file_blobs)  # override
 ```
 
 ## Files

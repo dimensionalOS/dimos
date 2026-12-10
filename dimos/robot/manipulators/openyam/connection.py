@@ -58,7 +58,6 @@ from dimos.robot.manipulators.openyam.config import (
     OPENYAM_POLICY_MODEL_SHA256,
     OPENYAM_POLICY_MODEL_URI,
     OPENYAM_POLICY_TCP,
-    OPENYAM_TEACH_DAMPING as OPENYAM_TEACH_DAMPING,
 )
 from dimos.robot.manipulators.openyam.joints import OPENYAM_ARM_JOINTS
 
