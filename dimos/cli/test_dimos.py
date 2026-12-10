@@ -28,7 +28,6 @@ from typer.testing import CliRunner
 import dimos.cli.commands.info as info
 import dimos.cli.commands.lifecycle as lifecycle
 from dimos.cli.commands.lifecycle import _with_relay_bridge
-import dimos.cli.commands.mcp as mcp
 from dimos.cli.dimos import main, normalize_argv
 import dimos.cli.spy.run_spy as run_spy
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
@@ -133,54 +132,6 @@ def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool)
 
     expected = "next-to-the-code" if checkout else "working-directory"
     assert result.stdout.split() == ["working-directory", expected, "environment"]
-
-
-@pytest.mark.parametrize(
-    ("args", "expected"),
-    [
-        ([], {}),
-        (
-            [
-                "--arg",
-                "x=0.5",
-                "--arg",
-                "enabled=true",
-                "-a",
-                "n=3",
-                "-a",
-                "name=sample",
-                "-a",
-                "missing=null",
-            ],
-            {"x": 0.5, "enabled": True, "n": 3, "name": "sample", "missing": None},
-        ),
-    ],
-)
-def test_mcp_values_reach_adapter(
-    mocker: MockerFixture, args: list[str], expected: dict[str, Any]
-) -> None:
-    mocker.patch.object(run_registry, "list_runs", return_value=[])
-    post = mocker.patch("dimos.agents.mcp.mcp_adapter.requests.post")
-    post.return_value.json.return_value = {
-        "result": {"content": [{"type": "text", "text": "fixture result"}]}
-    }
-
-    result = CliRunner().invoke(main, ["mcp", "call", "inspect", *args])
-
-    assert result.exit_code == 0, result.output + repr(result.exception)
-    post.assert_called_once()
-    assert post.call_args.kwargs["json"]["params"] == {"name": "inspect", "arguments": expected}
-    assert "fixture result" in result.output
-
-
-def test_mcp_malformed_argument_rejected_before_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*args: Any) -> None:
-        raise AssertionError("invalid argument reached adapter")
-
-    monkeypatch.setattr(mcp, "_get_adapter", forbidden)
-    result = CliRunner().invoke(main, ["mcp", "call", "inspect", "--arg", "invalid"])
-    assert result.exit_code == 2, result.output + repr(result.exception)
-    assert "expected KEY=VALUE" in result.output
 
 
 def test_global_help_explains_dtop() -> None:

@@ -1,6 +1,6 @@
 # Command line
 
-`dimos agent` is the command line for the agent. Python's `dimos agent` in [agent.py](/dimos/cli/commands/agent.py)
+`dimos agent` is the command line for the agent. Python's `dimos agent` in [agent.py](/dimos/agents/subcommands/agent.py)
 builds this package when it changed and runs `node dist/cli.js`, which [build.mjs](/dimos/agents/build.mjs) bundles from
 [main.ts](/dimos/agents/cli/main.ts). `main.ts` parses the arguments and runs one command from [commands/](/dimos/agents/cli/commands/). You come here to
 add a command.

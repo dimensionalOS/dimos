@@ -44,8 +44,8 @@ from textual.widgets import Input, RichLog, Static
 
 from dimos.agents.mcp import tool_stream
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY
+from dimos.agents.tui_args import parse_tui_args
 from dimos.cli import theme
-from dimos.cli.tui_args import parse_tui_args
 from dimos.core.transport_factory import apply_transport_arg, make_transport
 from dimos.utils.generic import truncate_display_string
 
