@@ -17,11 +17,13 @@
         pkgs = nixpkgs.legacyPackages.${system};
 
         own = nix-filter.lib { root = ./.; exclude = [ "target" "result" ]; };
+        # Nix 2.28.3 gives the whole repo for a folder input.
+        messages = if builtins.pathExists "${dimos-messages}/dimos/messages" then "${dimos-messages}/dimos/messages" else dimos-messages;
         # dimos-module-macros/build.rs reads dimos/messages, so it sits beside native/rust as in the repo.
         src = pkgs.runCommand "dimos-native-rust-src" { } ''
           mkdir -p $out/native $out/dimos
           cp -r ${own} $out/native/rust
-          cp -r ${dimos-messages} $out/dimos/messages
+          cp -r ${messages} $out/dimos/messages
           chmod -R u+w $out
         '';
 
