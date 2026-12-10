@@ -249,7 +249,7 @@ from dimos.spec import perception
 class Mid360Config(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
     executable: str = "result/bin/mid360_native"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-livox"
     stdin_config: bool = True
     host_ip: str | None = None  # auto-detected on the lidar's subnet
     lidar_ip: str | None = None  # required for a live sensor
@@ -368,6 +368,27 @@ The resolved `source_dir` is used for both the build command and the runtime sub
 If the executable exists, preparation skips compilation unless `auto_build=True`
 or `--build-native` requests a rebuild. `auto_build=False` does not disable
 building a missing executable. Calling `build()` again checks these rules again.
+
+### Rust modules
+
+Every Rust crate in the repository is a member of one cargo workspace: the root
+`Cargo.toml` lists the members and the version of each dependency two or more
+of them share, and the root `Cargo.lock` is the only lock. One nix file,
+[`native/rust/default.nix`](/native/rust/default.nix), builds any member, and a module's
+`build_command` names that file relative to its `source_dir`:
+
+```sh skip
+cd dimos/hardware/sensors/lidar/livox/rust
+nix build -L -f ../../../../../../native/rust dimos-livox          # result/bin/mid360_native
+nix build -L -f ../../../../../../native/rust lint.dimos-livox     # clippy
+nix build -L -f ../../../../../../native/rust tests.dimos-livox    # its tests, run
+```
+
+A crate that depends on `dimos-module` builds against the checkout's copy, so a change to the
+SDK or to a `.lcm` file needs no other edit. What only one crate needs from nix (system
+libraries, features, hardware variants) goes in a `crate.nix` beside its `Cargo.toml`. The
+header of `native/rust/default.nix` lists what that file may hold. To add a module, add its
+folder to `members` in the root `Cargo.toml`.
 
 ### Faster builds via the Cachix substituter
 

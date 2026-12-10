@@ -479,25 +479,6 @@ jobs:
             cargo fmt --manifest-path "$root" --all -- --check
           done
 
-  messages:
-    # Every dimos/messages file must turn into valid Rust.
-    timeout-minutes: 20
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read  # For checkout
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-          components: rustfmt
-      - name: Every message makes valid Rust
-        # Here, not in the shared crates' Nix checks: those build the dimos/messages their lock pins, not this checkout's.
-        run: python3 bin/rust-messages-check
-
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
     name: ${{ matrix.check_name }}
@@ -1428,7 +1409,6 @@ jobs:
     - pr-description
     - lint
     - rust
-    - messages
     - pyo3
     - isolated-python-tests
     - md-babel

@@ -14,7 +14,7 @@
 
 """Guard rails for bin/native-modules.
 
-That script's AST discovery and flake-reference parsing feed the CI inputs
+That script's AST discovery and nix-reference parsing feed the CI inputs
 hash that gates the Cachix publish job: a class or path it misses would let a
 module change skip publishing, and the substitute-only test runners would then
 hard-fail fetching binaries that were never pushed. These tests cross-check
@@ -193,7 +193,7 @@ def test_recorder_is_in_the_publish_manifest() -> None:
         if module.qualname == "dimos.experimental.memory.rust_recorder.RustRecorderConfig"
     )
     assert recorder.build_dir == "dimos/experimental/memory/rust"
-    assert _SCRIPT._flake_ref_of(recorder) == "path:."
+    assert recorder.crate == "dimos-memory-recorder"
 
 
 @pytest.mark.parametrize(
@@ -202,7 +202,7 @@ def test_recorder_is_in_the_publish_manifest() -> None:
 )
 def test_jetson_builds_are_published(config: str, variants: tuple[str, ...]) -> None:
     module = next(m for m in _SCRIPT.discover() if m.qualname.endswith(f".{config}"))
-    assert module.alternate_builds == tuple(f"nix build -L path:.#{v}" for v in variants)
+    assert module.alternate_builds == tuple(f"{module.build_command}.{v}" for v in variants)
 
 
 @pytest.mark.parametrize("override", [None, "build_command", "source_dir"])
@@ -254,20 +254,17 @@ def test_no_two_modules_share_an_executable_name() -> None:
         )
 
 
-def test_every_module_builds_from_its_own_directory() -> None:
-    """`path:.` from the module dir, hashing nothing outside it: a root ref copies all of LFS, an outside input escapes the publish key."""
+def test_every_module_builds_the_crate_in_its_directory() -> None:
+    """A module's build command names the workspace crate whose folder is its source_dir."""
     modules = _SCRIPT.discover()
     assert modules
     for module in modules:
-        assert module.build_dir != ".", f"{module.qualname}: builds from the repository root"
-        ref = _SCRIPT._flake_ref_of(module)
-        assert ref == "path:." or ref.startswith("path:.#"), (
-            f"{module.qualname}: flake ref {ref!r} is not the `path:.#<package>` convention"
-        )
-        inputs = _SCRIPT._collect_input_paths(module)
-        assert inputs == {module.build_dir}, (
-            f"{module.qualname}: hashed inputs {sorted(inputs)} are not just "
-            f"{module.build_dir!r} — the flake reaches outside its own directory"
+        manifest = (DIMOS_PROJECT_ROOT / module.build_dir / "Cargo.toml").read_text()
+        package = re.search(r'^name = "([^"]+)"', manifest, re.MULTILINE)
+        assert package is not None
+        assert module.crate == package.group(1), (
+            f"{module.qualname}: builds {module.crate!r}, but {module.build_dir} holds"
+            f" {package.group(1)!r}"
         )
 
 
@@ -276,9 +273,9 @@ _GUARD_EXEMPT = re.compile(r"^(target|build|__pycache__|result.*|.*~|.*\.o|.*\.s
 
 @pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs a git checkout to list untracked files")
 def test_module_dirs_hold_only_tracked_source() -> None:
-    """`path:.` copies untracked files too, so a stray `.DS_Store` changes the hash and misses Cachix."""
+    """A build copies a crate's folder as it is on disk, so a stray `.DS_Store` changes the hash and misses Cachix."""
     stray = []
-    for flake in _SCRIPT.flake_dirs():
+    for flake in _SCRIPT.crate_dirs():
         # ls-files, not status: status runs the LFS clean filter, which CI disables
         listing = subprocess.run(
             ["git", "ls-files", "--others", "--directory", "-z", "--", flake],
@@ -301,7 +298,7 @@ def test_a_flake_that_fails_to_evaluate_fails_the_gate(monkeypatch: pytest.Monke
     monkeypatch.setattr(_SCRIPT.subprocess, "run", broken_eval)
     _SCRIPT.current_system.cache_clear()
     with pytest.raises(RuntimeError, match="syntax error"):
-        _SCRIPT._checks_of("native/rust")
+        _SCRIPT._checks_of("native/cpp")
     _SCRIPT.current_system.cache_clear()
 
 
@@ -395,7 +392,7 @@ def test_dynamic_path_composition_is_caught(tmp_path: Path) -> None:
     ):
         flake.write_text(snippet + "\n")
         with pytest.raises(SystemExit, match="dynamically composed"):
-            _SCRIPT._flake_refs(flake)
+            _SCRIPT._nix_refs(flake)
 
 
 def test_unanalyzable_references_are_caught(tmp_path: Path) -> None:
@@ -412,7 +409,7 @@ def test_unanalyzable_references_are_caught(tmp_path: Path) -> None:
     ):
         flake.write_text(snippet + "\n")
         with pytest.raises(SystemExit, match="cannot follow"):
-            _SCRIPT._flake_refs(flake)
+            _SCRIPT._nix_refs(flake)
 
 
 # Anything relative-path shaped, matched with no context: deliberately wider
@@ -421,48 +418,31 @@ _RAW_REF = re.compile(r"(?P<scheme>git\+file:|path:)?(?P<path>\.{1,2}/[\w.@+/-]*
 
 
 @pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs git HEAD for object hashes")
-def test_flake_refs_resolve_and_are_covered() -> None:
-    """Crude second opinion on the flake parsing: sweep raw flake text
-    (comments and strings included) and require every existing relative
-    reference to be rev-pinned (git+file:) or inside the hashed input set;
-    also require every hashed path to be tracked at HEAD."""
-    for module in _SCRIPT.discover():
-        if not _SCRIPT._is_local_flake(module):
-            continue
-        covered: set[str] = _SCRIPT._collect_input_paths(module)
-        for rel in sorted(covered):
-            assert (DIMOS_PROJECT_ROOT / rel).exists()
-            _SCRIPT._git_object_hash(rel)  # SystemExit if not tracked at HEAD
-            flake = DIMOS_PROJECT_ROOT / rel / "flake.nix"
-            if not flake.is_file():
-                continue  # plain source tree (e.g. native/cpp), nothing to sweep
-            raw = flake.read_text()
-            for match in _RAW_REF.finditer(raw):
-                if match.group("scheme") == "git+file:":
-                    url = match.group("path").split("?", 1)[0]
-                    lock = json.loads((flake.parent / "flake.lock").read_text())
-                    assert any(
-                        isinstance(node, dict)
-                        and node.get("locked", {}).get("type") == "git"
-                        and node["locked"].get("url") == f"file:{url}"
-                        and "rev" in node["locked"]
-                        for node in lock["nodes"].values()
-                    ), (
-                        f"{flake}: git+file:{url} has no rev-pinned flake.lock node — an"
-                        " unlocked self-input re-locks at HEAD on every build, changing the"
-                        " derivation on every commit behind the publish gate's back"
-                    )
-                    continue
-                if "fileset.toSource" in raw and re.search(r"\broot\s*=\s*$", raw[: match.start()]):
-                    continue  # fileset anchor, deliberately not an input (see _flake_refs)
-                token = match.group("path").split("?", 1)[0]
-                target = os.path.relpath(os.path.normpath(flake.parent / token), DIMOS_PROJECT_ROOT)
-                if not (DIMOS_PROJECT_ROOT / target).exists():
-                    continue  # comment/string noise; real broken refs fail discovery loudly
-                assert any(target == c or target.startswith(c + "/") for c in covered), (
-                    f"{flake}: reference {token!r} resolves to {target!r}, outside the hashed "
-                    "input set — teach bin/native-modules._FLAKE_REF the new form"
-                )
+def test_nix_refs_resolve_and_are_covered() -> None:
+    """Crude second opinion on the nix parsing: sweep the raw text of every nix
+    file the workspace build reads (comments and strings included) and require
+    every existing relative reference to be inside the hashed input set; also
+    require every hashed path to be tracked at HEAD."""
+    covered: set[str] = _SCRIPT.workspace_inputs()
+    for rel in sorted(covered):
+        assert (DIMOS_PROJECT_ROOT / rel).exists()
+        _SCRIPT._git_object_hash(rel)  # SystemExit if not tracked at HEAD
+    for rel in _SCRIPT._tracked(*(f"{path}/*.nix" for path in covered)):
+        nix_file = DIMOS_PROJECT_ROOT / rel
+        if nix_file.name == "flake.nix":
+            continue  # its inputs are rev-pinned in the flake.lock beside it
+        raw = nix_file.read_text()
+        for match in _RAW_REF.finditer(raw):
+            if "fileset" in raw and re.search(r"\broot\s*=\s*$", raw[: match.start()]):
+                continue  # fileset anchor, deliberately not an input (see _nix_refs)
+            token = match.group("path").split("?", 1)[0]
+            target = os.path.relpath(os.path.normpath(nix_file.parent / token), DIMOS_PROJECT_ROOT)
+            if not (DIMOS_PROJECT_ROOT / target).exists():
+                continue  # comment/string noise; real broken refs fail discovery loudly
+            assert any(target == c or target.startswith(c + "/") for c in covered), (
+                f"{nix_file}: reference {token!r} resolves to {target!r}, outside the hashed "
+                "input set — teach bin/native-modules._FLAKE_REF the new form"
+            )
 
 
 @pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs a git checkout to read refs")
@@ -477,42 +457,18 @@ def test_in_repo_inputs_follow_the_default_branch() -> None:
 
 @pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs a git checkout to read refs")
 def test_module_locks_pin_the_shared_code_as_it_is_now() -> None:
-    """Every module's pin on native/cpp or native/rust must hold this commit's tree.
+    """Every flake's pin on native/cpp must hold this commit's tree, and crate-hashes.json the cargo lock's git dependencies.
 
-    `nix flake lock` and `cargo build --locked` do not notice that the shared code
-    moved -- they only check that the lock is complete -- so a change there can land
-    while every module still builds against the revision before it. The revision is
-    free to be older than HEAD; what must match is the content it pins.
+    `nix flake lock` does not notice that the shared code moved -- it only checks
+    that the lock is complete -- so a change there can land while every flake still
+    builds against the revision before it. The revision is free to be older than
+    HEAD; what must match is the content it pins.
     """
     stale = _RELOCK.stale_pins()
     assert not stale, (
-        "these modules pin shared code that is not the code in this commit, so they build "
-        f"against the older version: {stale} -- push, run bin/relock-shared-flakes, commit"
+        "these pin shared code that is not the code in this commit, or miss a git "
+        f"dependency: {stale} -- push, run bin/relock-shared-flakes, commit"
     )
-
-
-@pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs a git checkout to list the crates")
-def test_a_changed_message_makes_the_macro_crate_pin_stale(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """dimos-module-macros embeds dimos/messages, so a pin from before a .lcm change is stale."""
-    rev = "a" * 40
-    manifest = tmp_path / "Cargo.toml"
-    manifest.write_text(f'dimos-module = {{ git = "{_RELOCK.GIT_URL}", rev = "{rev}" }}\n')
-    lock = tmp_path / "Cargo.lock"
-    lock.write_text(
-        "[[package]]\n"
-        'name = "dimos-module-macros"\n'
-        'version = "0.1.0"\n'
-        f'source = "git+{_RELOCK.GIT_URL}?rev={rev}#{rev}"\n'
-    )
-
-    def only_the_messages_differ(at: str, subdir: str) -> str:
-        return f"{subdir} at {at}" if subdir == "dimos/messages" else subdir
-
-    monkeypatch.setattr(_RELOCK, "tree_at", only_the_messages_differ)
-
-    assert _RELOCK._stale_pin(manifest, lock) == [f"dimos-module-macros @ {rev[:10]}"]
 
 
 _BUILD_EDGES = ("nixpkgs", "dimos-native-rust", "dimos-native-cpp")
@@ -535,11 +491,11 @@ def _root_input(lock: Path, input_name: str) -> str | None:
 
 @pytest.mark.parametrize("input_name", ["nixpkgs", "crate2nix"])
 def test_every_module_flake_builds_against_one(input_name: str) -> None:
-    """Every module flake pins the same nixpkgs and the same crate2nix.
+    """Every flake that builds a module pins the same nixpkgs and the same crate2nix.
 
     Each flake is standalone and names `nixos-unstable` itself, so nothing makes them
     agree -- they pin whenever they happen to be locked and drift apart silently. The
-    cost is not subtle: a different nixpkgs is a different rustc, so two modules on
+    cost is not subtle: a different nixpkgs is a different compiler, so two modules on
     two revisions share no dependency derivations at all, and CI rebuilds from scratch
     what it should have substituted.
 
@@ -564,37 +520,6 @@ def test_every_module_flake_builds_against_one(input_name: str) -> None:
     )
 
 
-def _rust_flake_dirs() -> list[Path]:
-    """Flake directories with a cargo manifest, plus the shared crates' own flake.
-
-    `native/rust` has no manifest of its own -- the two crates sit one level down --
-    so it is named rather than matched.
-    """
-    directories = {DIMOS_PROJECT_ROOT / "native" / "rust"}
-    for flake in DIMOS_PROJECT_ROOT.rglob("flake.nix"):
-        skipped = {".git", "target", "result", "build"}
-        if not skipped.isdisjoint(flake.parts):
-            continue
-        if (flake.parent / "Cargo.toml").exists():
-            directories.add(flake.parent)
-    return sorted(directories)
-
-
-def test_every_rust_flake_offers_a_tests_check() -> None:
-    """Rust tests are derivations, so a flake without the check is silently untested.
-
-    CI runs `bin/native-modules --test`, which skips a flake declaring no
-    `checks.<system>.tests` rather than failing -- that is what lets the C++ flakes
-    through. A rust crate that loses the attribute would be skipped just as quietly.
-    """
-    missing = [
-        directory.relative_to(DIMOS_PROJECT_ROOT).as_posix()
-        for directory in _rust_flake_dirs()
-        if "checks.tests" not in re.sub(r"\s+", "", (directory / "flake.nix").read_text())
-    ]
-    assert not missing, f"rust flakes with no tests check, so nothing runs their tests: {missing}"
-
-
 def test_ci_never_names_a_module_directory() -> None:
     """The workflow must discover modules, not list them.
 
@@ -604,9 +529,7 @@ def test_ci_never_names_a_module_directory() -> None:
     it can be run and tested locally.
     """
     workflow = (DIMOS_PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    module_dirs = [
-        directory.relative_to(DIMOS_PROJECT_ROOT).as_posix() for directory in _rust_flake_dirs()
-    ]
+    module_dirs = [_SCRIPT.WORKSPACE, *_SCRIPT.crate_dirs()]
     named = sorted(directory for directory in module_dirs if directory in workflow)
     assert not named, (
         f"ci.yml names module directories: {named} -- discover them in a bin/ script instead"

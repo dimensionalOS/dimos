@@ -60,7 +60,7 @@ class PointLioConfig(NativeModuleConfig):
     base_fields: frozenset[str] = frozenset({"frame_id", "frame_id_prefix"})
     source_dir: str | None = "dimos/hardware/sensors/lidar/pointlio/rust"
     executable: str = "result/bin/pointlio_native"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-pointlio"
 
     # Odometry is published as frame_id (fixed) -> sensor_frame_id (moving sensor),
     # and also broadcast on TF. The point cloud is stamped with sensor_frame_id

@@ -8,9 +8,6 @@ license = "Apache-2.0"
 [package.metadata.dimos]
 # The message definitions build.rs embeds, which bin/relock-shared-flakes counts as part of the crate.
 messages = "../../../dimos/messages"
-
-[workspace]
-
 [lib]
 proc-macro = true
 

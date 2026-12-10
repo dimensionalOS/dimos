@@ -72,7 +72,7 @@ def _maturin(command: str, manifest: Path, module: str, *extra: str) -> None:
     # Own target dir: a crate another extension depends on is built there without its
     # python feature, under the same output name, and maturin would install that copy.
     target = REPO_ROOT / "target" / "pyo3" / module
-    # cargo reads .cargo/config.toml from its cwd (a crate's macOS link flags live there)
+    # cargo reads .cargo/config.toml from its cwd up (the macOS link flags are in the root one)
     subprocess.run(
         ["maturin", command, "-m", str(manifest), "--target-dir", str(target), *extra],
         cwd=manifest.parent,

@@ -8,26 +8,14 @@ name = "virtual_mid360"
 path = "src/main.rs"
 
 [dependencies]
-livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
+livox-wire = { workspace = true }
 # Direct dependencies of the copied livox wire/pipeline/pcap modules. See src/main.rs.
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3c6c0b1b7399e34b6c9f903e737a1318ef1750d" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
-serde = { version = "1", features = ["derive"] }
-socket2 = "0.6"
-tracing = "0.1"
-validator = { version = "0.21", features = ["derive"] }
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
+serde = { workspace = true, features = ["derive"] }
+socket2 = { workspace = true }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-tempfile = "3"
-
-[workspace]
-
-[profile.release]
-lto = "thin"
-codegen-units = 1
-
-[profile.dev]
-debug = 0
-
-[profile.test]
-debug = 0
+tempfile = { workspace = true }

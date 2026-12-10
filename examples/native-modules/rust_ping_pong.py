@@ -33,7 +33,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.protocol.service.zenohservice import ZenohConfig
 
-_BUILD = "nix build -L path:.#dimos-native-module-examples"
+_BUILD = "nix build -L -f ../../../native/rust dimos-native-module-examples"
 
 # Where pong listens when it runs as the router.
 _ROUTER_ENDPOINT = "tcp/127.0.0.1:17450"
