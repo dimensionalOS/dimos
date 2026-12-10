@@ -27,11 +27,11 @@ from dimos.robot.deeprobotics.m20.controller.service import (
 
 
 def test_the_launch_line_puts_every_port_under_the_service_prefix() -> None:
-    blob = json.loads(launch_line(M20ControllerConfig(mode="owner", policy=True)))
+    blob = json.loads(launch_line(M20ControllerConfig(policy=True)))
     inputs, outputs = ports()
     assert set(blob["topics"]) == set(inputs) | set(outputs)
     assert blob["topics"]["cmd_vel"] == SERVICE_PREFIX + "cmd_vel/geometry_msgs.Twist"
-    assert blob["config"]["mode"] == "owner" and blob["config"]["policy"] is True
+    assert blob["config"]["policy"] is True
     assert "navigation_terrain" not in blob["config"]
 
 

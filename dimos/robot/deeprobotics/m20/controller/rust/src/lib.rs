@@ -16,7 +16,14 @@
 
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
 )]
 
 pub mod app_commands;
@@ -25,6 +32,8 @@ pub mod app_reports;
 pub mod app_server;
 pub mod basic_server;
 pub mod battery;
+#[cfg(feature = "ecan")]
+pub mod blackbox;
 pub mod commands;
 pub mod config;
 pub mod dock;
@@ -33,6 +42,9 @@ pub mod hardware;
 #[cfg(feature = "module")]
 pub mod hardware_files;
 pub mod joint_zero;
+pub mod led;
+#[cfg(feature = "module")]
+pub mod links;
 #[cfg(feature = "module")]
 pub mod module;
 pub mod operator;

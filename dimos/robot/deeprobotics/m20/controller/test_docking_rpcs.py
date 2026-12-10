@@ -12,11 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""dock() / undock() block and raise like M20Connection's, on the controller's charger state."""
+"""dock() / undock() block and raise on the controller's charger state (the fake reports its scripted states as the command is sent)."""
 
 from collections.abc import Callable
 import json
-import threading
 from typing import Any
 
 import pytest
@@ -24,7 +23,16 @@ import pytest
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.msgs.std_msgs.String import String
-from dimos.robot.deeprobotics.m20.controller.module import M20ControllerApi
+from dimos.robot.deeprobotics.m20.controller.module import (
+    CHARGE_CHARGING,
+    CHARGE_ENTERING,
+    CHARGE_ERROR,
+    CHARGE_EXITING,
+    CHARGE_IDLE,
+    CHARGE_ON_DOCK,
+    M20ControllerApi,
+    dock_failure,
+)
 from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClientConfig
 
 
@@ -48,8 +56,8 @@ class FakeController(M20ControllerApi, Module):
     def _send(self, port: str, msg: Any) -> None:
         self.sent.append((port, msg))
         if port == "dock_cmd":
-            states = self.on_dock_cmd(msg.data)
-            threading.Thread(target=self.play, args=(states,), daemon=True).start()
+            for state in self.on_dock_cmd(msg.data):
+                self.report(state)
 
     def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
         self.watchers.setdefault(port, []).append(callback)
@@ -58,13 +66,6 @@ class FakeController(M20ControllerApi, Module):
     def report(self, charger: int, state: str = "RlControl") -> None:
         for cb in self.watchers.get("controller_report", []):
             cb(String(json.dumps({"state": state, "charger_state": charger, "gait": "0x3003"})))
-
-    def play(self, states: list[int]) -> None:
-        import time
-
-        for s in states:
-            time.sleep(0.2)
-            self.report(s)
 
 
 @pytest.fixture
@@ -145,3 +146,25 @@ def test_undock_from_the_nochargeplug_error_leaves_the_dock(fake) -> None:
     fake.undock()
     assert ("dock_cmd", "undock") in [(p, m.data) for p, m in fake.sent]
     FakeController.standup.assert_called_once()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "status,entered,elapsed_s,expected",
+    [
+        (CHARGE_CHARGING, True, 150.0, None),
+        (CHARGE_ERROR, True, 1.0, "the robot reported a charging error"),
+        (CHARGE_EXITING, True, 1.0, "the robot gave up and is backing off the dock"),
+        (CHARGE_IDLE, True, 1.0, "the robot stopped docking and returned to idle"),
+        (CHARGE_IDLE, False, 1.0, None),
+        (CHARGE_IDLE, False, 5.0, "the robot did not accept the dock command"),
+        (CHARGE_ENTERING, True, 149.0, None),
+        (CHARGE_ENTERING, True, 150.0, "timed out after 150 s"),
+        (CHARGE_ON_DOCK, True, 149.0, None),
+        (CHARGE_ON_DOCK, True, 150.0, "the robot is on the dock but not charging"),
+    ],
+)
+def test_dock_failure(status: int, entered: bool, elapsed_s: float, expected: str | None) -> None:
+    assert (
+        dock_failure(status, entered, elapsed_s, start_timeout_s=5.0, dock_timeout_s=150.0)
+        == expected
+    )

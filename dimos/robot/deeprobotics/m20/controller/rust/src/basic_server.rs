@@ -24,11 +24,11 @@ use crate::dock::docking::{DockingCommands, Phase, Status as DockStatus};
 use crate::state_machine::{Controller, State};
 use crate::types::{Target, UserCommand};
 
-/// The app's usage modes (dimos basic_server.py's 1 is navigation); the sensors each switches are not ours to switch.
+/// The app's usage modes (1 is navigation, as the controller module's USAGE_MODE_NAVIGATION); the sensors each switches are not ours to switch.
 pub const MODE_REGULAR: i32 = 0;
 pub const MODE_NAVIGATION: i32 = 1;
 pub const MODE_ASSIST: i32 = 2;
-pub const GAIT_BASIC: u32 = 0x1001;
+pub const GAIT_BASIC: u32 = crate::state_machine::GAIT_BASIC_FLAT;
 /// The usage modes the app's Steer drives in (VelControl::sendVel 0x261e50 publishes /STEER in mode 0 only).
 pub const STEER_MODES: [i32; 1] = [MODE_REGULAR];
 
@@ -50,7 +50,7 @@ pub trait ChargerState {
     fn charger_state(&self) -> i32;
 }
 
-/// charge_manager's state for our docking's status: 5 (on the dock, no charge) is basic_server.py's CHARGE_ON_DOCK.
+/// charge_manager's state for our docking's status: 5 (on the dock, no charge) is the controller module's CHARGE_ON_DOCK.
 pub fn charger_state_of(status: &DockStatus) -> i32 {
     match status.phase {
         Phase::Charging if status.charging => 2,

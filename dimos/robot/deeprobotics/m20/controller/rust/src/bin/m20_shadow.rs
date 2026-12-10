@@ -16,7 +16,14 @@
 
 #![cfg_attr(
     not(test),
-    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
 )]
 
 use std::path::PathBuf;
@@ -56,6 +63,7 @@ fn realtime_now() -> f64 {
 /// Pin every thread (they inherit it) to the configured CPUs and lower the priority.
 #[cfg(target_os = "linux")]
 fn place(scfg: &ShadowConfig) -> Result<()> {
+    // SAFETY: all-zero is a valid cpu_set_t; CPU_SET bounds-checks c; the calls take integers or a live &set
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
         for &c in &scfg.cpus {
@@ -73,7 +81,9 @@ fn place(scfg: &ShadowConfig) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn cpu_seconds() -> f64 {
+    // SAFETY: rusage is a plain C struct for which all-zero is valid; getrusage writes one into u
     let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: as above
     unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
     let tv = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 * 1e-6;
     tv(u.ru_utime) + tv(u.ru_stime)
@@ -193,6 +203,7 @@ fn live(mut engine: Engine, map: Mapping, cfg: Config, scfg: ShadowConfig) -> Re
     use m20_controller::shadow::{journal, seccomp, tap::TapReader};
 
     place(&scfg)?;
+    // SAFETY: on_signal only stores to an atomic, which is async-signal-safe
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);

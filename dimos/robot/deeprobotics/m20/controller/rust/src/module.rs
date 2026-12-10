@@ -12,11 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //! The M20 controller as one dimos module: the motor bus, the batteries and, built in, the walking policy that
-//! replaces rl_deploy. Same outputs in every mode:
-//!
-//! - `tap` (default): read the frames rl_deploy exchanges, from the `ecan_tap.so` shim's stream. Receive-only.
-//! - `owner` (rl_deploy stopped): own the motor bus with m20-ecan's bus owner (rl_deploy's startup, then 1 kHz),
-//!   with the charge-enable request from m20-battery's rule while docked and lying.
+//! replaces rl_deploy. It owns the motor bus with m20-ecan's bus owner (rl_deploy's startup, then 1 kHz; refused while
+//! rl_deploy runs), with the charge-enable request from m20-battery's rule while docked and lying.
 //!   - `policy` off (default): rl_deploy's zero-gain sitting command every 1 ms; nothing holds or moves a joint.
 //!   - `policy` on: rl_deploy's state machine and ONNX runners at 1 kHz (m20_controller.toml), driven by `cmd_vel`
 //!     (metric, through each runner's REAL_STEER divisor), `motion_cmd` (passive, stand, rl_control, lie_down,
@@ -30,15 +27,15 @@
 //! Every frame is published as it arrives; a publish still in flight when newer data lands makes the older data be
 //! skipped (latest wins).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::geometry_msgs::{PoseStamped, Twist, Vector3};
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
-use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32};
-use m20_ecan::tap::{TapRecord, TapSocket};
+use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32, UInt8MultiArray};
+use lcm_msgs::tf2_msgs::TFMessage;
 use m20_ecan::Direction;
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -53,36 +50,35 @@ use crate::types::{Target, UserCommand};
 /// The controller's own m20_controller.toml, used when `controller_config` is empty.
 pub const BUILT_IN_CONFIG: &str = include_str!("../m20_controller.toml");
 
-fn valid_mode(mode: &str) -> Result<(), validator::ValidationError> {
-    match mode {
-        "tap" | "owner" => Ok(()),
-        _ => Err(validator::ValidationError::new("mode must be tap or owner")),
-    }
-}
-
 #[native_config]
 #[derive(Clone)]
 pub struct Config {
-    /// `tap` (read rl_deploy's frames through the shim) or `owner` (own the bus; rl_deploy stopped).
-    #[validate(custom(function = "valid_mode"))]
-    mode: String,
-    /// tap: the unix datagram socket the shim streams to; this module binds it.
-    socket_path: String,
-    /// owner: the motor-bus interface.
+    /// the motor-bus interface.
     interface: String,
-    /// owner: send the BMS charge-enable request when m20-battery's rule asks (docked, lying).
+    /// send the BMS charge-enable request when m20-battery's rule asks (docked, lying).
     charge_enable: bool,
     /// frame_id of every header.
     frame_id: String,
-    /// Seconds without a frame before warning.
+    /// the black box (battery reports, control-loop snapshots), each line synced to disk (`~/` = home; empty: none)
+    blackbox_dir: String,
+    /// black-box files kept per log (oldest deleted)
+    #[validate(range(min = 1))]
+    blackbox_keep_files: u64,
+    /// MB a black-box file grows to before a new one starts
+    #[validate(range(exclusive_min = 0.0))]
+    blackbox_file_mb: f64,
+    /// control-loop snapshots per second (plus one on every state / command change)
+    #[validate(range(exclusive_min = 0.0, max = 1000.0))]
+    blackbox_hz: f64,
+    /// Seconds without a board reply before warning.
     #[validate(range(exclusive_min = 0.0, max = 3600.0))]
     silence_warning_s: f64,
-    /// owner: board replies between progress log lines.
+    /// board replies between progress log lines.
     #[validate(range(min = 1))]
     progress_log_replies: u64,
-    /// owner: run the walking policy (state machine + ONNX runners) on the bus; off sends only the sitting command.
+    /// run the walking policy (state machine + ONNX runners) on the bus; off sends only the sitting command.
     policy: bool,
-    /// owner + policy: let commands carrying kp / kd onto the motors. Never on without an operator's go.
+    /// policy: let commands carrying kp / kd onto the motors. Never on without an operator's go.
     allow_gains: bool,
     /// policy: an m20_controller.toml path; empty uses the one built in.
     controller_config: String,
@@ -139,6 +135,9 @@ pub struct M20Controller {
     /// a file of the M20's USD by uri (hardware.usda or a mesh it references), as a HardwareModule is asked
     #[input(decode = std_msgs::String::decode, handler = on_hardware_file_request)]
     hardware_file_request: Input<std_msgs::String>,
+    /// a viewer's: `*.usd` gets hardware.usda, a file it references that file, on file_info (UrdfManager's protocol)
+    #[input(decode = std_msgs::String::decode, handler = on_render_file_request)]
+    render_file_request: Input<std_msgs::String>,
 
     #[output(encode = JointState::encode)]
     joint_state: Output<JointState>,
@@ -174,6 +173,15 @@ pub struct M20Controller {
     /// the requested file whole (empty for one not provided), and hardware.usda once at start
     #[output(encode = crate::hardware_files::encode)]
     hardware_file_response: Output<crate::hardware_files::File>,
+    /// render_file_request's replies, named as asked
+    #[output(encode = crate::hardware_files::encode)]
+    file_info: Output<crate::hardware_files::File>,
+    /// each link of the USD on its parent link at every joint state (base_link -> fl_hipx -> ... -> fl_wheel)
+    #[output(encode = TFMessage::encode)]
+    tf: Output<TFMessage>,
+    /// policy, [led]: basic_server's /LED/STATUS for the m20_ctrlmcu module (6 bytes per entry), on change
+    #[output(encode = UInt8MultiArray::encode)]
+    led_status: Output<UInt8MultiArray>,
 
     #[config]
     config: Config,
@@ -297,7 +305,30 @@ fn forward<T: Clone + Send + Sync + 'static>(
     });
 }
 
-/// The latest message per output, handed to the publishing tasks.
+/// Each joint state the channel holds as the USD's links on tf, as often as the output keeps up (newest wins).
+fn forward_links(
+    links: crate::links::Links,
+    mut latest: watch::Receiver<Option<JointState>>,
+    output: Output<TFMessage>,
+) {
+    tokio::spawn(async move {
+        while latest.changed().await.is_ok() {
+            let state = latest.borrow_and_update().clone();
+            let Some(state) = state else { continue };
+            match links.tf(&state) {
+                Ok(message) => {
+                    if let Err(error) = output.publish(&message).await {
+                        warn!(%error, stream = "tf", "cannot publish");
+                    }
+                }
+                Err(error) => warn!(%error, "cannot pose the links at this joint state"),
+            }
+        }
+    });
+}
+
+/// The latest message per output, handed to the publishing tasks (fed by the Linux-only motor bus).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Latest {
     joint_state: watch::Sender<Option<JointState>>,
     joint_command: watch::Sender<Option<JointState>>,
@@ -307,10 +338,13 @@ struct Latest {
     hes_status: watch::Sender<Option<Int32>>,
     hardware_estop: watch::Sender<Option<Bool>>,
     hard_stop: Arc<crate::commands::HardStop>,
+    /// the docking sequence's charger state (`basic_server::charger_state_of`), for the battery's power status; 0 until it says
+    charger_state: Arc<AtomicI32>,
     handler: FrameHandler,
 }
 
 impl Latest {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn see(&self, timestamp_ns: u64, direction: Direction, frame: &[u8]) {
         match self.handler.handle(timestamp_ns, direction, frame) {
             Ok(Some(Published::JointState(m))) => drop(self.joint_state.send_replace(Some(m))),
@@ -321,6 +355,13 @@ impl Latest {
                     right,
                     combined,
                 } = *b;
+                let mut combined = combined;
+                // the patrol reads the dock from this status: on the dock, the dock sequence says so, not the packs' current
+                combined.power_supply_status = crate::publish::convert::status_on_dock(
+                    combined.power_supply_status as i8,
+                    self.charger_state.load(Ordering::Relaxed),
+                    combined.percentage,
+                ) as u8;
                 self.left.send_replace(Some(left));
                 self.right.send_replace(Some(right));
                 self.battery.send_replace(Some(combined));
@@ -365,6 +406,17 @@ impl M20Controller {
         );
         let (status, status_rx) = watch::channel(None::<Status>);
         forward(joint_state_rx, self.joint_state.clone(), "joint_state");
+        let usd = crate::hardware_files::reply(
+            std::path::Path::new(&config.hardware_dir),
+            crate::hardware_files::HARDWARE_USD,
+            0.0,
+        );
+        match crate::links::Links::from_usd(&String::from_utf8_lossy(&usd.data)) {
+            Ok(links) => forward_links(links, joint_state.subscribe(), self.tf.clone()),
+            Err(error) => {
+                warn!(%error, hardware_dir = %config.hardware_dir, "no links on tf: cannot read the USD")
+            }
+        }
         forward(
             joint_command_rx,
             self.joint_command.clone(),
@@ -388,6 +440,8 @@ impl M20Controller {
             self.controller_report.clone(),
             "controller_report",
         );
+        let (led_status, led_status_rx) = watch::channel(None::<UInt8MultiArray>);
+        forward(led_status_rx, self.led_status.clone(), "led_status");
         if config.policy && !config.charge_manager_toml.is_empty() {
             match ChargeManagerToml::load(&config.charge_manager_toml) {
                 Ok((t, _)) => {
@@ -415,13 +469,11 @@ impl M20Controller {
             hes_status,
             hardware_estop,
             hard_stop: self.shared.hard_stop.clone(),
+            charger_state: Arc::new(AtomicI32::new(0)),
             handler: FrameHandler::new(&config.frame_id),
         };
-        if config.policy && config.mode != "owner" {
-            warn!("policy needs mode = owner (the controller owns the bus); running the tap without it");
-        }
         let shared = self.shared.clone();
-        let spawned = if config.mode == "owner" && config.policy {
+        let spawned = if config.policy {
             std::thread::Builder::new()
                 .name("m20-controller".into())
                 .spawn(move || {
@@ -434,30 +486,14 @@ impl M20Controller {
                             dock_status,
                             body_height,
                             full_status,
+                            led_status,
                         },
                     )
                 })
-        } else if config.mode == "owner" {
+        } else {
             std::thread::Builder::new()
                 .name("m20-ecan-owner".into())
                 .spawn(move || run_owner(&config, &latest))
-        } else {
-            let mut tap = match TapSocket::bind(&config.socket_path) {
-                Ok(tap) => tap,
-                Err(error) => {
-                    warn!(%error, path = %config.socket_path, "cannot bind the tap socket; no joint or battery data");
-                    return;
-                }
-            };
-            info!(path = %config.socket_path, "waiting for the frames rl_deploy's shim streams");
-            if let Err(error) =
-                tap.set_read_timeout(Some(Duration::from_secs_f64(config.silence_warning_s)))
-            {
-                warn!(%error, "cannot set the tap socket's read timeout; silence will not be warned about");
-            }
-            std::thread::Builder::new()
-                .name("m20-ecan-tap".into())
-                .spawn(move || run_tap(&config, &mut tap, &latest))
         };
         match spawned {
             Ok(thread) => self.thread = Some(thread),
@@ -465,10 +501,10 @@ impl M20Controller {
         }
     }
 
-    /// Policy mode: the loop sends its shutdown damping and returns; the other modes run until the process ends.
+    /// Policy on: the loop sends its shutdown damping and returns; the sitting command runs until the process ends.
     async fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        if self.config.policy && self.config.mode == "owner" {
+        if self.config.policy {
             if let Some(thread) = self.thread.take() {
                 match tokio::task::spawn_blocking(move || thread.join()).await {
                     Ok(Ok(())) => {}
@@ -522,8 +558,8 @@ impl M20Controller {
                 return;
             }
         };
-        if !(self.config.mode == "owner" && self.config.policy) {
-            warn!("joint zeroing needs mode = owner with the policy on; ignored");
+        if !self.config.policy {
+            warn!("joint zeroing needs the policy on; ignored");
             return;
         }
         match self.shared.joint_zero.request(joints.clone()) {
@@ -609,6 +645,19 @@ impl M20Controller {
         self.provide_hardware_file(&msg.data).await;
     }
 
+    async fn on_render_file_request(&mut self, msg: std_msgs::String) {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let dir = std::path::Path::new(&self.config.hardware_dir);
+        let Some(file) = crate::hardware_files::render_reply(dir, &msg.data, ts) else {
+            return;
+        };
+        if let Err(error) = self.file_info.publish(&file).await {
+            warn!(%error, uri = %msg.data, "cannot publish file_info");
+        }
+    }
+
     async fn provide_hardware_file(&self, uri: &str) {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -627,8 +676,8 @@ impl M20Controller {
             }
             Some(request) => {
                 info!(?request, "dock command");
-                if !(self.config.mode == "owner" && self.config.policy) {
-                    warn!("docking needs mode = owner with the policy on; ignored");
+                if !self.config.policy {
+                    warn!("docking needs the policy on; ignored");
                     return;
                 }
                 *self
@@ -686,6 +735,7 @@ struct Publishers {
     dock_status: watch::Sender<Option<std_msgs::String>>,
     body_height: watch::Sender<Option<Float32>>,
     full_status: watch::Sender<Option<std_msgs::String>>,
+    led_status: watch::Sender<Option<UInt8MultiArray>>,
 }
 
 #[cfg(target_os = "linux")]
@@ -695,6 +745,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
         dock_status,
         body_height,
         full_status,
+        led_status,
     } = publish;
     use crate::dock::docking::{Docking, DockingCommands};
     use crate::dock::obstacle;
@@ -746,9 +797,17 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let charge_feed = shared.dock.clone();
     let app_packs = shared.app.clone();
     let mut battery_reports = 0u64;
+    let battery_log = battery_log(config);
+    let charger_state = latest.charger_state.clone();
     let sink: Sink = Box::new(move |t, direction, frame| {
         if let Some(reading) = charge_reading(direction, frame, battery_reports + 1) {
             battery_reports += 1;
+            if let Some(log) = &battery_log {
+                log.offer(crate::blackbox::BatteryFrame {
+                    unix_s: crate::blackbox::unix_now(),
+                    frame: frame.to_vec(),
+                });
+            }
             if let Ok(mut slot) = charge_feed.charge.try_lock() {
                 *slot = Some(reading);
             }
@@ -822,6 +881,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             if let Ok(mut slot) = dock_seen.lock() {
                 *slot = Some(s.clone());
             }
+            charger_state.store(crate::basic_server::charger_state_of(s), Ordering::Relaxed);
             let data = serde_json::to_string(s).unwrap_or_default();
             dock_status.send_replace(Some(std_msgs::String { data }));
         }),
@@ -835,6 +895,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let usage = shared.usage.clone();
     let imu_seen = shared.clone();
     let app_server = start_app_server(&cfg, config, &shared);
+    let led_thread = start_led_thread(&cfg.led, &shared, led_status);
     let app_every =
         ((cfg.timing.control_hz * cfg.app_server.report_period_s).round() as u64).max(1);
     let mut controller = Controller::new(cfg.clone());
@@ -849,6 +910,23 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let zero_operator = shared.operator.clone();
     // the asker of the zeroing running, answered when the hardware is done
     let mut zero_asker: Option<std::sync::mpsc::Sender<i32>> = None;
+    let snapshots = crate::blackbox::SyncedLog::start(
+        &blackbox_files(config),
+        "controller",
+        "jsonl",
+        "",
+        crate::blackbox::snapshot_line,
+    );
+    let snapshot_period = std::time::Duration::from_secs_f64(1.0 / config.blackbox_hz);
+    let mut last_snapshot: Option<(
+        std::time::Instant,
+        crate::state_machine::State,
+        Target,
+        u32,
+        u64,
+        bool,
+    )> = None;
+    let (mut power_sum, mut power_ticks, mut power_peak) = (0.0f64, 0u64, 0.0f64);
     let result = rt::run(
         &cfg,
         &mut hardware,
@@ -858,6 +936,68 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
         Pacing::Realtime,
         &shared.stop,
         |hw, tick| {
+            if let Some(log) = &snapshots {
+                let power: f64 = tick
+                    .state
+                    .tau
+                    .iter()
+                    .zip(&tick.state.dq)
+                    .map(|(t, v)| t * v)
+                    .sum();
+                power_sum += power;
+                power_ticks += 1;
+                power_peak = power_peak.max(power.abs());
+                let now = std::time::Instant::now();
+                let key = (
+                    tick.controller.state,
+                    tick.user.target,
+                    tick.user.gait,
+                    tick.user.motion_seq,
+                    tick.controller.fault.is_some(),
+                );
+                let reason = match &last_snapshot {
+                    None => Some("start"),
+                    Some((_, state, ..)) if *state != key.0 => Some("state"),
+                    Some((_, _, target, gait, seq, _))
+                        if (*target, *gait, *seq) != (key.1, key.2, key.3) =>
+                    {
+                        Some("command")
+                    }
+                    Some((.., fault)) if *fault != key.4 => Some("fault"),
+                    Some((at, ..)) if now.duration_since(*at) >= snapshot_period => Some("period"),
+                    _ => None,
+                };
+                if let Some(reason) = reason {
+                    last_snapshot = Some((now, key.0, key.1, key.2, key.3, key.4));
+                    let st = tick.state;
+                    log.offer(crate::blackbox::Snapshot {
+                        unix_s: crate::blackbox::unix_now(),
+                        reason,
+                        stamp: st.stamp,
+                        state: tick.controller.state,
+                        fault: tick.controller.fault.clone(),
+                        target: tick.user.target,
+                        gait: tick.user.gait,
+                        axes: tick.user.axes,
+                        velocity: tick.user.velocity,
+                        motion_seq: tick.user.motion_seq,
+                        q: st.q,
+                        dq: st.dq,
+                        tau: st.tau,
+                        command: *tick.command,
+                        quat: st.quat,
+                        gyro: st.gyro,
+                        accel: st.accel,
+                        imu_rpy_deg: st.imu_rpy_deg,
+                        imu_age_s: st.imu_age_s,
+                        drivers: st.drivers,
+                        battery: st.battery,
+                        power_w_mean: power_sum / power_ticks.max(1) as f64,
+                        power_w_peak: power_peak,
+                    });
+                    (power_sum, power_ticks, power_peak) = (0.0, 0, 0.0);
+                }
+            }
             let idle = idle_dock
                 .idle_charge_enables
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -891,7 +1031,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             }
             let dock = dock_latest.lock().ok().and_then(|d| d.clone());
             let mode = usage.current.load(Ordering::Relaxed);
-            if app_server.is_some() && tick.stats.ticks % app_every == 0 {
+            if (app_server.is_some() || led_thread.is_some()) && tick.stats.ticks % app_every == 0 {
                 imu_seen.app.offer_robot(crate::app_reports::RobotView::of(
                     &cfg,
                     tick,
@@ -1000,9 +1140,74 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     if let Some(server) = app_server {
         server.stop();
     }
+    if let Some(led) = led_thread {
+        shared.stop.store(true, Ordering::Relaxed);
+        led.thread().unpark();
+        if led.join().is_err() {
+            warn!("the LED thread panicked");
+        }
+    }
     match result {
         Ok(stats) => info!(?stats, "policy loop stopped"),
         Err(error) => warn!(error = format!("{error:#}"), "policy loop failed"),
+    }
+}
+
+/// basic_server's LED thread ([led]): after start_delay_s, every period_s the LEDs for the newest snapshot, sent on change.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn start_led_thread(
+    cfg: &crate::config::LedConfig,
+    shared: &Arc<Shared>,
+    out: watch::Sender<Option<UInt8MultiArray>>,
+) -> Option<std::thread::JoinHandle<()>> {
+    if !cfg.enabled {
+        return None;
+    }
+    let (shared, cfg) = (shared.clone(), cfg.clone());
+    let spawned = std::thread::Builder::new()
+        .name("m20-led".into())
+        .spawn(move || {
+            let wait = |s: f64| {
+                let until = std::time::Instant::now() + Duration::from_secs_f64(s);
+                while !shared.stop.load(Ordering::Relaxed) {
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return true;
+                    }
+                    // the loop's end unparks this thread after setting shared.stop
+                    std::thread::park_timeout(left);
+                }
+                false
+            };
+            if !wait(cfg.start_delay_s) {
+                return;
+            }
+            let mut changes = crate::led::LedChanges::default();
+            loop {
+                let robot = shared.app.robot().unwrap_or_default();
+                let inputs = crate::led::LedInputs::of(
+                    &robot,
+                    shared.app.packs().as_ref(),
+                    shared.app.app_talked.load(Ordering::Relaxed),
+                );
+                if let Some(status) = changes.next(&inputs) {
+                    info!(led_status = ?status, "status LEDs");
+                    out.send_replace(Some(UInt8MultiArray {
+                        data: status.to_vec(),
+                        ..UInt8MultiArray::default()
+                    }));
+                }
+                if !wait(cfg.period_s) {
+                    return;
+                }
+            }
+        });
+    match spawned {
+        Ok(thread) => Some(thread),
+        Err(error) => {
+            warn!(%error, "cannot start the LED thread");
+            None
+        }
     }
 }
 
@@ -1036,6 +1241,28 @@ fn start_app_server(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn blackbox_files(config: &Config) -> crate::blackbox::LogFiles {
+    crate::blackbox::LogFiles {
+        dir: config.blackbox_dir.clone(),
+        keep_files: config.blackbox_keep_files as usize,
+        file_max_bytes: (config.blackbox_file_mb * 1e6) as u64,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn battery_log(
+    config: &Config,
+) -> Option<crate::blackbox::SyncedLog<crate::blackbox::BatteryFrame>> {
+    crate::blackbox::SyncedLog::start(
+        &blackbox_files(config),
+        "battery",
+        "csv",
+        crate::blackbox::BATTERY_HEADER,
+        crate::blackbox::battery_lines,
+    )
+}
+
 /// Both packs as the app's device report shows them, from a battery frame off the board.
 pub fn app_packs_of(
     direction: Direction,
@@ -1057,6 +1284,7 @@ pub fn app_packs_of(
                 .reduce(f64::max)
                 .unwrap_or(0.0),
             charging: p.is_charging(),
+            charge_mos_on: p.charge_mos_on(),
             serial: p.serial_number.clone(),
         }
     }))
@@ -1113,54 +1341,6 @@ pub fn load_controller_config(path: &str) -> anyhow::Result<crate::config::Confi
     }
 }
 
-fn run_tap(config: &Config, tap: &mut TapSocket, latest: &Latest) {
-    let (mut ring_dropped, mut send_dropped, mut receiving) = (0u32, 0u32, false);
-    loop {
-        let records = match tap.recv() {
-            Ok(records) => records,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                warn!(
-                    seconds = config.silence_warning_s,
-                    "no motor-bus frames; is rl_deploy running with the ecan_tap.so shim?"
-                );
-                receiving = false;
-                continue;
-            }
-            Err(error) => {
-                warn!(%error, "bad tap datagram");
-                continue;
-            }
-        };
-        if !receiving {
-            info!("motor-bus frames arriving");
-            receiving = true;
-        }
-        for TapRecord {
-            timestamp_ns,
-            direction,
-            ring_dropped: ring,
-            send_dropped: send,
-            frame,
-        } in records
-        {
-            if ring > ring_dropped || send > send_dropped {
-                warn!(
-                    ring_dropped = ring,
-                    send_dropped = send,
-                    "the stream dropped frames (its ring or this socket was full)"
-                );
-                (ring_dropped, send_dropped) = (ring, send);
-            }
-            latest.see(timestamp_ns, direction, &frame);
-        }
-    }
-}
-
 #[cfg(target_os = "linux")]
 fn run_owner(config: &Config, latest: &Latest) {
     use m20_battery::charge::BusCharge;
@@ -1176,6 +1356,7 @@ fn run_owner(config: &Config, latest: &Latest) {
     };
     info!(interface = %config.interface, "owning the motor bus: rl_deploy's startup, then the zero-gain sitting command at 1 kHz");
     let mut charge = config.charge_enable.then(BusCharge::new);
+    let battery_log = battery_log(config);
     let silence = Duration::from_secs_f64(config.silence_warning_s);
     let mut last_reply = std::time::Instant::now();
     let mut started = false;
@@ -1239,6 +1420,15 @@ fn run_owner(config: &Config, latest: &Latest) {
                 }
             }
             latest.see(frame.timestamp_ns, frame.direction, &frame.frame);
+            if let (Some(log), Ok((_, m20_ecan::Message::Battery(_)))) = (
+                &battery_log,
+                m20_ecan::decode_ethernet(&frame.frame, frame.direction),
+            ) {
+                log.offer(crate::blackbox::BatteryFrame {
+                    unix_s: crate::blackbox::unix_now(),
+                    frame: frame.frame.clone(),
+                });
+            }
             if let Some(charge) = charge.as_mut() {
                 if charge.on_frame(frame.direction, &frame.frame) {
                     info!(decision = ?charge.last, "charge-enable request");
@@ -1258,7 +1448,7 @@ fn run_owner(config: &Config, latest: &Latest) {
 
 #[cfg(not(target_os = "linux"))]
 fn run_owner(_: &Config, _: &Latest) {
-    warn!("owner mode needs Linux (the vendor motor-bus socket)");
+    warn!("owning the motor bus needs Linux (the vendor motor-bus socket)");
 }
 
 #[cfg(test)]
@@ -1318,8 +1508,9 @@ mod tests {
 
     fn module_config(command_timeout_s: f64) -> Config {
         let fields = serde_json::json!({
-            "mode": "owner", "socket_path": "", "interface": "eth1", "charge_enable": false,
+            "interface": "eth1", "charge_enable": false,
             "frame_id": "base_link",
+            "blackbox_dir": "", "blackbox_keep_files": 1, "blackbox_file_mb": 1.0, "blackbox_hz": 10.0,
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
             "controller_config": "", "policy_dir": "", "hardware_dir": "",
             "command_timeout_s": command_timeout_s, "gait": 0x3002, "charge_manager_toml": "",

@@ -28,16 +28,12 @@ BASE_LINK_HEIGHT_M = 0.48
 # and remains a hardware-tuning value rather than a vendor specification.
 PLANNING_HEIGHT_M = 0.65
 
-# Vendor AOS H.265 camera streams documented for the M20 internal network.
-FRONT_CAMERA_RTSP_URL = "rtsp://10.21.31.103:8554/video1"
-REAR_CAMERA_RTSP_URL = "rtsp://10.21.31.103:8554/video2"
-
-# The NOS bridge's watchdog, kCommandTimeoutS in drdds-zenoh-bridge.
+# Seconds without a new cmd_vel before velocity is zeroed (the vendor bridge's watchdog).
 CMD_VEL_TIMEOUT_S = 0.4
 
 # The robot's body frame, the vendor URDF's root
 BASE_FRAME = "base_link"
-# The vendor LIO's odometry frame (base_link hangs off it), passed through by drdds-zenoh-bridge
+# dimSLAM's odometry frame (base_link hangs off it)
 MAP_FRAME = "map"
 # The frame the ray tracer, planners and premap work in: relocalization places the premap in it
 # once and then moves world -> map (identity until a fix moves it)

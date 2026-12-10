@@ -26,6 +26,7 @@ from pytest_mock import MockerFixture
 
 from dimos.control import connection_source, coordinator as control_coordinator, tick_loop
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.mit.arm import ArmReading
 from dimos.control.policy_tracker import (
     ArmSample,
     JointGoal,
@@ -49,7 +50,6 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
 from dimos.robot.assets.model import RobotModel
-from dimos.robot.manipulators.damiao.arm import ArmReading
 from dimos.robot.manipulators.damiao.damiao_blueprint import DamiaoTeleopCoordinator
 from dimos.robot.manipulators.openyam.blueprints.teleop import openyam_quest_tasks
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection, OpenYamPolicyArm
@@ -106,13 +106,21 @@ def _pose(
 
 
 @pytest.mark.parametrize("priority, preferred", [("ee", PoseGoal), ("joint", JointGoal)])
-def test_priority_and_fallback(connection, priority, preferred):
+def test_priority_and_fallback(mocker, connection, priority, preferred):
+    clock = _controlled_ingress_clock(mocker, connection)
+
+    def advance():
+        clock.wall += 0.01
+        clock.mono += 0.01
+
     connection.config.priority = priority
     connection.write(_joints())
     joint = connection._selected
     assert isinstance(joint, JointGoal)
-    connection._on_ee_pose(_pose())
+    advance()
+    connection._on_ee_pose(_pose(ts=clock.wall))
     assert isinstance(connection._selected, preferred)
+    advance()
     connection.write(_joints(0.2))
     assert isinstance(connection._selected, preferred)
     if priority == "ee":
@@ -120,7 +128,8 @@ def test_priority_and_fallback(connection, priority, preferred):
         assert now < connection._joint_goal.deadline
     else:
         # Make EE the most recent stream so it remains fresh after joint expiry.
-        connection._on_ee_pose(_pose())
+        advance()
+        connection._on_ee_pose(_pose(ts=clock.wall))
         now = connection._joint_goal.deadline
         assert now < connection._ee_goal.deadline
     connection._select_policy_locked(now)

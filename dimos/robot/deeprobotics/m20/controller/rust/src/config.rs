@@ -59,6 +59,9 @@ pub struct Config {
     /// the vendor phone app's server (basic_server's CmdHandle on UDP / TCP); a config without it serves no app
     #[serde(default)]
     pub app_server: AppServerConfig,
+    /// basic_server's status-LED thread (published as led_status for the ctrlmcu); a config without it lights none
+    #[serde(default)]
+    pub led: LedConfig,
     /// AutoSetHome's joint zeroing (the app's ResetJointsZero); a config without it refuses it as unsupported
     #[serde(default)]
     pub joint_zero: Option<JointZero>,
@@ -111,6 +114,14 @@ impl RealSteer {
         let div = |a: f32, d: f64| (a as f64 / d) as f32 as f64;
         [div(x, d[0]), div(y, d[1]), div(v[2] as f32, d[2])]
     }
+}
+
+/// basic_server's LEDcontrol::LEDControlThread: it waits start_delay_s, then checks every period_s.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LedConfig {
+    pub enabled: bool,
+    pub start_delay_s: f64,
+    pub period_s: f64,
 }
 
 /// basic_server's app side (CmdHandle, heratBeat), served by crate::app_server; missing, it is off.
@@ -729,7 +740,7 @@ pub struct Ecan {
     pub charge_enable: bool,
     // bus only: let kp / kd onto the motor bus (off: all gains zero, it cannot move); needs an operator's go on a robot
     pub allow_gains: bool,
-    // bus only: stream every frame here in ecan_tap.so's format so the module's tap mode publishes; empty = off
+    // bus only: stream every frame here in ecan_tap.so's format, for a tap reader; empty = off
     pub tap_socket: String,
 }
 
@@ -845,6 +856,14 @@ impl Config {
                 && every.iter().all(|&n| n > 0))
         {
             bail!("app_server: report_period_s and the *_every counts must be positive");
+        }
+        if self.led.enabled
+            && !(self.led.period_s.is_finite()
+                && self.led.period_s > 0.0
+                && self.led.start_delay_s.is_finite()
+                && self.led.start_delay_s >= 0.0)
+        {
+            bail!("led: period_s must be positive and start_delay_s not negative");
         }
         if let Some(z) = &self.joint_zero {
             if z.frame_spacing_ticks == 0

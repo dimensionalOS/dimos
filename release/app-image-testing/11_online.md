@@ -43,7 +43,6 @@ The agentic stack starts with the key from `.env`, the agent reaches its model, 
    rm -rf ~/work/trace
    dimos --viewer none --simulation run unitree-go2-agentic --daemon --agent.trace-dir ~/work/trace > start.log 2>&1; echo "start exit=$?"
    dimos log --all | grep -c "Agent model ready"
-   dimos log --all | grep -c "Starting Whisper transcription service"
    ```
 
    Wait up to 300 s. It took 29 s.
@@ -77,13 +76,12 @@ Leave the stack running for 11.2.
 
 Pass:
 
-- Step 1: `start exit=0`, then `1` and `1`.
+- Step 1: `start exit=0`, then `1`.
 - Step 2: `speak exit=0` and `speak.txt` is `Spoke: AppImage test`.
 - Step 3: `Message sent to agent: say hello` and `send exit=0`. Then the four counts are at least `1` each.
 
 Known issues:
 
-- `openai-whisper not installed, falling back to faster-whisper` in the log. The image ships faster-whisper on purpose.
 - The agent may or may not call the `speak` tool for "say hello", and its last message may have no text (`Agent message  msg_type=ai` with nothing after it). All of that is fine. Step 2 is the speech check.
 
 ## 11.2 The agent moves the robot
@@ -133,4 +131,3 @@ The last line must not be `ping exit=0`. If it is, run the block again and say s
 - **Release check 4.2, agentic cockpit.** The typed chat and the talk button need a browser and a microphone. `agent-send` is covered by 11.1.
 - **Release check 7.1, Ollama and Hugging Face backends.** Ollama is not in the image, and the local Hugging Face model needs a GPU and a download.
 - **Release check 7.2, tool streams and capability conflicts.** The result depends on how the LLM words three tool calls.
-- **Release check 10.1, G1 agent in simulation.** The blueprint `unitree-g1-agentic-sim` no longer exists (`dimos list` does not have it). The release plan is out of date there.

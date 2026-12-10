@@ -77,6 +77,7 @@ mod sys {
     impl RawSocket {
         pub fn open(interface: &str, ethertype: u16) -> Result<RawSocket> {
             let proto = ethertype.to_be() as i32;
+            // SAFETY: socket(2) takes only integers
             let fd = unsafe {
                 libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, proto)
             };
@@ -91,6 +92,7 @@ mod sys {
                 mac: [0; 6],
             };
             let name = CString::new(interface)?;
+            // SAFETY: name is a NUL-terminated string that outlives the call
             let ifindex = unsafe { libc::if_nametoindex(name.as_ptr()) } as i32;
             if ifindex == 0 {
                 bail!("no interface {interface}");
@@ -98,13 +100,16 @@ mod sys {
             if interface.len() >= libc::IFNAMSIZ {
                 bail!("interface name {interface} is too long");
             }
+            // SAFETY: ifreq is a plain C struct and union of integers and byte arrays, for which all-zero is valid
             let mut ifr: libc::ifreq = unsafe { std::mem::zeroed() };
             for (d, s) in ifr.ifr_name.iter_mut().zip(interface.as_bytes()) {
                 *d = *s as libc::c_char;
             }
+            // SAFETY: SIOCGIFHWADDR reads and writes one ifreq, which lives across the call
             if unsafe { libc::ioctl(fd, libc::SIOCGIFHWADDR, &mut ifr) } < 0 {
                 return Err(io::Error::last_os_error()).context("SIOCGIFHWADDR");
             }
+            // SAFETY: a successful SIOCGIFHWADDR filled the union's hwaddr member
             let hw = unsafe { ifr.ifr_ifru.ifru_hwaddr.sa_data };
             let mac = [
                 hw[0] as u8,
@@ -114,10 +119,16 @@ mod sys {
                 hw[4] as u8,
                 hw[5] as u8,
             ];
-            let mut sll: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
-            sll.sll_family = libc::AF_PACKET as u16;
-            sll.sll_protocol = ethertype.to_be();
-            sll.sll_ifindex = ifindex;
+            let sll = libc::sockaddr_ll {
+                sll_family: libc::AF_PACKET as u16,
+                sll_protocol: ethertype.to_be(),
+                sll_ifindex: ifindex,
+                sll_hatype: 0,
+                sll_pkttype: 0,
+                sll_halen: 0,
+                sll_addr: [0; 8],
+            };
+            // SAFETY: sll lives across the call and the length passed is its size
             let r = unsafe {
                 libc::bind(
                     fd,
@@ -134,11 +145,22 @@ mod sys {
         }
 
         pub fn send(&self, frame: &[u8], flags: u32) -> io::Result<()> {
-            let mut sll: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
-            sll.sll_family = libc::AF_PACKET as u16;
-            sll.sll_ifindex = self.ifindex;
-            sll.sll_halen = 6;
-            sll.sll_addr[..6].copy_from_slice(&frame[..6]);
+            let Some(&[d0, d1, d2, d3, d4, d5]) = frame.first_chunk::<6>() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "frame shorter than its destination MAC",
+                ));
+            };
+            let sll = libc::sockaddr_ll {
+                sll_family: libc::AF_PACKET as u16,
+                sll_protocol: 0,
+                sll_ifindex: self.ifindex,
+                sll_hatype: 0,
+                sll_pkttype: 0,
+                sll_halen: 6,
+                sll_addr: [d0, d1, d2, d3, d4, d5, 0, 0],
+            };
+            // SAFETY: frame and sll live across the call and the lengths passed are theirs
             retry_eintr(|| unsafe {
                 libc::sendto(
                     self.fd,
@@ -175,6 +197,7 @@ mod sys {
                     tv_sec: 0,
                     tv_nsec: left.as_nanos().min(999_999_999) as libc::c_long,
                 };
+                // SAFETY: pfd and ts live across the call; a null sigmask leaves the mask alone
                 let r = unsafe { libc::ppoll(&mut pfd, 1, &ts, std::ptr::null()) };
                 if r < 0 {
                     let e = io::Error::last_os_error();
@@ -186,6 +209,7 @@ mod sys {
                 if r == 0 {
                     continue;
                 }
+                // SAFETY: the kernel writes at most buf.len() bytes into buf; the address pointers may be null
                 let n = retry_eintr(|| unsafe {
                     libc::recvfrom(
                         self.fd,
@@ -203,6 +227,7 @@ mod sys {
 
     impl Drop for RawSocket {
         fn drop(&mut self) {
+            // SAFETY: the socket owns fd and nothing uses it after drop
             unsafe { libc::close(self.fd) };
         }
     }

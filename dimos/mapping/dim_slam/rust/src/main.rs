@@ -12,9 +12,32 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    dir = "../../../messages",
+    geometry_msgs::Point,
+    geometry_msgs::Pose,
+    geometry_msgs::PoseWithCovariance,
+    geometry_msgs::Quaternion,
+    geometry_msgs::Twist,
+    geometry_msgs::TwistWithCovariance,
+    geometry_msgs::Vector3,
+    nav_msgs::Odometry,
+    sensor_msgs::CameraInfo,
+    sensor_msgs::Image,
+    sensor_msgs::Imu,
+    sensor_msgs::JointState,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::Time,
+    tf2_msgs::TFMessage
+);
+
 mod body_usd;
 mod msg_convert;
 
+use crate::lcm_msgs::nav_msgs::Odometry;
+use crate::lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, JointState, PointCloud2};
 use body_usd::{BodyUsds, SessionSettings};
 use dim_slam::usd_point_mask::{Body, BodyMask, Mode as MaskMode, Options, Transform};
 use dim_slam::{
@@ -22,8 +45,6 @@ use dim_slam::{
     LidarConfig, ProcessNoise, SourceConfig, SourceKind,
 };
 use dimos_module::{native_config, run_with_transport, Input, Module, Output, Tf};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, JointState, PointCloud2};
 use msg_convert::{
     tf_lookup, to_camera_model, to_deskewed_cloud_msg, to_estimate, to_image_frame, to_imu_sample,
     to_lidar_scan, to_odometry_msg, to_point_cloud2, to_transform, with_label_field,
@@ -132,15 +153,15 @@ struct DimSlamConfig {
     speed_gate_max_linear: f64,
     speed_gate_max_angular: f64,
     max_skew_ms: f64,
-    /// s: images this far behind the newest stop waiting for partners.
-    max_frame_delta_s: f64,
+    /// s: anything waiting (images, IMU samples, scans) is dropped this far behind the newest of its kind.
+    max_wait_s: f64,
     /// Trust in the in-process visual odometry source.
     visual_odom_pose_variances: Covariance,
 
     odom_frame_id: String,
     output_frame_id: String,
     publish_tf: bool,
-    /// The first drives the filter between scans and levels it.
+    /// Each an equal measurement with its own biases; all of them level the filter.
     imus: Vec<ImuConfig>,
     lidars: Vec<LidarConfig>,
     /// External sources, each identified by the transform its estimates carry.
@@ -156,8 +177,11 @@ struct DimSlamConfig {
     /// Publish every this many poses the filter makes (1 = all), for lidars split into short slices.
     #[validate(range(min = 1))]
     publish_every: u32,
-    /// Publish the estimate at the stamp of each input message with this frame_id ("": the frame with the most of the last 128 messages).
+    /// Publish the estimate at the stamp of each input message with this frame_id ("": the frame with the most of the last recent_window messages).
     publish_with: String,
+    /// Input messages that pick the busiest frame, and sweeps that set a lidar's usual latency.
+    #[validate(range(min = 1))]
+    recent_window: usize,
     /// Or publish the estimate at the wall clock's now every this many seconds (0 off); never both.
     publish_freq_sec: f64,
     warn_throttle_s: f64,
@@ -187,7 +211,7 @@ impl DimSlamConfig {
             speed_gate_max_linear: self.speed_gate_max_linear,
             speed_gate_max_angular: self.speed_gate_max_angular,
             max_skew_ms: self.max_skew_ms,
-            max_frame_delta_s: self.max_frame_delta_s,
+            max_wait_s: self.max_wait_s,
             visual_odom_pose_variances: self.visual_odom_pose_variances.to_array(),
             odom_frame_id: self.odom_frame_id.clone(),
             output_frame_id: self.output_frame_id.clone(),
@@ -533,8 +557,9 @@ impl DimSlam {
     /// Skips (warning) a sweep whose lidar's next sweep is already out: keeping up beats queueing; IMU is never skipped.
     fn behind_on(&mut self, frame_id: &str, stamp_ns: i64) -> bool {
         let age = age_s(stamp_ns);
+        let window = self.config.recent_window;
         let clock = self.sweep_clock.entry(frame_id.to_string()).or_default();
-        let Some((usual_age, period_s)) = clock.record(stamp_ns, age) else {
+        let Some((usual_age, period_s)) = clock.record(stamp_ns, age, window) else {
             return false;
         };
         // a sweep a whole period older than this lidar's usual latency: its next sweep is already out
@@ -582,7 +607,7 @@ impl DimSlam {
         let publishing = if self.config.publish_freq_sec > 0.0 {
             false
         } else if self.config.publish_with.is_empty() {
-            self.frame_rates.record(frame_id)
+            self.frame_rates.record(frame_id, self.config.recent_window)
         } else {
             self.config.publish_with == frame_id
         };
@@ -693,7 +718,7 @@ impl DimSlam {
     }
 }
 
-/// One lidar's sweep period and its usual latency (the lowest age of its last FrameRates::WINDOW sweeps).
+/// One lidar's sweep period and its usual latency (the lowest age of its last `window` sweeps).
 #[derive(Default)]
 struct SweepClock {
     last_ns: Option<i64>,
@@ -703,7 +728,7 @@ struct SweepClock {
 
 impl SweepClock {
     /// Records a sweep (stamp, age on arrival); its lidar's usual age and sweep period once both are known.
-    fn record(&mut self, stamp_ns: i64, age_s: f64) -> Option<(f64, f64)> {
+    fn record(&mut self, stamp_ns: i64, age_s: f64, window: usize) -> Option<(f64, f64)> {
         if let Some(last_ns) = self.last_ns.filter(|last| stamp_ns > *last) {
             let gap_s = (stamp_ns - last_ns) as f64 / 1e9;
             self.period_s = if self.period_s > 0.0 {
@@ -714,7 +739,7 @@ impl SweepClock {
         }
         self.last_ns = Some(self.last_ns.map_or(stamp_ns, |last| last.max(stamp_ns)));
         self.ages.push_back(age_s);
-        if self.ages.len() > FrameRates::WINDOW {
+        if self.ages.len() > window {
             self.ages.pop_front();
         }
         let usual = self.ages.iter().copied().fold(f64::INFINITY, f64::min);
@@ -722,7 +747,7 @@ impl SweepClock {
     }
 }
 
-/// The frames of the last FrameRates::WINDOW input messages, and the frame that has the most of them.
+/// The frames of the last `window` input messages, and the frame that has the most of them.
 #[derive(Default)]
 struct FrameRates {
     recent: std::collections::VecDeque<String>,
@@ -731,14 +756,11 @@ struct FrameRates {
 }
 
 impl FrameRates {
-    /// How many of the latest messages decide the busiest frame (Jeff's choice).
-    const WINDOW: usize = 128;
-
     /// Records a message of `frame_id`; true when it is the busiest frame's (kept until another has strictly more).
-    fn record(&mut self, frame_id: &str) -> bool {
+    fn record(&mut self, frame_id: &str, window: usize) -> bool {
         self.recent.push_back(frame_id.to_string());
         *self.counts.entry(frame_id.to_string()).or_default() += 1;
-        if self.recent.len() > Self::WINDOW {
+        if self.recent.len() > window {
             if let Some(oldest) = self.recent.pop_front() {
                 if let Some(count) = self.counts.get_mut(&oldest) {
                     *count = count.saturating_sub(1);
@@ -775,7 +797,7 @@ fn lock(slam: &SharedSlam) -> std::sync::MutexGuard<'_, Option<DimSlamCore>> {
 }
 
 /// A message header's stamp, ns.
-fn stamp_of(header: &lcm_msgs::std_msgs::Header) -> i64 {
+fn stamp_of(header: &crate::lcm_msgs::std_msgs::Header) -> i64 {
     header.stamp.sec as i64 * 1_000_000_000 + header.stamp.nsec as i64
 }
 
@@ -906,19 +928,21 @@ async fn main() {
 mod tests {
     use super::{FrameRates, SweepClock};
 
+    const WINDOW: usize = 128;
+
     #[test]
     fn a_sweep_is_behind_only_a_period_past_its_lidars_usual_latency() {
         let mut clock = SweepClock::default();
         // 0.1 s sweeps that always arrive 0.21 s after their stamp: slow transport, never behind
         let mut usual = None;
         for i in 0..20i64 {
-            usual = clock.record(i * 100_000_000, 0.21);
+            usual = clock.record(i * 100_000_000, 0.21, WINDOW);
         }
         let (usual_age, period_s) = usual.unwrap();
         assert!((usual_age - 0.21).abs() < 1e-9 && (period_s - 0.1).abs() < 1e-9);
         assert!(0.21 <= usual_age + period_s);
         // one arriving 0.35 s old: its next sweep is already out
-        let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.35).unwrap();
+        let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.35, WINDOW).unwrap();
         assert!(0.35 > usual_age + period_s);
     }
 
@@ -926,26 +950,26 @@ mod tests {
     fn the_frame_with_most_of_the_window_wins_and_old_messages_age_out() {
         let mut rates = FrameRates::default();
         // a full window of lidar, then imu outnumbers it as lidar's messages age out
-        for _ in 0..FrameRates::WINDOW {
-            assert!(rates.record("lidar"));
+        for _ in 0..WINDOW {
+            assert!(rates.record("lidar", WINDOW));
         }
-        let half = FrameRates::WINDOW / 2;
+        let half = WINDOW / 2;
         for _ in 0..half {
-            assert!(!rates.record("imu"));
+            assert!(!rates.record("imu", WINDOW));
         }
-        assert!(rates.record("imu"));
-        assert!(!rates.record("lidar"));
-        assert!(rates.recent.len() == FrameRates::WINDOW);
+        assert!(rates.record("imu", WINDOW));
+        assert!(!rates.record("lidar", WINDOW));
+        assert!(rates.recent.len() == WINDOW);
     }
 
     #[test]
     fn a_tie_keeps_the_frame_already_chosen() {
         let mut rates = FrameRates::default();
-        assert!(rates.record("front"));
-        assert!(!rates.record("rear"));
-        for _ in 0..FrameRates::WINDOW {
-            assert!(rates.record("front"));
-            assert!(!rates.record("rear"));
+        assert!(rates.record("front", WINDOW));
+        assert!(!rates.record("rear", WINDOW));
+        for _ in 0..WINDOW {
+            assert!(rates.record("front", WINDOW));
+            assert!(!rates.record("rear", WINDOW));
         }
     }
 }

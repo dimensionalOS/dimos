@@ -33,6 +33,16 @@ stage() {
     git -c core.hooksPath=/dev/null fetch -q "$src" HEAD
     # LFS assets stay pointers: dimos fetches the data it needs on first use.
     GIT_LFS_SKIP_SMUDGE=1 git -c advice.detachedHead=false checkout -q --force --detach FETCH_HEAD
+    # The robot's meshes are the exception: the controller serves them to viewers as-is, and a pointer would not render.
+    meshes=dimos/robot/deeprobotics/m20/assets/meshes
+    git -C "$src" lfs pull --include="$meshes/*"
+    if grep -rlq '^version https://git-lfs' "$src/$meshes"; then
+        echo "the M20 meshes in $src/$meshes are still LFS pointers; run 'git lfs pull' there" >&2
+        return 1
+    fi
+    rsync -a --delete "$src/$meshes/" "$dest/$meshes/"
+    # Without git-lfs here, the real meshes would show up as changed binaries and give this copy another revision than GOS.
+    git ls-files -z -- "$meshes" | xargs -0 git update-index --assume-unchanged
     git -C "$src" diff HEAD --binary > "$dest/.gos_uncommitted.patch"
     [ ! -s "$dest/.gos_uncommitted.patch" ] || git apply "$dest/.gos_uncommitted.patch"
     rm -f "$dest/.gos_uncommitted.patch"
@@ -98,7 +108,7 @@ CPUAffinity=$cpus
 Nice=10
 # The memlock a fragment's system check asks for (it cannot sudo prlimit itself).
 LimitMEMLOCK=67108864
-# CAP_NET_RAW for M20BodyImuSniff's capture, CAP_SYS_NICE for the M20 controller's SCHED_FIFO pinning; fragments inherit both.
+# CAP_NET_RAW for the M20 controller's motor bus (AF_PACKET), CAP_SYS_NICE for its SCHED_FIFO pinning; fragments inherit both.
 AmbientCapabilities=CAP_NET_RAW CAP_SYS_NICE
 LimitRTPRIO=99
 # The serial ports' group (dialout) for YesenseImu on /dev/ttyS9, and video for the Rockchip encoder/cameras

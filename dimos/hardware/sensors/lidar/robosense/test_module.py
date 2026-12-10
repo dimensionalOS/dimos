@@ -26,14 +26,24 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+from types import SimpleNamespace
+
 from dimos.core.native_module import NativeModuleConfig
-from dimos.hardware.sensors.lidar.robosense.module import Airy, AiryConfig, _resolved_host_ip
+from dimos.hardware.sensors.lidar.robosense.module import (
+    PYTHON_ONLY_FIELDS,
+    Airy,
+    AiryConfig,
+    _resolved_host_ip,
+    soft_reset,
+)
 
 _RUST_DIR = Path(__file__).parent / "rust"
 
 
 def _wire_fields() -> set[str]:
-    own = set(AiryConfig.model_fields) - set(NativeModuleConfig.model_fields)
+    own = set(AiryConfig.model_fields) - set(NativeModuleConfig.model_fields) - PYTHON_ONLY_FIELDS
     return own | {"frame_id"}
 
 
@@ -43,6 +53,7 @@ def test_config_dict_is_the_wire_config() -> None:
     # Nones cross as nulls, never as missing keys.
     for key in ("group", "host_ip", "lidar_ip", "recv_buffer_bytes", "mount_parent_frame_id"):
         assert wire[key] is None
+    assert wire["no_scan_reboot_s"] > 0 and wire["reboot_max_attempts"] > 0
     assert json.loads(json.dumps(wire)) == wire
 
 
@@ -85,3 +96,49 @@ def test_ports_match_registry() -> None:
     manifest = tomllib.loads((_RUST_DIR / "Cargo.toml").read_text())
     registry = manifest["package"]["metadata"]["dimos"]["module"]["airy"]
     assert set(registry["outputs"]) | set(registry["inputs"]) == ports(Airy)
+
+
+@pytest.mark.parametrize(
+    "field", ["no_scan_reboot_s", "startup_grace_s", "reboot_backoff_s", "reboot_max_attempts"]
+)
+def test_watchdog_settings_not_negative(field: str) -> None:
+    with pytest.raises(ValidationError):
+        AiryConfig(**{field: -1})
+
+
+def _fake_lidar(status: int) -> tuple[HTTPServer, list[str]]:
+    """A local stand-in for the Airy's web server that records each request line."""
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            seen.append(f"{self.command} {self.path} {self.headers.get('Content-Length')}")
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    return server, seen
+
+
+def test_soft_reset_posts_to_the_lidar() -> None:
+    server, seen = _fake_lidar(200)
+    soft_reset(f"127.0.0.1:{server.server_address[1]}", timeout_s=3.0)
+    server.server_close()
+    assert seen == ["POST /soft_reset 0"]
+
+
+def test_soft_reset_raises_on_an_error_status() -> None:
+    server, _ = _fake_lidar(404)
+    with pytest.raises(OSError):
+        soft_reset(f"127.0.0.1:{server.server_address[1]}", timeout_s=3.0)
+    server.server_close()
+
+
+def test_reboot_needs_lidar_ip() -> None:
+    # reboot reads only self.config, so a stand-in holding a config is enough
+    with pytest.raises(ValueError):
+        Airy.reboot(SimpleNamespace(config=AiryConfig()))  # type: ignore[arg-type]

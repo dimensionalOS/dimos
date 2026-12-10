@@ -15,6 +15,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use crate::lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
+use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::mapper::{register, Mapper, Pose};
 use crate::region_viz::{pack_cell, RegionSweep};
 use crate::voxel_ray_tracer::{
@@ -26,9 +29,7 @@ use dimos_module::pointcloud::{extract_xyz, ExtractError};
 use dimos_module::{
     debug_throttled, error_throttled, warn_throttled, Input, Module, Output, Tf, Transform,
 };
-use lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
-use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
+use nalgebra::{Isometry3, Translation3};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::task::JoinHandle;
@@ -103,6 +104,30 @@ pub struct RayTracingVoxelMap {
 /// arrive: waiting on it would cap a backed-up queue's drain rate at 1/tf_wait_timeout_s.
 fn transform_is_past(stamp: f64, latest_tf: Option<f64>, tolerance: f64) -> bool {
     latest_tf.is_some_and(|latest| latest > stamp + tolerance)
+}
+
+/// The frame a cloud's transform is matched to its stamp from: `odom_frame` when set, else `world_frame`.
+fn stamped_parent(config: &Config) -> &str {
+    if config.odom_frame.is_empty() {
+        &config.world_frame
+    } else {
+        &config.odom_frame
+    }
+}
+
+/// The cloud's world pose: `stamped` (odometry at the cloud stamp) under the latest `correction`, if any.
+fn place(correction: Option<&Transform>, stamped: &Transform) -> Transform {
+    let Some(correction) = correction else {
+        return stamped.clone();
+    };
+    let iso =
+        |t: &Transform| Isometry3::from_parts(Translation3::from(t.translation()), t.rotation());
+    Transform::new(
+        correction.parent.clone(),
+        stamped.child.clone(),
+        stamped.ts,
+        iso(correction) * iso(stamped),
+    )
 }
 
 /// Whether a cloud is more than `max_age_s` older than the newest transform for its frame (0 keeps all).
@@ -370,14 +395,15 @@ impl Worker {
         // for one still in flight rather than dropping the cloud.
         let stamp = time_secs(&msg.header.stamp);
         let tolerance = self.config.tf_match_tolerance_s;
+        let stamped_parent = stamped_parent(&self.config);
         let lookup = self
             .tf
-            .lookup(&self.config.world_frame, &msg.header.frame_id)
+            .lookup(stamped_parent, &msg.header.frame_id)
             .at(stamp)
             .tolerance(tolerance);
         let latest = self
             .tf
-            .get_latest(&self.config.world_frame, &msg.header.frame_id)
+            .get_latest(stamped_parent, &msg.header.frame_id)
             .map(|latest| latest.ts);
         if is_stale(stamp, latest, self.config.max_cloud_age_s) {
             warn_throttled!(Duration::from_secs(5), cloud_frame = %msg.header.frame_id, "Skipped a cloud older than max_cloud_age_s: the map is behind and catching up.");
@@ -390,11 +416,22 @@ impl Worker {
                 .within(Duration::from_secs_f64(self.config.tf_wait_timeout_s))
                 .await
         };
-        let Some(tf_pose) = found else {
+        let Some(stamped) = found else {
             // The TF client diagnoses the miss, including stamp and tolerance,
             // with startup grace and throttling. Do not warn twice for one miss.
             return;
         };
+        let correction = if stamped_parent == self.config.world_frame {
+            None
+        } else {
+            // Also diagnosed by the TF client, e.g. before the first correction lands.
+            let Some(correction) = self.tf.get_latest(&self.config.world_frame, stamped_parent)
+            else {
+                return;
+            };
+            Some(correction)
+        };
+        let tf_pose = place(correction.as_ref(), &stamped);
         let points = match extract_xyz(&msg) {
             Ok(p) => p.into_iter().map(|[x, y, z]| (x, y, z)).collect::<Vec<_>>(),
             Err(e) => {
@@ -908,6 +945,7 @@ mod tests {
             global_emit_every: 1,
             region_percentile: 95.0,
             world_frame: "world".to_string(),
+            odom_frame: String::new(),
             tf_match_tolerance_s: 0.1,
             max_cloud_age_s: 0.0,
             tf_wait_timeout_s: 0.05,
@@ -961,7 +999,7 @@ mod tests {
             UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2),
         );
         let t = Transform::new("odom", "map", 0.0, iso);
-        let cloud = points_to_cloud(&[3.5, 0.0, 0.5], false, "map", Time::default());
+        let cloud = points_to_cloud(&[3.5, -0.5, 0.5], false, "map", Time::default());
 
         let part = prepare_seed(&cloud, tf_to_pose(&t), 1.0, (0.0, 0.0, 0.0), 4.0)
             .expect("loaded map must decode");
@@ -975,8 +1013,10 @@ mod tests {
         assert_eq!(created, 1);
 
         let region = mapper.local_points(&part.regions[0].cylinder.bounds());
-        let seeded = points_to_cloud(&region, false, "odom", Time::default());
-        assert!(cloud_points(&seeded).contains(&voxel_center(10, 3, 0)));
+        assert_eq!(region.len(), 3);
+        for (got, want) in region.iter().zip([10.5, 3.5, 0.5]) {
+            assert!((got - want).abs() < 1e-4, "{region:?}");
+        }
     }
 
     /// A loaded cloud's `flags` field survives the wire into the seed, and the
@@ -1238,6 +1278,46 @@ mod tests {
         let due = map_regions_due(&mut mapper, &mut viz, 1.0, 4.0, 0);
         assert_eq!(sizes(due), vec![((0, 0), 0)]);
         assert!(map_regions_due(&mut mapper, &mut viz, 1.0, 4.0, 0).is_empty());
+    }
+
+    #[test]
+    fn a_cloud_is_matched_to_its_stamp_below_the_correction_frame() {
+        let mut config = test_config();
+        config.world_frame = "world".into();
+        assert_eq!(stamped_parent(&config), "world");
+        config.odom_frame = "map".into();
+        assert_eq!(stamped_parent(&config), "map");
+    }
+
+    #[test]
+    fn a_cloud_is_placed_by_the_latest_correction_over_its_stamped_odometry() {
+        let correction = Transform::new(
+            "world",
+            "map",
+            90.0,
+            Isometry3::from_parts(
+                Translation3::new(10.0, 0.0, 0.0),
+                UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2),
+            ),
+        );
+        let stamped = Transform::new(
+            "map",
+            "front_lidar",
+            100.0,
+            Isometry3::translation(1.0, 2.0, 3.0),
+        );
+        let placed = place(Some(&correction), &stamped);
+        assert_eq!(
+            (placed.parent.as_str(), placed.child.as_str()),
+            ("world", "front_lidar")
+        );
+        // Stamped as the cloud, not the older correction.
+        assert_eq!(placed.ts, 100.0);
+        // (1, 2, 3) turned a quarter about z is (-2, 1, 3), then moved by (10, 0, 0).
+        assert!((placed.translation() - Vector3::new(8.0, 1.0, 3.0)).norm() < 1e-9);
+        let without = place(None, &stamped);
+        assert!((without.translation() - Vector3::new(1.0, 2.0, 3.0)).norm() < 1e-9);
+        assert_eq!(without.parent, "map");
     }
 
     #[test]

@@ -12,24 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The M20's model, from the vendor's MJCF, and its standing pose for robots that do not report joint angles."""
-
-from pathlib import Path
-import threading
-import time
-from typing import Any
+"""The M20's model, from the vendor's MJCF."""
 
 import mujoco
-from pydantic import Field
-from reactivex.disposable import Disposable
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
-from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import In, Out
-from dimos.msgs.files.File import File
-from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.mjcf import mjcf_to_urdf
 from dimos.robot.deeprobotics.m20.assets.description import SparseDescriptionSource
 
@@ -47,80 +33,5 @@ M20_SDK_SOURCE = SparseDescriptionSource(
 )
 M20_MJCF = M20_SDK_SOURCE / _MJCF_DIR / "mjcf" / "M20.xml"
 M20_POLICY = M20_SDK_SOURCE / _SDK / "policy" / "policy.onnx"
-# The vendor SDK's standing pose (front knees fold back, hind forward), wheels too: the body filter needs every movable joint.
-STAND_JOINT_POSITIONS = {
-    **{f"{leg}_hipx_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
-    **{f"{leg}_hipy_joint": -0.3 for leg in ("fl", "fr")},
-    **{f"{leg}_knee_joint": 0.6 for leg in ("fl", "fr")},
-    **{f"{leg}_hipy_joint": 0.3 for leg in ("hl", "hr")},
-    **{f"{leg}_knee_joint": -0.6 for leg in ("hl", "hr")},
-    **{f"{leg}_wheel_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
-}
-# Placeholder for the body filter: rl_deploy's wheel clamp on every joint, as the MJCF has no limits and RoboPlan needs one.
-JOINT_VELOCITY_LIMIT_RAD_S = 79.3
-# The URDF the real robot and the sim show, derived from the same MJCF the sim steps.
-M20_MODEL = mjcf_to_urdf(mujoco.MjSpec.from_file(str(M20_MJCF))).with_joint_velocity_limits(
-    dict.fromkeys(STAND_JOINT_POSITIONS, JOINT_VELOCITY_LIMIT_RAD_S)
-)
-
-# The M20's USD as its hardware provides it (the controller serves the same files from its binary).
-M20_USD_DIR = Path(__file__).parent / "assets"
-M20_USD_FILES = {"hardware.usda": M20_USD_DIR / "m20.usda"} | {
-    f"meshes/{mesh.name}": mesh for mesh in sorted((M20_USD_DIR / "meshes").glob("*.usdc"))
-}
-
-
-class M20StandingJointStateConfig(ModuleConfig):
-    # Seconds between republishes of the fixed pose.
-    publish_period_s: float = Field(default=1.0, gt=0.0)
-
-
-class M20StandingJointState(Module):
-    """Publishes the standing pose as the joint state, and the M20's USD as the controller does when it is the joint source."""
-
-    config: M20StandingJointStateConfig
-
-    coordinator_joint_state: Out[JointState]
-    # a file of the M20's USD by uri (hardware.usda or a mesh it references)
-    hardware_file_request: In[String]
-    # the requested file whole (empty for one not provided), and hardware.usda once at start
-    hardware_file_response: Out[File]
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        self.register_disposable(Disposable(self.hardware_file_request.subscribe(self._provide)))
-        self._provide(String("hardware.usda"))
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._publish, name="m20-standing-joint-state", daemon=True
-        )
-        self._thread.start()
-
-    def _provide(self, request: String) -> None:
-        path = M20_USD_FILES.get(request.data)
-        self.hardware_file_response.publish(File(request.data, path.read_bytes() if path else b""))
-
-    def _publish(self) -> None:
-        while not self._stop_event.is_set():
-            self.coordinator_joint_state.publish(
-                JointState(
-                    ts=time.time(),
-                    name=list(STAND_JOINT_POSITIONS),
-                    position=list(STAND_JOINT_POSITIONS.values()),
-                )
-            )
-            self._stop_event.wait(self.config.publish_period_s)
-
-    @rpc
-    def stop(self) -> None:
-        self._stop_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            self._thread = None
-        super().stop()
+# The URDF the sim's viewers show, derived from the MJCF it steps (the real robot's controller serves the USD).
+M20_MODEL = mjcf_to_urdf(mujoco.MjSpec.from_file(str(M20_MJCF)))

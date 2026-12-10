@@ -264,7 +264,8 @@ async fn publish_metadata(config: Config, cameras: [Arc<Camera>; 2], tf: Tf) {
             warn!(%error, "cannot publish the camera transforms");
         }
         for camera in &cameras {
-            let Some((width, height)) = *camera.size.lock().unwrap() else {
+            let Some((width, height)) = *camera.size.lock().unwrap_or_else(|e| e.into_inner())
+            else {
                 continue;
             };
             let raw = config.camera(width, height);

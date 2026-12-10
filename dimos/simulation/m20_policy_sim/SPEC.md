@@ -829,9 +829,9 @@ and run the typed graph, at about 0.2-2 ms per step on an M-series Mac.
 
 rl_deploy is a system service and basic_server / the blueprint are its clients, so a run that stops leaves the robot
 as it is. Ours does the same as `m20-controller.service` on AOS (the module binary, its stdin line from launch.json,
-streams under `dimos/m20_controller/`); a run reaches it through `M20ControllerClient` (`--choice M20Walker=service`,
-`M20Joints=service`), whose stop only zeroes the velocity. Stopping the unit lies a standing robot down first (its
-SIGTERM path, at most `safety.shutdown_lie_down_max_s`), as does stopping the in-run module (`M20Walker=controller`).
+streams under `dimos/m20_controller/`); a run reaches it through `M20ControllerClient` (the m20 blueprint runs the in-run module instead), whose stop only
+zeroes the velocity. Stopping the unit lies a standing robot down first (its SIGTERM path, at most
+`safety.shutdown_lie_down_max_s`), as does stopping the in-run module.
 Hazard, as with rl_deploy: a run restart no longer resets the controller, so a fault's blocked standing request, a
 usage mode and a gait persist into the next run until a different motion command or mode arrives.
 

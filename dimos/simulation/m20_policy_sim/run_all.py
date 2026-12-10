@@ -61,8 +61,15 @@ WALKERS = (
 )
 STANDERS = ("finetune_stand", "six_axis_stand")
 CLIMBERS = ("basic_stair", "navi_orienteer", "height_gap", "navi_flat")
-# dock scenario: base origin this far in front of the dock wall when docked, P gain (1/s) and speed cap (m/s)
-DOCK = dict(docked_clearance_m=0.45, approach_gain=1.0, approach_speed=0.3)
+# dock scenario: docked clearance from the wall (m), P gains (1/s) and caps (m/s, rad/s) of the scripted steer
+DOCK = dict(
+    docked_clearance_m=0.45,
+    approach_gain=1.0,
+    approach_speed=0.3,
+    yaw_gain=2.0,
+    turn_speed=0.3,
+    lateral_speed=0.1,
+)
 STAIRS = Terrain(kind="stairs", distance=1.0, height=0.08, depth=0.35, steps=3)
 
 
@@ -119,6 +126,7 @@ def dock_sequence(cfg: dict[str, Any]) -> Sequence:
     terrain = Terrain(kind="dock", dock_distance=1.0)
     docked_x = -terrain.dock_distance + DOCK["docked_clearance_m"]
     gain, vmax = DOCK["approach_gain"], DOCK["approach_speed"]
+    yaw_gain, turn_max, lateral_max = DOCK["yaw_gain"], DOCK["turn_speed"], DOCK["lateral_speed"]
 
     def toward(x_goal: float) -> Steer:
         def steer(world: World) -> np.ndarray:
@@ -126,8 +134,8 @@ def dock_sequence(cfg: dict[str, Any]) -> Sequence:
             w, _, _, z = quat
             yaw = 2 * math.atan2(z, w)
             vx = float(np.clip(gain * (x_goal - pos[0]) * math.cos(yaw), -vmax, vmax))
-            wz = float(np.clip(-2.0 * yaw, -0.3, 0.3))
-            vy = float(np.clip(-gain * pos[1], -0.1, 0.1))
+            wz = float(np.clip(-yaw_gain * yaw, -turn_max, turn_max))
+            vy = float(np.clip(-gain * pos[1], -lateral_max, lateral_max))
             return np.array([vx, vy, wz])
 
         return steer

@@ -24,6 +24,7 @@ import pytest
 
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
+from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.hardware.sensors.imu.yesense.module import YesenseImuConfig
@@ -36,14 +37,17 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.embodiment.m20 import M20
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
+from dimos.orchestration.binding import Deployed, bind, resolve
+from dimos.orchestration.loader import load_and_check
+from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20.blueprints.m20 import (
     m20,
     m20_dim_slam,
     m20_nav_stack,
     m20_relocalization,
 )
-from dimos.robot.deeprobotics.m20.connection import M20Connection
-from dimos.robot.deeprobotics.m20.constants import NOS_SLAM_CPUS
+from dimos.robot.deeprobotics.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
+from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
 from dimos.spec.utils import Spec
@@ -59,12 +63,10 @@ _HOSTS = (
         host_id="nos", name="nos", tags={"board": "nos"}, revision=_REVISION, active_run_ids=()
     ),
 )
-_AOS_DRIVERS = {"m20bodyimusniff", "rockchiph264cameras"}
-# one driver per Airy reads the multicast on NOS, dimSLAM beside them
+_AOS_DRIVERS = {"m20controller", "yesenseimu", "rockchiph264cameras", "m20ctrlmcu"}
+# one driver per Airy reads the multicast on NOS, dimSLAM and the dock detector beside them on the same raw sweeps
 _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
-_NOS_SLAM = {"dimslam"}
-# with the controller walking: the dock detector, on the same raw sweeps
-_NOS_DOCK = {"m20dockdetector"}
+_NOS_DRIVERS = _NOS_LIDARS | {"dimslam", "m20dockdetector"}
 
 
 # m20 on the vendor's sensors was these with the vendor bridge; the real mode keeps their settings
@@ -81,45 +83,18 @@ def _placement(blueprint: Blueprint) -> dict[str, str]:
     return resolve_hosted_assignments(blueprint, _HOSTS, local_host_id="gos", revision=_REVISION)
 
 
-def test_no_vendor_bridge() -> None:
-    for blueprint in (
-        _solid(),
-        _solid(M20Joints="controller", M20Cameras="off"),
-    ):
-        assert M20Connection not in {atom.module for atom in blueprint.active_blueprints}
-
-
-@pytest.mark.parametrize(
-    ("choices", "on_aos"),
-    [
-        ({}, _AOS_DRIVERS),
-        ({"M20Joints": "controller"}, _AOS_DRIVERS | {"m20controller"}),
-        ({"M20Cameras": "off"}, _AOS_DRIVERS - {"rockchiph264cameras"}),
-        (
-            {"M20Cameras": "off", "M20BodyImu": "serial"},
-            _AOS_DRIVERS - {"rockchiph264cameras", "m20bodyimusniff"} | {"yesenseimu"},
-        ),
-        ({"M20BodyImu": "off"}, _AOS_DRIVERS - {"m20bodyimusniff"}),
-        ({"M20Walker": "rl_deploy"}, _AOS_DRIVERS | {"m20cmdvel"}),
-        ({"M20Walker": "controller"}, _AOS_DRIVERS | {"m20controller"}),
-        ({"M20Joints": "controller", "M20Walker": "controller"}, _AOS_DRIVERS | {"m20controller"}),
-    ],
-)
-def test_drivers_on_aos_lidars_and_dimslam_on_nos_and_the_rest_where_the_run_starts(
-    choices: dict[str, str], on_aos: set[str]
-) -> None:
-    placement = _placement(_solid(**choices))
-    on_nos = (
-        _NOS_LIDARS | _NOS_SLAM | (_NOS_DOCK if choices.get("M20Walker") == "controller" else set())
-    )
-    assert {name for name, host in placement.items() if host == "aos"} == on_aos
-    assert {name for name, host in placement.items() if host == "nos"} == on_nos
-    assert {host for name, host in placement.items() if name not in on_aos | on_nos} == {"gos"}
-    assert len(compile_fragments(_solid(**choices), placement, run_id="r", revision=_REVISION)) == 3
+def test_drivers_on_aos_lidars_and_dimslam_on_nos_and_the_rest_where_the_run_starts() -> None:
+    placement = _placement(_solid())
+    assert {name for name, host in placement.items() if host == "aos"} == _AOS_DRIVERS
+    assert {name for name, host in placement.items() if host == "nos"} == _NOS_DRIVERS
+    assert {
+        host for name, host in placement.items() if name not in _AOS_DRIVERS | _NOS_DRIVERS
+    } == {"gos"}
+    assert len(compile_fragments(_solid(), placement, run_id="r", revision=_REVISION)) == 3
 
 
 def test_the_dock_detector_reads_the_lidars_raw_sweeps() -> None:
-    blueprint = _solid(M20Walker="controller")
+    blueprint = _solid()
     assert _readers(blueprint, "lidar") == {"dimslam", "m20dockdetector"}
     assert _readers(blueprint, "dock_pose") == {"m20controller"}
     assert _readers(blueprint, "dock_obstacle") == {"m20controller"}
@@ -137,7 +112,7 @@ def test_dimslam_runs_on_nos_reads_the_raw_sweeps_and_the_map_reads_its_deskewed
     blueprint = _solid()
     placement = _placement(blueprint)
     assert placement["dimslam"] == "nos"
-    assert _readers(blueprint, "lidar") == {"dimslam"}
+    assert _readers(blueprint, "lidar") == {"dimslam", "m20dockdetector"}
     assert _readers(blueprint, "lidar_imu") == {"dimslam"}
     assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "premapmodule"}
     assert _topic(blueprint, "dimslam", "odometry") == "slam_odom"
@@ -145,9 +120,8 @@ def test_dimslam_runs_on_nos_reads_the_raw_sweeps_and_the_map_reads_its_deskewed
     assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
 
 
-@pytest.mark.parametrize("joints", ["standing", "controller"])
-def test_exactly_two_airys_each_publishing_its_mount(joints: str) -> None:
-    atoms = {atom.name: atom for atom in _solid(M20Joints=joints).active_blueprints}
+def test_exactly_two_airys_each_publishing_its_mount() -> None:
+    atoms = {atom.name: atom for atom in _solid().active_blueprints}
     assert {name for name in atoms if name.endswith("/airy")} == _NOS_LIDARS
     for name in _NOS_LIDARS:
         assert atoms[name].kwargs["mount_parent_frame_id"] == "base_link"
@@ -166,9 +140,8 @@ def _readers(blueprint: Blueprint, topic: str) -> set[str]:
     }
 
 
-@pytest.mark.parametrize("joints", ["standing", "controller"])
-def test_both_lidars_publish_raw_sweeps_onto_one_stream(joints: str) -> None:
-    blueprint = _solid(M20Joints=joints)
+def test_both_lidars_publish_raw_sweeps_onto_one_stream() -> None:
+    blueprint = _solid()
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
     for lidar in _NOS_LIDARS:
         assert (_topic(blueprint, lidar, "lidar"), _topic(blueprint, lidar, "imu")) == (
@@ -183,6 +156,41 @@ def test_both_lidars_publish_raw_sweeps_onto_one_stream(joints: str) -> None:
     streams = stream_name_types(blueprint)
     assert {("lidar", PointCloud2), ("lidar_imu", Imu), ("tf", TFMessage)} <= streams
     assert not any(name.startswith(("front_lidar", "rear_lidar")) for name, _ in streams)
+
+
+def test_the_controller_serves_viewers_the_usd_with_no_urdf() -> None:
+    blueprint = _solid()
+    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
+    assert "urdfmanager" not in atoms
+    servers = [
+        atom.name
+        for atom in blueprint.active_blueprints
+        if {"render_file_request", "file_info"} <= {stream.name for stream in atom.streams}
+    ]
+    assert len(servers) == 1, servers
+
+
+def test_each_airys_power_cycle_reaches_the_ctrlmcu_on_aos() -> None:
+    blueprint = _solid()
+    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
+    for lidar in _NOS_LIDARS:
+        assert _topic(blueprint, lidar, "lidar_command") == "lidar_command"
+        assert atoms[lidar].kwargs["power_cycle_max_attempts"] > 0
+    assert _topic(blueprint, "m20ctrlmcu", "lidar_command") == "lidar_command"
+    ctrlmcu = atoms["m20ctrlmcu"].kwargs
+    assert ctrlmcu["allow_power"] is True
+    # the vendor's "both lidars on" (basic_server, entering navigation), and nothing else at startup
+    assert ctrlmcu["startup_commands"] == [("lidar_power", 0x0001_0001)]
+    assert _placement(blueprint)["m20ctrlmcu"] == "aos"
+
+
+def test_the_controllers_status_leds_reach_the_ctrlmcu() -> None:
+    blueprint = _solid()
+    assert (
+        _topic(blueprint, "m20controller", "led_status")
+        == _topic(blueprint, "m20ctrlmcu", "led_status")
+        == "led_status"
+    )
 
 
 def test_the_ray_tracer_subsamples_as_m20() -> None:
@@ -211,12 +219,21 @@ def test_navigation_and_relocalization_match_m20() -> None:
     shared = {atom.name for atom in m20_nav_stack().solidify().active_blueprints} | {
         atom.name for atom in m20_relocalization().active_blueprints
     }
-    # only the per-sweep pacing of two lidars differs (checked in its own test)
-    thinning = {"emit_every", "attempt_after_frames", "attempt_every_sweeps"}
+    # only the per-sweep pacing of two lidars differs (checked in its own test), and the real robot matches scans
+    # against the map frame alone (checked in the test below)
+    thinning = {"emit_every", "attempt_after_frames", "attempt_every_sweeps", "odom_frame"}
     for name in shared:
         rust_kwargs = {k: v for k, v in rust[name].kwargs.items() if k not in thinning}
         vendor_kwargs = {k: v for k, v in vendor[name].kwargs.items() if k not in thinning}
         assert (rust[name].module, rust_kwargs) == (vendor[name].module, vendor_kwargs)
+
+
+def test_the_real_ray_tracer_matches_scans_against_the_map_frame_only() -> None:
+    """The sim publishes just world -> base_link, so only the real robot (SLAM's map frame) pins the frame."""
+    atoms = {atom.name: atom for atom in _solid().active_blueprints}
+    assert atoms["raytracingvoxelmap"].kwargs["odom_frame"] == MAP_FRAME
+    sim = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
+    assert sim["raytracingvoxelmap"].kwargs["odom_frame"] == ""
 
 
 def test_dimslam_runs_on_nos_a76_cores() -> None:
@@ -225,48 +242,21 @@ def test_dimslam_runs_on_nos_a76_cores() -> None:
     assert all(4 <= cpu <= 7 for cpu in NOS_SLAM_CPUS)
 
 
-@pytest.mark.parametrize(
-    "choices",
-    [
-        {},
-        {"M20Joints": "controller"},
-        {"M20Walker": "rl_deploy"},
-        {"M20Walker": "controller"},
-        {"M20Relocalization": "gsc"},
-    ],
-)
+@pytest.mark.parametrize("choices", [{}, {"M20Relocalization": "gsc"}])
 def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_it(
     choices: dict[str, str],
 ) -> None:
     """A Host validates each module's config when it starts the fragment; nothing the blueprint sets may fail there."""
-    for atom in _solid(**choices).active_blueprints:
+    for atom in _solid().active_blueprints:
         config_type = typing.get_type_hints(atom.module)["config"]
         config_type(**{key: value for key, value in atom.kwargs.items() if key != "instance_name"})
 
 
-def test_nothing_takes_cmd_vel_unless_a_walker_is_chosen_and_the_controller_never_sends_gains() -> (
-    None
-):
-    def walkers(**choices: str) -> dict[str, dict[str, typing.Any]]:
-        return {
-            atom.name: dict(atom.kwargs)
-            for atom in _solid(**choices).active_blueprints
-            if atom.name in {"m20controller", "m20cmdvel"}
-        }
-
-    assert walkers() == {}
-    assert set(walkers(M20Walker="rl_deploy")) == {"m20cmdvel"}
-    for choices in (
-        {"M20Walker": "controller"},
-        {"M20Joints": "controller", "M20Walker": "controller"},
-    ):
-        (controller,) = walkers(**choices).values()
-        assert controller["mode"] == "owner" and controller["policy"] is True
-        assert controller.get("allow_gains", False) is False
-        assert controller["command_timeout_s"] == 0.4
-    # the joint source alone is the shim reader: no bus ownership, no policy
-    (tap,) = walkers(M20Joints="controller").values()
-    assert tap.get("mode", "tap") == "tap" and not tap.get("policy", False)
+def test_the_controller_walks_on_cmd_vel_and_never_sends_gains() -> None:
+    (controller,) = (a for a in _solid().active_blueprints if a.name == "m20controller")
+    assert controller.kwargs["policy"] is True
+    assert controller.kwargs.get("allow_gains", False) is False
+    assert controller.kwargs["command_timeout_s"] == 0.4
 
 
 def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:
@@ -309,7 +299,7 @@ def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
 
 
 def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
-    (atom,) = (a for a in _solid(M20BodyImu="serial").active_blueprints if a.name == "yesenseimu")
+    (atom,) = (a for a in _solid().active_blueprints if a.name == "yesenseimu")
     config = YesenseImuConfig(**{k: v for k, v in atom.kwargs.items() if k != "instance_name"})
     assert (config.device, config.frame_id, config.imu_xyz) == (
         "/dev/ttyS9",
@@ -375,8 +365,8 @@ def test_teleop_cancel_reaches_the_planner(blueprint: Blueprint) -> None:
     assert goal_topic(MLSPlannerNative) == goal_topic(MovementManager)
 
 
-def test_nothing_on_the_real_robot_takes_velocity() -> None:
-    """Real mode has no motor controller: nothing reads what the navigation sends on cmd_vel."""
+def test_only_the_controller_takes_velocity_on_the_real_robot() -> None:
+    """The navigation's cmd_vel reaches the M20 controller and nothing else."""
     readers = [
         atom.module
         for atom in _REAL.active_blueprints
@@ -385,7 +375,7 @@ def test_nothing_on_the_real_robot_takes_velocity() -> None:
         and stream.direction == "in"
         and _REAL.remapping_map.get((atom.name, stream.name), stream.name) == "cmd_vel"
     ]
-    assert readers == []
+    assert readers == [M20Controller]
 
 
 def test_one_movement_manager() -> None:
@@ -423,3 +413,50 @@ def test_gsc_relocalization_replaces_the_cloud_relocalizer_on_gos_and_reads_the_
     assert "premapmodule" not in {atom.name for atom in blueprint.active_blueprints}
     assert _placement(blueprint)["gscpgo"] == "gos"
     assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "gscpgo"}
+
+
+def _patrol_file_checked_against(blueprint: Blueprint) -> tuple[str, ...]:
+    """The problems the Orchestrator would raise at startup binding its file to `blueprint`'s modules."""
+    atoms = blueprint.active_blueprints
+    (orchestrator,) = (atom for atom in atoms if atom.module is Orchestrator)
+    deployed = Deployed(
+        modules=frozenset(atom.name for atom in atoms),
+        rpcs={
+            f"{atom.name}.{name}": extract_rpc_info(fn)
+            for atom in atoms
+            for name, fn in atom.module.rpcs.items()
+        },
+        streams={
+            f"{atom.name}.{stream.name}": stream.type for atom in atoms for stream in atom.streams
+        },
+    )
+    definition = resolve(load_and_check(orchestrator.kwargs["file"]), "", deployed.modules)
+    return bind(definition, deployed).problems
+
+
+def test_the_patrol_file_binds_to_the_real_robots_modules() -> None:
+    assert _patrol_file_checked_against(_solid()) == ()
+
+
+def test_the_patrol_waits_idle_for_a_patrol_request() -> None:
+    """Launching m20 starts no activity: the orchestrator sits in Idle until "patrol" arrives."""
+    (orchestrator,) = (atom for atom in _solid().active_blueprints if atom.module is Orchestrator)
+    nodes = {node.name: node for node in load_and_check(orchestrator.kwargs["file"]).nodes}
+    idle = nodes[nodes["Robot"].initial]
+    assert idle.name == "Idle" and idle.activity is None and not idle.children
+    assert [(t.on, t.if_, t.goto) for t in idle.transitions] == [
+        ("Orchestrator.orchestrator_request", "request == 'patrol'", "Mission")
+    ]
+
+
+def test_the_patrol_is_a_choice_on_by_default() -> None:
+    """M20Orchestrator=off leaves the patrol out; the default (and on) includes it."""
+
+    def has_orchestrator(choices: dict[str, str]) -> bool:
+        return any(
+            atom.module is Orchestrator for atom in m20.solidify(choices=choices).active_blueprints
+        )
+
+    assert has_orchestrator({"M20Mode": "real"})
+    assert has_orchestrator({"M20Mode": "real", "M20Orchestrator": "on"})
+    assert not has_orchestrator({"M20Mode": "real", "M20Orchestrator": "off"})
