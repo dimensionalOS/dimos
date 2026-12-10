@@ -181,11 +181,11 @@ dimos/mapping/cli/test_rename.py -> dimos.models.embedding.base
 dimos/mapping/cli/test_replay_marker.py -> dimos.navigation.go2.loop_closure.utils.markers_rrd
 dimos/mapping/occupancy/test_path_mask.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
 dimos/mapping/occupancy/test_path_resampling.py -> dimos.navigation.go2.replanning_a_star.min_cost_astar
+dimos/mapping/pointclouds/test_occupancy.py -> dimos.robot.unitree.go2.test_moment
 dimos/mapping/relocalization/test_blueprints.py -> dimos.experimental.robot.bosdyn.spot.replay
-dimos/memory/test_replay_module.py -> dimos.robot.unitree.type.odometry
+dimos/mapping/test_voxels.py -> dimos.robot.unitree.go2.test_moment
 dimos/memory/test_voxel_map.py -> dimos.mapping.voxels.module
 dimos/msgs/nav_msgs/test_OccupancyGrid.py -> dimos.mapping.pointclouds.occupancy
-dimos/msgs/sensor_msgs/test_PointCloud2.py -> dimos.robot.unitree.type.lidar
 dimos/navigation/bench/test_driver.py -> dimos.simulation.go2_sim.world
 dimos/navigation/bench/test_driver.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_driver.py -> dimos.simulation.sim_world.body
@@ -223,10 +223,6 @@ dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.manipulator
 dimos/simulation/engines/test_mujoco_g1_connection.py -> dimos.robot.unitree.g1.config
 dimos/simulation/m20_sim/test_world.py -> dimos.robot.deeprobotics.m20.constants
 dimos/teleop/webxr/test_blueprints.py -> dimos.robot.manipulators.common.blueprints
-dimos/utils/testing/test_legacy_pickle.py -> dimos.robot.unitree.type.vector
-dimos/utils/testing/test_moment.py -> dimos.robot.unitree.go2.connection
-dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.lidar
-dimos/utils/testing/test_replay.py -> dimos.robot.unitree.type.odometry
 dimos/web/relay_bridge/test_relay_bridge_module.py -> dimos.simulation.mujoco.constants
 dimos/web/websocket_vis/test_websocket_vis_module.py -> dimos.visualization.rerun.bridge
 
