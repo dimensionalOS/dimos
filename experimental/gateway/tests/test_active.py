@@ -304,13 +304,17 @@ def test_nested_launch_and_relaunch_keep_secrets_out_of_args_and_metadata(
     started = client.post("/active/launch", json={"blueprint": "demo", "config": config})
     assert started.status_code == 200, started.text
     first_pid = assert_private_launch()
-    launch_targets.assert_awaited_once_with(checkout, ["targets", "demo"], stdin={})
+    launch_targets.assert_awaited_once_with(
+        checkout, ["targets", "demo"], stdin={"global": {}, "choices": {}}
+    )
     launch_targets.reset_mock()
 
     relaunched = client.post("/active/relaunch")
     assert relaunched.status_code == 200, relaunched.text
     assert assert_private_launch() != first_pid
-    launch_targets.assert_any_await(checkout, ["targets", "demo"], stdin={})
+    launch_targets.assert_any_await(
+        checkout, ["targets", "demo"], stdin={"global": {}, "choices": {}}
+    )
 
 
 def test_launch_introspection_receives_global_mode_settings(
@@ -328,7 +332,7 @@ def test_launch_introspection_receives_global_mode_settings(
     )
     assert started.status_code == 200, started.text
     launch_targets.assert_awaited_once_with(
-        checkout, ["targets", "demo"], stdin={"simulation": "mujoco"}
+        checkout, ["targets", "demo"], stdin={"global": {"simulation": "mujoco"}, "choices": {}}
     )
 
 
