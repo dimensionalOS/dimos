@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.geometry_msgs.Transform import Transform as LCMTransform
 from dimos.msgs.raw.geometry_msgs.TransformStamped import TransformStamped as LCMTransformStamped
 from dimos.msgs.std_msgs.Header import Header
@@ -303,6 +304,7 @@ class Transform(Timestamped):
             ts=ts,
         )
 
+    @needs_rerun
     def to_rerun(self, frameless: bool = False) -> rr.Transform3D:
         """Convert to a rerun Transform3D.
 

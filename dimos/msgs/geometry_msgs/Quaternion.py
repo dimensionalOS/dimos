@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
 
 # Types that can be converted to/from Quaternion
@@ -141,6 +142,7 @@ class Quaternion(LCMQuaternion):  # type: ignore[misc]
         """Radians representation of the quaternion (x, y, z, w)."""
         return self.to_euler()
 
+    @needs_rerun
     def to_rerun(self) -> rr.Quaternion:
         import rerun as rr
 

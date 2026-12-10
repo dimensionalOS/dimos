@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
 
+from dimos.msgs.helpers import needs_rerun
 from dimos.types.timestamped import Timestamped
 
 # Entity type → RGBA color
@@ -118,6 +119,7 @@ class EntityMarkers(Timestamped):
 
     # -- Rerun conversion --
 
+    @needs_rerun
     def to_rerun(self) -> Archetype:
         import rerun as rr
 
