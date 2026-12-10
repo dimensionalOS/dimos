@@ -1,9 +1,8 @@
 import type { AgentTool } from "#dimos/agents/harness/tools/base.ts";
 import type { Detacher } from "#dimos/agents/harness/background/detacher.ts";
 import type { MovedCall } from "#dimos/agents/shared/protocol/conversation/calls.ts";
-import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { agentTool } from "#dimos/agents/harness/tools/lib/tool.ts";
+import { agentTool, textResult as text } from "#dimos/agents/harness/tools/lib/tool.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 
 const BackgroundParameters = Type.Object({
@@ -12,10 +11,6 @@ const BackgroundParameters = Type.Object({
     Type.String({ description: "The moved call's id, as its result and the list name it. output and stop need it." }),
   ),
 });
-
-function text(value: string, isError = false): ToolExecutionResult {
-  return { output: [{ type: "text", text: value }], isError, details: {} };
-}
 
 function describe(moved: MovedCall, now: number): string {
   const seconds = Math.round((now - moved.since) / 1000);

@@ -1,5 +1,10 @@
 # Only what reflection can't know. A setting: `global: <field>` or `module:` + `field:`, plus optional label, placeholder,
 # docs, required, kind: recording (+ streams), choices [{value, label}], when: {<key>: <value>}; a pick's choices `set:` several.
+# A blueprint's `choices:` describe its ChoiceAtoms (dimos run --choice <id>=<option>), whose structure lives in its code:
+# by choice id, an optional label, description, display and `options:` {<value>: {label, description}}. display defaults to
+# checkbox for options exactly off/on (or false/true), buttons for 2-4 options, dropdown for 5+; `display:` overrides it;
+# quote 'on'/'off'/'yes'/'no' values, which YAML reads as booleans. GET /catalog has each blueprint's labelled choices,
+# GET /catalog/blueprints/<name>/graph?choice=<id>=<option> the modules some picks resolve to.
 # A blueprint's recommended_config overrides its robot's defaults. Blueprints named coordinator-*, *test*, *benchmark* are hidden.
 
 # What robots can do (relocalization, loop closure, arm control, …): a module has the abilities `modules:` gives it, and
@@ -158,7 +163,6 @@ modules:
   navigation-skill-container: {abilities: [navigation]}
   object-db-module: {abilities: [object-detection]}
   object-tracker2-d: {abilities: [object-tracking]}
-  object-tracker3-d: {abilities: [object-tracking]}
   object-tracking: {abilities: [object-tracking]}
   osm-skill: {abilities: [outdoor-navigation]}
   patrolling-module: {abilities: [patrolling]}
@@ -573,22 +577,27 @@ robots:
       blueprints:
         m20:
           title: 'M20: navigation'
-          description: 'Runs on the M20: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer.'
+          description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 instead (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim.'
           recommended_config:
-          - module: m20connection
-            field: basic_server_host
-            label: M20 control host
-            placeholder: 10.21.31.103
           - module: premapmodule
             field: map_file
             label: Premap (.db/.mcap)
-        m20-sim-nav:
-          title: 'M20 in simulation (navigation)'
-          description: 'The simulated M20 with the navigation stack: click a spot and it plans its way there. No robot needed.'
-        m20-sim-nav-episode:
-          title: 'M20 in simulation (nav-bench episode)'
-          description: 'One nav-bench case driven against the simulated M20 navigation stack. Run by dimos nav-bench.'
-          hidden: true
+            placeholder: /var/opt/robot/data/recordings/controller/controller_1794171225.mcap
+            docs: The saved map the robot relocalizes in and whose named locations the patrol visits.
+          choices: &choices_M20Mode_M20Orchestrator
+            M20Mode:
+              label: Robot
+              description: The real M20, or the simulated one (no robot needed).
+              options:
+                real: {label: Real M20}
+                sim: {label: Simulation}
+                sim-bench: {label: Nav-bench case, description: One nav-bench case against the simulated M20.}
+            M20Orchestrator:
+              label: Patrol
+              description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low). Real M20 only.
+              options:
+                'on': {label: Patrol}
+                'off': {label: No patrol}
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.
@@ -635,10 +644,18 @@ robots:
           description: Perception, grasping and pick-and-place on a real xArm with a RealSense.
           starter: 18
           recommended_config: *xarm7_connection_config
+          choices: &choices_arm
+            arm:
+              label: Arm
+              description: The real arm, or a mock that needs no hardware.
+              options:
+                real: {label: Real arm}
+                mock: {label: Mock, description: 'No hardware: each command comes back as the joint reading.'}
         keyboard-teleop-xarm7:
           title: xArm7 keyboard driving
           description: Move an xArm7 with this computer's keyboard.
           starter: 19
+          choices: *choices_arm
         keyboard-teleop-xarm6:
           title: xArm6 keyboard driving
           description: Move an xArm6 with this computer's keyboard.
@@ -647,12 +664,14 @@ robots:
           - &xarm6_ip
             <<: &xarm6_ip_anywhere {module: xarmconnection, field: ip, label: xArm6 IP, placeholder: 192.168.1.185, required: true}
             when: {simulation: ''}
+          choices: *choices_arm
         keyboard-teleop-lite6:
           title: Lite6 keyboard driving
           description: Move a UFactory Lite6 with this computer's keyboard.
           # The Lite 6 has no MuJoCo scene, so it always needs its address.
           recommended_config: &lite6_config
           - {module: xarmconnection, field: ip, label: Lite6 IP, placeholder: 192.168.1.185, required: true}
+          choices: *choices_arm
         xarm7-teleop:
           title: xArm7 teleop
           description: Move a real xArm7's end and its gripper from the Desktop Manipulation app, through XArmConnection.
@@ -679,39 +698,48 @@ robots:
           title: xArm pick and place agent
           description: Pick-and-place on a real xArm plus an AI agent with manipulation skills.
           recommended_config: *xarm7_connection_config
+          choices: *choices_arm
         xarm-grasp-graspgenx:
           title: xArm pick and place (GraspGenX)
           description: The xArm grasping stack with GraspGenX grasp generation.
           recommended_config: *xarm7_connection_config
+          choices: *choices_arm
         xarm-grasp-graspgenx-agent:
           title: xArm GraspGenX agent
           description: GraspGenX grasping plus an AI agent with manipulation skills.
           recommended_config: *xarm7_connection_config
+          choices: *choices_arm
         xarm6-grasp:
           title: xArm6 pick and place
           description: Perception, grasping and pick-and-place on a real xArm6 with a RealSense.
           recommended_config: &xarm6_connection_config
           - {module: xarmconnection, field: ip, label: xArm6 IP, placeholder: 192.168.1.185, required: true}
+          choices: *choices_arm
         xarm6-grasp-graspgenx:
           title: xArm6 pick and place (GraspGenX)
           description: The xArm6 grasping stack with GraspGenX grasp generation.
           recommended_config: *xarm6_connection_config
+          choices: *choices_arm
         xarm7-planner-coordinator:
           title: xArm7 motion planning
           description: Motion planning and execution for an xArm7.
           recommended_config: &xarm7_hardware_config [*xarm7_connection_ip]
+          choices: *choices_arm
         xarm7-planner-coordinator-agent:
           title: xArm7 planning agent
           description: xArm7 motion planning plus an AI agent with manipulation skills.
           recommended_config: *xarm7_hardware_config
+          choices: *choices_arm
         xarm6-planner-coordinator:
           title: xArm6 motion planning
           description: Motion planning and execution for an xArm6.
           recommended_config: *xarm6_connection_config
+          choices: *choices_arm
         lite6-planner-coordinator:
           title: Lite6 motion planning
           description: Motion planning and execution for a Lite6.
           recommended_config: *lite6_config
+          choices: *choices_arm
         dual-xarm6-planner-coordinator:
           title: Dual xArm6 motion planning
           description: Motion planning for two xArm6 arms.
@@ -719,14 +747,17 @@ robots:
         coordinator-xarm7:
           title: xArm7 coordinator
           description: An xArm7 behind a ControlCoordinator (a building block).
+          choices: *choices_arm
         coordinator-xarm6:
           title: xArm6 coordinator
           description: An xArm6 behind a ControlCoordinator (a building block).
           recommended_config: *xarm6_config
+          choices: *choices_arm
         coordinator-lite6:
           title: Lite6 coordinator
           description: A Lite6 behind a ControlCoordinator (a building block).
           recommended_config: *lite6_config
+          choices: *choices_arm
         coordinator-dual-xarm:
           title: Dual xArm coordinator
           description: Two xArms behind one ControlCoordinator (a building block).
@@ -737,34 +768,43 @@ robots:
           title: xArm6 teleop coordinator
           description: The xArm6 teleop coordinator (a building block).
           recommended_config: *xarm6_config
+          choices: *choices_arm
         coordinator-teleop-xarm7:
           title: xArm7 teleop coordinator
           description: The xArm7 teleop coordinator (a building block).
+          choices: *choices_arm
         coordinator-velocity-xarm6:
           title: xArm6 velocity coordinator
           description: xArm6 with a velocity task (a building block).
           recommended_config: [*xarm6_ip_anywhere]
+          choices: *choices_arm
         teleop-webxr-xarm7:
           title: xArm7 VR teleop
           description: Move an xArm7 with a VR headset's right controller (simulated with the simulator).
+          choices: *choices_arm
         teleop-webxr-xarm6:
           title: xArm6 VR teleop
           description: Move an xArm6 with a VR headset's right controller (simulated with the simulator).
           recommended_config: *xarm6_config
+          choices: *choices_arm
         teleop-webxr-hand-xarm7:
           title: xArm7 VR hand teleop
           description: 'Move an xArm7 with your hand in VR: pinch to start and stop tracking.'
+          choices: *choices_arm
         teleop-webxr-xarm7-video:
           title: xArm7 VR teleop with video
           description: xArm7 VR teleop with a camera panel in the headset.
+          choices: *choices_arm
         teleop-hosted-xarm6:
           title: xArm6 remote teleop
           description: Move an xArm6 from anywhere through the hosted (Cloudflare) teleop broker.
           recommended_config: [*xarm6_ip_anywhere]
+          choices: *choices_arm
         teleop-hosted-xarm7:
           title: xArm7 remote teleop
           description: Move an xArm7 from anywhere through the hosted (Cloudflare) teleop broker.
           recommended_config: [*xarm7_connection_ip]
+          choices: *choices_arm
         learning-collect-webxr-xarm7:
           title: xArm7 demonstration recording
           description: Teleoperate an xArm7 in VR and record episodes for imitation learning.
@@ -781,6 +821,7 @@ robots:
           title: xArm6 world belief
           description: xArm6 with a RealSense building a world belief (what is where) for an agent.
           recommended_config: [*xarm6_ip_anywhere]
+          choices: *choices_arm
         xarm-sim:
           title: 'xArm7 in simulation (robot only)'
           description: 'A simulated xArm7: control and sensors as plain zenoh topics, for agents without dimOS. Needs MuJoCo.'
@@ -799,12 +840,15 @@ robots:
         keyboard-teleop-piper:
           title: Piper keyboard driving
           description: Move an AgileX Piper with this computer's keyboard.
+          choices: *choices_arm
         coordinator-piper:
           title: Piper coordinator
           description: A Piper behind a ControlCoordinator (a building block).
+          choices: *choices_arm
         coordinator-teleop-piper:
           title: Piper teleop coordinator
           description: The Piper teleop coordinator (a building block).
+          choices: *choices_arm
         coordinator-cartesian-ik-piper:
           title: Piper Cartesian IK
           description: Cartesian pose control of a Piper through IK.
@@ -816,6 +860,7 @@ robots:
         teleop-webxr-piper:
           title: Piper VR teleop
           description: Move a Piper with a VR headset's left controller (simulated with the simulator).
+          choices: *choices_arm
         learning-collect-webxr-piper:
           title: Piper demonstration recording
           description: Teleoperate a Piper in VR and record episodes for imitation learning.
@@ -825,6 +870,7 @@ robots:
           description: Move a real Piper's end and its gripper from the Desktop Manipulation app, through PiperConnection.
           recommended_config:
           - {module: piperconnection, field: can_port, label: CAN port, placeholder: can0, required: true}
+          choices: *choices_arm
     makermods_metal:
       name: MakerMods Metal
       description: The six-joint Metal arm and gripper, over CAN.

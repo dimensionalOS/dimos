@@ -17,11 +17,13 @@ import json
 from pathlib import Path
 import zlib
 
-from dimos_lcm.sensor_msgs import CompressedImage, Image, PointCloud2
 import numpy as np
 from PIL import Image as PILImage
 import pytest
 
+from dimos.msgs.raw.sensor_msgs.CompressedImage import CompressedImage
+from dimos.msgs.raw.sensor_msgs.Image import Image
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.web.relay_bridge.topic_media import decode_color, encode_media
 from dimos.web.relay_bridge.topic_profiles import (
     MEDIA_PROFILES,

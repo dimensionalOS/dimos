@@ -119,7 +119,13 @@ def _links_of(pxr: Pxr, stage: Stage) -> dict[str, Prim]:
 
 
 def _joint_prims(pxr: Pxr, stage: Stage) -> list[Prim]:
-    return [prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Joint)]
+    # A joint excluded from articulation closes a loop (UsdPhysics), so it is no tf edge.
+    return [
+        prim
+        for prim in stage.Traverse()
+        if prim.IsA(pxr.UsdPhysics.Joint)
+        and not pxr.UsdPhysics.Joint(prim).GetExcludeFromArticulationAttr().Get()
+    ]
 
 
 def _link_ancestor(pxr: Pxr, prim: Prim) -> Prim | None:

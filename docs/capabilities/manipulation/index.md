@@ -13,7 +13,7 @@ Start with the OpenYAM hand-teaching tutorial or choose a guide for your task.
 
 ### Keyboard Teleop (single command)
 
-Each blueprint launches the full stack: keyboard UI, mock controller, IK solver, and Drake visualization:
+Each blueprint launches the full stack: keyboard UI, mock controller, IK solver, and Viser visualization:
 
 ```bash
 dimos run openarm-planner-coordinator # OpenArm bimanual 2x(7-DOF + gripper)
@@ -46,7 +46,7 @@ drift for OpenYAM, Metal, B601-DM and OpenArm arms: `dimos run <robot>-calibrate
 [MakerMods Metal](/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
 connections, CAN selectors, and configurable mounting geometry.
 
-Open the Meshcat URL printed in the terminal (default `http://localhost:7000`) to see the robot.
+Open the Viser URL printed in the terminal (default `http://127.0.0.1:8095`) to see the robot.
 
 Keyboard controls:
 
@@ -122,28 +122,27 @@ Manipulation planning separates the world backend from the planner algorithm:
 dimos run xarm7-planner-coordinator
 ```
 
-Select the legacy Drake world and generic RRT planner explicitly when needed:
+Select the legacy Drake world when needed. It plans with the generic RRT
+planner, so `planner.backend` can be omitted:
 
 ```bash
 dimos run xarm7-planner-coordinator \
-  --world-backend=drake \
-  --planner.backend=rrt_connect
+  --world-backend=drake
 ```
 
 Valid combinations:
 
 | `world_backend` | `planner.backend` | `kinematics.backend` | Status |
 |-----------------|----------------|-------------------|--------|
-| `roboplan` | `roboplan` | `pink` or `jacobian` | Default path; RoboPlan-native planner |
+| `roboplan` | `roboplan` | `pink` | Default path; RoboPlan-native planner |
 | `drake` | `rrt_connect` | `pink` | Legacy Drake world |
 | `drake` | `rrt_connect` | `jacobian` | Legacy Jacobian IK |
 | `drake` | `rrt_connect` | `drake_optimization` | Drake-only IK |
-| `roboplan` | `rrt_connect` | `pink` or `jacobian` | Generic RRT over RoboPlan collision checks |
 
 Invalid combinations fail during startup instead of waiting for the first plan
-request. For example, `planner.backend=roboplan` requires
-`world_backend=roboplan`, and `kinematics.backend=drake_optimization` requires
-`world_backend=drake`.
+request. For example, `world_backend=roboplan` plans only with
+`planner.backend=roboplan` and `kinematics.backend=pink`, and
+`world_backend=drake` plans only with `planner.backend=rrt_connect`.
 
 Trajectory parametrization is a separate startup choice. Joint-space planners
 normally return an untimed geometric path; dimOS accepts the plan only after
@@ -164,15 +163,12 @@ dimos run xarm7-planner-coordinator \
 
 # DrakeWorld selects simple_trapezoid when no parametrizer is specified
 dimos run xarm7-planner-coordinator \
-  --world-backend=drake \
-  --planner.backend=rrt_connect
+  --world-backend=drake
 ```
 
 Exactly one backend is constructed for the stack lifetime. There is no
-cross-backend fallback. `roboplan_toppra` may parametrize paths from either
-RoboPlan's planner or the generic RRT planner, but it requires
-`world_backend=roboplan` because it reuses that world's model, groups, and URDF
-motion limits. A planner-native result that already has timestamps and
+cross-backend fallback. `roboplan_toppra` requires `world_backend=roboplan`
+because it reuses that world's model, groups, and URDF motion limits. A planner-native result that already has timestamps and
 velocities bypasses path parametrization and retains its existing timing after
 canonical validation. TOPP-RA follows the collision-checked geometric path
 without corner blending; collision checking remains the planner's concern.
@@ -341,8 +337,6 @@ Safety behavior for unsupported RoboPlan features:
 - Unverified non-critical query methods raise explicit `NotImplementedError`.
   In particular, signed minimum-distance semantics are not implemented for
   RoboPlan until a safe equivalent is verified.
-- Embedded Meshcat visualization requires a world implementing `VisualizationSpec`;
-  use Viser or `none` with the RoboPlan backend.
 
 ### Planning Visualization
 
@@ -351,8 +345,6 @@ It is independent from the global Rerun stream viewer in `docs/usage/visualizati
 
 Backend choices:
 
-- `meshcat`: embedded Drake/Meshcat visualizer. The planning world must be created with
-  embedded visualization enabled, so this is selected through the visualization config.
 - `viser`: in-process Viser visualizer. It renders pushed current robot state,
   target controls, transient preview ghosts, synchronized trajectory previews,
   and optional panel controls.
@@ -426,13 +418,12 @@ without Cartesian path support reports `UNSUPPORTED`; collision or tracking
 failure leaves the plan unavailable. Preview and execution use RoboPlan's
 original synchronized timestamps and velocities.
 
-External manipulation visualizers are initialized from a backend-neutral
+Manipulation visualizers are initialized from a backend-neutral
 `VisualizationSession` after the planning world has loaded its model. The
 session contains static `PlanningSceneInfo` metadata: the `RobotModelConfig`
 and resolved planning groups. Runtime joint state is
 then pushed through `VisualizationStateFrame` updates so renderers do not poll
-world/module state or own freshness policy. Embedded Meshcat visualization does
-not need extra setup because it observes the Drake world directly.
+world/module state or own freshness policy.
 
 Previews use the stored synchronized `JointTrajectory` from the generated plan.
 Viser plays the stored canonical trajectory directly; optional preview duration
@@ -498,7 +489,7 @@ for the supported hooks, objective tuning, command bounds, and hardware test
 order.
 
 Internally, planning code depends on `WorldSpec` for world, collision, and
-kinematics behavior. Meshcat preview and publishing are exposed separately
+kinematics behavior. Preview and publishing are exposed separately
 through `VisualizationSpec`, so non-visual planning paths do not require a
 visualization backend.
 
