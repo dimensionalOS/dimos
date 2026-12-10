@@ -201,6 +201,11 @@ class M20ControllerConfig(NativeModuleConfig):
     interface: str = "eth1"
     charge_enable: bool = True
     frame_id: str = "base_link"
+    # black box on the module's board: battery_*.csv + controller_*.jsonl snapshots, each line fsynced ("" = none)
+    blackbox_dir: str = "~/.local/state/dimos/blackbox"
+    blackbox_keep_files: int = Field(default=30, ge=1)
+    blackbox_file_mb: float = Field(default=50.0, gt=0.0)
+    blackbox_hz: float = Field(default=10.0, gt=0.0, le=1000.0)
     # seconds without a board reply before warning
     silence_warning_s: float = Field(default=5.0, gt=0.0, le=3600.0)
     # board replies between progress log lines

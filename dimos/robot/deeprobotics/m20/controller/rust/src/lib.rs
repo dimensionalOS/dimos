@@ -25,6 +25,8 @@ pub mod app_reports;
 pub mod app_server;
 pub mod basic_server;
 pub mod battery;
+#[cfg(feature = "ecan")]
+pub mod blackbox;
 pub mod commands;
 pub mod config;
 pub mod dock;
