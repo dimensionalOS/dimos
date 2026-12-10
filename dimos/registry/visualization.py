@@ -24,4 +24,6 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {}
+all_commands: dict[str, str] = {
+    "rerun-bridge": "dimos.visualization.subcommands.rerun_bridge",
+}
