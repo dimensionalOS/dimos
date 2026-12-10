@@ -19,8 +19,8 @@ use locus_core::pose::estimate_tag_pose;
 use locus_core::{CameraIntrinsics, Detector, ImageView};
 use nalgebra::{Isometry3, Matrix3, Matrix6, Translation3, UnitQuaternion, Vector3};
 
-use crate::camera::LOCUS_PIXEL_OFFSET;
 use crate::frames::Gray;
+use crate::lcm_msgs::sensor_msgs::CameraInfo;
 
 /// Detector settings. Every value comes from the module config.
 #[derive(Clone, Debug)]
@@ -77,6 +77,40 @@ pub struct Window {
     pub height: usize,
 }
 
+/// CameraInfo puts pixel centers at integers, locus-core at i + 0.5.
+const LOCUS_PIXEL_OFFSET: f64 = 0.5;
+
+/// The intrinsics `info` describes, in locus-core's pixel convention.
+pub fn intrinsics(info: &CameraInfo) -> Result<CameraIntrinsics, String> {
+    let (fx, fy) = (info.K[0], info.K[4]);
+    if !(fx > 0.0 && fy > 0.0 && fx.is_finite() && fy.is_finite()) {
+        return Err(format!("CameraInfo K has no focal length: {:?}", info.K));
+    }
+    let (cx, cy) = (
+        info.K[2] + LOCUS_PIXEL_OFFSET,
+        info.K[5] + LOCUS_PIXEL_OFFSET,
+    );
+    let d = &info.D;
+    let model = info.distortion_model.trim().to_ascii_lowercase();
+    let fisheye = matches!(model.as_str(), "equidistant" | "fisheye" | "kannala_brandt");
+    // A fisheye without coefficients still projects by angle, any other lens is then a pinhole
+    if !fisheye && d.iter().all(|d| *d == 0.0) {
+        return Ok(CameraIntrinsics::new(fx, fy, cx, cy));
+    }
+    match model.as_str() {
+        "plumb_bob" if d.len() == 5 => Ok(CameraIntrinsics::with_brown_conrady(
+            fx, fy, cx, cy, d[0], d[1], d[2], d[3], d[4],
+        )),
+        _ if fisheye && d.len() == 4 => Ok(CameraIntrinsics::with_kannala_brandt(
+            fx, fy, cx, cy, d[0], d[1], d[2], d[3],
+        )),
+        model => Err(format!(
+            "unsupported distortion model {model:?} with {} coefficients",
+            d.len()
+        )),
+    }
+}
+
 pub struct TagDetector {
     detector: Detector,
     settings: Settings,
@@ -96,7 +130,7 @@ impl TagDetector {
         self.settings.tag_size_m
     }
 
-    /// Tags in `frame` seen through `intrinsics` (see [`crate::camera::intrinsics`]).
+    /// Tags in `frame` seen through `intrinsics` (see [`intrinsics`]).
     pub fn detect(
         &mut self,
         frame: &Gray,
@@ -245,9 +279,8 @@ fn camera_covariance(rotation: &Matrix3<f64>, body: &[[f64; 6]; 6]) -> [[f64; 6]
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::camera::intrinsics;
-    use crate::lcm_msgs::sensor_msgs::CameraInfo;
     use crate::lcm_msgs::std_msgs::Time;
+    use locus_core::DistortionCoeffs;
 
     /// tag36h11 id 7: its black square, 1 is white, row 0 at the top.
     const TAG_7: [[u8; 8]; 8] = [
@@ -449,5 +482,34 @@ pub(crate) mod tests {
         let mut detector = TagDetector::new(settings());
         let found = detector.detect_window(&frame, window, &intrinsics(&pinhole()).unwrap());
         assert!(found.is_err());
+    }
+
+    #[test]
+    fn zero_coefficients_leave_a_pinhole_but_a_fisheye_stays_a_fisheye() {
+        let lens = |model: &str, coefficients: usize| {
+            let info = CameraInfo {
+                distortion_model: model.into(),
+                D: vec![0.0; coefficients],
+                K: [600.0, 0.0, 640.0, 0.0, 600.0, 360.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            };
+            intrinsics(&info).unwrap().distortion
+        };
+        assert!(matches!(lens("plumb_bob", 5), DistortionCoeffs::None));
+        assert!(matches!(
+            lens("equidistant", 4),
+            DistortionCoeffs::KannalaBrandt { .. }
+        ));
+    }
+
+    #[test]
+    fn a_lens_model_it_cannot_project_is_refused() {
+        let info = CameraInfo {
+            distortion_model: "rational_polynomial".into(),
+            D: vec![0.1; 8],
+            K: [600.0, 0.0, 640.0, 0.0, 600.0, 360.0, 0.0, 0.0, 1.0],
+            ..Default::default()
+        };
+        assert!(intrinsics(&info).is_err());
     }
 }

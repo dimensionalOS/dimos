@@ -32,8 +32,7 @@ use locus_core::CameraIntrinsics;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-use crate::camera::intrinsics;
-use crate::detect::{Observation, Rejected, Settings, TagDetector};
+use crate::detect::{intrinsics, Observation, Rejected, Settings, TagDetector};
 use crate::frames::{from_image, seconds, Gray, VideoDecoder};
 use crate::tracking::{Region, Tracker};
 
