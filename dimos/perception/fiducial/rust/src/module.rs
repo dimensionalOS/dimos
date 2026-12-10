@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `fiducial_detector`: tag36h11 detections with poses in the camera optical frame.
+//! `fiducial_detector`: tag36h11 detections with poses in the camera optical frame, and camera -> tag on tf for the tags given a frame.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
@@ -27,6 +27,7 @@ use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::lcm_msgs::vision_msgs::{
     BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose,
 };
+use dimos_module::tf::{Frames, Tf, Transform};
 use dimos_module::{native_config, warn_throttled, Input, Module, Output};
 use locus_core::CameraIntrinsics;
 use tokio::sync::watch;
@@ -81,7 +82,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(setup = start, teardown = stop)]
+#[module(setup = start, teardown = stop, traits(dimos_module::tf::TF_MODULE))]
 pub struct FiducialDetector {
     #[input(decode = Image::decode, handler = on_image)]
     image: Input<Image>,
@@ -95,6 +96,12 @@ pub struct FiducialDetector {
     #[output(encode = Detection3DArray::encode)]
     detections: Output<Detection3DArray>,
 
+    #[tf]
+    tf: Tf,
+
+    #[frames]
+    frames: Frames,
+
     #[config]
     config: Config,
 
@@ -106,6 +113,8 @@ impl FiducialDetector {
         self.pipeline = Some(Pipeline::start(
             &self.config,
             self.detections.clone(),
+            self.tf.clone(),
+            self.frames.clone(),
             tokio::runtime::Handle::current(),
         ));
     }
@@ -186,6 +195,8 @@ impl Pipeline {
     pub fn start(
         config: &Config,
         output: Output<Detection3DArray>,
+        tf: Tf,
+        tf_frames: Frames,
         runtime: tokio::runtime::Handle,
     ) -> Self {
         let shared = Arc::new(Shared {
@@ -234,7 +245,9 @@ impl Pipeline {
                 .expect("spawn the decode thread"),
             std::thread::Builder::new()
                 .name("fiducial-detect".into())
-                .spawn(move || run_detector(&detect_shared, latest, settings, &output, &runtime))
+                .spawn(move || {
+                    run_detector(&detect_shared, latest, settings, &output, &tf, &tf_frames, &runtime)
+                })
                 .expect("spawn the detect thread"),
         ];
         Self {
@@ -361,8 +374,11 @@ fn run_detector(
     mut frames: watch::Receiver<Option<Arc<Gray>>>,
     settings: Settings,
     output: &Output<Detection3DArray>,
+    tf: &Tf,
+    tf_frames: &Frames,
     runtime: &tokio::runtime::Handle,
 ) {
+    let camera_frame = &tf_frames["camera"];
     let mut detector = TagDetector::new(settings);
     let mut stats = Stats::new();
     while runtime.block_on(frames.changed()).is_ok() {
@@ -370,7 +386,7 @@ fn run_detector(
             continue;
         };
         let camera = shared.camera.lock().unwrap().clone();
-        let Some(msg) = detect_frame(
+        let Some(observations) = detect_frame(
             &frame,
             camera.as_ref(),
             &shared.tracker,
@@ -380,14 +396,28 @@ fn run_detector(
         ) else {
             continue;
         };
+        let msg = detections_message(
+            &observations,
+            camera_frame,
+            &frame.stamp,
+            detector.tag_size_m(),
+        );
         if runtime.block_on(output.publish(&msg)).is_err() {
             return;
+        }
+        let transforms = tag_transforms(&observations, camera_frame, frame.seconds(), |id| {
+            tf_frames.get(&format!("tag_{id}"))
+        });
+        if !transforms.is_empty() {
+            if let Err(error) = runtime.block_on(tf.publish(&transforms)) {
+                warn_throttled!(shared.warn_interval, %error, "tag transforms not published");
+            }
         }
         stats.log_if_due(shared);
     }
 }
 
-/// The frame's detections, None when the frame cannot be searched or detection fails.
+/// The frame's tags, None when the frame cannot be searched or detection fails.
 fn detect_frame(
     frame: &Gray,
     camera: Option<&Camera>,
@@ -395,7 +425,7 @@ fn detect_frame(
     detector: &mut TagDetector,
     stats: &mut Stats,
     warn_interval: Duration,
-) -> Option<Detection3DArray> {
+) -> Option<Vec<Observation>> {
     let Some(camera) = camera else {
         warn_throttled!(warn_interval, "no CameraInfo yet, frames skipped");
         return None;
@@ -432,17 +462,23 @@ fn detect_frame(
         .unwrap()
         .record(frame.seconds(), region, &observations);
     stats.record(region, observations.len(), rejected, detect);
-    let frame_id = if camera.info.header.frame_id.is_empty() {
-        &frame.frame_id
-    } else {
-        &camera.info.header.frame_id
-    };
-    Some(detections_message(
-        &observations,
-        frame_id,
-        &frame.stamp,
-        detector.tag_size_m(),
-    ))
+    Some(observations)
+}
+
+/// camera -> tag at `ts` for each tag `tag_frame` gives a frame, the others stay off tf.
+pub fn tag_transforms<'a>(
+    observations: &[Observation],
+    camera_frame: &str,
+    ts: f64,
+    tag_frame: impl Fn(u32) -> Option<&'a str>,
+) -> Vec<Transform> {
+    observations
+        .iter()
+        .filter_map(|tag| {
+            let child = tag_frame(tag.id)?;
+            Some(Transform::new(camera_frame, child, ts, tag.camera_from_tag))
+        })
+        .collect()
 }
 
 /// One message per processed frame, empty when it held no tags.
@@ -588,8 +624,7 @@ mod tests {
 
     #[test]
     fn a_frame_is_searched_under_its_calibration_then_tracked_in_a_window() {
-        let mut info = pinhole();
-        info.header.frame_id = "calibrated".into();
+        let info = pinhole();
         let luma = render(&info, &tilted_tag());
         let camera = Camera {
             intrinsics: intrinsics(&info),
@@ -619,8 +654,30 @@ mod tests {
 
         let found = detect(&first, Some(&camera)).unwrap();
         let tracked = detect(&gray(luma, 100, FRAME_NSEC), Some(&camera)).unwrap();
-        assert_eq!(found.header.frame_id, "calibrated");
-        assert_eq!((found.detections.len(), tracked.detections.len()), (1, 1));
+        assert_eq!((found.len(), tracked.len()), (1, 1));
         assert_eq!((stats.frames, stats.whole_frames), (2, 1));
+    }
+
+    #[test]
+    fn only_tags_with_a_frame_go_on_tf_under_the_camera() {
+        let truth = tilted_tag();
+        let tag = |id| Observation {
+            id,
+            corners_px: [[0.0; 2]; 4],
+            camera_from_tag: truth,
+            covariance: None,
+            side_px: 20.0,
+        };
+        let transforms = tag_transforms(&[tag(7), tag(8)], "front/optical", 12.5, |id| {
+            (id == 7).then_some("door")
+        });
+        assert_eq!(transforms.len(), 1);
+        let t = &transforms[0];
+        assert_eq!(
+            (t.parent.as_str(), t.child.as_str(), t.ts),
+            ("front/optical", "door", 12.5)
+        );
+        assert_eq!(t.translation(), truth.translation.vector);
+        assert_eq!(t.rotation(), truth.rotation);
     }
 }
