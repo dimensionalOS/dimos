@@ -1,0 +1,26 @@
+<mujoco model="dual_openyam_table">
+  <!--
+    A floor and a plain table. The table top is at z = 0, where the robot's
+    base stands; the arms reach toward +x.
+  -->
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="4 4" texuniform="true"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0.3 0 2" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="0 0 0.05" pos="0 0 -0.75" material="grid"/>
+    <body name="table">
+      <geom name="table_top" type="box" size="0.5 0.6 0.02" pos="0.25 0 -0.02" rgba="0.6 0.45 0.3 1"/>
+      <geom name="table_leg_1" type="box" size="0.03 0.03 0.365" pos="-0.2 0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
+      <geom name="table_leg_2" type="box" size="0.03 0.03 0.365" pos="-0.2 -0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
+      <geom name="table_leg_3" type="box" size="0.03 0.03 0.365" pos="0.7 0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
+      <geom name="table_leg_4" type="box" size="0.03 0.03 0.365" pos="0.7 -0.55 -0.405" rgba="0.4 0.3 0.2 1"/>
+    </body>
+  </worldbody>
+</mujoco>

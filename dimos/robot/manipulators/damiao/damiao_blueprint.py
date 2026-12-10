@@ -26,7 +26,7 @@ from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.teleop_coordinator import TeleopControlCoordinator
-from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
 from dimos.core.stream import In, Out
@@ -34,7 +34,8 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.manipulators.common.coordinators import ArmTwistCoordinator
 from dimos.robot.manipulators.damiao.connection import DamiaoConnection
-from dimos.robot.manipulators.damiao.robot import DamiaoRobot
+from dimos.robot.manipulators.damiao.robot import DamiaoRobot, MujocoScene
+from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
 
 
 class DamiaoCoordinator(ControlCoordinator):
@@ -62,7 +63,7 @@ class DamiaoTeleopCoordinator(TeleopControlCoordinator):
     arm_joint_state: In[JointState]
 
 
-def mock_initial_positions(robot: DamiaoRobot) -> dict[str, float]:
+def start_positions(robot: DamiaoRobot) -> dict[str, float]:
     """The simulated start: the robot's home posture with its jaws closed.
 
     Loads the robot's model, to find where each jaw is closed.
@@ -88,8 +89,12 @@ def arm_declaration(connection: type[DamiaoConnection]) -> ConnectionConfig:
 
 def arm_connection(
     connection: type[DamiaoConnection], *, teach: bool = False, config_writes: bool = False
-) -> Blueprint:
-    """The deployed connection, or an independent mock when ``--simulation`` is on.
+) -> Blueprint | MetaBlueprint:
+    """The deployed connection, or a simulated one when ``--simulation`` is on.
+
+    The simulation is the robot in MuJoCo when its data names a MuJoCo scene,
+    otherwise joints that echo their commands. Both have the real connection's
+    joints and ports.
 
     Blueprints call this at the point they compose their modules, so the
     simulation swap is visible next to the coordinator it feeds instead of
@@ -108,12 +113,36 @@ def arm_connection(
                 "calibration drives the real arm: run the calibration blueprint without "
                 "--simulation"
             )
+        if connection.robot.mujoco is not None:
+            return _mujoco_connection(declaration, connection.robot, connection.robot.mujoco)
         return MockJointConnection.blueprint(
             **declaration.model_dump(),
-            initial_positions=mock_initial_positions(connection.robot),
+            initial_positions=start_positions(connection.robot),
         )
     return connection.blueprint(
         **declaration.model_dump(), teach=teach, config_writes=config_writes
+    )
+
+
+def _mujoco_connection(
+    declaration: ConnectionConfig, robot: DamiaoRobot, scene: MujocoScene
+) -> MetaBlueprint:
+    """The robot in a headless MuJoCo sim of ``scene``, starting from ``start_positions``."""
+    # mujoco is optional; import it only when a blueprint runs the sim.
+    from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
+
+    return autoconnect(
+        MujocoArmConnection.blueprint(**declaration.model_dump()),
+        MujocoSimModule.blueprint(
+            robot_mjcf=scene.robot,
+            robot_meshdir=scene.meshdir,
+            scene_xml=scene.world,
+            dof=len(robot.joint_names),
+            reset_joint_positions=list(start_positions(robot).values()),
+            headless=True,
+            enable_color=False,
+            enable_depth=False,
+        ),
     )
 
 
@@ -123,10 +152,12 @@ def arm_remaps(
 ) -> list[tuple[type[ModuleBase], str, str]]:
     """Wire the connection's command stream and the coordinator's joint state.
 
-    While simulating, the command stream belongs to the mock connection that
+    While simulating, the command stream belongs to the connection that
     ``arm_connection`` substituted, so the remap names it instead.
     """
-    module: type[ModuleBase] = MockJointConnection if global_config.simulation else connection
+    module: type[ModuleBase] = connection
+    if global_config.simulation:
+        module = MujocoArmConnection if connection.robot.mujoco is not None else MockJointConnection
     return [
         (module, "position_command", "arm_position_command"),
         (coordinator, "arm_joint_state", "joint_state"),

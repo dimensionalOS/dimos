@@ -30,6 +30,7 @@ from dimos.robot.manipulators.dual_openyam.joints import (
 )
 from dimos.robot.manipulators.dual_openyam.model import (
     DUAL_OPENYAM_MODEL,
+    DUAL_OPENYAM_MUJOCO,
 )
 from dimos.robot.manipulators.feetech.robot import (
     FeetechBus,
@@ -150,6 +151,7 @@ DUAL_OPENYAM = DamiaoRobot(
     gravity=True,
     home_joints=list(DUAL_OPENYAM_HOME_JOINTS),
     name="dual_openyam",
+    mujoco=DUAL_OPENYAM_MUJOCO,
 )
 
 # dual_openyam.urdf position limits for joint1 to joint6; both arms share them.

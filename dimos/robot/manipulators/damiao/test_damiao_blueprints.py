@@ -14,10 +14,11 @@
 
 """Every retained entry uses one connection and one consistent deployed schema."""
 
+import mujoco
 import pytest
 
 from dimos.control.connection.connection_module import ConnectionConfig
-from dimos.control.connection.mock_joint_connection import MockJointConnection
+from dimos.control.contract.limits import movable_joints
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionStatus
 from dimos.core.global_config import global_config
@@ -70,6 +71,8 @@ from dimos.robot.manipulators.openyam.blueprints.teleop import (
 )
 from dimos.robot.manipulators.openyam.config import OPENYAM
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection
+from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
+from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
 
 CASES = [
     ("coordinator-makermods-metal", coordinator_makermods_metal.solidify()),
@@ -162,22 +165,21 @@ def test_mock_metal_shell_commands_drive_real_coordinator_connection_path(tmp_pa
 
 
 @pytest.mark.self_hosted
-def test_simulation_composes_an_independent_dual_arm_mock(mocker):
+def test_simulation_runs_dual_openyam_in_mujoco(mocker):
     mocker.patch.object(global_config, "simulation", "mujoco")
     blueprint = dual_openyam_control().solidify()
     assert not any(issubclass(atom.module, DamiaoConnection) for atom in blueprint.blueprints)
-    [mock] = [atom for atom in blueprint.blueprints if atom.module is MockJointConnection]
-    assert mock.kwargs["source"] == "arm"
-    assert list(mock.kwargs["initial_positions"]) == [
-        *[f"left_joint{i}" for i in range(1, 7)],
-        *[f"right_joint{i}" for i in range(1, 7)],
-        "left_gripper",
-        "right_gripper",
-    ]
-    assert mock.kwargs["initial_positions"]["left_gripper"] == 0.0
-    assert mock.kwargs["initial_positions"]["right_gripper"] == 0.0
-    assert mock.kwargs["initial_positions"]["left_joint1"] == pytest.approx(0.0)
-    assert blueprint.remapping_map[(mock.name, "position_command")] == "arm_position_command"
+    [connection] = [atom for atom in blueprint.blueprints if atom.module is MujocoArmConnection]
+    [sim] = [atom for atom in blueprint.blueprints if atom.module is MujocoSimModule]
+    assert blueprint.remapping_map[(connection.name, "position_command")] == "arm_position_command"
+    # The sim's actuators must drive the connection's joints in its order;
+    # the connection itself only checks how many there are.
+    spec = mujoco.MjSpec.from_file(str(sim.kwargs["robot_mjcf"]))
+    spec.meshdir = str(sim.kwargs["robot_meshdir"])
+    model = spec.compile()
+    actuated = [model.joint(model.actuator_trnid[index, 0]).name for index in range(model.nu)]
+    declaration = ConnectionConfig.model_validate(connection.kwargs)
+    assert actuated == [joint.name for joint in movable_joints(declaration.model)]
 
 
 def test_blueprint_composition_is_coordinator_connection_and_remaps():

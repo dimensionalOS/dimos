@@ -17,6 +17,7 @@
 from pathlib import Path
 
 from dimos.robot.assets.model import RobotModel
+from dimos.robot.manipulators.damiao.robot import MujocoScene
 from dimos.utils.data import LfsPath
 
 # LFS extraction caches by directory name. Version revised artifacts so they cannot
@@ -34,3 +35,10 @@ DUAL_OPENYAM_MODEL = RobotModel.from_file(
 DUAL_OPENYAM_SOURCE_PATH = DUAL_OPENYAM_PACKAGE / "SOURCE.md"
 DUAL_OPENYAM_ABC_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "ABC_LICENSE"
 DUAL_OPENYAM_I2RT_LICENSE_PATH = DUAL_OPENYAM_PACKAGE / "I2RT_YAM_LICENSE"
+_SIM_ASSETS = Path(__file__).resolve().parent / "assets"
+# Both arms on a plain table, for ``--simulation mujoco``.
+DUAL_OPENYAM_MUJOCO = MujocoScene(
+    robot=_SIM_ASSETS / "dual_openyam.xml",
+    meshdir=DUAL_OPENYAM_PACKAGE / "assets",
+    world=_SIM_ASSETS / "table.xml",
+)
