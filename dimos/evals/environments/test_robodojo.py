@@ -44,6 +44,26 @@ def test_launch_flags() -> None:
         "--record-topics",
         "color_image,camera_info,coordinator_joint_state,tf",
     ]
+    # Both modules that talk to the runner get the case's own endpoint, as module config.
+    assert "ROBODOJOCONNECTION__ADDRESS" in proc.extra_env
+    assert (
+        proc.extra_env["ROBODOJOSIMMODULE__ADDRESS"]
+        == proc.extra_env["ROBODOJOCONNECTION__ADDRESS"]
+    )
+
+
+def test_the_eval_command_can_run_through_a_launcher() -> None:
+    env = RoboDojoEnvironment(
+        blueprint=["dual-x5-robodojo-sim"], task="stack_bowls", launcher="/opt/in_docker.sh -x"
+    )
+
+    assert env.runner_command()[:5] == [
+        "/opt/in_docker.sh",
+        "-x",
+        "bash",
+        "scripts/robodojo.sh",
+        "eval",
+    ]
 
 
 def test_robodojo_runs_one_episode_of_the_task_with_the_dimos_policy() -> None:

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from pathlib import Path
 
 import pytest
@@ -124,3 +125,18 @@ def test_a_camera_robodojo_does_not_have_is_refused(robodojo: Path) -> None:
 def test_a_folder_that_is_not_a_robodojo_checkout_is_refused(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="RoboDojo checkout"):
         install(tmp_path)
+
+
+def test_a_second_install_rewrites_nothing(robodojo: Path) -> None:
+    install(robodojo)
+    added = [
+        *(robodojo / "XPolicyLab" / "policy" / POLICY_NAME).iterdir(),
+        robodojo / "env_cfg" / f"{ENV_CFG}.yml",
+        robodojo / "env_cfg" / "camera" / f"{CAMERA_CFG}.yml",
+    ]
+    for path in added:
+        os.utime(path, ns=(1, 1))
+
+    install(robodojo)
+
+    assert [path.stat().st_mtime_ns for path in added] == [1] * len(added)

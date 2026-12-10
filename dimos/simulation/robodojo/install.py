@@ -30,7 +30,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-import shutil
 import sys
 from typing import Any
 
@@ -86,6 +85,12 @@ def depth_env_config(env: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _write(path: Path, content: bytes) -> None:
+    """Write ``path`` unless it already has ``content``, so a second install changes nothing."""
+    if not path.is_file() or path.read_bytes() != content:
+        path.write_bytes(content)
+
+
 def install(robodojo_dir: Path | str, cameras: Sequence[str] = (DEFAULT_CAMERA,)) -> None:
     """Add the dimos policy and env_cfg to the RoboDojo checkout at ``robodojo_dir``."""
     root = Path(robodojo_dir)
@@ -96,18 +101,21 @@ def install(robodojo_dir: Path | str, cameras: Sequence[str] = (DEFAULT_CAMERA,)
     policy = policies / POLICY_NAME
     policy.mkdir(exist_ok=True)
     # XPolicyLab imports the policy as the package XPolicyLab.policy.dimos_agent.
-    (policy / "__init__.py").write_text("")
+    _write(policy / "__init__.py", b"")
     for name in _POLICY_FILES:
-        shutil.copyfile(_POLICY_SOURCE / name, policy / name)
+        _write(policy / name, (_POLICY_SOURCE / name).read_bytes())
     for name in _LAUNCH_SCRIPTS:
-        shutil.copyfile(policies / "demo_policy" / name, policy / name)
+        _write(policy / name, (policies / "demo_policy" / name).read_bytes())
 
     env = yaml.safe_load((env_cfg / "arx_x5.yml").read_text())
     camera = yaml.safe_load((env_cfg / "camera" / f"{env['config']['camera']}.yml").read_text())
-    (env_cfg / "camera" / f"{CAMERA_CFG}.yml").write_text(
-        yaml.safe_dump(depth_camera_config(camera, cameras), sort_keys=False)
+    _write(
+        env_cfg / "camera" / f"{CAMERA_CFG}.yml",
+        yaml.safe_dump(depth_camera_config(camera, cameras), sort_keys=False).encode(),
     )
-    (env_cfg / f"{ENV_CFG}.yml").write_text(yaml.safe_dump(depth_env_config(env), sort_keys=False))
+    _write(
+        env_cfg / f"{ENV_CFG}.yml", yaml.safe_dump(depth_env_config(env), sort_keys=False).encode()
+    )
 
 
 if __name__ == "__main__":

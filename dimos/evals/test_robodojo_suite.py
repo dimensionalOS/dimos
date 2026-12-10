@@ -71,6 +71,13 @@ def test_the_score_is_robodojos(tmp_path: Path, record: dict[str, Any], score: f
     assert robodojo_score(_outcome(tmp_path, [record])) == pytest.approx(score)
 
 
+def test_an_episode_robodojo_never_scored_is_an_error_not_a_zero(tmp_path: Path) -> None:
+    outcome = Outcome(trajectory=None, artifacts={"robodojo_results": tmp_path / "_result.json"})  # type: ignore[arg-type]
+
+    with pytest.raises(FileNotFoundError, match="RoboDojo wrote no results"):
+        robodojo_score(outcome)
+
+
 def test_only_success_passes() -> None:
     assert {case.threshold for case in SUITE} == {1.0}
 

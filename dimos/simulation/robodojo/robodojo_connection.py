@@ -176,6 +176,11 @@ class RoboDojoConnection(ConnectionModule):
 
     def connect(self) -> None:
         endpoint, prefix = self.config.address, self.config.prefix
+        logger.info(
+            "Waiting for RoboDojo: Isaac takes minutes to start on a cold cache",
+            endpoint=endpoint,
+            timeout_s=_FIRST_STATE_TIMEOUT_S,
+        )
         session = open_session(endpoint, timeout_s=_FIRST_STATE_TIMEOUT_S)
         if session is None:
             raise ConnectionError(f"RoboDojo's runner never answered at {endpoint}")

@@ -67,7 +67,11 @@ SIM_SLOWDOWN = 4.0
 
 def robodojo_score(outcome: Outcome) -> float:
     """RoboDojo's score for the episode: 1.0 for success, its stage points below that."""
-    details = json.loads(outcome.artifacts["robodojo_results"].read_text()).get("details") or {}
+    results = outcome.artifacts["robodojo_results"]
+    if not results.is_file():
+        # Not a 0: RoboDojo never scored the episode, so the case is an error.
+        raise FileNotFoundError(f"RoboDojo wrote no results for this episode ({results})")
+    details = json.loads(results.read_text()).get("details") or {}
     records = list(details.values()) if isinstance(details, dict) else list(details)
     if not records:
         return 0.0

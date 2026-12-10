@@ -51,6 +51,7 @@ leaderboard does.
 | `runner/dimos_agent/bridge.py` | RoboDojo | Sends each observation out and steps RoboDojo with the targets dimos last sent. It imports nothing from dimos or RoboDojo. |
 | `runner/dimos_agent/model.py` | RoboDojo | The policy server RoboDojo's harness starts. It gives no actions. |
 | `install.py` | dimos | Puts the policy and a depth env_cfg in a RoboDojo checkout. |
+| `docker_launcher.sh` | dimos | Runs RoboDojo's eval command in its Docker image (`ROBODOJO_LAUNCHER`). |
 | `protocol.py` | dimos | The message format and the zenoh session. |
 | `robodojo_connection.py` | dimos | Both arms and grippers as a `ConnectionModule`, for the coordinator. |
 | `robodojo_sim_module.py` | dimos | The head camera as a dimos depth camera. |
@@ -131,6 +132,14 @@ export ROBODOJO_POLICY_ENV=RoboDojo    # the policy server's env, as --policy-en
 
 dimos evals run dimos.evals.suites.robodojo \
     --agent dimos.evals.agents.dimos_agent --tags robodojo_stack_bowls
+```
+
+With RoboDojo in its Docker image (its `Dockerfile`, plus `pip install eclipse-zenoh==1.10.2
+msgpack`), keep the checkout and its assets on this machine and add:
+
+```bash
+export ROBODOJO_LAUNCHER=$PWD/dimos/simulation/robodojo/docker_launcher.sh
+export ROBODOJO_IMAGE=robodojo:cuda12.8-dimos
 ```
 
 By hand, in two terminals:

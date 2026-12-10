@@ -34,7 +34,6 @@ from dimos.core.stream import In, Out
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
-from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.localize.types import LocalizeParams
 from dimos.robot.manipulators.arx_x5.config import (
@@ -110,7 +109,6 @@ dual_x5_robodojo_sim = autoconnect(
         # reading again and again.
         arrival_stall_s=5.0,
     ),
-    ManipulationSkills.blueprint(),
     # Grasps from an object's point cloud, e.g. ManipulationLocalize.get_pointcloud.
     HeuristicGraspModule.blueprint(),
     RoboDojoSimModule.blueprint(),

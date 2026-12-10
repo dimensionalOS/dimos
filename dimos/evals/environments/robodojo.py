@@ -36,6 +36,7 @@ import contextlib
 from dataclasses import replace
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -95,6 +96,9 @@ class RoboDojoEnvironmentConfig(SimConfig):
     policy_env: str = Field(
         default_factory=lambda: os.environ.get("ROBODOJO_POLICY_ENV", "RoboDojo")
     )
+    # A command put in front of RoboDojo's eval command, e.g. a script that runs it in
+    # RoboDojo's Docker image. Empty: the command runs on this machine.
+    launcher: str = Field(default_factory=lambda: os.environ.get("ROBODOJO_LAUNCHER", ""))
     # Extra entries for the simulator's PYTHONPATH, e.g. where zenoh and msgpack are installed.
     robodojo_pythonpath: str = Field(
         default_factory=lambda: os.environ.get("ROBODOJO_PYTHONPATH", "")
@@ -134,7 +138,9 @@ class RoboDojoEnvironment(Sim):
     def configure_launch(self, proc: DimosCliCall) -> None:
         proc.simulator = "robodojo"
         proc.global_args = ["--record-topics", ",".join(self.config.recorded_topics)]
-        proc.extra_env["ROBODOJO_ENDPOINT"] = self._endpoint
+        # Each case has its own port: tell both modules that talk to the runner.
+        proc.extra_env["ROBODOJOCONNECTION__ADDRESS"] = self._endpoint
+        proc.extra_env["ROBODOJOSIMMODULE__ADDRESS"] = self._endpoint
         proc.extra_env.update(self.config.module_env)
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
@@ -152,6 +158,7 @@ class RoboDojoEnvironment(Sim):
     def runner_command(self) -> list[str]:
         """RoboDojo's own eval of one episode of the task, with the dimos policy."""
         return [
+            *shlex.split(self.config.launcher),
             "bash",
             "scripts/robodojo.sh",
             "eval",
@@ -178,6 +185,7 @@ class RoboDojoEnvironment(Sim):
         install(self.config.robodojo_dir, self.config.cameras)
         env = {
             **os.environ,
+            "ROBODOJO_DIR": self.config.robodojo_dir,
             "ROBODOJO_ENDPOINT": self._endpoint,
             "ROBODOJO_PREFIX": DEFAULT_PREFIX,
             "ROBODOJO_DIMOS_CAMERAS": ",".join(self.config.cameras),

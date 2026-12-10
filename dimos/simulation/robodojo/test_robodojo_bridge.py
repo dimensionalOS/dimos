@@ -32,6 +32,7 @@ import pytest
 
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
+from dimos.simulation.robodojo import robodojo_connection
 from dimos.simulation.robodojo.protocol import (
     CONTROL_STEP_S,
     DEFAULT_CAMERA,
@@ -136,12 +137,21 @@ class Sim:
         self.session = open_runner_session(endpoint)
         self.bridge = DimosBridge(self.session, **bridge)
         self.done = threading.Event()
+        # The newest state the bridge sent, to see it wait in.
+        self.state: dict[str, Any] = {}
+        self._state_sub = self.session.declare_subscriber(
+            "robodojo/state", lambda sample: self.state.update(unpack(sample))
+        )
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def _run(self) -> None:
         self.bridge.run_episode(self.env)
         self.done.set()
+
+    def at_rest(self) -> bool:
+        """The bridge waits for dimos: its newest state is a paused one, of the last step."""
+        return bool(self.state.get("paused")) and self.state.get("step") == self.env.steps
 
     def close(self) -> None:
         # Release the episode, so the bridge's thread ends.
@@ -221,6 +231,11 @@ class Rig:
             JointState(name=names, position=list(positions.values()))
         )
 
+    def wait_for_rest(self, timeout: float = 20.0) -> int:
+        """Wait until RoboDojo stops stepping; the steps it has taken by then."""
+        wait_until(self.sim.at_rest, timeout=timeout)
+        return self.env.steps
+
     def readings(self) -> list[JointState]:
         return list(self.ports["joint_state"].sent)
 
@@ -278,8 +293,7 @@ def test_robodojo_takes_no_step_while_the_arms_are_at_rest(rig: Callable[..., Ri
 
     r.move(left_joint6=0.3)
     wait_until(lambda: r.readings()[-1].position[5] == pytest.approx(0.3), timeout=5.0)
-    time.sleep(0.5)
-    steps = r.env.steps
+    steps = r.wait_for_rest()
     time.sleep(0.5)
 
     # A few steps to get there and settle, then it waits again.
@@ -314,11 +328,11 @@ def test_a_gripper_gets_steps_to_close_before_robodojo_waits(rig: Callable[..., 
     wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
 
     r.move(left_gripper=0.0)
-    wait_until(lambda: r.readings()[-1].position[12] == pytest.approx(0.0), timeout=5.0)
-    time.sleep(1.0)
+    wait_until(lambda: r.env.steps >= 10, timeout=20.0)
 
     # The fingers' position is not in the observation, so they get a fixed number of steps.
-    assert 10 <= r.env.steps <= 12
+    assert r.wait_for_rest() <= 12
+    assert r.readings()[-1].position[12] == pytest.approx(0.0)
 
 
 def test_an_arm_held_short_of_its_target_by_a_load_still_comes_to_rest(
@@ -330,31 +344,36 @@ def test_an_arm_held_short_of_its_target_by_a_load_still_comes_to_rest(
     wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
 
     r.move(right_joint6=0.4)
-    wait_until(lambda: r.env.steps >= 5, timeout=5.0)
-    time.sleep(1.0)
-    steps = r.env.steps
+    wait_until(lambda: r.env.steps >= 5, timeout=20.0)
+    steps = r.wait_for_rest()
     time.sleep(0.5)
 
     assert r.env.steps == steps
     assert r.readings()[-1].position[11] == pytest.approx(0.35)
 
 
-def test_a_motion_plays_back_on_robodojos_clock(rig: Callable[..., Rig]) -> None:
+def test_a_motion_plays_back_on_robodojos_clock(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
     env = FakeEnv()
     # Three wall seconds for each second of sim.
     env.step_wall_s = 3 * CONTROL_STEP_S
-    r = rig(env)
+    r = rig(env, deadman_timeout_s=120.0)
     wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+    # The targets' own clock, so the motion is 0.6 s long however slow this machine is.
+    now = [time.monotonic()]
+    monkeypatch.setattr(robodojo_connection.time, "monotonic", lambda: now[0])
 
     # A motion of 0.6 s: the joint turns 1 rad/s, so its target in rad is the time in s.
     for i in range(1, 61):
+        now[0] += 0.01
         r.move(left_joint6=LEFT_HOME[5] + i * 0.01)
-        time.sleep(0.01)
     taken_so_far = r.env.steps
+    monkeypatch.undo()
     wait_until(
         lambda: bool(r.env.actions)
         and _arms(r.env.actions[-1])[5] == pytest.approx(LEFT_HOME[5] + 0.6),
-        timeout=15.0,
+        timeout=60.0,
     )
 
     # Most of the motion was still to play when its last target came in.
@@ -372,16 +391,16 @@ def test_a_motion_plays_back_on_robodojos_clock(rig: Callable[..., Rig]) -> None
 def test_without_playback_a_slow_sim_squeezes_the_motion(rig: Callable[..., Rig]) -> None:
     env = FakeEnv()
     env.step_wall_s = 3 * CONTROL_STEP_S
-    r = rig(env, playback_speed=None)
+    r = rig(env, playback_speed=None, deadman_timeout_s=120.0)
     wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
 
+    # The same 60 targets, as fast as they can be sent: far faster than the sim steps.
     for i in range(1, 61):
         r.move(left_joint6=LEFT_HOME[5] + i * 0.01)
-        time.sleep(0.01)
     wait_until(
         lambda: bool(r.env.actions)
         and _arms(r.env.actions[-1])[5] == pytest.approx(LEFT_HOME[5] + 0.6),
-        timeout=15.0,
+        timeout=60.0,
     )
 
     moving = [a for a in r.env.actions if _arms(a)[5] < LEFT_HOME[5] + 0.6 - 1e-6]
@@ -397,14 +416,13 @@ def test_no_command_within_the_deadman_holds_the_arms_and_keeps_the_grip(
     wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
 
     r.move(left_joint6=LEFT_HOME[5] + 1.0, right_gripper=0.0)
-    wait_until(lambda: r.module.status().deadman_fired, timeout=5.0)
-    time.sleep(1.0)
+    wait_until(lambda: r.module.status().deadman_fired, timeout=20.0)
+    steps = r.wait_for_rest()
 
     # The arm is held where it was measured, well short of the target, and the grip stays.
     held = r.env.actions[-1]
     assert _arms(held)[5] < LEFT_HOME[5] + 0.5
     assert held["right_ee_joint_state"].tolist() == [0.0]
-    steps = r.env.steps
     time.sleep(0.5)
     assert r.env.steps == steps
 

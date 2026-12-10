@@ -30,7 +30,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import math
-import os
 import threading
 import time
 from typing import Any
@@ -40,8 +39,8 @@ import numpy as np
 from numpy.typing import NDArray
 import zenoh
 
-# Where RoboDojo's runner listens; an eval sets ROBODOJO_ENDPOINT per run.
-DEFAULT_ENDPOINT = os.environ.get("ROBODOJO_ENDPOINT", "tcp/127.0.0.1:7449")
+# Where RoboDojo's runner listens, unless a module's ``address`` says otherwise.
+DEFAULT_ENDPOINT = "tcp/127.0.0.1:7449"
 DEFAULT_PREFIX = "robodojo"
 # RoboDojo's name for the fixed camera above the table.
 DEFAULT_CAMERA = "cam_head"
