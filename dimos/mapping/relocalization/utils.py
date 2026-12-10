@@ -21,20 +21,26 @@ import math
 from pathlib import Path
 import re
 import threading
+import time
 
 import numpy as np
 from reactivex import Observable, operators as ops
 from scipy.spatial.transform import Rotation, Slerp
 
 from dimos.mapping.relocalization.cloud_relocalizer import RelocalizeConfig
+from dimos.mapping.relocalization.fiducial_relocalizer import Sighting
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.sensor_msgs.PointCloud2 import FLAG_NAMES, PointCloud2
+from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import InteractiveMarkerUpdate, pose_of
+from dimos.protocol.tf.tf import MultiTBuffer
 from dimos.utils.data import resolve_named_path
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.reactive import backpressure
@@ -42,6 +48,9 @@ from dimos.utils.reactive import backpressure
 logger = setup_logger()
 
 RECORDING_SUFFIXES = (".db", ".mcap")
+
+# A detection's turn rate is the camera's rotation over this long (s) before it
+_TURN_SPAN_S = 0.1
 
 
 def window(scans: Observable[PointCloud2], cfg: RelocalizeConfig) -> Observable[PointCloud2]:
@@ -167,6 +176,10 @@ def map_cloud_stream(name: str, slashed: bool = True) -> str:
     return stream if slashed else stream_key(stream)
 
 
+def map_fiducials_stream(name: str) -> str:
+    return f"{named_map_frame(name)}/fiducials"
+
+
 def map_names(streams: list[str]) -> dict[str, str]:
     """Map name -> its cloud stream."""
     found: dict[str, str] = {}
@@ -200,7 +213,7 @@ def resolve_map(streams: list[str], wanted: str | None) -> tuple[str, str, str, 
             "pass cloud_stream to say which"
         )
     frame = named_map_frame(name)
-    return named[name], frame, f"{frame}/named_locations", f"{frame}/fiducials"
+    return named[name], frame, f"{frame}/named_locations", map_fiducials_stream(name)
 
 
 def load_premap(map_file: str, stream: str | None = None) -> PointCloud2:
@@ -273,3 +286,50 @@ def load_fiducials(path: str, stream: str) -> dict[str, Transform]:
     return {
         tag.id: tag_pose(tag, last.frame_id) for tag in last.detections[: last.detections_length]
     }
+
+
+def sightings_of(
+    msg: Detection3DArray, tf: MultiTBuffer, frame: str, tolerance: float
+) -> list[Sighting] | None:
+    """Each detected tag placed in *frame* by the tf at the detections' stamp, None without that tf."""
+    to_frame = tf.get(frame, msg.frame_id, msg.ts, tolerance, warn=False)
+    before = tf.get(frame, msg.frame_id, msg.ts - _TURN_SPAN_S, tolerance, warn=False)
+    if to_frame is None or before is None:
+        return None
+    turn_rate = math.degrees(before.rotation.angle_to(to_frame.rotation)) / _TURN_SPAN_S
+    found = []
+    for detection in msg.detections[: msg.detections_length]:
+        to_tag = tag_pose(detection, msg.frame_id)
+        found.append(
+            Sighting(
+                msg.ts, detection.id, to_frame + to_tag, to_tag.translation.length(), turn_rate
+            )
+        )
+    return found
+
+
+def save_fiducials(
+    path: str, stream: str, tag_map: dict[str, Transform], sizes: dict[str, float]
+) -> None:
+    """Append *tag_map* (tag id to its pose in the map, with each tag's side in *sizes*) to a map .db."""
+    from dimos.memory.store.sqlite import SqliteStore
+
+    stamp = time.time()
+    frame_id = next(iter(tag_map.values())).frame_id
+    header = Header(stamp, frame_id)
+    detections = [
+        Detection3D(
+            header=header,
+            id=tag_id,
+            bbox=BoundingBox3D(
+                center=Pose(position=pose.translation, orientation=pose.rotation),
+                size=Vector3(sizes[tag_id], sizes[tag_id], 0.0),
+            ),
+        )
+        for tag_id, pose in tag_map.items()
+    ]
+    snapshot = Detection3DArray(
+        header=header, detections=detections, detections_length=len(detections)
+    )
+    with SqliteStore(path=path, must_exist=True) as store:
+        store.stream(stream_key(stream), Detection3DArray).append(snapshot, ts=stamp)

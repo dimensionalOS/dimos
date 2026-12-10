@@ -44,11 +44,7 @@ from dimos.mapping.relocalization.cloud_relocalizer import (
     CloudRelocalizer,
     RelocalizeConfig,
 )
-from dimos.mapping.relocalization.fiducial_relocalizer import (
-    FiducialConfig,
-    FiducialRelocalizer,
-    Sighting,
-)
+from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig, FiducialRelocalizer
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
     LiveMap,
@@ -58,7 +54,7 @@ from dimos.mapping.relocalization.utils import (
     load_premap,
     moved,
     resolve_map,
-    tag_pose,
+    sightings_of,
     window,
     yaw_deg,
 )
@@ -79,9 +75,6 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.reactive import backpressure
 
 logger = setup_logger()
-
-# A detection's turn rate is the camera's rotation over this long (s) before it
-_TURN_SPAN_S = 0.1
 
 
 def _stamped(tf: Transform, ts: float) -> Transform:
@@ -252,10 +245,9 @@ class PremapModule(Module):
         assert self._fiducials is not None
         if not msg.detections_length:
             return
-        live, tolerance = self._live_frame, self.config.fiducials.tf_tolerance_s
-        to_live = self.tfbuffer.get(live, msg.frame_id, msg.ts, tolerance, warn=False)
-        before = self.tfbuffer.get(live, msg.frame_id, msg.ts - _TURN_SPAN_S, tolerance, warn=False)
-        if to_live is None or before is None:
+        live = self._live_frame
+        found = sightings_of(msg, self.tfbuffer, live, self.config.fiducials.tf_tolerance_s)
+        if found is None:
             if not self._tags_without_tf:
                 logger.warning(
                     f"tags skipped: no transform from {msg.frame_id!r} to {live!r} at their stamp"
@@ -263,14 +255,8 @@ class PremapModule(Module):
             self._tags_without_tf = True
             return
         self._tags_without_tf = False
-        turn_rate = math.degrees(before.rotation.angle_to(to_live.rotation)) / _TURN_SPAN_S
-        for detection in msg.detections[: msg.detections_length]:
-            to_tag = tag_pose(detection, msg.frame_id)
-            self._fiducials.add(
-                Sighting(
-                    msg.ts, detection.id, to_live + to_tag, to_tag.translation.length(), turn_rate
-                )
-            )
+        for sighting in found:
+            self._fiducials.add(sighting)
 
     def _relocalize_tags(self, _: Detection3DArray) -> None:
         assert self._fiducials is not None

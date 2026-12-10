@@ -20,11 +20,14 @@ x, y, z, yaw solve. Pure computation; ``module.py`` is the runtime.
     relocalizer = FiducialRelocalizer(tag_map, FiducialConfig())
     relocalizer.add(sighting)
     live_to_map = relocalizer.solve()  # live -> map, or None
+
+``build_tag_map`` makes the tag map from sightings placed in the map frame.
 """
 
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterable, Sequence
 import math
 import threading
 from typing import NamedTuple
@@ -47,7 +50,7 @@ class FiducialConfig(BaseConfig):
     # Sightings taken while the camera turns faster than this (deg/s) are dropped
     max_turn_rate_deg_s: float = 20.0
     # Only sightings within this range (m) count toward a tag's orientation
-    orientation_range_m: float = 3.0
+    orientation_range_m: float = 1.9
     # A detection's tf must be stamped within this of the detection (s)
     tf_tolerance_s: float = 0.05
     # Seconds of sightings a track keeps
@@ -80,12 +83,14 @@ class Sighting(NamedTuple):
     turn_rate_deg_s: float
 
 
-class _Track(NamedTuple):
-    tag_id: str
+class TagTrack(NamedTuple):
+    """Where one tag's sightings put it, in their frame."""
+
     position: np.ndarray
+    # Median distance of the sightings from that position
     spread: float
-    # The live -> map yaw the tag's orientation gives, nan without a dominant orientation
-    yaw: float
+    # None without a dominant orientation
+    rotation: Rotation | None
 
 
 def _rz(yaw: float) -> np.ndarray:
@@ -100,6 +105,53 @@ def dominant_rotation(quats: np.ndarray, tolerance_deg: float, share: float) -> 
     if cluster.sum() < share * len(quats):
         return None
     return Rotation.from_quat(quats[cluster]).mean()
+
+
+def track(sightings: Sequence[Sighting], config: FiducialConfig) -> TagTrack | None:
+    """The tag's median position and dominant orientation, None when the sightings are too few or too spread."""
+    if len(sightings) < config.min_sightings:
+        return None
+    positions = np.array([s.live_to_tag.translation.to_numpy() for s in sightings])
+    position = np.median(positions, axis=0)
+    spread = float(np.median(np.linalg.norm(positions - position, axis=1)))
+    if spread > config.max_position_spread_m:
+        return None
+    quats = np.array(
+        [
+            s.live_to_tag.rotation.to_numpy()
+            for s in sightings
+            if s.range_m <= config.orientation_range_m
+        ]
+    )
+    rotation = None
+    if len(quats) >= config.min_sightings:
+        rotation = dominant_rotation(
+            quats, config.orientation_tolerance_deg, config.orientation_share
+        )
+    return TagTrack(position, spread, rotation)
+
+
+def build_tag_map(sightings: Iterable[Sighting], config: FiducialConfig) -> dict[str, Transform]:
+    """Each tag's pose in the frame its sightings are placed in, from every sighting of it.
+
+    A tag is left out when its sightings are too few or too spread, or hold no dominant orientation.
+    """
+    by_tag: dict[str, list[Sighting]] = {}
+    for sighting in sightings:
+        if sighting.turn_rate_deg_s <= config.max_turn_rate_deg_s:
+            by_tag.setdefault(sighting.tag_id, []).append(sighting)
+    tag_map: dict[str, Transform] = {}
+    for tag_id, seen in by_tag.items():
+        found = track(seen, config)
+        if found is None or found.rotation is None:
+            continue
+        tag_map[tag_id] = Transform(
+            translation=Vector3(found.position),
+            rotation=Quaternion(*found.rotation.as_quat()),
+            frame_id=seen[0].live_to_tag.frame_id,
+            child_frame_id=f"tag_{tag_id}",
+        )
+    return tag_map
 
 
 def fit(mapped: np.ndarray, live: np.ndarray) -> tuple[float, np.ndarray]:
@@ -185,10 +237,10 @@ class FiducialRelocalizer:
         if sighting.turn_rate_deg_s > self.config.max_turn_rate_deg_s:
             return
         with self._lock:
-            track = self._tracks.setdefault(sighting.tag_id, deque())
-            track.append(sighting)
-            while track[0].stamp < sighting.stamp - self.config.track_window_s:
-                track.popleft()
+            kept = self._tracks.setdefault(sighting.tag_id, deque())
+            kept.append(sighting)
+            while kept[0].stamp < sighting.stamp - self.config.track_window_s:
+                kept.popleft()
             self._fresh = True
 
     def solve(self) -> Transform | None:
@@ -197,69 +249,50 @@ class FiducialRelocalizer:
             if not self._fresh:
                 return None
             self._fresh = False
-            newest = max(track[-1].stamp for track in self._tracks.values())
+            newest = max(kept[-1].stamp for kept in self._tracks.values())
             oldest = newest - self.config.track_window_s
             windows = {
-                tag_id: [sighting for sighting in track if sighting.stamp >= oldest]
-                for tag_id, track in self._tracks.items()
+                tag_id: [sighting for sighting in kept if sighting.stamp >= oldest]
+                for tag_id, kept in self._tracks.items()
             }
-        tracks = [
-            track
+        tracks = {
+            tag_id: found
             for tag_id, sightings in windows.items()
-            if (track := self._track(tag_id, sightings)) is not None
-        ]
+            if (found := track(sightings, self.config)) is not None
+        }
         if not tracks:
             return None
-        mapped = np.array([self.tag_map[t.tag_id].translation.to_numpy() for t in tracks])
-        live = np.array([t.position for t in tracks])
+        tag_ids = list(tracks)
+        mapped = np.array([self.tag_map[tag_id].translation.to_numpy() for tag_id in tag_ids])
+        live = np.array([tracks[tag_id].position for tag_id in tag_ids])
         keep = consistent(mapped, live, self.config.pair_tolerance_m)
         if not keep:
             return None
-        spreads = np.array([tracks[i].spread for i in keep])
+        used = [tag_ids[i] for i in keep]
+        spreads = np.array([tracks[tag_id].spread for tag_id in used])
         solved = solve_pose(
             mapped[keep],
             live[keep],
-            np.array([tracks[i].yaw for i in keep]),
+            np.array([self._yaw(tag_id, tracks[tag_id].rotation) for tag_id in used]),
             _SPREAD_FLOOR_M / np.maximum(spreads, _SPREAD_FLOOR_M),
             self.config,
         )
         if solved is None:
             return None
         yaw, translation = solved
-        self.used = [tracks[i].tag_id for i in keep]
-        seen = windows[self.used[0]][0].live_to_tag
+        self.used = used
         return Transform(
             translation=Vector3(translation),
             rotation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw)),
-            frame_id=seen.frame_id,
-            child_frame_id=self.tag_map[self.used[0]].frame_id,
+            frame_id=windows[used[0]][0].live_to_tag.frame_id,
+            child_frame_id=self.tag_map[used[0]].frame_id,
             ts=newest,
         )
 
-    def _track(self, tag_id: str, sightings: list[Sighting]) -> _Track | None:
-        """The tag's place in the live frame, None when it has too few sightings or they are too spread."""
-        cfg = self.config
-        if len(sightings) < cfg.min_sightings:
-            return None
-        positions = np.array([s.live_to_tag.translation.to_numpy() for s in sightings])
-        position = np.median(positions, axis=0)
-        spread = float(np.median(np.linalg.norm(positions - position, axis=1)))
-        if spread > cfg.max_position_spread_m:
-            return None
-        yaw = math.nan
-        quats = np.array(
-            [
-                s.live_to_tag.rotation.to_numpy()
-                for s in sightings
-                if s.range_m <= cfg.orientation_range_m
-            ]
-        )
-        if len(quats) >= cfg.min_sightings:
-            rotation = dominant_rotation(
-                quats, cfg.orientation_tolerance_deg, cfg.orientation_share
-            )
-            if rotation is not None:
-                map_to_tag = Rotation.from_quat(self.tag_map[tag_id].rotation.to_numpy())
-                live_to_map = (rotation * map_to_tag.inv()).as_matrix()
-                yaw = math.atan2(live_to_map[1, 0], live_to_map[0, 0])
-        return _Track(tag_id, position, spread, yaw)
+    def _yaw(self, tag_id: str, rotation: Rotation | None) -> float:
+        """The ``live -> map`` yaw a tag's orientation in the live frame gives, nan without one."""
+        if rotation is None:
+            return math.nan
+        map_to_tag = Rotation.from_quat(self.tag_map[tag_id].rotation.to_numpy())
+        live_to_map = (rotation * map_to_tag.inv()).as_matrix()
+        return math.atan2(live_to_map[1, 0], live_to_map[0, 0])

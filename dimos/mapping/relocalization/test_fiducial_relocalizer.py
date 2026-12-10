@@ -19,11 +19,14 @@ from dimos.mapping.relocalization.fiducial_relocalizer import (
     FiducialConfig,
     FiducialRelocalizer,
     Sighting,
+    build_tag_map,
 )
-from dimos.mapping.relocalization.utils import fix_error
+from dimos.mapping.relocalization.utils import fix_error, load_fiducials, save_fiducials
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 UP = np.array([0.0, 0.0, 1.0])
 
@@ -42,14 +45,14 @@ def seen(rng, map_to_tag, camera):
     sight = pose[:3, 3] - camera
     distance = float(np.linalg.norm(sight))
     line = sight / distance
-    far = distance > 2.5
-    lateral, depth, turn_deg = (0.025, 0.03, 6.0) if far else (0.008, 0.008, 3.0)
+    far = distance > 1.5
+    lateral, depth, turn_deg = (0.016, 0.019, 6.0) if far else (0.005, 0.005, 3.0)
     noise = rng.normal(0.0, lateral, 3)
     noise += line * (rng.normal(0.0, depth) - noise @ line)
     rotation = Rotation.from_rotvec(
         rng.normal(0.0, np.radians(turn_deg), 3)
     ) * Rotation.from_matrix(pose[:3, :3])
-    if distance > 3.0 and rng.random() < 0.1:
+    if distance > 1.9 and rng.random() < 0.1:
         # Mirrored about the line of sight
         normal = rotation.as_matrix()[:, 2]
         axis = np.cross(normal, -line)
@@ -69,18 +72,18 @@ def test_three_tags_place_the_map_and_the_one_mapped_wrong_is_left_out():
         child_frame_id="map/v1",
     )
     tags = {
-        "25": wall_tag("25", [0.0, 2.0, 1.0], np.array([1.0, 0.0, 0.0])),
-        "35": wall_tag("35", [4.0, 6.0, 1.2], np.array([0.0, -1.0, 0.0])),
-        "37": wall_tag("37", [6.5, 3.0, 0.9], np.array([-1.0, 0.0, 0.0])),
+        "25": wall_tag("25", [0.0, 1.25, 1.0], np.array([1.0, 0.0, 0.0])),
+        "35": wall_tag("35", [2.5, 3.75, 1.2], np.array([0.0, -1.0, 0.0])),
+        "37": wall_tag("37", [4.0, 1.9, 0.9], np.array([-1.0, 0.0, 0.0])),
     }
     # The map has tag 37 half a meter from where it hangs
-    wrong = {**tags, "37": wall_tag("37", [6.2, 3.4, 0.9], np.array([-1.0, 0.0, 0.0]))}
+    wrong = {**tags, "37": wall_tag("37", [3.7, 2.3, 0.9], np.array([-1.0, 0.0, 0.0]))}
     right_map = FiducialRelocalizer(tags, FiducialConfig())
     wrong_map = FiducialRelocalizer(wrong, FiducialConfig())
 
     # Two seconds of a 30 Hz camera walking through the room
     for frame in range(60):
-        camera = np.array([2.0, 3.0, 0.5]) + frame / 59.0 * np.array([1.5, 1.5, 0.0])
+        camera = np.array([1.25, 1.9, 0.5]) + frame / 59.0 * np.array([0.95, 0.95, 0.0])
         for tag_id, map_to_tag in tags.items():
             detected, distance = seen(rng, map_to_tag, camera)
             sighting = Sighting(100.0 + frame / 30.0, tag_id, truth + detected, distance, 5.0)
@@ -99,3 +102,34 @@ def test_three_tags_place_the_map_and_the_one_mapped_wrong_is_left_out():
     assert distance_error < 0.05
     # Nothing new since, so nothing to solve
     assert wrong_map.solve() is None
+
+
+def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_path):
+    rng = np.random.default_rng(0)
+    tags = {
+        "25": wall_tag("25", [0.0, 1.25, 1.0], np.array([1.0, 0.0, 0.0])),
+        "35": wall_tag("35", [2.5, 3.75, 1.2], np.array([0.0, -1.0, 0.0])),
+    }
+    sightings = []
+    for frame in range(60):
+        camera = np.array([1.25, 1.9, 0.5]) + frame / 59.0 * np.array([0.95, 0.95, 0.0])
+        for tag_id, map_to_tag in tags.items():
+            detected, distance = seen(rng, map_to_tag, camera)
+            sightings.append(Sighting(100.0 + frame / 30.0, tag_id, detected, distance, 5.0))
+    # A tag seen too few times for a pose
+    sightings += [sighting._replace(tag_id="37") for sighting in sightings[:10:2]]
+
+    path = tmp_path / "map.db"
+    with SqliteStore(path=str(path)) as store:
+        store.stream("map_v1_cloud", PointCloud2).append(
+            PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), timestamp=0.0), ts=0.0
+        )
+    built = build_tag_map(sightings, FiducialConfig())
+    save_fiducials(str(path), "map/v1/fiducials", built, dict.fromkeys(built, 0.1))
+
+    loaded = load_fiducials(str(path), "map/v1/fiducials")
+    assert sorted(loaded) == ["25", "35"]
+    for tag_id, pose in loaded.items():
+        assert pose.frame_id == "map/v1"
+        assert (pose.translation - tags[tag_id].translation).length() < 0.02
+        assert np.degrees(pose.rotation.angle_to(tags[tag_id].rotation)) < 5.0

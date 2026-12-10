@@ -19,7 +19,7 @@ On a recording: ``dimos --replay-db <recording> run replay m20-fiducials``.
 
 from dimos.perception.fiducial.detector import FiducialDetector
 
-M20_TAG_SIZE_M = 0.16
+M20_TAG_SIZE_M = 0.10
 
 m20_fiducials = FiducialDetector.blueprint(tag_size_m=M20_TAG_SIZE_M).remappings(
     [

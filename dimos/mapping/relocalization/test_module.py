@@ -727,7 +727,7 @@ def _tags(poses, frame_id, ts):
 def test_tags_replace_a_wrong_fix_whole_then_ease_it_and_keep_lidar_out(module, tmp_path):
     from dimos.memory.store.sqlite import SqliteStore
 
-    tag = Transform(translation=Vector3(0.2, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
+    tag = Transform(translation=Vector3(-0.9, 0.3, 0.4), frame_id="map/v1", child_frame_id="tag_25")
     path = tmp_path / "tagged.db"
     with SqliteStore(path=str(path)) as store:
         store.stream("map_v1_cloud", PointCloud2).append(
