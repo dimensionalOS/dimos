@@ -30,8 +30,10 @@ logger = setup_logger()
 _STILL_IN_USE = re.compile(r"Cannot delete path '([^']+)'")
 
 
-def nix_build_out_link(build_command: str, cwd: str | Path) -> Path | None:
+def nix_build_out_link(build_command: str, cwd: str | Path | None) -> Path | None:
     """The out link a `nix build` command writes, or None if it isn't one or writes none."""
+    if cwd is None:
+        return None
     try:
         words = shlex.split(build_command)
     except ValueError:

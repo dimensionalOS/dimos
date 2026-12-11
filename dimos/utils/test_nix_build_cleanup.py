@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
 import os
 from pathlib import Path
 import shutil
@@ -22,28 +23,18 @@ import pytest
 
 from dimos.utils.nix_build_cleanup import built_path, free_replaced_build, nix_build_out_link
 
+# Plain store files, not derivations: nothing runs a builder, so a build sandbox can't break it.
 _BUILDS = """
 { nonce, version }:
 let
-  leaf = name: derivation {
-    name = "${name}-${nonce}";
-    system = builtins.currentSystem;
-    builder = "/bin/sh";
-    args = [ "-c" "echo ${name} > $out" ];
-  };
-  top = name: deps: derivation {
-    name = "${name}-${nonce}";
-    system = builtins.currentSystem;
-    builder = "/bin/sh";
-    args = [ "-c" "echo ${builtins.concatStringsSep " " deps} > $out" ];
-  };
-  aa = leaf "only-old";
-  bb = leaf "shared-elsewhere";
-  dd = leaf "kept-by-new";
+  file = name: text: builtins.toFile "${name}-${nonce}" text;
+  aa = file "only-old" "a";
+  bb = file "shared-elsewhere" "b";
+  dd = file "kept-by-new" "d";
 in {
-  build = if version == "old" then top "build-old" [ aa bb dd ] else top "build-new" [ dd ];
-  other = top "other-user" [ bb ];
-  unrelated = leaf "never-needed";
+  build = if version == "old" then file "build-old" "${aa} ${bb} ${dd}" else file "build-new" "${dd}";
+  other = file "other-user" "${bb}";
+  unrelated = file "never-needed" "c";
 }
 """
 
@@ -55,15 +46,27 @@ def test_out_link_of_a_build_command(tmp_path: Path) -> None:
     assert nix_build_out_link("cargo build --release", tmp_path) is None
 
 
+@pytest.fixture
+def made(tmp_path: Path) -> Iterator[list[str]]:
+    """Store paths the test makes; deleted with their closures afterwards."""
+    paths: list[str] = []
+    yield paths
+    for link in tmp_path.iterdir():
+        if link.is_symlink():
+            link.unlink()
+    alive = [path for path in paths if os.path.exists(path)]
+    subprocess.run(["nix", "store", "delete", "--recursive", *alive], capture_output=True)
+
+
 @pytest.mark.skipif(shutil.which("nix") is None, reason="needs nix")
-def test_rebuild_frees_only_what_the_old_build_alone_used(tmp_path: Path) -> None:
+def test_rebuild_frees_only_what_the_old_build_alone_used(tmp_path: Path, made: list[str]) -> None:
     expr = tmp_path / "builds.nix"
     expr.write_text(_BUILDS)
     nonce = uuid.uuid4().hex[:12]
 
     def build(attr: str, version: str, link: str | None) -> str:
         where = ["--out-link", str(tmp_path / link)] if link else ["--no-link"]
-        return subprocess.run(
+        path = subprocess.run(
             [
                 "nix",
                 "build",
@@ -83,6 +86,8 @@ def test_rebuild_frees_only_what_the_old_build_alone_used(tmp_path: Path) -> Non
             capture_output=True,
             text=True,
         ).stdout.strip()
+        made.append(path)
+        return path
 
     def dependency(build_path: str, name: str) -> str:
         return next(word for word in Path(build_path).read_text().split() if name in word)
