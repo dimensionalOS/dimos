@@ -14,6 +14,7 @@
 
 """After a `nix build` replaces `result`, delete what only the old build used."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -39,6 +40,19 @@ def free_old_build(old: str | None, new: str | None) -> None:
         )
         for path in (old, new)
     )
+    # The old build's other outputs (e.g. crate2nix's -lib) refer to it, so they go too.
+    shown = json.loads(
+        subprocess.run(["nix", "derivation", "show", old], capture_output=True, text=True).stdout
+        or "{}"
+    )
+    # Newer nix wraps them in "derivations"; older nix keys them by full path at the top.
+    for drv_path, drv in shown.get("derivations", shown).items():
+        old_closure.add(os.path.join(os.path.dirname(old), drv_path))
+        old_closure.update(
+            os.path.join(os.path.dirname(old), out["path"])
+            for out in drv["outputs"].values()
+            if "path" in out
+        )
     doomed = old_closure - new_closure
     # One path per call: a path's users must go first, so repeat until a pass deletes nothing.
     while doomed:
