@@ -461,18 +461,14 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
         ]
 
     def _publish_tf(self, msg: PoseStamped) -> None:
-        self._publish_from_odom(msg)
-
-    def _publish_from_odom(self, msg: PoseStamped) -> bool:
-        """joint_state, odometry and tf from one odom pose. False for an invalid pose."""
+        """joint_state, odometry and tf from one odom pose; an invalid pose publishes nothing."""
         measured = self._odometry_from_pose(msg)
         if measured is None:
-            return False
+            return
         odometry, rated = measured
         self._publish_from_odometry(odometry, rated)
         # Every pose goes out, even one with no interval to rate a twist from.
         self.odometry.publish(odometry)
-        return True
 
     def _odometry_from_pose(self, msg: PoseStamped) -> tuple[Odometry, bool] | None:
         """One odom pose as odometry, and whether its twist was measured. None for an invalid pose."""

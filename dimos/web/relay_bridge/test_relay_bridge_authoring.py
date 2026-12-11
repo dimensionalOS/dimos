@@ -191,7 +191,6 @@ def test_config_accepts_runtime_specs_by_identity_and_crosses_the_pipe() -> None
 def test_authored_specs_drive_generated_port(monkeypatch) -> None:
     blueprint = cockpit(channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1")])
     module, clients = start_authored(monkeypatch, blueprint, wire=("nav_path",))
-    module._min_interval = {"nav_path": 0.0}  # frames never wait on the maxHz gate
     try:
         nav = transport_of(module, "nav_path")
         nav.publish(_NAV_PATH)
@@ -230,8 +229,6 @@ def test_two_jpeg_channels_use_independent_quality(monkeypatch) -> None:
         ],
     )
     module, clients = start_authored(monkeypatch, blueprint, wire=("color_image", "rear_cam"))
-    # Frames never wait on the maxHz gate.
-    module._min_interval = {"color_image": 0.0, "rear_cam": 0.0}
     try:
         qualities: list[int] = NotifyingList()
         real = Image.to_jpeg_bytes
@@ -307,11 +304,9 @@ def test_lcm_channel_ships_lcm_encode_bytes(monkeypatch) -> None:
 
 
 def test_encoder_failure_is_isolated_and_rate_limited(monkeypatch) -> None:
+    bad_channel = Channel("bad_path", NavPath, encoding="boom.rbm.v1")
     blueprint = cockpit(
-        channels=[
-            Channel("bad_path", NavPath, encoding="boom.rbm.v1"),
-            Channel("target_pose", PoseStamped, encoding="pose.json.v1"),
-        ]
+        channels=[bad_channel, Channel("target_pose", PoseStamped, encoding="pose.json.v1")]
     )
     module, clients = start_authored(monkeypatch, blueprint, wire=("bad_path", "target_pose"))
     try:
@@ -331,10 +326,9 @@ def test_encoder_failure_is_isolated_and_rate_limited(monkeypatch) -> None:
         push(module, clients[0], Subs(chs=["bad_path", "target_pose"], n=1))
         bad, pose = transport_of(module, "bad_path"), transport_of(module, "target_pose")
         wait_for(lambda: bad.subscribers and pose.subscribers)
-        # Drop the input rate gates so every publish reaches the encoder.
-        module._min_interval = {"bad_path": 0.0, "target_pose": 0.0}
         for _ in range(3):
             bad.publish(_NAV_PATH)
+            clock[0] += 1.0 / bad_channel.max_hz  # the next publish is due at the input rate gate
         pose.publish(PoseStamped(ts=2.0, position=[1.0, 2.0, 0.0], orientation=[0, 0, 0, 1]))
         wait_for(lambda: clients[0].frames)
         # The healthy channel flows; the broken one drops every sample.

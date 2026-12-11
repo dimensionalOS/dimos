@@ -80,25 +80,10 @@ async def watch_robot(viewer: RelayClient, robot_id: str, chs: Sequence[str]) ->
 
 
 async def take_teleop(viewer: RelayClient) -> None:
-    """arm_teleop over the viewer's reliable control stream: one request, then its grant."""
+    """Take the robot's teleop lease over the viewer's reliable control stream: one request, then its grant."""
     viewer.send_control(TeleopStart())
     while not isinstance(await viewer._session.control_msgs.get(), TeleopStarted):
         pass
-
-
-async def arm_teleop(viewer: RelayClient, timeout: float = 10.0) -> None:
-    """Acquire the robot's teleop lease (retrying: the Python viewer's control
-    plane is datagrams, so the teleop_started ack can be lost)."""
-    deadline = time.monotonic() + timeout
-    while True:
-        viewer.send_control(TeleopStart())
-        msg = await next_control(viewer, 0.5)
-        while msg is not None and not isinstance(msg, TeleopStarted):
-            msg = await next_control(viewer, 0.5)
-        if isinstance(msg, TeleopStarted):
-            return
-        if time.monotonic() >= deadline:
-            raise TimeoutError(f"teleop lease not granted within {timeout} s")
 
 
 async def wait_subs(
