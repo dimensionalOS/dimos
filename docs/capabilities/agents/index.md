@@ -8,6 +8,8 @@ To integrate with a running system, see the [Python agent runtime](/docs/usage/a
 
 ## Architecture
 
+The built-in agent runs as a native dimOS module. Its skills can read camera images, query spatial memory, and control the robot.
+
 <details>
 <summary>Pikchr</summary>
 
@@ -124,11 +126,14 @@ class MySkillContainer(Module):
 
 ## MCP
 
-`McpServer` discovers `@skill` methods on the modules in a running blueprint. An external MCP client or the `dimos mcp` CLI can list and call those tools. Add `Agent` if you want the built-in LangGraph agent to call them.
+External clients and the built-in agent can share one MCP server.
+
+* `McpServer` exposes the methods annotated with `@skill` as MCP tools. Any external client can connect to the server to use the MCP tools.
+* `Agent` has a LangGraph LLM which calls MCP tools from `McpServer`.
 
 The [v0.0.16 example](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/demos/stress_test_blueprint.py#L20-L27) pairs `StressTestModule` with `McpServer`. It uses no robot hardware or LLM. Its [integration test](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/test_mcp_integration.py#L149-L153) calls `ping` and checks that it returns `"pong"`.
 
-With that example running locally:
+Run `dimos run demo-mcp-stress-test` in one terminal and use the CLI from a second terminal.
 
 ```bash
 dimos mcp list-tools                                # List available skills
