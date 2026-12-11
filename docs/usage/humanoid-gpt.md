@@ -12,6 +12,8 @@ dimos --simulation mujoco --transport zenoh run unitree-g1-sonic-wbc --choice ba
 
 The existing blueprint name is retained for compatibility; `policy=sonic` remains the default. Model installation is explicit, uses a pinned upstream revision and checks SHA-256 before installation. It includes the released Transformer and MLP trackers, walking policy and sample walking clip. Startup performs no downloads. `dimos-humanoid-gpt-models --check` verifies the installed assets.
 
+Both policy choices include the head and two wrist cameras in simulation, with separate optical frames and recording streams (`color_image`, `main/left_wrist_image`, `main/right_wrist_image`). Each requests 640×480 at 10 Hz with one renderer; busy renderers drop frames instead of accumulating work. The wrist cameras use nominal 20 g, 25×25×20 mm housings mounted above the grippers, looking along wrist +x. These are simulation assumptions, not measured physical camera calibration. The real USB camera configuration is unchanged; its extrinsics still require measurement.
+
 ## Operator controls
 
 | Control | Action |

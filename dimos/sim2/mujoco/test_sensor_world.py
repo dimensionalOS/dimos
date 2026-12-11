@@ -216,3 +216,27 @@ def test_only_a_camera_view_loads_the_textures_and_a_lidar_still_sees_the_textur
     assert distance[0] == pytest.approx(2.0)
     with pytest.raises(ValueError, match="open a camera view"):
         lidar.render("eye", 32, 24)
+
+
+def test_robot_camera_excludes_its_housing_but_keeps_its_gripper_visible(tmp_path: Path) -> None:
+    scene = tmp_path / "robot-camera.xml"
+    scene.write_text("""<mujoco><worldbody><body name="robot/base">
+      <geom name="torso" type="box" size=".1 .1 .1"/>
+      <body name="robot/housing" pos=".2 0 0">
+        <geom name="housing" type="box" size=".01 .01 .01"/>
+        <site name="robot/optical"/>
+      </body>
+      <body name="robot/hand" pos=".2 0 1">
+        <geom name="gripper" type="box" size=".05 .05 .05"/>
+      </body>
+    </body></worldbody></mujoco>""")
+    view = cast(
+        "MujocoView", open_view(scene, ["robot"], SensorMount("camera", "robot/optical", "eye"))
+    )
+    try:
+        model = view.model
+        assert model.geom_group[model.geom("housing").id] > 2
+        assert model.geom_group[model.geom("gripper").id] <= 2
+        assert model.geom_group[model.geom("torso").id] <= 2
+    finally:
+        view.close()

@@ -189,9 +189,29 @@ def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
     sensors = (
         autoconnect(
             on_mount(
-                SimCamera.blueprint(attached_to=body.mounts.camera.name),
+                SimCamera.blueprint(attached_to=body.mounts.camera.name, views=1),
                 body.mounts.camera,
                 shared={"color_image", "camera_info"},
+            ),
+            *(
+                on_mount(
+                    SimCamera.blueprint(
+                        attached_to=getattr(body.mounts, f"{side}_wrist_camera").name,
+                        # Small nominal USB camera housing; physical mass/extrinsics
+                        # still require measurement. Keep one renderer per camera.
+                        mass_kg=0.02,
+                        size_m=(0.025, 0.025, 0.02),
+                        views=1,
+                    ).remappings(
+                        [
+                            (SimCamera, "color_image", f"{side}_wrist_image"),
+                            (SimCamera, "camera_info", f"{side}_wrist_camera_info"),
+                        ]
+                    ),
+                    getattr(body.mounts, f"{side}_wrist_camera"),
+                    shared={f"{side}_wrist_image", f"{side}_wrist_camera_info"},
+                )
+                for side in ("left", "right")
             ),
             on_mount(
                 LivoxSim.blueprint(attached_to=body.mounts.lidar.name),

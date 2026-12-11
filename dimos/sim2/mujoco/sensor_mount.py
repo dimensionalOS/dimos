@@ -13,6 +13,7 @@
 # limitations under the License.
 
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -33,7 +34,9 @@ class SensorMount:
     fovy: float = 60.0
 
 
-def mount_sensor(spec: mujoco.MjSpec, sensor: SensorMount) -> None:
+def mount_sensor(
+    spec: mujoco.MjSpec, sensor: SensorMount, frame_paths: Mapping[str, str] | None = None
+) -> None:
     frame = sensor.frame_id
     # A lidar or imu named as a site the world already has reads that site, so there is nothing to place.
     if (
@@ -45,6 +48,12 @@ def mount_sensor(spec: mujoco.MjSpec, sensor: SensorMount) -> None:
     if frame != "world":
         site_name = resolved([s.name for s in spec.sites], frame)
         body_name = resolved([b.name for b in spec.bodies], frame)
+        # A hardware mount's TF alias need not occur in its composed prim path.
+        # Repeated camera_optical leaves cannot be resolved by suffix alone.
+        if frame_paths and frame in frame_paths:
+            path = frame_paths[frame]
+            site_name = resolved([s.name for s in spec.sites], path) or site_name
+            body_name = resolved([b.name for b in spec.bodies], path) or body_name
         site = spec.site(site_name) if site_name else None
         body = spec.body(body_name) if body_name else None
         if site is not None:

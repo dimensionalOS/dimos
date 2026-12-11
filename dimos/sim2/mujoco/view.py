@@ -39,6 +39,7 @@ from dimos.sim2.mujoco.renders import RenderProcess, RenderQuality, Renders
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.world import USD_SUFFIXES, compile_world
 from dimos.sim2.sim import WORLD, Entity, WorldMirror
+from dimos.utils.usd_utils.frames import world_frame_prims
 
 # Standard gravity in world axes (z up): an accelerometer at rest reads its negative.
 _GRAVITY = np.array([0.0, 0.0, -9.81])
@@ -76,7 +77,7 @@ class MujocoView:
         elif stage is not None:
             _textured_materials_win(spec)
         if mount is not None:
-            mount_sensor(spec, mount)
+            mount_sensor(spec, mount, world_frame_prims(stage) if stage is not None else None)
         self._tone_map = (
             (quality.tone_map or stage_tone_map(Path(scene)))
             if stage is not None and self._draws
@@ -108,14 +109,12 @@ class MujocoView:
         self._renders: Renders | RenderProcess | None = None
         self._previous: dict[str, tuple[float, NDArray[np.float64]]] = {}
         self._offsets: dict[int, tuple[NDArray[np.float64], Rotation]] = {}
-        carrier = (
-            None if mount is None or mount.kind != "camera" else self._robot_of(mount.frame_id)
-        )
-        if carrier is not None and self._root(carrier) >= 0:
-            # A camera inside its robot sees none of it, and MuJoCo would draw every triangle of it behind the lens.
-            carried = set(self._under(self._root(carrier)))
-            hidden = [g for g in range(self.model.ngeom) if self.model.geom_bodyid[g] in carried]
-            self.model.geom_group[hidden] = _HIDDEN_GROUP
+        if mount is not None and mount.kind == "camera":
+            # The lens is inside its housing. Hide only that body, so wrist cameras
+            # still see the grippers and head cameras still see the robot's arms.
+            camera_body = self.model.cam_bodyid[self.model.camera(mount.name).id]
+            if camera_body != 0:
+                self.model.geom_group[self.model.geom_bodyid == camera_body] = _HIDDEN_GROUP
 
     @property
     def time(self) -> float:

@@ -36,6 +36,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1PositionCoordinator
+from dimos.sim2.camera import SimCamera
 from dimos.teleop.webxr.controller_types import Buttons
 
 
@@ -265,3 +266,34 @@ def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(mon
         assert bp.remapping_map[(name, "camera_info")] == f"{name}_camera_info"
         assert f"{name}_image" in recorder.kwargs["poseless_streams"]
         assert parsed.module_configs[name]["transform"] is None
+
+
+@pytest.mark.parametrize("policy", ["sonic", "humanoid_gpt"])
+def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
+    monkeypatch, mocker, policy
+):
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
+        "unitree_g1_sonic_wbc"
+    ].solidify(choices={"backend": "mujoco", "policy": policy})
+    cameras = tuple(atom for atom in bp.active_blueprints if atom.module is SimCamera)
+    assert len(cameras) == 3
+    optical_frames = {SimCamera.frame_ids_of(atom)["camera_optical"] for atom in cameras}
+    assert optical_frames == {
+        f"main/{mount}/camera_optical"
+        for mount in ("camera", "left_wrist_camera", "right_wrist_camera")
+    }
+    outputs = {bp.remapping_map.get((atom.name, "color_image"), "color_image") for atom in cameras}
+    recorder = next(
+        atom for atom in bp.active_blueprints if atom.module.__name__ == "G1SonicRecorder"
+    )
+    assert outputs == {
+        bp.remapping_map.get((recorder.name, port), port)
+        for port in ("color_image", "left_wrist_image", "right_wrist_image")
+    }
+    assert (
+        len({bp.remapping_map.get((atom.name, "camera_info"), "camera_info") for atom in cameras})
+        == 3
+    )

@@ -80,6 +80,10 @@ def g1_dex1_usd() -> UsdModel:
         )
         mount = pxr.UsdGeom.Xform.Define(stage, f"{path}/dex1_mount")
         mount.AddTranslateOp().Set((0.0415, 0, 0))
+        # Simulation placement above the gripper, looking along wrist +x. This is
+        # a nominal mount, not a measured extrinsic for the physical USB cameras.
+        camera = pxr.UsdGeom.Xform.Define(stage, f"{path}/wrist_camera_mount")
+        camera.AddTranslateOp().Set((0.035, 0, 0.045))
     return UsdModel.from_layer(layer.ExportToString(), source_path=model.source_path)
 
 
@@ -93,4 +97,6 @@ class G1Dex1BodySim(G1BodySim):
         *G1BodySim.mounts,
         left_hand=f"{wrist_path('left')}/dex1_mount",
         right_hand=f"{wrist_path('right')}/dex1_mount",
+        left_wrist_camera=f"{wrist_path('left')}/wrist_camera_mount",
+        right_wrist_camera=f"{wrist_path('right')}/wrist_camera_mount",
     )
