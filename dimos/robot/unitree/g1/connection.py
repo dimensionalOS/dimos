@@ -103,7 +103,7 @@ class G1ConnectionConfig(ConnectionConfig):
     command_ttl_s: float = Field(default=_COMMAND_TTL_S, gt=0.0)
     # In m/s. A turn with less linear speed than this is in place.
     in_place_max_linear: float = Field(default=0.08, ge=0.0)
-    in_place_turn_floor: float = Field(default=0.9, ge=0.0)  # rad/s, slower ones only flex the legs
+    in_place_turn_floor: float = Field(default=0.5, ge=0.0)  # rad/s, slower ones only flex the legs
     state_poll_hz: float = Field(default=5.0, gt=0.0)
     state_max_age_s: float = Field(default=0.5, gt=0.0)  # older state closes the velocity gate
     transition_timeout_s: float = Field(default=10.0, gt=0.0)
