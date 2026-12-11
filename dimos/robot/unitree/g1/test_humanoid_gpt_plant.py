@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import mujoco
 import numpy as np
 import pytest
+
+mujoco = pytest.importorskip("mujoco")
+pytest.importorskip("pxr")
 
 from dimos.control.humanoid_gpt.constants import TORQUE_LIMIT
 from dimos.robot.assets.model import UsdModel
