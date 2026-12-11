@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import psutil
 
@@ -42,6 +42,8 @@ class ProcessStats:
     num_fds: int = 0
     io_read_bytes: int = 0
     io_write_bytes: int = 0
+    cpu_core: int | None = None
+    cpu_affinity: list[int] | None = None
 
 
 def _get_process(pid: int) -> psutil.Process:
@@ -103,7 +105,7 @@ class ProcStats(TypedDict):
     num_fds: int
 
 
-def _collect_proc(proc: psutil.Process) -> ProcStats:
+def _collect_proc(proc: psutil.Process, child_count: int | None = None) -> ProcStats:
     """Collect thread/children/fd counts. Call inside oneshot()."""
     try:
         fds = proc.num_fds()
@@ -111,7 +113,7 @@ def _collect_proc(proc: psutil.Process) -> ProcStats:
         fds = 0
     return ProcStats(
         num_threads=proc.num_threads(),
-        num_children=len(proc.children(recursive=True)),
+        num_children=len(proc.children(recursive=True)) if child_count is None else child_count,
         num_fds=fds,
     )
 
@@ -125,39 +127,67 @@ class ChildProcessStats:
     cpu_percent: float
 
 
-def collect_children_stats(pid: int) -> list[ChildProcessStats]:
+def collect_children_stats(
+    pid: int, child_pids: list[int] | None = None
+) -> list[ChildProcessStats]:
     """Return per-child CPU stats for all direct children of pid."""
     result: list[ChildProcessStats] = []
-    try:
-        proc = _get_process(pid)
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return result
-    for child in proc.children(recursive=False):
+    if child_pids is None:
         try:
-            child_proc = _get_process(child.pid)
+            child_pids = [child.pid for child in _get_process(pid).children(recursive=False)]
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return result
+    for child_pid in child_pids:
+        try:
+            child_proc = _get_process(child_pid)
             name = child_proc.name()
             cpu = child_proc.cpu_percent(interval=None)
-            result.append(ChildProcessStats(pid=child.pid, name=name, cpu_percent=cpu))
+            result.append(ChildProcessStats(pid=child_pid, name=name, cpu_percent=cpu))
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
     return result
 
 
-def collect_process_stats(pid: int) -> ProcessStats:
+def collect_process_stats(pid: int, *, child_count: int | None = None) -> ProcessStats:
     """Collect resource stats for a single process by PID."""
     try:
         proc = _get_process(pid)
         with proc.oneshot():
             cpu = _collect_cpu(proc)
             io = _collect_io(proc)
-            proc_stats = _collect_proc(proc)
+            proc_stats = _collect_proc(proc, child_count)
             rss = proc.memory_info().rss
         pss = _collect_pss(pid)
-        return ProcessStats(pid=pid, alive=True, rss=rss, pss=pss, **cpu, **io, **proc_stats)
+        return ProcessStats(
+            pid=pid,
+            alive=True,
+            rss=rss,
+            pss=pss,
+            cpu_core=_optional_cpu(proc, "cpu_num"),
+            cpu_affinity=_optional_cpu(proc, "cpu_affinity"),
+            **cpu,
+            **io,
+            **proc_stats,
+        )
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         _proc_cache.pop(pid, None)
         _collect_pss.cache.pop((pid,), None)
         return ProcessStats(pid=pid, alive=False)
+
+
+def _optional_cpu(proc: psutil.Process, method: str) -> Any:
+    """Scheduling placement where supported; null is different from CPU 0."""
+    try:
+        return getattr(proc, method)()
+    except (AttributeError, NotImplementedError, psutil.Error):
+        return None
+
+
+@dataclass(frozen=True)
+class CoordinatorStats(ProcessStats):
+    """Host observations sampled by the coordinator, never a control worker."""
+
+    system: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -166,5 +196,28 @@ class WorkerStats(ProcessStats):
 
     worker_id: int = -1
     modules: list[str] = field(default_factory=list)
+    module_instances: list[str] = field(default_factory=list)
     dedicated: bool = False
     children: list[ChildProcessStats] = field(default_factory=list)
+
+
+def process_tree() -> dict[int, list[int]]:
+    """One OS process-list scan per sample, shared by every monitored worker."""
+    tree: dict[int, list[int]] = {}
+    for process in psutil.process_iter(["pid", "ppid"]):
+        parent = process.info.get("ppid")
+        if parent is not None:
+            tree.setdefault(parent, []).append(process.pid)
+    return tree
+
+
+def descendant_count(tree: dict[int, list[int]], pid: int) -> int:
+    """Count descendants without rescanning the OS; tolerate a recycled PID cycle."""
+    seen = {pid}
+    pending = list(tree.get(pid, []))
+    while pending:
+        child = pending.pop()
+        if child not in seen:
+            seen.add(child)
+            pending.extend(tree.get(child, []))
+    return len(seen) - 1

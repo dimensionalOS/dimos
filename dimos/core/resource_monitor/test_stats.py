@@ -14,7 +14,13 @@
 
 import os
 
-from dimos.core.resource_monitor.stats import collect_process_stats
+import psutil
+
+from dimos.core.resource_monitor.stats import (
+    collect_children_stats,
+    collect_process_stats,
+    descendant_count,
+)
 
 
 def test_collect_process_stats_reports_rss() -> None:
@@ -22,3 +28,13 @@ def test_collect_process_stats_reports_rss() -> None:
 
     assert stats.alive
     assert stats.rss > 0
+
+
+def test_shared_process_tree_avoids_per_worker_scans(monkeypatch) -> None:
+    def forbidden(*args, **kwargs):
+        raise AssertionError("must reuse the monitor's process tree")
+
+    monkeypatch.setattr(psutil.Process, "children", forbidden)
+    assert collect_process_stats(os.getpid(), child_count=7).num_children == 7
+    assert collect_children_stats(os.getpid(), []) == []
+    assert descendant_count({1: [2, 3], 2: [4], 4: [1]}, 1) == 3

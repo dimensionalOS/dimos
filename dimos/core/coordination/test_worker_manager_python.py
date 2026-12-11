@@ -95,6 +95,9 @@ def test_runs_do_not_share_module_rpcs(each_transport, deployment, instance_name
                 proxy = getattr(manager, deployment)(SimpleModule, config, kwargs)
             cleanup.callback(proxy.stop_rpc_client)
             proxies.append(proxy)
+            assert [name for w in manager.workers for name in w.module_instances] == [
+                instance_name or "SimpleModule"
+            ]
         first, second = proxies
 
         assert first.remote_name != second.remote_name

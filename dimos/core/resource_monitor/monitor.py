@@ -21,10 +21,14 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from dimos.core.resource import Resource
 from dimos.core.resource_monitor.stats import (
+    CoordinatorStats,
     WorkerStats,
     collect_children_stats,
     collect_process_stats,
+    descendant_count,
+    process_tree,
 )
+from dimos.core.resource_monitor.system import SystemSampler
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -72,6 +76,7 @@ class StatsMonitor(Resource):
     ) -> None:
         self._worker_source = worker_source
         self._interval = interval
+        self._system = SystemSampler()
         self._coordinator_pid = coordinator_pid or os.getpid()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -108,14 +113,22 @@ class StatsMonitor(Resource):
                 logger.error("StatsMonitor collection failed", exc_info=True)
 
     def _collect_and_log(self) -> None:
-        coordinator = collect_process_stats(self._coordinator_pid)
+        tree = process_tree()
+        coordinator = CoordinatorStats(
+            **asdict(
+                collect_process_stats(
+                    self._coordinator_pid, child_count=descendant_count(tree, self._coordinator_pid)
+                )
+            ),
+            system=self._system.sample(),
+        )
 
         worker_stats: list[WorkerStats] = []
         for w in self._worker_source.workers:
             pid = w.pid
             if pid is not None:
-                ps = collect_process_stats(pid)
-                children = collect_children_stats(pid)
+                ps = collect_process_stats(pid, child_count=descendant_count(tree, pid))
+                children = collect_children_stats(pid, tree.get(pid, []))
                 ps_dict = asdict(ps)
                 ps_dict["cpu_percent"] += sum(c.cpu_percent for c in children)
                 worker_stats.append(
@@ -123,6 +136,7 @@ class StatsMonitor(Resource):
                         **ps_dict,
                         worker_id=w.worker_id,
                         modules=w.module_names,
+                        module_instances=getattr(w, "module_instances", []),
                         dedicated=w.dedicated,
                         children=children,
                     )
@@ -134,6 +148,7 @@ class StatsMonitor(Resource):
                         alive=False,
                         worker_id=w.worker_id,
                         modules=w.module_names,
+                        module_instances=getattr(w, "module_instances", []),
                         dedicated=w.dedicated,
                     )
                 )

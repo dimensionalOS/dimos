@@ -192,6 +192,7 @@ class PythonWorker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
+        self._module_instance_names: dict[int, str] = {}
         self._reserved: int = 0
         self._process: Any = None
         self._conn: Connection | None = None
@@ -235,6 +236,11 @@ class PythonWorker:
             assert actor._cls is not None
             names.append(actor._cls.__name__)
         return names
+
+    @property
+    def module_instances(self) -> list[str]:
+        """Exact deployed identities; class names cannot distinguish two cameras."""
+        return list(self._module_instance_names.values())
 
     def reserve_slot(self) -> None:
         """Reserve a slot so _select_worker() sees the pending load."""
@@ -281,6 +287,9 @@ class PythonWorker:
             actor.set_ref(actor).result()
 
             self._modules[module_id] = actor
+            self._module_instance_names[module_id] = (
+                kwargs.get("instance_name") or module_class.__name__
+            )
             logger.info(
                 "Deployed module.",
                 module=module_class.__name__,
@@ -311,6 +320,7 @@ class PythonWorker:
                         raise RuntimeError(f"Failed to undeploy module: {response.error}")
 
         self._modules.pop(module_id, None)
+        self._module_instance_names.pop(module_id, None)
 
     def suppress_console(self) -> None:
         if self._conn is None:
@@ -363,6 +373,7 @@ class PythonWorker:
             self._process.close()
             self._process = None
         self._modules.clear()
+        self._module_instance_names.clear()
         self._reserved = 0
 
 
