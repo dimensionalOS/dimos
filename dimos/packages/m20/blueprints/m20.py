@@ -499,7 +499,7 @@ _m20_sim = autoconnect(
         odom_frame=f"{_SPAWN.name}/{MAP_FRAME}",
         base_frame=f"{_SPAWN.name}/{constants.BASE_FRAME}",
     ),
-).global_config(n_workers=9)
+)
 
 m20 = autoconnect(
     ChoiceAtom(

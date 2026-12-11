@@ -80,7 +80,8 @@ class M20Walker(Module):
         self._body_from_imu = Rotation.identity()
 
     async def main(self) -> AsyncIterator[None]:
-        path = self.config.policy or await asyncio.to_thread(_policy_path)
+        policy = self.config.policy
+        path = policy if policy is not None else await asyncio.to_thread(_policy_path)
         self._body_from_imu = await asyncio.to_thread(self._imu_rotation)
         self._policy = await asyncio.to_thread(M20Policy, path)
         walking = asyncio.create_task(self._walk())

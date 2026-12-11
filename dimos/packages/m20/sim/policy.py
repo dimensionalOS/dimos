@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
-import onnxruntime as ort  # type: ignore[import-untyped]
+import onnxruntime as ort
 
 LEGS = ("fl", "fr", "hl", "hr")
 # The policy's joints in its own order, as the M20's USD names them less "_joint": the legs' first, then the wheels.
