@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -127,8 +128,21 @@ def _read_version(pyproject: Path) -> tuple[bool, str | None]:
 
 
 def git(dimos_dir: Path, *args: str) -> str | None:
+    executable = shutil.which("git")
+    if executable is None:
+        return None
     try:
-        done = subprocess.run(["git", "-C", str(dimos_dir), *args], capture_output=True, text=True)
+        # macOS fork can hold the GIL while waiting for dyld's atfork lock;
+        # a concurrent USD import holds that lock while reacquiring the GIL.
+        # An absolute executable and close_fds=False select Python's posix_spawn
+        # path. Python-created descriptors remain non-inheritable (CLOEXEC).
+        # There is no cwd/preexec_fn/session change that would force fork here.
+        done = subprocess.run(
+            [executable, "-C", str(dimos_dir), *args],
+            capture_output=True,
+            text=True,
+            close_fds=sys.platform != "darwin",
+        )
     except OSError:
         return None
     # only the end is stripped: git status starts an unstaged change's line with a space (` M path`)
