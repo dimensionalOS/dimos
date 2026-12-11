@@ -450,7 +450,9 @@ class G1WholeBodyConnection(ConnectionModule):
                 "Soft-start: full damping now, stiffness ramping in",
                 duration_seconds=duration,
             )
-        scale = min(1.0, (now - self._soft_start_t0) / duration)
+        # The writer thread reads its clock before taking the lock, so the first
+        # frame can predate the ramp start; never let that go negative.
+        scale = max(0.0, min(1.0, (now - self._soft_start_t0) / duration))
         if scale >= 1.0 and not self._soft_start_done:
             self._soft_start_done = True
             logger.info("Soft-start complete - full commanded stiffness")
