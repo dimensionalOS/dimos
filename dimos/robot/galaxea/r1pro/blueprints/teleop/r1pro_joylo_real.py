@@ -65,7 +65,8 @@ def make_joylo_real(
 
     Args:
         teleop_source: With webxr, the device that moves the arms at start.
-        impedance: The arms follow the leaders as springs, through the WIM node.
+        impedance: The arms follow their targets as springs, through the WIM node:
+            the leaders', or with webxr the headset's.
         arm_driver: With impedance, the r1pro-control driver moves the arms and the
             torso instead, over Zenoh; HDAS keeps the grippers and the chassis.
         arm_rate: Fastest each arm joint follows its target at start, in rad/s.

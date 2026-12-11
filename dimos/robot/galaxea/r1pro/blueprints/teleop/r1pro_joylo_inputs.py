@@ -51,6 +51,7 @@ from dimos.robot.galaxea.r1pro.joylo_module import R1ProJoylo
 from dimos.robot.galaxea.r1pro.leader import R1ProLeaderConnection
 from dimos.robot.galaxea.r1pro.teleop_coordinator import (
     R1ProTeleopCoordinator,
+    R1ProTeleopMotorCoordinator,
     TeleopSource,
     shared_teleop_tasks,
 )
@@ -200,7 +201,8 @@ def _control_blueprint(
         joylo: R1ProJoylo's settings.
         motion_limits: The coordinator's named speed groups.
         velocity_limits: Per-joint trajectory speeds, in rad/s.
-        arm_impedance: Optional arm task for the simulated motor-command connection.
+        arm_impedance: The arm spring task. With it the coordinator sends one motor
+            command, and the spring follows the leaders, or with webxr the headset IK.
         webxr: Add the headset tasks and the leader/headset handover; without it
             the coordinator takes the leaders only.
         teleop_source: With webxr, the device that moves the arms at start:
@@ -211,9 +213,8 @@ def _control_blueprint(
     coordinator: type[JoyloInputs] = R1ProTeleopCoordinator if webxr else R1ProJoyloCoordinator
     command_ports: tuple[str, ...] = ("position_command", "velocity_command")
     if arm_impedance is not None:
-        if webxr:
-            raise ValueError("The impedance comparison requires leader input")
-        coordinator, command_ports = R1ProJoyloMotorCoordinator, ("motor_command",)
+        coordinator = R1ProTeleopMotorCoordinator if webxr else R1ProJoyloMotorCoordinator
+        command_ports = ("motor_command",)
     return (
         autoconnect(
             connection,
@@ -232,7 +233,9 @@ def _control_blueprint(
                     )
                 ],
                 motion_limits=motion_limits,
-                tasks=shared_teleop_tasks(velocity_limits, command_model=declaration.model)
+                tasks=shared_teleop_tasks(
+                    velocity_limits, command_model=declaration.model, arm_impedance=arm_impedance
+                )
                 if webxr
                 else joylo_tasks(velocity_limits, arm_impedance=arm_impedance),
             ),

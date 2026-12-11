@@ -322,10 +322,14 @@ class TeleopIKTaskParams(PoseTargetIKTaskParams):
     feedback_limit_tolerance: float = 1e-3
 
 
-def create_task(
-    cfg: TaskConfig,
-) -> TeleopIKTask:
-    """Create and validate a pose-target teleop task from registry configuration."""
+def create_task(cfg: TaskConfig, task_class: type[TeleopIKTask] = TeleopIKTask) -> TeleopIKTask:
+    """Create and validate a pose-target teleop task from registry configuration.
+
+    Args:
+        cfg: The task's name, joints, priority and ``TeleopIKTaskParams``.
+        task_class: The class to build: ``TeleopIKTask`` or a subclass that takes
+            the same arguments.
+    """
     params = TeleopIKTaskParams.model_validate(cfg.params)
     bindings = tuple(
         TeleopHandBinding(
@@ -348,7 +352,7 @@ def create_task(
         feedback_limit_tolerance=params.feedback_limit_tolerance,
         command_limit_margin=params.command_limit_margin,
     )
-    return TeleopIKTask(
+    return task_class(
         cfg.name,
         task_config,
         solver_type=params.solver_type,

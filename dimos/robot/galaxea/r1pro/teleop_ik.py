@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""R1Pro teleop redundancy tuning, separate from arm tracking gains."""
+"""R1Pro headset arm IK: its posture preference, and the IK task that drives the arm spring."""
 
 from __future__ import annotations
 
@@ -24,10 +24,21 @@ from numpy.typing import NDArray
 import pink
 
 from dimos.control.tasks.pose_target_ik import PinkPoseTargetSolver
+from dimos.control.tasks.teleop_ik_task.teleop_ik_task import (
+    TeleopIKTask,
+    create_task as create_teleop_ik_task,
+)
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
+from dimos.robot.manipulators.feetech.connection import GUARDED_JOINT_FRAME_ID
 
 if TYPE_CHECKING:
     import pinocchio
+
+    from dimos.control.coordinator import TaskConfig
+    from dimos.control.task import CoordinatorState
+    from dimos.control.tasks.joint_impedance_task.joint_impedance_task import JointImpedanceTask
+    from dimos.control.tasks.teleop_ik_task.teleop_ik_task import _SessionState
 
 
 class _HandNullspacePosture(pink.tasks.PostureTask):  # type: ignore[misc]  # Pink is untyped.
@@ -127,3 +138,38 @@ class R1ProPinkPoseTargetSolver(PinkPoseTargetSolver):
         preferred.set_target(target)
         tasks["posture/preferred"] = preferred
         return tasks
+
+
+class R1ProSpringTeleopIKTask(TeleopIKTask):
+    """Headset arm IK that sets the arm spring's targets instead of moving the arms.
+
+    Each tick the joint angles it solves go to ``spring``; it sends the arms nothing
+    itself. When the headset session ends (a grip released, poses stopped, e-stop,
+    stop or preemption) the spring lets go of the arms at once, as when JoyLo
+    pauses, and the robot holds them where they are.
+    """
+
+    # The arm spring task. The coordinator sets it once both tasks exist.
+    spring: JointImpedanceTask
+
+    def compute(self, state: CoordinatorState) -> None:
+        output = super().compute(state)
+        if output is not None:
+            self.spring.on_joint_command(
+                JointState(name=output.joint_names, position=output.positions), state.t_now
+            )
+        return None
+
+    def _end_session_locked(self, state: _SessionState) -> None:
+        super()._end_session_locked(state)
+        names = list(self._joint_names)
+        # The spring lets go of these joints at once; it reads no time from a release.
+        self.spring.on_joint_command(
+            JointState(name=names, velocity=[0.0] * len(names), frame_id=GUARDED_JOINT_FRAME_ID),
+            0.0,
+        )
+
+
+def create_spring_task(cfg: TaskConfig) -> TeleopIKTask:
+    """Build an ``R1ProSpringTeleopIKTask`` from the settings of a ``teleop_ik`` task."""
+    return create_teleop_ik_task(cfg, R1ProSpringTeleopIKTask)

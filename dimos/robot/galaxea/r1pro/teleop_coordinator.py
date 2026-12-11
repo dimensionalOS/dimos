@@ -31,6 +31,7 @@ from typing_extensions import Self
 
 from dimos.control.coordinator import ControlCoordinatorConfig, TaskConfig
 from dimos.control.motion_limits import MotionGroup
+from dimos.control.tasks.joint_impedance_task.joint_impedance_task import JointImpedanceTask
 from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionStatus
 from dimos.core.core import rpc
 from dimos.core.stream import In
@@ -49,7 +50,13 @@ from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_vr_teleop import (
 from dimos.robot.galaxea.r1pro.config import R1PRO_DESCRIPTION_SOURCE, R1PRO_HOME_POSE
 from dimos.robot.galaxea.r1pro.joints import PASSIVE_JOINTS
 from dimos.robot.galaxea.r1pro.joylo import TORSO, UPPER, ArmSource
-from dimos.robot.galaxea.r1pro.joylo_coordinator import R1ProJoyloCoordinator, joylo_tasks
+from dimos.robot.galaxea.r1pro.joylo_coordinator import (
+    JoyloInputs,
+    R1ProJoyloCoordinator,
+    R1ProJoyloMotorCoordinator,
+    joylo_tasks,
+)
+from dimos.robot.galaxea.r1pro.teleop_ik import R1ProSpringTeleopIKTask
 from dimos.robot.galaxea.r1pro.torso_height_task import TORSO_LIFT_JOINTS
 from dimos.spec.utils import Spec
 from dimos.teleop.webxr.controller_types import Buttons
@@ -74,12 +81,19 @@ _HANDS_PORTS = frozenset(("hand_left_pose", "hand_right_pose", "hand_buttons"))
 
 
 def shared_teleop_tasks(
-    velocity_limits: dict[str, float], *, command_model: RobotModel | None = None
+    velocity_limits: dict[str, float],
+    *,
+    command_model: RobotModel | None = None,
+    arm_impedance: TaskConfig | None = None,
 ) -> list[TaskConfig]:
     """Reuse CC's IK with the 2025 hardware geometry already used by our leader stack.
 
     Pink consumes kinematics, without loading the public URDF's unavailable meshes.
     The portable source resolves independently on the robot host.
+
+    Args:
+        arm_impedance: The arm spring task. With it, the headset IK sets the
+            spring's targets and moves the arms only through it.
     """
     model = (
         RobotModel.from_file(R1PRO_DESCRIPTION_SOURCE / "R1Pro" / "urdf_r1pro_2025.urdf")
@@ -105,9 +119,10 @@ def shared_teleop_tasks(
     model = model.with_renamed_joints({name.removeprefix("r1pro/"): name for name in UPPER})
     ik = _teleop_task()
     return [
-        *joylo_tasks(velocity_limits),
+        *joylo_tasks(velocity_limits, arm_impedance=arm_impedance),
         replace(
             ik,
+            type=ik.type if arm_impedance is None else "r1pro_spring_teleop_ik",
             params={
                 **ik.params,
                 "robot_model": RobotModelConfig(model=model, joint_names=list(UPPER)),
@@ -169,7 +184,7 @@ class R1ProTeleopCoordinatorConfig(ControlCoordinatorConfig):
         return self
 
 
-class R1ProTeleopCoordinator(R1ProJoyloCoordinator):
+class TeleopInputs(JoyloInputs):
     """Gate device inputs before shared tasks, arbitration, limits and recording.
 
     Switching clears old targets and requires a new enable press on the Joy-Con
@@ -438,3 +453,19 @@ class R1ProTeleopCoordinator(R1ProJoyloCoordinator):
                 if stream == "webxr_right_gripper" and not self._webxr_buttons.right_grip:
                     return
             super()._dispatch(stream, msg)
+
+
+class R1ProTeleopCoordinator(TeleopInputs, R1ProJoyloCoordinator):
+    """The teleop coordinator for arms that follow joint positions."""
+
+
+class R1ProTeleopMotorCoordinator(TeleopInputs, R1ProJoyloMotorCoordinator):
+    """The teleop coordinator for arms on a spring: the headset IK sets the spring's targets."""
+
+    def _setup_from_config(self) -> None:
+        super()._setup_from_config()
+        ik = self._tasks[R1PRO_VR_TASK_NAME]
+        if not isinstance(ik, R1ProSpringTeleopIKTask):
+            raise TypeError(f"{R1PRO_VR_TASK_NAME!r} must be an r1pro_spring_teleop_ik task")
+        (spring,) = (task for task in self._tasks.values() if isinstance(task, JointImpedanceTask))
+        ik.spring = spring

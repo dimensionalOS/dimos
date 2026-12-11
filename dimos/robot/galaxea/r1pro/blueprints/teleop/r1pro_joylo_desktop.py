@@ -120,8 +120,11 @@ def make_joylo_desktop(
             (a new folder on the robot) and --episodes.task.
         impedance, arm_driver: As in make_joylo_real.
         headset_only: Drive with a headset alone: no leader arms, Joy-Cons or
-            laptop camera, and the headset's controllers move the arms from the start.
+            laptop camera. The headset's controllers move the arms from the start,
+            as springs through the r1pro-control driver (impedance and arm_driver).
     """
+    impedance, arm_driver = impedance or headset_only, arm_driver or headset_only
+    webxr = headset_only or not impedance
     collection = r1pro_collection(
         wrist_shape=HARDWARE_WRIST_SHAPE,
         extra_inputs=None if headset_only else {"external_color": CompressedImage},
@@ -139,7 +142,7 @@ def make_joylo_desktop(
             make_joylo_real(
                 publish_odom_tf=True,
                 enable_wrist_color=True,
-                webxr=not impedance,
+                webxr=webxr,
                 teleop_source="webxr" if headset_only else "leader",
                 impedance=impedance,
                 arm_driver=arm_driver,
@@ -148,7 +151,7 @@ def make_joylo_desktop(
                 tracking_speed=_TRACKING_SPEED,
             ),
             # Retarget beside feedback and IK, where headset poses arrive.
-            *([] if impedance else [_webxr_blueprint(), _webxr_joystick_blueprint()]),
+            *([_webxr_blueprint(), _webxr_joystick_blueprint()] if webxr else []),
             _vision,
         ).hosted(tags={"r1pro": True}),
         *([] if headset_only else [operator.hosted(local=True)]),
@@ -163,6 +166,7 @@ r1pro_openarm_joylo_collect = autoconnect(make_joylo_desktop(recording=True))
 r1pro_openarm_joylo_impedance = autoconnect(make_joylo_desktop(impedance=True))
 r1pro_openarm_joylo_driver = autoconnect(make_joylo_desktop(impedance=True, arm_driver=True))
 
-# A Quest or Pico headset alone, through its browser's WebXR page.
+# A Quest or Pico headset alone, through its browser's WebXR page, with the arms on the
+# r1pro-control driver's spring.
 r1pro_quest_real = autoconnect(make_joylo_desktop(headset_only=True))
 r1pro_quest_collect = autoconnect(make_joylo_desktop(recording=True, headset_only=True))
