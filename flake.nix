@@ -48,12 +48,17 @@
           buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
             dimos = lib.genAttrs (map (req: builtins.head (builtins.match "([A-Za-z0-9_.-]+).*" req)) dimosPyproject.build-system.requires) (_: [ ]);
           };
-          # every python dependency of a package, transitively
+          # every python dependency of a package, transitively, with those of the extras it asks for (torch -> cuda-toolkit[cudart] -> nvidia-cuda-runtime-cu12)
           pythonDepsOf = final: name:
             let
-              direct = builtins.attrNames (final.${name}.passthru.dependencies or { });
+              depsOf = name: extras:
+                let
+                  passthru = final.${name}.passthru;
+                  direct = lib.zipAttrsWith (_: lib.concatLists) ([ (passthru.dependencies or { }) ] ++ map (extra: passthru.optional-dependencies.${extra} or { }) extras);
+                in
+                lib.unique (builtins.attrNames direct ++ lib.concatLists (lib.mapAttrsToList depsOf direct));
             in
-            lib.unique (direct ++ lib.concatMap (pythonDepsOf final) direct);
+            depsOf name [ ];
 
           dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
           lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
@@ -297,6 +302,7 @@
           { vals.pkg=pkgs.libjpeg_turbo; flags.ldLibraryGroup=true; }
           { vals.pkg=pkgs.libpng;        flags={}; }
           { vals.pkg=pkgs.libidn2;       flags.ldLibraryGroup=true; }
+          { vals.pkg=pkgs.libusb1;       flags.ldLibraryGroup=true; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
 
           ### Docs generators
           { vals.pkg=pkgs.pikchr;        flags={}; }
@@ -314,8 +320,11 @@
           { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
           # the x86_64 wheel ships an optional TBB threading layer
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
-          { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.systemdLibs pkgs.libusb1 pkgs.libidn2 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "nvidia-cufile-cu12" ];    vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          # its MPI, PMIx, UCX and libfabric plugins are optional (multi-node) and loaded on demand
+          { vals.forPython=[ "nvidia-nvshmem-cu12" ];   vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.ignoreMissingLibs=[ "libmpi.so.40" "libpmix.so.2" "liboshmem.so.40" "libucs.so.0" "libucp.so.0" "libfabric.so.1" ]; }
           # its sdist compiles against it
           { vals.forPython=[ "pyaudio" ];               vals.pythonLib=pkgs.portaudio; }
           # optional parts that link libraries from elsewhere: the machine's CUDA driver, open3d's torch ops
@@ -395,17 +404,18 @@
         # the env-specific part of every dev shell
         pythonHook = env: ''
           PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
-          # the editable env imports dimos from this checkout
-          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
           unset PYTHONPATH
-          # uv may edit uv.lock, but never builds or syncs an env of its own
-          export UV_NO_SYNC=1
           export UV_PYTHON="${py.python}/bin/python"
           export UV_PYTHON_DOWNLOADS=never
-          # `uv run` uses the nix env instead of making an empty .venv
-          export UV_PROJECT_ENVIRONMENT="${env}"
           # nix's glibc can't find the system's zoneinfo, so a named TZ would fall back to UTC
           export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
+        '' + pkgs.lib.optionalString (env != py.python) ''
+          # the editable env imports dimos from this checkout
+          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
+          # uv may edit uv.lock, but never builds or syncs an env of its own
+          export UV_NO_SYNC=1
+          # `uv run` uses the nix env instead of making an empty .venv
+          export UV_PROJECT_ENVIRONMENT="${env}"
         '';
         shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
@@ -438,7 +448,8 @@
         };
         devShells = {
           # basic shell (blends with your current environment)
-          default = devShell devEnvs.default;
+          # a library project has only this flake, no uv.lock: it gets plain python, and uv makes its .venv
+          default = devShell (if builtins.pathExists ./uv.lock then devEnvs.default else py.python);
           # dimos with no extras, and nothing else but uv and git
           core = pkgs.mkShell {
             buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];
