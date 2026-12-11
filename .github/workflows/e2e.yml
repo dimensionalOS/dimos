@@ -203,10 +203,11 @@ jobs:
         with:
           enable-cache: true
           prune-cache: true
-      - name: Install native dependencies (pyaudio build, JPEG encoding)
+      - name: Install native dependencies (pyaudio build, open3d, JPEG encoding)
+        # open3d 0.20 links libEGL.so.1, which the ubuntu-26.04 image lacks.
         run: |
           sudo apt-get update
-          sudo apt-get install -y portaudio19-dev
+          sudo apt-get install -y portaudio19-dev libegl1
       - name: Fetch the go2_short replay dataset
         run: git lfs pull --include="data/.lfs/go2_short.db.tar.gz" --exclude=""
       - name: Install dependencies
