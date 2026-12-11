@@ -204,3 +204,14 @@ def test_switching_out_of_clip_releases_reference_ownership(coordinator, tmp_pat
     status = c.task_invoke("humanoid_gpt", "status")
     assert status["reference_mode"] == "three_point"
     assert status["clip"] is None
+
+
+def test_status_exposes_activation_state_to_generic_desktop_controls(coordinator):
+    c, _, _, _, _ = coordinator
+    assert c.task_invoke("humanoid_gpt", "status")["armed"]
+    assert c.task_invoke("humanoid_gpt", "disarm")
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert not status["armed"] and not status["arming"]
+    assert c.task_invoke("humanoid_gpt", "activate")
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert status["arming"] and not status["armed"]
