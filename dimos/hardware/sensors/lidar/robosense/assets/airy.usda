@@ -12,22 +12,44 @@ def Xform "airy"
         displayName = "lidar_link"
     )
     {
-        def Cube "visual_0"
-        {
-            color3f[] primvars:displayColor = [(0.2, 0.2, 0.22)]
-            double size = 1
-            float3 xformOp:scale = (0.06, 0.06, 0.063)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
-
-        def Cube "collision_1" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        # The frame its sweeps and IMU are in carries no geometry, so a simulated Airy sees past the link it rides as the real one does.
+        def Xform "lidar_link_body" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+            displayName = "lidar_link_body"
         )
         {
-            double size = 1
-            token visibility = "invisible"
-            float3 xformOp:scale = (0.06, 0.06, 0.063)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
+            def Cube "visual_0"
+            {
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.22)]
+                double size = 1
+                float3 xformOp:scale = (0.06, 0.06, 0.063)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+
+            def Cube "collision_1" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (0.06, 0.06, 0.063)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+    }
+
+    def Scope "joints"
+    {
+        def PhysicsFixedJoint "lidar_link_to_body" (
+            displayName = "lidar_link_to_body"
+        )
+        {
+            rel physics:body0 = </airy/lidar_link>
+            rel physics:body1 = </airy/lidar_link/lidar_link_body>
+            point3f physics:localPos0 = (0, 0, 0)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
         }
     }
 }

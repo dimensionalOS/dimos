@@ -53,3 +53,16 @@ def test_no_m20_mount_is_a_mujoco_site() -> None:
         prim = stage.GetPrimAtPath(f"/{frame}")
         assert prim.IsValid(), name
         assert "MjcSiteAPI" not in prim.GetAppliedSchemas(), f"the {name} mount is a MuJoCo site"
+
+
+@pytest.mark.parametrize(
+    "usd",
+    [
+        "dimos/hardware/sensors/lidar/robosense/assets/airy.usda",
+        "dimos/sim2/assets/mid360.usda",
+    ],
+)
+def test_a_lidar_s_frame_carries_no_geometry(usd: str) -> None:
+    # A sim lidar is blind to the geometry-less bodies up to the link it rides; a housing on its frame leaves it inside that link, every ray blocked.
+    model = mujoco.MjSpec.from_file(str(_REPO / usd)).compile()
+    assert model.body_geomnum[model.body("lidar_link").id] == 0
