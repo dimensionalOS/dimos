@@ -37,7 +37,7 @@ from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.humanoid_gpt.constants import TRACK_KD, TRACK_KP
 from dimos.control.sonic.sonic_pipeline import SONIC_KD, SONIC_KP
-from dimos.core.coordination.blueprints import ChoiceAtom, MetaBlueprint, autoconnect
+from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.core.stream import In
 from dimos.core.transport import ZenohTransport, pZenohTransport
@@ -234,46 +234,7 @@ def _robot(
                 )
                 for side in ("left", "right")
             ),
-            on_mount(
-                LivoxSim.blueprint(attached_to=body.mounts.lidar.name),
-                body.mounts.lidar,
-                shared={"lidar"},
-            ),
             OdomTf.blueprint(**G1_ODOM_TF),
-            ChoiceAtom(
-                name="localization",
-                default="truth",
-                choices={
-                    "truth": autoconnect(),
-                    # Measure the existing estimator alongside truth before
-                    # qualifying it as the policy's root source. Its TF edge
-                    # owns distinct frames, never the physical IMU frame.
-                    "pointlio_validation": autoconnect(
-                        PointLio.blueprint(
-                            frame_id="lio",
-                            sensor_frame_id="lio_imu",
-                        ),
-                        G1Lio.blueprint(
-                            mount_source="simulated_usd",
-                            sensor_frame=f"{mounted}/lio_imu",
-                            odometry_frame=f"{mounted}/lio",
-                            pelvis_frame=imu_frame,
-                            alignment_source="simulator_truth_once",
-                            world_frame=f"{mounted}/{G1_ODOM_FRAME}",
-                        ),
-                    ).remappings(
-                        [
-                            (PointLio, "lidar_raw", "lidar"),
-                            (PointLio, "imu_raw", "lidar/imu"),
-                            (PointLio, "lidar", "lio_lidar"),
-                            (PointLio, "odometry", "lio_sensor_odometry"),
-                            (G1Lio, "lidar_odometry", "lio_sensor_odometry"),
-                            (G1Lio, "initial_world_odometry", "odom"),
-                            (G1Lio, "pelvis_odometry", "estimated_odom"),
-                        ]
-                    ),
-                },
-            ),
         )
         if simulation
         else autoconnect(
@@ -318,6 +279,122 @@ def _robot(
             stream_codecs={"status": "json"},
         ),
     )
+
+    def control(estimated_root: bool = False) -> MetaBlueprint:
+        return autoconnect(
+            coordinator.blueprint(
+                instance_name="ControlCoordinator",
+                tick_rate=50.0,
+                reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
+                connections=[
+                    ConnectionConfig(
+                        **declaration.model_dump(include=set(ConnectionConfig.model_fields))
+                    )
+                ],
+                tasks=[
+                    TaskConfig(
+                        name=policy,
+                        type="g1_holosoma"
+                        if holosoma
+                        else "g1_humanoid_gpt"
+                        if humanoid_gpt
+                        else "g1_sonic_wbc",
+                        joint_names=list(G1_JOINT_NAMES),
+                        priority=50,
+                        auto_start=True,
+                        params={
+                            "simulation": simulation,
+                            "variant": policy.removeprefix("holosoma_"),
+                            "auto_arm": simulation,
+                            "auto_dry_run": not simulation,
+                            "default_ramp_seconds": 0.0 if simulation else 3.0,
+                            "root_source": "pointlio" if estimated_root else "simulator_truth",
+                            "root_alignment_source": "simulator_truth_once"
+                            if estimated_root
+                            else "simulator_truth",
+                            "root_frame": f"{mounted}/{G1_ODOM_FRAME}",
+                            "pelvis_frame": imu_frame,
+                        }
+                        if holosoma
+                        else {
+                            "simulation": simulation,
+                            "provider": "CPUExecutionProvider"
+                            if simulation
+                            else "TensorrtExecutionProvider",
+                            "auto_arm": simulation,
+                            "auto_dry_run": not simulation,
+                            "default_ramp_seconds": 0.0 if simulation else 3.0,
+                        }
+                        if humanoid_gpt
+                        else {
+                            "simulation": simulation,
+                            "cpu_simulation": simulation and platform.system() == "Darwin",
+                            "tick_rate": 50.0,
+                            "auto_arm": simulation,
+                            "auto_dry_run": not simulation,
+                            "default_ramp_seconds": 0.0 if simulation else 3.0,
+                            "webxr_enabled": True,
+                        },
+                    )
+                ],
+            ),
+        ).remappings(
+            [(coordinator, "g1_odom", "estimated_odom" if estimated_root else "odom")]
+            if holosoma
+            else []
+        )
+
+    control_stack = control()
+    if simulation:
+
+        def lidar(rate_hz: float) -> Blueprint:
+            return on_mount(
+                LivoxSim.blueprint(attached_to=body.mounts.lidar.name, rate_hz=rate_hz),
+                body.mounts.lidar,
+                shared={"lidar"},
+            )
+
+        localization = autoconnect(
+            PointLio.blueprint(
+                frame_id="lio",
+                sensor_frame_id="lio_imu",
+                scan_rate=20,
+                # Indoor root tracking needs finer geometry than the default
+                # mapping preset; qualify accuracy and delivery age together.
+                filter_size_surf=0.1,
+                filter_size_map=0.2,
+            ),
+            G1Lio.blueprint(
+                mount_source="simulated_usd",
+                sensor_frame=f"{mounted}/lio_imu",
+                odometry_frame=f"{mounted}/lio",
+                pelvis_frame=imu_frame,
+                alignment_source="simulator_truth_once",
+                world_frame=f"{mounted}/{G1_ODOM_FRAME}",
+            ),
+        ).remappings(
+            [
+                (PointLio, "lidar_raw", "lidar"),
+                (PointLio, "imu_raw", "lidar/imu"),
+                (PointLio, "lidar", "lio_lidar"),
+                (PointLio, "odometry", "lio_sensor_odometry"),
+                (G1Lio, "lidar_odometry", "lio_sensor_odometry"),
+                (G1Lio, "initial_world_odometry", "odom"),
+                (G1Lio, "pelvis_odometry", "estimated_odom"),
+            ]
+        )
+        sources = {
+            "truth": autoconnect(control(), lidar(10)),
+            # Same total Livox point rate, assembled into shorter scans so
+            # localization has margin inside the unchanged root deadline.
+            "pointlio_validation": autoconnect(control(), lidar(20), localization),
+        }
+        if policy.startswith("holosoma_global_"):
+            sources["pointlio"] = autoconnect(control(estimated_root=True), lidar(20), localization)
+        control_stack = autoconnect(
+            ChoiceAtom(name="localization", default="truth", choices=sources)
+        )
+
     robot = autoconnect(
         body.blueprint(
             attached_to=mounted,
@@ -329,58 +406,7 @@ def _robot(
         ),
         sensors,
         *hands,
-        coordinator.blueprint(
-            instance_name="ControlCoordinator",
-            tick_rate=50.0,
-            reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
-            connections=[
-                ConnectionConfig(
-                    **declaration.model_dump(include=set(ConnectionConfig.model_fields))
-                )
-            ],
-            tasks=[
-                TaskConfig(
-                    name=policy,
-                    type="g1_holosoma"
-                    if holosoma
-                    else "g1_humanoid_gpt"
-                    if humanoid_gpt
-                    else "g1_sonic_wbc",
-                    joint_names=list(G1_JOINT_NAMES),
-                    priority=50,
-                    auto_start=True,
-                    params={
-                        "simulation": simulation,
-                        "variant": policy.removeprefix("holosoma_"),
-                        "auto_arm": simulation,
-                        "auto_dry_run": not simulation,
-                        "default_ramp_seconds": 0.0 if simulation else 3.0,
-                        "root_frame": f"{mounted}/{G1_ODOM_FRAME}",
-                        "pelvis_frame": imu_frame,
-                    }
-                    if holosoma
-                    else {
-                        "simulation": simulation,
-                        "provider": "CPUExecutionProvider"
-                        if simulation
-                        else "TensorrtExecutionProvider",
-                        "auto_arm": simulation,
-                        "auto_dry_run": not simulation,
-                        "default_ramp_seconds": 0.0 if simulation else 3.0,
-                    }
-                    if humanoid_gpt
-                    else {
-                        "simulation": simulation,
-                        "cpu_simulation": simulation and platform.system() == "Darwin",
-                        "tick_rate": 50.0,
-                        "auto_arm": simulation,
-                        "auto_dry_run": not simulation,
-                        "default_ramp_seconds": 0.0 if simulation else 3.0,
-                        "webxr_enabled": True,
-                    },
-                )
-            ],
-        ),
+        control_stack,
         HumanoidWebXRTeleopModule.blueprint(input_timeout_s=0.15, policy=policy),
         ChoiceAtom(name="recording", choices={"on": recording, "off": autoconnect()}, default="on"),
     ).remappings(
@@ -397,7 +423,6 @@ def _robot(
             (HumanoidWebXRTeleopModule, "left_controller_output", "left_cartesian_command"),
             (HumanoidWebXRTeleopModule, "right_controller_output", "right_cartesian_command"),
         ]
-        + ([(coordinator, "g1_odom", "odom")] if holosoma else [])
     )
     if simulation:
         assert spawn is not None

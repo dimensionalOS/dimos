@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal
 
 from holosoma_inference.tracking.reference import ReferenceMotion
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.control.connection_source import ConnectionSource
@@ -38,6 +38,12 @@ from dimos.control.holosoma.policy import (
     quaternion,
 )
 from dimos.control.holosoma.reference import GlobalReference
+from dimos.control.holosoma.root_pose import (
+    CaptureClock,
+    GyroHistory,
+    root_innovation,
+    validate_root,
+)
 from dimos.control.task import (
     BaseControlTask,
     ControlMode,
@@ -49,6 +55,8 @@ from dimos.core.introspection.module.info import ChoicesFrom
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.service.spec import BaseConfig
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import (
@@ -69,10 +77,14 @@ class HolosomaConfig(BaseConfig):
     variant: Variant = "local"
     simulation: bool = False
     source: str = "g1"
-    root_source: Literal["simulator_truth"] = "simulator_truth"
+    root_source: Literal["simulator_truth", "pointlio"] = "simulator_truth"
+    root_alignment_source: Literal["simulator_truth", "simulator_truth_once"] = "simulator_truth"
     root_frame: str = ""
     pelvis_frame: str = ""
     root_timeout: float = Field(default=0.15, gt=0.0)
+    root_future_tolerance: float = Field(default=0.01, ge=0.0)
+    root_position_innovation: float = Field(default=0.08, gt=0.0)
+    root_orientation_innovation: float = Field(default=0.15, gt=0.0)
     tick_rate: float = Field(default=CONTROL_RATE, gt=0.0)
     auto_arm: bool = False
     auto_dry_run: bool = True
@@ -82,6 +94,15 @@ class HolosomaConfig(BaseConfig):
     max_forward_speed: float = Field(default=0.2, gt=0.0)
     max_lateral_speed: float = Field(default=0.2, gt=0.0)
     max_yaw_speed: float = Field(default=0.25, gt=0.0)
+
+    @model_validator(mode="after")
+    def root_contract(self) -> "HolosomaConfig":
+        expected = "simulator_truth_once" if self.root_source == "pointlio" else "simulator_truth"
+        if self.root_alignment_source != expected:
+            raise ValueError(f"{self.root_source} requires root_alignment_source={expected}")
+        if self.root_source == "pointlio" and (not self.simulation or self.variant == "local"):
+            raise ValueError("Point-LIO control is currently a Global simulation qualification")
+        return self
 
 
 class G1HolosomaTask(BaseControlTask):
@@ -127,6 +148,9 @@ class G1HolosomaTask(BaseControlTask):
         self.last_tick: float | None = None
         self.odom: Odometry | None = None
         self.odom_at = -float("inf")
+        self.capture_clock = CaptureClock()
+        self.gyro_history = GyroHistory()
+        self.root_innovation: tuple[float, float] | None = None
         self.inference_ms = 0.0
         self.fault_diagnostics: dict[str, Any] | None = None
         self.last_targets: list[float] | None = None
@@ -295,7 +319,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.current_root is None
                 or self.kinematics is None
                 or not self.connection.ready_for_control()
-                or not 0 <= now - self.odom_at < self.config.root_timeout
+                or self._root_problem(now) is not None
             ):
                 self.reason = "Need fresh joint feedback and world pelvis pose"
                 return False
@@ -339,6 +363,8 @@ class G1HolosomaTask(BaseControlTask):
 
     def on_odometry(self, msg: Odometry, t_now: float) -> None:
         with self.lock:
+            if self.fault_reason:
+                return
             if self.config.root_frame and msg.frame_id != self.config.root_frame:
                 self.root_reason = (
                     f"Wrong root frame: {msg.frame_id!r}; expected {self.config.root_frame!r}"
@@ -347,10 +373,83 @@ class G1HolosomaTask(BaseControlTask):
             if self.config.pelvis_frame and msg.child_frame_id != self.config.pelvis_frame:
                 self.root_reason = f"Root pose must describe pelvis {self.config.pelvis_frame!r}"
                 return
-            if not np.isfinite(msg.ts) or (self.odom is not None and msg.ts <= self.odom.ts):
+            try:
+                validate_root(msg)
+                if self.config.root_source == "pointlio" and self.odom is not None:
+                    age = self.capture_clock.age(msg.ts, t_now)
+                    if age is not None and age > self.config.root_timeout:
+                        raise ValueError(
+                            f"Estimated root capture expired ({age * 1000:.1f} ms); restart and realign"
+                        )
+                    if age is not None and age < -self.config.root_future_tolerance:
+                        raise ValueError(
+                            "Estimated root capture is ahead of encoder clock; check timestamp domains"
+                        )
+                    if msg.ts < self.odom.ts:
+                        raise ValueError(
+                            "Estimated root capture time moved backwards; restart and realign"
+                        )
+                    if msg.ts > self.odom.ts:
+                        self.root_innovation = root_innovation(
+                            self.odom, msg, self.gyro_history.rotation(self.odom.ts, msg.ts)
+                        )
+                        position, orientation = self.root_innovation
+                        if (
+                            position > self.config.root_position_innovation
+                            or orientation > self.config.root_orientation_innovation
+                        ):
+                            raise ValueError(
+                                f"Estimated root discontinuity ({position:.3f} m, {orientation:.3f} rad); restart and realign"
+                            )
+            except ValueError as error:
+                self.root_reason = str(error)
+                if self.state_seen:
+                    self.fault_diagnostics = {
+                        "kind": "root_input_rejected",
+                        "received_root_capture": msg.ts,
+                        "last_accepted_root_capture": self.odom.ts if self.odom else None,
+                        "received_root_position": list(msg.position),
+                        "received_root_orientation": list(msg.orientation),
+                        "root_innovation": self.root_innovation,
+                        "encoder_capture": self.capture_clock.capture,
+                    }
+                    self.latch_fault(self.root_reason)
+                return
+            if self.odom is not None and msg.ts <= self.odom.ts:
                 return
             self.odom, self.odom_at = msg, t_now
             self.root_reason = None
+
+    def on_joint_capture(self, msg: JointState, t_now: float) -> None:
+        """Preserve capture stamps locally; ConnectionSource still owns joint feedback."""
+        with self.lock:
+            self.capture_clock.observe(msg.ts, t_now)
+
+    def on_imu_capture(self, msg: Imu, t_now: float) -> None:
+        with self.lock:
+            if self.config.root_source != "pointlio" or self.fault_reason:
+                return
+            try:
+                if self.config.pelvis_frame and msg.frame_id != self.config.pelvis_frame:
+                    raise ValueError("Estimated root validation requires pelvis-frame gyro")
+                self.gyro_history.add(msg)
+            except ValueError as error:
+                self.root_reason = str(error)
+                if self.state_seen:
+                    self.latch_fault(self.root_reason)
+
+    def _root_problem(self, now: float) -> str | None:
+        if self.odom is None or not 0 <= now - self.odom_at < self.config.root_timeout:
+            return "Global root pose expired; fallback has not been qualified"
+        if self.config.root_source == "pointlio":
+            age = self.capture_clock.age(self.odom.ts, now)
+            if age is None:
+                return "Waiting for encoder capture clock to validate estimated root age"
+            if age > self.config.root_timeout:
+                return f"Estimated root capture expired ({age * 1000:.1f} ms); restart and realign"
+            if age < -self.config.root_future_tolerance:
+                return "Estimated root capture is ahead of encoder clock; check timestamp domains"
+        return None
 
     def on_twist_command(self, command: Twist, t_now: float) -> None:
         with self.lock:
@@ -477,17 +576,14 @@ class G1HolosomaTask(BaseControlTask):
                 )
                 root = None
                 if self.config.variant != "local":
-                    if (
-                        self.odom is None
-                        or not 0 <= state.t_now - self.odom_at < self.config.root_timeout
-                    ):
+                    problem = self._root_problem(state.t_now)
+                    if problem is not None:
                         if self.state_seen:
-                            raise G1ControlError(
-                                "Global root pose expired; fallback has not been qualified"
-                            )
-                        self.root_reason = "Waiting for simulator-truth pelvis odometry"
+                            raise G1ControlError(problem)
+                        self.root_reason = f"Waiting for valid {self.config.root_source} pelvis odometry: {problem}"
                         return None
                     odom = self.odom
+                    assert odom is not None
                     quat = quaternion(
                         np.array(
                             [
@@ -506,6 +602,11 @@ class G1HolosomaTask(BaseControlTask):
                             rotation.apply([odom.vx, odom.vy, odom.vz]), (3,), "world root velocity"
                         ),
                     )
+                    if self.config.root_source == "pointlio":
+                        # The scan pose is older than proprioception. Integrate
+                        # captured gyro for the policy's current orientation;
+                        # retain the original pose age and world linear velocity.
+                        quat = self.gyro_history.orientation(odom).as_quat(scalar_first=True)
                 self.state_seen = True
                 self.current_root, self.current_quat = root, quat.copy()
                 self.last_tick = state.t_now
@@ -621,11 +722,17 @@ class G1HolosomaTask(BaseControlTask):
                     "root_age_ms": (state.t_now - self.odom_at) * 1000
                     if self.odom is not None
                     else None,
+                    "root_capture_age_ms": self._root_capture_age_ms(state.t_now),
+                    "root_innovation": self.root_innovation,
                     "last_targets": self.last_targets,
                 }
                 logger.exception("Holosoma control fault", **self.fault_diagnostics)
                 self.latch_fault(str(error))
                 return None
+
+    def _root_capture_age_ms(self, now: float) -> float | None:
+        age = self.capture_clock.age(self.odom.ts, now) if self.odom is not None else None
+        return None if age is None else age * 1000
 
     def status(self) -> dict[str, Any]:
         with self.lock:
@@ -636,7 +743,7 @@ class G1HolosomaTask(BaseControlTask):
                 "reference_mode": self.mode,
                 "dry_run": self.dry_run,
                 "fault_reason": self.fault_reason,
-                "reason": self.root_reason or self.reason,
+                "reason": self.fault_reason or self.root_reason or self.reason,
                 "tracker": f"holosoma_{self.config.variant}",
                 "inference_ms": self.inference_ms,
                 "clip": self.clip_name,
@@ -660,7 +767,16 @@ class G1HolosomaTask(BaseControlTask):
                 else None,
                 "fault_diagnostics": self.fault_diagnostics,
                 "root_source": self.config.root_source if self.config.variant != "local" else None,
+                "root_alignment_source": self.config.root_alignment_source
+                if self.config.variant != "local"
+                else None,
+                "root_capture_age_ms": self._root_capture_age_ms(time.perf_counter()),
+                "root_innovation": self.root_innovation,
+                "root_orientation_capture_time_s": self.gyro_history.latest_capture
+                if self.config.root_source == "pointlio"
+                else (self.odom.ts if self.odom is not None else None),
                 "root_frame": self.odom.frame_id if self.odom is not None else None,
+                "root_capture_time_s": self.odom.ts if self.odom is not None else None,
                 "root_receipt_age_ms": (time.perf_counter() - self.odom_at) * 1000
                 if self.odom is not None
                 else None,

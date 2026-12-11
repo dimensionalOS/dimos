@@ -30,10 +30,13 @@ from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.holosoma.policy import JOINT_NAMES
 from dimos.control.holosoma.test_policy import tracker as tracker
+from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import HolosomaConfig
 from dimos.control.tick_loop import TickLoop
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -45,11 +48,30 @@ from dimos.teleop.webxr.controller_types import Buttons, Hand
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
 
+@pytest.mark.parametrize(
+    "overrides, reason",
+    [
+        ({"root_alignment_source": "simulator_truth"}, "requires root_alignment_source"),
+        ({"variant": "local"}, "Global simulation qualification"),
+        ({"simulation": False}, "Global simulation qualification"),
+    ],
+)
+def test_estimated_control_rejects_mislabelled_or_unqualified_config(overrides, reason):
+    params = dict(
+        variant="global_superodom",
+        simulation=True,
+        root_source="pointlio",
+        root_alignment_source="simulator_truth_once",
+    )
+    with pytest.raises(ValueError, match=reason):
+        HolosomaConfig(**(params | overrides))
+
+
 def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
     c.g1_joint_state.transport.publish(
-        JointState(name=G1_JOINT_NAMES, position=q.tolist(), velocity=[0.0] * 29)
+        JointState(ts=stamp, name=G1_JOINT_NAMES, position=q.tolist(), velocity=[0.0] * 29)
     )
-    c.g1_imu.transport.publish(Imu())
+    c.g1_imu.transport.publish(Imu(ts=stamp, frame_id="pelvis"))
     if root:
         c.g1_odom.transport.publish(
             Odometry(
@@ -65,7 +87,7 @@ def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
 
 
 @pytest.fixture
-def coordinator(tracker, mocker, tmp_path):
+def coordinator(tracker, mocker, tmp_path, request):
     clock = mocker.patch("time.perf_counter", return_value=10.0)
     mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
     mocker.patch.object(TickLoop, "start")
@@ -93,6 +115,7 @@ def coordinator(tracker, mocker, tmp_path):
                     "motion_directory": tmp_path,
                     "root_frame": "episode",
                     "pelvis_frame": "pelvis",
+                    **getattr(request, "param", {}),
                 },
             )
         ],
@@ -111,6 +134,174 @@ def coordinator(tracker, mocker, tmp_path):
     finally:
         unsubscribe()
         c.stop()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [{"root_source": "pointlio", "root_alignment_source": "simulator_truth_once"}],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    "fault, expected",
+    [
+        ("late", "capture expired"),
+        ("future", "ahead of encoder clock"),
+        ("dropout", "root pose expired"),
+        ("position_jump", "discontinuity"),
+        ("heading_jump", "discontinuity"),
+        ("clock_reset", "moved backwards"),
+        ("bad_pose", "nonfinite"),
+    ],
+)
+def test_estimated_root_faults_stop_output_and_do_not_self_resume(coordinator, fault, expected):
+    c, sent, clock, _, q = coordinator
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02, root=False)
+    msg = Odometry(
+        ts=1.02,
+        frame_id="episode",
+        child_frame_id="pelvis",
+        pose=Pose(position=[2.02, 3, 0.8]),
+        twist=Twist(linear=[1, 0, 0]),
+    )
+    if fault == "late":
+        feedback(c, q, stamp=1.2, root=False)
+    elif fault == "future":
+        msg.ts = 1.2
+        msg.pose.pose.position.x = 2.2
+    elif fault == "dropout":
+        clock.return_value += 0.15
+        feedback(c, q, stamp=1.17, root=False)
+    elif fault == "position_jump":
+        msg.pose.pose.position.x += 0.5
+    elif fault == "heading_jump":
+        msg.pose.pose.orientation = Quaternion(*Rotation.from_euler("z", 0.3).as_quat())
+    elif fault == "clock_reset":
+        msg.ts = 0.9
+    elif fault == "bad_pose":
+        msg.pose.pose.position.x = np.nan
+    before = len(sent)
+    if fault != "dropout":
+        c.g1_odom.transport.publish(msg)
+    c._tick_loop._tick()
+    status = c.task_invoke("holosoma", "status")
+    assert len(sent) == before
+    assert expected in status["fault_reason"]
+    assert status["reason"] == status["fault_reason"]
+    assert status["root_source"] == "pointlio"
+    assert status["root_alignment_source"] == "simulator_truth_once"
+    if fault == "late":
+        # Rejected input never replaces the last accepted sample.
+        assert status["root_capture_time_s"] == 1
+        assert status["root_capture_age_ms"] == pytest.approx(200)
+        assert status["fault_diagnostics"]["received_root_capture"] == 1.02
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.22)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    assert not c.task_invoke("holosoma", "arm")
+    assert not c.task_invoke("holosoma", "activate")
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [{"root_source": "pointlio", "root_alignment_source": "simulator_truth_once"}],
+    indirect=True,
+)
+def test_small_root_drift_is_not_misrepresented_as_detectable_absolute_error(coordinator, mocker):
+    c, _, clock, native, q = coordinator
+    step = mocker.spy(native, "step")
+    # 1 mm/capture drift is continuous and must not be magically corrected by
+    # truth or rejected as a jump. Its effect belongs in closed-loop evaluation.
+    for frame in range(1, 11):
+        clock.return_value = 10 + frame * 0.02
+        stamp = 1 + frame * 0.02
+        feedback(c, q, stamp=stamp, root=False)
+        c.g1_odom.transport.publish(
+            Odometry(
+                ts=stamp,
+                frame_id="episode",
+                child_frame_id="pelvis",
+                pose=Pose(position=[2 + frame * 0.001, 3, 0.8]),
+                twist=Twist(linear=[0.05, 0, 0]),
+            )
+        )
+        c._tick_loop._tick()
+    assert c.task_invoke("holosoma", "status")["fault_reason"] is None
+    np.testing.assert_allclose(step.call_args.kwargs["root"].position, [2.01, 3, 0.8])
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [{"root_source": "pointlio", "root_alignment_source": "simulator_truth_once"}],
+    indirect=True,
+)
+def test_root_guard_accepts_gyro_corroborated_rotation_with_changing_angular_velocity(coordinator):
+    c, sent, clock, _, q = coordinator
+    # An angular pulse returns to zero. A constant endpoint-velocity predictor
+    # would call this real 0.2rad motion a discontinuity; gyro integration must not.
+    c.g1_imu.transport.publish(Imu(ts=1.005, frame_id="pelvis", angular_velocity=Vector3(0, 0, 40)))
+    clock.return_value += 0.01
+    feedback(c, q, stamp=1.01, root=False)
+    before = len(sent)
+    c.g1_odom.transport.publish(
+        Odometry(
+            ts=1.01,
+            frame_id="episode",
+            child_frame_id="pelvis",
+            pose=Pose(position=[2.01, 3, 0.8], orientation=Rotation.from_euler("z", 0.2).as_quat()),
+            twist=Twist(linear=[1, 0, 0]),
+        )
+    )
+    c._tick_loop._tick()
+    status = c.task_invoke("holosoma", "status")
+    assert status["fault_reason"] is None
+    assert len(sent) == before + 1
+    np.testing.assert_allclose(status["root_innovation"], [0, 0], atol=1e-12)
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [{"root_source": "pointlio", "root_alignment_source": "simulator_truth_once"}],
+    indirect=True,
+)
+def test_estimated_orientation_uses_gyro_without_renewing_localization(coordinator, mocker):
+    c, sent, clock, native, q = coordinator
+    step = mocker.spy(native, "step")
+    # No new odometry. IMU world orientation deliberately disagrees with the
+    # localizer: only integrated body gyro may advance the estimated heading.
+    for stamp in (1.005, 1.01):
+        c.g1_imu.transport.publish(
+            Imu(
+                ts=stamp,
+                frame_id="pelvis",
+                orientation=Quaternion(1, 0, 0, 0),
+                angular_velocity=Vector3(0, 0, 20),
+            )
+        )
+    clock.return_value += 0.01
+    c._tick_loop._tick()
+    np.testing.assert_allclose(
+        Rotation.from_quat(step.call_args.args[2], scalar_first=True).as_rotvec(),
+        [0, 0, 0.15],
+        atol=1e-12,
+    )
+    np.testing.assert_allclose(step.call_args.kwargs["root"].position, [2, 3, 0.8])
+    np.testing.assert_allclose(step.call_args.kwargs["root"].velocity, [1, 0, 0])
+    status = c.task_invoke("holosoma", "status")
+    assert status["root_capture_time_s"] == 1
+    assert status["root_orientation_capture_time_s"] == 1.01
+    assert status["root_capture_age_ms"] == pytest.approx(10)
+    before = len(sent)
+    clock.return_value += 0.15
+    feedback(c, q, stamp=1.16, root=False)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    assert "expired" in c.task_invoke("holosoma", "status")["fault_reason"]
 
 
 def test_native_gains_and_action_flow_through_single_motor_owner(coordinator):

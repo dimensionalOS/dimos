@@ -41,6 +41,7 @@ from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.whole_body_coordinator import G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.camera_renderer import CameraRenderModule
+from dimos.sim2.livox import LivoxSim
 from dimos.teleop.webxr.controller_types import Buttons
 
 
@@ -74,6 +75,7 @@ def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
         }
     )
     estimator = next(a for a in bp.active_blueprints if a.module is PointLio)
+    lidar = next(a for a in bp.active_blueprints if a.module is LivoxSim)
     adapter = next(a for a in bp.active_blueprints if a.module is G1Lio)
     control = next(a for a in bp.active_blueprints if a.name == "main/ControlCoordinator")
     ports = bp.remapping_map
@@ -87,9 +89,42 @@ def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
     if policy.startswith("holosoma_"):
         assert ports[(control.name, "g1_odom")] == "odom"
     assert estimator.kwargs["sensor_frame_id"] == "lio_imu"
+    assert lidar.kwargs["rate_hz"] == estimator.kwargs["scan_rate"] == 20
     assert adapter.kwargs["sensor_frame"] == "main/lio_imu"
     assert adapter.kwargs["world_frame"] == "main/odom"
     assert adapter.kwargs["alignment_source"] == "simulator_truth_once"
+
+
+@pytest.mark.parametrize("policy", ["holosoma_global_mocap", "holosoma_global_superodom"])
+def test_pointlio_control_consumes_estimate_while_recording_truth_separately(
+    monkeypatch, mocker, policy
+):
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    mocker.patch(
+        "dimos.sim2.scene.SpawnMounts.__getattr__",
+        return_value=Mount("apartment/spawns/main", "main"),
+    )
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
+        "unitree_g1_sonic_wbc"
+    ].solidify(
+        choices={
+            "backend": "mujoco",
+            "scene": "kitchen_living",
+            "policy": policy,
+            "localization": "pointlio",
+        }
+    )
+    control = next(a for a in bp.active_blueprints if a.name == "main/ControlCoordinator")
+    ports = bp.remapping_map
+    assert ports[(control.name, "g1_odom")] == "main/estimated_odom"
+    assert ports[("main/g1lio", "initial_world_odometry")] == "odom"
+    assert ports[("main/g1sonicrecorder", "estimated_odom")] == "main/estimated_odom"
+    assert ports.get(("main/g1sonicrecorder", "odom"), "odom") == "odom"
+    params = control.kwargs["tasks"][0].params
+    assert params["root_source"] == "pointlio"
+    assert params["root_alignment_source"] == "simulator_truth_once"
+    assert control.module.dedicated_worker
 
 
 @pytest.fixture

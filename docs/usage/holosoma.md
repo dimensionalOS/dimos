@@ -161,13 +161,11 @@ USD attribute precedence and actual joint-clamped torque. Full upstream plant
 parity is **not** claimed: upstream's eight coupled ankle-limit tendons are absent
 from the current USD model, and contact/attachment differences still need evaluation.
 
-The task uses each checkpoint's own gains in motor commands. Global inputs come
-from simulator-truth pelvis odometry in the configured episode/odom frame; its
-child-frame linear velocity is rotated into that frame. Orientation and position
-come from the same odometry; the pelvis IMU supplies body angular velocity. Frame
-names and monotonically increasing capture stamps are checked, and root receipt
-expiry latches a stop. Estimated localization, relocalization and SuperOdom's
-optional fallback are not yet qualified in this task.
+The task uses each checkpoint's own gains in motor commands. By default Global
+inputs come from simulator-truth pelvis odometry in the configured episode/odom
+frame; its child-frame linear velocity is rotated into that frame. The pelvis
+IMU supplies body angular velocity. Frame names and monotonically increasing
+capture stamps are checked, and root receipt expiry latches a stop.
 Root and encoder publications are currently sampled independently. A live Mocap
 input diagnostic measured a 10 ms median and 22 ms maximum difference between
 the latest received root and encoder capture stamps at motor-message receipt.
@@ -218,6 +216,54 @@ Subsequent truth updates cannot correct drift, estimator resets or jumps. No
 ground-height estimate or automatic relocalization recovery is implied. The
 normal native Point-LIO package must be installed before selecting this choice.
 
-Estimated-pose control, drift/dropout/relocalization handling and runtime latency
-remain unqualified; the coordinator continues consuming simulator truth in both
-choices. The adapter cannot supply covariance the native estimator does not report.
+Both Global variants also offer `--choice localization=pointlio` for estimated
+control qualification. It selects the same localizer and once-only alignment,
+and connects `main/estimated_odom` to the existing coordinator. This is a
+simulation qualification configuration; it is not an independently initialized
+world-localization source or a hardware deployment option. Truth remains the
+default. The recorder retains both truth and estimated odometry for comparison.
+
+For estimated control, validity includes capture age relative to the encoder
+clock as well as receiver age. A freshly delivered old packet cannot renew the
+capture deadline. Backward/future stamps, corrupt poses and discontinuities
+reject the input before replacing the accepted sample. Orientation changes are
+corroborated with integrated capture-stamped pelvis gyro, not a constant
+endpoint angular velocity. Small continuous drift can pass these checks; they
+do not establish absolute world accuracy. No covariance is invented.
+
+Point-LIO publishes once per scan. Holding that orientation between scans mixes
+old orientation with fresh proprioception. Estimated control integrates the
+pelvis gyro from the accepted root capture to the newest captured gyro, without
+using the IMU's world quaternion or extrapolating beyond measured samples. The
+original root capture still governs expiry. Position and world linear velocity
+remain those of the accepted scan; their delay is still part of qualification.
+Status exposes the source, alignment, original capture/receipt age, orientation
+capture time and discontinuity residual. Truth control is unchanged.
+
+Localization faults latch the whole-body task fault, suppress motor output, and cannot resume on new data
+or Arm/Activate. Restart and reinitialize explicitly; automatic relocalization
+and SuperOdom's optional local fallback have not been qualified. Deterministic
+rejection tests are separate from physical recovery acceptance. Closed-loop
+estimated tracking, drift/dropout/relocalization and latency qualification remain
+open until the recorded interaction trials satisfy their predefined gates.
+
+The Point-LIO simulation choices assemble 20 scans per second at the same total
+Livox point rate; the truth-only choice retains 10 Hz. The estimator's scan rate
+matches the sensor. This leaves more delivery/processing margin within the
+unchanged root deadline. Scan/map voxel leaves are 0.1/0.2 m for indoor root
+qualification, rather than the mapper defaults of 0.2/0.5 m. Accuracy and latency
+must be measured together; finer geometry alone does not establish a usable
+control source.
+
+A bounded Apple Silicon check of the 20 Hz configuration completed three
+fresh-start Global Mocap interaction trials with the same Livox seed: maximum
+estimated position error 2.66 cm, orientation error 0.006 rad, velocity error
+0.128 m/s, peak joint speed 7.50 rad/s, and every camera above 9.95 Hz. The
+serialized inputs covered reach, grippers, simultaneous walking/turning and
+hand targets, pose expiry, explicit L3 recovery and recording. These were
+synthetic network inputs, not Desktop or physical-headset acceptance, and the
+native estimator used a temporary locked Cargo release build. Normal native
+packaging remains unqualified. SuperOdom did not pass the same position gates;
+its startup recording showed a roughly 15 cm transient before the interaction
+interval. Initialization, drift, relocalization and task/payload qualification
+remain open; the three Mocap trials do not establish those properties.
