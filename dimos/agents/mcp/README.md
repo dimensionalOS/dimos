@@ -59,3 +59,9 @@ It opens a browser window. Select **Streamable HTTP**, set **URL** to `http://lo
 1. `McpServer` in the blueprint starts a FastAPI server on port 9990 by default
 2. Your coding agent connects directly to `http://localhost:9990/mcp`
 3. Skills are exposed as MCP tools (e.g., `move_to`, `navigate_with_text`)
+
+## MCP Registry
+
+`server.json` in the repository root describes this server for the [MCP Registry](https://registry.modelcontextprotocol.io/): the `dimos` package on PyPI with the `web` and `agents` extras, started as `dimos run mcp-server` and reached over Streamable HTTP at `http://localhost:9990/mcp`.
+
+The registry checks that the PyPI package belongs to this server by finding `mcp-name: io.github.dimensionalOS/dimos` in the README that PyPI publishes, so the root `README.md` carries that line in an HTML comment. Keep `version` in `server.json` equal to the version in `pyproject.toml`, and publish only after that version is on PyPI (see the registry's [publishing guide](https://modelcontextprotocol.io/registry/quickstart)).
