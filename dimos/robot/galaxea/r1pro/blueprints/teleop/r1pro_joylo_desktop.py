@@ -50,6 +50,8 @@ _ARM_RATE, _ARM_CEILING = 1.5, 2.0
 _TRACKING_SPEED = 2.0
 # Low-pass cutoff on the leader readings, in Hz, to smooth hand tremor.
 _LEADER_FILTER_CUTOFF_HZ = 10.0
+# Host of the PC the leader arms and Joy-Cons are plugged into.
+_OPERATOR_HOST = "dimensional-0476"
 
 _vendor = CACHE_DIR / "r1pro-hardware/mobiman"
 _model = RobotModel.from_file(
@@ -112,7 +114,7 @@ def make_joylo_desktop(
     arm_driver: bool = False,
     headset_only: bool = False,
 ) -> MetaBlueprint:
-    """Hardware teleop: control and cameras on the robot, leaders and Joy-Cons here.
+    """Hardware teleop: control and cameras on the robot, leaders and Joy-Cons on the operator PC.
 
     Args:
         recording: Add the recorder and episode monitor on the robot, and the
@@ -133,6 +135,7 @@ def make_joylo_desktop(
         _operator_blueprint(filter_cutoff_hz=_LEADER_FILTER_CUTOFF_HZ),
         *([_external_camera()] if recording else []),
     )
+    usd = UsdManager.blueprint(model=_model, unchanged_tf_hz=15)
     return autoconnect(
         autoconnect(
             # When requested, the recorder starts first and shuts down last.
@@ -154,8 +157,8 @@ def make_joylo_desktop(
             *([_webxr_blueprint(), _webxr_joystick_blueprint()] if webxr else []),
             _vision,
         ).hosted(tags={"r1pro": True}),
-        *([] if headset_only else [operator.hosted(local=True)]),
-        UsdManager.blueprint(model=_model, unchanged_tf_hz=15).hosted(local=True),
+        *([] if headset_only else [operator.hosted(host=_OPERATOR_HOST)]),
+        usd.hosted(local=True) if headset_only else usd.hosted(host=_OPERATOR_HOST),
     ).global_config(viewer="none", transport="zenoh", n_workers=11)
 
 
