@@ -46,16 +46,16 @@ in that pane; until then the wrist cameras log and retry.
 ## Blueprints
 
 ```bash
-dimos run r1pro-coordinator      # the base: connection, head cameras, Mid-360 + Point-LIO, viewer
-dimos run r1pro-nav              # base + head depth + 3D ray-traced map + MLS planner (click a goal)
-dimos run r1pro-manipulation     # dual-arm planning (experimental)
-dimos run r1pro-planar-preview   # planar-base planning preview on mock hardware
+dimos run r1pro                                    # the base: connection, head cameras, Mid-360 + Point-LIO, viewer
+dimos run r1pro --choice R1ProMode=nav             # base + head depth + 3D ray-traced map + MLS planner (click a goal)
+dimos run r1pro --choice R1ProMode=manipulation    # dual-arm planning (experimental)
+dimos run r1pro --choice R1ProMode=planar-preview  # planar-base planning preview on mock hardware
 ```
 
-`r1pro-coordinator` is the one standard R1 blueprint: `R1ProConnection` (chassis
+`r1pro` is the one R1 blueprint. Its default mode, `basic`, is `R1ProConnection` (chassis
 `cmd_vel`, joints, grippers, wheel odometry; it boots the vendor stack if it
 is not already running), the head and wrist cameras (V4L2), and our
-Mid-360 driver into Point-LIO. `r1pro-nav` builds on the same pieces.
+Mid-360 driver into Point-LIO. The `nav` mode builds on the same pieces.
 
 ## Control path
 
@@ -121,8 +121,8 @@ hardware.
 
 `base_link` is placed by Point-LIO on the chassis Mid-360, not by wheel odometry.
 The connection still publishes wheel odometry on `odometry`, just not on tf.
-`r1pro-manipulation` builds on `r1pro_control` alone and keeps wheel odometry on tf.
-`r1pro-nav` adds a dense cloud from the left head camera: Depth Anything,
+The `manipulation` mode builds on `r1pro_control` alone and keeps wheel odometry on tf.
+The `nav` mode adds a dense cloud from the left head camera: Depth Anything,
 calibrated per pixel to the last few seconds of Point-LIO scans (`Depth2DepthCloud`).
 The Mid-360 driver, Point-LIO and the head depth are native binaries built on
 first run, so `cargo` (and on an Orin, `nvcc` for CUDA) must be on the path.

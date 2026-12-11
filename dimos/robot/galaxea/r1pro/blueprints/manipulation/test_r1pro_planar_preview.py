@@ -35,9 +35,7 @@ from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_coordinator import r1pro_control
-from dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_planar_preview import (
-    r1pro_planar_preview,
-)
+from dimos.robot.galaxea.r1pro.blueprints.r1pro import r1pro
 from dimos.robot.galaxea.r1pro.config import R1PRO_PLANAR_BASE
 from dimos.robot.galaxea.r1pro.connection import R1PRO_BASE_JOINTS, R1PRO_UPPER_BODY_JOINTS
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
@@ -73,7 +71,7 @@ def _forward(distance: float, duration: float) -> JointTrajectory:
 
 
 def test_planar_preview_plans_on_the_planar_base_limits() -> None:
-    manipulation = _manipulation_config(r1pro_planar_preview.solidify())
+    manipulation = _manipulation_config(r1pro.solidify(choices={"R1ProMode": "planar-preview"}))
 
     assert manipulation.visualization.backend == "viser"
     assert manipulation.trajectory_parametrization is None
@@ -90,7 +88,7 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
     """A base plan sent the way ManipulationModule sends it moves this blueprint's mock chassis."""
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.start")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.serve_module_rpc")
-    blueprint = r1pro_planar_preview.solidify()
+    blueprint = r1pro.solidify(choices={"R1ProMode": "planar-preview"})
     config = _coordinator_config(blueprint)
     mock_kwargs = BlueprintConfigParser(blueprint).parse(environ={}).module_kwargs("r1pro")
     coordinator_cls = next(

@@ -18,7 +18,7 @@ Each blueprint launches the full stack: keyboard UI, mock controller, IK solver,
 ```bash
 dimos run openarm-planner-coordinator # OpenArm bimanual 2x(7-DOF + gripper)
 dimos run seeed-b601-dm-planner-coordinator # Seeed reBot B601-DM 6-DOF + gripper
-dimos run r1pro-planar-preview # R1 Pro mobile bimanual planning preview + fake hardware
+dimos run r1pro --choice R1ProMode=planar-preview # R1 Pro mobile bimanual planning preview + fake hardware
 dimos --simulation run keyboard-teleop-piper # Piper 6-DOF + gripper, in MuJoCo
 dimos run keyboard-teleop-openyam # OpenYAM 6-DOF + gripper
 dimos run keyboard-teleop-xarm6 --choice arm=mock  # XArm6 6-DOF, mock arm
@@ -516,7 +516,7 @@ planner is locked for its whole native call.
 | `seeed-b601-dm-planner-coordinator` | Seeed reBot B601-DM planning, gripper, and hardware control |
 | `xarm7-planner-coordinator` | XArm7 planner with coordinator integration |
 | `dual-xarm6-planner-coordinator` | Dual XArm6 planning with mock coordinator hardware |
-| `r1pro-planar-preview` | R1 Pro planar-base, torso, and bimanual planning preview with fake hardware |
+| `r1pro --choice R1ProMode=planar-preview` | R1 Pro planar-base, torso, and bimanual planning preview with fake hardware |
 | [`xarm-grasp`](/docs/capabilities/manipulation/xarm-grasp.md) | XArm7 grasping stack, on hardware or in MuJoCo |
 | `xarm-grasp-agent` | The grasping stack + LLM agent |
 | `xarm-perception-sim` | XArm7 simulation perception stack |
