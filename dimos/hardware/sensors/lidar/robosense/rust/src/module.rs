@@ -224,10 +224,18 @@ impl Module for Airy {
 }
 
 impl Airy {
+    /// A frame its USD names by role; the USD always names these, so a missing one is a broken build.
+    fn frame(&self, role: &str) -> String {
+        self.frames
+            .get(role)
+            .map(str::to_string)
+            .unwrap_or_else(|| fatal(&format!("the Airy's USD names no {role} frame")))
+    }
+
     async fn start(&mut self) {
         pin_to(&self.config.cpus);
-        let lidar_frame = self.frames["lidar_link"].to_string();
-        let imu_frame = self.frames["imu_link"].to_string();
+        let lidar_frame = self.frame("lidar_link");
+        let imu_frame = self.frame("imu_link");
         let sensor_config = self
             .config
             .sensor_config(&lidar_frame)
@@ -309,7 +317,7 @@ impl Airy {
         });
         let (tx, rx) = std::sync::mpsc::channel();
         self.watchdog_stop = Some(tx);
-        let lidar_frame = &self.frames["lidar_link"];
+        let lidar_frame = self.frame("lidar_link");
         let label = format!("{lidar_frame} {lidar_ip}");
         let power_cycle = Box::new(PublishPowerCycle {
             output: self.lidar_command.clone(),

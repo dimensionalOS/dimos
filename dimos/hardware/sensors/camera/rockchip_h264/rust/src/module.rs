@@ -210,10 +210,19 @@ impl RockchipH264Cameras {
                 )
             }),
         };
+        let (Some(front_frame), Some(rear_frame)) = (
+            self.frames.get("front_optical"),
+            self.frames.get("rear_optical"),
+        ) else {
+            tracing::error!(
+                "the cameras' USD names no front_optical or rear_optical frame; not streaming"
+            );
+            return;
+        };
         let front = Arc::new(Camera {
             name: "front_camera".into(),
             device: config.front_device.clone(),
-            frame_id: self.frames["front_optical"].to_string(),
+            frame_id: front_frame.to_string(),
             video: self.front_camera.clone(),
             info: self.front_camera_info.clone(),
             size: Mutex::new(None),
@@ -221,7 +230,7 @@ impl RockchipH264Cameras {
         let rear = Arc::new(Camera {
             name: "rear_camera".into(),
             device: config.rear_device.clone(),
-            frame_id: self.frames["rear_optical"].to_string(),
+            frame_id: rear_frame.to_string(),
             video: self.rear_camera.clone(),
             info: self.rear_camera_info.clone(),
             size: Mutex::new(None),

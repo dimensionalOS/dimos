@@ -75,7 +75,10 @@ impl YesenseImu {
         let output = self.imu.clone();
         let rpy = self.imu_rpy.clone();
         let handle = Handle::current();
-        let frame_id = self.frames["imu_link"].to_string();
+        let Some(frame_id) = self.frames.get("imu_link").map(str::to_string) else {
+            tracing::error!("the Yesense's USD names no imu_link frame; not reading the IMU");
+            return;
+        };
         std::thread::spawn(move || read_forever(config, frame_id, output, rpy, handle));
     }
 }
