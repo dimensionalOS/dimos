@@ -62,13 +62,13 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTRATION_KIN
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.nix_build_cleanup import built_path, free_replaced_build, nix_build_out_link
 from dimos.core.transport_factory import make_transport, session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
 from dimos.utils.data import get_project_root
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.nix_build_cleanup import built_path, free_replaced_build, nix_build_out_link
 
 if TYPE_CHECKING:
     from collections.abc import Callable

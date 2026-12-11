@@ -20,7 +20,7 @@ import uuid
 
 import pytest
 
-from dimos.core.nix_build_cleanup import built_path, free_replaced_build, nix_build_out_link
+from dimos.utils.nix_build_cleanup import built_path, free_replaced_build, nix_build_out_link
 
 _BUILDS = """
 { nonce, version }:
