@@ -40,8 +40,9 @@ from dimos.control.holosoma.policy import (
     Tracker as Holosoma,
 )
 from dimos.control.humanoid_gpt import models as hgpt_models
-from dimos.control.humanoid_gpt.constants import BASE_KDs, BASE_KPs
-from dimos.control.humanoid_gpt.policy import Reference, Tracker as HumanoidGPT
+from dimos.control.humanoid_gpt.constants import WALK_KD, WALK_KP, BASE_KDs, BASE_KPs
+from dimos.control.humanoid_gpt.policy import Reference, Tracker as HumanoidGPT, Walker
+from dimos.control.humanoid_gpt.transition import WalkPostureTransition
 from dimos.control.sonic import models as sonic_models
 from dimos.control.sonic.sonic_pipeline import ONNX_TO_DDS, SONIC_KD, SONIC_KP, SonicPipeline
 from dimos.control.sonic.streamed_motion import StreamedMotion
@@ -78,6 +79,8 @@ class TrackerSubjectConfig(SubjectConfig):
     handover_history: Literal["cold", "executed"] = "cold"
     arm_contact_limit_n: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     joint_target_limits: Literal["native", "plant", "preserve_pd"] = "native"
+    walk_frame: int | None = Field(default=None, gt=0)
+    walk_posture: Literal["bounded", "abrupt_counterfactual"] = "bounded"
 
 
 def validate_reference_mode(policy: PolicyName, mode: ReferenceMode) -> None:
@@ -382,6 +385,23 @@ class TrackerSubject(EvalSubject):
         validate_reference_mode(self.config.policy, self.config.reference_mode)
         if not isinstance(environment, TrackingEnvironment):
             raise TypeError("TrackerSubject requires the isolated tracking environment")
+        declared_walk_frame = environment.config.motion_provenance.get("walk_frame")
+        if declared_walk_frame is not None and self.config.walk_frame != declared_walk_frame:
+            raise ValueError(f"This protocol requires walk_frame={declared_walk_frame}")
+        if (
+            environment.config.motion_provenance.get("joint_target_limits") == "plant"
+            and self.config.joint_target_limits != "plant"
+        ):
+            raise ValueError(
+                "This protocol requires joint_target_limits=plant, as in the HGPT task"
+            )
+        if self.config.walk_frame is not None:
+            if self.config.policy != "humanoid_gpt" or self.config.handover_to is not None:
+                raise ValueError("Walking transition requires HGPT without a policy handover")
+            if environment.config.frames - self.config.walk_frame < 150:
+                raise ValueError("Walking transition requires at least three seconds after entry")
+            if environment.config.arrival is not None or environment.config.root_delay_frames:
+                raise ValueError("Walking transition excludes endpoint and delayed-root cases")
         if self.config.handover_history == "executed" and self.config.handover_to != "humanoid_gpt":
             raise ValueError("Executed-history initialization is currently defined only for HGPT")
         if self.config.handover_to is not None:
@@ -432,6 +452,19 @@ class TrackerSubject(EvalSubject):
         with ExitStack() as resources:
             policy = load_policy(self.config.policy, env, reference_mode=self.config.reference_mode)
             resources.callback(policy.close)
+            walker = None
+            walk_manifest = None
+            if self.config.walk_frame is not None:
+                path = hgpt_models.MODEL_DIR / hgpt_models.WALK_MODEL
+                walker = Walker(path)
+                walk_manifest = {
+                    "frame": self.config.walk_frame,
+                    "posture": self.config.walk_posture,
+                    "models": {str(path): sha256(path)},
+                    "command": [0.25, 0.0, 0.0],
+                    "scope": "native HGPT transition physics; not coordinator or operator input",
+                    "history": "cold walker, as on first entry in the existing task",
+                }
             candidate = None
             if self.config.handover_to is not None:
                 candidate = load_policy(
@@ -443,13 +476,21 @@ class TrackerSubject(EvalSubject):
                 resources.callback(candidate.close)
             manifest = json.loads(env.artifacts["manifest"].read_text())
             manifest.update(policy.manifest)
-            manifest["reference_mode"] = self.config.reference_mode
+            manifest["reference_mode"] = (
+                "dense_to_walk" if walker is not None else self.config.reference_mode
+            )
             manifest["arm_contact_limit_n"] = self.config.arm_contact_limit_n
             manifest["joint_target_limits"] = self.config.joint_target_limits
+            manifest["walk_transition"] = walk_manifest
             manifest["track"] = (
                 f"matched robot-motion fidelity with {self.config.reference_mode} input; "
                 "not live controls/cameras or tote success"
             )
+            if walker is not None:
+                manifest["track"] = (
+                    "HGPT tracking-to-walking physics; fidelity scored only before walking; "
+                    "not coordinator, operator, contact/payload or real-time acceptance"
+                )
             if candidate is not None:
                 manifest["policy"] = f"{self.config.policy} -> {self.config.handover_to}"
                 manifest["handover"] = {
@@ -468,6 +509,10 @@ class TrackerSubject(EvalSubject):
             failure = None
             previous: MotorTargets | None = None
             handover = None
+            walk_transition = None
+            walk_posture = None
+            walk_entry_position = None
+            walk_forward = None
             deadline = time.perf_counter() + timeout_s
             reference_ids = [env.motion.body_names.index(n) for n in KEYPOINT_NAMES]
             endpoint = env.settings.arrival
@@ -504,7 +549,35 @@ class TrackerSubject(EvalSubject):
                 owner = policy
                 if candidate is not None and frame >= self.config.handover_frame:
                     owner = candidate
-                command = owner.step(frame, state, sampled_root)
+                if walker is not None and frame >= cast("int", self.config.walk_frame):
+                    if frame == self.config.walk_frame:
+                        if previous is None:
+                            raise RuntimeError("Walking transition has no previous command")
+                        if self.config.walk_posture == "bounded":
+                            walk_posture = WalkPostureTransition(previous.q)
+                        walk_entry_position = state.position.copy()
+                        matrix = Rotation.from_quat(state.quat, scalar_first=True).as_matrix()
+                        yaw = np.arctan2(matrix[1, 0], matrix[0, 0])
+                        walk_forward = np.array([np.cos(yaw), np.sin(yaw), 0.0])
+                    target = walker.step(
+                        state.q.astype(np.float32),
+                        state.dq.astype(np.float32),
+                        state.quat,
+                        state.gyro.astype(np.float32),
+                        np.array([0.25, 0.0, 0.0], dtype=np.float32),
+                    )
+                    kp, kd = WALK_KP, WALK_KD
+                    if walk_posture is not None:
+                        target, kp, kd = walk_posture.apply(target, float(data.time))
+                    command = MotorTargets(
+                        target.astype(np.float64),
+                        np.zeros(29),
+                        np.zeros(29),
+                        kp.astype(np.float64),
+                        kd.astype(np.float64),
+                    )
+                else:
+                    command = owner.step(frame, state, sampled_root)
                 raw_target = command.q.copy()
                 try:
                     command = encode(command)
@@ -512,6 +585,13 @@ class TrackerSubject(EvalSubject):
                     failure = f"PD command rejected: {error}"
                     break
                 inference_ms = (time.perf_counter() - started) * 1000
+                if walker is not None and frame == self.config.walk_frame:
+                    assert previous is not None
+                    continuation = encode(policy.step(frame, state, sampled_root))
+                    walk_transition = command_transfer(
+                        previous, command, continuation, state, model
+                    )
+                    walk_transition.update(walk_manifest or {})
                 if candidate is not None and frame == self.config.handover_frame:
                     if previous is None:
                         raise RuntimeError("Handover has no outgoing motor command")
@@ -574,6 +654,9 @@ class TrackerSubject(EvalSubject):
                     "active_policy": self.config.handover_to
                     if owner is candidate
                     else self.config.policy,
+                    "reference_mode": "walk"
+                    if walker is not None and frame >= cast("int", self.config.walk_frame)
+                    else self.config.reference_mode,
                     "handover": handover if frame == self.config.handover_frame else None,
                     "contacts": contacts,
                     "arm_contact_force_n": max(
@@ -636,13 +719,26 @@ class TrackerSubject(EvalSubject):
                 raise RuntimeError(f"No evaluated frames: {failure}")
             if endpoint is not None and (arrival is None or arrival.state != "arrived"):
                 failure = failure or "Physical endpoint arrival was not completed"
+            if walk_transition is not None:
+                assert walk_entry_position is not None and walk_forward is not None
+                walk_transition["forward_distance_m"] = float(
+                    (np.asarray(rows[-1]["pose"][:3]) - walk_entry_position) @ walk_forward
+                )
+                walk_transition["tracking_joint_rmse_rad"] = float(
+                    np.sqrt(
+                        np.mean([row["joint_error_sq"] for row in rows[: self.config.walk_frame]])
+                    )
+                )
+            fidelity_rows = rows[: self.config.walk_frame] if walker is not None else rows
             metrics = {
                 "policy": self.config.policy,
-                "reference_mode": self.config.reference_mode,
+                "reference_mode": manifest["reference_mode"],
+                "fidelity_frames": len(fidelity_rows),
                 "arm_contact_limit_n": self.config.arm_contact_limit_n,
                 "joint_target_limits": self.config.joint_target_limits,
                 "clipped_frames": sum(bool(row["clipped_joints"]) for row in rows),
                 "handover": handover,
+                "walk_transition": walk_transition,
                 "failure": failure,
                 "arrival_required": endpoint is not None,
                 "arrival": asdict(arrival) if arrival is not None else None,
@@ -657,17 +753,21 @@ class TrackerSubject(EvalSubject):
                 "peak_arm_contact_force_n": max(r["arm_contact_force_n"] for r in rows),
                 "inference_ms_p95": float(np.percentile([r["inference_ms"] for r in rows], 95)),
                 "inference_ms_p99": float(np.percentile([r["inference_ms"] for r in rows], 99)),
-                "joint_rmse_rad": float(np.sqrt(np.mean([r["joint_error_sq"] for r in rows]))),
-                "root_rmse_m": float(np.sqrt(np.mean([r["root_error_sq"] for r in rows]))),
-                "wrist_rmse_m": float(np.sqrt(np.mean([r["wrist_error_sq"] for r in rows]))),
+                "joint_rmse_rad": float(
+                    np.sqrt(np.mean([r["joint_error_sq"] for r in fidelity_rows]))
+                ),
+                "root_rmse_m": float(np.sqrt(np.mean([r["root_error_sq"] for r in fidelity_rows]))),
+                "wrist_rmse_m": float(
+                    np.sqrt(np.mean([r["wrist_error_sq"] for r in fidelity_rows]))
+                ),
                 "relative_wrist_rmse_m": float(
-                    np.sqrt(np.mean([r["relative_wrist_error_sq"] for r in rows]))
+                    np.sqrt(np.mean([r["relative_wrist_error_sq"] for r in fidelity_rows]))
                 ),
                 "root_orientation_rmse_rad": float(
-                    np.sqrt(np.mean([r["root_orientation_error_sq"] for r in rows]))
+                    np.sqrt(np.mean([r["root_orientation_error_sq"] for r in fidelity_rows]))
                 ),
                 "wrist_orientation_rmse_rad": float(
-                    np.sqrt(np.mean([r["wrist_orientation_error_sq"] for r in rows]))
+                    np.sqrt(np.mean([r["wrist_orientation_error_sq"] for r in fidelity_rows]))
                 ),
             }
             env.artifacts["metrics"].write_text(json.dumps(metrics, indent=2) + "\n")

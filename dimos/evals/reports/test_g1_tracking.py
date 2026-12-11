@@ -92,7 +92,7 @@ def comparison_row():
 
 
 @pytest.mark.parametrize(
-    "difference", ["motion", "plant", "heading", "grippers", "handover", "arrival"]
+    "difference", ["motion", "plant", "heading", "grippers", "handover", "arrival", "walk"]
 )
 def test_changed_reference_or_physics_conditions_cannot_share_a_score(
     tmp_path, comparison_row, difference
@@ -105,6 +105,7 @@ def test_changed_reference_or_physics_conditions_cannot_share_a_score(
         "heading": {"config": {"seed": 0, "heading_rad": 3.14, "gripper_opening": 0.6}},
         "grippers": {"config": {"seed": 0, "heading_rad": 0.0, "gripper_opening": 1.0}},
         "handover": {"handover": {"frame": 150, "destination": {"policy": "sonic"}}},
+        "walk": {"walk_transition": {"frame": 100, "posture": "abrupt_counterfactual"}},
         "arrival": {
             "config": {
                 "seed": 0,
@@ -122,6 +123,21 @@ def test_changed_reference_or_physics_conditions_cannot_share_a_score(
     assert "1/1" in text and "0/1" in text
     assert "1/2" not in text
     assert len(json.loads((tmp_path / "report/conditions.json").read_text())) == 2
+
+
+def test_walk_report_does_not_present_post_entry_reference_errors_as_gait_fidelity(
+    tmp_path, comparison_row
+):
+    comparison_row["passed"] = False
+    comparison_row["metrics"].update(
+        walk_transition={"posture": "abrupt_counterfactual", "forward_distance_m": -0.002},
+        peak_joint_velocity_rad_s=37.03,
+        failure="joint velocity cutoff",
+    )
+    write_report([comparison_row], tmp_path / "report")
+    text = (tmp_path / "report/README.md").read_text()
+    assert "only the pre-walk reference" in text
+    assert "abrupt_counterfactual | False | 37.030 | -0.002 | joint velocity cutoff" in text
 
 
 def test_matching_conditions_pool_seeds_without_pooling_failures_away(tmp_path, comparison_row):

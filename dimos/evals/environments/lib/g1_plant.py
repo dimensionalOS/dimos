@@ -17,7 +17,7 @@
 from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
-from typing import Any
+from typing import Any, Literal
 
 import mujoco
 import numpy as np
@@ -247,7 +247,12 @@ class G1Plant:
     scene_sha256: str
 
 
-def apartment_plant(resources: ExitStack, *, contact_rate_hz: float = 0.0) -> G1Plant:
+def apartment_plant(
+    resources: ExitStack,
+    *,
+    contact_rate_hz: float = 0.0,
+    policy: Literal["holosoma_local", "humanoid_gpt"] = "holosoma_local",
+) -> G1Plant:
     """Compose declared hardware, including Dex/camera masses, without workers.
 
     Register each resource immediately, so the environment can also close a
@@ -255,7 +260,7 @@ def apartment_plant(resources: ExitStack, *, contact_rate_hz: float = 0.0) -> G1
     provide operator, transport, or real-time acceptance.
     """
     blueprint = unitree_g1_sonic_wbc.solidify(
-        choices={"backend": "mujoco", "policy": "holosoma_local", "scene": "kitchen_living"}
+        choices={"backend": "mujoco", "policy": policy, "scene": "kitchen_living"}
     )
     parts = []
     for atom in blueprint.blueprints:

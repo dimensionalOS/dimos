@@ -143,6 +143,35 @@ def test_all_declared_gates_must_pass(metrics, mocker):
     assert tracking.grade_dense(outcome) == 1.0
 
 
+@pytest.mark.parametrize(
+    "changes,passed",
+    [
+        ({}, True),
+        ({"failure": "joint velocity cutoff"}, False),
+        ({"peak_joint_velocity_rad_s": 35.01}, False),
+        ({"frames": 150}, False),
+        ({"walk_transition": None}, False),
+        ({"forward_distance_m": 0.0}, False),
+        ({"forward_distance_m": float("nan")}, False),
+        ({"tracking_joint_rmse_rad": 0.36}, False),
+        ({"frame": 300}, False),
+    ],
+)
+def test_walk_transition_requires_tracking_then_actual_safe_travel(
+    metrics, mocker, changes, passed
+):
+    path, values = metrics
+    transition = {"frame": 100, "forward_distance_m": 0.2, "tracking_joint_rmse_rad": 0.1}
+    transition.update({key: value for key, value in changes.items() if key in transition})
+    values["walk_transition"] = transition
+    values.update({key: value for key, value in changes.items() if key not in transition})
+    path.write_text(json.dumps(values))
+
+    outcome = Outcome(trajectory=mocker.Mock(), artifacts={"metrics": path})
+
+    assert tracking.grade_walk_transition(outcome) == float(passed)
+
+
 @pytest.mark.parametrize("state", [None, "waiting", "failed", "arrived"])
 def test_task_arrival_cannot_be_replaced_by_good_average_fidelity(metrics, mocker, state):
     path, values = metrics
@@ -230,20 +259,24 @@ def test_corrupt_motion_download_preserves_existing_file(tmp_path, monkeypatch, 
     assert list(tmp_path.iterdir()) == [path]
 
 
-def test_failed_composition_releases_constructed_hardware_resources(tmp_path, mocker):
+@pytest.mark.parametrize("policy", ["holosoma_local", "humanoid_gpt"])
+def test_failed_composition_releases_constructed_hardware_resources(tmp_path, mocker, policy):
     blueprint = autoconnect(LivoxSim.blueprint()).solidify()
     selected = mocker.patch.object(g1_plant, "unitree_g1_sonic_wbc")
     selected.solidify.return_value = blueprint
     mocker.patch.object(HardwareModule, "local_usd", return_value="invalid USD")
     mocker.patch.object(g1_plant, "compose_usds", side_effect=ValueError("invalid USD"))
     stopped = mocker.spy(LivoxSim, "stop")
-    environment = tracking.TrackingEnvironment(output_root=tmp_path)
+    environment = tracking.TrackingEnvironment(output_root=tmp_path, plant_policy=policy)
     try:
         with pytest.raises(ValueError, match="invalid USD"):
             environment.start(())
     finally:
         environment.stop()
     stopped.assert_called_once()
+    selected.solidify.assert_called_once_with(
+        choices={"backend": "mujoco", "policy": policy, "scene": "kitchen_living"}
+    )
     assert stopped.call_args.args[0]._loop_thread is None
 
 

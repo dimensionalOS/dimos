@@ -358,6 +358,44 @@ gaps or duplicates. Its six-second window delivered 50.02 Hz motor/metadata and
 that window only. Broader load trials, episode buttons/lease behavior and actual
 Desktop/headset input acceptance remain required.
 
+## HGPT tracking-to-walking regression
+
+The packaged `g1_hgpt_transition` suite reproduces the extended-right-elbow
+transition through the existing `TrackingEnvironment` and `TrackerSubject`.
+It selects the normal HGPT 5010/Dex/camera apartment composition explicitly;
+the matched tracker suites continue to use Model15 by default. This is native
+inference physics, separate from coordinator, Desktop, AVP and loaded/contact
+transition acceptance.
+
+```bash
+dimos evals run dimos.evals.suites.g1_hgpt_transition \
+  --agent dimos.evals.agents.g1_tracker \
+  --set policy=humanoid_gpt --set walk_frame=100 \
+  --set joint_target_limits=plant
+```
+
+Add `--set walk_posture=abrupt_counterfactual` to reproduce the original abrupt
+upper-body posture/gain change. This option exists only in the evaluator. Both
+conditions use the same initial poses, seeds 0/1/2, neural checkpoints, command,
+physics and the position clipping applied by `G1HumanoidGPTTask.compute`.
+The bounded condition uses the existing `WalkPostureTransition`; no neural
+actions are blended. The walker still owns the 12 leg targets.
+
+The first 100 frames track a fixed elbow-extension reference. The following
+175 frames request 0.25 m/s forward walking. Gates declared in the package are
+pelvis height at least 0.45 m, joint speed at most 35 rad/s, at least 150 frames
+after entry, at least 0.15 m actual forward travel, and pre-entry joint RMSE at
+most 0.35 rad. Fidelity metrics cover only the pre-walk frames; the static
+reference after entry is not a walking target. Recorded commands include gains,
+clipping, state, contacts, native model hashes and the transfer discontinuity.
+The normal report separates the two conditions and lists physical failures.
+
+The reference and protocol use the normal `get_data`/LFS package and checksums.
+No cached world path or diagnostic checkout is needed. The packaged generator
+records the reference's construction; it does not supply human tracking data.
+No cameras are rendered in this physics suite, so its timing is not live
+streaming performance acceptance.
+
 ## Physical placement acceptance
 
 `dimos.evals.environments.lib.placement` supplies a MuJoCo observation helper and

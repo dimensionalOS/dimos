@@ -78,6 +78,7 @@ def comparison_conditions(row: dict[str, Any]) -> dict[str, Any]:
             "reference_velocity",
             "motion_provenance",
             "handover",
+            "walk_transition",
         )
     }
     conditions["config"] = {
@@ -175,6 +176,29 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
                 *endpoints,
             ]
         )
+    walks = [row for row in rows if row["metrics"].get("walk_transition")]
+    if walks:
+        lines.extend(
+            [
+                "",
+                "## HGPT tracking-to-walking results",
+                "",
+                "The fidelity RMSEs above cover only the pre-walk reference. Walking is scored "
+                "from physical speed, height, elapsed frames and forward travel. The abrupt "
+                "counterfactual is an offline diagnostic, not a live control option.",
+                "",
+                "| Case / posture | Passed | Peak joint speed (rad/s) | Forward travel (m) | Reason |",
+                "|---|---|---:|---:|---|",
+            ]
+        )
+        for row in walks:
+            metric = row["metrics"]
+            walk = metric["walk_transition"]
+            reason = str(metric.get("failure") or "all declared gates passed").replace("|", "/")
+            lines.append(
+                f"| {row['case']} / {walk['posture']} | {row['passed']} | "
+                f"{metric['peak_joint_velocity_rad_s']:.3f} | {walk['forward_distance_m']:.3f} | {reason} |"
+            )
     (output / "README.md").write_text("\n".join([*lines, "", *errors]) + "\n")
     figure = Figure(figsize=(max(8, len(labels) * 1.7), 5), layout="constrained")
     axes = figure.subplots(1, 2)

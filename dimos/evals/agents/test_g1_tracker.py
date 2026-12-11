@@ -48,6 +48,28 @@ from dimos.evals.environments.lib.arrival import ArrivalLimits
 from dimos.memory.store.sqlite import SqliteStore
 
 
+@pytest.mark.parametrize(
+    "options,settings,message",
+    [
+        ({"policy": "sonic"}, {}, "requires HGPT"),
+        ({"handover_to": "sonic"}, {}, "without a policy handover"),
+        ({}, {"frames": 200}, "three seconds"),
+        ({}, {"root_delay_frames": 1}, "delayed-root"),
+        ({}, {"motion_provenance": {"walk_frame": 150}}, "requires walk_frame=150"),
+        ({}, {"motion_provenance": {"joint_target_limits": "plant"}}, "joint_target_limits=plant"),
+    ],
+)
+def test_walk_transition_rejects_incompatible_cases(options, settings, message):
+    environment = TrackingEnvironment(**settings)
+    try:
+        with pytest.raises(ValueError, match=message):
+            TrackerSubject(**{"policy": "humanoid_gpt", "walk_frame": 100, **options}).preflight(
+                environment
+            )
+    finally:
+        environment.stop()
+
+
 @pytest.mark.parametrize("error", [0.0, 0.025])
 def test_subject_scores_measured_endpoint_and_settling_at_the_physics_boundary(
     tmp_path, mocker, error

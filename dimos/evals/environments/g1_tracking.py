@@ -28,7 +28,7 @@ import math
 from pathlib import Path
 import shutil
 import tempfile
-from typing import Any
+from typing import Any, Literal
 
 from holosoma_inference.tracking.reference import forward_difference_joint_velocity
 import mujoco
@@ -233,6 +233,7 @@ class TrackingArrival:
 
 
 class TrackingConfig(EnvironmentConfig):
+    plant_policy: Literal["holosoma_local", "humanoid_gpt"] = "holosoma_local"
     contact_rate_hz: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     seed: int = Field(default=0, ge=0)
     initial_joint_noise_rad: float = Field(default=0.003, ge=0)
@@ -289,7 +290,11 @@ class TrackingEnvironment(Environment):
             raise ValueError("Dense tracker fidelity does not expose live modules or MCP")
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-dense-", dir=self.config.output_root))
-        plant = apartment_plant(self._resources, contact_rate_hz=self.config.contact_rate_hz)
+        plant = apartment_plant(
+            self._resources,
+            contact_rate_hz=self.config.contact_rate_hz,
+            policy=self.config.plant_policy,
+        )
         backend = plant.backend
         model, data = backend.model, backend.data
         body_ids = plant.body_ids
@@ -327,7 +332,7 @@ class TrackingEnvironment(Environment):
             "track": "dense-reference fidelity; not live controls/cameras or tote success",
             "scene": "kitchen_living",
             "composition": "unitree-g1-sonic-wbc",
-            "plant": "model15",
+            "plant": "model15" if self.config.plant_policy == "holosoma_local" else "hgpt_5010",
             "root_measurement_source": "simulator_truth",
             "scene_sha256": plant.scene_sha256,
             "plant_sha256": sha256(model_path),
@@ -421,6 +426,27 @@ def grade_handover(outcome: Outcome) -> float:
             np.isfinite(transfer[key]) and 0 <= transfer[key] <= bound
             for key, bound in HANDOVER_LIMITS.items()
         )
+    )
+
+
+def grade_walk_transition(outcome: Outcome) -> float:
+    """HGPT tracking-to-walking physics, not Desktop/headset acceptance.
+
+    The historical defect exceeded the unchanged 35 rad/s stop threshold.
+    Also require a complete post-transfer interval and actual forward travel;
+    standing in place cannot pass a walking transition case.
+    """
+    metrics = json.loads(outcome.artifacts["metrics"].read_text())
+    transfer = metrics.get("walk_transition")
+    return float(
+        bool(transfer)
+        and not metrics["failure"]
+        and metrics["frames"] == metrics["required_frames"]
+        and metrics["min_pelvis_height_m"] >= DENSE_LIMITS["pelvis_height_min_m"]
+        and metrics["peak_joint_velocity_rad_s"] <= DENSE_LIMITS["joint_velocity_max_rad_s"]
+        and metrics["frames"] - transfer["frame"] >= 150
+        and transfer["forward_distance_m"] >= 0.15
+        and transfer["tracking_joint_rmse_rad"] <= DENSE_LIMITS["joint_rmse_rad"]
     )
 
 
