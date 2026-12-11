@@ -18,6 +18,15 @@ The motor layer lives in :mod:`dimos.robot.manipulators.damiao.arm` and the
 robot's data in :mod:`dimos.robot.manipulators.damiao.robot`. This module only
 translates streams into targets, publishes readings at a fixed rate, and
 latches a fault when feedback breaks.
+
+At connect it applies each arm's saved calibration file
+(``DamiaoConnectionConfig.calibration``) through
+:class:`~dimos.control.calibration.arm_files.CalibrationFiles`.
+``get_config`` reports how each arm is driven; with ``config_writes`` on
+(calibration blueprints only) ``set_config`` changes gains live or saves them,
+with fitted masses, to each arm's file. Every halt (the deadman, a failed
+write or live change, stop) undoes the live changes and holds the arm where
+it is.
 """
 
 from __future__ import annotations
@@ -33,15 +42,17 @@ from reactivex.disposable import Disposable
 from typing_extensions import Self
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.control.calibration.arm_files import CalibrationFiles
 from dimos.control.connection.connection_module import ConnectionConfig, ConnectionModule, Values
 from dimos.control.contract.convert import joint_state_to_values
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import limits as limits_of, movable_joints
+from dimos.control.mit.arm import ArmReading
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.damiao.arm import ArmReading, DamiaoArm
+from dimos.robot.manipulators.damiao.arm import DamiaoArm
 from dimos.robot.manipulators.damiao.robot import DamiaoRobot
 from dimos.utils.logging_config import setup_logger
 
@@ -65,20 +76,40 @@ def zero_stiffness_joints(robot: DamiaoRobot, *, teach: bool, source: str = "arm
 
 
 class DamiaoConnectionConfig(ConnectionConfig):
-    joint_commands: tuple[Interface, ...] = (Interface.POSITION,)
+    """Settings of a Damiao connection.
+
+    Attributes:
+        teach: Drive every arm joint with zero stiffness so an operator can
+            guide it by hand.
+        state_rate_hz: How often the joints are read and published.
+        deadman_timeout_s: How long without a command before the arm holds.
+        calibration: Which calibration to apply at connect. "auto" applies each
+            arm's saved file (``calibration_path(arm_id)``) when there is one;
+            "off" applies none; anything else is the path of one calibration
+            file, applied to the arm it names. A file that does not load or
+            fit makes connect raise.
+        config_writes: Serve ``set_config``; calibration blueprints only.
+    """
+
     teach: bool = False
     state_rate_hz: float = Field(default=100.0, gt=0, allow_inf_nan=False)
     deadman_timeout_s: float = Field(default=0.1, gt=0, allow_inf_nan=False)
+    calibration: str = Field(default="auto", min_length=1)
+    config_writes: bool = False
 
     @model_validator(mode="after")
     def _position_only(self) -> Self:
-        if self.joint_commands != (Interface.POSITION,) or self.pd or self.base_range is not None:
+        if any(interfaces != (Interface.POSITION,) for interfaces in self.joint_commands.values()):
             raise ValueError("Damiao connections accept position commands only")
         return self
 
 
 class DamiaoConnection(ConnectionModule):
-    """Own one Damiao robot, its measured states and position targets."""
+    """Own one Damiao robot, its measured states and position targets.
+
+    ``get_config`` and ``set_config`` read and change how each arm is held;
+    see the module docstring.
+    """
 
     #: The robot this connection deploys: motors, gains, grippers and models.
     robot: ClassVar[DamiaoRobot]
@@ -87,12 +118,17 @@ class DamiaoConnection(ConnectionModule):
     joint_state: Out[JointState]
 
     def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault(
+            "joint_commands", {name: (Interface.POSITION,) for name in self.robot.joint_names}
+        )
         super().__init__(**kwargs)
         self._arm: DamiaoArm | None = None
         self._fault: str | None = None
         self._state_frame = ""
         self._stop_reading = threading.Event()
         self._reader: threading.Thread | None = None
+        # Guarded by _hardware_lock.
+        self._calibration = CalibrationFiles(self.robot, self._label)
 
     @property
     def joint_names(self) -> list[str]:
@@ -110,8 +146,11 @@ class DamiaoConnection(ConnectionModule):
     def can_ports(self) -> list[str]:
         """Return one explicitly configured CAN selector per robot bus, in order."""
 
+    def _make_arm(self, ports: list[str]) -> DamiaoArm:
+        return DamiaoArm(self.robot, ports, teach=self.config.teach)
+
     def connect(self) -> None:
-        """Validate the deployed model and topology, then open the buses."""
+        """Validate the deployed model and topology, open the buses and read the calibrations."""
         assert self.config.model is not None
         if {joint.name for joint in movable_joints(self.config.model)} != set(self.joint_names):
             raise ValueError("connection model joints must match the vendor topology")
@@ -121,10 +160,11 @@ class DamiaoConnection(ConnectionModule):
             raise ValueError("CAN selectors must cover exactly the robot buses")
         if len(set(ports)) != len(ports):
             raise ValueError("CAN selectors must be distinct")
-        arm = DamiaoArm(self.robot, ports, teach=self.config.teach)
+        arm = self._make_arm(ports)
         arm.connect()
         self._arm = arm
         self._read_state()
+        self._calibration.load(arm, self.config.calibration)
 
     @rpc
     def start(self) -> None:
@@ -197,6 +237,66 @@ class DamiaoConnection(ConnectionModule):
                     self._report(error)
                     raise RuntimeError(error)
 
+    @rpc
+    def get_config(self) -> dict[str, Any]:
+        """How each arm is driven now, by arm id: ``ArmConfigState`` as a dict.
+
+        While teaching every joint floats with the robot's ``teach_kd``, as sent.
+        """
+        with self._hardware_lock:
+            return self._calibration.state(
+                self._live_arm(),
+                teach=self.config.teach,
+                deadman_timeout_s=self.config.deadman_timeout_s,
+            )
+
+    @rpc
+    def set_config(self, patch: dict[str, Any], save: bool = False) -> dict[str, Any]:
+        """Change how arms are held, all or nothing; returns ``get_config()``.
+
+        ``patch`` maps arm ids to ``ArmConfigPatch`` dicts. Live (``save``
+        False) it takes gains only: kp 0 floats the joint with kd damping
+        (needs gravity compensation), kp above 0 holds it with those gains,
+        until the next halt. Saved, its gains (kp above 0), links, fit,
+        friction, checks and notes are merged into each arm's calibration
+        file, which is then applied, dropping every live change. Any bad
+        entry raises ``ValueError`` naming every bad entry, and nothing
+        changes. A save that fails puts back the files already written; a
+        live change that fails halts, undoing every live change; both raise.
+        """
+        if not self.config.config_writes:
+            raise RuntimeError(
+                f"{self._label} does not take set_config: config_writes is off; "
+                "the calibration blueprints (<robot>-calibrate) turn it on"
+            )
+        with self._hardware_lock:
+            arm = self._live_arm()
+            update = self._calibration.check(arm, patch, save)
+            if save:
+                self._calibration.save(arm, update)
+            else:
+                try:
+                    self._calibration.apply_live(arm, update)
+                except Exception as error:
+                    self._report(f"set_config failed: {type(error).__name__}: {error}")
+                    self._on_loop(self._disarm_deadman)
+                    self._call_halt()
+                    raise
+                # Live changes last only while commands stream: the deadman undoes them.
+                with self._lock:
+                    self._command_seq += 1
+                    seq = self._command_seq
+                self._on_loop(lambda: self._arm_deadman(seq))
+        return self.get_config()
+
+    def _live_arm(self) -> DamiaoArm:
+        """The connected arm; call under the hardware lock."""
+        if self._fault is not None:
+            raise RuntimeError(self._fault)
+        if self._arm is None or not self._connected:
+            raise RuntimeError("Damiao robot is disconnected")
+        return self._arm
+
     def _on_position(self, msg: JointState) -> None:
         try:
             values = joint_state_to_values(msg, (Interface.POSITION,))
@@ -220,6 +320,7 @@ class DamiaoConnection(ConnectionModule):
         )
 
     def halt(self) -> None:
+        """Undo the live changes and hold every joint where it is (``DamiaoArm.hold``)."""
         if self._fault is not None or self._arm is None:
             return
         self._arm.hold()

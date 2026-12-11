@@ -21,6 +21,7 @@
 #include <jpeglib.h>
 #include <nvbufsurface.h>
 #include <nvbufsurftransform.h>
+#include <setjmp.h>
 
 // L4T's libnvjpeg is loaded by hand: its jpeg_* symbols would otherwise collide with the libjpeg-turbo the
 // CPU path links, and binding to the wrong one silently mismatches this vendor-extended struct.
@@ -31,12 +32,26 @@ static struct {
     void (*mem_dest)(j_compress_ptr, unsigned char**, unsigned long*);
     void (*set_defaults)(j_compress_ptr);
     void (*set_quality)(j_compress_ptr, int, boolean);
-    void (*set_hardware)(j_compress_ptr, boolean, unsigned long, unsigned long, unsigned long);
+    void (*set_hardware)(j_compress_ptr, boolean, unsigned int, unsigned int, unsigned int);
     void (*start_compress)(j_compress_ptr, boolean);
     JDIMENSION (*write_raw_data)(j_compress_ptr, JSAMPIMAGE, JDIMENSION);
     void (*finish_compress)(j_compress_ptr);
     void (*destroy_compress)(j_compress_ptr);
 } nvjpeg;
+
+// libjpeg reports an error by calling error_exit, and its own ends the process. jpeg_failed returns to
+// `resume` instead.
+struct jpeg_failure {
+    struct jpeg_error_mgr base;  // first: the library hands error_exit a pointer to it
+    jmp_buf resume;
+    char message[JMSG_LENGTH_MAX];
+};
+
+static void jpeg_failed(j_common_ptr cinfo) {
+    struct jpeg_failure* failure = (struct jpeg_failure*)cinfo->err;
+    cinfo->err->format_message(cinfo, failure->message);
+    longjmp(failure->resume, 1);
+}
 
 static int load_nvjpeg(char* error, size_t len);
 #endif
@@ -56,7 +71,7 @@ struct capture {
     int camera_fds[BUFFERS];  // NvBufSurface dmabufs the camera fills, UYVY
     int yuv420_fd;            // the VIC's output, what NVJPG encodes
     struct jpeg_compress_struct cinfo;
-    struct jpeg_error_mgr jerr;
+    struct jpeg_failure failure;
     unsigned char* jpeg;
     unsigned long jpeg_capacity;
 #endif
@@ -72,7 +87,12 @@ static void fail(char* error, size_t len, const char* format, ...) {
 #ifdef DIMOS_JETSON_HW
 static int load_nvjpeg(char* error, size_t len) {
     if (nvjpeg.std_error) return 0;
-    void* lib = dlopen("/usr/lib/aarch64-linux-gnu/nvidia/libnvjpeg.so", RTLD_NOW | RTLD_LOCAL);
+#if JPEG_LIB_VERSION >= 90
+    const char* library = "/usr/lib/aarch64-linux-gnu/nvidia/libnvmm_jpeg.so";
+#else
+    const char* library = "/usr/lib/aarch64-linux-gnu/nvidia/libnvjpeg.so";
+#endif
+    void* lib = dlopen(library, RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         fail(error, len, "no hardware JPEG: %s", dlerror());
         return -1;
@@ -124,6 +144,23 @@ static int set_format(capture* cap, uint32_t fourcc, char* error, size_t len) {
         return -1;
     }
     cap->stride = fmt.fmt.pix.bytesperline;
+    return 0;
+}
+
+static int set_rate(capture* cap, double fps, char* error, size_t len) {
+    struct v4l2_streamparm parm = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE};
+    parm.parm.capture.timeperframe.numerator = 1000;
+    parm.parm.capture.timeperframe.denominator = (uint32_t)(fps * 1000.0 + 0.5);
+    if (xioctl(cap->fd, VIDIOC_S_PARM, &parm) < 0) {
+        fail(error, len, "VIDIOC_S_PARM %.3g fps: %s", fps, strerror(errno));
+        return -1;
+    }
+    const struct v4l2_fract* got = &parm.parm.capture.timeperframe;
+    double given = got->numerator ? (double)got->denominator / got->numerator : 0.0;
+    if (given < fps * 0.99 || given > fps * 1.01) {
+        fail(error, len, "driver gave %.3g fps, not %.3g", given, fps);
+        return -1;
+    }
     return 0;
 }
 
@@ -220,7 +257,13 @@ static int start_hardware(capture* cap, uint32_t fourcc, char* error, size_t len
     }
     if (load_nvjpeg(error, len) < 0) return -1;
     memset(&cap->cinfo, 0, sizeof(cap->cinfo));
-    cap->cinfo.err = nvjpeg.std_error(&cap->jerr);
+    cap->cinfo.err = nvjpeg.std_error(&cap->failure.base);
+    cap->failure.base.error_exit = jpeg_failed;
+    // A library from another L4T release rejects this struct. The caller then captures on the CPU.
+    if (setjmp(cap->failure.resume)) {
+        fail(error, len, "hardware JPEG: %s", cap->failure.message);
+        return -1;
+    }
     nvjpeg.create_compress(&cap->cinfo, JPEG_LIB_VERSION, sizeof(cap->cinfo));
     nvjpeg.suppress_tables(&cap->cinfo, TRUE);
     cap->jpeg_capacity = (unsigned long)cap->width * cap->height * 3 / 2;
@@ -241,6 +284,11 @@ static int encode(capture* cap, int camera_fd, size_t* out_len, char* error, siz
     params.dst_rect = &rect;
     if (NvBufSurfTransform(source, target, &params) != NvBufSurfTransformError_Success) {
         fail(error, len, "NvBufSurfTransform UYVY -> YUV420 failed");
+        return -1;
+    }
+    // A failed encode returns here. The caller reopens the device without the hardware encoder.
+    if (setjmp(cap->failure.resume)) {
+        fail(error, len, "hardware JPEG: %s", cap->failure.message);
         return -1;
     }
     // jpeg_mem_dest grows the buffer in place when a frame outgrows it.
@@ -271,8 +319,8 @@ static int encode(capture* cap, int camera_fd, size_t* out_len, char* error, siz
 }
 #endif
 
-capture* capture_open(const char* device, uint32_t width, uint32_t height, uint32_t fourcc, int hardware,
-                      int jpeg_quality, char* error, size_t error_len) {
+capture* capture_open(const char* device, uint32_t width, uint32_t height, uint32_t fourcc, double fps,
+                      int hardware, int jpeg_quality, char* error, size_t error_len) {
     capture* cap = calloc(1, sizeof(capture));
     if (!cap) {
         fail(error, error_len, "out of memory");
@@ -292,7 +340,7 @@ capture* capture_open(const char* device, uint32_t width, uint32_t height, uint3
         free(cap);
         return NULL;
     }
-    if (set_format(cap, fourcc, error, error_len) < 0) {
+    if (set_format(cap, fourcc, error, error_len) < 0 || (fps > 0 && set_rate(cap, fps, error, error_len) < 0)) {
         capture_close(cap);
         return NULL;
     }
@@ -304,7 +352,7 @@ capture* capture_open(const char* device, uint32_t width, uint32_t height, uint3
         if (started < 0) {
             // Fall back to CPU capture on a fresh fd; the failed REQBUFS may have left this one claimed.
             capture_close(cap);
-            return capture_open(device, width, height, fourcc, 0, jpeg_quality, error, error_len);
+            return capture_open(device, width, height, fourcc, fps, 0, jpeg_quality, error, error_len);
         }
     }
 #else
@@ -325,24 +373,40 @@ capture* capture_open(const char* device, uint32_t width, uint32_t height, uint3
 
 int capture_is_hardware(const capture* cap) { return cap->hardware; }
 
+static double monotonic_s(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec + now.tv_nsec * 1e-9;
+}
+
 int capture_next(capture* cap, int timeout_ms, capture_frame* frame, char* error, size_t error_len) {
     capture_release(cap);
-    struct pollfd pfd = {.fd = cap->fd, .events = POLLIN};
-    int ready = poll(&pfd, 1, timeout_ms);
-    if (ready == 0) return 0;
-    if (ready < 0) {
-        if (errno == EINTR) return 0;
-        fail(error, error_len, "poll: %s", strerror(errno));
-        return -1;
+    double deadline = monotonic_s() + timeout_ms * 1e-3;
+    struct v4l2_buffer buf;
+    for (;;) {
+        int wait_ms = (int)((deadline - monotonic_s()) * 1e3);
+        if (wait_ms < 0) return 0;
+        struct pollfd pfd = {.fd = cap->fd, .events = POLLIN};
+        int ready = poll(&pfd, 1, wait_ms);
+        if (ready == 0) return 0;
+        if (ready < 0) {
+            if (errno == EINTR) return 0;
+            fail(error, error_len, "poll: %s", strerror(errno));
+            return -1;
+        }
+        buf = (struct v4l2_buffer){.type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
+                                   .memory = cap->hardware ? V4L2_MEMORY_DMABUF : V4L2_MEMORY_MMAP};
+        if (xioctl(cap->fd, VIDIOC_DQBUF, &buf) < 0) {
+            if (errno == EAGAIN) return 0;
+            fail(error, error_len, "VIDIOC_DQBUF: %s", strerror(errno));
+            return -1;
+        }
+        cap->held = (int)buf.index;
+        // A failed USB transfer comes back as a buffer flagged ERROR, usually empty, while the stream
+        // carries on; hand it back and wait for the next frame.
+        if (!(buf.flags & V4L2_BUF_FLAG_ERROR)) break;
+        capture_release(cap);
     }
-    struct v4l2_buffer buf = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
-                              .memory = cap->hardware ? V4L2_MEMORY_DMABUF : V4L2_MEMORY_MMAP};
-    if (xioctl(cap->fd, VIDIOC_DQBUF, &buf) < 0) {
-        if (errno == EAGAIN) return 0;
-        fail(error, error_len, "VIDIOC_DQBUF: %s", strerror(errno));
-        return -1;
-    }
-    cap->held = (int)buf.index;
     frame->stamp_s = buf.timestamp.tv_sec + buf.timestamp.tv_usec * 1e-6;
     frame->stride = cap->stride;
     frame->encode_s = 0;
@@ -351,7 +415,7 @@ int capture_next(capture* cap, int timeout_ms, capture_frame* frame, char* error
         size_t size = 0;
         struct timespec start, end;
         clock_gettime(CLOCK_MONOTONIC, &start);
-        if (encode(cap, cap->camera_fds[buf.index], &size, error, error_len) < 0) return -1;
+        if (encode(cap, cap->camera_fds[buf.index], &size, error, error_len) < 0) return -2;
         clock_gettime(CLOCK_MONOTONIC, &end);
         frame->encode_s = (end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) * 1e-9;
         frame->data = cap->jpeg;

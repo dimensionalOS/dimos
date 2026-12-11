@@ -170,6 +170,11 @@ class Observation(Generic[T]):
 
     @property
     def data(self) -> T:
+        """Return the payload, loading and caching it on first access if necessary.
+
+        Access can decode stored data. Inspect the property on the class to
+        read its documentation without loading a payload.
+        """
         val = self._data
         if isinstance(val, _Unloaded):
             with self._data_lock:
@@ -184,6 +189,16 @@ class Observation(Generic[T]):
                     return loaded
             return val
         return val
+
+    def load(self) -> T:
+        """The payload without caching it: held data as is, else a fresh decode."""
+        val = self._data
+        if not isinstance(val, _Unloaded):
+            return val
+        loader = self._loader
+        if loader is None:
+            return self.data
+        return loader()
 
     def derive(self, *, data: R, **overrides: Any) -> Observation[R]:
         """New observation with replaced ``data``; other fields carry over.
@@ -201,16 +216,23 @@ class Observation(Generic[T]):
         kwargs.update(data_type=type(data), _data=data, _loader=None)
         return cast("Observation[R]", cls(**kwargs))
 
+    def derive_lazy(self, **overrides: Any) -> Observation[T]:
+        """``derive`` keeping the payload as it is, loaded or not, so nothing is decoded here."""
+        promote = "embedding" in overrides and not isinstance(self, EmbeddedObservation)
+        cls: type[Observation[Any]] = EmbeddedObservation if promote else type(self)
+        kwargs: dict[str, Any] = {f.name: getattr(self, f.name) for f in fields(self)}
+        kwargs.update(overrides)
+        kwargs.update(_data_lock=threading.Lock())
+        return cast("Observation[T]", cls(**kwargs))
+
+    def _with_metadata(self, **overrides: Any) -> Self:
+        # Keep inline values inline. A pending decode is shared with the original.
+        loader = (lambda: self.data) if isinstance(self._data, _Unloaded) else None
+        return cast("Self", self.derive_lazy(_loader=loader, **overrides))
+
     def tag(self, **tags: Any) -> Self:
         """Return a new observation with tags merged in."""
-        kwargs: dict[str, Any] = {f.name: getattr(self, f.name) for f in fields(self)}
-        kwargs.update(
-            tags={**self.tags, **tags},
-            _data=_UNLOADED,
-            _loader=lambda: self.data,
-            _data_lock=threading.Lock(),
-        )
-        return type(self)(**kwargs)
+        return self._with_metadata(tags={**self.tags, **tags})
 
     def with_pose(self, pose: Any) -> Self:
         """Return a new observation with ``pose`` attached, payload kept lazy.
@@ -218,15 +240,7 @@ class Observation(Generic[T]):
         ``pose`` accepts anything :func:`_to_tuple` handles (a 3-/7-tuple,
         ``Pose``/``PoseStamped``/``Transform``, or ``None`` to clear).
         """
-        kwargs: dict[str, Any] = {f.name: getattr(self, f.name) for f in fields(self)}
-        kwargs.pop("pose_tuple", None)
-        kwargs.update(
-            pose=pose,
-            _data=_UNLOADED,
-            _loader=lambda: self.data,
-            _data_lock=threading.Lock(),
-        )
-        return type(self)(**kwargs)
+        return self._with_metadata(pose=pose)
 
 
 @dataclass(init=False)

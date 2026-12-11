@@ -16,20 +16,16 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import Any, Literal
 
-from dimos.control.components import (
-    HardwareComponent,
-    HardwareType,
-)
-from dimos.core.global_config import global_config
-from dimos.hardware.spec import JointLimits
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.gripper import GripperConfig
+from dimos.mapping.pointclouds.riding_box_filter import RidingBox
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.assets.source import RobotDescriptionSource
@@ -74,6 +70,12 @@ def xarm_gripper_config(prefix: str = "", *, robot: str | None = None) -> Grippe
     )
 
 
+# The open xArm Gripper on link_tcp, flange to fingertips, left out of the voxel map: the
+# self filter covers the arm only.
+XARM_GRIPPER_MAP_CUT = RidingBox(
+    name="gripper", frame_id="link_tcp", center=(0.0, 0.0, -0.085), size=(0.14, 0.22, 0.19)
+)
+
 # Where the xArm Gripper's parts sit along its approach from link_tcp, metres:
 # the closed pads' centre behind it, the fingertips' farthest reach past it while
 # closing, and the palm behind it. Heuristic grasps aim the pads with these.
@@ -82,6 +84,34 @@ XARM_HEURISTIC_AIM = {
     "fingertip_reach": 0.0031,
     "palm_behind_tcp": 0.0499,
 }
+
+
+def xarm_wrist_camera_transform(dof: int) -> Transform:
+    """Where the wrist RealSense sits on the arm's last link.
+
+    Measured on the xArm7's link7, with the pitch set so the table the camera sees
+    comes out level at the height of the arm's base. The xArm6 gets the same
+    numbers on link6, not measured there.
+
+    Args:
+        dof: The arm's joint count: 7 for the xArm7, 6 for the xArm6.
+    """
+    # RealSenseCamera publishes only its own subtree, so without this edge
+    # camera_link has no parent, nothing resolves into world, and every cloud the
+    # camera produces is silently unusable. The last link is a frame the model
+    # already publishes, so ManipulationModule emits the whole chain from one
+    # loop at one rate.
+    return Transform(
+        translation=Vector3(x=0.06685201, y=-0.03095927, z=0.00688431),
+        rotation=Quaternion(0.59138443, 0.00099956, 0.80629644, -0.01222741),  # xyzw
+        frame_id=f"link{dof}",
+        child_frame_id="camera_link",
+    )
+
+
+def xarm_link_frames(dof: int) -> list[str]:
+    """The xArm's base and arm links: the frames a viewer needs to draw the arm as it moves."""
+    return ["link_base", *(f"link{i}" for i in range(1, dof + 1))]
 
 
 XARM_ROS2_REPO = "https://github.com/xArm-Developer/xarm_ros2"
@@ -170,15 +200,18 @@ XARM7_SIM_BASE_POSE = PoseStamped(frame_id="world", position=Vector3(z=0.12))
 def make_xarm7_sim_robot_config(
     base_pose: PoseStamped | None = None,
     tf_extra_links: list[str] | None = None,
+    robot: str | None = None,
 ) -> RobotModelConfig:
     """Build the sim planning model.
 
     Pass ``base_pose`` for a scene that mounts ``link_base`` somewhere other than
     the pedestal ``data/xarm7`` uses, and ``tf_extra_links`` when a consumer needs
-    more than the tip transform.
+    more than the tip transform. ``robot`` names the joints under that robot,
+    e.g. "arm" for the coordinator's "arm/joint1".
     """
     return make_xarm7_model_config(
         add_gripper=True,
+        robot=robot,
         base_pose=XARM7_SIM_BASE_POSE if base_pose is None else base_pose,
         tf_extra_links=["link7"] if tf_extra_links is None else tf_extra_links,
         home_joints=XARM7_SIM_HOME,
@@ -236,21 +269,6 @@ def make_dual_xarm6_model_config() -> RobotModelConfig:
     )
 
 
-def make_xarm7_sim_hardware(
-    address: str | Path | None = None, *, home_joints: list[float] | None = None
-) -> HardwareComponent:
-    """The simulated xArm7; without ``address`` it attaches to the blueprint's MujocoSimModule."""
-    selected_home = XARM7_SIM_HOME if home_joints is None else home_joints
-    return make_xarm_hardware(
-        "arm",
-        7,
-        adapter_type="sim_mujoco",
-        address=address,
-        gripper=True,
-        home_joints=selected_home,
-    )
-
-
 def make_xarm7_sim_module_kwargs(address: str | Path) -> dict[str, Any]:
     return {
         "address": address,
@@ -260,114 +278,6 @@ def make_xarm7_sim_module_kwargs(address: str | Path) -> dict[str, Any]:
         "base_frame_id": "link7",
         "reset_joint_positions": XARM7_SIM_HOME,
     }
-
-
-def _adapter_kwargs(home_joints: list[float] | None = None) -> dict[str, object]:
-    if home_joints is None:
-        return {}
-    return {"initial_positions": home_joints}
-
-
-def make_xarm_hardware(
-    hw_id: str,
-    dof: int,
-    *,
-    adapter_type: str = "mock",
-    address: str | Path | None = None,
-    gripper: bool = False,
-    auto_enable: bool = True,
-    adapter_kwargs: dict[str, object] | None = None,
-    home_joints: list[float] | None = None,
-    canonical_joint_names: list[str] | None = None,
-    mock_without_address: bool = False,
-) -> HardwareComponent:
-    kwargs = _adapter_kwargs(home_joints)
-    if adapter_type == "xarm":
-        kwargs["arm_dof"] = dof
-    if adapter_kwargs:
-        kwargs.update(adapter_kwargs)
-    gripper_joints = [f"{hw_id}/gripper"] if gripper else []
-    initial_positions = kwargs.get("initial_positions")
-    if gripper and isinstance(initial_positions, list):
-        kwargs["initial_positions"] = [*initial_positions, 0.0]
-    mock_limits = JointLimits(
-        position_lower=[*([-2 * math.pi] * dof), *([0.0] * len(gripper_joints))],
-        position_upper=[*([2 * math.pi] * dof), *([850.0] * len(gripper_joints))],
-        velocity_max=[*([math.pi] * dof), *([0.0] * len(gripper_joints))],
-    )
-    return HardwareComponent(
-        hardware_id=hw_id,
-        hardware_type=HardwareType.MANIPULATOR,
-        joints=[*(canonical_joint_names or joint_names(dof)), *gripper_joints],
-        adapter_type=adapter_type,
-        address=address,
-        auto_enable=auto_enable,
-        limits=mock_limits if adapter_type == "mock" else None,
-        adapter_kwargs=kwargs,
-        mock_limits=mock_limits if mock_without_address else None,
-    )
-
-
-def xarm7_hardware(
-    hw_id: str = "arm",
-    *,
-    gripper: bool = False,
-    mock_without_address: bool = False,
-    address: str | None = None,
-    home_joints: list[float] | None = None,
-    canonical_joint_names: list[str] | None = None,
-) -> HardwareComponent:
-    """The xArm7; in simulation it attaches to the blueprint's MujocoSimModule."""
-    if global_config.simulation:
-        return make_xarm_hardware(
-            hw_id,
-            7,
-            adapter_type="sim_mujoco",
-            gripper=gripper,
-            home_joints=home_joints,
-            canonical_joint_names=canonical_joint_names,
-        )
-    return make_xarm_hardware(
-        hw_id,
-        7,
-        adapter_type="xarm",
-        address=address,
-        gripper=gripper,
-        home_joints=home_joints,
-        canonical_joint_names=canonical_joint_names,
-        mock_without_address=mock_without_address,
-    )
-
-
-def xarm6_hardware(
-    hw_id: str = "arm",
-    *,
-    gripper: bool = False,
-    mock_without_address: bool = False,
-    address: str | None = None,
-    home_joints: list[float] | None = None,
-    canonical_joint_names: list[str] | None = None,
-) -> HardwareComponent:
-    """The xArm6; in simulation it attaches to the blueprint's MujocoSimModule."""
-    if global_config.simulation:
-        return make_xarm_hardware(
-            hw_id,
-            6,
-            adapter_type="sim_mujoco",
-            gripper=gripper,
-            home_joints=home_joints,
-            canonical_joint_names=canonical_joint_names,
-        )
-    return make_xarm_hardware(
-        hw_id,
-        6,
-        adapter_type="xarm",
-        address=address,
-        gripper=gripper,
-        home_joints=home_joints,
-        canonical_joint_names=canonical_joint_names,
-        mock_without_address=mock_without_address,
-    )
 
 
 def make_xarm_model_config(
@@ -437,25 +347,3 @@ def make_lite6_model_config(
     **kwargs: Any,
 ) -> RobotModelConfig:
     return make_xarm_model_config(6, robot_type="lite", **kwargs)
-
-
-def lite6_hardware(
-    hw_id: str = "arm",
-    *,
-    gripper: bool = False,
-    mock_without_address: bool = False,
-    address: str | None = None,
-    home_joints: list[float] | None = None,
-    canonical_joint_names: list[str] | None = None,
-) -> HardwareComponent:
-    """Lite 6 speaks the xArm SDK; the adapter detects the model on connect. No sim scene yet."""
-    return make_xarm_hardware(
-        hw_id,
-        6,
-        adapter_type="xarm",
-        address=address,
-        gripper=gripper,
-        home_joints=home_joints,
-        canonical_joint_names=canonical_joint_names,
-        mock_without_address=mock_without_address,
-    )

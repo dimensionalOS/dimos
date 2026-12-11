@@ -3,7 +3,7 @@
 ## Requirements
 
 - Unitree G1 EDU (need SDK/SSH access)
-- Laptop/Desktop with Ubuntu 22.04/24.04 with CUDA GPU (recommended), or macOS (experimental)
+- Laptop/Desktop with Ubuntu 22.04/24.04/26.04 with CUDA GPU (recommended), or macOS (experimental)
 
 ## 1. Get SSH Access
 
@@ -50,10 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 #### Notes
 
-For DDS dependencies, follow the [DDS setup guide](/docs/usage/transports/dds.md). The installer does not provision every robot SDK. If you're using the Unitree SDK directly, set:
-```bash
-export CYCLONEDDS_HOME="$HOME/cyclonedds/install"
-```
+For DDS dependencies, follow the [DDS setup guide](/docs/usage/transports/dds.md). The installer does not provision every robot SDK. The G1 computer is Linux arm64, so the guide has you build CycloneDDS 11.1.0 and point `CYCLONEDDS_HOME` at it. The 0.10 build in `~/cyclonedds/install` that Unitree's own tools use doesn't work with dimos.
 
 ## 3. Get the G1 in Sport Mode
 
@@ -110,7 +107,7 @@ self-signed certificate.
 
 | Input | Operation |
 |---|---|
-| Hold X + A | Engage both arms from a shared reference pose |
+| Hold both grips | Engage both arms from a shared reference pose |
 | B | Start or save a recording episode |
 | Y | Discard the current episode |
 
@@ -126,11 +123,15 @@ uv run dimos hardware g1 disable
 
 ## 5. Legacy navigation viewer example
 
+Rerun's gRPC listener binds to all interfaces even when the bridge's `host`
+is loopback. Restrict remote access with a host firewall as described in
+[Network exposure](/docs/usage/visualization.md#network-exposure).
+
 In the ssh terminal `ssh -L 3030:localhost:3030 unitree@192.168.123.164`
 
 ```sh skip
 source .venv/bin/activate
-uv run dimos run unitree-g1-nav-simple --rerunbridgemodule.host 0.0.0.0 --rerunwebsocketserver.host 0.0.0.0
+uv run dimos run unitree-g1 --rerunbridgemodule.host 0.0.0.0 --rerunwebsocketserver.host 0.0.0.0
 # should print out something like:
 # ============================================================
 # Rerun gRPC server running (no viewer opened)
@@ -151,7 +152,7 @@ On your laptop:
 ```sh skip
 # install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv venv --python "3.12"
+uv venv --python "3.14"
 # use uv to get the dimos viewer
 uvx dimos-viewer --version
 
@@ -170,7 +171,7 @@ Pinocchio loads the system copy. On affected systems, start the blueprint with
 both libraries preloaded:
 
 ```bash
-ROBOPLAN_GOMP="$(find "$PWD/.venv/lib/python3.12/site-packages/roboplan.libs" \
+ROBOPLAN_GOMP="$(find "$PWD/.venv/lib/python3.14/site-packages/roboplan.libs" \
   -maxdepth 1 -name 'libgomp-*.so*' -print -quit)"
 test -n "$ROBOPLAN_GOMP" || {
   echo "RoboPlan's bundled libgomp was not found"
@@ -225,7 +226,7 @@ This usually means port `3030` wasn't forwarded. The `3030:localhost:3030` in th
 #### Viewer Crashing
 
 If the viewer keeps crashing for you, there are two options for now:
-1. On the G1 (ssh connection) change `_MAX_HZ` (inside `dimos/robot/unitree/g1/blueprints/primitive/unitree_g1_vis.py`) to a lower number, like 20 or 15
+1. On the G1 (ssh connection) change `_MAX_HZ` (inside `dimos/robot/unitree/g1/blueprints/basic/unitree_g1_vis.py`) to a lower number, like 20 or 15
 2. Get more RAM
 
 

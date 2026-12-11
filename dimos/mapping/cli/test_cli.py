@@ -47,25 +47,6 @@ FULL_LIDAR_COUNT = 461
 _runner = CliRunner()
 
 
-def _turbojpeg_available() -> bool:
-    """True if the native libturbojpeg can be loaded (decodes the color_image stream)."""
-    try:
-        from turbojpeg import TurboJPEG
-
-        TurboJPEG()
-    except Exception:
-        return False
-    return True
-
-
-# The color_image stream is JPEG; decoding it needs the native libturbojpeg, which
-# is missing from stale CI images. Skip the verbs that touch images when it's absent.
-requires_turbojpeg = pytest.mark.skipif(
-    not _turbojpeg_available(),
-    reason="native libturbojpeg unavailable; cannot decode the JPEG color_image stream",
-)
-
-
 def _run(*args: str, timeout: float = 300.0, group: str = "map") -> SimpleNamespace:
     """Invoke `dimos <group> <args>` in-process and capture its result.
 
@@ -93,6 +74,15 @@ def _stream_counts(db_path: Path) -> dict[str, int]:
         store.stop()
 
 
+def _entity_paths(rrd: Path) -> set[str]:
+    """Entities of a finished .rrd. Raises while the recording is still open."""
+    from rerun.experimental import RrdReader
+
+    reader = RrdReader(rrd)
+    reader.store()  # reads the footer, which is written when the recording is closed
+    return set(reader.stream().collect().schema().entity_paths())
+
+
 @pytest.fixture(scope="module")
 def dataset() -> str:
     """Ensure the go2_short recording is present locally; return its bare name."""
@@ -111,7 +101,6 @@ def test_summary(dataset: str) -> None:
     assert "iB" in res.stdout  # payload sizes (KiB/MiB/GiB) are included
 
 
-@requires_turbojpeg
 def test_rename_snippet(dataset: str, tmp_path: Path) -> None:
     out = tmp_path / "renamed.db"
     res = _run(
@@ -164,23 +153,21 @@ def test_pose_fill_snippet(dataset: str, tmp_path: Path) -> None:
         store.stop()
 
 
-@requires_turbojpeg
 def test_replay_snippet(dataset: str, tmp_path: Path) -> None:
     out = tmp_path / "replay.rrd"
     res = _run("replay", dataset, "--out", str(out), "--no-gui", "--duration", str(DURATION))
     assert res.returncode == 0, res.stderr
-    assert out.exists() and out.stat().st_size > 0
+    # Flushed and closed by the time the viewer would open it.
+    assert "/world/camera/image" in _entity_paths(out)
 
 
-@requires_turbojpeg
 def test_replay_marker_snippet(dataset: str, tmp_path: Path) -> None:
     out = tmp_path / "markers.rrd"
     res = _run("replay-marker", dataset, "--out", str(out), "--no-gui", "--duration", str(DURATION))
     assert res.returncode == 0, res.stderr
-    assert out.exists() and out.stat().st_size > 0
+    assert "/world/camera/image" in _entity_paths(out)
 
 
-@requires_turbojpeg
 def test_replay_map_final_snippet(dataset: str, tmp_path: Path) -> None:
     out = tmp_path / "replay_map.rrd"
     # CPU device keeps the voxel accumulation runnable without a GPU.
@@ -222,22 +209,25 @@ def test_global_snippet(dataset: str, tmp_path: Path) -> None:
         timeout=600.0,
     )
     assert res.returncode == 0, res.stderr
-    assert out.exists() and out.stat().st_size > 0
+    # The path is a few hundred bytes, so it sits in the SDK batcher until a flush.
+    assert "/world/raw_map/path" in _entity_paths(out)
 
 
-def test_view_pc2(tmp_path: Path) -> None:
+def test_view_map_cloud(tmp_path: Path) -> None:
     import numpy as np
 
+    from dimos.memory.store.sqlite import SqliteStore
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
-    pc2 = tmp_path / "map.pc2.lcm"
+    recording = tmp_path / "map.db"
     cloud = PointCloud2.from_numpy(
         np.random.default_rng(0).random((256, 3)), frame_id="world", timestamp=0.0
     )
-    pc2.write_bytes(cloud.lcm_encode())
+    with SqliteStore(path=str(recording)) as store:
+        store.stream("map_v1_cloud", PointCloud2).append(cloud, ts=0.0)
 
     out = tmp_path / "view.rrd"
-    res = _run("view", str(pc2), "--out", str(out))
+    res = _run("view", str(recording), "--out", str(out))
     assert res.returncode == 0, res.stderr
     assert "256 points" in res.stdout
     assert out.exists() and out.stat().st_size > 0

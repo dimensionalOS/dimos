@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 from pydantic.alias_generators import to_camel
 
+from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys
 from dimos.evals.agents.lib.pi_config import RunPaths
 from dimos.evals.agents.pi import PiAdapter, PiAdapterConfig, read_pi_events
 from dimos.evals.environments.base import Environment
@@ -87,6 +88,12 @@ def _unserved_port() -> int:
 class DimosAgentAdapterConfig(PiAdapterConfig):
     cli: str = "dimos"
     """The `dimos` executable whose `dimos agent run` answers each case."""
+    profile: str | None = None
+    """Select a saved profile by its directory name under ``CONFIG_DIR/agent/profiles/``.
+
+    For example, ``"snack-sorter"`` loads ``~/.config/dimos/agent/profiles/snack-sorter/``
+    with the default config location. ``None`` selects the General agent.
+    """
 
 
 class DimosAgentAdapter(PiAdapter):
@@ -94,15 +101,17 @@ class DimosAgentAdapter(PiAdapter):
 
     The gateway keeps its config, state, cache and socket in per-case directories, sends
     model requests to the trace proxy through models.json, and links only to the case's
-    McpServer. The agent keeps its own system prompt, tools and skills; the shared case
-    guidance accompanies the user instruction.
+    McpServer, which the environment adds to a suite that leaves it out for Pi. The agent
+    keeps its own system prompt, tools and skills; the shared case guidance accompanies the
+    user instruction.
     """
 
     config: DimosAgentAdapterConfig
+    requires_mcp = True
 
     # The harness's tools without DimOS; inventory and agent_module join once the gateway links.
     default_tools: ClassVar[tuple[str, ...]] = (
-        "read", "bash", "edit", "write", "stream_get", "job", "background",
+        "read", "bash", "edit", "write", "stream_get", "job", "background", "profile",
     )  # fmt: skip
     tool_names: ClassVar[tuple[str, ...] | None] = None
     robot_via_bash: ClassVar[bool] = False
@@ -131,6 +140,9 @@ class DimosAgentAdapter(PiAdapter):
 
     def preflight(self, environment: Environment) -> None:
         super().preflight(environment)
+        if self.config.profile is not None:
+            self._profile_inputs(self.config.profile)
+            return
         # Checks Node and builds the agent when its inputs changed, before any case starts.
         version = subprocess.run(
             [shutil.which(self.config.cli) or self.config.cli, "agent", "version"],
@@ -140,6 +152,17 @@ class DimosAgentAdapter(PiAdapter):
         if version.returncode:
             tail = "\n".join(version.stderr.strip().splitlines()[-20:])
             raise RuntimeError(f"`{self.config.cli} agent version` failed:\n{tail}")
+
+    def _profile_inputs(self, profile: str) -> tuple[str, Path, list[Path]]:
+        result = subprocess.run(
+            [self.config.cli, "agent", "profile-inputs", "--", profile],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        spec = json.loads(result.stdout)
+        return spec["id"], Path(spec["directory"]), [Path(path) for path in spec["userSkills"]]
 
     def _prepare_case(self, env: RunningEnvironment, run_dir: Path) -> str:
         # The agent reaches the robot through its own tools and prompt, not an MCP tool listing.
@@ -156,6 +179,20 @@ class DimosAgentAdapter(PiAdapter):
             }
         agent_config = paths.config / "dimos" / "agent"
         agent_config.mkdir(parents=True, exist_ok=True)
+        self._profile_id = "general"
+        if self.config.profile is not None:
+            self._profile_id, directory, skills = self._profile_inputs(self.config.profile)
+            for source in [directory, *skills]:
+                relative = Path("profiles" if source == directory else "skills") / source.name
+                destination = (
+                    agent_config
+                    if source == directory
+                    else paths.workspace / "agent-data/dimos/agent"
+                )
+                # The agent can edit its working profile. Keep the starting files with the trial.
+                snapshot = paths.workspace / "profile-input" / relative
+                shutil.copytree(source, snapshot)
+                shutil.copytree(snapshot, destination / relative)
         (agent_config / "config.json").write_text(
             json.dumps(
                 {
@@ -171,20 +208,27 @@ class DimosAgentAdapter(PiAdapter):
     def _build_pi_command(self, inputs: str, system_prompt: str, paths: RunPaths) -> list[str]:
         return [
             shutil.which(self.config.cli) or self.config.cli,
-            "agent", "run", "--json", "--cwd", str(paths.workspace),
+            "agent", "run", "--json", "--profile", self._profile_id, "--cwd", str(paths.workspace),
             system_prompt + "\n\n" + inputs,
         ]  # fmt: skip
 
     def _build_process_env(self, paths: RunPaths) -> dict[str, str]:
-        return {
-            **super()._build_process_env(paths),
+        inherited = super()._build_process_env(paths)
+        overrides = {
             **self._mcp_env,
             "XDG_CONFIG_HOME": str(paths.config),
+            "XDG_DATA_HOME": str(paths.workspace / "agent-data"),
             "XDG_STATE_HOME": str(paths.workspace / "agent-state"),
             "XDG_CACHE_HOME": str(paths.cache),
             # `dimos agent` drops variables whose value it loaded from .env, the provider key included.
             "DIMOS_EVAL_API_KEY": os.environ[self._key_env],
         }
+        # This adapter builds a fresh environment. Preserve the origin of inherited
+        # settings so the child CLI can filter them before starting the gateway.
+        loaded = dotenv_keys().intersection(inherited).difference(overrides)
+        if loaded:
+            inherited[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
+        return inherited | overrides
 
     def _process_events(
         self, proc: subprocess.Popen[bytes], paths: RunPaths, deadline: float

@@ -14,6 +14,9 @@
 
 use super::*;
 
+/// `insert_seed`'s flag: the seeded voxel comes from a loaded premap.
+const FROM_PREMAP: bool = true;
+
 /// A xorshift stream, for stable random test inputs.
 fn test_rng(mut state: u64) -> impl FnMut() -> u64 + Copy {
     move || {
@@ -43,6 +46,7 @@ fn basic_config() -> Config {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -60,7 +64,7 @@ fn seed_all(map: &mut VoxelMap, points: &[(f32, f32, f32)], cfg: &Config) -> AHa
     let part = partition_seed(points, cfg.voxel_size, (0.0, 0.0, 0.0), region_m);
     let mut created = AHashSet::new();
     for tile in part.tiles() {
-        created.extend(seed_tile(map, tile, cfg));
+        created.extend(seed_tile(map, tile, &part.non_premap, cfg));
     }
     created
 }
@@ -222,6 +226,35 @@ fn hits_insert_voxels() {
 }
 
 #[test]
+fn a_voxel_is_emitted_at_the_centroid_of_its_returns() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    update_map(
+        &mut map,
+        (0.0, 0.0, 0.0),
+        &[(5.2, 0.5, 0.25), (5.4, 0.5, 0.75)],
+        &cfg,
+    );
+    let point = emit_points(&map, 1.0, None, &AHashSet::new());
+    assert_eq!(point.len(), 3);
+    for (got, want) in point.iter().zip([5.3, 0.5, 0.5]) {
+        assert!((got - want).abs() < 1e-5, "{point:?}");
+    }
+}
+
+#[test]
+fn an_emitted_point_stays_inside_its_voxel() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    // a lone return just under the voxel's upper face
+    update_map(&mut map, (0.0, 0.0, 0.0), &[(5.99999, 0.5, 0.5)], &cfg);
+    let point = emit_points(&map, 1.0, None, &AHashSet::new());
+    assert_eq!(point.len(), 3);
+    assert!((point[0] - 5.5).abs() <= CENTROID_REACH + 1e-6, "{point:?}");
+    assert_eq!(world_to_voxel(point[0], point[1], point[2], 1.0), (5, 0, 0));
+}
+
+#[test]
 fn voxels_on_ray_are_removed() {
     let cfg = basic_config();
     let mut map = VoxelMap::default();
@@ -365,6 +398,7 @@ fn ground_clipping_single_ray() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -526,6 +560,7 @@ fn stair_clipping_ray_fan() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -613,6 +648,7 @@ fn landing_floor_ray_fan() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -688,6 +724,7 @@ fn landing_grazed_from_below() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -832,6 +869,7 @@ fn grazing_ray_spares_planar_floor() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -1297,6 +1335,26 @@ fn live_fine_cells_emit_before_confirmation() {
 }
 
 #[test]
+fn a_live_fine_cell_of_an_unsupported_healthy_voxel_still_emits() {
+    let cfg = Config {
+        min_health: -1,
+        ..fine_config(2)
+    };
+    let mut map = VoxelMap::with_support_min(3);
+    update_map(&mut map, (0.0, 0.0, 0.0), &[(5.1, 0.1, 0.1)], &cfg);
+    let hits = update_map(&mut map, (0.0, 0.0, 0.0), &[(5.1, 0.1, 0.1)], &cfg);
+    assert_eq!(map.health((5, 0, 0)), Some(1), "healthy, with no neighbors");
+
+    let no_live = AHashSet::new();
+    assert!(emit_points_fine(&map, 1.0, 2, None, &no_live).is_empty());
+    assert_eq!(
+        tuples(emit_points_fine(&map, 1.0, 2, None, &hits.fine)),
+        vec![(5.25, 0.25, 0.25)],
+        "this frame's returns pass the support gate"
+    );
+}
+
+#[test]
 fn fine_emission_applies_support_min() {
     let mut map = VoxelMap::default();
     for x in 0..3 {
@@ -1742,6 +1800,81 @@ fn seed_leaves_live_voxels_untouched() {
     assert_eq!(map.health((6, 0, 0)), Some(SEED_HEALTH));
 }
 
+/// Seeded voxels are premap until a live scan hits them; live voxels never are.
+#[test]
+fn premap_flag_clears_on_a_live_hit() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    update_map(&mut map, (0.0, 0.0, 0.0), &[(5.2, 0.2, 0.2)], &cfg);
+    seed_all(
+        &mut map,
+        &[(5.7, 0.7, 0.7), (6.5, 0.5, 0.5), (0.5, 6.5, 0.5)],
+        &cfg,
+    );
+
+    assert!(
+        !map.voxels[&(5, 0, 0)].is_premap(),
+        "a seed leaves a live voxel live"
+    );
+    assert!(map.voxels[&(6, 0, 0)].is_premap());
+    assert!(map.voxels[&(0, 6, 0)].is_premap());
+
+    update_map(&mut map, (0.0, 0.0, 0.0), &[(6.2, 0.2, 0.2)], &cfg);
+
+    assert!(
+        !map.voxels[&(6, 0, 0)].is_premap(),
+        "a live hit makes it live"
+    );
+    assert!(
+        map.voxels[&(0, 6, 0)].is_premap(),
+        "an unhit seed stays premap"
+    );
+}
+
+/// A non-premap seed point makes its voxel non-premap, new or already seeded.
+#[test]
+fn non_premap_seed_points_land_non_premap() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    seed_all(&mut map, &[(1.5, 0.5, 0.5), (2.5, 0.5, 0.5)], &cfg);
+
+    let points = [(2.5, 0.5, 0.5), (3.5, 0.5, 0.5), (4.5, 0.5, 0.5)];
+    let non_premap = non_premap_voxels(&points, &[false, false, true], cfg.voxel_size);
+    let region_m = CHUNK_EDGE as f32 * cfg.voxel_size;
+    for tile in partition_seed(&points, cfg.voxel_size, (0.0, 0.0, 0.0), region_m).tiles() {
+        seed_tile(&mut map, tile, &non_premap, &cfg);
+    }
+
+    assert!(
+        map.voxels[&(1, 0, 0)].is_premap(),
+        "untouched seed stays premap"
+    );
+    assert!(
+        !map.voxels[&(2, 0, 0)].is_premap(),
+        "non-premap point on a premap voxel"
+    );
+    assert!(!map.voxels[&(3, 0, 0)].is_premap(), "new non-premap voxel");
+    assert!(map.voxels[&(4, 0, 0)].is_premap(), "new premap voxel");
+
+    let quads = emit_points_ungated_flags(&map, cfg.voxel_size, &AHashSet::new());
+    let mut flags: Vec<(i32, u32)> = quads
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|q| (q[0].floor() as i32, q[3].to_bits()))
+        .collect();
+    flags.sort_by_key(|f| f.0);
+    assert_eq!(
+        flags,
+        vec![
+            (1, VoxelFlags::PREMAP),
+            (2, 0),
+            (3, 0),
+            (4, VoxelFlags::PREMAP)
+        ]
+    );
+}
+
 /// Seeding the same cloud twice creates nothing and adds no moments.
 #[test]
 fn second_seed_is_a_no_op() {
@@ -1945,7 +2078,7 @@ fn seed_tiles_interleaved_with_live_frames_keep_indexes_consistent() {
     let mut map = VoxelMap::default();
     let mut created_total = 0;
     for (i, tile) in tiles.iter().enumerate() {
-        created_total += seed_tile(&mut map, tile, &cfg).len();
+        created_total += seed_tile(&mut map, tile, &part.non_premap, &cfg).len();
         let frame: Vec<(f32, f32, f32)> = (0..200)
             .map(|_| (next_coord(), next_coord(), next_coord()))
             .collect();
@@ -2020,17 +2153,17 @@ fn a_support_crossing_marks_the_neighbors_chunk_only_with_a_gate() {
         let mut map = VoxelMap::with_support_min(support_min);
         // A healthy voxel at the low edge of chunk 1 with three healthy neighbors in chunk 0.
         let edge = (CHUNK_EDGE, 0, 0);
-        map.insert_seed(edge);
+        map.insert_seed(edge, FROM_PREMAP);
         for n in [
             (CHUNK_EDGE - 1, 0, 0),
             (CHUNK_EDGE - 1, 1, 0),
             (CHUNK_EDGE - 1, 0, 1),
         ] {
-            map.insert_seed(n);
+            map.insert_seed(n, FROM_PREMAP);
         }
         map.take_changed_chunks();
         // The fourth healthy neighbor, in chunk 0, lifts the edge voxel over the gate.
-        map.insert_seed((CHUNK_EDGE - 1, 1, 1));
+        map.insert_seed((CHUNK_EDGE - 1, 1, 1), FROM_PREMAP);
         let marked = map.take_changed_chunks();
         assert!(marked.contains(&chunk_of((CHUNK_EDGE - 1, 1, 1))));
         assert_eq!(
@@ -2053,7 +2186,7 @@ fn chunk_points_equal_emit_points_filtered_to_the_chunk() {
         (CHUNK_EDGE + 2, 1, 0),
     ];
     for key in keys {
-        map.insert_seed(key);
+        map.insert_seed(key, FROM_PREMAP);
     }
     let chunk = chunk_of((CHUNK_EDGE + 2, 0, 0));
     let mut from_chunk = chunk_points(&map, cfg.voxel_size, &[chunk]);

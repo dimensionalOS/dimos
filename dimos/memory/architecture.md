@@ -28,7 +28,7 @@ Supporting Systems:
 |----------------|-------------------------------------------------------------------|
 | `stream.py`    | Stream node — filters, transforms, terminals                      |
 | `backend.py`   | Concrete Backend composite (ObservationStore + Blob + Vector + Live)         |
-| `store.py`     | Store, StoreConfig                                                |
+| `store/base.py`     | Store, StoreConfig                                                |
 | `transform.py` | Transformer ABC, FnTransformer, FnIterTransformer, QualityWindow  |
 | `buffer.py`    | Backpressure buffers for live mode (KeepLast, Bounded, Unbounded) |
 | `embed.py`     | EmbedImages / EmbedText transformers                              |
@@ -62,19 +62,19 @@ This is the **default fallback**. ObservationStore implementations are free to p
 | Operation      | Python fallback (`StreamQuery.apply`) | Store push-down (example)        |
 |----------------|---------------------------------------|----------------------------------|
 | Filters        | `filter.matches()` predicates         | SQL WHERE clauses                |
-| Text search    | Case-insensitive substring            | FTS5 full-text index             |
+| Text search    | Case-insensitive substring            | Unsupported by the SQLite metadata store|
 | Vector search  | Brute-force cosine similarity         | vec0 / FAISS ANN index           |
 | Ordering       | `sorted()` materialization            | SQL ORDER BY                     |
 | Offset / limit | `islice()`                            | SQL OFFSET / LIMIT               |
 
-`ListObservationStore` delegates entirely to `StreamQuery.apply()`. `SqliteObservationStore` translates the query into SQL and only falls back to Python for operations it can't express natively.
+`ListObservationStore` delegates entirely to `StreamQuery.apply()`. `SqliteObservationStore` pushes supported filters and ordering into SQL. It applies limit and offset in SQL when there are no Python post-filters, or after those filters otherwise. Direct text searches on SQLite metadata raise `NotImplementedError` on iteration and on `.count()`.
 
 Transform-sourced streams (post `.transform()`) always use `StreamQuery.apply()` since there's no index to push down to.
 
 ## Quick start
 
 ```python
-from dimos.memory import MemoryStore
+from dimos.memory.store.memory import MemoryStore
 
 store = MemoryStore()
 images = store.stream("images")
@@ -96,7 +96,7 @@ def running_avg(upstream):
     for obs in upstream:
         total += obs.data; n += 1
         yield obs.derive(data=total / n)
-avgs = stream.transform(running_avg).to_list()
+avgs = images.transform(running_avg).to_list()
 
 # Live
 for obs in images.live().transform(process):
@@ -112,4 +112,4 @@ results = store.stream("embedded").search(query_vec, k=5).to_list()
 | ObservationStore           | Status   | Storage                                |
 |-----------------|----------|----------------------------------------|
 | `ListObservationStore`     | Complete | In-memory (lists + brute-force search) |
-| `SqliteObservationStore`   | Complete | SQLite (WAL, FTS5, vec0)               |
+| `SqliteObservationStore`   | Complete | SQLite (WAL, R*Tree, vec0; no `search_text`) |

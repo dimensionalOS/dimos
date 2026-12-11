@@ -12,15 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import io
-import json
+from collections.abc import Iterator
 from pathlib import Path
+import threading
 import time
 from typing import Any
-import urllib.error
-import urllib.request
 
 import pytest
+import requests_mock
 import typer
 
 from dimos.cli import cloud
@@ -128,33 +127,83 @@ def test_keyring_store_load_forget(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert cloud.api_key() is None and cloud._forget() is False
 
 
-def test_whoami_displays_account(
-    monkeypatch: pytest.MonkeyPatch, filestore: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_whoami_displays_account(filestore: Path, capsys: pytest.CaptureFixture[str]) -> None:
     filestore.write_text("dimos_sk_w\n")
-    seen: dict[str, str] = {}
-
-    def fake_urlopen(req: Any, timeout: float | None = None) -> io.BytesIO:
-        seen["auth"] = req.get_header("Authorization")
-        return io.BytesIO(json.dumps({"email": "e@x", "scopes": "data"}).encode())
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    cloud.whoami()
-    assert seen["auth"] == "Bearer dimos_sk_w"
+    with requests_mock.Mocker() as m:
+        m.get(f"{cloud._base()}/auth/whoami", json={"email": "e@x", "scopes": "data"})
+        cloud.whoami()
+    assert m.request_history[0].headers["Authorization"] == "Bearer dimos_sk_w"
     assert "e@x (scopes: data)" in capsys.readouterr().out
 
 
-def test_whoami_revoked_key_exits(monkeypatch: pytest.MonkeyPatch, filestore: Path) -> None:
+def test_whoami_revoked_key_exits(filestore: Path) -> None:
     filestore.write_text("dimos_sk_dead\n")
-
-    def fake_urlopen(req: Any, timeout: float | None = None) -> io.BytesIO:
-        raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, None)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    with pytest.raises(typer.Exit):
+    with requests_mock.Mocker() as m, pytest.raises(typer.Exit):
+        m.get(f"{cloud._base()}/auth/whoami", status_code=401)
         cloud.whoami()
 
 
 def test_whoami_not_logged_in_exits(filestore: Path) -> None:
     with pytest.raises(typer.Exit):
         cloud.whoami()
+
+
+class StalledKeyring(FakeKeyring):
+    """A keyring that never answers, the way a locked one waits on an unlock prompt."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+        self.tries = 0
+
+    def get_password(self, service: str, user: str) -> str | None:
+        self.tries += 1
+        self.release.wait()  # only the test ever lets go
+        return super().get_password(service, user)
+
+
+@pytest.fixture
+def stalled(monkeypatch: pytest.MonkeyPatch) -> Iterator[StalledKeyring]:
+    """A keyring that hangs, wired in as the backend, with a deadline short enough to test."""
+    kr = StalledKeyring()
+    monkeypatch.setattr(cloud, "_backend", None)
+    monkeypatch.setattr(cloud, "_import_keyring", lambda: kr)
+    monkeypatch.setenv("DIMOS_CLOUD_KEYRING_TIMEOUT", "0.2")
+    monkeypatch.delenv("DIMOS_CLOUD_API_KEY", raising=False)
+    yield kr
+    kr.release.set()  # never leave the parked thread behind
+
+
+def test_a_keyring_that_never_answers_falls_back_to_the_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stalled: StalledKeyring
+) -> None:
+    """The defect that wedged a gateway: a locked keyring blocked api_key() with no deadline, so
+    the account route never answered and the upload worker stopped at its first byte."""
+    cred = tmp_path / "credentials"
+    cred.write_text("dimos_sk_file\n")
+    monkeypatch.setattr(cloud, "CREDENTIALS_PATH", cred)
+
+    started = time.monotonic()
+    assert cloud.api_key() == "dimos_sk_file"
+    assert time.monotonic() - started < 5.0  # gave up on the prompt instead of waiting for it
+    assert stalled.tries == 1  # and it did try the keyring first
+
+
+def test_a_stalled_keyring_is_tried_once_not_once_per_lookup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stalled: StalledKeyring
+) -> None:
+    monkeypatch.setattr(cloud, "CREDENTIALS_PATH", tmp_path / "no-credentials")
+    for _ in range(5):
+        assert cloud.api_key() is None
+    assert stalled.tries == 1  # remembered for KEYRING_RETRY_S, so a poll costs nothing
+
+
+def test_a_stalled_keyring_is_retried_after_its_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stalled: StalledKeyring
+) -> None:
+    """A login stored after this process started still has to be findable."""
+    monkeypatch.setattr(cloud, "CREDENTIALS_PATH", tmp_path / "no-credentials")
+    monkeypatch.setattr(cloud, "KEYRING_RETRY_S", 0.0)
+    assert cloud.api_key() is None
+    assert cloud.api_key() is None
+    assert stalled.tries == 2

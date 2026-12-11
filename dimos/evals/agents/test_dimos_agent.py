@@ -21,6 +21,7 @@ import subprocess
 import pytest
 
 from dimos.agents.llm_trace import request_path, response_path
+from dimos.cli.environment import DOTENV_KEYS_ENV
 from dimos.evals.agents import pi
 from dimos.evals.agents.dimos_agent import DimosAgentAdapter
 from dimos.evals.agents.lib.pi_config import RunPaths
@@ -69,6 +70,7 @@ def test_run_records_tool_results_and_reports_unanswered_cases(
     mocker, monkeypatch, tmp_path, outcome
 ):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv(DOTENV_KEYS_ENV, json.dumps(["OPENAI_API_KEY", "XDG_CONFIG_HOME"]))
     mocker.patch.object(pi, "model_trace_proxy", return_value=nullcontext("http://trace.test"))
     mocker.patch.object(pi, "kill_run_processes")
     listing = mocker.patch.object(pi, "tool_listing")
@@ -138,11 +140,14 @@ def test_run_records_tool_results_and_reports_unanswered_cases(
         "agent",
         "run",
         "--json",
+        "--profile",
+        "general",
         "--cwd",
         str(tmp_path),
         (tmp_path / "system-prompt.txt").read_text() + "\n\nRead facts.txt",
     ]
     process_env = spawn.call_args.kwargs["env"]
+    assert json.loads(process_env[DOTENV_KEYS_ENV]) == ["OPENAI_API_KEY"]
     assert {
         name: process_env[name]
         for name in ("MCPSERVER__HOST", "MCPSERVER__PORT", "DIMOS_EVAL_API_KEY")
@@ -152,6 +157,7 @@ def test_run_records_tool_results_and_reports_unanswered_cases(
         "DIMOS_EVAL_API_KEY": "test-key",
     }
     assert process_env["XDG_CONFIG_HOME"] == str(paths.config)
+    assert process_env["XDG_DATA_HOME"] == str(tmp_path / "agent-data")
     assert process_env["XDG_STATE_HOME"] == str(tmp_path / "agent-state")
     assert process_env["XDG_CACHE_HOME"] == str(paths.cache)
     config = paths.config / "dimos" / "agent"
@@ -170,3 +176,49 @@ def test_run_records_tool_results_and_reports_unanswered_cases(
     }
     process.terminate.assert_called_once()
     assert not Path(process_env["XDG_RUNTIME_DIR"]).exists()
+
+
+def test_its_own_mcp_server_gives_the_agent_dimos_md_not_a_tool_list(tmp_path, mocker):
+    listing = mocker.patch("dimos.evals.agents.pi.tool_listing")
+    run_dir = tmp_path / "case"
+    run_dir.mkdir()
+    env = RunningEnvironment(
+        mcp_url="http://127.0.0.1:9990/mcp", streams=(), artifacts={}, python_guide="# Python API"
+    )
+    prompt = DimosAgentAdapter()._prepare_case(env, run_dir)
+    assert f"- robot: {run_dir / 'DIMOS.md'}" in prompt
+    assert "dimos mcp call" not in prompt
+    listing.assert_not_called()
+
+
+def test_custom_profile_uses_a_working_copy_and_keeps_its_starting_inputs(tmp_path, mocker):
+    source = tmp_path / "config/agent/profiles/my-sorter"
+    source.mkdir(parents=True)
+    manifest = "Starting instructions."
+    (source / "SKILL.md").write_text(manifest)
+    skill = tmp_path / "data/agent/skills/colors"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: wrapper-colors\ndescription: Colors\n---\n")
+    (skill / "helper.py").write_text("colors = []\n")
+    paths = RunPaths.for_run(tmp_path / "case")
+    env = RunningEnvironment(mcp_url="", streams=(), artifacts={})
+
+    spec = {"id": "stable-sorter-id", "directory": str(source), "userSkills": [str(skill)]}
+    resolve = mocker.patch(
+        "subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(spec))
+    )
+    agent = DimosAgentAdapter(profile="my-sorter")
+    agent._configure(env, paths, "http://trace.test")
+    command = agent._build_pi_command("sort", "", paths)
+    working = paths.config / "dimos/agent"
+    (working / "profiles/my-sorter/SKILL.md").write_text("trial edits")
+
+    assert command[command.index("--profile") + 1] == "stable-sorter-id"
+    assert (source / "SKILL.md").read_text() == manifest
+    assert (paths.workspace / "profile-input/profiles/my-sorter/SKILL.md").read_text() == manifest
+    assert (
+        paths.workspace / "agent-data/dimos/agent/skills/colors/helper.py"
+    ).read_text() == "colors = []\n"
+    resolve.assert_called_once_with(
+        ["dimos", "agent", "profile-inputs", "--", "my-sorter"], capture_output=True, text=True
+    )

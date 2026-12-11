@@ -2,7 +2,7 @@
 
 The relay is the server both sides connect to. Robots connect as robot sessions and browsers as viewer sessions, both over WebTransport. The relay routes frames by channel id without reading their payloads, sends each channel to the viewers that asked for it, and tells the bridge which channels anybody wants. It also serves the cockpit and the SDK over plain HTTP. It stores nothing: everything is in memory, and the clients re-establish it after a restart.
 
-It runs in two modes. Local: `dimos run --local-relay` spawns one on your machine, bound to loopback, with no authentication and an ephemeral self-signed certificate. Hosted: the same program with a real certificate and an auth file, reachable from anywhere. Robots dial out to it, so they need no open ports.
+It runs in two modes. Local: adding `--local-relay` to a blueprint run spawns one on your machine, bound to loopback, with no authentication and an ephemeral self-signed certificate. Hosted: the same program with a real certificate and an auth file, reachable from anywhere. Robots dial out to it, so they need no open ports.
 
 <details>
 <summary>diagram source</summary>
@@ -121,6 +121,32 @@ A robot that must trust a private CA (mkcert on a LAN) passes it with `--relay-c
 A robot sends its key when it connects (`--relay-key`, bound to its `--robot-id`). The [Bridge](/docs/web/bridge.md#robot-side-options) page has the environment form. A viewer sends its token: the cockpit asks for it and keeps it in local storage until `log out`, and a page of your own passes `connect({ url, token })`. A viewer token grants everything (view, teleop, publish) on every robot behind the relay, and every raw topic once the relay runs with `--open-topics`, so hand tokens out like passwords.
 
 A wrong or missing secret fails with `auth_failed`, and that is terminal: neither client retries. The relay compares secrets in constant time, never logs one, and reports a malformed file by entry name. Edits to the file need a restart. With auth on, `/api/stats` wants the viewer token as a bearer and the log names viewers (`viewer 1 authenticated as paul`).
+
+## Raw topics
+
+A topic provider connects to the relay like a robot but offers raw Zenoh topics instead of a manifest: a page subscribes to key expressions, lists the catalog, publishes bytes, and drives guarded publishers (see the [web SDK](/docs/web/web_sdk.md#raw-topics)). Run it next to the robot with `python -m dimos.web.relay_bridge.topic_service --config provider.json`. It opens its own Zenoh session, so no blueprint is involved. The config names the `source` a page asks for and the `relay_url`:
+
+```json
+{ "source": "workspace", "relay_url": "http://localhost:7780" }
+```
+
+Optional `read`, `write`, `media` and `guarded_publishers` switches bound what the provider accepts; writes and guarded publishers default to false. `video: { "enabled": true }` adds the `video.h264.v1` profile, direct WebRTC video encoded in software (`encoder` is `software`, or an explicit PyAV encoder name such as `libx264`), for up to `max_peers` (16) viewers and `max_encoders` (4) distinct settings; it needs `aiortc` and `av` installed (`dimos[webrtc]`). `zenoh` selects the session's endpoints, scouting and gossip settings. See [TopicServiceConfig](/dimos/web/relay_bridge/topic_service.py) and the [shared Zenoh configuration](/dimos/protocol/service/zenoh_wire.py). `dimos run ... --topic-metadata` publishes the robot's stream descriptors, which the provider's catalog lists.
+
+Access is relay-wide. A relay without an auth file (the local one a blueprint starts with `--local-relay`, or `deno task dev`) has topics open: any provider registers without a key and every page reads and writes every connected source, within what the provider accepts. A relay with `--auth-file` keeps topics closed: it turns providers away with `topics_disabled` and denies every topic operation. Start it with `--open-topics` to open them. The provider then needs the key bound to its source in the file's `topicSources` map, passed as `token` in its config, and every viewer token reads and writes every source:
+
+```json
+{
+  "robots": { "go2-lab": "<key>" },
+  "viewers": { "paul": "<token>" },
+  "topicSources": { "workspace": "<key>" }
+}
+```
+
+Source ids start with a letter or digit and run to 64 letters, digits, `_`, `.` or `-`. A relay serves up to 64 sources at once, as long as their announcement with the providers' capabilities fits one 64 KiB control frame. A topic source is not a robot: it never appears in the robot list or in a Cockpit manifest.
+
+A media route serves up to four encode variants, the settings pages change with `update()`, each at the highest rate among its viewers; the relay keeps every viewer's own rate gate, moves a viewer only once its new variant encodes, and closes a variant nobody uses after two seconds. Direct video has no data frames to gate, so each rate is a variant of its own. The fixed profiles stay the ceilings.
+
+Topic viewers receive a cumulative `pong.aborted` counter for congested latest-send aborts, excluding per-key replacement and already accepted stream cleanup; the SDK uses its delta for [adaptive quality and rate](/docs/web/web_sdk.md#adapting-to-a-slow-link).
 
 ## Binding beyond loopback
 

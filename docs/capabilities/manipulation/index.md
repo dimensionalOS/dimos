@@ -11,27 +11,27 @@ Start with the OpenYAM hand-teaching tutorial or choose a guide for your task.
 
 ## Quick Start
 
-Recent addition: the A-750 keyboard teleop blueprint is now available via:
-
-```bash
-dimos run keyboard-teleop-a750
-```
-
 ### Keyboard Teleop (single command)
 
-Each blueprint launches the full stack: keyboard UI, mock controller, IK solver, and Drake visualization:
+Each blueprint launches the full stack: keyboard UI, mock controller, IK solver, and Viser visualization:
 
 ```bash
-dimos run keyboard-teleop-a750    # A-750 6-DOF
 dimos run openarm-planner-coordinator # OpenArm bimanual 2x(7-DOF + gripper)
 dimos run seeed-b601-dm-planner-coordinator # Seeed reBot B601-DM 6-DOF + gripper
 dimos run r1pro-planar-preview # R1 Pro mobile bimanual planning preview + fake hardware
-dimos run keyboard-teleop-a1z     # Galaxea A1Z 6-DOF
-dimos run keyboard-teleop-piper   # Piper 6-DOF
+dimos --simulation run keyboard-teleop-piper # Piper 6-DOF + gripper, in MuJoCo
 dimos run keyboard-teleop-openyam # OpenYAM 6-DOF + gripper
-dimos run keyboard-teleop-xarm6   # XArm6 6-DOF
-dimos run keyboard-teleop-xarm7   # XArm7 7-DOF
+dimos run keyboard-teleop-xarm6 --choice arm=mock  # XArm6 6-DOF, mock arm
+dimos run keyboard-teleop-xarm7 --choice arm=mock  # XArm7 7-DOF, mock arm
 ```
+
+The Galaxea A1Z runs only on the real arm, through `A1ZConnection`:
+`dimos run a1z-keyboard-teleop --a1zconnection.can-port a1zcan`. See the
+[A1Z guide](/docs/capabilities/manipulation/a1z.md) for its other blueprints.
+
+The A-750 also runs only on the real arm, through `A750Connection`:
+`dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0`. See the
+[A-750 guide](/docs/capabilities/manipulation/a750.md).
 
 YAM and OpenArm now use direct connection modules. The coordinator sends joint
 commands over streams; the connection owns the complete native robot and CAN
@@ -40,10 +40,13 @@ to 1 open and remain separate from angular arm coordinates. Physical startup
 calibrates the grippers. See [connection testing and CAN selection](/docs/capabilities/manipulation/damiao-connections.md)
 for mock checks, explicit selectors, planner/teleop entries, and hardware acceptance.
 
+[Calibrating a Damiao arm](/docs/capabilities/manipulation/arm_calibration.md) measures gravity, gains and
+drift for OpenYAM, Metal, B601-DM and OpenArm arms: `dimos run <robot>-calibrate`, driven from `dimos shell`.
+
 [MakerMods Metal](/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
 connections, CAN selectors, and configurable mounting geometry.
 
-Open the Meshcat URL printed in the terminal (default `http://localhost:7000`) to see the robot.
+Open the Viser URL printed in the terminal (default `http://127.0.0.1:8095`) to see the robot.
 
 Keyboard controls:
 
@@ -57,15 +60,17 @@ Keyboard controls:
 | Y/H | +Yaw/-Yaw |
 | ESC | Quit |
 
-### Motion Planning (two terminals)
+### Motion Planning
 
 ```bash
-# Terminal 1: Mock coordinator
-dimos run coordinator-mock
-
-# Terminal 2: Planner with Drake visualization
-dimos run xarm7-planner-coordinator
+# Planner and coordinator on a real xArm7 (xarm6-planner-coordinator for an xArm6)
+dimos run xarm7-planner-coordinator --xarmconnection.ip 192.168.1.185
 ```
+
+The planner and the coordinator name the arm's joints `arm/joint1` ...; its
+links and tf frames keep their URDF names (`link7`, `link_tcp`). The other
+`xarm7-planner-coordinator` commands below need the same `--xarmconnection.ip`.
+Without an arm, give `--choice arm=mock` instead: a single-xArm blueprint then runs on a mock arm.
 
 Pink IK is the default solver. Tune it with nested module config overrides:
 
@@ -117,28 +122,27 @@ Manipulation planning separates the world backend from the planner algorithm:
 dimos run xarm7-planner-coordinator
 ```
 
-Select the legacy Drake world and generic RRT planner explicitly when needed:
+Select the legacy Drake world when needed. It plans with the generic RRT
+planner, so `planner.backend` can be omitted:
 
 ```bash
 dimos run xarm7-planner-coordinator \
-  --world-backend=drake \
-  --planner.backend=rrt_connect
+  --world-backend=drake
 ```
 
 Valid combinations:
 
 | `world_backend` | `planner.backend` | `kinematics.backend` | Status |
 |-----------------|----------------|-------------------|--------|
-| `roboplan` | `roboplan` | `pink` or `jacobian` | Default path; RoboPlan-native planner |
+| `roboplan` | `roboplan` | `pink` | Default path; RoboPlan-native planner |
 | `drake` | `rrt_connect` | `pink` | Legacy Drake world |
 | `drake` | `rrt_connect` | `jacobian` | Legacy Jacobian IK |
 | `drake` | `rrt_connect` | `drake_optimization` | Drake-only IK |
-| `roboplan` | `rrt_connect` | `pink` or `jacobian` | Generic RRT over RoboPlan collision checks |
 
 Invalid combinations fail during startup instead of waiting for the first plan
-request. For example, `planner.backend=roboplan` requires
-`world_backend=roboplan`, and `kinematics.backend=drake_optimization` requires
-`world_backend=drake`.
+request. For example, `world_backend=roboplan` plans only with
+`planner.backend=roboplan` and `kinematics.backend=pink`, and
+`world_backend=drake` plans only with `planner.backend=rrt_connect`.
 
 Trajectory parametrization is a separate startup choice. Joint-space planners
 normally return an untimed geometric path; dimOS accepts the plan only after
@@ -147,7 +151,7 @@ the selected backend converts that path to a validated timed trajectory:
 ```bash
 # Stock xArm compatibility test: independent trapezoids on RoboPlanWorld
 dimos run xarm7-planner-coordinator \
-  --trajectory-parametrization.backend=simple_trapezoid
+  --trajectory-parametrization='{"backend": "simple_trapezoid"}'
 
 # Omitting trajectory_parametrization selects TOPP-RA for RoboPlanWorld
 dimos run xarm7-planner-coordinator
@@ -155,19 +159,16 @@ dimos run xarm7-planner-coordinator
 # Equivalent explicit TOPP-RA selection
 dimos run xarm7-planner-coordinator \
   --world-backend=roboplan \
-  --trajectory-parametrization.backend=roboplan_toppra
+  --trajectory-parametrization='{"backend": "roboplan_toppra"}'
 
 # DrakeWorld selects simple_trapezoid when no parametrizer is specified
 dimos run xarm7-planner-coordinator \
-  --world-backend=drake \
-  --planner.backend=rrt_connect
+  --world-backend=drake
 ```
 
 Exactly one backend is constructed for the stack lifetime. There is no
-cross-backend fallback. `roboplan_toppra` may parametrize paths from either
-RoboPlan's planner or the generic RRT planner, but it requires
-`world_backend=roboplan` because it reuses that world's model, groups, and URDF
-motion limits. A planner-native result that already has timestamps and
+cross-backend fallback. `roboplan_toppra` requires `world_backend=roboplan`
+because it reuses that world's model, groups, and URDF motion limits. A planner-native result that already has timestamps and
 velocities bypasses path parametrization and retains its existing timing after
 canonical validation. TOPP-RA follows the collision-checked geometric path
 without corner blending; collision checking remains the planner's concern.
@@ -223,8 +224,8 @@ bounded_config = RoboPlanCartesianPathConfig(
     max_angular_speed=0.5,
     max_linear_acceleration=0.5,
     max_angular_acceleration=2.5,
-    max_position_error=0.005,
-    max_orientation_error=0.01,
+    position_tolerance=0.005,
+    orientation_tolerance=0.01,
 )
 ```
 
@@ -265,20 +266,25 @@ velocity limits, and holds the measured position when a solve cannot produce a
 safe command. This local control path is separate from manipulation planning and
 does not use `WorldSpec` or provide world-obstacle avoidance.
 
-For a custom robot, pass the typed model configuration to the helper:
+For a custom robot, pass the typed model configuration in the task's params:
 
 ```python skip
-from dimos.robot.manipulators.common.blueprints import cartesian_ik_task, teleop_ik_task
+from dimos.control.coordinator import TaskConfig
 
-task = cartesian_ik_task(
-    hardware,
-    robot_model=robot_model,
+task = TaskConfig(
+    name="cartesian_ik_arm",
+    type="cartesian_ik",
+    joint_names=list(robot_model.joint_names),
+    params={"robot_model": robot_model, "target_frame": "link6"},
 )
-teleop_task = teleop_ik_task(
-    hardware,
+teleop_task = TaskConfig(
     name="teleop_arm",
-    hand="right",
-    robot_model=robot_model,
+    type="teleop_ik",
+    joint_names=list(robot_model.joint_names),
+    params={
+        "robot_model": robot_model,
+        "bindings": [{"hand": "right", "target_frame": "link6"}],
+    },
 )
 ```
 
@@ -331,8 +337,6 @@ Safety behavior for unsupported RoboPlan features:
 - Unverified non-critical query methods raise explicit `NotImplementedError`.
   In particular, signed minimum-distance semantics are not implemented for
   RoboPlan until a safe equivalent is verified.
-- Embedded Meshcat visualization requires a world implementing `VisualizationSpec`;
-  use Viser or `none` with the RoboPlan backend.
 
 ### Planning Visualization
 
@@ -341,8 +345,6 @@ It is independent from the global Rerun stream viewer in `docs/usage/visualizati
 
 Backend choices:
 
-- `meshcat`: embedded Drake/Meshcat visualizer. The planning world must be created with
-  embedded visualization enabled, so this is selected through the visualization config.
 - `viser`: in-process Viser visualizer. It renders pushed current robot state,
   target controls, transient preview ghosts, synchronized trajectory previews,
   and optional panel controls.
@@ -360,8 +362,8 @@ explicitly with the nested host override:
 
 ```bash
 uv run dimos run xarm7-planner-coordinator \
-  -o manipulationmodule.visualization.backend=viser \
-  -o manipulationmodule.visualization.host=0.0.0.0
+  --manipulationmodule.visualization.backend viser \
+  --manipulationmodule.visualization.host 0.0.0.0
 ```
 
 Blueprint example:
@@ -416,13 +418,12 @@ without Cartesian path support reports `UNSUPPORTED`; collision or tracking
 failure leaves the plan unavailable. Preview and execution use RoboPlan's
 original synchronized timestamps and velocities.
 
-External manipulation visualizers are initialized from a backend-neutral
+Manipulation visualizers are initialized from a backend-neutral
 `VisualizationSession` after the planning world has loaded its model. The
 session contains static `PlanningSceneInfo` metadata: the `RobotModelConfig`
 and resolved planning groups. Runtime joint state is
 then pushed through `VisualizationStateFrame` updates so renderers do not poll
-world/module state or own freshness policy. Embedded Meshcat visualization does
-not need extra setup because it observes the Drake world directly.
+world/module state or own freshness policy.
 
 Previews use the stored synchronized `JointTrajectory` from the generated plan.
 Viser plays the stored canonical trajectory directly; optional preview duration
@@ -436,7 +437,7 @@ telemetry snapshots.
 
 ```bash
 # Arm + camera + manipulation + LLM agent (single command)
-dimos run xarm-grasp-agent --controlcoordinator.addresses '{"arm": "<ip>"}'
+dimos run xarm-grasp-agent --xarmconnection.ip <ip>
 ```
 
 For a simulation walkthrough, see [Agentic xArm simulation](/docs/capabilities/manipulation/agentic.md).
@@ -454,7 +455,7 @@ KeyboardTeleopModule ──→ ControlCoordinator ──→ ManipulationModule
 ```
 
 - **KeyboardTeleopModule**: Pygame UI publishing routed spatial EEF twist intent
-- **ControlCoordinator**: 100Hz control loop with mock or real hardware adapters
+- **ControlCoordinator**: 100Hz control loop driving the arm's connection module
 - **ManipulationModule**: world backend, optional visualization, RRT motion planning, obstacle management
 
 A manipulation stack that plans around a camera-built voxel map adds
@@ -488,7 +489,7 @@ for the supported hooks, objective tuning, command bounds, and hardware test
 order.
 
 Internally, planning code depends on `WorldSpec` for world, collision, and
-kinematics behavior. Meshcat preview and publishing are exposed separately
+kinematics behavior. Preview and publishing are exposed separately
 through `VisualizationSpec`, so non-visual planning paths do not require a
 visualization backend.
 
@@ -506,11 +507,12 @@ planner is locked for its whole native call.
 
 | Blueprint | Description |
 |-----------|-------------|
-| `keyboard-teleop-a750` | A750 6-DOF keyboard teleop with Drake viz |
-| `keyboard-teleop-a1z` | Galaxea A1Z keyboard teleop, planning, and hardware control |
+| `keyboard-teleop-a750` | A-750 keyboard teleop on the real arm, through `A750Connection` |
+| `a1z-keyboard-teleop` | Galaxea A1Z keyboard teleop on the real arm, through `A1ZConnection` |
 | `keyboard-teleop-piper` | Piper 6-DOF keyboard teleop with Drake viz |
 | `keyboard-teleop-xarm6` | XArm6 6-DOF keyboard teleop with Drake viz |
 | `keyboard-teleop-xarm7` | XArm7 7-DOF keyboard teleop with Drake viz |
+| `keyboard-teleop-seeed-b601-dm-planner` | Seeed reBot B601-DM keyboard teleop with planning, gripper, and hardware control |
 | `seeed-b601-dm-planner-coordinator` | Seeed reBot B601-DM planning, gripper, and hardware control |
 | `xarm7-planner-coordinator` | XArm7 planner with coordinator integration |
 | `dual-xarm6-planner-coordinator` | Dual XArm6 planning with mock coordinator hardware |
@@ -527,7 +529,7 @@ planner is locked for its whole native call.
 | [A-750](/docs/capabilities/manipulation/a750.md) | 6 | Y | Y | N |
 | [Galaxea A1Z](/docs/capabilities/manipulation/a1z.md) | 6 | Y | Y | N |
 | Piper | 6 | Y | Y | N |
-| [Seeed reBot B601-DM](/docs/capabilities/manipulation/seeed_b601_dm_integration.md) | 6 | N | Y | N |
+| [Seeed reBot B601-DM](/docs/capabilities/manipulation/seeed_b601_dm_integration.md) | 6 | Y | Y | N |
 | XArm6 | 6 | Y | Y | N |
 | XArm7 | 7 | Y | Y | Y |
 
@@ -540,8 +542,8 @@ planner is locked for its whole native call.
 | File | Description |
 |------|-------------|
 | [`manipulation_module.py`](/dimos/manipulation/manipulation_module.py) | Main module (RPC interface, state machine) |
-| [`robot/manipulators/common/blueprints.py`](/dimos/robot/manipulators/common/blueprints.py) | Shared coordinator, planner, mapping, and task helpers |
-| [`robot/manipulators/a750/config.py`](/dimos/robot/manipulators/a750/config.py) | A-750 model and hardware config |
+| [`robot/manipulators/common/blueprints.py`](/dimos/robot/manipulators/common/blueprints.py) | Shared planner and mapping helpers |
+| [`robot/manipulators/a750/config.py`](/dimos/robot/manipulators/a750/config.py) | A-750 model and coordinator connection config |
 | [`robot/manipulators/a750/blueprints/teleop.py`](/dimos/robot/manipulators/a750/blueprints/teleop.py) | A-750 keyboard teleop blueprint |
 | [`robot/manipulators/piper/blueprints/basic.py`](/dimos/robot/manipulators/piper/blueprints/basic.py) | Piper coordinator blueprint |
 | [`robot/manipulators/piper/blueprints/teleop.py`](/dimos/robot/manipulators/piper/blueprints/teleop.py) | Piper teleop blueprints |
@@ -553,4 +555,4 @@ planner is locked for its whole native call.
 | [`planning/planners/roboplan_planner.py`](/dimos/manipulation/planning/planners/roboplan_planner.py) | RoboPlan-native joint and Cartesian planner |
 | [`planning/planners/rrt_planner.py`](/dimos/manipulation/planning/planners/rrt_planner.py) | RRT-Connect motion planner |
 
-Device addresses are configured per hardware id in `controlcoordinator.addresses`; see [Hardware configuration](/docs/usage/configuration.md#hardware-configuration).
+An xArm's address is `--xarmconnection.ip`. Each arm's connection takes its own address; see [Hardware configuration](/docs/usage/configuration.md#hardware-configuration).

@@ -5,16 +5,20 @@ Separates payload blob storage from metadata indexing. Observation payloads vary
 ## ABC (`blobstore/base.py`)
 
 ```python
-class BlobStore(Resource):
+from dimos.core.resource import CompositeResource
+from dimos.protocol.service.spec import Configurable
+
+
+class BlobStore(Configurable, CompositeResource):
     def put(self, stream_name: str, key: int, data: bytes) -> None: ...
     def get(self, stream_name: str, key: int) -> bytes: ...    # raises KeyError if missing
-    def delete(self, stream_name: str, key: int) -> None: ...  # silent if missing
+    def delete(self, stream_name: str, key: int) -> None: ...  # raises KeyError if missing
 ```
 
 - `stream_name` — stream name (used to organize storage: directories, tables)
 - `key` — observation id
 - `data` — encoded payload bytes (codec handles serialization, blob store handles persistence)
-- Extends `Resource` (start/stop) but does NOT own its dependencies' lifecycle
+- Extends `Configurable` and `CompositeResource` (start/stop) and does NOT own its dependencies' lifecycle
 
 ## Implementations
 
@@ -26,7 +30,7 @@ Stores blobs as files on disk, one directory per stream.
 {root}/{stream}/{key}.bin
 ```
 
-`__init__(root: str | os.PathLike[str])` — `start()` creates the root directory.
+`__init__(root=...)` takes a directory path (`str`). `start()` creates the root directory.
 
 ### `sqlite.py` — SqliteBlobStore
 
@@ -36,11 +40,13 @@ Stores blobs in a separate SQLite table per stream.
 CREATE TABLE "{stream}_blob" (id INTEGER PRIMARY KEY, data BLOB NOT NULL)
 ```
 
-`__init__(conn: sqlite3.Connection)` — does NOT own the connection.
+`__init__(conn=...)` borrows a connection. The caller commits and closes it.
+
+`__init__(path=...)` opens and owns a connection. Every write is committed at once.
 
 **Internal use** (same db as metadata): `SqliteStore._create_backend()` creates one connection per stream, passes it to both the index and the blob store.
 
-**External use** (separate db): user creates a separate connection and passes it. User manages that connection's lifecycle.
+**External use** (separate db): pass `path=`. A borrowed connection to a separate db also works, but the caller must commit it, because `Backend` commits only the metadata connection.
 
 **JOIN optimization**: when `eager_blobs=True` and the blob store shares the same connection as the index, `SqliteObservationStore` can optimize with a JOIN instead of separate queries:
 

@@ -51,7 +51,7 @@ from dimos.perception.localize.association import (
     Groups,
 )
 from dimos.perception.localize.memento import FrameSpan, Gap, Memento, Reader, Sighting, Span
-from dimos.perception.localize.rig import Rig, camera_hz
+from dimos.perception.localize.rig import Rig, camera_hz, window_tf
 from dimos.perception.localize.support_plane import (
     SupportPlane,
     fit_support_plane,
@@ -147,7 +147,7 @@ def _settled(index: Stream[Any, Any], spacing: float) -> set[int]:
     for obs in index.order_by("ts"):
         camera = obs.tags.get("camera")
         last_id, last_ts, last_sharpness = last.get(camera, (-1, -math.inf, -1.0))
-        sharpness = float(obs.data.sharpness)
+        sharpness = float(obs.tags["sharpness"])
         if obs.ts - last_ts < spacing:
             if sharpness <= last_sharpness:
                 continue
@@ -206,7 +206,7 @@ def index_frames(
         lambda obs: obs.derive(
             data=obs.data,
             pose=rig.camera_pose(obs.ts, obs.data.frame_id),
-            tags={**obs.tags, "camera": obs.data.frame_id},
+            tags={**obs.tags, "camera": obs.data.frame_id, "sharpness": float(obs.data.sharpness)},
         )
     ).filter(lambda obs: obs.pose is not None)
 
@@ -227,8 +227,7 @@ def embed_index(
     hz = rig.cap_embed_hz(embed_hz if embed_hz is not None else rig.embed_hz)
     rig.embed_hz = hz
     first, *rest = [
-        index_frames(rig, cam.color.after(t0).before(t1), embed_hz=hz)
-        for cam in rig.cameras.values()
+        index_frames(rig, cam.color.time_range(t0, t1), embed_hz=hz) for cam in rig.cameras.values()
     ]
     feed = (
         first.transform(lambda upstream: heapq.merge(upstream, *rest, key=lambda obs: obs.ts))
@@ -246,6 +245,25 @@ def embed_index(
     )
     logger.info(f"index: {embedded.count()} frames embedded over {t1 - t0:.1f}s")
     return embedded
+
+
+def index_recording(
+    store: Any,
+    rig: Rig,
+    embedder: EmbeddingModel,
+    t0: float,
+    t1: float,
+    embed_hz: float | None = None,
+) -> tuple[Rig, Stream[Any, Any]]:
+    """Cut a saved recording to ``[t0, t1]``, its timestamps in s, and embed that window.
+
+    ``rig`` is ``Rig.from_store(store)``. Returns a copy of it whose tf and lidar
+    hold only the window, and the window's frame index for ``localize``, embedded
+    at ``embed_hz`` frames per second (the rig's rate when None).
+    """
+    lidar = None if rig.lidar is None else rig.lidar.time_range(t0, t1)
+    rig = replace(rig, tf=window_tf(store, t0, t1), lidar=lidar)
+    return rig, embed_index(rig, embedder, t0, t1, embed_hz=embed_hz)
 
 
 def retrieve(
@@ -302,9 +320,11 @@ def retrieve(
                 continue
             expanded.add(peak_key)
             for feed in feeds.values():
-                gathered: Stream[Any, Any] = feed.near(
-                    peak.pose_stamped, radius=params.verify_radius_m
-                ).transform(QualityWindow(lambda f: f.sharpness, window=params.verify_window_s))
+                gathered: Stream[Any, Any] = (
+                    feed.near(peak.pose_stamped, radius=params.verify_radius_m)
+                    .map(lambda obs: obs.derive(data=obs.tags["sharpness"]))
+                    .transform(QualityWindow(float, window=params.verify_window_s))
+                )
                 candidate_ids.update(obs.id for obs in gathered if _unread(gap, obs))
         logger.info(
             f"localize {q!r}: {len(sightings)} semantic peaks of {index_count} embedded "

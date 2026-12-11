@@ -19,6 +19,7 @@ from functools import cache
 import sys
 import time
 from typing import TYPE_CHECKING, Any, Generic, cast, overload
+import warnings
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -204,7 +205,24 @@ class Stream(CompositeResource, Generic[T, O]):
         """Iterate a transform source, applying query filters in Python."""
         assert isinstance(self._source, Stream) and self._transform is not None
         it = self._transform(iter(self._source))
+        if any(isinstance(f, NearFilter) for f in self._query.filters):
+            it = self._warn_if_unposed_transform(it)
         return cast("Iterator[O]", self._query.apply(it, live=self.is_live()))
+
+    def _warn_if_unposed_transform(self, it: Iterator[Observation[T]]) -> Iterator[Observation[T]]:
+        """Check transformed observations as they pass through, warning only at exhaustion."""
+        seen = False
+        has_pose = False
+        for obs in it:
+            seen = True
+            has_pose = has_pose or obs.pose_tuple is not None
+            yield obs
+        if seen and not has_pose:
+            warnings.warn(
+                f"Transformed stream {self.name!r} has no attached poses, so near() "
+                "cannot return results. Attach poses before applying near().",
+                stacklevel=1,
+            )
 
     def _replace_query(self, **overrides: Any) -> Stream[T, O]:
         q = self._query
@@ -231,13 +249,26 @@ class Stream(CompositeResource, Generic[T, O]):
         return self._with_filter(BeforeFilter(t))
 
     def time_range(self, t1: float, t2: float) -> Stream[T, O]:
+        """Select observations between absolute epoch seconds, including both bounds.
+
+        Returns a query stream, not an observation. Use ``range_time`` for
+        offsets relative to this stream's first observation.
+        """
         return self._with_filter(TimeRangeFilter(t1, t2))
 
     def at(self, t: float, tolerance: float = 1.0) -> Stream[T, O]:
+        """Select every observation within ``tolerance`` seconds of epoch time ``t``.
+
+        Both tolerance bounds are inclusive. Returns a query stream rather
+        than the nearest observation; ``first()`` selects its first match.
+        """
         return self._with_filter(AtFilter(t, tolerance))
 
     def at_relative(self, t: float, tolerance: float = 1.0) -> Stream[T, O]:
-        """Like `at` but ``t`` is seconds from the first observation."""
+        """Like ``at``, with seconds from this stream's current first observation.
+
+        Existing filters affect the origin. The result is a query stream.
+        """
         t0 = self.first().ts
         return self.at(t0 + t, tolerance=tolerance)
 
@@ -297,7 +328,12 @@ class Stream(CompositeResource, Generic[T, O]):
         return self.before(t0 + seconds)
 
     def range_time(self, start: float | None, stop: float | None) -> Stream[T, O]:
-        """Window by time: ``[start, stop)`` seconds from the first observation."""
+        """Select observations strictly between offsets from this stream's first.
+
+        Offsets are seconds, not epoch timestamps. Each provided bound is
+        exclusive. Existing filters affect the first observation and hence
+        the origin. Returns a query stream; use ``time_range`` for epoch bounds.
+        """
         if start is None and stop is None:
             return self
         try:
@@ -544,13 +580,16 @@ class Stream(CompositeResource, Generic[T, O]):
         """Materialize into memory and return a replayable stream.
 
         Useful when you need to iterate the same results multiple times
-        without re-running the upstream query.
+        without re-running the upstream query. Payloads are loaded eagerly.
+        The returned observations get new IDs; the source observations keep
+        theirs, so copy source IDs into tags first when provenance matters.
         """
         from dimos.memory.store.memory import MemoryStore
 
         mem = MemoryStore()
         target = cast("Stream[T, O]", mem.stream("materialize"))
-        self.save(target).drain()
+        copies = cast("Stream[T, O]", self.map(lambda obs: obs.derive_lazy()))
+        copies.save(target).drain()
         return target
 
     def run(self) -> int:

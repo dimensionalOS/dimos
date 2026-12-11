@@ -14,13 +14,15 @@
 
 """Console preview of a recording, built by `dimos data upload` while the recording is at hand:
 LiDAR map and timed scans with the robot's path (from the poses the store keeps with every
-LiDAR observation), timed camera thumbnails, joystick input, and an H.264 timelapse."""
+LiDAR observation, else the recording's tf), timed camera thumbnails, joystick input, and an
+H.264 timelapse."""
 
 from __future__ import annotations
 
 import base64
+import itertools
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -48,21 +50,30 @@ from dimos.cloud.constants import (
     TIMELAPSE_MAX_S,
     WORLD_FRAMES,
 )
-from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
+from dimos.memory.tf import StreamTF
+from dimos.msgs.foxglove_msgs.CompressedVideo import VIDEO_DECODERS, CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.robot.unitree.go2.dds.msgs.CompressedVideo import CompressedVideo as Go2CompressedVideo
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from dimos.memory.store.base import Store
+    from dimos.memory.type.observation import Observation
 
 
 def _stream(store: Store, payload: type | tuple[type, ...], prefer: str) -> Any:
     """The first stream carrying this dimos type, named like *prefer* first: a mapper's
     `global_map` is a PointCloud2 too, `goal_request` a Pose and `depth_image` an Image."""
     for name in sorted(store.list_streams(), key=lambda n: prefer not in n):
+        kind = getattr(store.streams[name], "data_type", None)
+        if isinstance(kind, type) and not issubclass(kind, payload):
+            continue  # typed by the store: no need to decode it (or fail to) to know
         try:
             if isinstance(store.streams[name].first().data, payload):
                 return store.streams[name]
@@ -71,14 +82,76 @@ def _stream(store: Store, payload: type | tuple[type, ...], prefer: str) -> Any:
     return None
 
 
-def _camera(store: Store) -> tuple[Any, Any]:
-    """The camera as (the stream to report, its frames as ``Image`` observations).
+def _placed(
+    pc: PointCloud2, pose: Pose | None, ts: float, tf: StreamTF | None, frames: tuple[str, ...]
+) -> PointCloud2 | None:
+    """A scan in the first of *frames* tf reaches. A sensor-frame scan the store posed (a .db
+    keeps one) goes by that pose; a world-frame one tf can't relate stays as it is."""
+    if pose is not None and pc.frame_id not in WORLD_FRAMES:
+        return pc.transform(Transform.from_pose(WORLD_FRAMES[0], pose))
+    if tf is not None:
+        for frame in frames:
+            if (t := tf.get(frame, pc.frame_id, ts, warn=False)) is not None:
+                return pc.transform(t)
+    return pc if pc.frame_id in WORLD_FRAMES else None
 
-    A camera that recorded single frames (jpeg/png) is already a stream of ``Image``. One that
-    recorded h264 — foxglove ``CompressedVideo``, what the M20 and the Go2 front camera
-    publish — is a stream of encoded packets instead: each P-frame refers to earlier ones, so
-    the packets only become pictures by running the ordered stream through a single decoder.
-    That needs PyAV; without it such a recording has no camera in its preview at all.
+
+def _decoded(packets: Iterator[Observation[Any]]) -> Iterator[Observation[Image]]:
+    """An ordered stream of encoded video packets as BGR ``Image`` observations.
+
+    The decoder is picked from each packet's own ``format`` (``VIDEO_DECODERS``: h264, h265,
+    AV1 through dav1d, vp8, vp9) and reopened when it changes. Each packet goes in with its
+    timestamp as PTS, so a picture comes out with its own packet's time even when the codec
+    reorders frames. Packets before the first keyframe yield nothing, as do unknown formats.
+    """
+    context: Any = None
+    codec, sent = "", cast("dict[int, Observation[Any]]", {})
+    ended: list[None] = [None]  # drains what the decoder still holds
+    for obs in itertools.chain(packets, ended):
+        packet = None if obs is None else obs.data
+        if context is not None and (packet is None or packet.format != codec):
+            yield from _pictures(context, None, sent)
+            context = None
+        if obs is None or packet is None:
+            continue
+        if context is None:
+            name = VIDEO_DECODERS.get(packet.format.lower())
+            if name is None:
+                continue
+            codec, context = packet.format, av.CodecContext.create(name, "r")
+            if name == "libdav1d":  # else dav1d holds each frame back several packets
+                context.options = {"max_frame_delay": "1"}
+        encoded = av.Packet(packet.data.tobytes())
+        encoded.pts = round(obs.ts * 1e9)
+        sent[encoded.pts] = obs
+        yield from _pictures(context, encoded, sent)
+
+
+def _pictures(
+    context: Any, encoded: Any, sent: dict[int, Observation[Any]]
+) -> Iterator[Observation[Image]]:
+    try:
+        frames = context.decode(encoded)
+    except av.error.FFmpegError:  # a P-frame with no keyframe before it yet
+        return
+    for frame in frames:
+        obs = sent.get(frame.pts)
+        if obs is None:
+            continue
+        for pts in [p for p in sent if p <= frame.pts]:  # what can't come out any more
+            del sent[pts]
+        bgr = frame.to_ndarray(format="bgr24")
+        yield obs.derive(data=Image.from_numpy(bgr, ImageFormat.BGR, obs.data.frame_id, obs.ts))
+
+
+def _camera(store: Store) -> tuple[Any, Any]:
+    """The camera as (the stream to report, its pictures as ``Image`` observations).
+
+    A camera that recorded single frames (jpeg/png, or a ROS 2 ``CompressedImage``) is already
+    a stream of ``Image``. One that recorded video (a ``CompressedVideo``: h264 from the M20 and
+    the Go2 front camera, or h265 / AV1) is a stream of encoded packets instead: each P-frame
+    refers to earlier ones, so the packets only become pictures by running the ordered stream
+    through a single decoder. That needs PyAV; without it such a recording has no camera.
 
     The two halves are kept apart because counts and timestamps must come from the packets:
     asking a decoded stream how long it is would decode the whole recording to find out.
@@ -86,12 +159,10 @@ def _camera(store: Store) -> tuple[Any, Any]:
     direct = _stream(store, Image, "color")
     if direct is not None:
         return direct, direct
-    packets = _stream(store, CompressedVideo, "front")
+    packets = _stream(store, (CompressedVideo, Go2CompressedVideo), "front")
     if packets is None or not HAS_AV:
         return packets, None
-    from dimos.robot.unitree.go2.dds.video import H264Decoder  # generic, despite where it lives
-
-    return packets, packets.transform(H264Decoder(packets.first().data.format))
+    return packets, packets.transform(_decoded)
 
 
 def _evenly(n: int, k: int) -> set[int]:
@@ -115,8 +186,12 @@ def _pack(pc: PointCloud2, origin: np.ndarray) -> str:
 def build(store: Store) -> dict[str, Any] | None:
     """`dimos-spatial-preview-v2`, or None for a recording without LiDAR, camera or poses."""
     lidar = _stream(store, PointCloud2, "lidar")
-    camera, frames = _camera(store)
-    odom = _stream(store, Pose, "odom")
+    camera, pictures = _camera(store)
+    odom = _stream(store, (Pose, Odometry), "odom")
+    tf = StreamTF.from_store(store)
+    # scans go in the odometry's frame, so the path lines up with the map
+    frame = getattr(odom.first().data, "frame_id", "") if odom is not None else ""
+    frames = (frame,) if frame else WORLD_FRAMES
     joy = _stream(store, Joy, "joy")
     poses, scans, world, ends = [], [], None, []
     if lidar is not None:
@@ -129,10 +204,10 @@ def build(store: Store) -> dict[str, Any] | None:
             if i not in merged:
                 continue
             pc = obs.data
-            if pc.frame_id not in WORLD_FRAMES:  # sensor frame: place it with its own pose
-                if obs.pose is None:
+            if pc.frame_id not in frames:  # a sensor frame, or another world frame
+                pc = _placed(pc, obs.pose, obs.ts, tf, frames)
+                if pc is None:
                     continue
-                pc = pc.transform(Transform.from_pose(WORLD_FRAMES[0], obs.pose))
             pc = pc.voxel_downsample(PREVIEW_MAP_VOXEL)
             if i in shown:
                 scans.append((obs.ts, pc))
@@ -147,9 +222,9 @@ def build(store: Store) -> dict[str, Any] | None:
         picked = _evenly(joy.count(), PREVIEW_JOY_SAMPLES)
         sticks = [o for i, o in enumerate(joy) if i in picked]
     shots = []
-    if frames is not None:
+    if pictures is not None:
         picked = _evenly(camera.count(), PREVIEW_FRAMES)
-        shots = [o for i, o in enumerate(frames) if i in picked]
+        shots = [o for i, o in enumerate(pictures) if i in picked]
     ends += [t for t, _ in poses[:1] + poses[-1:]] + [o.ts for o in shots[:1] + shots[-1:]]
     if not ends:
         return None
@@ -205,8 +280,8 @@ def build(store: Store) -> dict[str, Any] | None:
 def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
     """H.264 MP4 of the first camera stream: real time up to TIMELAPSE_MAX_S, sped up to fit
     beyond. Returns {duration_s, speed, bytes, type}, or None without a camera or PyAV."""
-    camera, frames = _camera(store)
-    if frames is None or not HAS_AV:
+    camera, pictures = _camera(store)
+    if pictures is None or not HAS_AV:
         return None
     # timed from the packets, pictures from the decode: see _camera
     ts = np.array([o.ts for o in camera])
@@ -218,8 +293,7 @@ def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
     repeats = np.bincount(at, minlength=len(ts))
     container = av.open(str(out), "w", options={"movflags": "faststart"})  # plays while downloading
     video: Any = None
-    written = 0  # frames muxed: slots before the first keyframe stay empty
-    for obs in frames:
+    for obs in pictures:
         # by timestamp, not by position: a decoder emits one picture per packet at best, and
         # drops the P-frames before the first keyframe, so the two are not the same count
         i = min(int(np.searchsorted(ts, obs.ts, "left")), len(ts) - 1)
@@ -241,7 +315,6 @@ def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
         )
         for _ in range(wanted):
             container.mux(video.encode(frame))
-        written += wanted
     if video is None:  # a camera stream that yielded no decodable picture
         container.close()
         out.unlink(missing_ok=True)
@@ -249,7 +322,7 @@ def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
     container.mux(video.encode())
     container.close()
     return {
-        "duration_s": round(written / TIMELAPSE_FPS, 3),
+        "duration_s": round(n / TIMELAPSE_FPS, 3),
         "speed": round(speed, 3),
         "bytes": out.stat().st_size,
         "type": "video/mp4",

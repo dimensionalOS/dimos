@@ -137,7 +137,7 @@ class Recording:
 
     @classmethod
     def from_store(cls, path: Path) -> Recording:
-        store = SqliteStore(path=str(path))
+        store = SqliteStore(path=str(path), read_only=True)
         store.start()
         try:
             names = set(store.list_streams())
@@ -150,7 +150,10 @@ class Recording:
                 default=0.0,
             )
             pose = stamped("ground_truth", PoseStamped)
-            goals = stamped("goal", PointStamped)
+            # Opened without a type so a recording with PointStamped goals still reads.
+            goals: list[Observation[PointStamped | PoseStamped]] | None = (
+                store.stream("goal").to_list() if "goal" in names else None
+            )
             paths = stamped("planner_path", PathMsg)
             local = stamped("path", PathMsg)
             commands = stamped("cmd_vel", Twist)

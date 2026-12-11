@@ -17,8 +17,8 @@
 A connection module subclasses ``ConnectionModule``, gives it a config that
 says what the robot is told, and fills in ``connect``, ``write`` and
 ``halt``. It declares its own ports, hands their messages to ``command`` as
-named values (``dimos.control.contract.convert``), and publishes its
-readings however suits its SDK.
+named values (``dimos.control.contract.convert``), and publishes canonical
+joint readings. Vendor geometry and frame conversion stay inside that implementation.
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ from dimos.control.contract.limits import Limits, limits as limits_of
 from dimos.control.contract.validate import Rejected, validate_command
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.robot.assets.model import RobotModel
 from dimos.utils.logging_config import setup_logger
 
@@ -52,22 +51,15 @@ class ConnectionConfig(ModuleConfig):
         source: The robot's name, and the first part of every key, e.g. "go2".
         model: The robot's model (its URDF): its joints, their order and their
             limits. Needed when joints are commanded.
-        joint_commands: What every joint that moves accepts: position,
-            velocity, effort.
-        pd: The joints take position, velocity, effort, kp and kd in one
-            message, as a humanoid's do.
-        base_range: The fastest the base may be told to go, either way:
-            ``linear.x`` and ``linear.y`` in m/s, ``angular.z`` in rad/s. A
-            speed past it is clamped. ``None`` for a robot with no base.
+        joint_commands: Model joint name to the interfaces it accepts. Only
+            listed joints are commanded; planar axes are ordinary joints.
         deadman_timeout_s: How long the robot goes without a command, in
             seconds, before it is halted.
     """
 
     source: str
     model: RobotModel | None = None
-    joint_commands: tuple[Interface, ...] = ()
-    pd: bool = False
-    base_range: Twist | None = None
+    joint_commands: dict[str, tuple[Interface, ...]] = {}
     deadman_timeout_s: float = 0.1
 
 
@@ -105,7 +97,7 @@ class ConnectionModule(Module, ABC):
         class ArmConfig(ConnectionConfig):
             source: str = "arm"
             model: RobotModel | None = ARM_MODEL
-            joint_commands: tuple[Interface, ...] = (Interface.POSITION,)
+            joint_commands: dict[str, tuple[Interface, ...]] = {"joint1": (Interface.POSITION,)}
 
         class ArmConnection(ConnectionModule):
             config: ArmConfig
@@ -233,35 +225,47 @@ class ConnectionModule(Module, ABC):
                 ``{"arm/joint1/position": 0.3}``. Keys of other robots are
                 skipped; a command with none of this robot's does nothing.
         """
-        prefix = f"{self.config.source}{SEPARATOR}"
-        own = {key: value for key, value in values.items() if key.startswith(prefix)}
-        if not own:
-            return
-        result = validate_command(own, self.limits)
-        if isinstance(result, Rejected):
-            self._report(f"{result.reason}: {result.detail}", rejection=True)
+        accepted = self._validate_own_command(values)
+        if accepted is None:
             return
         with self._hardware_lock:
             if not self._connected:
                 return
-            with self._lock:
-                self._last_command_time = time.time()
-                self._deadman_fired = False
-                self._command_seq += 1
-                seq = self._command_seq
-            self._on_loop(lambda: self._arm_deadman(seq))
+            self._note_command_locked()
             try:
-                self.write(result.values)
+                self.write(accepted)
             except Exception as error:
-                self._report(f"write failed: {type(error).__name__}: {error}")
-                self._on_loop(self._disarm_deadman)
-                self._call_halt()
+                self._handle_write_failure_locked(error)
+
+    def _validate_own_command(self, values: Values) -> Values | None:
+        prefix = f"{self.config.source}{SEPARATOR}"
+        own = {key: value for key, value in values.items() if key.startswith(prefix)}
+        if not own:
+            return None
+        result = validate_command(own, self.limits)
+        if isinstance(result, Rejected):
+            self._report(f"{result.reason}: {result.detail}", rejection=True)
+            return None
+        return result.values
+
+    def _handle_write_failure_locked(self, error: Exception) -> None:
+        self._report(f"write failed: {type(error).__name__}: {error}")
+        self._on_loop(self._disarm_deadman)
+        self._call_halt()
+
+    def _note_command_locked(self) -> None:
+        """Refresh the transport deadman for an accepted input under the hardware lock."""
+        with self._lock:
+            self._last_command_time = time.time()
+            self._deadman_fired = False
+            self._command_seq += 1
+            seq = self._command_seq
+        self._on_loop(lambda: self._arm_deadman(seq))
 
     def frame(self, name: str) -> str:
-        """The frame to stamp a reading with: ``name`` behind the config's
-        ``frame_id_prefix``, e.g. "go2b/odom", or just "odom" without one."""
-        prefix = self.config.frame_id_prefix
-        return f"{prefix}/{name}" if prefix else name
+        """The frame to stamp a reading with: ``name`` behind ``frame_id_prefix``,
+        e.g. "go2b/odom", or just "odom" without one."""
+        return f"{self.frame_id_prefix}/{name}" if self.frame_id_prefix else name
 
     def _on_loop(self, step: Any) -> None:
         """Run a deadman step on the module's event loop, from any thread, in order."""

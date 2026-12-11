@@ -19,7 +19,6 @@ import copy
 from dataclasses import dataclass, field
 import json
 import os
-import platform
 import socket
 import threading
 import time
@@ -30,9 +29,19 @@ import zenoh
 
 from dimos.core.global_config import TransportBackend, ZenohMode, global_config
 from dimos.protocol.service.spec import Service, SessionConfig
+from dimos.protocol.service.zenoh_wire import (
+    ALL_INTERFACES as ALL_INTERFACES,
+    LOOPBACK_INTERFACE as LOOPBACK_INTERFACE,
+    LOOPBACK_LISTEN as LOOPBACK_LISTEN,
+    make_zenoh_config,
+)
 from dimos.utils.logging_config import setup_logger
 
-ZENOH_LOG_DIRECTIVES = "zenoh=warn,zenoh_shm::watchdog::periodic_task=error"
+# hat::peer warns "Gossip is disabled" on every session of a blueprint that turns
+# gossip off on purpose. It is that target's only warning.
+ZENOH_LOG_DIRECTIVES = (
+    "zenoh=warn,zenoh_shm::watchdog::periodic_task=error,zenoh::net::routing::hat::peer=error"
+)
 
 # Process-wide (the subscriber is set once): the orchestrator warns on every failed dial
 # of a connect endpoint, which a Host router redialing an absent peer repeats forever;
@@ -46,18 +55,6 @@ ROBOT_ZENOH_PORT = 7447
 
 # Poll interval while waiting for connect endpoints to link.
 _CONNECT_POLL_INTERVAL = 0.05
-
-# Interface scouting falls back to when network discovery is off.
-# Darwin spells loopback differently.
-LOOPBACK_INTERFACE = "lo0" if platform.system() == "Darwin" else "lo"
-
-# Zenoh's own name for "every multicast-capable interface".
-ALL_INTERFACES = "auto"
-
-# Zenoh's own default listener binds every interface, so an unconfigured session
-# is reachable from the LAN. A session whose discovery never leaves loopback
-# listens here instead: loopback only, on a port the kernel picks.
-LOOPBACK_LISTEN = "tcp/127.0.0.1:0"
 
 
 def split_csv(value: str) -> list[str]:
@@ -105,6 +102,10 @@ def _default_connect_timeout() -> float:
     return global_config.zenoh_connect_timeout
 
 
+def _default_shm() -> bool:
+    return global_config.zenoh_shm
+
+
 def endpoint_addresses(endpoint: str) -> set[str]:
     """Resolve a locator to the host:port forms a live link may report.
 
@@ -145,6 +146,8 @@ class ZenohConfig(SessionConfig):
     # Seconds to block in start() waiting for the connect endpoints to link.
     # Also bounds zenoh's dial retries at open. 0 skips both.
     connect_timeout: float = Field(default_factory=_default_connect_timeout, ge=0, le=86400)
+    # Off when the locked-memory limit is low: shared memory then silently drops large messages.
+    shm: bool = Field(default_factory=_default_shm)
     # Serve zenoh's read-only admin space (@/<zid>/...), e.g. a router's routing tables.
     # Python sessions only, native modules never see it.
     adminspace: bool = False
@@ -201,13 +204,13 @@ class ZenohConfig(SessionConfig):
             f"{self.mode}|{json.dumps(sorted(self.connect))}"
             f"|{json.dumps(sorted(self.listen_endpoints))}|{self.multicast_interface}"
             f"|{self.multicast}|{self.scout_addr}|{self.gossip_enabled}"
-            f"|{self.connect_timeout}|{self.adminspace}"
+            f"|{self.connect_timeout}|{self.shm}|{self.adminspace}"
             f"|{self.multicast_autoconnect}|{self.gossip_autoconnect}"
         )
 
     def to_wire(self) -> dict[str, Any]:
         """This session as the JSON object a native module reads on stdin."""
-        return {
+        wire: dict[str, Any] = {
             "mode": self.mode,
             "connect": self.connect,
             "listen": self.listen_endpoints,
@@ -217,6 +220,10 @@ class ZenohConfig(SessionConfig):
             "interface": self.multicast_interface,
             "connect_timeout_ms": int(self.connect_timeout * 1000),
         }
+        # Sent only when off, so native modules built before this setting keep starting.
+        if not self.shm:
+            wire["shm"] = False
+        return wire
 
 
 def _warn_client_single_link(config: ZenohConfig) -> None:
@@ -229,33 +236,9 @@ def _warn_client_single_link(config: ZenohConfig) -> None:
         )
 
 
-# Wire setting to the zenoh config key that carries it. A python session inserts
-# these into a zenoh.Config, a native module reads the same values off stdin.
-_ZENOH_KEYS = {
-    "mode": "mode",
-    "connect": "connect/endpoints",
-    "listen": "listen/endpoints",
-    "multicast": "scouting/multicast/enabled",
-    "scout_addr": "scouting/multicast/address",
-    "interface": "scouting/multicast/interface",
-    "gossip": "scouting/gossip/enabled",
-    "connect_timeout_ms": "connect/timeout_ms",
-}
-
-# Settings zenoh decides for itself when we send nothing. An empty listen list
-# means its own default port, and a zero timeout means its own retry policy.
-_ZENOH_DEFAULTED_WHEN_EMPTY = ("connect", "listen", "scout_addr", "connect_timeout_ms")
-
-
 def _zenoh_config(config: ZenohConfig) -> zenoh.Config:
     """The zenoh session config these settings open."""
-    zconfig = zenoh.Config()
-    for name, value in config.to_wire().items():
-        if not value and name in _ZENOH_DEFAULTED_WHEN_EMPTY:
-            continue
-        zconfig.insert_json5(_ZENOH_KEYS[name], json.dumps(value))
-    # Off: shared-memory transfer silently loses payloads over 3 kB between some sessions.
-    zconfig.insert_json5("transport/shared_memory/enabled", "false")
+    zconfig = make_zenoh_config(config.to_wire())
     if config.adminspace:
         zconfig.insert_json5("adminspace/enabled", "true")
     for source, on in (

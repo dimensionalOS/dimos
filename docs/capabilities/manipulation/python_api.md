@@ -94,7 +94,7 @@ Move to an endpoint, then translate in a straight line:
 ```python skip
 pose = arm.pose()
 arm.move_pose([pose.x, pose.y, pose.z + 0.01], speed_scale=0.2)
-arm.move_linear(dz=-0.01, check_collision=True)
+arm.move_linear(dz=-0.01)
 ```
 
 After successful moves, restore the initial joints and open the gripper. If a
@@ -112,9 +112,10 @@ the current orientation. It targets an endpoint, not necessarily a straight path
 No frame transformations are performed.
 
 `move_linear(dx, dy, dz)` invokes the existing straight-translation primitive
-directly, in the world frame. **Collision checking remains off by default**, as
-on the RPC. Pass `check_collision=True` to validate against the configured world;
-this rejects a colliding segment rather than finding a detour.
+directly, in the world frame. It checks collisions by default, and rejects a
+colliding segment rather than finding a detour. Pass `check_collision=False` to
+skip the check. A move that starts in collision is always rejected, so
+back out of contact with `check_collision=False`.
 
 | SDK call | Result |
 |---|---|
@@ -148,7 +149,7 @@ the move and wait for completion.
 from dimos.manipulation.sdk import MotionError
 
 try:
-    arm.move_linear(dz=0.01, check_collision=True, timeout=30.0)
+    arm.move_linear(dz=0.01, timeout=30.0)
 except MotionError as error:
     print(error.operation, error.result)
     raise
@@ -227,3 +228,44 @@ finally:
 ```
 
 Disconnecting does not stop the remote blueprint or cancel its motion.
+
+Don't name a script after a standard-library module (`inspect.py`, `types.py`,
+`test.py`): Python imports the script's folder first, so the script shadows the
+real module and `import dimos` fails.
+
+## Cameras
+
+Read the arm's camera with `peek_stream`, which returns the next frame or `None`
+if none arrives in time:
+
+```python skip
+color = app.peek_stream("color_image", 2.0)
+depth = app.peek_stream("depth_image", 2.0)
+info = app.peek_stream("depth_camera_info", 2.0)
+if color is None or depth is None or info is None:
+    raise RuntimeError("no camera frame within 2 s")
+color.save("view.jpg")             # RGB, saved for viewing
+depth = depth.as_numpy()           # float32 metres
+fx, _, cx, _, fy, cy, _, _, _ = info.K  # depth intrinsics, 3x3 row-major
+```
+
+Use `camera_info` for colour pixels and `depth_camera_info` for depth pixels; the
+two match only when depth is registered to colour, as in simulation.
+
+A depth pixel `(u, v)` back-projects to the camera's optical frame as
+`z = depth[v, u]`, `x = (u - cx) * z / fx`, `y = (v - cy) * z / fy`, with +Z
+forward, +X image right and +Y image down. `app.list_streams()` lists every
+stream the running modules publish.
+
+## Intended contact
+
+The planner treats every mapped point as an obstacle, including the object you
+pick and the surface you place onto. On the xArm grasp blueprints,
+`ManipulationLocalize.add_surface` puts the table in as one flat box, and its
+`object_box` gives an object's box. The planner's `ignore_object`, `hold_object`
+and `release_object` take that box and keep the object out of the map while you
+grasp, carry and place it. After `hold_object` the planner
+also checks the held object, as a box on the tool tip, against the map and the
+surfaces.
+[Voxel map obstacles](/docs/capabilities/manipulation/xarm-grasp.md#voxel-map-obstacles)
+explains the map.

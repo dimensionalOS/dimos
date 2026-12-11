@@ -38,7 +38,6 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field
 
-from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.nav_msgs.Odometry import Odometry
@@ -70,8 +69,18 @@ class PointLioConfig(NativeModuleConfig):
     msr_freq: float = 50.0
     main_freq: float = 5000.0
 
-    pointcloud_freq: float = 10.0
-    odom_freq: float = 30.0
+    # Upper limits, not rates. Point-LIO puts out one pose and one cloud per lidar scan,
+    # so a limit above the scan rate (the Mid360 driver's 10 Hz) changes nothing.
+    pointcloud_freq: float = Field(
+        default=10.0, description="Upper limit on the point cloud rate (Hz)."
+    )
+    odom_freq: float = Field(
+        default=30.0,
+        description=(
+            "Upper limit on the odometry and tf rate (Hz). "
+            "One pose comes out per lidar scan, so a value above the scan rate changes nothing."
+        ),
+    )
 
     # Point-LIO tuning (read in rust/src/module.rs).
     # common
@@ -140,14 +149,6 @@ class PointLio(NativeModule, perception.Lidar, perception.Odometry):
     lidar: Out[PointCloud2]
     odometry: Out[Odometry]
     tf: Out[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-
-    @rpc
-    def stop(self) -> None:
-        super().stop()
 
 
 # Verify protocol port compliance (mypy will flag missing ports)
