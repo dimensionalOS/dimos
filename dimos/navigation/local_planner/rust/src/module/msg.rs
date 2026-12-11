@@ -30,8 +30,23 @@ pub type State = [f64; 3];
 /// orientation (an all-zero quaternion).
 pub fn heading_of(path: &Path) -> Option<f64> {
     let q = &path.poses.last()?.pose.orientation;
-    let none = q.x == 0.0 && q.y == 0.0 && q.z == 0.0 && q.w == 0.0;
-    (!none).then(|| yaw_of(q))
+    has_heading(q).then(|| yaw_of(q))
+}
+
+fn has_heading(q: &Quaternion) -> bool {
+    !(q.x == 0.0 && q.y == 0.0 && q.z == 0.0 && q.w == 0.0)
+}
+
+/// Clears the heading of the path's last pose, for a goal that is only a position.
+pub fn drop_end_heading(path: &mut Path) {
+    if let Some(last) = path.poses.last_mut() {
+        last.pose.orientation = Quaternion {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 0.0,
+        };
+    }
 }
 
 /// Yaw of a quaternion, matching `Quaternion.euler[2]` (scipy "xyz" extrinsic, the ROS
@@ -151,14 +166,15 @@ pub fn build_cloud(points: &[[f32; 3]], frame_id: &str, ts: f64) -> PointCloud2 
 
 /// The plan as `(x, y, yaw)` rows: the python `controller.path_xy_yaw`.
 pub fn path_states(path: &Path) -> Vec<State> {
+    let mut yaw = 0.0;
     path.poses
         .iter()
         .map(|p| {
-            [
-                p.pose.position.x,
-                p.pose.position.y,
-                yaw_of(&p.pose.orientation),
-            ]
+            // a pose with no heading keeps the one before it
+            if has_heading(&p.pose.orientation) {
+                yaw = yaw_of(&p.pose.orientation);
+            }
+            [p.pose.position.x, p.pose.position.y, yaw]
         })
         .collect()
 }
@@ -245,6 +261,15 @@ mod tests {
                 assert!((a[k] - b[k]).abs() < 1e-12);
             }
         }
+    }
+
+    #[test]
+    fn a_path_end_without_a_heading_keeps_the_heading_before_it() {
+        let states = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.7]];
+        let mut path = build_path(&states, &[], 5.0, "odom", 0.0);
+        drop_end_heading(&mut path);
+        assert_eq!(heading_of(&path), None);
+        assert_eq!(path_states(&path)[1], [1.0, 0.0, 0.0]);
     }
 
     #[test]

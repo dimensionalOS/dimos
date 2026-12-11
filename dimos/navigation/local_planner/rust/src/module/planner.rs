@@ -361,7 +361,12 @@ pub fn plan_once(
         plan_ms = ms_since(started),
         "path planned"
     );
-    msg::build_path(&states, &ts, t0, &config.world_frame, ground.z)
+    let mut path = msg::build_path(&states, &ts, t0, &config.world_frame, ground.z);
+    if heading.is_none() {
+        // the plan's end heading is only the way it arrives, not one the goal asked for
+        msg::drop_end_heading(&mut path);
+    }
+    path
 }
 
 /// Owns the replan cadence and the publishing, off the dispatch loop.
@@ -788,6 +793,24 @@ mod tests {
         assert!(produced.poses.len() > 1);
         let yaw = msg::heading_of(&produced).expect("a heading");
         assert!((yaw - FRAC_PI_2).abs() < 1e-9, "yaw={yaw}");
+    }
+
+    #[test]
+    fn a_position_goal_ends_the_published_path_without_a_heading() {
+        let cfg = config();
+        let produced = plan_once(
+            &cfg,
+            &fixture(),
+            model(&cfg).as_ref(),
+            &[],
+            (0.0, 0.0, 0.0),
+            &[[3.0, 0.0]],
+            None,
+            &Plane::flat(0.0),
+            None,
+        );
+        assert!(produced.poses.len() > 1);
+        assert_eq!(msg::heading_of(&produced), None);
     }
 
     #[test]
