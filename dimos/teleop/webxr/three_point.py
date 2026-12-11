@@ -53,14 +53,21 @@ class ThreePointReference:
             tuple[NDArray[np.float64], Rotation, NDArray[np.float64], Rotation] | None
         ) = None
         self.reason: str | None = None
+        self._receipts: dict[str, tuple[float, float | None]] = {}
+        self._received = self._ignored = self._invalid = self._completed = 0
+        self._completed_at: float | None = None
+        self._assembly_ms = self._max_assembly_ms = self._max_complete_gap_ms = 0.0
 
     def pose(self, pose: PoseStamped, now: float) -> None:
         name = pose.frame_id
         if name not in POINT_NAMES:
             return
+        self._received += 1
+        self._receipts[name] = (now, pose.ts if math.isfinite(pose.ts) else None)
         # All three sources carry one XR-frame timestamp, but arrive on
         # independent streams. Late or duplicated committed frames are inert.
         if pose.ts <= self._capture_ts:
+            self._ignored += 1
             return
         position = np.asarray(tuple(pose.position), dtype=np.float64)
         quaternion = np.asarray(tuple(pose.orientation), dtype=np.float64)
@@ -70,6 +77,7 @@ class ThreePointReference:
             or not math.isfinite(pose.ts)
             or abs(np.linalg.norm(quaternion) - 1) > 0.01
         ):
+            self._invalid += 1
             self._poses.pop(name, None)
             self._pending.clear()
             if math.isfinite(pose.ts):
@@ -82,6 +90,17 @@ class ThreePointReference:
         if all(point in frame for point in POINT_NAMES):
             self._poses = frame
             self._capture_ts = pose.ts
+            self._completed += 1
+            self._assembly_ms = (
+                max(sample[3] for sample in frame.values())
+                - min(sample[3] for sample in frame.values())
+            ) * 1000
+            self._max_assembly_ms = max(self._max_assembly_ms, self._assembly_ms)
+            if self._completed_at is not None:
+                self._max_complete_gap_ms = max(
+                    self._max_complete_gap_ms, (now - self._completed_at) * 1000
+                )
+            self._completed_at = now
         self._pending = {
             ts: samples
             for ts, samples in sorted(self._pending.items())[-MAX_PENDING_FRAMES:]
@@ -149,6 +168,7 @@ class ThreePointReference:
         )
 
     def status(self, now: float) -> dict[str, Any]:
+        newest = max(self._pending, default=None)
         return {
             "calibrated": self._calibration is not None,
             "capture_time_s": self._capture_ts if math.isfinite(self._capture_ts) else None,
@@ -157,4 +177,26 @@ class ThreePointReference:
                 name: (now - sample[3]) * 1000 for name, sample in self._poses.items()
             },
             "reason": self.reason,
+            "delivery": {
+                "scope": "since reference reset; ages use backend monotonic receipt time",
+                "received_messages": self._received,
+                "ignored_old_messages": self._ignored,
+                "invalid_poses": self._invalid,
+                "completed_frames": self._completed,
+                "receipt_age_ms": {
+                    name: (now - sample[0]) * 1000 for name, sample in self._receipts.items()
+                },
+                "received_capture_time_s": {
+                    name: sample[1] for name, sample in self._receipts.items()
+                },
+                "latest_pending_capture_time_s": newest,
+                "latest_pending_missing": [
+                    name for name in POINT_NAMES if name not in self._pending[newest]
+                ]
+                if newest is not None
+                else [],
+                "last_assembly_ms": self._assembly_ms,
+                "max_assembly_ms": self._max_assembly_ms,
+                "max_complete_gap_ms": self._max_complete_gap_ms,
+            },
         }
