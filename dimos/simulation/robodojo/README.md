@@ -114,7 +114,8 @@ The agent never gets the results file.
 - Three tasks add a third arm that RoboDojo drives itself (`make_kong`, `play_tic_tac_toe`,
   `imitate_sorting_sequence`); dimos does not model it.
 - Learned grasps (`GraspGenXModule`) are in the blueprint, with the gripper measured off
-  RoboDojo's finger meshes. Not yet run on a RoboDojo scene.
+  RoboDojo's finger meshes. It loads in the eval runs; its grasps are not checked on a
+  RoboDojo scene.
 
 ## Run a case
 
@@ -145,7 +146,12 @@ Then:
 ```bash
 export ROBODOJO_LAUNCHER=$PWD/dimos/simulation/robodojo/docker_launcher.sh
 export ROBODOJO_IMAGE=robodojo:cuda12.8-dimos
+export ROBODOJO_CONTAINER_RUNTIME=podman   # only for Podman; the default is docker
 ```
+
+To run cases at the same time on one machine, give each its own `ZENOH_SCOUT_ADDR`, and
+add `ZENOH_SCOUT_ADDR` to the agent's `passthrough_env`: without it the agents join one
+zenoh group and see each other's robot.
 
 By hand, in two terminals:
 
