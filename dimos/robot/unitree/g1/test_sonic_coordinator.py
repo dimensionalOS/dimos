@@ -119,6 +119,21 @@ def test_coordinator_estop_cannot_be_cleared_to_resume_sonic(coordinator):
         c.set_estop(False)
 
 
+def test_removing_the_sonic_task_stops_publication_of_fallback_holds(coordinator):
+    c, _, sent = coordinator
+    c._tick_loop._tick()
+    c._tick_loop._tick()
+    before = len(sent)
+    task = c._sonic_task
+    assert c.remove_task("sonic") is True
+    assert c._sonic_task is None
+    assert task.fault_reason is not None
+    c._tick_loop._tick()
+    c._tick_loop._tick()
+    assert len(sent) == before  # the deadman is no longer fed by fallback holds
+    assert c.remove_task("sonic") is False
+
+
 @pytest.mark.parametrize(
     "simulation, backend", [("", "G1WholeBodyConnection"), ("mujoco", "MujocoG1Connection")]
 )

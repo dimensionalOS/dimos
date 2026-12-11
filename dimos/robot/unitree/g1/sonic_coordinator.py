@@ -16,9 +16,11 @@
 
 from typing import ClassVar
 
+from dimos.control.components import TaskName
 from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.control.task import ControlTask
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import G1SonicWBCTask
+from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -52,6 +54,17 @@ class G1SonicCoordinator(ControlCoordinator):
         if task is None or not task.can_command():
             return
         super()._publish_command(robot, values)
+
+    @rpc
+    def remove_task(self, task_name: TaskName) -> bool:
+        # A removed policy no longer runs compute(), so its fault checks stop;
+        # stop it and drop it so fallback holds cannot keep the deadman alive.
+        task = self._tasks.get(task_name)
+        removed = super().remove_task(task_name)
+        if removed and task is not None and task is self._sonic_task:
+            task.stop()
+            self._sonic_task = None
+        return removed
 
     async def handle_g1_fault(self, msg: String) -> None:
         if self._sonic_task is not None:

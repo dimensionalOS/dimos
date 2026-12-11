@@ -272,6 +272,10 @@ class G1SonicWBCTask(BaseControlTask):
                     raise G1ControlError("SONIC feedback expired during inference")
                 if not self.can_command() or targets is None:
                     return None
+                # Measured poses can sit past a declared limit (a joint resting on
+                # its hard stop), and one out-of-range target rejects the whole
+                # batch: bound every target, holds and the arming ramp included.
+                targets = np.clip(targets, self._position_lower, self._position_upper).tolist()
                 return JointCommandOutput(
                     joint_names=self._joint_names_list,
                     positions=targets,
@@ -434,6 +438,10 @@ class G1SonicWBCTask(BaseControlTask):
 
     def play_motion_clip(self, name: str) -> dict[str, Any]:
         with self._control_lock:
+            if self._control_state is not SonicControlState.CONTROL:
+                # Activation resets the pipeline, which would erase the clip while
+                # leaving stream mode on, so walking commands would be ignored.
+                raise RuntimeError("Arm SONIC before playing a motion clip")
             motions = Path(self.config.planner_onnx).parent / "motions"
             if name not in self.list_motion_clips():
                 raise ValueError(f"unknown or uninstalled motion clip: {name}")
@@ -443,6 +451,8 @@ class G1SonicWBCTask(BaseControlTask):
             jp = np.loadtxt(clip_dir / "joint_pos.csv", delimiter=",", dtype=np.float32, skiprows=1)
             jv = np.loadtxt(clip_dir / "joint_vel.csv", delimiter=",", dtype=np.float32, skiprows=1)
             bq = np.loadtxt(clip_dir / "body_quat.csv", delimiter=",", dtype=np.float32, skiprows=1)
+            if not all(np.isfinite(a).all() for a in (jp, jv, bq)):
+                raise ValueError(f"motion clip {name} contains non-finite values")
             motion = StreamedMotion(
                 joint_pos=jp,
                 joint_vel=jv,
@@ -469,12 +479,12 @@ class G1SonicWBCTask(BaseControlTask):
         orientations: list[float],
         t_now: float | None = None,
     ) -> dict[str, Any]:
+        position_array = np.asarray(positions, dtype=np.float32)
+        orientation_array = np.asarray(orientations, dtype=np.float32)
+        if not (np.isfinite(position_array).all() and np.isfinite(orientation_array).all()):
+            raise ValueError("VR 3-point values must be finite")
         with self._control_lock:
-            self._policy.set_vr_3point(
-                np.asarray(positions, dtype=np.float32),
-                np.asarray(orientations, dtype=np.float32),
-                t_now=t_now,
-            )
+            self._policy.set_vr_3point(position_array, orientation_array, t_now=t_now)
             return {"vr_active": True}
 
     def clear_vr_3point(self) -> bool:

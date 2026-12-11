@@ -61,12 +61,12 @@ def test_hold_and_measured_pose_ramp_precede_policy_output(task):
     assert hold == pytest.approx([0.25] * 29)
 
     task.arm()
-    first = _step(task, 10.0, positions=0.4)
-    halfway = _step(task, 11.5, positions=0.4)
-    complete = _step(task, 13.0, positions=0.4)
+    first = _step(task, 10.0, positions=0.2)
+    halfway = _step(task, 11.5, positions=0.2)
+    complete = _step(task, 13.0, positions=0.2)
 
-    assert first == pytest.approx([0.4] * 29)
-    assert halfway == pytest.approx((0.4 + 0.5 * (DEFAULT_ANGLES_DDS - 0.4)).tolist())
+    assert first == pytest.approx([0.2] * 29)
+    assert halfway == pytest.approx((0.2 + 0.5 * (DEFAULT_ANGLES_DDS - 0.2)).tolist())
     assert complete == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
     task._policy.step.assert_not_called()
     assert _step(task, 13.02) == pytest.approx([0.1] * 29)
@@ -128,11 +128,11 @@ def test_runtime_reset_clears_velocity_and_repeats_the_measured_pose_ramp(task):
     task._policy.set_velocity.assert_called_with(0.5, 0.0, 0.0)
 
     assert task.reset_runtime_state()
-    first = _step(task, 4.0, positions=0.4)
-    complete = _step(task, 7.0, positions=0.4)
+    first = _step(task, 4.0, positions=0.2)
+    complete = _step(task, 7.0, positions=0.2)
     live = _step(task, 7.02)
 
-    assert first == pytest.approx([0.4] * 29)
+    assert first == pytest.approx([0.2] * 29)
     assert complete == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
     assert live == pytest.approx([0.1] * 29)
     task._policy.set_velocity.assert_called_with(0.0, 0.0, 0.0)
@@ -144,13 +144,13 @@ def test_disarm_holds_measured_pose_until_explicit_rearm(task):
     task._policy.step.reset_mock()
 
     assert task.disarm()
-    assert _step(task, 4.0, positions=0.6) == pytest.approx([0.6] * 29)
-    assert _step(task, 7.0, positions=0.6) == pytest.approx([0.6] * 29)
+    assert _step(task, 4.0, positions=0.15) == pytest.approx([0.15] * 29)
+    assert _step(task, 7.0, positions=0.15) == pytest.approx([0.15] * 29)
     assert task.status()["control_state"] == "unarmed"
     task._policy.step.assert_not_called()
 
     task.arm(ramp_seconds=0.0)
-    _step(task, 8.0, positions=0.6)
+    _step(task, 8.0, positions=0.15)
     assert _step(task, 8.02) == pytest.approx([0.1] * 29)
     assert task.status()["control_state"] == "control"
 
@@ -287,3 +287,34 @@ def test_policy_targets_respect_connection_joint_limits(task):
     assert result[5] == pytest.approx(-0.2618)
     assert result[:4] == pytest.approx(targets[:4])
     assert task.fault_reason is None
+
+
+def test_unarmed_and_ramp_targets_are_bounded_to_declared_limits(task):
+    task.start()
+    lower, upper = task._position_lower, task._position_upper
+    past_limit = float(upper[0]) + 0.5
+
+    hold = _step(task, 1.0, positions=past_limit)
+    assert hold is not None
+    assert all(lo <= v <= hi for v, lo, hi in zip(hold, lower, upper, strict=True))
+
+    task.arm()
+    ramp_start = _step(task, 2.0, positions=past_limit)
+    assert ramp_start is not None
+    assert all(lo <= v <= hi for v, lo, hi in zip(ramp_start, lower, upper, strict=True))
+
+
+def test_motion_clip_requires_an_armed_policy(task):
+    task.start()
+    with pytest.raises(RuntimeError, match="Arm SONIC"):
+        task.play_motion_clip("anything")
+    assert task._stream_source_requested is False
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_vr_3point_rejects_non_finite_values_without_latching_a_fault(task, bad):
+    task.start()
+    with pytest.raises(ValueError, match="finite"):
+        task.set_vr_3point([bad] * 9, [0.0] * 12)
+    assert task.fault_reason is None
+    task._policy.set_vr_3point.assert_not_called()
