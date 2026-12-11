@@ -16,8 +16,13 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import copy
+import json
 import os
+import platform
 import resource
+import socket
+import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -26,9 +31,11 @@ import pytest
 import zenoh
 from zenoh.shm import ShmProvider
 
+from dimos.core.global_config import global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.zenohpubsub import ZenohPubSubBase
 from dimos.protocol.service import zenohservice
+from dimos.protocol.service.system_configurator.zenoh import required_memlock_bytes
 from dimos.protocol.service.zenohservice import ZenohConfig, ZenohService, ZenohSessionPool
 
 _THREAD_TIMEOUT = 5.0
@@ -67,16 +74,17 @@ def connect_wait(pool_threads, mocker):
 
 
 class _RecordingLogger:
-    """Stands in for the module logger to capture structured warnings."""
+    """Stands in for the module logger to capture structured logs."""
 
     def __init__(self) -> None:
         self.warnings: list[tuple[str, dict[str, Any]]] = []
+        self.infos: list[tuple[str, dict[str, Any]]] = []
 
     def warning(self, event: str, **fields: Any) -> None:
         self.warnings.append((event, fields))
 
     def info(self, event: str, **fields: Any) -> None:
-        pass
+        self.infos.append((event, fields))
 
     def debug(self, event: str, **fields: Any) -> None:
         pass
@@ -242,6 +250,203 @@ def test_the_shm_switch_decides_whether_a_link_uses_shared_memory(
             linked.wait()
 
     assert links_shm == [shm]
+
+
+def test_transport_optimization_disabled_when_memlock_below_worker_budget(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, recorded_logs: _RecordingLogger
+) -> None:
+    """Four workers exceed a 64 MiB RLIMIT_MEMLOCK, so SHM transport_optimization turns off."""
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (64 * 1024 * 1024, 64 * 1024 * 1024))
+    monkeypatch.setattr(global_config, "n_workers", 4)
+
+    zconfig = zenohservice._zenoh_config(ZenohConfig())
+
+    assert zconfig.get_json("transport/shared_memory/enabled") == "true"
+    assert zconfig.get_json("transport/shared_memory/transport_optimization/enabled") == "false"
+    assert recorded_logs.warnings == []
+    assert len(recorded_logs.infos) == 1
+    event, fields = recorded_logs.infos[0]
+    assert "transport_optimization" in event
+    assert fields["memlock_mb"] == 64
+    assert fields["required_mb"] == required_memlock_bytes(4) // (1024 * 1024)
+    assert fields["n_workers"] == 4
+
+
+@pytest.mark.parametrize(
+    ("system", "memlock", "n_workers"),
+    [
+        ("Linux", 64 * 1024 * 1024, 2),
+        ("Linux", 256 * 1024 * 1024, 4),
+        ("Linux", resource.RLIM_INFINITY, 16),
+        ("Darwin", 8 * 1024 * 1024, 8),
+    ],
+)
+def test_transport_optimization_stays_enabled_when_budget_is_met_or_non_linux(
+    zenoh_defaults: None,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded_logs: _RecordingLogger,
+    system: str,
+    memlock: int,
+    n_workers: int,
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (memlock, memlock))
+    monkeypatch.setattr(global_config, "n_workers", n_workers)
+
+    zconfig = zenohservice._zenoh_config(ZenohConfig())
+
+    assert zconfig.get_json("transport/shared_memory/transport_optimization/enabled") == "true"
+    assert recorded_logs.infos == []
+
+
+def test_shm_off_skips_memlock_fallback_log(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, recorded_logs: _RecordingLogger
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (8 * 1024 * 1024, 8 * 1024 * 1024))
+    monkeypatch.setattr(global_config, "n_workers", 4)
+
+    zconfig = zenohservice._zenoh_config(ZenohConfig(shm=False))
+
+    assert zconfig.get_json("transport/shared_memory/enabled") == "false"
+    assert recorded_logs.infos == []
+
+
+def _free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+_SHM_MESH_PEER_SCRIPT = """
+import json
+import resource
+import sys
+import threading
+import time
+import zenoh
+from dimos.core.global_config import global_config
+from dimos.protocol.service import zenohservice
+from dimos.protocol.service.zenohservice import ZenohConfig
+
+peer_idx = int(sys.argv[1])
+endpoints = json.loads(sys.argv[2])
+n_msgs = int(sys.argv[3])
+payload_bytes = int(sys.argv[4])
+
+cap = 64 * 1024 * 1024
+soft, hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
+if soft == resource.RLIM_INFINITY or soft > cap:
+    resource.setrlimit(resource.RLIMIT_MEMLOCK, (cap, hard))
+
+global_config.update(transport="zenoh", n_workers=len(endpoints), zenoh_shm=True)
+peers_to_dial = [endpoints[j] for j in range(peer_idx)]
+cfg = ZenohConfig(
+    listen=[endpoints[peer_idx]],
+    connect=peers_to_dial,
+    multicast=False,
+    gossip=False,
+)
+received = {j: 0 for j in range(len(endpoints)) if j != peer_idx}
+lock = threading.Lock()
+all_done = threading.Event()
+expected_total = (len(endpoints) - 1) * n_msgs
+
+def make_cb(sender):
+    def _cb(sample):
+        _ = sample.payload.to_bytes()
+        with lock:
+            received[sender] += 1
+            if sum(received.values()) >= expected_total:
+                all_done.set()
+    return _cb
+
+with zenoh.open(zenohservice._zenoh_config(cfg)) as session:
+    if peers_to_dial:
+        zenohservice._await_connect(session, cfg)
+    subs = [
+        session.declare_subscriber(f"dimos/test/shm_mesh/{j}/to/{peer_idx}", make_cb(j))
+        for j in range(len(endpoints))
+        if j != peer_idx
+    ]
+    pubs = [
+        session.declare_publisher(
+            f"dimos/test/shm_mesh/{peer_idx}/to/{j}",
+            reliability=zenoh.Reliability.RELIABLE,
+            congestion_control=zenoh.CongestionControl.BLOCK,
+        )
+        for j in range(len(endpoints))
+        if j != peer_idx
+    ]
+    deadline = time.monotonic() + 10.0
+    while not all(pub.matching_status.matching for pub in pubs) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    payload = ("P" * payload_bytes).encode("utf-8")
+    for _ in range(n_msgs):
+        for pub in pubs:
+            pub.put(payload)
+        time.sleep(0.01)
+    all_done.wait(timeout=10.0)
+    time.sleep(0.2)
+    for sub in subs:
+        sub.undeclare()
+    for pub in pubs:
+        pub.undeclare()
+
+print(json.dumps({"peer": peer_idx, "received": received}), flush=True)
+"""
+
+
+@pytest.mark.skipif(
+    platform.system() != "Linux", reason="RLIMIT_MEMLOCK only gates POSIX SHM on Linux"
+)
+def test_four_peers_deliver_large_messages_under_64mb_memlock() -> None:
+    """Regression test for #5713: >3072 B messages must not drop across 4 processes at 64 MiB."""
+    n_peers = 4
+    n_msgs = 12
+    payload_bytes = 8192
+    endpoints = [f"tcp/127.0.0.1:{_free_tcp_port()}" for _ in range(n_peers)]
+    endpoints_json = json.dumps(endpoints)
+
+    procs = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                _SHM_MESH_PEER_SCRIPT,
+                str(i),
+                endpoints_json,
+                str(n_msgs),
+                str(payload_bytes),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for i in range(n_peers)
+    ]
+    results: dict[int, dict[str, int]] = {}
+    try:
+        for proc in procs:
+            stdout, stderr = proc.communicate(timeout=30.0)
+            assert proc.returncode == 0, f"peer failed (rc={proc.returncode}): {stderr}"
+            lines = [line for line in stdout.splitlines() if line.strip().startswith("{")]
+            assert lines, f"missing peer summary: stdout={stdout!r} stderr={stderr!r}"
+            parsed = json.loads(lines[-1])
+            results[int(parsed["peer"])] = parsed["received"]
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5.0)
+
+    assert len(results) == n_peers
+    for peer_idx, counts in results.items():
+        for sender, count in counts.items():
+            assert count == n_msgs, (
+                f"peer {peer_idx} received {count}/{n_msgs} messages from peer {sender}"
+            )
 
 
 def test_different_modes_produce_different_keys() -> None:

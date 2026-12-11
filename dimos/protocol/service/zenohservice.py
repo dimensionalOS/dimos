@@ -19,6 +19,8 @@ import copy
 from dataclasses import dataclass, field
 import json
 import os
+import platform
+import resource
 import socket
 import threading
 import time
@@ -29,6 +31,7 @@ import zenoh
 
 from dimos.core.global_config import TransportBackend, ZenohMode, global_config
 from dimos.protocol.service.spec import Service, SessionConfig
+from dimos.protocol.service.system_configurator.zenoh import required_memlock_bytes
 from dimos.protocol.service.zenoh_wire import (
     ALL_INTERFACES as ALL_INTERFACES,
     LOOPBACK_INTERFACE as LOOPBACK_INTERFACE,
@@ -236,9 +239,46 @@ def _warn_client_single_link(config: ZenohConfig) -> None:
         )
 
 
+def _shm_memlock_shortfall(zconfig: zenoh.Config) -> tuple[int, int] | None:
+    """Return ``(soft_limit, required_bytes)`` when Linux RLIMIT_MEMLOCK is too low
+    for Zenoh's automatic SHM transport_optimization across all local sessions.
+
+    When a receiving process exhausts RLIMIT_MEMLOCK while attaching a peer's
+    SHM segment, zenoh silently drops the sample instead of falling back to TCP
+    (eclipse-zenoh/zenoh#2788).
+    """
+    if platform.system() != "Linux":
+        return None
+    rlimit_memlock = getattr(resource, "RLIMIT_MEMLOCK", None)
+    if rlimit_memlock is None:
+        return None
+    soft, _hard = resource.getrlimit(rlimit_memlock)
+    if soft == resource.RLIM_INFINITY:
+        return None
+    if zconfig.get_json("transport/shared_memory/transport_optimization/enabled") != "true":
+        return None
+    pool_size = int(zconfig.get_json("transport/shared_memory/transport_optimization/pool_size"))
+    required = required_memlock_bytes(global_config.n_workers, pool_size=pool_size)
+    if soft < required:
+        return (soft, required)
+    return None
+
+
 def _zenoh_config(config: ZenohConfig) -> zenoh.Config:
     """The zenoh session config these settings open."""
     zconfig = make_zenoh_config(config.to_wire())
+    if config.shm:
+        shortfall = _shm_memlock_shortfall(zconfig)
+        if shortfall is not None:
+            soft, required = shortfall
+            zconfig.insert_json5("transport/shared_memory/transport_optimization/enabled", "false")
+            logger.info(
+                "Disabling Zenoh SHM transport_optimization: RLIMIT_MEMLOCK is too low "
+                "for all local worker sessions; raise memlock or set zenoh_shm=False",
+                memlock_mb=soft // (1024 * 1024),
+                required_mb=required // (1024 * 1024),
+                n_workers=global_config.n_workers,
+            )
     if config.adminspace:
         zconfig.insert_json5("adminspace/enabled", "true")
     for source, on in (
