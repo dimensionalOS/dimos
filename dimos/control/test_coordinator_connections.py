@@ -543,6 +543,49 @@ def test_commanded_positions_are_published_for_recording(rig: Callable[..., Rig]
     assert msg.frame_id == "coordinator"
 
 
+def test_command_observer_sees_the_exact_message_after_publication(rig, mocker):
+    r = rig(ArmCoordinator)
+    published_before_observation = []
+
+    def observe(robot, out):
+        published_before_observation.append(r.sent[-1][1])
+        assert robot == "mock"
+        assert out.port == "position_command"
+        assert out.message is r.sent[-1][1]
+
+    observer = mocker.patch.object(r.coordinator, "_command_published", side_effect=observe)
+    r.report_arm(*AT_REST)
+    r.tick()
+    observer.assert_called_once()
+    assert published_before_observation == [r.sent[0][1]]
+
+
+def test_failed_publisher_does_not_report_a_completed_command(rig, mocker):
+    r = rig(ArmCoordinator)
+    publisher = mocker.patch.object(
+        r.coordinator.mock_position_command, "publish", side_effect=RuntimeError("link failed")
+    )
+    observer = mocker.patch.object(r.coordinator, "_command_published")
+    r.report_arm(*AT_REST)
+    r.tick()
+    publisher.assert_called_once()
+    observer.assert_not_called()
+    assert r.sent == []
+
+
+def test_observer_failure_never_repeats_a_write_or_suppresses_other_commands(rig, mocker):
+    r = rig()
+    observer = mocker.patch.object(
+        r.coordinator, "_command_published", side_effect=RuntimeError("observer failed")
+    )
+    r.report_arm(*AT_REST)
+    r.report_base()
+    r.tick()
+    assert [name for name, _ in r.sent] == ["mock_position_command", "go2_velocity_command"]
+    assert observer.call_count == 2
+    assert not r.coordinator._estopped
+
+
 def test_the_gripper_task_opens_and_closes_a_connection_robots_gripper_within_its_model(
     rig: Callable[..., Rig], tmp_path: Path
 ) -> None:

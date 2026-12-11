@@ -253,10 +253,38 @@ removal and shutdown invalidate preparation/history and close owned resources.
 
 The measured path has exercised real models, body/world streams and the request
 RPC through local transports. This is not browser/headset, network-load or
-recording/lease acceptance. Those checks, broader live trials, recording of active
-policy identity and qualification of every other directed transition remain
+recording/lease acceptance. Those checks, broader live trials and qualification
+of every other directed transition remain
 pending. It must not be enabled for hardware or moving/loaded
 transfers on the strength of the stationary experiment.
+
+### Recording policy ownership
+
+The existing recorder now stores `policy_command_record` alongside canonical
+motor/position commands and measured `support_state`. Each provenance record
+identifies the producer task, policy type/variant, coordinator session, command
+sequence and producer epoch. Its timestamp is the exact command timestamp, and
+`command_sha256` hashes that command's canonical LCM bytes. Join on timestamp
+**and** hash; never carry the previous policy label across missing metadata.
+The first successful destination publication belongs to the new producer epoch,
+including the transfer tick before the task-slot replacement completes.
+
+Publication is not actuator acknowledgement. Metadata uses bounded latest-value
+transport so recorder congestion cannot block the motor publisher. Missing
+sequences or unmatched commands are recording gaps, not evidence that ownership
+did not change. `policy_recording_status` exposes local publication failures; it
+cannot certify transport delivery or database persistence. Model and plant
+manifests remain necessary for a reproducible experiment.
+
+Deterministic tests exercise the normal recorder to SQLite across a transfer,
+checking exact timestamps, hashes and producer identity. Publication-failure tests
+verify that observers never repeat a motor write or fail a completed transfer.
+An initial live simulation/Zenoh recording with all three cameras also matched
+300/300 motor commands across one stationary transfer, without metadata sequence
+gaps or duplicates. Its six-second window delivered 50.02 Hz motor/metadata and
+9.97 Hz for each camera; the recorded target jump was 0.08926 rad. This verifies
+that window only. Broader load trials, episode buttons/lease behavior and actual
+Desktop/headset input acceptance remain required.
 
 ## Physical placement acceptance
 

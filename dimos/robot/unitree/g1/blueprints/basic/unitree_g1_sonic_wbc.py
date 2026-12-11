@@ -36,6 +36,7 @@ from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.humanoid_gpt.constants import TRACK_KD, TRACK_KP
+from dimos.control.policy_record import PolicyCommandRecord
 from dimos.control.sonic.sonic_pipeline import SONIC_KD, SONIC_KP
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
@@ -108,6 +109,8 @@ class G1SonicRecorder(Recorder):
     lio_sensor_odometry: In[Odometry]
     position_command: In[JointState]
     motor_command: In[MotorCommandArray]
+    policy_command_record: In[PolicyCommandRecord]
+    support_state: In[G1SupportState]
     left_cartesian_command: In[PoseStamped]
     right_cartesian_command: In[PoseStamped]
     head_pose: In[PoseStamped]
@@ -271,6 +274,8 @@ def _robot(
                 "lio_sensor_odometry",
                 "position_command",
                 "motor_command",
+                "policy_command_record",
+                "support_state",
                 "left_cartesian_command",
                 "right_cartesian_command",
                 "head_pose",
@@ -476,6 +481,9 @@ def _robot(
             (f"{prefix}imu", Imu): _latest("g1/imu", Imu),
             (f"{prefix}support_state", G1SupportState): pZenohTransport(
                 ZenohTopic("dimos/g1/support", queue_capacity=1, qos=QOS_LATEST_WINS)
+            ),
+            (f"{prefix}policy_command_record", PolicyCommandRecord): pZenohTransport(
+                ZenohTopic("dimos/g1/policy_command_record", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),
             (f"{prefix}body_tracking", BodyTrackingSnapshot): pZenohTransport(
                 ZenohTopic("dimos/g1/body_tracking", queue_capacity=1, qos=QOS_LATEST_WINS)

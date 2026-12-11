@@ -490,6 +490,14 @@ def test_stationary_switch_choice_keeps_one_control_worker_and_all_cameras(monke
     assert [t.type for t in control.kwargs["tasks"]] == ["g1_sonic_wbc"]
     assert [t.type for t in control.kwargs["standby_tasks"]] == ["g1_humanoid_gpt"]
     assert bp.remapping_map[(control.name, "g1_support_state")] == "main/support_state"
+    recorder = next(a for a in bp.active_blueprints if a.module.__name__ == "G1SonicRecorder")
+    for port in ("policy_command_record", "support_state"):
+        assert bp.remapping_map.get((recorder.name, port), port) == f"main/{port}"
+        assert port in recorder.kwargs["poseless_streams"]
+    assert (
+        bp.remapping_map.get((control.name, "policy_command_record"))
+        == "main/policy_command_record"
+    )
     body = next(a for a in bp.active_blueprints if a.module.__name__ == "G1Dex1BodySim")
     assert body.kwargs["plant"] == "model15"
     assert body.kwargs["contact_rate_hz"] == 50

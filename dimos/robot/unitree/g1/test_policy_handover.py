@@ -16,6 +16,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import hashlib
+from pathlib import Path
+import runpy
 import threading
 from types import SimpleNamespace
 from unittest.mock import PropertyMock
@@ -29,6 +32,8 @@ from dimos.control.coordinator import TaskConfig
 from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS, TRACK_KD, TRACK_KP
 from dimos.control.tick_loop import TickLoop
 from dimos.core.introspection.module.info import describe_parameters
+from dimos.hardware.hardware_module import Mount
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -95,7 +100,9 @@ def rig(mocker, tmp_path):
     for port in [*c.inputs, *c.outputs]:
         c.set_transport(port, LocalTransport())
     sent = []
+    records = []
     unsubscribe = c.g1_motor_command.subscribe(sent.append)
+    unsubscribe_records = c.policy_command_record.subscribe(records.append)
     try:
         c.start()
         for _ in range(20):
@@ -117,10 +124,12 @@ def rig(mocker, tmp_path):
             walker=walker,
             source=c.get_task("control"),
             sent=sent,
+            records=records,
             pipeline=pipeline,
         )
     finally:
         unsubscribe()
+        unsubscribe_records()
         c.stop()
 
 
@@ -164,6 +173,15 @@ def test_transfer_publishes_once_then_routes_controls_to_new_owner(rig):
     assert c.task_invoke("control", "status")["reference_mode"] == "hold"
     assert "set_mode" in c.describe_task("control")["commands"]
     assert c.control_history_status()["frames"] == 1
+    assert [r.policy_type for r in rig.records] == ["g1_sonic_wbc"] * before + ["g1_humanoid_gpt"]
+    assert rig.records[-1].task == "control"
+    assert rig.records[-1].epoch == 1
+    assert rig.records[-2].epoch == 0
+    assert len({r.session for r in rig.records}) == 1
+    for sequence, (record, command) in enumerate(zip(rig.records, rig.sent, strict=True), 1):
+        assert record.sequence == sequence
+        assert record.ts == command.timestamp
+        assert record.command_sha256 == hashlib.sha256(command.lcm_encode()).hexdigest()
     c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
     tick(rig)
     assert c.task_invoke("control", "status")["reference_mode"] == "walk"
@@ -193,6 +211,8 @@ def test_rejected_evidence_leaves_source_and_its_command_intact(rig, change, rea
     assert len(rig.sent) == before + 1
     assert rig.sent[-1].q == pytest.approx(DEFAULT_QPOS[7:])
     assert not rig.tracker.run.called
+    assert rig.records[-1].policy_type == "g1_sonic_wbc"
+    assert rig.records[-1].epoch == 0
 
 
 @pytest.mark.parametrize("action", ["drive", "arm", "dry_run", "stop", "rpc", "reset"])
@@ -250,6 +270,7 @@ def test_failed_publication_never_switches_or_double_publishes(rig, mocker):
     tick(rig)
     publish.assert_called_once()
     assert len(rig.sent) == before
+    assert len(rig.records) == before
     assert rig.c.get_task("control") is rig.source
     assert rig.c.policy_handover_status()["state"] == "fault"
     assert rig.c.control_history_status()["frames"] == 0
@@ -422,3 +443,104 @@ def test_delaying_joint_and_support_together_cannot_refresh_capture_age(rig):
     assert "host-clock age" in result["reason"]
     assert rig.c.get_task("control") is rig.source
     assert not rig.tracker.run.called
+
+
+def test_provenance_failure_does_not_repeat_or_reject_completed_motor_transfer(rig, mocker):
+    before = len(rig.sent)
+    metadata = mocker.patch.object(
+        rig.c.policy_command_record, "publish", side_effect=RuntimeError("recording link failed")
+    )
+    queue(rig)
+    tick(rig)
+    assert rig.c.policy_handover_status()["state"] == "committed"
+    assert len(rig.sent) == before + 1
+    assert len(rig.records) == before
+    status = rig.c.policy_recording_status()
+    assert status["commands_observed"] == before + 1
+    assert status["metadata_publication_failures"] == 1
+    assert status["last_error"] == "recording link failed"
+    metadata.side_effect = rig.records.append
+    tick(rig)
+    assert rig.records[-1].sequence == before + 2
+    assert rig.records[-1].policy_type == "g1_humanoid_gpt"
+    assert rig.c.policy_recording_status()["metadata_publication_failures"] == 1
+    assert rig.c.policy_recording_status()["last_error"] is None
+
+
+def test_recreated_policy_starts_a_new_recording_epoch(rig):
+    last = rig.records[-1]
+    assert rig.c.remove_task("control")
+    config = rig.c.config.tasks[0]
+    replacement = rig.c._create_task_from_config(config)
+    assert rig.c.add_task(replacement, task_type=config.type, stream_bind=config.stream_bind)
+    rig.c.task_invoke(replacement.name, "start")
+    tick(rig)
+    assert len(rig.records) == last.sequence + 1
+    record = rig.records[-1]
+    assert record.epoch == last.epoch + 1
+    assert record.session == last.session
+    assert record.policy_type == last.policy_type
+
+
+@pytest.fixture
+def recording(rig, mocker, tmp_path):
+    mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    recorder_type = runpy.run_path(
+        str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py")
+    )["G1SonicRecorder"]
+    path = tmp_path / "handover.db"
+    recorder = recorder_type(
+        db_path=path,
+        record_tf=False,
+        poseless_streams=["motor_command", "policy_command_record", "status", "support_state"],
+    )
+    for name in recorder.inputs:
+        if name != "tf":
+            recorder.set_transport(name, LocalTransport())
+    recorder.set_transport("motor_command", rig.c.g1_motor_command.transport)
+    recorder.set_transport("policy_command_record", rig.c.policy_command_record.transport)
+    events = {}
+    try:
+        recorder.start()
+        for name in ("motor_command", "policy_command_record"):
+            stream = recorder.store.streams[name]
+            event = events[name] = threading.Event()
+            append = stream.append
+
+            def observed(*args, _append=append, _event=event, **kwargs):
+                result = _append(*args, **kwargs)
+                _event.set()
+                return result
+
+            mocker.patch.object(stream, "append", side_effect=observed)
+        yield SimpleNamespace(recorder=recorder, path=path, events=events)
+    finally:
+        recorder.stop()
+
+
+def test_normal_recorder_preserves_exact_command_policy_join_across_transfer(rig, recording):
+    first = len(rig.sent)
+    for i in range(3):
+        for event in recording.events.values():
+            event.clear()
+        if i == 1:
+            queue(rig)
+        tick(rig)
+        assert all(event.wait(5) for event in recording.events.values())
+    with SqliteStore(path=recording.path, read_only=True) as db:
+        commands = list(db.streams["motor_command"])
+        records = list(db.streams["policy_command_record"])
+        assert len(commands) == len(records) == 3
+        assert [r.data.policy_type for r in records] == [
+            "g1_sonic_wbc",
+            "g1_humanoid_gpt",
+            "g1_humanoid_gpt",
+        ]
+        assert [r.data.epoch for r in records] == [0, 1, 1]
+        for i, (command, record) in enumerate(zip(commands, records, strict=True)):
+            assert record.data.sequence == first + i + 1
+            assert record.ts == command.ts == command.data.timestamp
+            assert (
+                record.data.command_sha256 == hashlib.sha256(command.data.lcm_encode()).hexdigest()
+            )

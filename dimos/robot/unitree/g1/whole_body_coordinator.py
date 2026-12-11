@@ -16,15 +16,19 @@
 
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+import hashlib
 import threading
 import time
 from typing import Annotated, Any, ClassVar, Protocol, runtime_checkable
+import uuid
 
 from reactivex.disposable import Disposable
 
+from dimos.control.connection_source import PortMessage
 from dimos.control.contract.limits import limits
 from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
 from dimos.control.holosoma.root_pose import CaptureClock
+from dimos.control.policy_record import PolicyCommandRecord
 from dimos.control.task import ControlTask, CoordinatorState
 from dimos.core.core import rpc
 from dimos.core.introspection.module.info import ChoicesFrom
@@ -81,6 +85,14 @@ class _HandoverRequest:
     source: WholeBodyPolicyTask
 
 
+@dataclass(frozen=True)
+class _CommandProducer:
+    task: str
+    policy_type: str
+    variant: str | None
+    epoch: int
+
+
 class G1WholeBodyCoordinator(ControlCoordinator):
     """Run a whole-body policy on the coordinator tick; connections own real/sim IO and watchdogs."""
 
@@ -93,6 +105,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     g1_imu: In[Imu]
     g1_odom: In[Odometry]
     g1_support_state: In[G1SupportState]
+    policy_command_record: Out[PolicyCommandRecord]
     g1_fault: In[String]
     body_tracking: In[BodyTrackingSnapshot]
     teleop_buttons: In[Buttons]
@@ -111,6 +124,11 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         self._handover_status: dict[str, Any] = {"state": "idle", "reason": None}
         self._active_policy_type: str | None = None
         self._effort_bounds: tuple[float, ...] = ()
+        self._command_producer: _CommandProducer | None = None
+        self._record_session = uuid.uuid4().hex
+        self._record_sequence = 0
+        self._record_failures = 0
+        self._record_error: str | None = None
         self._support: G1SupportState | None = None
         self._support_received = 0.0
         self._support_clock = CaptureClock()
@@ -196,6 +214,12 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 raise ValueError("Whole-body policy tick_rate must match the coordinator clock")
             self._whole_body_task = task
             self._active_policy_type = cfg.type
+            self._command_producer = _CommandProducer(
+                cfg.name,
+                cfg.type,
+                cfg.params.get("variant"),
+                0 if self._command_producer is None else self._command_producer.epoch + 1,
+            )
         return task
 
     def _setup_from_config(self) -> None:
@@ -488,8 +512,17 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 return False
             try:
                 # Exactly one complete motor message at the transfer boundary.
+                previous_producer = self._command_producer
+                assert previous_producer is not None
+                self._command_producer = _CommandProducer(
+                    candidate.name,
+                    standby.config.type,
+                    standby.config.params.get("variant"),
+                    previous_producer.epoch + 1,
+                )
                 super()._publish_command(robot, incoming)
             except Exception:
+                self._command_producer = previous_producer
                 candidate.cancel_stationary_handover()
                 self.control_history.clear("Handover motor publication failed")
                 # A publisher exception cannot prove that nothing was sent.
@@ -558,6 +591,46 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     def control_history_status(self) -> dict[str, int | float | str | None]:
         """Report availability of measured feedback paired with complete motor publications."""
         return self.control_history.status(time.perf_counter())
+
+    def _command_published(self, robot: str, out: PortMessage) -> None:
+        producer = self._command_producer
+        if producer is None:
+            return
+        self._record_sequence += 1
+        try:
+            message = out.message
+            timestamp = message.timestamp if isinstance(message, MotorCommandArray) else message.ts
+            record = PolicyCommandRecord(
+                ts=timestamp,
+                session=self._record_session,
+                sequence=self._record_sequence,
+                epoch=producer.epoch,
+                robot=robot,
+                task=producer.task,
+                policy_type=producer.policy_type,
+                variant=producer.variant,
+                command_port=out.port,
+                command_type=f"{type(message).__module__}.{type(message).__qualname__}",
+                command_sha256=hashlib.sha256(message.lcm_encode()).hexdigest(),
+            )
+            self.policy_command_record.publish(record)
+            self._record_error = None
+        except Exception as error:
+            # Telemetry failure cannot turn a completed motor write into a
+            # failed transfer or cause a second actuator command.
+            self._record_failures += 1
+            self._record_error = str(error)
+
+    @rpc
+    def policy_recording_status(self) -> dict[str, int | str | None]:
+        """Report provenance publications; recording/delivery still require verification."""
+        with self._hardware_lock:
+            return {
+                "session": self._record_session,
+                "commands_observed": self._record_sequence,
+                "metadata_publication_failures": self._record_failures,
+                "last_error": self._record_error,
+            }
 
     @rpc
     def set_estop(self, estopped: bool) -> bool:

@@ -37,7 +37,12 @@ from reactivex.disposable import Disposable
 
 from dimos.control.components import HardwareId, JointName, TaskName
 from dimos.control.connection.connection_module import ConnectionConfig
-from dimos.control.connection_source import COMMAND_PORTS, READING_PORTS, ConnectionSource
+from dimos.control.connection_source import (
+    COMMAND_PORTS,
+    READING_PORTS,
+    ConnectionSource,
+    PortMessage,
+)
 from dimos.control.routing import Routing
 from dimos.control.task import ControlTask
 from dimos.control.tasks.trajectory_task.trajectory_task import (
@@ -307,6 +312,18 @@ class ControlCoordinator(Module):
         ports = self._command_ports[robot]
         for out in source.command_messages(values, time.time()):
             ports[out.port].publish(out.message)
+            try:
+                self._command_published(robot, out)
+            except Exception:
+                logger.exception("Command observation failed after publication for %s", robot)
+
+    def _command_published(self, robot: str, out: PortMessage) -> None:
+        """Observe the exact canonical message after its publisher returns.
+
+        Called under the hardware lock. Overrides must not block or actuate.
+        Observer failures never retry or invalidate a completed motor write.
+        Publisher completion is not an actuator acknowledgement.
+        """
 
     @rpc
     def list_hardware(self) -> list[str]:
