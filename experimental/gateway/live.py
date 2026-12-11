@@ -200,7 +200,10 @@ class Live:
         name: str,
         args: list[Any],
         kwargs: dict[str, Any],
+        expected_run_id: str | None = None,
     ) -> dict[str, Any]:
+        if expected_run_id is not None and self._run_id() != expected_run_id:
+            raise ApiError(409, "the active run changed; refresh before calling this RPC")
         module = self.module(scanned, module_id)
         # every RPC the instance has, including the base-class ones (get_config, ...) that modules() leaves out of its list
         callable_rpcs = sorted(
@@ -213,6 +216,8 @@ class Live:
             listed = ", ".join(callable_rpcs)
             raise ApiError(404, f"{module_id} has no RPC {name} (its RPCs: {listed})")
         handle = self._handle(module_id, module)
+        if expected_run_id is not None and self._run_id() != expected_run_id:
+            raise ApiError(409, "the active run changed; refresh before calling this RPC")
         try:
             result = getattr(handle, name)(*args, **kwargs)
         except TimeoutError:

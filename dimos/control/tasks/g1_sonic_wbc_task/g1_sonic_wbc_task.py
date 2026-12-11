@@ -531,6 +531,34 @@ class G1SonicWBCTask(BaseControlTask):
         with self._control_lock:
             self.set_upper_body(DEFAULT_ANGLES_DDS[15:].tolist())
 
+    def activate(self, ramp_seconds: float | None = None) -> bool:
+        """Request live control atomically, after checking feedback and lifecycle state."""
+        with self._control_lock:
+            if self.fault_reason is not None:
+                raise RuntimeError("SONIC damping stop is latched; restart the stack to recover")
+            if not self._active:
+                raise RuntimeError("SONIC is not running")
+            if self._control_state is not SonicControlState.UNARMED or self._arm_pending:
+                raise RuntimeError("Deactivate the policy before requesting activation")
+            if not self._connection.ready_for_control():
+                raise RuntimeError("Waiting for joint and IMU feedback")
+            # arm() validates the ramp before changing either activation or dry-run state.
+            accepted = self.arm(ramp_seconds)
+            if accepted:
+                # arm() has checked clocks. Do not introduce another fallible
+                # operation after it has accepted the activation request.
+                self._dry_run = False
+                self._last_dry_run_log_t = 0.0
+            return accepted
+
+    def stop_motion(self) -> None:
+        """Clear operator references and request stationary balancing, without disarming."""
+        with self._control_lock:
+            self.set_velocity_command(0.0, 0.0, 0.0)
+            self.stop_motion_clip()
+            self.clear_vr_3point()
+            self.clear_upper_body()
+
     def arm(self, ramp_seconds: float | None = None) -> bool:
         with self._control_lock:
             if ramp_seconds is not None and (not math.isfinite(ramp_seconds) or ramp_seconds < 0):
@@ -640,7 +668,14 @@ class G1SonicWBCTask(BaseControlTask):
                 "control_state": control_state.value,
                 "dry_run": self._dry_run,
                 "fault_reason": self.fault_reason,
+                "simulation": self.config.simulation,
+                "model": self.config.encoder_onnx.parent.name,
+                "feedback_timeout_ms": self._connection.reading_timeout_s * 1000.0,
             }
+            ages = self._connection.reading_ages()
+            snap["feedback_received"] = not self._connection.unreported()
+            snap["feedback_age_ms"] = ages["joint_state"] * 1000 if "joint_state" in ages else None
+            snap["imu_age_ms"] = ages["imu"] * 1000 if "imu" in ages else None
             if self._pipeline is not None:
                 snap.update(self._pipeline.snapshot())
             snap["reference_source"] = "stream" if snap.get("stream_active") else "planner"
@@ -683,6 +718,12 @@ class G1SonicWBCTask(BaseControlTask):
             }
 
         return {
+            "target_hz": self.config.tick_rate / self.config.decimation,
+            "last_step_age_ms": (
+                (time.perf_counter() - self._last_policy_started_at) * 1000.0
+                if self._last_policy_started_at is not None
+                else None
+            ),
             "step_ms": summary(self._policy_durations_ms),
             "start_interval_ms": summary(self._policy_intervals_ms),
         }

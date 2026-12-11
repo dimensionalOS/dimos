@@ -25,6 +25,8 @@ TASK_CONSUMES: dict[str, dict[str, tuple[str, str]]] = {
 
 TASK_EXPOSES: dict[str, list[str]] = {
     "g1_sonic_wbc": [
+        "activate",
+        "stop_motion",
         "arm",
         "disarm",
         "start",

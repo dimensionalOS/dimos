@@ -276,6 +276,45 @@ def test_named_arm_commands_condition_policy_without_overwriting_its_targets(tas
         task.on_joint_command(JointState(name=[task.config.joint_names[0]], position=[0.7]), 3.0)
 
 
+def test_activate_requires_fresh_feedback_then_ramps_into_live_control(task):
+    task.start()
+    task.set_dry_run(True)
+    with pytest.raises(RuntimeError, match="Waiting for joint"):
+        task.activate()
+    assert task.status()["dry_run"] is True
+    _step(task, 9.0, positions=0.4)
+    assert task.activate()
+    assert _step(task, 10.0, positions=0.4) == pytest.approx([0.4] * 29)
+    assert _step(task, 13.0) == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
+    assert _step(task, 13.02) == pytest.approx([0.1] * 29)
+    assert task.status()["dry_run"] is False
+
+
+def test_stop_motion_clears_references_but_keeps_balancing(task):
+    _arm(task)
+    task.set_velocity_command(0.5, 0.0, 0.0, t_now=3.0)
+    task.stop_motion()
+    assert _step(task, 3.02) == pytest.approx([0.1] * 29)
+    task._policy.stop_clip.assert_called_once()
+    task._policy.clear_vr_3point.assert_called_once()
+    task._policy.set_velocity.assert_called_with(0.0, 0.0, 0.0)
+    assert task.status()["armed"]
+
+
+def test_status_reports_independent_joint_and_imu_receipt_age(task, mocker):
+    clock = mocker.patch("dimos.control.connection_source.time.monotonic", return_value=10.0)
+    task._connection.on_message(
+        "joint_state", JointState(name=task.config.joint_names, position=[0.0] * 29)
+    )
+    clock.return_value = 10.03
+    task._connection.on_message("imu", Imu(orientation=Quaternion(0, 0, 0, 1)))
+    clock.return_value = 10.05
+    status = task.status()
+    assert status["feedback_age_ms"] == pytest.approx(50.0)
+    assert status["imu_age_ms"] == pytest.approx(20.0)
+    assert status["feedback_received"]
+
+
 def test_policy_targets_respect_connection_joint_limits(task):
     _arm(task)
     targets = DEFAULT_ANGLES_DDS.copy()

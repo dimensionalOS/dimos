@@ -19,7 +19,7 @@ from pathlib import Path
 import sys
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 import pytest
 from pytest_mock import MockerFixture
 
@@ -38,7 +38,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic
 from dimos.robot import get_all_blueprints
 from dimos.utils import data
-from experimental.gateway import introspect
+from experimental.gateway import introspect, responses
 from experimental.gateway.introspect import (
     Cache,
     IntrospectError,
@@ -133,6 +133,19 @@ def test_a_modules_own_rpcs_are_listed_with_a_skill_flag() -> None:
         "sit",
         "jump",
     ]
+
+
+@pytest.mark.parametrize("provider", [None, "list_modes"])
+def test_parameter_response_accepts_cached_and_dynamic_choices(provider: str | None) -> None:
+    parameter = {
+        "name": "mode",
+        "type": "str",
+        "default": None,
+        "required": True,
+        "choices": None,
+        **({"choices_from": provider} if provider else {}),
+    }
+    assert TypeAdapter(responses.Param).validate_python(parameter) == parameter
 
 
 def test_the_cache_shares_a_computation_and_drops_expired_ones() -> None:
