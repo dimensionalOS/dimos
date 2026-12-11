@@ -193,12 +193,13 @@ def _head_cameras() -> list[Blueprint]:
     return [HeadLeftCamera.blueprint(), HeadRightCamera.blueprint(), HeadCameraInfo.blueprint()]
 
 
-# The wrist D405s share one USB 3.0 controller, which cannot carry colour and depth from both at
-# 1280x720, what Galaxea's wrist driver opens (so vendor_setup.sh does not start it); colour alone
-# fits. by-path pins each wrist to its USB port; video-index4 is a D405's colour node.
-_WRIST_V4L2 = (
-    "/dev/v4l/by-path/platform-14160000.pcie-pci-0004:01:00.0-usb-0:{port}:1.0-video-index4"
-)
+# The wrist USB card is too slow for both D405s, so the left wrist is on the card's port 2 and the
+# right wrist on the Jetson's own USB port 2. by-path pins each wrist to its USB port;
+# video-index4 is a D405's colour node.
+_WRIST_V4L2 = {
+    "left": "/dev/v4l/by-path/platform-14160000.pcie-pci-0004:01:00.0-usb-0:2:1.0-video-index4",
+    "right": "/dev/v4l/by-path/platform-3610000.usb-usb-0:2:1.0-video-index4",
+}
 
 
 def _wrist_cameras() -> list[Blueprint]:
@@ -207,22 +208,20 @@ def _wrist_cameras() -> list[Blueprint]:
     The Jetson encoder costs about 4% of one core per wrist. It needs 640 px
     rows: the camera writes 1280-byte rows, the same as the encoder's buffers;
     at 848 px (1696-byte rows into 1792-byte buffer rows) the image comes out
-    scrambled with no error. 640x480 at 30 fps is also the largest size at
-    which both wrists can send colour and depth together through their shared
-    USB controller. The rate must be set: a D405 defaults to 90 fps, at which
-    its colour stream on this controller never delivers a frame.
+    scrambled with no error. The rate must be set: a D405 defaults to 90 fps,
+    at which its colour stream on the wrist USB card never delivers a frame.
     """
     return [
         V4L2Camera.blueprint(
             instance_name=f"wrist_{side}",
-            device=_WRIST_V4L2.format(port=port),
+            device=_WRIST_V4L2[side],
             frame_id=f"{side}_d405_link",
             width=640,
             height=480,
             fps=30.0,
             hardware=True,
         )
-        for side, port in (("left", 2), ("right", 1))
+        for side in ("left", "right")
     ]
 
 
