@@ -88,6 +88,52 @@ def _command():
     return values
 
 
+@pytest.fixture
+def motion_switcher(mocker):
+    mocker.patch("dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.time.sleep")
+    client = mocker.patch(
+        "unitree_sdk2py.comm.motion_switcher.motion_switcher_client.MotionSwitcherClient"
+    ).return_value
+    client.ReleaseMode.return_value = (0, None)
+    return client
+
+
+def test_unreachable_motion_switcher_does_not_mean_controller_is_released(
+    connection, motion_switcher
+):
+    motion_switcher.CheckMode.return_value = (3102, None)
+    with pytest.raises(G1ControlError, match="Cannot verify"):
+        connection._release_sport_mode()
+    motion_switcher.ReleaseMode.assert_not_called()
+
+
+def test_already_released_controller_is_not_toggled_again(connection, motion_switcher):
+    motion_switcher.CheckMode.return_value = (0, None)
+    connection._release_sport_mode()
+    motion_switcher.ReleaseMode.assert_not_called()
+
+
+@pytest.mark.parametrize("release_code,check_code", [(3102, 0), (0, 3102)])
+def test_release_must_be_acknowledged_and_confirmed(
+    connection, motion_switcher, release_code, check_code
+):
+    motion_switcher.CheckMode.side_effect = [(0, {"name": "ai"}), (check_code, None)]
+    motion_switcher.ReleaseMode.return_value = (release_code, None)
+    with pytest.raises(G1ControlError, match="release"):
+        connection._release_sport_mode()
+
+
+def test_controller_release_wait_is_bounded(connection, motion_switcher, mocker):
+    motion_switcher.CheckMode.return_value = (0, {"name": "ai"})
+    mocker.patch(
+        "dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.time.monotonic",
+        side_effect=[0.0, 0.0, 16.0],
+    )
+    with pytest.raises(G1ControlError, match="within 15 seconds"):
+        connection._release_sport_mode()
+    motion_switcher.ReleaseMode.assert_called_once()
+
+
 def test_soft_start_is_damping_first(connection: G1WholeBodyConnection):
     publisher = _wire(connection, soft_start_seconds=1000.0)
 
