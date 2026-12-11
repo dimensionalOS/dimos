@@ -1,0 +1,347 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Native Global reach comparison, using the shipped finite world reference.
+
+No coordinator, workers, network IO or clock patches. The separate operator
+suite must establish RPC, lease, gripper-button and headset acceptance.
+"""
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+import time
+from typing import Any, Literal
+
+from holosoma_inference.tracking.reference import ReferenceMotion
+import mujoco
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from dimos.control.holosoma import models
+from dimos.control.holosoma.kinematics import KeypointKinematics
+from dimos.control.holosoma.policy import (
+    CONTROL_RATE,
+    JOINT_NAMES,
+    KeypointPoses,
+    RootState,
+    Tracker,
+)
+from dimos.control.holosoma.reference import WorldTrajectory
+from dimos.evals.agents.base import EvalSubject, SubjectConfig
+from dimos.evals.agents.g1_tracker import read_state
+from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
+from dimos.evals.environments.base import Environment
+from dimos.evals.environments.g1_reach import (
+    ARM_CONTACT_LIMIT_N,
+    ARRIVAL_LIMITS,
+    DURATIONS,
+    GRIPPER_OPENING,
+    PREPARE_SECONDS,
+    STAGES,
+    ReachEnvironment,
+    ReachRun,
+    approach_targets,
+)
+from dimos.evals.environments.g1_tracking import DENSE_LIMITS, sha256
+from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
+from dimos.evals.types import RunningEnvironment, Trajectory
+from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
+from dimos.sim2.sim import JointCommand
+
+
+class ReachSubjectConfig(SubjectConfig):
+    variant: Literal["global_mocap", "global_superodom"] = "global_superodom"
+
+
+def arm_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> list[dict[str, Any]]:
+    """Current solved contacts involving an arm, including torso and fixtures."""
+    result = []
+    for index, contact in enumerate(data.contact):
+        bodies = [model.body(int(body)).name for body in model.geom_bodyid[contact.geom]]
+        if not any(
+            name.startswith("main/")
+            and any(part in name for part in ("shoulder", "elbow", "wrist", "hand/"))
+            for name in bodies
+        ):
+            continue
+        wrench = np.zeros(6)
+        mujoco.mj_contactForce(model, data, index, wrench)
+        result.append(
+            {
+                "bodies": bodies,
+                "distance": float(contact.dist),
+                "normal_force_n": float(wrench[0]),
+                "position": contact.pos.tolist(),
+            }
+        )
+    return result
+
+
+def hold_open_grippers(model: mujoco.MjModel, data: mujoco.MjData) -> list[JointCommand]:
+    """Constant-opening physics fixture with the declared Dex transmission/gains.
+
+    Set the initial fingers to their held target; no opening/closing movement is
+    tested here. Dynamic gripper validation must use Dex1Sim.write separately.
+    """
+    commands = []
+    for side in ("left", "right"):
+        config = Dex1Config(side=side)
+        calibration = config.calibration
+        position = calibration.finger_position(calibration.opening_position(GRIPPER_OPENING))
+        namespace = f"main/{side}_hand"
+        joints = ("finger_1_joint", "finger_2_joint")
+        for joint in joints:
+            data.qpos[model.jnt_qposadr[model.joint(f"{namespace}/{joint}").id]] = position
+        scale = 2 * calibration.meters_per_radian**2
+        commands.append(
+            JointCommand(
+                namespace,
+                joints,
+                position=(position,) * 2,
+                velocity=(0.0, 0.0),
+                effort=(0.0, 0.0),
+                kp=(config.kp / scale,) * 2,
+                kd=(config.kd / scale,) * 2,
+            )
+        )
+    return commands
+
+
+class ReachSubject(EvalSubject):
+    config: ReachSubjectConfig
+
+    def preflight(self, environment: Environment) -> None:
+        if not isinstance(environment, ReachEnvironment) or self.config.modules:
+            raise ValueError("ReachSubject requires isolated ReachEnvironment without modules")
+        models.setup_models(variants=[self.config.variant], check=True)
+
+    def run(
+        self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
+    ) -> Trajectory:
+        if not isinstance(env, ReachRun):
+            raise TypeError("ReachSubject requires ReachRun")
+        deadline = time.monotonic() + timeout_s
+        plant = env.plant
+        backend = plant.backend
+        model, data = backend.model, backend.data
+        root = plant.body_ids[0]
+        path = models.model_path(self.config.variant)
+        tracker = Tracker(path, self.config.variant)
+        kinematics = KeypointKinematics()
+        order = [tracker.contract.dof_names.index(name) for name in JOINT_NAMES]
+        default = np.asarray(tracker.contract.default_joint_pos)[order]
+        data.qpos[plant.joint_q] = default + np.random.default_rng(env.settings.seed).normal(
+            0, env.settings.initial_joint_noise_rad, 29
+        )
+        root_adr = model.jnt_qposadr[model.body_jntadr[root]]
+        data.qpos[root_adr : root_adr + 7] = [
+            0.20,
+            0.08,
+            0.79,
+            *Rotation.from_euler("z", np.pi).as_quat(scalar_first=True),
+        ]
+        data.qvel[:] = 0
+        fingers = hold_open_grippers(model, data)
+        mujoco.mj_forward(model, data)
+        initial = read_state(model, data, plant.joint_q, plant.joint_v, root)
+        reference = ReferenceMotion(
+            joint_pos=default[None].copy(),
+            joint_vel=np.zeros((1, 29)),
+            anchor_quat_w=initial.quat[None].copy(),
+            anchor_pos_w=initial.position[None].copy(),
+            fps=CONTROL_RATE,
+        )
+        limits = model.jnt_range[[model.joint(f"main/{name}").id for name in JOINT_NAMES]]
+        manifest = json.loads(env.artifacts["manifest"].read_text())
+        manifest.update(
+            policy=f"holosoma_{self.config.variant}",
+            reference_mode="three_point_finite_world_approach",
+            model_sha256=sha256(path),
+            model_path=str(path),
+            history="zero_pad",
+            initial_qpos=data.qpos.tolist(),
+            initial_qvel=data.qvel.tolist(),
+            joint_target_limits=limits.tolist(),
+            joint_target_limit_source="composed plant joint ranges",
+        )
+        env.artifacts["manifest"].write_text(json.dumps(manifest, indent=2) + "\n")
+        steps = round(1 / CONTROL_RATE / model.opt.timestep)
+        if not np.isclose(steps * model.opt.timestep, 1 / CONTROL_RATE):
+            raise ValueError("Physics timestep must divide the policy timestep")
+        tote = model.body("/apartment/tote_sand").id
+        trace = env.store.stream("reach", dict, codec="pickle")
+        rows: list[dict[str, Any]] = []
+        completed: list[str] = []
+        targets: tuple[KeypointPoses, ...] | None = None
+        trajectory: WorldTrajectory | None = None
+        observer: ArrivalObserver | None = None
+        gate: ArrivalGate | None = None
+        stage_start = 0.0
+        next_stage = 0
+        previous: np.ndarray | None = None
+        failure: str | None = None
+        maximum_frames = (
+            round((PREPARE_SECONDS + sum(x.timeout for x in ARRIVAL_LIMITS)) * CONTROL_RATE) + 1
+        )
+        for frame in range(maximum_frames):
+            if time.monotonic() >= deadline:
+                failure = "evaluation wall-clock deadline"
+                break
+            state = read_state(model, data, plant.joint_q, plant.joint_v, root)
+            keypoints = kinematics.world(state.q, state.position, state.quat)
+            if data.time + 1e-9 >= PREPARE_SECONDS and trajectory is None:
+                if targets is None:
+                    targets = approach_targets(
+                        KeypointPoses(data.xpos[tote][None].copy(), data.xquat[tote][None].copy()),
+                        keypoints,
+                    )
+                    manifest["targets"] = [asdict(target) for target in targets]
+                    manifest["targets"] = [
+                        {name: value.tolist() for name, value in target.items()}
+                        for target in manifest["targets"]
+                    ]
+                    env.artifacts["manifest"].write_text(json.dumps(manifest, indent=2) + "\n")
+                target = targets[next_stage]
+                trajectory = WorldTrajectory(
+                    keypoints, target.positions, target.orientations, DURATIONS[next_stage]
+                )
+                if trajectory.peak_linear_speed > 0.25 or trajectory.peak_angular_speed > 1.0:
+                    failure = "prescribed reference exceeds runtime trajectory speed limits"
+                    break
+                stage_start = float(data.time)
+                gate = ArrivalGate(
+                    start_time=stage_start, bodies=2, limits=ARRIVAL_LIMITS[next_stage]
+                )
+                observer = ArrivalObserver(
+                    model,
+                    bodies=[model.body(plant.body_ids[i]).name for i in (4, 5)],
+                    positions=target.positions[:2].tolist(),
+                    quaternions=target.orientations[:2].tolist(),
+                )
+            elapsed = float(data.time) - stage_start
+            sparse = (
+                trajectory.window(elapsed, tracker.native.lookahead_offsets) if trajectory else None
+            )
+            tracker.set_reference(reference, 0, sparse=sparse)
+            started = time.perf_counter()
+            command = tracker.step(
+                state.q,
+                state.dq,
+                state.quat,
+                state.gyro,
+                elapsed_seconds=frame / CONTROL_RATE,
+                root=RootState(state.position, state.velocity),
+                keypoints=keypoints if sparse else None,
+            )
+            inference_ms = (time.perf_counter() - started) * 1000
+            target_q = np.clip(command.q, limits[:, 0], limits[:, 1])
+            contacts = arm_contacts(model, data)
+            contact_force = max((x["normal_force_n"] for x in contacts), default=0.0)
+            if state.position[2] < DENSE_LIMITS["pelvis_height_min_m"]:
+                failure = "pelvis below minimum height"
+            elif np.max(np.abs(state.dq)) > DENSE_LIMITS["joint_velocity_max_rad_s"]:
+                failure = "joint velocity cutoff"
+            elif contact_force > ARM_CONTACT_LIMIT_N:
+                failure = "arm contact during free-space approach"
+            sample = observer.sample(data) if observer is not None else None
+            result = (
+                gate.update(sample, reference_finished=elapsed + 1e-9 >= DURATIONS[next_stage])
+                if gate is not None and sample is not None
+                else None
+            )
+            if result is not None and result.state == "failed":
+                failure = failure or f"{STAGES[next_stage]}: {result.reason}"
+            row = {
+                "frame": frame,
+                "sim_time": float(data.time),
+                "stage": STAGES[next_stage] if trajectory else "prepare",
+                "failure": failure,
+                "qpos": data.qpos.tolist(),
+                "qvel": data.qvel.tolist(),
+                "pose": np.r_[state.position, state.quat].tolist(),
+                "world_keypoints": data.xpos[list(plant.body_ids)].tolist(),
+                "world_orientations": data.xquat[list(plant.body_ids)].tolist(),
+                "reference_keypoints": sparse.positions[0].tolist() if sparse else None,
+                "reference_orientations": sparse.orientations[0].tolist() if sparse else None,
+                "target": target_q.tolist(),
+                "raw_target": command.q.tolist(),
+                "kp": command.kp.tolist(),
+                "kd": command.kd.tolist(),
+                "applied_ctrl": data.ctrl.tolist(),
+                "applied_gain": model.actuator_gainprm[:, 0].tolist(),
+                "applied_bias": model.actuator_biasprm[:, :3].tolist(),
+                "contacts": contacts,
+                "arm_contact_force_n": contact_force,
+                "tote_pose": np.r_[data.xpos[tote], data.xquat[tote]].tolist(),
+                "arrival_sample": asdict(sample) if sample is not None else None,
+                "arrival_result": asdict(result) if result is not None else None,
+                "inference_ms": inference_ms,
+                "action_jump_rad": float(np.max(np.abs(target_q - previous)))
+                if previous is not None
+                else 0.0,
+                "clipped_joints": np.flatnonzero(command.q != target_q).tolist(),
+            }
+            trace.append(row, ts=float(data.time))
+            rows.append(row)
+            previous = target_q.copy()
+            if failure:
+                break
+            if result is not None and result.state == "arrived":
+                completed.append(STAGES[next_stage])
+                next_stage += 1
+                if next_stage == len(STAGES):
+                    break
+                trajectory, observer, gate = None, None, None
+            backend.advance(
+                steps,
+                [
+                    JointCommand(
+                        "main",
+                        JOINT_NAMES,
+                        position=tuple(target_q),
+                        velocity=tuple(command.dq),
+                        effort=tuple(command.tau),
+                        kp=tuple(command.kp),
+                        kd=tuple(command.kd),
+                    ),
+                    *fingers,
+                ],
+            )
+        if completed != list(STAGES) and failure is None:
+            failure = "incomplete approach"
+        metrics = {
+            "policy": f"holosoma_{self.config.variant}",
+            "seed": env.settings.seed,
+            "failure": failure,
+            "completed_stages": completed,
+            "frames": len(rows),
+            "last_arrival": rows[-1]["arrival_sample"] if rows else None,
+            "peak_arm_contact_force_n": max((r["arm_contact_force_n"] for r in rows), default=0),
+            "peak_action_jump_rad": max((r["action_jump_rad"] for r in rows), default=0),
+            "clipped_frames": sum(bool(r["clipped_joints"]) for r in rows),
+            "inference_ms_p95": float(np.percentile([r["inference_ms"] for r in rows], 95))
+            if rows
+            else None,
+        }
+        env.artifacts["metrics"].write_text(json.dumps(metrics, indent=2) + "\n")
+        result_builder = TrajectoryBuilder(inputs, name="ReachSubject", model=self.config.variant)
+        result_builder.step(
+            message=json.dumps(metrics),
+            request=env.artifacts["manifest"],
+            response=env.artifacts["metrics"],
+        )
+        return result_builder.build(
+            "timeout" if failure == "evaluation wall-clock deadline" else "answer"
+        )

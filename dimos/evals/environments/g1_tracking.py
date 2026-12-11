@@ -39,13 +39,10 @@ from dimos.constants import CACHE_DIR, STATE_DIR
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES, SparseReference
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
+from dimos.evals.environments.lib.g1_plant import apartment_plant
 from dimos.evals.types import Outcome, RunningEnvironment
-from dimos.hardware.hardware_module import HardwareModule
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.mujoco.names import resolve
-from dimos.sim2.sim import SimulatedRobotSpec, compose_usds, meeting
 
 MOTION_REVISION = "caf7fe462e21672b9ef68ed53682c7ec291a2236"
 MOTION_NAME = "sub3_largebox_003_mj.npz"
@@ -201,32 +198,13 @@ class TrackingEnvironment(Environment):
             raise ValueError("Dense tracker fidelity does not expose live modules or MCP")
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-dense-", dir=self.config.output_root))
-        blueprint = unitree_g1_sonic_wbc.solidify(
-            choices={"backend": "mujoco", "policy": "holosoma_local", "scene": "kitchen_living"}
-        )
-        # Exactly the existing composition, including Dex hands and camera masses.
-        # Construction reads configuration/USD; no hardware lifecycle is started.
-        parts = []
-        for atom in blueprint.blueprints:
-            if issubclass(atom.module, HardwareModule):
-                part = atom.module(**atom.kwargs)
-                # Module construction allocates lifecycle resources even when
-                # start() is never called. Own them for failed starts, too.
-                self._resources.callback(part.stop)
-                parts.append(part)
-        world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
-        simulated = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
-        backend = MujocoBackend(world, simulated)
-        self._resources.callback(backend.close)
+        plant = apartment_plant(self._resources)
+        backend = plant.backend
         model, data = backend.model, backend.data
-        body_names = [model.body(i).name for i in range(model.nbody)]
-        body_ids = tuple(
-            model.body(resolve(body_names, f"main/{name}")).id for name in KEYPOINT_NAMES
-        )
+        body_ids = plant.body_ids
         root = body_ids[0]
         motion = DenseMotion.load(self.config.motion, data.xpos[root].copy())
-        joint_ids = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
-        joint_q, joint_v = model.jnt_qposadr[joint_ids], model.jnt_dofadr[joint_ids]
+        joint_q, joint_v = plant.joint_q, plant.joint_v
         root_adr = model.jnt_qposadr[model.body_jntadr[root]]
         data.qpos[root_adr : root_adr + 7] = motion.qpos(0)[:7]
         noise = np.random.default_rng(self.config.seed).normal(
@@ -243,7 +221,7 @@ class TrackingEnvironment(Environment):
             "composition": "unitree-g1-sonic-wbc",
             "plant": "model15",
             "root_measurement_source": "simulator_truth",
-            "scene_sha256": hashlib.sha256(world.usd.encode()).hexdigest(),
+            "scene_sha256": plant.scene_sha256,
             "plant_sha256": sha256(model_path),
             "motion_sha256": sha256(motion.path),
             "motion_url": MOTION_URL,

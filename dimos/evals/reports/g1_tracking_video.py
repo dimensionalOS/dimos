@@ -27,7 +27,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.sim2.mujoco.filament_native import normalize_legacy_lights
 
 
-def render(trajectory_path: Path, output: Path) -> None:
+def render(trajectory_path: Path, output: Path, *, stream: str | None = None) -> None:
     trajectory = json.loads(trajectory_path.read_text())
     folder = Path(trajectory["steps"][-1]["extra"]["request"]).parent
     manifest = json.loads((folder / "manifest.json").read_text())
@@ -55,7 +55,7 @@ def render(trajectory_path: Path, output: Path) -> None:
             SqliteStore(path=folder / "recording.db", read_only=True) as store,
             mujoco.Renderer(model, height=480, width=640) as renderer,
         ):
-            for record in store.streams["tracking"]:
+            for record in store.streams[stream or manifest.get("recording_stream", "tracking")]:
                 row = record.data
                 if row["frame"] % 2:
                     continue
@@ -65,7 +65,8 @@ def render(trajectory_path: Path, output: Path) -> None:
                 mujoco.mj_forward(model, data)
                 renderer.update_scene(data, camera=camera)
                 # Pink markers are requested wrist positions in the recorded world frame.
-                for position in row["reference_keypoints"][4:6]:
+                reference = row["reference_keypoints"]
+                for position in reference[4:6] if reference is not None else ():
                     geom = renderer.scene.geoms[renderer.scene.ngeom]
                     mujoco.mjv_initGeom(
                         geom,
@@ -96,6 +97,16 @@ def render(trajectory_path: Path, output: Path) -> None:
                     (255, 255, 255),
                     1,
                 )
+                if "stage" in row:
+                    cv2.putText(
+                        pixels,
+                        f"{row['stage']}: {row['failure'] or (row['arrival_result'] or {}).get('reason', 'preparing')}",
+                        (12, 68),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.4,
+                        (255, 255, 255),
+                        1,
+                    )
                 writer.write(pixels)
                 count += 1
     finally:
@@ -108,6 +119,7 @@ def render(trajectory_path: Path, output: Path) -> None:
                 "fps": 25,
                 "kind": "saved-state review, not live cameras or task success",
                 "reference_mode": manifest.get("reference_mode", "dense"),
+                "recording_stream": stream or manifest.get("recording_stream", "tracking"),
                 "renderer": "MuJoCo classic with display-only light normalization; some material textures differ from Filament",
             },
             indent=2,
@@ -120,5 +132,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trajectory", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--stream", help="Override the manifest's recorded state stream")
     arguments = parser.parse_args()
-    render(arguments.trajectory, arguments.output)
+    render(arguments.trajectory, arguments.output, stream=arguments.stream)
