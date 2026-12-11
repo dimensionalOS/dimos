@@ -40,6 +40,12 @@ from dimos.robot.manipulators.openyam.joints import (
 )
 from dimos.utils.data import LfsPath
 
+OPENYAM_POLICY_TCP = "arm_tcp"
+OPENYAM_POLICY_MODEL_URI = (
+    "hf://DimOSHF/checkpoints@ff7f4c99ea898476e83051dc0c92ec070317fa2f/openyam/policy_n53_20k.onnx"
+)
+OPENYAM_POLICY_MODEL_SHA256 = "a1738e266b4188ea13fdffe8b9b394546e93a47345c5f6c232977bc790d69e91"
+
 OPENYAM_HOME_JOINTS = [0.0, 1.047, 1.047, 0.0, 0.0, 0.0]
 OPENYAM_DESCRIPTION_SOURCE = RobotDescriptionSource(
     url="https://github.com/dimensionalOS/dim_description",

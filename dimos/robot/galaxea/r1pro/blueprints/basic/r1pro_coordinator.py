@@ -66,6 +66,7 @@ from dimos.robot.galaxea.r1pro.head_cameras import (
 from dimos.robot.galaxea.r1pro.lio import R1ProLio, R1ProLioConfig, R1ProPointLio
 from dimos.visualization.rerun.bridge import RerunBridgeModule
 from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
+from dimos.visualization.vis_module import require_rerun
 
 
 class R1ProCoordinator(ControlCoordinator):
@@ -163,6 +164,7 @@ rerun_config = {
 
 def r1pro_visualization() -> Blueprint | MetaBlueprint:
     if global_config.viewer == "rerun":
+        require_rerun()
         return autoconnect(
             RerunBridgeModule.blueprint(**rerun_config),
             RerunWebSocketServer.blueprint(),
