@@ -1,0 +1,122 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Render a saved tracker trajectory; no inference, physics advance or robot IO."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import cv2
+import mujoco
+import numpy as np
+
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.sim2.mujoco.filament_native import normalize_legacy_lights
+
+
+def render(trajectory_path: Path, output: Path) -> None:
+    trajectory = json.loads(trajectory_path.read_text())
+    folder = Path(trajectory["steps"][-1]["extra"]["request"]).parent
+    manifest = json.loads((folder / "manifest.json").read_text())
+    with (folder / "plant.mjb").open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != manifest["plant_sha256"]:
+            raise ValueError("Recorded plant checksum mismatch")
+    model = mujoco.MjModel.from_binary_path(str(folder / "plant.mjb"))
+    data = mujoco.MjData(model)
+    # Display-only normalization for the classic review renderer. Live cameras
+    # use Filament; this does not change the recorded physics or sensor images.
+    normalize_legacy_lights(model)
+    model.vis.global_.offwidth, model.vis.global_.offheight = 640, 480
+    model.vis.headlight.active = 1
+    model.vis.headlight.diffuse[:] = 0.6
+    camera = mujoco.MjvCamera()
+    camera.distance, camera.azimuth, camera.elevation = 2.3, 20, -15
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(output), cv2.VideoWriter.fourcc(*"mp4v"), 25, (640, 480))
+    if not writer.isOpened():
+        writer.release()
+        raise RuntimeError(f"Cannot write {output}")
+    count = 0
+    try:
+        with (
+            SqliteStore(path=folder / "recording.db", read_only=True) as store,
+            mujoco.Renderer(model, height=480, width=640) as renderer,
+        ):
+            for record in store.streams["tracking"]:
+                row = record.data
+                if row["frame"] % 2:
+                    continue
+                if count == 0:
+                    camera.lookat[:] = row["pose"][:3]
+                data.qpos[:], data.qvel[:], data.time = row["qpos"], row["qvel"], row["sim_time"]
+                mujoco.mj_forward(model, data)
+                renderer.update_scene(data, camera=camera)
+                # Pink markers are requested wrist positions in the recorded world frame.
+                for position in row["reference_keypoints"][4:6]:
+                    geom = renderer.scene.geoms[renderer.scene.ngeom]
+                    mujoco.mjv_initGeom(
+                        geom,
+                        mujoco.mjtGeom.mjGEOM_SPHERE,
+                        np.full(3, 0.02),
+                        np.asarray(position),
+                        np.eye(3).ravel(),
+                        np.array([1, 0.1, 0.8, 0.8]),
+                    )
+                    renderer.scene.ngeom += 1
+                pixels = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
+                cv2.putText(
+                    pixels,
+                    f"{manifest['policy']}  t={row['sim_time']:.2f}s",
+                    (12, 24),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55,
+                    (255, 255, 255),
+                    1,
+                )
+                cv2.putText(
+                    pixels,
+                    "Saved-state replay; pink = wrist targets",
+                    (12, 46),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45,
+                    (255, 255, 255),
+                    1,
+                )
+                writer.write(pixels)
+                count += 1
+    finally:
+        writer.release()
+    output.with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "trajectory": str(trajectory_path.resolve()),
+                "frames": count,
+                "fps": 25,
+                "kind": "saved-state review, not live cameras or task success",
+                "renderer": "MuJoCo classic with display-only light normalization; some material textures differ from Filament",
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("trajectory", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    arguments = parser.parse_args()
+    render(arguments.trajectory, arguments.output)

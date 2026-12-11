@@ -63,7 +63,9 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
         "",
         "Offline physics; no live camera, operator, tote-contact or real-time acceptance. "
         "All policies use the same Model15/Dex apartment plant, reference and seeds, "
-        "with their own trained gains/history. This is not a general stability ranking.",
+        "with their own trained gains/history. Both Global models receive simulator-truth "
+        "root state; the SuperOdom model name does not mean an estimated localizer ran. "
+        "This is not a general stability ranking or a verified held-out motion set.",
         "",
         "Errors below are means of per-trial RMSE; speed is the worst trial peak. "
         "The JSON retains every trial, error, threshold, model/plant hash and artifact path. "

@@ -18,9 +18,10 @@ python -m dimos.evals.environments.g1_tracking
 ```
 
 The reference installer pins an upstream Git revision and SHA256; evaluation never
-downloads weights or motions. Scene assets currently follow the existing
-`kitchen_living` scene configuration; packaging that authored apartment is still an
-integration dependency. A saved world from an earlier live run is not required.
+downloads weights or motions. Scene assets use the existing `kitchen_living` scene
+and normal DimOS LFS archive; no absolute authoring-checkout path or saved world
+from an earlier live run is required. Upstream ownership of the authoring sources
+remains separate from the packaged runtime asset.
 
 Run the identical three-seed suite for each desired policy:
 
@@ -35,6 +36,9 @@ Other values are `sonic`, `humanoid_gpt`, `holosoma_global_mocap` and
 choices still use their original plant. This comparison therefore measures a
 specific shared plant/reference contract; it does not rank general stability or
 replace each policy's deployment qualification.
+Both Global configurations receive simulator-truth root state. Selecting the
+SuperOdom checkpoint does not run an estimated localization source in this suite.
+The public upstream motion is not asserted to be held out from policy training.
 
 Each policy retains its own trained gains/history. HGPT consumes matched dense
 poses without its clip low-pass filter; SONIC uses joint-based encoder mode 0;
@@ -80,6 +84,15 @@ python -m dimos.evals.reports.g1_tracking /path/to/run-one /path/to/run-two \
 ```
 
 The output contains the trial-level JSON, a Markdown table and an SVG figure.
+Render a case's saved full state without rerunning inference:
+
+```bash
+python -m dimos.evals.reports.g1_tracking_video /path/to/case/trajectory.json \
+  --output /path/to/review.mp4
+```
+
+Pink markers show requested wrist positions. This review uses MuJoCo's classic
+renderer with display lighting; some materials differ from the live Filament cameras.
 Report baseline and root-delay runs separately to keep the conditions clear.
 Keep failed trials and infrastructure errors. Three nearby initial states on one
 motion are a narrow comparison, not a population reliability estimate.

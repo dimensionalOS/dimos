@@ -222,6 +222,7 @@ class TrackingEnvironment(Environment):
             "scene": "kitchen_living",
             "composition": "unitree-g1-sonic-wbc",
             "plant": "model15",
+            "root_measurement_source": "simulator_truth",
             "scene_sha256": hashlib.sha256(world.usd.encode()).hexdigest(),
             "plant_sha256": sha256(model_path),
             "motion_sha256": sha256(motion.path),
