@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-from dimos_lcm.control_msgs import DynamicJointState
 import pytest
 
 from dimos.control._control_test_helpers import fake_arm_model
@@ -31,6 +30,7 @@ from dimos.control.contract.convert import (
 from dimos.control.contract.keys import Interface
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 

@@ -17,12 +17,12 @@
 from dataclasses import dataclass
 from typing import Any
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition

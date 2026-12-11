@@ -42,7 +42,7 @@ from dimos.msgs.std_msgs.String import String
 from dimos.protocol.tf.tf import TF
 from dimos.robot.assets.client import materialize_scene
 from dimos.robot.assets.git_cache import DEFAULT_ROBOT_ASSET_CACHE_ROOT, GitAssetCache
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.robot.assets.model import RobotModel, UsdDescription
 from dimos.robot.assets.usd_utils.frames import usd_frame_names
 from dimos.robot.assets.usd_utils.pxr import load_pxr
 from dimos.robot.galaxea.r1pro.config import R1PRO_MODEL
@@ -1004,7 +1004,7 @@ def Xform "robot" {
     }
 }
 """)
-    module = make_manager(model=UsdModel.from_file(source), tf_renames={"base": "renamed"})
+    module = make_manager(model=UsdDescription.from_file(source), tf_renames={"base": "renamed"})
     published = _scene(module)
     local = materialize_scene(
         published, lambda name: _asset(module, name), cache=tmp_path / "reader"
@@ -1692,7 +1692,7 @@ def scene_file(tmp_path: Path) -> Path:
 
 def test_a_usd_model_is_served_as_it_is(scene_file: Path) -> None:
     pytest.importorskip("pxr")
-    module = UsdManager(model=UsdModel.from_file(scene_file))
+    module = UsdManager(model=UsdDescription.from_file(scene_file))
     try:
         root, usd = module.get_usd()
 
@@ -1706,7 +1706,7 @@ def test_a_usd_model_serves_the_files_its_layer_names(scene_file: Path) -> None:
     pytest.importorskip("pxr")
     (scene_file.parent / "meshes").mkdir()
     (scene_file.parent / "meshes" / "table.stl").write_bytes(b"stl bytes")
-    module = UsdManager(model=UsdModel.from_file(scene_file))
+    module = UsdManager(model=UsdDescription.from_file(scene_file))
     try:
         sent: list[File] = []
         module.file_info.publish = sent.append  # type: ignore[method-assign]
@@ -1720,7 +1720,7 @@ def test_a_usd_model_serves_the_files_its_layer_names(scene_file: Path) -> None:
 
 def test_a_usd_model_poses_its_own_frames_on_tf(scene_file: Path) -> None:
     pytest.importorskip("pxr")
-    module = UsdManager(model=UsdModel.from_file(scene_file))
+    module = UsdManager(model=UsdDescription.from_file(scene_file))
     try:
         posed = module.joint_transforms(JointState(ts=1.0, name=["shoulder"], position=[1.0]))
 
@@ -1731,7 +1731,7 @@ def test_a_usd_model_poses_its_own_frames_on_tf(scene_file: Path) -> None:
 
 def test_a_usd_model_is_renamed(scene_file: Path) -> None:
     pytest.importorskip("pxr")
-    module = UsdManager(model=UsdModel.from_file(scene_file), tf_renames={"table": "desk"})
+    module = UsdManager(model=UsdDescription.from_file(scene_file), tf_renames={"table": "desk"})
     try:
         usd = module.get_usd()[USD]
 
@@ -1742,7 +1742,7 @@ def test_a_usd_model_is_renamed(scene_file: Path) -> None:
 
 def test_point_clearing_converts_a_usd_model_back_to_urdf(scene_file: Path) -> None:
     pytest.importorskip("pxr")
-    module = UsdManagerPointClearing(model=UsdModel.from_file(scene_file))
+    module = UsdManagerPointClearing(model=UsdDescription.from_file(scene_file))
     try:
         description = module._filter_description()
 
@@ -1783,7 +1783,7 @@ def test_point_clearing_resolves_a_usd_models_meshes_before_the_filter(tmp_path:
     scene = tmp_path / "robot.usda"
     scene.write_text(RobotModel.from_file(urdf).to_usd().usd)
 
-    module = UsdManagerPointClearing(model=UsdModel.from_file(scene))
+    module = UsdManagerPointClearing(model=UsdDescription.from_file(scene))
     try:
         named = re.findall(r'filename="([^"]+)"', module._filter_description().xml)
     finally:
@@ -1806,7 +1806,7 @@ def test_point_clearing_hands_over_the_urdf_it_already_has(tmp_path: Path) -> No
 
 def test_a_usd_model_wants_a_usd_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="RobotModel.from_file"):
-        UsdModel.from_file(tmp_path / "robot.urdf")
+        UsdDescription.from_file(tmp_path / "robot.urdf")
 
 
 def test_a_manager_needs_no_usd_until_a_layer_is_asked_for(
@@ -1856,7 +1856,7 @@ def test_a_usd_native_robot_cuts_itself_out_of_its_own_cloud(tmp_path: Path) -> 
     scene = tmp_path / "robot.usda"
     scene.write_text(RobotModel.from_file(urdf).to_usd().usd)
 
-    module = UsdManagerPointClearing(model=UsdModel.from_file(scene), tf_tolerance_s=0.0)
+    module = UsdManagerPointClearing(model=UsdDescription.from_file(scene), tf_tolerance_s=0.0)
     try:
         cast("dict[str, Any]", module.__dict__)["_tf"] = TF()
         _place_arm(module, (0.0, 0.0, 0.0), 1.0)
@@ -1877,7 +1877,7 @@ def test_usd_scene_serves_robot_urdf_and_its_mesh_without_replacing_scene(tmp_pa
     scene = tmp_path / "scene.usda"
     scene.write_text('#usda 1.0\ndef Xform "room" {}\n')
     module = UsdManager(
-        model=UsdModel.from_file(scene),
+        model=UsdDescription.from_file(scene),
         render_model=RobotModel.from_file(urdf),
         publish_joint_tf=False,
     )

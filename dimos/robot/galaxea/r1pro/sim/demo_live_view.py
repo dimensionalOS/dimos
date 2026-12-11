@@ -24,19 +24,19 @@ commands; closing this window leaves the simulator and operator input running.
 import threading
 import time
 
-from dimos_lcm.sim_msgs import WorldState
 import mujoco
 import mujoco.viewer
 
 from dimos.core.transport import ZenohTransport
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.galaxea.r1pro.sim.config import SCENE
 from dimos.sim2.physics.mujoco import MujocoBackend
 
 
 def main() -> None:
     backend = MujocoBackend()
-    backend.load(UsdModel.from_file(SCENE), 5_000_000)
+    backend.load(UsdDescription.from_file(SCENE), 5_000_000)
     model, data = backend.model, backend.data
     root_name = "r1pro/base_link"
     root_joint = model.body(root_name).jntadr[0]

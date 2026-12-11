@@ -35,7 +35,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.assets.model import JointDescription, RobotModel, UsdModel
+from dimos.robot.assets.model import JointDescription, RobotModel, UsdDescription
 from dimos.robot.assets.usd_utils.assets import (
     describe_unopenable_assets,
     is_published_asset,
@@ -78,8 +78,8 @@ def _world_model() -> RobotModel:
     return RobotModel.from_root_link(WORLD_LINK, name=WORLD_LINK)
 
 
-def _as_usd(model: RobotModel | UsdModel) -> UsdModel:
-    return model if isinstance(model, UsdModel) else model.to_usd()
+def _as_usd(model: RobotModel | UsdDescription) -> UsdDescription:
+    return model if isinstance(model, UsdDescription) else model.to_usd()
 
 
 ASSET_ROOT, USD = 0, 1
@@ -163,7 +163,7 @@ class Mount:
 
 
 class UsdManagerConfig(ModuleConfig):
-    model: RobotModel | UsdModel | None = None
+    model: RobotModel | UsdDescription | None = None
     # Optional URDF visual description for clients that cannot render a USD scene.
     # It does not replace the scene or publish a second set of transforms.
     render_model: RobotModel | None = None
@@ -190,7 +190,7 @@ class UsdManagerConfig(ModuleConfig):
             return value
         path = Path(value).expanduser()
         if path.suffix in (".usd", ".usda"):
-            return UsdModel.from_file(path)
+            return UsdDescription.from_file(path)
         return RobotModel.from_file(path)
 
     @field_validator("mounts", mode="before")

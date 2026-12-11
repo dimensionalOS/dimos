@@ -18,13 +18,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from dimos_lcm.geometry_msgs import Pose
 import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 import trimesh
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.geometry.poses import pose_array
 
@@ -56,7 +56,7 @@ class Visual:
 
 
 def export_visuals(
-    scene: UsdModel,
+    scene: UsdDescription,
     authored_bodies: tuple[str, ...],
     native_visuals: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], list[Visual], set[str]]:

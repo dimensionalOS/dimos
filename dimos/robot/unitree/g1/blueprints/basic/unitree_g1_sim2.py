@@ -19,7 +19,7 @@ from functools import partial
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.lidar.livox.module import mid360_usd
 from dimos.mapping.voxels.module import VoxelGridMapper
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.unitree.g1.sim2_policy import JOINTS, G1PolicyModule
 from dimos.robot.usd_manager import UsdManager
 from dimos.sim2.module import SimModule
@@ -61,14 +61,14 @@ _lidar = SimLidarModule.blueprint(
     scene_manager="scene",
     sensor=LIDAR,
     raycaster=MujocoRaycaster,
-    model=UsdModel.from_layer(mid360_usd(LIDAR.frame_id, "g1/mid360_imu")),
+    model=UsdDescription.from_layer(mid360_usd(LIDAR.frame_id, "g1/mid360_imu")),
 ).remappings([(SimLidarModule, "lidar", "lidar_raw")])
 
 
 _scene = UsdManager.blueprint(
     publish_joint_tf=False,
     instance_name="scene",
-    model=UsdModel.from_file(LfsPath("sim2_g1_usd/world.usda")),
+    model=UsdDescription.from_file(LfsPath("sim2_g1_usd/world.usda")),
     mounts={
         "g1/imu_mount": _imu,
         "g1/camera_mount": _camera,

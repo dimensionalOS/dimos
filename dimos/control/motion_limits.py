@@ -23,7 +23,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import Field, model_validator
 
-from dimos.control.task import ControlMode, JointImpedance
+from dimos.control.task import ControlMode, MotorCommand
 from dimos.protocol.service.spec import BaseConfig
 from dimos.spec.utils import Spec
 
@@ -97,10 +97,10 @@ class MotionLimiter:
 
     def apply(
         self,
-        commands: Mapping[str, tuple[float | JointImpedance, ControlMode, str]],
+        commands: Mapping[str, tuple[float | MotorCommand, ControlMode, str]],
         measured: dict[str, float],
         dt: float,
-    ) -> dict[str, tuple[float | JointImpedance, ControlMode, str]]:
+    ) -> dict[str, tuple[float | MotorCommand, ControlMode, str]]:
         with self._lock:
             result = dict(commands)
             active = set()
@@ -121,7 +121,7 @@ class MotionLimiter:
                 if group_name is None:
                     continue
                 rate = self._groups[group_name].rate
-                if isinstance(desired, JointImpedance):
+                if isinstance(desired, MotorCommand):
                     reading = measured.get(joint)
                     if reading is None or not math.isfinite(reading):
                         result.pop(joint)

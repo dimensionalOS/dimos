@@ -16,7 +16,7 @@
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.usd_manager import UsdManager
 from dimos.sim2.module import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -45,7 +45,7 @@ _imu = SimImuModule.blueprint(instance_name="imu", sensor=ImuConfig("imu", orien
 _scene = UsdManager.blueprint(
     publish_joint_tf=False,
     instance_name="scene",
-    model=UsdModel.from_file(DIMOS_PROJECT_ROOT / "assets/sim2_basic/scene.usda"),
+    model=UsdDescription.from_file(DIMOS_PROJECT_ROOT / "assets/sim2_basic/scene.usda"),
     mounts={"camera_mount": _camera, "lidar_mount": _lidar, "imu_mount": _imu},
 )
 

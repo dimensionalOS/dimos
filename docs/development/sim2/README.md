@@ -33,7 +33,7 @@ sim2/
 
 ## WorldState
 
-The generated `dimos_lcm.sim_msgs.WorldState` is one complete acquisition:
+The generated `dimos.msgs.raw.sim_msgs.WorldState` is one complete acquisition:
 
 ```text
 header: SampleHeader
@@ -60,8 +60,8 @@ the property and its agreed payload format. Each value contains one CBOR item; `
 is unique. Unknown optional extensions may be ignored. Required consumers must
 check their key, payload and availability. Typed physics and control fields remain outside CBOR.
 
-See the companion dimos-lcm draft for exact array-count fields and generated
-bindings. Sensor and TF messages retain their existing std_msgs.Header wire formats.
+See dimos/messages/sim_msgs/ and dimos/messages/control_msgs/ for exact array-count
+fields. Sensor and TF messages retain their existing std_msgs.Header wire formats.
 SampleHeader is used only by the Sim2 WorldState and ActionCommand contracts.
 
 ## Calls and ports
@@ -75,7 +75,7 @@ There is no Python `Instance`/`Drive` ledger or `robot_models` shared-config del
 Physics, camera and lidar use `scene_manager=...`, call `get_scene()`, then fetch
 referenced files through `get_asset(name)`. The common client checks declared content
 hashes and stores relative, content-addressed filenames so readers get the same
-scene revision in different cache directories. `scene=UsdModel(...)` selects a local
+scene revision in different cache directories. `scene=UsdDescription(...)` selects a local
 USD instead. An encoder observes existing joints and adds no physical subtree.
 
 MuJoCo 4.0's native USD importer reads the composed USD directly. Install the
@@ -102,7 +102,7 @@ complete snapshot between physics steps. Only the owner accesses native dynamics
 
 ```text
 # PhysicsBackend; all reads return detached records owned by the caller.
-load(scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float]) -> None
+load(scene: UsdDescription, dt_ns: int, gravity_world: tuple[float, float, float]) -> None
 read_bodies() -> list[BodyState]
 read_joints(joint_ids: tuple[str, ...]) -> JointState
 read_cbor_observations() -> list[CborObservation]
@@ -256,8 +256,7 @@ The integration keeps Pim's `SimModule`, `PhysicsBackend`, `WorldState`,
 `ActionCommand` and independent sensor modules. Jeff's asset serving and composition
 RPCs supply the same composed USD to physics and geometric sensors. The old
 `robot_models()` bypass, `Instance` and `Drive` descriptions are removed.
-The companion [dimos-lcm #31](https://github.com/dimensionalOS/dimos-lcm/pull/31)
-owns the schemas and generated codecs.
+The schemas live in dimos/messages; dimos.msgs.raw is generated from them at install.
 
 | PR | Review scope |
 | --- | --- |

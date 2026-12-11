@@ -14,18 +14,18 @@
 
 """Generic geometry queries. No scan pattern, device model or physics step."""
 
-from dimos_lcm.sim_msgs import WorldState
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 
 
 class MujocoRaycaster:
-    def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
+    def load(self, scene: UsdDescription, excluded_bodies: tuple[str, ...] = ()) -> None:
         self.geometry = MujocoGeometry(build_scene(scene, kinematic=True).compile(), scene.revision)
         self.geometry.select_surfaces(excluded_bodies)
         self._groups = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)

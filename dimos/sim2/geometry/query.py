@@ -14,10 +14,10 @@
 
 """MuJoCo geometry-only adapter shared by native render and ray queries."""
 
-from dimos_lcm.sim_msgs import WorldState
 import mujoco
 import numpy as np
 
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.sim2.geometry.poses import pose_array, poses_by_id
 
 

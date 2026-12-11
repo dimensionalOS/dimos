@@ -22,12 +22,12 @@ import tempfile
 from dimos.constants import CACHE_DIR
 from dimos.core.rpc_client import RPCClient
 from dimos.protocol.rpc.spec import RPCSpec
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.assets import asset_attributes, asset_hash, resolve_usd_assets
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 
 
-def fetch_scene(remote_name: str, rpc: RPCSpec) -> UsdModel:
+def fetch_scene(remote_name: str, rpc: RPCSpec) -> UsdDescription:
     client = RPCClient(None, None, remote_name, {"get_scene", "get_asset"}, rpc=rpc)
     try:
         answer = client.get_scene([])
@@ -44,7 +44,7 @@ def fetch_scene(remote_name: str, rpc: RPCSpec) -> UsdModel:
 
 def materialize_scene(
     usd: str, fetch: Callable[[str], bytes], *, cache: Path | None = None
-) -> UsdModel:
+) -> UsdDescription:
     """Use content-addressed, relative filenames so every reader gets the same revision."""
     cache = cache if cache is not None else Path(CACHE_DIR) / "usd"
     cache.mkdir(parents=True, exist_ok=True)
@@ -89,7 +89,7 @@ def materialize_scene(
     text = str(layer.ExportToString())
     path = cache / (hashlib.sha256(text.encode()).hexdigest() + ".usda")
     _write(path, text.encode())
-    return UsdModel.from_file(path)
+    return UsdDescription.from_file(path)
 
 
 def _write(path: Path, data: bytes) -> None:

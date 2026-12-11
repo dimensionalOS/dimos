@@ -23,9 +23,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand, JointCommand
-from dimos_lcm.std_msgs import Header, Time
 import numpy as np
 
 from dimos.control.components import make_humanoid_joints
@@ -42,6 +39,11 @@ from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
 from dimos.hardware.whole_body.spec import IMUState
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.description import SceneConfig

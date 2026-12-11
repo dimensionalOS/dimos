@@ -128,7 +128,7 @@ class JointImpedanceTask(BaseControlTask):
         self._name = name
         self._joint_names = joints
         self._claim = ResourceClaim(
-            frozenset(joints), priority=priority, mode=ControlMode.IMPEDANCE
+            frozenset(joints), priority=priority, mode=ControlMode.MOTOR_COMMAND
         )
         self._stiffness = {joint: params.stiffness[joint] for joint in joints}
         self._damping = {joint: params.damping[joint] for joint in joints}
@@ -198,7 +198,7 @@ class JointImpedanceTask(BaseControlTask):
             velocities=velocities,
             stiffness=[self._stiffness[name] for name in names],
             damping=[self._damping[name] for name in names],
-            mode=ControlMode.IMPEDANCE,
+            mode=ControlMode.MOTOR_COMMAND,
         )
 
     def on_joint_command(self, msg: JointState, t_now: float) -> bool:

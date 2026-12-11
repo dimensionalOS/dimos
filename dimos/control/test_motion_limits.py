@@ -19,7 +19,7 @@ import math
 import pytest
 
 from dimos.control.motion_limits import MotionGroup, MotionLimiter
-from dimos.control.task import ControlMode, JointImpedance
+from dimos.control.task import ControlMode, MotorCommand
 
 
 @pytest.fixture
@@ -87,8 +87,8 @@ def test_coordinated_group_preserves_relative_joint_step():
 @pytest.mark.parametrize("previous", [0.0, 0.89, 0.93])
 def test_external_deflection_does_not_reverse_or_amplify_the_limited_spring(limiter, previous):
     limiter.commit({"joint": previous})
-    spring = JointImpedance(0.91, 0.7, None, 45.0, 6.0)
+    spring = MotorCommand(0.91, 0.7, None, 45.0, 6.0)
     ((command, _, _),) = limiter.apply(
-        {"joint": (spring, ControlMode.IMPEDANCE, "leader")}, {"joint": 0.9}, 0.01
+        {"joint": (spring, ControlMode.MOTOR_COMMAND, "leader")}, {"joint": 0.9}, 0.01
     ).values()
     assert command == spring._replace(position=0.9, velocity=0.0)

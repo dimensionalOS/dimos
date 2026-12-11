@@ -168,8 +168,9 @@ integration are not prerequisites. The model uses a separate
 
 This is a draft integration branch targeting main. Before making a small
 mergeable feature PR, land the CC, Krishna and sim2 dependencies, then carry
-the JoyLo-specific commits onto their merged versions. The inherited sim2
-`dimos-lcm` Git pin remains necessary for its simulation message types.
+the JoyLo-specific commits onto their merged versions. The sim2 message types
+(common_msgs.SampleHeader, control_msgs.ActionCommand/CborCommand, sim_msgs.*)
+are defined in dimos/messages.
 
 ## Control path
 

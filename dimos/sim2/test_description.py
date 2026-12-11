@@ -15,14 +15,14 @@
 from pydantic import ValidationError
 import pytest
 
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.usd_manager import Mount, UsdManager
 from dimos.sim2.description import SceneConfig
 
 
 @pytest.fixture
 def scene():
-    return UsdModel.from_layer('#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {}\n')
+    return UsdDescription.from_layer('#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {}\n')
 
 
 def test_scene_selection_survives_config_serialization(scene):

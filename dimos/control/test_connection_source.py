@@ -29,7 +29,7 @@ from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.convert import dynamic_joint_state_to_values
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import PD_INTERFACES, movable_joints
-from dimos.control.task import ControlMode, JointImpedance
+from dimos.control.task import ControlMode, MotorCommand
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -268,9 +268,9 @@ def test_a_task_driving_a_joint_in_a_way_it_does_not_accept_raises() -> None:
 
     with pytest.raises(ValueError, match="velocity"):
         source.command({J1: (0.2, ControlMode.VELOCITY)})
-    impedance = JointImpedance(position=0.2, velocity=None, effort=None, stiffness=10, damping=None)
-    with pytest.raises(ValueError, match="takes no IMPEDANCE command"):
-        source.command({J1: (impedance, ControlMode.IMPEDANCE)})
+    motor = MotorCommand(position=0.2, velocity=None, effort=None, stiffness=10, damping=None)
+    with pytest.raises(ValueError, match="takes no MOTOR_COMMAND output"):
+        source.command({J1: (motor, ControlMode.MOTOR_COMMAND)})
 
 
 def test_each_kind_of_command_goes_to_its_own_port() -> None:
@@ -306,11 +306,9 @@ def test_a_motor_command_goes_out_whole_in_one_message() -> None:
     )
     source.on_message("joint_state", JointState(name=[J1, GRIPPER], position=[0.3, 0.05]))
     source.command({})
-    impedance = JointImpedance(
-        position=1.5, velocity=None, effort=80.0, stiffness=70.0, damping=1.0
-    )
+    impedance = MotorCommand(position=1.5, velocity=None, effort=80.0, stiffness=70.0, damping=1.0)
 
-    values = source.command({J1: (impedance, ControlMode.IMPEDANCE)})
+    values = source.command({J1: (impedance, ControlMode.MOTOR_COMMAND)})
     (message,) = source.command_messages(values, ts=1.0)
 
     assert message.port == "motor_command"

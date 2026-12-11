@@ -22,13 +22,13 @@ from pathlib import Path
 import mujoco
 
 from dimos.robot.assets.client import materialize_scene
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 
 
 def build_scene(
-    scene: UsdModel,
+    scene: UsdDescription,
     dt_ns: int = 2_000_000,
     *,
     kinematic: bool = False,
@@ -110,7 +110,7 @@ def build_scene(
     return spec
 
 
-def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
+def _bind_names(spec: mujoco.MjSpec, scene: UsdDescription) -> None:
     """Bind native prim paths to the exact frame IDs published by UsdManager."""
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(str(scene.source_path))
@@ -145,7 +145,7 @@ def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
 
 
 def compile_scene(
-    scene: UsdModel,
+    scene: UsdDescription,
     dt_ns: int = 2_000_000,
     *,
     gravity_world: tuple[float, float, float] = (0, 0, -9.81),

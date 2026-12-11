@@ -19,22 +19,32 @@ once. Fixed bodies remain addressable by UsdManager's frame IDs, including
 massless sensor frames.
 """
 
-from dimos_lcm.control_msgs import CborCommand, JointCommand
-from dimos_lcm.geometry_msgs import Accel, Point, Pose, Quaternion, Twist, Vector3
-from dimos_lcm.sensor_msgs import JointState
-from dimos_lcm.sim_msgs import BodyState, CborObservation
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.geometry_msgs.Accel import Accel
+from dimos.msgs.raw.geometry_msgs.Point import Point
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.sim_msgs.BodyState import BodyState
+from dimos.msgs.raw.sim_msgs.CborObservation import CborObservation
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.drives import usd_drives
 from dimos.sim2.geometry.mujoco import compile_scene
 
 
 class MujocoBackend:
     def load(
-        self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
+        self,
+        scene: UsdDescription,
+        dt_ns: int,
+        gravity_world: tuple[float, float, float] = (0, 0, -9.81),
     ) -> None:
         self.model = compile_scene(scene, dt_ns, gravity_world=gravity_world)
         self.model.opt.noslip_iterations = 2

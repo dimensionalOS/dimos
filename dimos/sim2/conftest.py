@@ -26,16 +26,18 @@ from pathlib import Path
 import uuid
 import xml.etree.ElementTree as ET
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand, JointCommand
-from dimos_lcm.sim_msgs import WorldState
-from dimos_lcm.std_msgs import Header, Time
 import pytest
 import reactivex as rx
 from reactivex.testing import TestScheduler
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.robot.assets.model import RobotModel, UsdDescription
 from dimos.robot.assets.usd_utils.drives import usd_with_drives
 from dimos.robot.assets.usd_utils.layers import graft_usd
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
@@ -118,7 +120,7 @@ def _door_urdf() -> ET.Element:
 
 
 @pytest.fixture
-def world(tmp_path: Path) -> UsdModel:
+def world(tmp_path: Path) -> UsdDescription:
     pusher_path, door_path, box_path = (
         tmp_path / name for name in ("pusher.urdf", "door.urdf", "box.urdf")
     )
@@ -216,7 +218,7 @@ def world(tmp_path: Path) -> UsdModel:
     light = stage.DefinePrim("/world/light", "DistantLight")
     light.CreateAttribute("inputs:intensity", pxr.Sdf.ValueTypeNames.Float).Set(1.0)
     pxr.UsdGeom.Xformable(light).AddRotateXYZOp().Set((-25, -30, 0))
-    return UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
+    return UsdDescription.from_layer(str(stage.GetRootLayer().ExportToString()))
 
 
 @pytest.fixture

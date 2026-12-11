@@ -21,7 +21,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.control_msgs import DynamicJointState
 import numpy as np
 from pydantic import Field, model_validator
 from reactivex.disposable import Disposable
@@ -33,6 +32,7 @@ from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import PD_INTERFACES, movable_joints
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import JointDescription, RobotModel
 

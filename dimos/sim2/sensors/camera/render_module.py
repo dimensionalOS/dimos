@@ -18,17 +18,17 @@ from collections.abc import Callable
 import time
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Transport
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.camera.module import _SimCameraDevice
@@ -100,7 +100,7 @@ class CameraRenderModule(_PoseSensorModule):
                 if transport is not None:
                     self.register_disposable(Disposable(transport.stop))
 
-    def open_sensor(self, scene: UsdModel) -> None:
+    def open_sensor(self, scene: UsdDescription) -> None:
         self.renderer = self.config.renderer()
         try:
             self.renderer.load(scene, tuple(self._cameras.values()))

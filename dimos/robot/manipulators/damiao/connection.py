@@ -20,8 +20,8 @@ translates streams into targets, publishes readings at a fixed rate, and
 latches a fault when feedback breaks.
 
 At connect it applies each arm's saved calibration file
-(``DamiaoConnectionConfig.calibration``): the file's gains and fitted link
-masses. A file that does not load or fit the robot makes connect raise.
+(``DamiaoConnectionConfig.calibration``) through
+:class:`~dimos.control.calibration.arm_files.CalibrationFiles`.
 ``get_config`` reports how each arm is driven; with ``config_writes`` on
 (calibration blueprints only) ``set_config`` changes gains live or saves them,
 with fitted masses, to each arm's file. Every halt (the deadman, a failed
@@ -32,66 +32,32 @@ it is.
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import hashlib
-from pathlib import Path
 import threading
 import time
 from typing import Any, ClassVar
 import uuid
 
-from dimos_lcm.control_msgs import DynamicJointState
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, model_validator
 from reactivex.disposable import Disposable
 from typing_extensions import Self
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
-from dimos.control.calibration._inertial import LinkInertial
-from dimos.control.calibration.schema import (
-    ARMS_STATE_DIR,
-    AppliedFile,
-    ArmCalibration,
-    ArmCalibrationError,
-    ArmConfigPatch,
-    ArmConfigState,
-    JointGains,
-    RobotModelRef,
-    calibration_file,
-    calibration_path,
-    calibration_text,
-    check_arm_fits,
-    load_calibration,
-    merge_patch,
-    save_calibration,
-    to_inertial_overrides,
-)
-from dimos.control.calibration.spec import model_name, model_sha256
+from dimos.control.calibration.arm_files import CalibrationFiles
 from dimos.control.connection.connection_module import ConnectionConfig, ConnectionModule, Values
 from dimos.control.contract.convert import dynamic_joint_state_to_values, joint_state_to_values
 from dimos.control.contract.keys import Interface, Key
 from dimos.control.contract.limits import PD_INTERFACES, limits as limits_of, movable_joints
+from dimos.control.mit.arm import ArmReading, Impedance
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.damiao.arm import (
-    MIT_KD_MAX,
-    MIT_KP_MAX,
-    ArmReading,
-    DamiaoArm,
-    Impedance,
-    check_mit_gains,
-)
+from dimos.robot.manipulators.damiao.arm import DamiaoArm
 from dimos.robot.manipulators.damiao.robot import DamiaoRobot
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-#: Where "auto" looks for each arm's calibration, ``<root>/<arm_id>/calibration.json``.
-#: Read at every load, so tests can point it at a scratch directory.
-CALIBRATION_ROOT: Path = ARMS_STATE_DIR
 
 
 def zero_stiffness_joints(robot: DamiaoRobot, *, teach: bool, source: str = "arm") -> list[str]:
@@ -146,17 +112,6 @@ class DamiaoConnectionConfig(ConnectionConfig):
         return self
 
 
-@dataclass(frozen=True, slots=True)
-class _ArmFile:
-    """One arm's calibration file, read and checked against the robot."""
-
-    path: Path
-    calibration: ArmCalibration
-    gains: dict[str, tuple[float, float]]
-    links: dict[str, LinkInertial]
-    sha256: str
-
-
 class DamiaoConnection(ConnectionModule):
     """Own one Damiao robot, its measured states and its targets.
 
@@ -185,9 +140,8 @@ class DamiaoConnection(ConnectionModule):
         self._state_frame = ""
         self._stop_reading = threading.Event()
         self._reader: threading.Thread | None = None
-        # Guarded by _hardware_lock: the calibration file each arm runs, None for none.
-        self._applied: dict[str, _ArmFile | None] = {}
-        self._model_sha256 = ""
+        # Guarded by _hardware_lock.
+        self._calibration = CalibrationFiles(self.robot, self._label)
 
     @property
     def joint_names(self) -> list[str]:
@@ -204,6 +158,9 @@ class DamiaoConnection(ConnectionModule):
     @abstractmethod
     def can_ports(self) -> list[str]:
         """Return one explicitly configured CAN selector per robot bus, in order."""
+
+    def _make_arm(self, ports: list[str]) -> DamiaoArm:
+        return DamiaoArm(self.robot, ports, teach=self.config.teach)
 
     def connect(self) -> None:
         """Validate the deployed model and topology, open the buses and read the calibrations."""
@@ -223,36 +180,11 @@ class DamiaoConnection(ConnectionModule):
             raise ValueError("CAN selectors must cover exactly the robot buses")
         if len(set(ports)) != len(ports):
             raise ValueError("CAN selectors must be distinct")
-        arm = DamiaoArm(self.robot, ports, teach=self.config.teach)
+        arm = self._make_arm(ports)
         arm.connect()
         self._arm = arm
         self._read_state()
-        # Before enable, so the first torque the motors get is the calibrated one.
-        self._model_sha256 = model_sha256(self.robot.gravity_model)
-        files: dict[str, _ArmFile | None] = dict.fromkeys(self._arm_joints())
-        source = self.config.calibration
-        expected: dict[Path, str | None] = {}
-        if source == "auto":
-            expected = {calibration_path(arm_id, CALIBRATION_ROOT): arm_id for arm_id in files}
-            expected = {path: arm_id for path, arm_id in expected.items() if path.exists()}
-        elif source != "off":
-            expected = {calibration_file(Path(source).expanduser()): None}
-        for path, arm_id in expected.items():
-            try:
-                calibration = load_calibration(
-                    path, expected_model_sha256=self._model_sha256, expected_arm_id=arm_id
-                )
-                item = self._read_file(arm, calibration, path)
-            except (ArmCalibrationError, ValueError) as error:
-                raise ArmCalibrationError(
-                    f"{error} Set calibration: off to run without it."
-                ) from error
-            files[item.calibration.arm_id] = item
-        logger.info(
-            f"{self._label}: calibration {source}; URDF defaults for "
-            f"{[arm_id for arm_id, item in files.items() if item is None]}"
-        )
-        self._apply(arm, files)
+        self._calibration.load(arm, self.config.calibration)
 
     @rpc
     def start(self) -> None:
@@ -339,35 +271,11 @@ class DamiaoConnection(ConnectionModule):
         While teaching every joint floats with the robot's ``teach_kd``, as sent.
         """
         with self._hardware_lock:
-            arm = self._live_arm()
-            gains, floating = arm.get_gains(), arm.floating
-            if self.config.teach:
-                assert self.robot.teach_kd is not None
-                floating = dict(zip(self.robot.arm_joint_names, self.robot.teach_kd, strict=True))
-            states = {}
-            for arm_id, joints in self._arm_joints().items():
-                item = self._applied.get(arm_id)
-                gravity = None if item is None else item.calibration.gravity
-                states[arm_id] = ArmConfigState(
-                    gains={
-                        joint: JointGains(kp=0.0, kd=floating[joint])
-                        if joint in floating
-                        else JointGains(kp=gains[joint][0], kd=gains[joint][1])
-                        for joint in joints
-                    },
-                    floating=[joint for joint in joints if joint in floating],
-                    links={} if gravity is None else dict(gravity.links),
-                    file=None
-                    if item is None
-                    else AppliedFile(
-                        path=str(item.path),
-                        sha256=item.sha256,
-                        created=item.calibration.created.isoformat(),
-                    ),
-                    can_float=self.robot.gravity,
-                    deadman_timeout_s=self.config.deadman_timeout_s,
-                ).model_dump(mode="json")
-            return states
+            return self._calibration.state(
+                self._live_arm(),
+                teach=self.config.teach,
+                deadman_timeout_s=self.config.deadman_timeout_s,
+            )
 
     @rpc
     def set_config(self, patch: dict[str, Any], save: bool = False) -> dict[str, Any]:
@@ -390,93 +298,12 @@ class DamiaoConnection(ConnectionModule):
             )
         with self._hardware_lock:
             arm = self._live_arm()
-            arms = self._arm_joints()
-            errors: list[str] = []
-            patches: dict[str, ArmConfigPatch] = {}
-            for arm_id, raw in patch.items():
-                if arm_id not in arms:
-                    errors.append(f"{arm_id}: not an arm of this robot; its arms are {list(arms)}")
-                    continue
-                try:
-                    patches[arm_id] = ArmConfigPatch.model_validate(raw, strict=True)
-                except ValidationError as error:
-                    errors += [
-                        f"{arm_id}.{'.'.join(map(str, item['loc']))}: {item['msg']}"
-                        for item in error.errors()
-                    ]
-                    continue
-                for joint, gains in (patches[arm_id].gains or {}).items():
-                    name = f"{arm_id}.gains.{joint}"
-                    if joint not in arms[arm_id]:
-                        errors.append(f"{name}: not a joint of {arm_id}; it has {arms[arm_id]}")
-                    elif gains.kp == 0.0 and save:
-                        errors.append(f"{name}: kp 0 floats a joint, which is live only")
-                    elif gains.kp == 0.0 and not self.robot.gravity:
-                        errors.append(f"{name}: kp 0 needs gravity compensation, which is off")
-                    else:
-                        try:
-                            check_mit_gains(joint, gains.kp, gains.kd)
-                        except ValueError as error:
-                            errors.append(f"{name}: {error}")
-                if not save:
-                    errors += [
-                        f"{arm_id}.{key}: saved only (save=True); live takes gains"
-                        for key in patches[arm_id].model_dump(exclude_none=True)
-                        if key != "gains"
-                    ]
-            files = dict(self._applied)
-            now = datetime.now(timezone.utc)
-            for arm_id, arm_patch in patches.items() if save and not errors else ():
-                path = calibration_path(arm_id, CALIBRATION_ROOT)
-                try:
-                    stored = (
-                        load_calibration(
-                            path,
-                            expected_model_sha256=self._model_sha256,
-                            expected_arm_id=arm_id,
-                        )
-                        if path.exists()
-                        else ArmCalibration(
-                            arm_id=arm_id,
-                            robot_model=RobotModelRef(
-                                name=model_name(self.robot.gravity_model),
-                                sha256=self._model_sha256,
-                            ),
-                            created=now,
-                        )
-                    )
-                    files[arm_id] = self._read_file(
-                        arm, merge_patch(stored, arm_patch, created=now), path
-                    )
-                except (ArmCalibrationError, ValueError) as error:
-                    errors.append(f"{arm_id}: {error}")
-            if errors:
-                raise ValueError("set_config changed nothing: " + "; ".join(errors))
+            update = self._calibration.check(arm, patch, save)
             if save:
-                replaced: dict[Path, bytes | None] = {}
-                try:
-                    for arm_id in patches:
-                        item = files[arm_id]
-                        assert item is not None
-                        old = item.path.read_bytes() if item.path.exists() else None
-                        save_calibration(item.path, item.calibration)
-                        replaced[item.path] = old
-                except BaseException:
-                    for path, old in replaced.items():
-                        if old is None:
-                            path.unlink()
-                        else:
-                            path.write_bytes(old)
-                    raise
-                self._apply(arm, files)
+                self._calibration.save(arm, update)
             else:
                 try:
-                    for arm_patch in patches.values():
-                        for joint, gains in (arm_patch.gains or {}).items():
-                            if gains.kp == 0.0:
-                                arm.set_float(joint, gains.kd)
-                            else:
-                                arm.set_gains(joint, gains.kp, gains.kd)
+                    self._calibration.apply_live(arm, update)
                 except Exception as error:
                     self._report(f"set_config failed: {type(error).__name__}: {error}")
                     self._on_loop(self._disarm_deadman)
@@ -496,67 +323,6 @@ class DamiaoConnection(ConnectionModule):
         if self._arm is None or not self._connected:
             raise RuntimeError("Damiao robot is disconnected")
         return self._arm
-
-    def _arm_joints(self) -> dict[str, list[str]]:
-        """Each arm id's joints; none for an unnamed robot."""
-        return {
-            arm_id: [motor.name for motor in bus.arm]
-            for arm_id, bus in zip(self.robot.arm_ids(), self.robot.buses, strict=False)
-        }
-
-    def _read_file(self, arm: DamiaoArm, calibration: ArmCalibration, path: Path) -> _ArmFile:
-        """``calibration``, once it fits this robot's model, one of its arms and its motors.
-
-        Every gain must be for one of the arm's joints, inside the MIT range
-        with kp above 0, and every mass for a link they move; the masses must
-        give finite torques, none above a motor's rated torque at the measured
-        pose or at home.
-        """
-        arms = self._arm_joints()
-        joints = arms.get(calibration.arm_id)
-        if joints is None:
-            raise ArmCalibrationError(
-                f"The arm calibration at {path} is for arm {calibration.arm_id!r}; "
-                f"this robot's arms are {list(arms)}."
-            )
-        moved = {
-            joint.child_link
-            for joint in self.robot.gravity_model.load().joints
-            if joint.name in joints
-        }
-        check_arm_fits(calibration, path, joints, moved, kp_max=MIT_KP_MAX, kd_max=MIT_KD_MAX)
-        gains = {name: (item.kp, item.kd) for name, item in (calibration.gains or {}).items()}
-        links = to_inertial_overrides(calibration)
-        arm.check_calibration(gains, links)
-        rated = arm.rated_torques
-        home = self.robot.home_joints
-        for label, pose in [("the measured pose", None), *([("home", home)] if home else [])]:
-            torques = arm.gravity(links, pose)
-            for joint in joints:
-                if abs(torques[joint]) > rated[joint]:
-                    raise ArmCalibrationError(
-                        f"The arm calibration at {path} needs {torques[joint]:+.2f} N m of "
-                        f"gravity torque on {joint} at {label}, more than its motor's rated "
-                        f"{rated[joint]:g} N m; its masses cannot be right."
-                    )
-        sha256 = hashlib.sha256(calibration_text(calibration).encode("utf-8")).hexdigest()
-        return _ArmFile(path=path, calibration=calibration, gains=gains, links=links, sha256=sha256)
-
-    def _apply(self, arm: DamiaoArm, files: Mapping[str, _ArmFile | None]) -> None:
-        """Run every file's gains and masses (arms share no joints or links) and record them."""
-        gains: dict[str, tuple[float, float]] = {}
-        links: dict[str, LinkInertial] = {}
-        for item in files.values():
-            if item is not None:
-                gains.update(item.gains)
-                links.update(item.links)
-                logger.info(
-                    f"Calibration for {item.calibration.arm_id} from {item.path}, created "
-                    f"{item.calibration.created:%Y-%m-%d %H:%M} UTC: gains for "
-                    f"{sorted(item.gains) or 'no joints'}, masses for {sorted(item.links) or 'no links'}"
-                )
-        arm.apply_calibration(gains, links)
-        self._applied = dict(files)
 
     def _on_position(self, msg: JointState) -> None:
         try:

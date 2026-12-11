@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.geometry_msgs import Quaternion
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.sensors.imu.module import ImuConfig, SimImuModule
 

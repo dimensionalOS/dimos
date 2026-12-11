@@ -373,12 +373,12 @@ def test_an_added_frames_pose_survives_into_the_kinematics(toy: Any) -> None:
     import numpy as np
     from scipy.spatial.transform import Rotation
 
-    from dimos.robot.assets.model import UsdModel
+    from dimos.robot.assets.model import UsdDescription
 
     xyz, rpy = (0.1, 0.0, 0.42), (math.pi, -0.04, 0.0)
     scene = usd_with_frames(urdf_to_usd(toy), {"spot": ("base_link", xyz, rpy)})
 
-    joint = UsdModel.from_layer(scene).get_joint("spot_joint")
+    joint = UsdDescription.from_layer(scene).get_joint("spot_joint")
     assert joint is not None, "the added frame is a joint of the description"
     placed = joint.parent_from_child(0.0)
     expected = np.eye(4)

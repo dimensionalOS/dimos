@@ -18,17 +18,18 @@ import functools
 import struct
 from typing import TYPE_CHECKING, Any, TypedDict
 
-# Import LCM types
-from dimos_lcm.sensor_msgs.PointCloud2 import (
-    PointCloud2 as LCMPointCloud2,
-)
-from dimos_lcm.sensor_msgs.PointField import PointField
-from dimos_lcm.std_msgs.Header import Header
-from dimos_lcm.std_msgs.Time import Time
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
+# Import LCM types
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import (
+    PointCloud2 as LCMPointCloud2,
+)
+from dimos.msgs.raw.sensor_msgs.PointField import PointField
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:
@@ -307,18 +308,10 @@ class PointCloud2(Timestamped):
         """
         import open3d as o3d  # type: ignore[import-untyped]
 
-        # Get color as RGB numpy array
-        color_data = color_image.to_rgb().data
-        if hasattr(color_data, "get"):  # CuPy array
-            color_data = color_data.get()
-        color_data = np.ascontiguousarray(color_data)
-
-        # Get depth numpy array
-        depth_data = depth_image.data
-        if hasattr(depth_data, "get"):  # CuPy array
-            depth_data = depth_data.get()
+        color_data = np.ascontiguousarray(color_image.to_rgb().data)
 
         # Convert depth to float32 meters if needed
+        depth_data = depth_image.data
         if depth_data.dtype == np.uint16:
             depth_data = depth_data.astype(np.float32) * depth_scale
         elif depth_data.dtype != np.float32:

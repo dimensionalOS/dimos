@@ -23,7 +23,6 @@ frontend or a recorder meets one contract.
 import math
 from typing import Any
 
-from dimos_lcm.control_msgs import DynamicJointState
 import numpy as np
 
 from dimos.control.connection.connection_module import ConnectionConfig
@@ -35,6 +34,7 @@ from dimos.core.stream import Transport, TransportSpec
 from dimos.core.transport import ZenohTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy

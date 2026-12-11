@@ -16,7 +16,6 @@
 
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 from pydantic import Field
 
 from dimos.core.module import Module, ModuleConfig
@@ -24,6 +23,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.sim2.geometry.poses import poses_by_id
 

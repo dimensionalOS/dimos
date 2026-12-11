@@ -21,11 +21,11 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from PIL import Image
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.robot.assets.model import RobotModel
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.mujoco import MujocoBackend

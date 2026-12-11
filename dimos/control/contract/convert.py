@@ -37,13 +37,14 @@ from collections.abc import Collection, Mapping, Sequence
 import time
 from typing import TYPE_CHECKING
 
-from dimos_lcm.control_msgs import DynamicJointState, InterfaceValue
-from dimos_lcm.std_msgs import Header, Time
-
 from dimos.control.contract.keys import SEPARATOR, Interface
 from dimos.control.contract.limits import PD_INTERFACES, movable_joints
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
+from dimos.msgs.raw.control_msgs.InterfaceValue import InterfaceValue
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 

@@ -23,8 +23,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand, DynamicJointState, JointCommand
 import numpy as np
 
 from dimos.control.contract.convert import dynamic_joint_state_to_values
@@ -33,6 +31,10 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.assets.model import RobotModel

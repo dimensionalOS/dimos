@@ -140,7 +140,9 @@ def test_remote_rpc_availability_comes_from_deployment(mocker):
         assert module.remote_status() == {"connected": True}
         with pytest.raises(AttributeError, match="has no @rpc method named 'ping'"):
             module.ping()
-        coordinator.rpc.call_sync.assert_called_once_with("robot/module/remote_status", ((), {}))
+        coordinator.rpc.call_sync.assert_called_once_with(
+            "robot/module/remote_status", ((), {}), rpc_timeout=None
+        )
     finally:
         source.close()
 
@@ -308,6 +310,33 @@ def test_unload_single_named_instance_by_class_name():
         source.unload_module_by_class_name("NamedRemoteModule")
 
         assert source.list_module_names() == []
+
+
+def test_unload_by_name_removes_only_that_instance():
+    with _remote_source_with_instances(
+        "robot0/namedremotemodule", "robot1/namedremotemodule"
+    ) as source:
+        source.unload_module_by_name("robot0/namedremotemodule")
+
+        assert source.list_module_names() == ["robot1/namedremotemodule"]
+
+
+def test_restart_by_name_restarts_only_that_instance():
+    with _remote_source_with_instances("robot0/namedremotemodule") as source:
+        # a restart redeploys from the blueprint it was loaded with
+        source._coord.call(
+            "load_blueprint",
+            NamedRemoteModule.blueprint(instance_name="robot1/namedremotemodule"),
+        )
+        source.restart_module_by_name("robot1/namedremotemodule", reload_source=False)
+
+        assert sorted(source.list_module_names()) == [
+            "robot0/namedremotemodule",
+            "robot1/namedremotemodule",
+        ]
+        assert source.get_module("robot1/namedremotemodule").ping_name() == (
+            "robot1/namedremotemodule"
+        )
 
 
 def test_cached_class_lookup_becomes_ambiguous_after_live_module_addition():

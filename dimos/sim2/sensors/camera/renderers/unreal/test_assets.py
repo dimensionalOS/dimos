@@ -16,13 +16,16 @@
 
 from pathlib import Path
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.geometry_msgs import Point, Pose, Quaternion
-from dimos_lcm.sim_msgs import BodyState, WorldState
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.geometry_msgs.Point import Point
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.sim_msgs.BodyState import BodyState
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.robot.assets.model import RobotModel
 from dimos.sim2.scenes.urdf import Component, prepare_scene
 from dimos.sim2.sensors.camera.config import CameraConfig

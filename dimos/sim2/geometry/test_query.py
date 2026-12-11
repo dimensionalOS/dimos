@@ -16,7 +16,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 
@@ -69,7 +69,7 @@ def Xform "world" (prepend references = @geometry.usda@</world>) {
     }
 }
 """)
-    world = UsdModel.from_file(source)
+    world = UsdDescription.from_file(source)
     physical = build_scene(world).compile()
     optical = build_scene(world, kinematic=True).compile()
     assert physical.ngeom == 2

@@ -21,7 +21,6 @@ import os
 import sys
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 import mujoco
 from mujoco import mjrf
 from mujoco.studio import window as _window  # noqa: F401 -- registers Filament material resources
@@ -29,7 +28,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
@@ -80,7 +80,7 @@ class _NativeMujocoRenderer:
         self._rects: dict[str, dict[str, tuple[int, int, int, int]]] = {}
         self._atlases: dict[str, Any] = {}
 
-    def _load_geometry(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
+    def _load_geometry(self, scene: UsdDescription, cameras: tuple[CameraConfig, ...]) -> None:
         if self._cameras:
             raise RuntimeError("close the existing camera scene before loading another")
         if not cameras or len({c.frame_id for c in cameras}) != len(cameras):
@@ -130,7 +130,7 @@ class _NativeMujocoRenderer:
             ).as_quat(scalar_first=True)
         mujoco.mj_camlight(self.geometry.model, self.geometry.data)
 
-    def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
+    def load(self, scene: UsdDescription, cameras: tuple[CameraConfig, ...]) -> None:
         self._load_geometry(scene, cameras)
         try:
             self._context = mjrf.Context(mjrf.ContextConfig())
@@ -245,7 +245,7 @@ class _NativeMujocoRenderer:
         self._cameras.clear()
 
 
-def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
+def _load_lights(spec: mujoco.MjSpec, scene: UsdDescription) -> None:
     """Import USD point/directional lights omitted by MuJoCo 4.0's USD decoder.
 
     This adapter uses the classic renderer's RGB light strengths; it is not a

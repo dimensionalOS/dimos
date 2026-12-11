@@ -33,12 +33,11 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.control_msgs import JointCommand
-
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.RobotState import RobotState
 from dimos.msgs.std_msgs.Header import Header

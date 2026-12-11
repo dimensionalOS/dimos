@@ -17,12 +17,11 @@
 from dataclasses import replace
 from typing import ClassVar
 
-from dimos_lcm.control_msgs import DynamicJointState
-
 from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.galaxea.r1pro.config import R1PRO_BODY_AXES

@@ -160,7 +160,9 @@ def replay(urdf: Path, impedance: bool, *, soft_position: bool = False) -> NDArr
                     if output_command.positions is None:
                         raise ValueError("JoyLo arm follower supplied no target angles")
                     value = (
-                        output_command.impedance(j) if impedance else output_command.positions[j]
+                        output_command.motor_command(j)
+                        if impedance
+                        else output_command.positions[j]
                     )
                     commands[name] = (value, output_command.mode, follower.name)
             limited = limiter.apply(commands, feedback, state.dt)

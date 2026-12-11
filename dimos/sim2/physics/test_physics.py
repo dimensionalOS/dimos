@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.control_msgs import CborCommand
 import numpy as np
 import pytest
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.drives import usd_with_drives
 from dimos.robot.assets.usd_utils.pxr import frame_name, layer_from, load_pxr
 from dimos.sim2.geometry.poses import poses_by_id
@@ -174,5 +174,5 @@ def test_authored_drive_target_reaches_native_joint_in_si_units(
     )
 
     backend.close()
-    backend.load(UsdModel.from_layer(usd), 2_000_000)
+    backend.load(UsdDescription.from_layer(usd), 2_000_000)
     assert backend.read_joints((joint_id,)).position == pytest.approx([0.25])

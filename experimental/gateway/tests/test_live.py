@@ -19,15 +19,18 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 from typing import Any
 
 from fastapi.testclient import TestClient
 import pytest
 
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.introspection.module.info import ModuleInfo, RpcInfo, StreamInfo
+from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
 from dimos.core.run_registry import RunEntry
 from dimos.porcelain.dimos import Dimos
+from dimos.porcelain.module_handle import RemoteModuleProxy
+from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, RPCClient
 from experimental.gateway import launches, live
 from experimental.gateway.state import State
 
@@ -54,7 +57,20 @@ class FakeDimos:
     stopped: bool = False
 
     def list_modules(self) -> list[ModuleInfo]:
-        speaker = [RpcInfo("start"), RpcInfo("speak"), RpcInfo("volume", documentation="Loudness.")]
+        speaker = [
+            RpcInfo("start"),
+            RpcInfo("speak"),
+            RpcInfo(
+                "volume",
+                params=[
+                    ParamInfo("level", "int", kind="POSITIONAL_OR_KEYWORD", annotation=int),
+                    ParamInfo("ramp", "float", "0.5", "KEYWORD_ONLY", annotation=float),
+                ],
+                return_type="bool",
+                documentation="Loudness.",
+            ),
+            RpcInfo("get_config"),
+        ]
         return [
             ModuleInfo(
                 "robot0/speaker",
@@ -93,6 +109,8 @@ class FakeDimos:
             def __getattr__(self, rpc: str) -> Any:
                 def call(*args: Any, **kwargs: Any) -> Any:
                     fake.calls.append((f"{name}/{rpc}", kwargs))
+                    if rpc == "get_config":
+                        return {"volume": 3, "voice": {"pitch": 1.5}, "lock": object(), "g": {}}
                     if kwargs.get("text") == "explode":
                         raise RuntimeError("speaker on fire")
                     return {"said": kwargs.get("text")}
@@ -101,12 +119,14 @@ class FakeDimos:
 
         return Handle()
 
-    def restart(self, name: str) -> None:
-        self.calls.append(("restart", name))
+    def restart_instance(
+        self, name: str, *, reload_source: bool = True, config: dict[str, Any] | None = None
+    ) -> None:
+        self.calls.append(("restart", name, reload_source, config))
 
-    def unload(self, name: str) -> None:
+    def unload_instance(self, name: str) -> None:
         self.calls.append(("unload", name))
-        if name == "class x.Camera":
+        if name == "camera":
             raise ValueError("camera is busy")
 
     def peek_stream(self, name: str, timeout: float) -> Any:
@@ -125,8 +145,6 @@ def dimos(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return world["apps"][-1]
 
     state.live = live.Live(connect, lambda: world["run"])
-    # stands in for importing the module class from its class path
-    monkeypatch.setattr(live, "load_class", lambda path: f"class {path}")
     monkeypatch.setattr(
         state.scanner,
         "cache",
@@ -155,7 +173,7 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
         }
     ]
     assert speaker["namespace"] == "robot0"
-    # every Module's own RPCs (start) are left out; volume isn't in the scan, so it has no params or skill flag
+    # every Module's own RPCs (start) are left out; volume isn't in the scan, so it has no skill flag
     assert [(rpc["name"], rpc["skill"], rpc["doc"]) for rpc in speaker["rpcs"]] == [
         ("speak", True, "Say something."),
         ("volume", None, "Loudness."),
@@ -182,6 +200,18 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
     )
 
 
+def test_an_rpc_the_scan_never_saw_takes_its_signature_from_the_instance(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    rpcs = client.get("/active/modules/robot0:speaker/rpcs").json()["rpcs"]
+    volume = next(rpc for rpc in rpcs if rpc["name"] == "volume")
+    assert volume["params"] == [
+        {"name": "level", "type": "int", "default": None, "required": True, "choices": None},
+        {"name": "ramp", "type": "float", "default": "0.5", "required": False, "choices": None},
+    ]
+    assert volume["return_type"] == "bool"
+
+
 def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, Any]) -> None:
     called = client.post(
         "/active/modules/robot1:speaker/rpcs/speak", json={"kwargs": {"text": "hi"}}
@@ -196,6 +226,11 @@ def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, A
     assert client.post("/active/modules/robot0:speaker/rpcs/fly").status_code == 404
     assert client.post("/active/modules/nope/rpcs/speak").status_code == 404
     assert len(app.calls) == 2
+    # a base-class RPC isn't listed on the module, but is still callable
+    assert "start" not in [
+        rpc["name"] for rpc in client.get("/active/modules/robot0:speaker").json()["rpcs"]
+    ]
+    assert client.post("/active/modules/robot0:speaker/rpcs/start").json()["ok"]
 
 
 def test_rpc_does_not_wait_for_stream_discovery(client, dimos, monkeypatch):
@@ -213,23 +248,60 @@ def test_rpc_does_not_wait_for_stream_discovery(client, dimos, monkeypatch):
     assert dimos["apps"][-1].calls == [("robot1/speaker/speak", {"text": "hi"})]
 
 
-def test_restart_and_stop_go_by_the_instances_class(
+def test_restart_and_stop_go_by_instance_not_class(
     client: TestClient, dimos: dict[str, Any]
 ) -> None:
     assert client.post("/active/modules/robot0:speaker/restart").json() == {
         "ok": True,
         "error": None,
     }
+    # a new config takes effect on a restart of that one robot's instance
+    assert client.post(
+        "/active/modules/robot1:speaker/restart",
+        json={"config": {"volume": 3}, "reloadSource": False},
+    ).json() == {"ok": True, "error": None}
+    assert client.post("/active/modules/nope/restart").status_code == 404
     assert client.post("/active/modules/robot1:speaker/stop").json() == {"ok": True, "error": None}
     busy = client.post("/active/modules/camera/stop").json()
     assert not busy["ok"] and "camera is busy" in busy["error"]
     assert client.post("/active/modules/nope/stop").status_code == 404
     calls = [call for call in dimos["apps"][-1].calls if call[0] in ("restart", "unload")]
     assert calls == [
-        ("restart", "class x.Speaker"),
-        ("unload", "class x.Speaker"),
-        ("unload", "class x.Camera"),
+        ("restart", "robot0/speaker", True, None),
+        ("restart", "robot1/speaker", False, {"volume": 3}),
+        ("unload", "robot1/speaker"),
+        ("unload", "camera"),
     ]
+
+
+def test_modules_deployed_or_removed_are_an_event(dimos: dict[str, Any]) -> None:
+    import asyncio
+    import json
+
+    from experimental.gateway import events
+
+    sent: list[dict[str, Any]] = []
+    bus = events.Bus("ns", lambda key, data: sent.append({"key": key, **json.loads(data)}))
+    listings = iter([{"a", "b"}, {"a", "b"}, {"a", "c"}, set()])
+
+    async def run() -> None:
+        task = asyncio.create_task(events.watch_modules(bus, lambda: next(listings), check_s=0.001))
+        while len(sent) < 2:
+            await asyncio.sleep(0.001)
+        task.cancel()
+
+    asyncio.run(run())
+    assert sent == [
+        {"key": "ns/dimos/events/modules", "type": "modules", "added": ["c"], "removed": ["b"]},
+        {"key": "ns/dimos/events/modules", "type": "modules", "added": [], "removed": ["a", "c"]},
+    ]
+
+
+def test_module_ids_are_the_running_instances(client: TestClient, dimos: dict[str, Any]) -> None:
+    state = client.app.state.gateway  # type: ignore[attr-defined]
+    assert state.live.module_ids() == {"robot0:speaker", "robot1:speaker", "camera"}
+    dimos["run"] = None
+    assert state.live.module_ids() == set()
 
 
 def test_peek_returns_one_message(client: TestClient, dimos: dict[str, Any]) -> None:
@@ -241,6 +313,78 @@ def test_peek_returns_one_message(client: TestClient, dimos: dict[str, Any]) -> 
     }
     assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
     assert client.get("/active/streams/nope/peek").status_code == 404
+
+
+class Unreachable(RPCClient):
+    """An RPC bus where no module ever answers (the run's modules are dead)."""
+
+    rpc_timeouts: dict[str, float] = {}
+    default_rpc_timeout = DEFAULT_RPC_TIMEOUT
+
+    def call(self, name: str, arguments: Any, cb: Any) -> Any:
+        return lambda: None
+
+
+class UnreachableSource:
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
+        return ["Camera", "robot0/speaker"]
+
+    def get_module(self, name: str) -> Any:
+        return RemoteModuleProxy(Unreachable(), name, {"peek_stream"})
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_peek_of_unreachable_modules_ends_at_its_timeout(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    porcelain = Dimos()
+    porcelain._source = UnreachableSource()  # type: ignore[assignment]
+    monkeypatch.setattr(FakeDimos, "peek_stream", lambda _, *args: porcelain.peek_stream(*args))
+    started = time.monotonic()
+    assert client.get("/active/streams/image/peek?timeout=0.2").status_code == 504
+    assert time.monotonic() - started < 2
+
+
+class SilentCoordinator(UnreachableSource):
+    """A coordinator that never answers which modules are running."""
+
+    def list_module_names(self, timeout: float | None = None) -> list[str]:
+        raise TimeoutError
+
+
+def test_a_peek_ends_at_its_timeout_when_the_coordinator_is_silent(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    porcelain = Dimos()
+    porcelain._source = SilentCoordinator()  # type: ignore[assignment]
+    monkeypatch.setattr(FakeDimos, "peek_stream", lambda _, *args: porcelain.peek_stream(*args))
+    assert client.get("/active/streams/image/peek?timeout=0.2").status_code == 504
+
+
+def test_a_stream_already_being_peeked_is_busy(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def hang(_: FakeDimos, name: str, timeout: float) -> None:
+        entered.set()
+        release.wait(timeout)
+
+    monkeypatch.setattr(FakeDimos, "peek_stream", hang)
+    first = threading.Thread(target=client.get, args=("/active/streams/image/peek?timeout=5",))
+    first.start()
+    try:
+        assert entered.wait(5)
+        started = time.monotonic()
+        assert client.get("/active/streams/image/peek?timeout=5").status_code == 409
+        assert client.get("/active").status_code == 200
+        assert time.monotonic() - started < 2
+    finally:
+        release.set()
+        first.join()
+    assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
 
 
 def test_one_connection_kept_until_the_run_changes(
@@ -364,3 +508,53 @@ def test_connect_uses_desktop_router_unless_the_run_selects_an_endpoint(
     live.connect_dimos()
 
     assert global_config.zenoh_connect == expected
+
+
+def test_config_leaves_out_infrastructure_and_marks_unencodable_readonly(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    answer = client.get("/active/modules/robot0:speaker/config")
+    assert answer.status_code == 200
+    config = answer.json()
+    assert config["readonly"] == ["lock"]
+    assert config["config"]["volume"] == 3 and config["config"]["voice"] == {"pitch": 1.5}
+    assert config["config"]["lock"].startswith("<object object")
+    assert "g" not in config["config"]
+    assert dimos["apps"][-1].calls == [("robot0/speaker/get_config", {})]
+
+
+def test_config_is_404_without_a_get_config_rpc(client: TestClient, dimos: dict[str, Any]) -> None:
+    answer = client.get("/active/modules/camera/config")
+    assert answer.status_code == 404 and "get_config" in answer.json()["error"]
+    assert client.get("/active/modules/nope/config").status_code == 404
+
+
+def test_config_marks_reprd_and_secret_fields_readonly(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collections.abc import Callable
+
+    from pydantic import BaseModel
+
+    class SpeakerConfig(BaseModel):
+        volume: int = 3
+        voice: dict[str, float] = {}
+        lock: Callable[[], None] | None = None
+        api_key: str = ""
+
+    # get_config sends a field JSON can't carry as its repr, so only the field's type says it isn't a string
+    monkeypatch.setattr(live, "config_fields", lambda _path: dict(SpeakerConfig.model_fields))
+    config = client.get("/active/modules/robot0:speaker/config").json()
+    assert config["readonly"] == ["lock"]
+    monkeypatch.setattr(
+        FakeDimos,
+        "get_module",
+        lambda self, name: type(
+            "H", (), {"get_config": lambda _s: {"volume": 3, "api_key": "sk-1", "lock": "<f>"}}
+        )(),
+    )
+    config = client.get("/active/modules/robot0:speaker/config").json()
+    assert config["config"]["api_key"] == "•••" and sorted(config["readonly"]) == [
+        "api_key",
+        "lock",
+    ]

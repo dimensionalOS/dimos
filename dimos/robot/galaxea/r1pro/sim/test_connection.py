@@ -15,11 +15,15 @@
 import math
 import xml.etree.ElementTree as ET
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.geometry_msgs import Pose, Quaternion, Twist, Vector3
-from dimos_lcm.sim_msgs import BodyState, WorldState
 import pytest
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.sim_msgs.BodyState import BodyState
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.galaxea.r1pro.config import R1PRO_BODY_AXES

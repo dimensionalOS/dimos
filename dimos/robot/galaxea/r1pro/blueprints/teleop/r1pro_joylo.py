@@ -28,7 +28,7 @@ from dimos.control.contract.limits import PD_INTERFACES
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.core.transport import ZenohTransport
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_CONTROL, Topic
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_inputs import (
     _camera_transports,
     _control_blueprint,
@@ -90,7 +90,7 @@ def _world_blueprint(
     """The simulated robot behind the connection: scene, physics, encoders and servo."""
     return autoconnect(
         UsdManager.blueprint(
-            model=UsdModel.from_file(scene), render_model=MODEL, publish_joint_tf=False
+            model=UsdDescription.from_file(scene), render_model=MODEL, publish_joint_tf=False
         ),
         SimTfModule.blueprint(),
         SimModule.blueprint(

@@ -26,8 +26,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.control_msgs import DynamicJointState
-from dimos_lcm.sim_msgs import WorldState
 from scipy.spatial.transform import Rotation
 
 from dimos.control.connection.connection_module import ConnectionModule, Values
@@ -40,6 +38,8 @@ from dimos.control.contract.keys import Interface
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.galaxea.r1pro.config import R1PRO_BODY_AXES, R1PRO_GRIPPER_OPENING_RANGE

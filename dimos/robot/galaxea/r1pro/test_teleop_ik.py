@@ -199,7 +199,7 @@ def test_headset_ik_moves_the_arms_only_through_the_spring_and_lets_go_when_a_gr
         assert ik.compute(state(t)) is None
         command = spring.compute(state(t))
         if command is not None:
-            assert command.mode is ControlMode.IMPEDANCE
+            assert command.mode is ControlMode.MOTOR_COMMAND
             assert set(command.joint_names) == set(ARMS)
             positions.update(zip(command.joint_names, command.positions, strict=True))
     assert ik.current_frame_poses(state(t), [left])[left].position.x > start[left].position.x + 0.03

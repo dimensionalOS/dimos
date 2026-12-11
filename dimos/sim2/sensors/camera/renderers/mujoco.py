@@ -24,11 +24,11 @@ import tempfile
 import threading
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 from dimos.sim2.sensors.camera.config import CameraConfig
 
 _NO_COLOR: NDArray[np.uint8] = np.empty((0, 0, 3), dtype=np.uint8)
@@ -81,7 +81,7 @@ class MujocoRenderer:
             raise RuntimeError(f"Filament renderer: {result}")
         return result
 
-    def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
+    def load(self, scene: UsdDescription, cameras: tuple[CameraConfig, ...]) -> None:
         if self._process is not None:
             raise RuntimeError("close the existing camera scene before loading another")
         if (

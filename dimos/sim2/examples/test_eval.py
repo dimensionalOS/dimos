@@ -19,8 +19,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand, JointCommand
 import numpy as np
 import pytest
 
@@ -30,7 +28,10 @@ from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.robot.assets.model import UsdDescription
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.module import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -49,7 +50,7 @@ class PushEvalConfig(EnvironmentConfig):
 class PushEnvironment(Environment):
     config: PushEvalConfig
 
-    def __init__(self, world: UsdModel, **kwargs: Any) -> None:
+    def __init__(self, world: UsdDescription, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._world = world
         self._sim: ModuleProxy | None = None

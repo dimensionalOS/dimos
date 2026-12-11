@@ -20,13 +20,13 @@ import threading
 import time
 from typing import Any, ClassVar
 
-from dimos_lcm.sim_msgs import WorldState
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 from dimos.sim2.description import SceneConfig
 from dimos.utils.logging_config import setup_logger
 
@@ -94,7 +94,7 @@ class _PoseSensorModule(Module, ABC):
                 self._stats["error"] = repr(error)
 
     @abstractmethod
-    def open_sensor(self, scene: UsdModel) -> None:
+    def open_sensor(self, scene: UsdDescription) -> None:
         raise NotImplementedError
 
     @abstractmethod

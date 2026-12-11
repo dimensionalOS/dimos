@@ -32,8 +32,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.control_msgs import DynamicJointState
-
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.contract.convert import (
     IMU_INTERFACES,
@@ -45,7 +43,8 @@ from dimos.control.contract.convert import (
 )
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
 from dimos.control.contract.limits import PD_INTERFACES, Limits, limits as limits_of
-from dimos.control.task import ControlMode, JointImpedance, JointStateSnapshot
+from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.logging_config import setup_logger
@@ -413,24 +412,24 @@ class ConnectionSource:
 
     def command(
         self,
-        winners: Mapping[str, tuple[float | JointImpedance, ControlMode]],
+        winners: Mapping[str, tuple[float | MotorCommand, ControlMode]],
     ) -> Values:
         """The complete command to send the robot this tick, by key.
 
         Args:
             winners: Each winning joint's value and control mode, e.g.
-                ``{"arm/joint1": (0.3, ControlMode.POSITION)}``. An IMPEDANCE
-                winner's value is a ``JointImpedance``; each number it sets is
+                ``{"arm/joint1": (0.3, ControlMode.POSITION)}``. A MOTOR_COMMAND
+                winner's value is a ``MotorCommand``; each number it sets is
                 pulled back inside its limit and sent. Each interface must be
                 authorized by the connection declaration.
 
         Raises:
             ValueError: If a task drives a joint in a way it does not accept,
                 e.g. by velocity when it only takes a position, by TORQUE, or
-                by IMPEDANCE without the motor_command port; tells it a position
-                outside its limit; or tells a joint a non-finite number. The
-                robot then gets no command this tick and its holds are left
-                as they were.
+                by MOTOR_COMMAND without the motor_command port; tells it a
+                position outside its limit; or tells a joint a non-finite
+                number. The robot then gets no command this tick and its holds
+                are left as they were.
         """
         interfaces = {name: _INTERFACE_BY_MODE.get(mode) for name, (_, mode) in winners.items()}
         # Check every task value first: the connection module refuses the
@@ -443,13 +442,13 @@ class ConnectionSource:
             joint = joints[name]
             if mode is ControlMode.TORQUE:
                 raise ValueError(
-                    f"{name}: {self._robot!r} takes no TORQUE command; send torque as an "
-                    "IMPEDANCE output with stiffness 0 and damping 0"
+                    f"{name}: {self._robot!r} takes no TORQUE command; send torque as a "
+                    "MOTOR_COMMAND output with stiffness 0 and damping 0"
                 )
-            if isinstance(value, JointImpedance):
+            if isinstance(value, MotorCommand):
                 if not self._has_motor_port:
                     raise ValueError(
-                        f"{name}: {self._robot!r} takes no IMPEDANCE command; "
+                        f"{name}: {self._robot!r} takes no MOTOR_COMMAND output; "
                         f"it has no {MOTOR_COMMAND} port"
                     )
                 for each, number in _set_numbers(value):
@@ -475,7 +474,7 @@ class ConnectionSource:
         for joint in self._joints:
             if joint.name in winners:
                 value, _ = winners[joint.name]
-                if isinstance(value, JointImpedance):
+                if isinstance(value, MotorCommand):
                     for each, number in _set_numbers(value):
                         key = joint.command_keys[each]
                         values[key] = _clamp(number, self._limits[key])
@@ -557,8 +556,8 @@ def _read_joint_state(msg: Any) -> Values:
     return joint_state_to_values(msg, JOINT_STATE_FIELDS)
 
 
-def _set_numbers(value: JointImpedance) -> list[tuple[Interface, float]]:
-    """The numbers a ``JointImpedance`` sets, each with the interface it goes on."""
+def _set_numbers(value: MotorCommand) -> list[tuple[Interface, float]]:
+    """The numbers a ``MotorCommand`` sets, each with the interface it goes on."""
     return [
         (interface, number)
         for interface, number in zip(PD_INTERFACES, value, strict=True)

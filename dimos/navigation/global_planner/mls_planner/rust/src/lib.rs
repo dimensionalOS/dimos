@@ -12,6 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    dir = "../../../../messages",
+    actionlib_msgs::GoalID,
+    actionlib_msgs::GoalStatus,
+    geometry_msgs::Point,
+    geometry_msgs::Pose,
+    geometry_msgs::PoseStamped,
+    geometry_msgs::Quaternion,
+    nav_msgs::Path,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::Time
+);
+
 mod adjacency;
 mod bit_grid;
 mod columns;

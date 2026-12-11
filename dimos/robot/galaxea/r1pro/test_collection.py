@@ -26,7 +26,7 @@ from dimos.core.global_config import GlobalConfig
 from dimos.imitation.dataprep.build import inspect_recording, run_dataprep
 from dimos.imitation.dataprep.schema import OutputConfig, RecordingSchema
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.galaxea.r1pro._collection_test_fakes import write_collection
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo import r1pro_openarm_joylo_sim2
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop import (
@@ -332,7 +332,7 @@ def test_a_launch_option_puts_the_simulation_in_another_scene(tmp_path):
     )
     kwargs = parsed.module_kwargs("usdmanager")
     config = UsdManagerConfig(**kwargs)
-    assert isinstance(config.model, UsdModel)
+    assert isinstance(config.model, UsdDescription)
     assert config.model.source_path == scene
     # Nothing else about the scene manager changes with the scene.
     assert config.publish_joint_tf is False

@@ -19,11 +19,6 @@ import struct
 import subprocess
 import sys
 
-from dimos_lcm import (
-    geometry_msgs as lcm_geometry_msgs,
-    visualization_msgs as lcm_visualization_msgs,
-)
-from dimos_lcm.std_msgs import Bool
 from langchain_core.messages import BaseMessage
 import pytest
 
@@ -36,13 +31,16 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LcmPoseStamped
+from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.msgs.raw.visualization_msgs.MarkerArray import MarkerArray as LcmMarkerArray
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.sensor_msgs.JointCommand import JointCommand
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
+from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryStatus
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.web.cockpit import (
     Channel,
@@ -929,7 +927,7 @@ def test_lcm_channel_blueprint() -> None:
     (atom,) = blueprint.blueprints
     manifest = atom.kwargs["manifest"]
     (channel,) = manifest["channels"]
-    schema = export_schema(lcm_geometry_msgs.PoseStamped)
+    schema = export_schema(LcmPoseStamped)
     assert channel["encoding"] == "geometry_msgs.PoseStamped.lcm.v1"
     assert channel["params"] == {"lcm": schema}
     assert schema["type"] == "geometry_msgs.PoseStamped" and schema["fp"] == "6a82696458c279a0"
@@ -948,7 +946,7 @@ def test_lcm_channel_blueprint() -> None:
 def test_generated_class_channel_uses_its_canonical_name() -> None:
     # The generated class's own msg_name is bare ("MarkerArray"); the id and
     # the schema use the package-qualified name, default or explicit.
-    markers = lcm_visualization_msgs.MarkerArray
+    markers = LcmMarkerArray
     blueprint = cockpit(
         channels=[
             Channel("markers", markers),
@@ -984,7 +982,7 @@ def test_lcm_schema_joins_user_params_in_the_request_only() -> None:
             r"'note': builtins\.dict is not a DimOS message",
         ),
         (Channel("traj", JointTrajectory), r"'traj': .*declares its own LCM fingerprint"),
-        (Channel("motors", JointCommand), r"'motors': .*dimos_lcm.*@web_encoder"),
+        (Channel("motors", TrajectoryStatus), r"'motors': .*no generated.*@web_encoder"),
         (Channel("poses", bytes), r"'poses': .*not supported by json\.v1"),
     ],
     ids=["id_type_mismatch", "lcm_id_on_dict", "foreign_fingerprint", "no_schema", "no_lcm"],

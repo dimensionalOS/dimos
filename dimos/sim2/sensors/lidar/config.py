@@ -18,11 +18,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 
 
 @runtime_checkable
@@ -82,7 +82,7 @@ class LidarConfig:
 
 
 class Raycaster(Protocol):
-    def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None: ...
+    def load(self, scene: UsdDescription, excluded_bodies: tuple[str, ...] = ()) -> None: ...
     def set_poses(self, sample: WorldState) -> None: ...
     def cast(
         self,

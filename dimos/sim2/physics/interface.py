@@ -19,11 +19,12 @@ SimModule calls every operation on its physics thread, between native steps.
 
 from typing import Protocol
 
-from dimos_lcm.control_msgs import CborCommand, JointCommand
-from dimos_lcm.sensor_msgs import JointState
-from dimos_lcm.sim_msgs import BodyState, CborObservation
-
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.sim_msgs.BodyState import BodyState
+from dimos.msgs.raw.sim_msgs.CborObservation import CborObservation
+from dimos.robot.assets.model import UsdDescription
 
 
 class PhysicsBackend(Protocol):
@@ -33,7 +34,10 @@ class PhysicsBackend(Protocol):
     root_ids: tuple[str, ...]
 
     def load(
-        self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
+        self,
+        scene: UsdDescription,
+        dt_ns: int,
+        gravity_world: tuple[float, float, float] = (0, 0, -9.81),
     ) -> None: ...
     def read_bodies(self) -> list[BodyState]: ...
     def read_joints(self, joint_ids: tuple[str, ...]) -> JointState: ...

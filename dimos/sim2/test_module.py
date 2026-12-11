@@ -16,10 +16,11 @@ from itertools import pairwise
 from queue import Queue
 
 import cbor2
-from dimos_lcm.control_msgs import CborCommand
-from dimos_lcm.sim_msgs import CborObservation, WorldState
 import pytest
 
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.sim_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.utils.testing.waiting import wait_until

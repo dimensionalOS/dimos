@@ -37,7 +37,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.core.coordination.blueprints import Blueprint
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.pxr import frame_name, layer_from, load_pxr, usd_matrix
 from dimos.robot.get_all_blueprints import get_by_name
 from dimos.robot.usd_manager import UsdManager
@@ -45,13 +45,13 @@ from dimos.sim2.module import SimModule
 
 
 def robot_in_environment(
-    robot_scene: UsdModel,
+    robot_scene: UsdDescription,
     joint_ids: Sequence[str],
-    environment: UsdModel,
+    environment: UsdDescription,
     *,
     place: tuple[float, float, float] = (0.0, 0.0, 0.0),
     heading: float = 0.0,
-) -> UsdModel:
+) -> UsdDescription:
     """The robot of ``robot_scene`` standing in ``environment``.
 
     Args:
@@ -130,14 +130,16 @@ def robot_in_environment(
             joint.GetLocalRot0Attr().Set(
                 pxr.Gf.Quatf(float(quaternion[3]), *(float(v) for v in quaternion[:3]))
             )
-    return UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
+    return UsdDescription.from_layer(str(stage.GetRootLayer().ExportToString()))
 
 
-def blueprint_robot(blueprint: Blueprint) -> tuple[UsdModel, tuple[str, ...]]:
+def blueprint_robot(blueprint: Blueprint) -> tuple[UsdDescription, tuple[str, ...]]:
     """The scene a sim2 blueprint serves and the joints its simulation drives."""
     scene, joints = None, None
     for atom in blueprint.active_blueprints:
-        if issubclass(atom.module, UsdManager) and isinstance(atom.kwargs.get("model"), UsdModel):
+        if issubclass(atom.module, UsdManager) and isinstance(
+            atom.kwargs.get("model"), UsdDescription
+        ):
             scene = atom.kwargs["model"]
         if issubclass(atom.module, SimModule):
             joints = tuple(atom.kwargs.get("joint_ids", ()))
@@ -149,7 +151,7 @@ def blueprint_robot(blueprint: Blueprint) -> tuple[UsdModel, tuple[str, ...]]:
     return scene, joints
 
 
-def _layer(scene: UsdModel, what: str) -> Any:
+def _layer(scene: UsdDescription, what: str) -> Any:
     source = scene.source_path
     return layer_from(load_pxr(), scene.usd, what, None if source is None else source.parent)
 
@@ -173,7 +175,7 @@ if __name__ == "__main__":
     composed = robot_in_environment(
         own_scene,
         driven,
-        UsdModel.from_file(args.environment.expanduser()),
+        UsdDescription.from_file(args.environment.expanduser()),
         place=(args.place[0], args.place[1], args.floor),
         heading=math.radians(args.place[2]),
     )

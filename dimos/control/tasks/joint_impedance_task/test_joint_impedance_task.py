@@ -65,7 +65,7 @@ def test_follows_the_leader_at_the_speed_limit_and_lets_go_when_it_stops():
     # Starts where the joint is measured and moves 2 rad/s * 0.01 s per tick.
     first = task.compute(tick(0.0, measured=0.1))
     assert first is not None
-    assert first.mode is ControlMode.IMPEDANCE
+    assert first.mode is ControlMode.MOTOR_COMMAND
     assert first.positions == pytest.approx([0.12])
     assert first.velocities == [0.0]
     assert (first.stiffness, first.damping, first.efforts) == ([20.0], [1.5], None)

@@ -19,14 +19,14 @@ from collections.abc import Callable
 import math
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.stream import Out
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.robot.assets.model import RobotModel, UsdDescription
 from dimos.sim2.geometry.poses import pose_array, poses_by_id
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
@@ -37,7 +37,7 @@ from dimos.sim2.sensors.sampling import Acquisition
 class LidarModuleConfig(PoseSensorConfig):
     sensor: LidarConfig
     raycaster: Callable[[], Raycaster]
-    model: UsdModel | None = None
+    model: UsdDescription | None = None
 
 
 class SimLidarModule(_PoseSensorModule):
@@ -76,7 +76,7 @@ class SimLidarModule(_PoseSensorModule):
         self._publication_rate = PublicationRate(self, "lidar", c.scan_hz)
         self._epoch = -1
 
-    def open_sensor(self, scene: UsdModel) -> None:
+    def open_sensor(self, scene: UsdDescription) -> None:
         self.raycaster = self.config.raycaster()
         self.raycaster.load(scene, self.config.sensor.excluded_bodies)
 

@@ -14,10 +14,11 @@
 
 """Validation and lookup for complete named rigid-body pose samples."""
 
-from dimos_lcm.geometry_msgs import Pose
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from numpy.typing import NDArray
+
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
 
 
 def pose_array(pose: Pose) -> NDArray[np.float64]:

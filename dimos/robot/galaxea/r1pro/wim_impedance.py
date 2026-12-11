@@ -20,7 +20,6 @@ from contextvars import ContextVar
 import time
 from typing import Any
 
-from dimos_lcm.control_msgs import DynamicJointState
 from reactivex.disposable import Disposable
 
 from dimos.control.connection.connection_module import Values
@@ -29,6 +28,7 @@ from dimos.control.contract.convert import (
     dynamic_joint_state_to_values,
 )
 from dimos.core.stream import In
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.robot.galaxea.r1pro.connection import _make_qos, _R1ProConnection, _ros_stamp_now
 from dimos.robot.galaxea.r1pro.joylo import ARMS, TORSO
 

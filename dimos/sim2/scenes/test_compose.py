@@ -20,7 +20,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.robot.assets.model import RobotModel, UsdDescription
 from dimos.sim2.geometry.mujoco import compile_scene
 from dimos.sim2.scenes.compose import robot_in_environment
 from dimos.sim2.scenes.mjcf import environment_from_mjcf
@@ -76,7 +76,7 @@ def robot_scene(tmp_path):
 def room(tmp_path):
     (tmp_path / "room.xml").write_text(ROOM)
     environment_from_mjcf(tmp_path / "room.xml", tmp_path / "room")
-    return UsdModel.from_file(tmp_path / "room" / "scene.usda")
+    return UsdDescription.from_file(tmp_path / "room" / "scene.usda")
 
 
 def test_the_robot_stands_in_the_room_with_its_drive_and_nothing_of_its_old_scene(

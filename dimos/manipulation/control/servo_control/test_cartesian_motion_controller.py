@@ -12,12 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.control_msgs import JointCommand
 import pytest
 
 from dimos.manipulation.control.servo_control.cartesian_motion_controller import (
     CartesianMotionController,
 )
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.sensor_msgs.JointState import JointState
 
 

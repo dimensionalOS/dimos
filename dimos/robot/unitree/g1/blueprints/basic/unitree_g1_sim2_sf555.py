@@ -25,7 +25,7 @@ import os
 from pathlib import Path
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
     CAMERA,
     ENCODERS,
@@ -59,7 +59,7 @@ EXECUTABLE = Path(
 SCENE = ASSETS / "g1_scene.usda"
 
 unitree_g1_sim2_sf555 = autoconnect(
-    UsdManager.blueprint(model=UsdModel.from_file(SCENE), publish_joint_tf=False),
+    UsdManager.blueprint(model=UsdDescription.from_file(SCENE), publish_joint_tf=False),
     SimTfModule.blueprint(),
     SimModule.blueprint(
         scene_manager=UsdManager,

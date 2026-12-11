@@ -18,8 +18,9 @@ from collections.abc import Sequence
 from io import BytesIO
 
 import cbor2
-from dimos_lcm.control_msgs import CborCommand
-from dimos_lcm.sim_msgs import CborObservation
+
+from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.sim_msgs.CborObservation import CborObservation
 
 
 def validate_cbor_entries(

@@ -32,6 +32,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.get_all_blueprints import get_by_name
+from dimos.utils.data import get_project_root
 
 
 class _CameraPublisher(Module):
@@ -148,11 +149,11 @@ def test_recorder_resolves_every_connected_stream(recorder, mocker):
     }
 
 
-def test_missing_input_fails_before_native_process_starts(recorder, mocker):
-    start = mocker.patch("dimos.experimental.memory.rust_recorder.NativeModule.start")
+def test_missing_input_fails_before_native_process_builds(recorder, mocker):
+    build = mocker.patch("dimos.experimental.memory.rust_recorder.NativeModule.build")
     with pytest.raises(ValueError, match="Missing required collection inputs"):
-        recorder.start()
-    start.assert_not_called()
+        recorder.build()
+    build.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -275,15 +276,28 @@ def test_same_ports_keep_independent_dataset_projections(tmp_path):
     assert second.kwargs["recording_schema"].observation["state"].names == ["other_joint"]
 
 
+_RECORDER_DIR = "dimos/experimental/memory/rust"
+_RECORDER = "result/bin/dimos-memory-recorder"
+
+
 @pytest.fixture
 def connected_recorder(tmp_path, mocker):
+    if not (get_project_root() / _RECORDER_DIR / _RECORDER).exists():
+        pytest.skip(f"the Rust recorder is not built; run nix build in {_RECORDER_DIR}")
+
     def make(format="mcap", **kwargs):
         atom = collect(
             profile=_profile(2), recording=tmp_path / "session", format=format
         ).active_blueprints[0]
         instance = atom.module(
             **atom.kwargs,
-            **{"source_dir": None, "build_command": None, "executable": sys.executable, **kwargs},
+            # The real recorder: build() launches it.
+            **{
+                "source_dir": _RECORDER_DIR,
+                "build_command": None,
+                "executable": _RECORDER,
+                **kwargs,
+            },
         )
         for port, _ in instance.recording_inputs:
             getattr(instance, port).transport = mocker.MagicMock(channel=f"dimos/{port}")
@@ -299,14 +313,11 @@ def connected_recorder(tmp_path, mocker):
 @pytest.mark.parametrize(
     ("format", "payload"), [("mcap", "recording.mcap"), ("sqlite", "recording.db")]
 )
-def test_build_saves_portable_schema_before_native_capture(
-    connected_recorder, format, payload, mocker
-):
+def test_build_saves_portable_schema_before_native_capture(connected_recorder, format, payload):
     recorder = connected_recorder(
         format,
         stream_remapping={"camera_0": "wrist", "status": "episodes"},
     )
-    start = mocker.patch.object(NativeModule, "start")
     recorder.build()
     directory = recorder.config.recording
     schema = RecordingSchema.model_validate_json((directory / "schema.json").read_text())
@@ -316,9 +327,7 @@ def test_build_saves_portable_schema_before_native_capture(
     assert schema.action["action"].names == ["joint"]
     config = schema.dataprep_config(directory, OutputConfig(path=directory.parent / "dataset"))
     assert config.source == str(directory / payload)
-    start.assert_not_called()
     recorder.start()
-    start.assert_called_once_with()
     native_config = recorder.config.to_config_dict()
     assert set(native_config) == {"store", "encoding_threads", "streams"}
     store: dict[str, object] = {"kind": format, "path": str(directory / payload)}
@@ -334,16 +343,14 @@ def test_build_saves_portable_schema_before_native_capture(
     assert native_config["streams"] == [spec.model_dump() for spec in recorder._stream_specs()]
 
 
-def test_existing_directory_is_never_overwritten(connected_recorder, mocker):
+def test_existing_directory_is_never_overwritten(connected_recorder):
     recorder = connected_recorder()
     recorder.config.recording.mkdir()
     marker = recorder.config.recording / "schema.json"
     marker.write_text("existing")
-    start = mocker.patch.object(NativeModule, "start")
     with pytest.raises(FileExistsError):
         recorder.build()
     assert marker.read_text() == "existing"
-    start.assert_not_called()
 
 
 def test_missing_connections_fail_before_build_or_directory_creation(recorder, mocker):
@@ -356,11 +363,9 @@ def test_missing_connections_fail_before_build_or_directory_creation(recorder, m
 
 def test_schema_write_failure_prevents_capture(connected_recorder, mocker):
     recorder = connected_recorder()
-    start = mocker.patch.object(NativeModule, "start")
     mocker.patch.object(Path, "open", side_effect=PermissionError("not writable"))
     with pytest.raises(PermissionError, match="not writable"):
         recorder.build()
-    start.assert_not_called()
     assert not (recorder.config.recording / "schema.json").exists()
 
 
@@ -429,11 +434,9 @@ def test_collection_rejects_conflicting_file_settings_before_creating_directory(
     assert not directory.exists()
 
 
-def test_replay_does_not_prepare_collection(connected_recorder, mocker):
+def test_replay_does_not_prepare_collection(connected_recorder):
     recorder = connected_recorder(g=GlobalConfig(replay=True))
-    mocker.patch.object(NativeModule, "build")
-    native_start = mocker.patch.object(NativeModule, "start")
     recorder.build()
     recorder.start()
-    native_start.assert_not_called()
+    recorder.stop()
     assert not recorder.config.recording.exists()

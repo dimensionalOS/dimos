@@ -15,12 +15,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 import pytest
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
@@ -90,7 +90,7 @@ def test_usd_authored_lights_illuminate_camera_image(poses, world, make_renderer
     stage = pxr.Usd.Stage.Open(layer_from(pxr, world.usd, "lights", None))
     light = stage.GetPrimAtPath("/world/light")
     light.GetAttribute("inputs:intensity").Set(0.0)
-    dark_scene = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
+    dark_scene = UsdDescription.from_layer(stage.GetRootLayer().ExportToString())
     cameras = (CameraConfig("left/camera", depth=False),)
     lit, _ = make_renderer(cameras).render(poses(), ("left/camera",))["left/camera"]
     sample = poses()
@@ -168,7 +168,7 @@ def test_sensor_thread_can_capture_rgbd_and_close_without_a_main_thread_event_lo
 
 @pytest.mark.parametrize("distance", [0.25, 2.0, 10.0])
 def test_depth_is_optical_axis_metres_and_matches_color_silhouette(distance):
-    scene = UsdModel.from_layer(f"""#usda 1.0
+    scene = UsdDescription.from_layer(f"""#usda 1.0
     (defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
     def Xform "world" {{
         def Xform "camera" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {{

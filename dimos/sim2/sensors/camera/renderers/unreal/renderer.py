@@ -19,12 +19,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from dimos_lcm.geometry_msgs import Pose
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.robot.assets.model import UsdModel
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.sensors.camera.config import CameraConfig
@@ -64,7 +64,7 @@ class UnrealRenderer:
         self._assets: TemporaryDirectory[str] | None = None
         self._sample: WorldState | None = None
 
-    def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
+    def load(self, scene: UsdDescription, cameras: tuple[CameraConfig, ...]) -> None:
         if not cameras or len({c.frame_id for c in cameras}) != len(cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
         self.cameras = {c.frame_id: c for c in cameras}

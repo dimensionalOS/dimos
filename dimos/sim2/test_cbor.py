@@ -13,9 +13,9 @@
 # limitations under the License.
 
 import cbor2
-from dimos_lcm.sim_msgs import CborObservation
 import pytest
 
+from dimos.msgs.raw.sim_msgs.CborObservation import CborObservation
 from dimos.sim2.cbor import validate_cbor_entries
 
 

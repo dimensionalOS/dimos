@@ -21,12 +21,12 @@ from pydantic import Field, field_validator, model_validator
 from dimos.core.module import ModuleConfig
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUTS, RPCSpec
 from dimos.robot.assets.client import fetch_scene
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.model import UsdDescription
 from dimos.robot.usd_manager import Mount
 
 
 class SceneConfig(ModuleConfig):
-    scene: UsdModel | Path | None = None
+    scene: UsdDescription | Path | None = None
     scene_manager: Mount | None = None
     rpc_timeouts: dict[str, float] = Field(
         default_factory=lambda: {**DEFAULT_RPC_TIMEOUTS, "get_scene": 120.0}
@@ -43,10 +43,10 @@ class SceneConfig(ModuleConfig):
             raise ValueError("provide exactly one scene or scene_manager")
         return self
 
-    def load_scene(self, rpc: RPCSpec) -> UsdModel:
+    def load_scene(self, rpc: RPCSpec) -> UsdDescription:
         if self.scene_manager is not None:
             return fetch_scene(self.scene_manager.remote_name, rpc)
         if isinstance(self.scene, Path):
-            return UsdModel.from_file(self.scene)
+            return UsdDescription.from_file(self.scene)
         assert self.scene is not None
         return self.scene

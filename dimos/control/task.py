@@ -35,6 +35,8 @@ from dimos.control.components import JointName
 from dimos.control.contract.keys import Interface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dimos.msgs.geometry_msgs.Pose import Pose
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
@@ -50,7 +52,7 @@ class ControlMode(Enum):
     TORQUE = "torque"
     CARTESIAN = "cartesian"
     CARTESIAN_VELOCITY = "cartesian_velocity"
-    IMPEDANCE = "impedance"
+    MOTOR_COMMAND = "motor_command"
 
 
 @dataclass(frozen=True)
@@ -151,7 +153,7 @@ class CoordinatorState:
     commanded_positions: dict[str, float | None] = field(default_factory=dict)
 
 
-class JointImpedance(NamedTuple):
+class MotorCommand(NamedTuple):
     """One joint pulled toward a target by a spring and slowed by a damper, plus extra torque.
 
     A field left as None means the same on every robot:
@@ -168,11 +170,19 @@ class JointImpedance(NamedTuple):
     # Same order as contract.limits.PD_INTERFACES. The motor applies
     # torque = stiffness * (position - measured position)
     #        + damping * (velocity - measured velocity) + effort
-    position: float | None  # target angle, rad
-    velocity: float | None  # target speed, rad/s
-    effort: float | None  # extra torque, Nm
-    stiffness: float | None  # spring strength, Nm/rad
-    damping: float | None  # damper strength, Nm·s/rad
+    position: float | None = None  # target angle, rad
+    velocity: float | None = None  # target speed, rad/s
+    effort: float | None = None  # extra torque, Nm
+    stiffness: float | None = None  # spring strength, Nm/rad
+    damping: float | None = None  # damper strength, Nm·s/rad
+
+
+@dataclass(frozen=True)
+class PostArbitrationAction:
+    """Tick-local publication requiring ownership of every listed joint."""
+
+    required_joints: tuple[JointName, ...]
+    publish: Callable[[], None]
 
 
 @dataclass
@@ -192,10 +202,11 @@ class JointCommandOutput:
         positions: Position commands (radians), or None
         velocities: Velocity commands (rad/s), or None
         efforts: Effort commands (Nm), or None
-        mode: Control mode - must match which field is populated. IMPEDANCE
-            takes any of the five arrays; see JointImpedance for an unset one.
-        stiffness: Spring strength per joint (Nm/rad), or None. IMPEDANCE only.
-        damping: Damper strength per joint (Nm·s/rad), or None. IMPEDANCE only.
+        mode: Control mode - must match which field is populated. MOTOR_COMMAND
+            takes any of the five arrays; see MotorCommand for an unset one.
+        stiffness: Spring strength per joint (Nm/rad), or None. MOTOR_COMMAND only.
+        damping: Damper strength per joint (Nm·s/rad), or None. MOTOR_COMMAND only.
+        post_arbitration: Optional publication to run only if its required joints win
     """
 
     joint_names: list[JointName]
@@ -205,10 +216,11 @@ class JointCommandOutput:
     mode: ControlMode = ControlMode.POSITION
     stiffness: list[float] | None = None
     damping: list[float] | None = None
+    post_arbitration: PostArbitrationAction | None = None
 
     def __post_init__(self) -> None:
-        """Validate that lengths match, an IMPEDANCE output sets at least one
-        array, and only an IMPEDANCE output sets stiffness or damping."""
+        """Validate that lengths match, a MOTOR_COMMAND output sets at least one
+        array, and only a MOTOR_COMMAND output sets stiffness or damping."""
         n = len(self.joint_names)
 
         if self.positions is not None and len(self.positions) != n:
@@ -221,7 +233,7 @@ class JointCommandOutput:
             raise ValueError(f"stiffness length {len(self.stiffness)} != joint_names length {n}")
         if self.damping is not None and len(self.damping) != n:
             raise ValueError(f"damping length {len(self.damping)} != joint_names length {n}")
-        if self.mode is ControlMode.IMPEDANCE:
+        if self.mode is ControlMode.MOTOR_COMMAND:
             if (
                 self.positions is None
                 and self.velocities is None
@@ -229,13 +241,13 @@ class JointCommandOutput:
                 and self.stiffness is None
                 and self.damping is None
             ):
-                raise ValueError("an IMPEDANCE output must set at least one array")
+                raise ValueError("a MOTOR_COMMAND output must set at least one array")
         elif self.stiffness is not None or self.damping is not None:
-            raise ValueError(f"stiffness and damping are for IMPEDANCE, not {self.mode.name}")
+            raise ValueError(f"stiffness and damping are for MOTOR_COMMAND, not {self.mode.name}")
 
-    def impedance(self, i: int) -> JointImpedance:
+    def motor_command(self, i: int) -> MotorCommand:
         """The five numbers for ``joint_names[i]``, None where that array is unset."""
-        return JointImpedance(
+        return MotorCommand(
             self.positions[i] if self.positions is not None else None,
             self.velocities[i] if self.velocities is not None else None,
             self.efforts[i] if self.efforts is not None else None,

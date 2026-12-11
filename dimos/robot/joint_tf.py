@@ -50,7 +50,7 @@ _MOVED = 1e-6
 
 
 class HasJoints(Protocol):
-    """A description that can say what its joints are: a RobotModel, a UsdModel, a loaded one."""
+    """A description that can say what its joints are: a RobotModel, a UsdDescription, a loaded one."""
 
     @property
     def joints(self) -> tuple[JointDescription, ...]: ...

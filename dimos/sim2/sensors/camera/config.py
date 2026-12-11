@@ -18,11 +18,11 @@ from dataclasses import dataclass
 import math
 from typing import Protocol
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.robot.assets.model import RobotModel, UsdDescription
 from dimos.robot.assets.usd_utils.frames import link_prim_paths
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 
@@ -65,7 +65,7 @@ class CameraRenderer(Protocol):
     Unsupported projections must fail at load, never silently change intrinsics.
     """
 
-    def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None: ...
+    def load(self, scene: UsdDescription, cameras: tuple[CameraConfig, ...]) -> None: ...
     def render(
         self, sample: WorldState, camera_ids: tuple[str, ...]
     ) -> dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]]: ...

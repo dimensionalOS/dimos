@@ -23,14 +23,14 @@ import time
 from typing import Any, ClassVar, cast
 import uuid
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand
-from dimos_lcm.sim_msgs import WorldState
-from dimos_lcm.std_msgs import Header, Time
-
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.sim_msgs.WorldState import WorldState
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.description import SceneConfig
 from dimos.sim2.physics.interface import PhysicsBackend

@@ -57,13 +57,6 @@ IGNORED_DIRS = {
     "target",
 }
 
-# Lines that match section patterns but are actually programmatic / intentional.
-# Each entry is (relative_path, line_substring) — if both match, the line is skipped.
-WHITELIST = [
-    # Sentinel marker used at runtime to detect already-converted Dockerfiles
-    ("dimos/core/docker_module.py", "DIMOS_SENTINEL"),
-]
-
 
 def _should_scan(path: str) -> bool:
     basename = os.path.basename(path)
@@ -81,13 +74,6 @@ def _is_ignored_dir(dirpath: str) -> bool:
     if IGNORED_DIRS.intersection(parts):
         return True
     return any(p.startswith(".") and p not in (".", "..") for p in parts)
-
-
-def _is_whitelisted(rel_path: str, line: str) -> bool:
-    for allowed_path, allowed_substr in WHITELIST:
-        if rel_path == allowed_path and allowed_substr in line:
-            return True
-    return False
 
 
 def find_section_markers() -> list[tuple[str, int, str]]:
@@ -114,8 +100,6 @@ def find_section_markers() -> list[tuple[str, int, str]]:
                 with open(full_path, encoding="utf-8", errors="replace") as f:
                     for lineno, line in enumerate(f, start=1):
                         stripped = line.rstrip("\n")
-                        if _is_whitelisted(rel_path, stripped):
-                            continue
                         if (
                             SEPARATOR_LINE.match(stripped)
                             or INLINE_SECTION.match(stripped)

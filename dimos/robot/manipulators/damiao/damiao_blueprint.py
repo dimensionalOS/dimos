@@ -21,8 +21,6 @@ that must agree with the connection: the simulation swap and the stream remaps.
 
 from __future__ import annotations
 
-from dimos_lcm.control_msgs import DynamicJointState
-
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.contract.keys import Interface
@@ -33,6 +31,7 @@ from dimos.core.coordination.blueprints import Blueprint
 from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.manipulators.common.coordinators import ArmTwistCoordinator
@@ -118,11 +117,7 @@ def arm_declaration(
 
 
 def arm_connection(
-    connection: type[DamiaoConnection],
-    *,
-    teach: bool = False,
-    config_writes: bool = False,
-    motor_command: bool = False,
+    connection: type[DamiaoConnection], *, teach: bool = False, motor_command: bool = False
 ) -> Blueprint:
     """The deployed connection, or an independent mock when ``--simulation`` is on.
 
@@ -133,24 +128,15 @@ def arm_connection(
     Args:
         connection: The robot's connection.
         teach: Drive every arm joint with zero stiffness.
-        config_writes: Serve ``set_config``, for calibration blueprints only.
-            Calibration drives the real arm, so this refuses ``--simulation``.
         motor_command: As for ``arm_declaration``.
     """
     declaration = arm_declaration(connection, motor_command=motor_command)
     if global_config.simulation:
-        if config_writes:
-            raise ValueError(
-                "calibration drives the real arm: run the calibration blueprint without "
-                "--simulation"
-            )
         return MockJointConnection.blueprint(
             **declaration.model_dump(),
             initial_positions=mock_initial_positions(connection.robot),
         )
-    return connection.blueprint(
-        **declaration.model_dump(), teach=teach, config_writes=config_writes
-    )
+    return connection.blueprint(**declaration.model_dump(), teach=teach)
 
 
 def arm_remaps(
