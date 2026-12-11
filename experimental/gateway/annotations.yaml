@@ -270,6 +270,11 @@ robots:
           title: Go2 in sim, office 555
           description: A simulated Go2 in office 555 on MuJoCo, driven like a real one.
           recommended_config: []
+          choices: &choices_sim
+            sim:
+              label: sim
+              options:
+                mujoco: {label: mujoco}
         unitree-go2-detection:
           title: Go2 with 3D detection
           description: Map and navigation plus 3D object detection on its camera.
@@ -492,10 +497,12 @@ robots:
           title: G1 in sim, office 555
           description: A simulated G1 in office 555 on MuJoCo, walked by GR00T, with a Mid-360 and a camera; drive it with cmd_vel.
           recommended_config: []
+          choices: *choices_sim
         unitree-g1-sim-office-three:
           title: Three G1s in sim, office 555
           description: Three simulated G1s in office 555 on MuJoCo, each walked by GR00T, and a room camera on them; cmd_vel drives the main one.
           recommended_config: []
+          choices: *choices_sim
         unitree-g1-teleop:
           title: G1 VR teleop + recording
           description: GR00T whole-body control, WebXR arm teleop, manipulation and episode recording.
@@ -583,7 +590,7 @@ robots:
       manufacturer: DeepRobotics
       dirs: [dimos/packages/m20]
       blueprints:
-        m20:
+        dimos-m20.m20:
           title: 'M20: navigation'
           description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 in office 555 instead (no robot needed).'
           recommended_config:
@@ -592,7 +599,7 @@ robots:
             label: Premap (.db/.mcap)
             placeholder: /var/opt/robot/data/recordings/controller/controller_1794171225.mcap
             docs: The saved map the robot relocalizes in and whose named locations the patrol visits.
-          choices: &choices_M20Mode_M20Orchestrator
+          choices: &choices_M20Mode_M20Orchestrator_sim
             M20Mode:
               label: Robot
               description: The real M20, or the simulated one (no robot needed).
@@ -605,6 +612,10 @@ robots:
               options:
                 'on': {label: Patrol}
                 'off': {label: No patrol}
+            sim:
+              label: sim
+              options:
+                mujoco: {label: mujoco}
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.

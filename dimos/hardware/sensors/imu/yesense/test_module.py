@@ -26,6 +26,9 @@ else:
 from pydantic import ValidationError
 import pytest
 
+# Its config checks its frames against its USD.
+pytest.importorskip("pxr")
+
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.hardware_module import HardwareModuleConfig
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig

@@ -280,6 +280,7 @@ def with_choice_notes(text: str, notes: Mapping[str, dict[str, Any]]) -> str:
 def write_choice_notes() -> list[str]:
     """Write every registered blueprint's choices into annotations.yaml; the ones it has no entry for come back by name."""
     from dimos.robot.all_blueprints import all_blueprints
+    from dimos.robot.external_blueprints import list_external_blueprint_names
     from dimos.robot.get_all_blueprints import get_by_name
     from experimental.gateway import annotations as annotation_file
 
@@ -289,7 +290,7 @@ def write_choice_notes() -> list[str]:
         for name, blueprint in robot["blueprints"].items()
     }
     notes, missing = {}, []
-    for name in sorted(all_blueprints):
+    for name in sorted([*all_blueprints, *list_external_blueprint_names()]):
         try:
             tree = describe(name, get_by_name(name))
         except ImportError:

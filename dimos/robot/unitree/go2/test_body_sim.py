@@ -22,6 +22,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd")
 # Its USD names its Git LFS meshes, over the hosted runner's pull cap.
 pytestmark = pytest.mark.self_hosted
 

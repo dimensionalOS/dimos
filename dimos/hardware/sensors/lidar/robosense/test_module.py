@@ -21,6 +21,9 @@ import sys
 from pydantic import ValidationError
 import pytest
 
+# Its config checks its frames against its USD.
+pytest.importorskip("pxr")
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:

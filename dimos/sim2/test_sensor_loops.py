@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd")
 
 TICKS = 3
 

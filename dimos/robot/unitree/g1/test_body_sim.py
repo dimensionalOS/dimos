@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("pxr")
-pytest.importorskip("mujoco")
+pytest.importorskip("mujoco._usd")
 # Its USD names its Git LFS meshes, over the hosted runner's pull cap.
 pytestmark = pytest.mark.self_hosted
 
