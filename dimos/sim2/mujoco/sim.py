@@ -23,16 +23,15 @@ from typing import Any, ClassVar
 from dimos_lcm.world_msgs import WorldObservations
 
 from dimos.core.core import rpc
-from dimos.core.module import ModuleConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import Action, JointCommand, SimulatedRobot, SimWorld, merged
+from dimos.sim2.sim import Action, JointCommand, SimulatedRobot, SimWorld, SimWorldConfig, merged
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 
-class MujocoSimConfig(ModuleConfig):
+class MujocoSimConfig(SimWorldConfig):
     speed: float = 1.0
     # Most sim time one step() catches up on; past it the world runs slower than real time instead of spiralling.
     max_burst_seconds: float = 0.01

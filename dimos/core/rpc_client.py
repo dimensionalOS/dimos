@@ -126,9 +126,18 @@ class RPCClient:
         rpc: RPCSpec | None = None,
         stream_lookup: Callable[[str], RemoteOut[Any]] | None = None,
         instance_name: str | None = None,
+        rpc_timeouts: dict[str, float] | None = None,
+        default_rpc_timeout: float | None = None,
     ) -> None:
+        self._rpc_options: dict[str, Any] = {}
+        if rpc_timeouts is not None:
+            self._rpc_options["rpc_timeouts"] = dict(rpc_timeouts)
+        if default_rpc_timeout is not None:
+            self._rpc_options["default_rpc_timeout"] = default_rpc_timeout
+        if rpc is not None and self._rpc_options:
+            raise ValueError("Configure timeouts on the supplied RPC transport")
         if rpc is None:
-            self.rpc = rpc_backend()()
+            self.rpc = rpc_backend()(**self._rpc_options)
             self._owns_rpc = True
             self.rpc.start()
         else:
@@ -185,12 +194,18 @@ class RPCClient:
             "remote_name": self.remote_name,
             "instance_name": self.instance_name,
             "rpcs": sorted(self.rpcs),
+            "rpc_options": self._rpc_options,
         }
 
     @classmethod
     def cbor_decode(cls, data: dict[str, Any]) -> RPCClient:
         return cls(
-            None, None, data["remote_name"], data["rpcs"], instance_name=data.get("instance_name")
+            None,
+            None,
+            data["remote_name"],
+            data["rpcs"],
+            instance_name=data.get("instance_name"),
+            **data.get("rpc_options", {}),
         )
 
     def __dir__(self) -> list[str]:

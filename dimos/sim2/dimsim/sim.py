@@ -17,17 +17,16 @@
 import asyncio
 from typing import Any
 
-from dimos.core.module import ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.dimsim.backend import DimSimBackend
-from dimos.sim2.sim import SimulatedRobot, SimWorld
+from dimos.sim2.sim import SimulatedRobot, SimWorld, SimWorldConfig
 from dimos.sim2.world_files import WorldFiles
 
 
-class DimSimSimConfig(ModuleConfig):
+class DimSimSimConfig(SimWorldConfig):
     # Seconds of world time per Rapier step, as DimSim's own server physics steps (50 Hz).
     timestep: float = 0.02
     speed: float = 1.0
