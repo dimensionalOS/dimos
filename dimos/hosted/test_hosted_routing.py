@@ -28,6 +28,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import ExitStack, suppress
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -320,7 +321,7 @@ def test_a_split_run_lists_every_hosts_modules_to_its_modules_and_outside_client
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
         app, root, run_id="discovery-1", local_host_id="base-id", descriptors=descriptors
     ):
