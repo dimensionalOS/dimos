@@ -194,3 +194,11 @@ def test_a_robot_without_planar_servos_is_refused_and_a_stop_before_it_is_built_
     composed = compose_usds([(room, None), (usd_under_namespace(toy.usd, BOT), BOT)])
     with pytest.raises(ValueError, match="three servos"):
         DimSimBackend(composed, [SimulatedRobot(BOT, toy)], timestep=TIMESTEP)
+
+
+def test_contact_measurements_are_rejected_before_launching_dimsim(mocker):
+    start = mocker.patch("dimos.sim2.dimsim.backend.subprocess.Popen")
+    model = UsdModel.from_layer("#usda 1.0\n")
+    with pytest.raises(ValueError, match="does not supply measured contact forces"):
+        DimSimBackend(model, [SimulatedRobot("robot", model, contact_rate_hz=50)], timestep=0.002)
+    start.assert_not_called()

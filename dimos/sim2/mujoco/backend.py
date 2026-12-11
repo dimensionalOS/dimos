@@ -22,6 +22,7 @@ from dimos_lcm.world_msgs import WorldObservations
 import mujoco
 import numpy as np
 
+from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.mujoco.drives import usd_with_mjc_servos
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.mujoco.world import compile_world
@@ -84,6 +85,24 @@ class MujocoBackend:
         self._started = time.monotonic()
         self._wall_clock_offset_ns = 0
         self._rebase = True
+        self._contact_next = {r.robot_id: 0.0 for r in simulated if r.contact_rate_hz > 0}
+        self._contact_data = mujoco.MjData(self.model) if self._contact_next else None
+        self._body_names = (
+            [self.model.body(i).name for i in range(self.model.nbody)] if self._contact_next else []
+        )
+        # Ownership is compiled once, not rediscovered for every contact/tick.
+        self._contact_owner = (
+            {
+                body: frozenset(
+                    robot_id
+                    for robot_id in self._contact_next
+                    if self._descends(body, self._roots[robot_id])
+                )
+                for body in range(self.model.nbody)
+            }
+            if self._contact_next
+            else {}
+        )
         self._reset()
 
     @property
@@ -159,6 +178,7 @@ class MujocoBackend:
 
     def _reset(self) -> None:
         mujoco.mj_resetData(self.model, self.data)
+        self._contact_next = dict.fromkeys(self._contact_next, 0.0)
         self._hold_initial_pose()
         mujoco.mj_forward(self.model, self.data)
 
@@ -289,6 +309,18 @@ class MujocoBackend:
 
     def frame(self) -> WorldObservations:
         world, data, model = self.world, self.data, self.model
+        contact_due = {
+            name for name, when in self._contact_next.items() if data.time + 1e-9 >= when
+        }
+        if contact_due:
+            # mj_step leaves derived poses/contacts at its pre-integration state.
+            # Refresh a reusable scratch copy: observing contacts must not
+            # alter the plant's solver warmstart or integration state.
+            assert self._contact_data is not None
+            mujoco.mj_copyData(self._contact_data, model, data)
+            mujoco.mj_forward(model, self._contact_data)
+            if world.start_ns is None:
+                world.rebase(float(data.time))
         if not self._announced:
             self._announce()
             self._announced = True
@@ -317,10 +349,57 @@ class MujocoBackend:
                     for joint_name, (q, dq, effort) in zip(joint_names, rows, strict=True):
                         world.joint(f"{name}/{joint_name}", q, dq, effort)
                     self._sent_joints[name] = rows
+        if contact_due:
+            self._publish_contacts(contact_due)
         for target, reason in self._refusals:
             world.set(target if target in world.ids else "world", REFUSED, {"reason": reason})
         self._refusals.clear()
         return world.end_frame(float(data.time))
+
+    def _publish_contacts(self, due: set[str]) -> None:
+        """Only requested robot contacts, over the existing typed world frame."""
+        model, data, world = self.model, self._contact_data, self.world
+        assert data is not None
+        found: dict[str, list[dict[str, Any]]] = {name: [] for name in due}
+        force = np.zeros(6)
+        for index in range(data.ncon):
+            contact = data.contact[index]
+            if contact.efc_address < 0:
+                continue
+            a, b = (int(model.geom_bodyid[g]) for g in (contact.geom1, contact.geom2))
+            owners = {
+                owner for body in (a, b) for owner in self._contact_owner[body] if owner in due
+            }
+            if not owners:
+                continue
+            mujoco.mj_contactForce(model, data, index, force)
+            sample = {
+                "body_a": self._body_names[a],
+                "body_b": self._body_names[b],
+                "point": contact.pos.tolist(),
+                "normal_on_b": contact.frame[:3].tolist(),
+                "normal_force_n": max(0.0, float(force[0])),
+            }
+            for owner in owners:
+                found[owner].append(sample)
+        assert world.start_ns is not None
+        stamp = (world.start_ns + round(float(data.time) * 1e9)) / 1e9
+        for name in due:
+            body = self._roots[name]
+            velocity, _ = _motion(model, data, body)
+            world.set(
+                name,
+                CONTACT_STATE,
+                {
+                    "ts": stamp,
+                    "entity": name,
+                    "backend": "mujoco",
+                    "pose": [*data.xpos[body].tolist(), *_xyzw(data.xquat[body])],
+                    "velocity": velocity.tolist(),
+                    "contacts": found[name],
+                },
+            )
+            self._contact_next[name] = float(data.time) + 1 / self._robots[name].contact_rate_hz
 
     def _announce(self) -> None:
         """Name every entity once; a listener that missed it asks the world for ``snapshot()``."""

@@ -365,6 +365,12 @@ class SimulatedRobot:
     odom_frame: str | None = None
     # Free to move on its own (a floating base the world gives it); a robot driven on its own joints off its mount is not.
     free: bool = True
+    # Opt-in measured contact snapshots. Zero leaves the existing stream unchanged.
+    contact_rate_hz: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.contact_rate_hz) or self.contact_rate_hz < 0:
+            raise ValueError("Contact rate must be finite and nonnegative")
 
 
 def validate(simulated: Iterable[SimulatedRobot]) -> None:

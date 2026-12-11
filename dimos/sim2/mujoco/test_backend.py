@@ -36,6 +36,7 @@ from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import sim as sim_protocol
+from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.mujoco import sim as mujoco_sim
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.sim import MujocoSim, _LatestPublisher
@@ -511,3 +512,50 @@ def test_frames_offered_while_one_is_in_flight_are_merged_not_lost() -> None:
     assert len(published) == 2
     assert crate is not None and crate.cbor["note"] == {"a": 1}
     assert crate.pose is not None and crate.pose[:3] == pytest.approx([1.0, 0.0, 0.0])
+
+
+def test_contact_sampling_preserves_trajectory_and_measures_current_capture(world, robot_model):
+    with (
+        contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as baseline,
+        contextlib.closing(
+            MujocoBackend(world, [SimulatedRobot("dog", robot_model, contact_rate_hz=50)])
+        ) as observed,
+    ):
+        baseline.world.start_ns = observed.world.start_ns = 1_000_000_000
+        mirror = WorldMirror()
+        stamps = set()
+        contact_samples = []
+        for _ in range(500):
+            # Exercise the actual mj_step -> frame order, without advance()'s
+            # extra forward pass hiding changes to the integration state.
+            mujoco.mj_step(baseline.model, baseline.data)
+            mujoco.mj_step(observed.model, observed.data)
+            baseline.frame()
+            mirror.apply(observed.frame())
+            np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
+            np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)
+            np.testing.assert_array_equal(
+                observed.data.qacc_warmstart, baseline.data.qacc_warmstart
+            )
+            sample = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
+            if sample.ts in stamps:
+                continue
+            stamps.add(sample.ts)
+            assert sample.ts == pytest.approx(mirror.time, abs=1e-9)
+            assert sample.pose[:3] == pytest.approx(observed.data.qpos[:3], abs=1e-9)
+            contact_samples.extend(sample.contacts)
+        assert len(stamps) == 50
+        assert contact_samples
+        ground = [c for c in contact_samples if c.body_a == "world"]
+        assert ground
+        assert all(c.normal_on_b == pytest.approx((0, 0, 1)) for c in ground)
+        assert max(c.normal_force_n for c in ground) > 10
+        plain = baseline.world.snapshot()["entities"][baseline.world.ids["dog"]]
+        assert CONTACT_STATE not in plain
+        # A new sample must explicitly clear contacts after lifting the robot.
+        observed.data.qpos[2] += 10
+        observed.advance(10)
+        mirror.apply(observed.frame())
+        airborne = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
+        assert airborne.contacts == ()
+        assert airborne.ts > sample.ts

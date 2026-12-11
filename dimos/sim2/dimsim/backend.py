@@ -84,6 +84,9 @@ class DimSimBackend:
         speed: float = 1.0,
         max_burst_steps: int = 5,
     ) -> None:
+        simulated = list(simulated)
+        if any(robot.contact_rate_hz > 0 for robot in simulated):
+            raise ValueError("DimSim does not supply measured contact forces")
         from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
         self._pxr = pxr = load_pxr()

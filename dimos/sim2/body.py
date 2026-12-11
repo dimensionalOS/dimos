@@ -23,6 +23,7 @@ from typing import Any, ClassVar, cast
 from dimos_lcm.world_msgs import WorldAction, WorldObservations
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
@@ -91,6 +92,8 @@ class SimBodyConfig(HardwareModuleConfig):
     kd: tuple[float, ...] | None = None
     # The IMU's site on its root link (a prim path of its USD), or None for a body without one.
     imu_site: str | None = None
+    # Optional measured contact/root snapshots on the world channel (MuJoCo only).
+    contact_rate_hz: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     # How often its odometry and moving joints go out on tf.
     tf_rate_hz: float = 50.0
     # The frame its odometry is in, under its namespace, which its mount holds; an OdomTf beside it publishes odom -> body.
@@ -208,7 +211,11 @@ class SimBody(HardwareModule):
     @rpc
     def simulated_robot(self) -> SimulatedRobot:
         return SimulatedRobot(
-            self.namespace, self.config.usd, held_until_commanded=True, odom_frame=self.attach_frame
+            self.namespace,
+            self.config.usd,
+            held_until_commanded=True,
+            odom_frame=self.attach_frame,
+            contact_rate_hz=self.config.contact_rate_hz,
         )
 
     @rpc
