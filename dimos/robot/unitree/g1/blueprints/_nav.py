@@ -26,7 +26,6 @@ from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPl
 from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
-from dimos.robot.unitree.g1.config import G1_LIDAR_FRAME
 
 # The frame the ray tracer, planners and premap work in: relocalization places the premap in it
 # once and then moves world -> map (identity until a fix moves it)
@@ -77,24 +76,18 @@ def g1_nav_stack(embodiment: Embodiment = G1, odom_frame: str = "") -> MetaBluep
 
 
 def g1_relocalization() -> Blueprint:
-    """Continuous relocalization against the premap, matching a live map built from Point-LIO's scans (each placed by tf at its stamp)."""
+    """Continuous relocalization against the premap, matching the latest window of Point-LIO's scans (each placed by tf at its stamp)."""
     return PremapModule.blueprint(
         world_frame=WORLD_FRAME,
         map_frame="premap",
         # at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
-        # scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
+        # scans placed in map (odometry), so a world -> map jump does not move the window
         live_cloud="lidar",
-        lidar_live_map=True,
         relocalize_once=False,
         new_map=True,
-        # an attempt every 10th sweep, about once a second
+        # each attempt starts on the latest window as the last one ends
         match_interval_s=0.0,
-        attempt_after_frames=[G1_LIDAR_FRAME],
-        attempt_every_sweeps=10,
-        min_local_points=2_000,
-        live_voxel_m=0.2,
-        match_radius_m=15.0,
         scan_tf_tolerance_s=2 * MID360_SWEEP_S,
         # a lost fix keeps refining by ICP and never falls back to a whole-premap search
         global_after_refusals=0,
