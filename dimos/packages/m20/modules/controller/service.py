@@ -28,10 +28,11 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import In, Out
+from dimos.core.stream import IO, In, Out
 from dimos.core.transport import ZenohTransport
 from dimos.core.transport_factory import session_config
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.packages.m20.modules.controller.module import (
     M20Controller,
     M20ControllerApi,
@@ -58,7 +59,8 @@ def ports() -> tuple[dict[str, type], dict[str, type]]:
             continue
         if origin is In:
             inputs[name] = get_args(hint)[0]
-        elif origin is Out:
+        # tf is the controller's IO, which the service only publishes
+        elif origin in (Out, IO):
             outputs[name] = get_args(hint)[0]
     return inputs, outputs
 
@@ -70,9 +72,18 @@ def launch_line(config: M20ControllerConfig) -> str:
         name: ZenohTransport(SERVICE_PREFIX + name, t).channel
         for name, t in {**inputs, **outputs}.items()
     }
+    # its USD and frames, as a run's M20Controller would launch it (the native refuses a launch without them)
+    module = M20Controller(**{name: getattr(config, name) for name in config.model_fields_set})
+    try:
+        sections = module._launch_sections()
+    finally:
+        module.stop()
+    launched = M20Controller._launch_section_fields()
     blob = {
+        "traits": list(sections),
+        **sections,
         "topics": topics,
-        "config": config.to_config_dict(),
+        "config": {k: v for k, v in config.to_config_dict().items() if k not in launched},
         "session": session_config().to_wire(),
     }
     return json.dumps(blob)
@@ -101,6 +112,9 @@ class M20ControllerClient(M20ControllerApi, Module):
     """M20Controller's ports and RPCs, served by the m20-controller service on AOS (which keeps holding the robot)."""
 
     config: M20ControllerClientConfig
+    # the service's tf (its USD's links) and static tf, relayed like its other outputs
+    tf: IO[TFMessage]
+    tf_static: Out[TFMessage]
 
     @rpc
     def start(self) -> None:

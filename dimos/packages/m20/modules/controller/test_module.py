@@ -16,7 +16,7 @@
 
 from pathlib import Path
 
-from dimos.packages.m20.modules.controller.module import M20ControllerConfig
+from dimos.packages.m20.modules.controller.module import M20Controller, M20ControllerConfig
 
 _RUST = Path(__file__).parent / "rust" / "src" / "module.rs"
 
@@ -29,7 +29,9 @@ def test_the_wire_config_has_every_rust_field() -> None:
         for line in struct.splitlines()
         if ": " in line and not line.strip().startswith(("//", "#"))
     }
-    assert set(M20ControllerConfig().to_config_dict()) == declared
+    # a HardwareModule's USD and frames cross in the launch's tf and hardware sections, not its config
+    launched = M20Controller._launch_section_fields()
+    assert set(M20ControllerConfig().to_config_dict()) - launched == declared
 
 
 def test_what_the_native_process_publishes_reaches_the_python_side(mocker) -> None:
@@ -83,3 +85,21 @@ def test_what_the_native_process_publishes_reaches_the_python_side(mocker) -> No
         assert module.status().get("gait") == "0x1001"
         for transport in native.values():
             transport.stop()
+
+
+def test_its_usd_tree_offers_the_mounts_and_leaves_base_link_to_odometry() -> None:
+    from dimos.packages.m20.usd import M20_BODY, M20_MOUNTS
+
+    controller = M20Controller()
+    try:
+        edges = controller.tf_edge_ids
+        frames = controller.tf_frames
+    finally:
+        controller.stop()
+    # dimSLAM's estimate holds base_link, so no edge of the controller's may be its parent
+    assert not any(child == "base_link" for _, child in edges)
+    body = frames[M20_BODY]
+    assert (frames[M20_BODY.partition("/")[0]], body) in edges
+    # the links keep the names they had on tf, and every mount hangs off the body
+    assert (body, "fl_hipx") in edges and ("fl_knee", "fl_wheel") in edges
+    assert {(body, name) for name in M20_MOUNTS.roles()} <= edges

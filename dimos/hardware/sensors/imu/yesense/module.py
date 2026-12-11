@@ -15,38 +15,41 @@
 """A Yesense IMU read straight off its serial port by the native ``yesense_imu`` module (the yesense-imu crate), every frame.
 
 The device owns its serial port, so nothing else may read it at once (on the M20, stop the vendor ``yesense_node``
-first). Samples are stamped with their host receive time. With ``body_axes`` (the default) the vectors and orientation
-are rotated into the parent frame's axes by the mount, and the frame is parent-aligned; without it they stay in the
-sensor's axes and the mount rotation goes into the transform.
+first). Samples are stamped with their host receive time, in its USD's ``imu_link``. With ``body_axes`` (the default) the
+vectors and orientation are rotated by ``mount_rpy_rad`` into the axes of the frame it mounts on, so its mount must hold
+it unturned; without it they stay in the sensor's axes and the mount must carry the sensor's turn.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.robot.assets.model import UsdModel
 
 
-class YesenseImuConfig(NativeModuleConfig):
+class YesenseImuConfig(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/imu/yesense/rust"
     executable: str = "result/bin/yesense_imu"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
-    base_fields: frozenset[str] = frozenset({"frame_id"})
+    usd: UsdModel = UsdModel.from_file(Path(__file__).parent / "assets" / "yesense.usda")
+    # The frame its samples are stamped with, by role.
+    tf_frames_local: dict[str, str] = Field(
+        default_factory=lambda: {"imu_link": "yesense/imu_link"}
+    )
 
     # The serial port the Yesense streams its frames of accel, gyro and Euler angles on, and its rate.
     device: str = "/dev/ttyUSB0"
     baud: int = Field(default=115200, ge=1, le=4294967295)
-    frame_id: str | None = "imu_link"
-    parent_frame_id: str = "base_link"
-    # The sensor's position (m) and roll, pitch, yaw (rad) in parent_frame_id.
-    imu_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # The sensor's roll, pitch, yaw (rad) in the frame it mounts on, which body_axes rotates the samples by.
     mount_rpy_rad: tuple[float, float, float] = (0.0, 0.0, 0.0)
     body_axes: bool = True
     read_chunk_bytes: int = Field(default=256, ge=1)
@@ -57,19 +60,26 @@ class YesenseImuConfig(NativeModuleConfig):
     # Bytes the decoder holds waiting for a frame before dropping the oldest.
     max_buffered_bytes: int = Field(default=4096, ge=7)
     retry_s: float = Field(default=2.0, ge=0.1, le=60.0)
-    # Period of the static base_link -> imu_link transform.
-    tf_period_s: float = Field(default=1.0, ge=0.01, le=60.0)
+
+    @field_validator("frame_id")
+    @classmethod
+    def _refuse_frame_id(cls, value: str | None) -> str | None:
+        if value:
+            raise ValueError(
+                "the Yesense stamps its samples with its USD's imu_link (tf_frames_local), so "
+                "frame_id (which nothing reads) is refused; mount it (YesenseImu.attach) instead"
+            )
+        return value
 
 
-class YesenseImu(NativeModule):
-    """A Yesense IMU as ``sensor_msgs/Imu``, every frame, plus its static transform."""
+class YesenseImu(NativeModule, HardwareModule):
+    """A Yesense IMU as ``sensor_msgs/Imu``, every frame."""
 
     config: YesenseImuConfig
 
     imu: Out[Imu]
     # rt/IMU_DATA's roll, pitch, yaw (deg) as the vendor yesense_node writes them (what rl_deploy's gravity uses)
     imu_rpy: Out[Vector3]
-    tf: Out[TFMessage]
 
 
 if TYPE_CHECKING:

@@ -19,7 +19,7 @@
 
         generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
 
-        ours = [ name "dimos-module" "dimos-module-macros" ];
+        ours = [ name "dimos-module" "dimos-module-macros" "dimos-hardware-loader" "dimos-usd" ];
         callWith = mode: import generated {
           inherit pkgs;
           buildRustCrateForPkgs = cratePkgs: crate:

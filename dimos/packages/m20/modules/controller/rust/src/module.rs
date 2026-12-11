@@ -35,7 +35,6 @@ use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::geometry_msgs::{PoseStamped, Twist, Vector3};
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
 use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32, UInt8MultiArray};
-use lcm_msgs::tf2_msgs::TFMessage;
 use m20_ecan::Direction;
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -58,7 +57,7 @@ pub struct Config {
     /// send the BMS charge-enable request when m20-battery's rule asks (docked, lying).
     charge_enable: bool,
     /// frame_id of every header.
-    frame_id: String,
+    header_frame_id: String,
     /// the black box (battery reports, control-loop snapshots), each line synced to disk (`~/` = home; empty: none)
     blackbox_dir: String,
     /// black-box files kept per log (oldest deleted)
@@ -84,7 +83,7 @@ pub struct Config {
     controller_config: String,
     /// policy: the directory of the M20 walking policies (ONNX); empty is `policy::policy_dir()`'s default.
     policy_dir: String,
-    /// the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
+    /// the M20's assets folder (m20.usda and meshes/), served to viewers on render_file_request
     hardware_dir: String,
     /// policy: seconds without a command before velocity is zeroed (overrides safety.command_timeout_s; 0 keeps the TOML's).
     #[validate(range(min = 0.0))]
@@ -104,7 +103,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(setup = start, teardown = stop)]
+#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE), setup = start, teardown = stop)]
 pub struct M20Controller {
     #[input(decode = Twist::decode, handler = on_cmd_vel)]
     cmd_vel: Input<Twist>,
@@ -132,9 +131,6 @@ pub struct M20Controller {
     /// charge_manager.toml's text from m20_dock_detector_module (read on NOS)
     #[input(decode = std_msgs::String::decode, handler = on_charge_manager_config)]
     charge_manager_config: Input<std_msgs::String>,
-    /// a file of the M20's USD by uri (hardware.usda or a mesh it references), as a HardwareModule is asked
-    #[input(decode = std_msgs::String::decode, handler = on_hardware_file_request)]
-    hardware_file_request: Input<std_msgs::String>,
     /// a viewer's: `*.usd` gets hardware.usda, a file it references that file, on file_info (UrdfManager's protocol)
     #[input(decode = std_msgs::String::decode, handler = on_render_file_request)]
     render_file_request: Input<std_msgs::String>,
@@ -170,15 +166,9 @@ pub struct M20Controller {
     /// true while the ECAN board's hard-stop byte is non-zero, on every 0x8a frame (hes_status as a Bool)
     #[output(encode = Bool::encode)]
     hardware_estop: Output<Bool>,
-    /// the requested file whole (empty for one not provided), and hardware.usda once at start
-    #[output(encode = crate::hardware_files::encode)]
-    hardware_file_response: Output<crate::hardware_files::File>,
     /// render_file_request's replies, named as asked
     #[output(encode = crate::hardware_files::encode)]
     file_info: Output<crate::hardware_files::File>,
-    /// each link of the USD on its parent link at every joint state (base_link -> fl_hipx -> ... -> fl_wheel)
-    #[output(encode = TFMessage::encode)]
-    tf: Output<TFMessage>,
     /// policy, [led]: basic_server's /LED/STATUS for the m20_ctrlmcu module (6 bytes per entry), on change
     #[output(encode = UInt8MultiArray::encode)]
     led_status: Output<UInt8MultiArray>,
@@ -305,28 +295,6 @@ fn forward<T: Clone + Send + Sync + 'static>(
     });
 }
 
-/// Each joint state the channel holds as the USD's links on tf, as often as the output keeps up (newest wins).
-fn forward_links(
-    links: crate::links::Links,
-    mut latest: watch::Receiver<Option<JointState>>,
-    output: Output<TFMessage>,
-) {
-    tokio::spawn(async move {
-        while latest.changed().await.is_ok() {
-            let state = latest.borrow_and_update().clone();
-            let Some(state) = state else { continue };
-            match links.tf(&state) {
-                Ok(message) => {
-                    if let Err(error) = output.publish(&message).await {
-                        warn!(%error, stream = "tf", "cannot publish");
-                    }
-                }
-                Err(error) => warn!(%error, "cannot pose the links at this joint state"),
-            }
-        }
-    });
-}
-
 /// The latest message per output, handed to the publishing tasks (fed by the Linux-only motor bus).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Latest {
@@ -388,8 +356,6 @@ struct Status {
 impl M20Controller {
     async fn start(&mut self) {
         let config = self.config.clone();
-        self.provide_hardware_file(crate::hardware_files::HARDWARE_USD)
-            .await;
         self.shared.operator.set_start_gait(config.gait);
         let (joint_state, joint_state_rx) = watch::channel(None);
         let (joint_command, joint_command_rx) = watch::channel(None);
@@ -406,17 +372,6 @@ impl M20Controller {
         );
         let (status, status_rx) = watch::channel(None::<Status>);
         forward(joint_state_rx, self.joint_state.clone(), "joint_state");
-        let usd = crate::hardware_files::reply(
-            std::path::Path::new(&config.hardware_dir),
-            crate::hardware_files::HARDWARE_USD,
-            0.0,
-        );
-        match crate::links::Links::from_usd(&String::from_utf8_lossy(&usd.data)) {
-            Ok(links) => forward_links(links, joint_state.subscribe(), self.tf.clone()),
-            Err(error) => {
-                warn!(%error, hardware_dir = %config.hardware_dir, "no links on tf: cannot read the USD")
-            }
-        }
         forward(
             joint_command_rx,
             self.joint_command.clone(),
@@ -470,7 +425,7 @@ impl M20Controller {
             hardware_estop,
             hard_stop: self.shared.hard_stop.clone(),
             charger_state: Arc::new(AtomicI32::new(0)),
-            handler: FrameHandler::new(&config.frame_id),
+            handler: FrameHandler::new(&config.header_frame_id),
         };
         let shared = self.shared.clone();
         let spawned = if config.policy {
@@ -641,10 +596,6 @@ impl M20Controller {
         }
     }
 
-    async fn on_hardware_file_request(&mut self, msg: std_msgs::String) {
-        self.provide_hardware_file(&msg.data).await;
-    }
-
     async fn on_render_file_request(&mut self, msg: std_msgs::String) {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -655,17 +606,6 @@ impl M20Controller {
         };
         if let Err(error) = self.file_info.publish(&file).await {
             warn!(%error, uri = %msg.data, "cannot publish file_info");
-        }
-    }
-
-    async fn provide_hardware_file(&self, uri: &str) {
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
-        let file =
-            crate::hardware_files::reply(std::path::Path::new(&self.config.hardware_dir), uri, ts);
-        if let Err(error) = self.hardware_file_response.publish(&file).await {
-            warn!(%error, uri, "cannot publish hardware_file_response");
         }
     }
 
@@ -1509,7 +1449,7 @@ mod tests {
     fn module_config(command_timeout_s: f64) -> Config {
         let fields = serde_json::json!({
             "interface": "eth1", "charge_enable": false,
-            "frame_id": "base_link",
+            "header_frame_id": "base_link",
             "blackbox_dir": "", "blackbox_keep_files": 1, "blackbox_file_mb": 1.0, "blackbox_hz": 10.0,
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
             "controller_config": "", "policy_dir": "", "hardware_dir": "",
