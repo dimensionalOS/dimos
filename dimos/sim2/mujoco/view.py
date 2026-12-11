@@ -78,6 +78,8 @@ class MujocoView:
                 texture.file, texture.data = "", b""
                 texture.builtin = mujoco.mjtBuiltin.mjBUILTIN_FLAT
                 texture.width = texture.height = 1
+                # Builtins require RGB, including replacements for scalar roughness or RGBA files.
+                texture.nchannel = 3
         elif stage is not None:
             _textured_materials_win(spec)
         frame_paths = world_frame_prims(stage) if stage is not None else None

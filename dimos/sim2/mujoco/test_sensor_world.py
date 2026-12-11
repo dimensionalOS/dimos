@@ -17,6 +17,7 @@ from typing import Any, Literal, cast
 
 import mujoco
 import numpy as np
+from PIL import Image
 import pytest
 
 # linux-aarch64 has no usd-core wheel, and every scene here is a USD layer.
@@ -216,6 +217,29 @@ def test_only_a_camera_view_loads_the_textures_and_a_lidar_still_sees_the_textur
     assert distance[0] == pytest.approx(2.0)
     with pytest.raises(ValueError, match="open a camera view"):
         lidar.render("eye", 32, 24)
+
+
+@pytest.mark.parametrize("kind", ["lidar", "imu"])
+@pytest.mark.parametrize("channels, mode", [(1, "L"), (4, "RGBA")])
+def test_non_rendering_views_accept_scalar_and_rgba_material_textures(
+    tmp_path, kind, channels, mode
+):
+    texture = tmp_path / "material.png"
+    Image.new(mode, (4, 4), 255).save(texture)
+    scene = tmp_path / "textured.xml"
+    scene.write_text(
+        "<mujoco><asset>"
+        f'<texture name="surface" type="2d" file="{texture}" nchannel="{channels}"/>'
+        '<material name="paint" texture="surface"/></asset><worldbody>'
+        '<geom type="box" size="1 1 1" pos="3 0 0" material="paint"/>'
+        "</worldbody></mujoco>"
+    )
+    view = open_view(scene, mount=SensorMount(kind, "world", "sensor"))
+    try:
+        distance, _ = view.raycaster((0,)).cast(np.zeros(3), np.array([[1.0, 0.0, 0.0]]), 10.0)
+        assert distance[0] == pytest.approx(2.0)
+    finally:
+        view.close()
 
 
 def test_robot_camera_excludes_its_housing_but_keeps_its_gripper_visible(tmp_path: Path) -> None:
