@@ -114,11 +114,10 @@ def test_eager_blob_query_streams_rows(tmp_path: Path) -> None:
 
 def test_repeated_stop_does_not_leak_connection_locks(tmp_path: Path) -> None:
     store = SqliteStore(path=str(tmp_path / "stop.db"))
+    assert id(store._registry_conn) in _locks
     store.stop()
     store.stop()
 
-    # Check this connection's own key, not len(_locks): the registry is process-global and
-    # id()-keyed, so a new connection can inherit, then drop, another test's stale entry.
     assert id(store._registry_conn) not in _locks
 
 
