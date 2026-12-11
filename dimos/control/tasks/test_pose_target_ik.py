@@ -195,6 +195,28 @@ def test_pose_target_solver_reset_reseeds_from_feedback(mocker: MockerFixture) -
     assert step.call_args_list[1].kwargs["command_increment_history"] == ()
 
 
+def test_pose_target_solver_reset_at_a_command_continues_from_it(mocker: MockerFixture) -> None:
+    solver = _stateful_solver(mocker)
+    step = mocker.patch.object(
+        solver,
+        "_step_frame_targets",
+        return_value=_StreamingStepResult(
+            command=JointState(name=["arm/a", "arm/b"], position=[0.25, 0.25]),
+            bounded_increment=np.array([0.05, 0.05]),
+        ),
+    )
+
+    solver.reset(JointState(name=["arm/a", "arm/b"], position=[0.2, 0.2]))
+    assert solver.step(
+        {"tool": PoseStamped()},
+        JointState(name=["arm/a", "arm/b"], position=[0.0, 0.0]),
+        0.01,
+    )
+
+    assert step.call_args.kwargs["command_state"].position == [0.2, 0.2]
+    assert step.call_args.kwargs["command_increment_history"] == ()
+
+
 def test_pose_target_solver_reset_during_step_discards_command_and_filter_history(
     mocker: MockerFixture,
 ) -> None:
