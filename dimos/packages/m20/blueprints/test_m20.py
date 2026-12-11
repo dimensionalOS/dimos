@@ -329,12 +329,14 @@ def _remappings(
 
 
 def test_sim_composes_the_navigation_the_robot_runs() -> None:
-    nav = _atoms(m20_nav_stack().solidify())
+    # the sim's SimSlam feeds deskewed_cloud, as dimSLAM does on the robot
+    stack = m20_nav_stack(lidar="deskewed_cloud").solidify()
+    nav = _atoms(stack)
     sim = _atoms(_SIM)
     assert nav.keys() <= sim.keys()
     for name in nav:
         assert sim[name].module is nav[name].module
-        assert _remappings(_SIM, name) == _remappings(m20_nav_stack().solidify(), name)
+        assert _remappings(_SIM, name) == _remappings(stack, name)
 
 
 def test_each_real_hardware_module_has_its_twin_in_the_sim() -> None:
@@ -347,7 +349,8 @@ def test_each_real_hardware_module_has_its_twin_in_the_sim() -> None:
     real = [a.module for a in _REAL.active_blueprints]
     sim = [a.module for a in _SIM.active_blueprints]
     for hardware, twin in twins.items():
-        assert real.count(hardware) * len(twin) // len(set(twin)) == sum(map(sim.count, set(twin)))
+        # each real instance has one of each of its twins
+        assert real.count(hardware) * len(set(twin)) == sum(map(sim.count, set(twin)))
         assert hardware not in sim
 
 
