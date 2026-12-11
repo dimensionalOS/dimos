@@ -38,6 +38,7 @@ from dimos.hardware.end_effectors.unitree.dex1.model import DEX1_MODEL, DEX1_USD
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import RobotModel, UsdModel
 
 
@@ -71,6 +72,7 @@ class Dex1Base(HardwareModule, ConnectionModule):
         self._reading_lock = threading.Lock()
         self._reading: tuple[float, float, float, float] | None = None
         self._target: tuple[float, float] | None = None
+        self._estopped = False
 
     def receive_motor(self, q: float, dq: float, tau: float) -> None:
         if not all(math.isfinite(value) for value in (q, dq, tau)):
@@ -79,6 +81,8 @@ class Dex1Base(HardwareModule, ConnectionModule):
             self._reading = (q, dq, tau, time.monotonic())
 
     def write(self, values: Values) -> None:
+        if self._estopped:
+            raise RuntimeError("Dex1 emergency stop is latched; restart the stack")
         now = time.monotonic()
         with self._reading_lock:
             reading = self._reading
@@ -109,6 +113,18 @@ class Dex1Base(HardwareModule, ConnectionModule):
         # The vendor service ignores DDS mode. Zero every effort term now;
         # its own 1 s subscriber timeout subsequently switches to BRAKE.
         self._send(0.0, 0.0, 0.0)
+
+    @rpc
+    def set_estop(self, estopped: bool) -> bool:
+        """Latch zero effort and reject further targets until the stack restarts."""
+        with self._hardware_lock:
+            if not estopped:
+                if self._estopped:
+                    raise RuntimeError("Dex1 emergency stop is latched; restart the stack")
+                return True
+            self._estopped = True
+            self.halt()
+        return True
 
     async def handle_gripper_command(self, message: Float32) -> None:
         motor = self.config.calibration.opening_position(message.data)
@@ -165,7 +181,7 @@ class Dex1Base(HardwareModule, ConnectionModule):
                 edges = self.tf_usd.moving_transforms(
                     {f"{name}_joint": position for name, position in positions.items()}
                 )
-                self.tfbuffer.publish(*self._usd_edges_as_namespaced_transforms(edges, stamp))
+                self.tf.publish(TFMessage(*self._usd_edges_as_namespaced_transforms(edges, stamp)))
             if reading is None or time.monotonic() - reading[3] > self.config.feedback_timeout_s:
                 with self._hardware_lock:
                     if self._target is not None:
@@ -179,6 +195,7 @@ class Dex1Base(HardwareModule, ConnectionModule):
         age = None if reading is None else time.monotonic() - reading[3]
         return {
             "side": self.config.side,
+            "estopped": self._estopped,
             "feedback_source": self.feedback_source,
             "feedback_age_s": age,
             "feedback_fresh": age is not None and age <= self.config.feedback_timeout_s,
