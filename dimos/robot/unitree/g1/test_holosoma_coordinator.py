@@ -491,6 +491,40 @@ def world_request(c, *, distance=0.12, duration=2.0):
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_walk_and_hold_status_report_executed_world_targets_without_mutating_control(coordinator):
+    c, sent, clock, _, q = coordinator
+    assert c.task_invoke("holosoma", "status")["world_reference"] is None
+    start = world_request(c, distance=0)
+    assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"})
+    c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    clock.return_value += 0.02
+    feedback(c, q, stamp=2.0)
+    c._tick_loop._tick()
+
+    state = c.task_invoke("holosoma", "status")
+    reference = state["world_reference"]
+    assert state["world_trajectory"] is None
+    assert reference["frame_id"] == "episode"
+    assert reference["body_names"] == ["left_wrist", "right_wrist", "torso"]
+    for i, body in enumerate(reference["body_names"]):
+        np.testing.assert_allclose(
+            reference["positions"][i], np.array(start[body][:3]) + np.array([0.002, 0, 0])
+        )
+        np.testing.assert_allclose(reference["orientations_wxyz"][i], start[body][3:])
+        assert reference["tracking_errors"][body]["position_m"] == pytest.approx(0.002)
+
+    c.task_invoke("holosoma", "stop_motion")
+    publications = len(sent)
+    held = c.task_invoke("holosoma", "status")["world_reference"]
+    np.testing.assert_allclose(held["positions"], reference["positions"])
+    held["positions"][0][0] += 10.0
+    np.testing.assert_allclose(
+        c.task_invoke("holosoma", "status")["world_reference"]["positions"], reference["positions"]
+    )
+    assert len(sent) == publications
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
 def test_world_trajectory_stops_at_executed_reference_and_drive_takes_over(coordinator, mocker):
     c, sent, clock, native, q = coordinator
     reset = mocker.spy(native, "reset")
@@ -508,6 +542,9 @@ def test_world_trajectory_stops_at_executed_reference_and_drive_takes_over(coord
     state = c.task_invoke("holosoma", "status")
     assert state["world_trajectory"]["reference_state"] == "advancing"
     assert state["world_trajectory"]["tracking_errors"]["left_wrist"]["position_m"] > 0.01
+    np.testing.assert_allclose(
+        state["world_reference"]["positions"], executed.positions[0, [4, 5, 1]]
+    )
 
     c.task_invoke("holosoma", "stop_motion")
     clock.return_value += 0.02

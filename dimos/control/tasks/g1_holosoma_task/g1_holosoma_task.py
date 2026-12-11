@@ -924,9 +924,9 @@ class G1HolosomaTask(BaseControlTask):
     def status(self) -> dict[str, Any]:
         with self.lock:
             world_errors = None
+            world_reference = None
             if (
-                self.world_trajectory is not None
-                and self.global_reference is not None
+                self.global_reference is not None
                 and self.kinematics is not None
                 and self.current_root is not None
             ):
@@ -951,6 +951,13 @@ class G1HolosomaTask(BaseControlTask):
                         strict=True,
                     )
                 }
+                world_reference = {
+                    "frame_id": self.odom.frame_id if self.odom else None,
+                    "body_names": ["left_wrist", "right_wrist", "torso"],
+                    "positions": desired.positions[0, indices].tolist(),
+                    "orientations_wxyz": desired.orientations[0, indices].tolist(),
+                    "tracking_errors": world_errors,
+                }
             return {
                 "control_state": self.phase,
                 "armed": self.phase == "control",
@@ -966,6 +973,7 @@ class G1HolosomaTask(BaseControlTask):
                 "frame": self.frame,
                 "tracking_paused": self.tracking_paused,
                 "three_point": self.points.status(time.perf_counter()),
+                "world_reference": world_reference,
                 "reference_anchor": self.global_reference.position.tolist()
                 if self.global_reference
                 else None,

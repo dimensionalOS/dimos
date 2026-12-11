@@ -90,6 +90,13 @@ and predicts the same command across the model's five lookahead slots. Releasing
 drive, or its 150 ms expiry, stops anchor progression without changing wrist targets.
 R3 selects walking with the last wrist targets; selecting hold freezes the targets.
 
+Status exposes `world_reference` for walking, three-point tracking, finite world
+trajectories and their sparse holds. It contains the currently executed wrist/torso
+targets, world frame, WXYZ orientations and measured tracking errors. These are
+the current targets, not a future trajectory endpoint or a success declaration.
+Reading status never advances the reference or publishes a motor command. Dense
+clips and dense holds have no sparse `world_reference`.
+
 Missing poses or controller buttons for 150 ms pauses three-point tracking and
 freezes the last world targets. Fresh input alone cannot resume it. L3 explicitly
 recalibrates at the current robot pose; the status exposes the pause, input ages and
