@@ -34,7 +34,7 @@ use crate::lcm_msgs::sensor_msgs::JointState;
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
 use crate::{Hardware, HardwareFiles, HardwareUsd, JointPoser, TfEdge};
 
-/// The stream a hardware module publishes its joint positions on, which publish_dynamic_tf poses.
+/// The stream a hardware module publishes its joint positions on, which its dynamic tf joints pose.
 const JOINT_STATE_STREAM: &str = "joint_state";
 
 /// The launch's `hardware` section: the USD and how it is published and checked.
@@ -50,8 +50,8 @@ struct HardwareLaunch {
     attached_to: Option<String>,
     tf_frames_local: Vec<(String, String)>,
     mounts: Vec<(String, String)>,
-    /// The moving joints (by name in its USD) it poses from its own joint_state onto tf, with the joints that mimic them.
-    publish_dynamic_tf: Vec<String>,
+    /// The moving joints (by name in its USD) it poses from its own joint_state onto tf, with the joints that mimic them; the wrapper resolves them from publish_dynamic_tf.
+    dynamic_tf_joints: Vec<String>,
 }
 
 /// Python's `HardwareModule` (publishes the USD's static tf and serves its files); list it after `dimos_module::tf::TF_MODULE` in `#[module(traits(...))]`.
@@ -72,7 +72,7 @@ fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRunti
 
 impl TraitRuntime for HardwareLaunch {
     fn claim(self: Box<Self>, builder: &mut Builder) -> TraitStart {
-        let ports = HardwarePorts::claim(builder, !self.publish_dynamic_tf.is_empty());
+        let ports = HardwarePorts::claim(builder, !self.dynamic_tf_joints.is_empty());
         Box::pin(async move {
             let running = start(*self, ports).await?;
             Ok(Box::new(running) as Box<dyn Any + Send>)
@@ -86,7 +86,7 @@ struct HardwarePorts {
     tf_static: Output<dimos_module::lcm_msgs::tf2_msgs::TFMessage>,
     request: Input<String>,
     response: Output<File>,
-    /// The module's own joint_state, which publish_dynamic_tf poses onto tf.
+    /// The module's own joint_state, which its dynamic tf joints pose onto tf.
     joint_state: Option<Input<JointState>>,
 }
 
@@ -154,7 +154,7 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
     let mut tasks = Vec::new();
     if let Some(joint_state) = joint_state {
         let poser = hardware
-            .joint_poser(&launch.publish_dynamic_tf)
+            .joint_poser(&launch.dynamic_tf_joints)
             .map_err(|e| invalid(e.to_string()))?;
         tasks.push(tokio::spawn(publish_joints(tf.clone(), poser, joint_state)));
     }

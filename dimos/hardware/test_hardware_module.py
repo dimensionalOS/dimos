@@ -279,7 +279,7 @@ def _loop_atoms(publish_dynamic_tf: list[str]) -> "list[BlueprintAtom]":
 
 def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> None:
     with pytest.raises(ValueError, match="'left/arm/base/forearm' has several parents"):
-        TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=["elbow"]))
+        TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=["arm/base/forearm"]))
 
 
 def test_a_moving_joint_is_left_to_another_module_unless_it_publishes_dynamic_tf() -> None:
@@ -287,9 +287,27 @@ def test_a_moving_joint_is_left_to_another_module_unless_it_publishes_dynamic_tf
     TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=[]))
 
 
-def test_publish_dynamic_tf_naming_a_joint_its_usd_does_not_move_is_refused() -> None:
-    with pytest.raises(ValueError, match="not moving joints of its USD"):
-        Arm(instance_name="left/arm", publish_dynamic_tf=["shoulder"])
+def test_publish_dynamic_tf_naming_a_frame_no_joint_of_its_usd_moves_is_refused() -> None:
+    with pytest.raises(ValueError, match="not frames its USD's moving joints move"):
+        Arm(instance_name="left/arm", publish_dynamic_tf=["arm/base"])
+
+
+def test_a_publish_dynamic_tf_pattern_may_match_nothing() -> None:
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=["hand/*"])
+    try:
+        assert arm.dynamic_tf_joint_names(arm.config) == []
+    finally:
+        arm.stop()
+
+
+@pytest.mark.parametrize("pattern", ["*", "arm/*", "arm/base/fore*"])
+def test_a_publish_dynamic_tf_pattern_matches_the_frames_under_it(pattern: str) -> None:
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=[pattern])
+    try:
+        assert arm.dynamic_tf_joint_names(arm.config) == ["elbow"]
+        assert arm.tf_dropped_edge_ids == frozenset()
+    finally:
+        arm.stop()
 
 
 class _Clock:
@@ -484,9 +502,11 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
     clock: _Clock,
 ) -> None:
     checked = _checked_edges(
-        autoconnect(Arm.blueprint(), WristCamera.attach(Arm.mounts.wrist)).namespace("left")
+        autoconnect(
+            Arm.blueprint(publish_dynamic_tf=[]), WristCamera.attach(Arm.mounts.wrist)
+        ).namespace("left")
     )
-    arm = Arm(instance_name="left/arm")
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=[])
     camera = WristCamera(
         attached_to="wrist",
         instance_name=f"{_WRIST}/wristcamera",
@@ -503,7 +523,7 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
         # A camera has no joints, so everything it publishes goes out on tf_static and tf.
         assert checked[f"{_WRIST}/wristcamera"] == published == _CAMERA_STATIC_EDGES
         static = {(t.frame_id, t.child_frame_id) for t in arm.static_transforms()}
-        # Without publish_dynamic_tf its moving joints are another module's, so it declares only what it publishes.
+        # With publish_dynamic_tf empty its moving joints are another module's, so it declares only what it publishes.
         assert static == checked["left/arm"]
     finally:
         arm.stop()
@@ -513,7 +533,7 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
 class AliasedArmConfig(ArmConfig):
     tf_frames_local: dict[str, str] = {"body": "arm/base", "elbow": "arm/base/forearm"}
     tf_edges: list[tuple[str, str]] = [("body", "elbow")]
-    publish_dynamic_tf: list[str] = ["elbow"]
+    publish_dynamic_tf: list[str] = ["arm/base/forearm"]
 
 
 class AliasedArm(HardwareModule):
@@ -527,6 +547,14 @@ def test_a_subclass_may_name_its_usd_s_frames_and_edges_by_role() -> None:
         _, sent = _listening(arm)
         arm.tf.publish(TFMessage(Transform(frame_id="left/body", child_frame_id="left/elbow")))
         assert len(sent) == 1
+    finally:
+        arm.stop()
+
+
+def test_a_role_edge_naming_a_moving_joint_it_does_not_publish_is_not_its_edge() -> None:
+    arm = AliasedArm(instance_name="left/arm", publish_dynamic_tf=[])
+    try:
+        assert ("left/body", "left/elbow") not in arm.tf_edge_ids
     finally:
         arm.stop()
 
@@ -799,7 +827,7 @@ def test_a_usd_opened_by_a_relative_path_provides_its_referenced_files(
 
 
 def test_a_moving_joint_publish_dynamic_tf_does_not_name_is_left_out_silently() -> None:
-    arm = Arm(instance_name="left/arm")
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=[])
     _, sent = _listening(arm)
     try:
         ((parent, child),) = arm.tf_dropped_edge_ids

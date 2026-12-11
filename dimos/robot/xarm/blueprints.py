@@ -15,6 +15,4 @@
 from dimos.robot.xarm.module import XArm6
 
 # The arm's address comes from the command line (`dimos run xarm6 --xarm6.ip=192.168.1.185`); it puts its own links and fingers on tf.
-xarm6 = XArm6.blueprint(
-    publish_dynamic_tf=["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "drive_joint"]
-)
+xarm6 = XArm6.blueprint()
