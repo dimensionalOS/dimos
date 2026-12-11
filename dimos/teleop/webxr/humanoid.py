@@ -50,7 +50,17 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
     @rpc
     def get_teleop_help(self) -> str:
         """Return the controller instructions for this input backend."""
-        if self.config.policy.startswith("holosoma_"):
+        if self.config.policy.startswith("holosoma_global_"):
+            return (
+                "Global simulation: L3 enters/leaves three-point tracking; look forward to calibrate. "
+                "Move hands continuously, without holding grips. Left stick moves and right stick turns "
+                "while preserving hand tracking. Desktop driving follows the same path. "
+                "R3 selects walking with the last wrist targets. The torso is prescribed from robot FK, "
+                "not measured from the headset. Tracking loss freezes targets; L3 recalibrates and resumes. "
+                "Grip + trigger operates each gripper; A records; all four face buttons latch STOP. "
+                "Ankle/body input is not qualified yet."
+            )
+        if self.config.policy == "holosoma_local":
             return (
                 "Holosoma is currently available for dense-reference simulation qualification. "
                 "Controller/body tracking and live driving are not available yet. "

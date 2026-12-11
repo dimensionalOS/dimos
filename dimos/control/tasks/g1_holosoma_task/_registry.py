@@ -17,6 +17,9 @@ TASK_FACTORIES = {
 }
 TASK_CONSUMES = {
     "g1_holosoma": {
+        "left_cartesian_command": ("on_three_point_pose", "broadcast"),
+        "right_cartesian_command": ("on_three_point_pose", "broadcast"),
+        "head_pose": ("on_three_point_pose", "broadcast"),
         "g1_odom": ("on_odometry", "broadcast"),
         "teleop_buttons": ("on_teleop_buttons", "broadcast"),
         "twist_command": ("on_twist_command", "broadcast"),
@@ -30,6 +33,8 @@ TASK_EXPOSES = {
         "disarm",
         "set_dry_run",
         "stop_motion",
+        "list_modes",
+        "set_mode",
         "status",
         "list_motion_clips",
         "play_motion_clip",

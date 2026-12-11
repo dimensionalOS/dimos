@@ -12,11 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Dense Holosoma tracking on the coordinator clock, with no transport ownership.
-
-Sparse teleoperation and locomotion reference generation are deliberately not
-advertised until qualified. Their input routes report a visible rejection.
-"""
+"""Holosoma dense and Global sparse tracking under one coordinator motor owner."""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -31,6 +27,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.coordinator import TaskConfig
+from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.models import MODEL_DIR, Variant, model_path, setup_models
 from dimos.control.holosoma.policy import (
     CONTROL_RATE,
@@ -40,6 +37,7 @@ from dimos.control.holosoma.policy import (
     finite,
     quaternion,
 )
+from dimos.control.holosoma.reference import GlobalReference
 from dimos.control.task import (
     BaseControlTask,
     ControlMode,
@@ -48,6 +46,7 @@ from dimos.control.task import (
     ResourceClaim,
 )
 from dimos.core.introspection.module.info import ChoicesFrom
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.protocol.service.spec import BaseConfig
@@ -58,6 +57,7 @@ from dimos.robot.unitree.g1.control_safety import (
     check_joint_velocities,
 )
 from dimos.teleop.webxr.controller_types import Buttons
+from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -78,6 +78,10 @@ class HolosomaConfig(BaseConfig):
     auto_dry_run: bool = True
     default_ramp_seconds: float = Field(default=3.0, ge=0.0)
     clip_entry_tolerance: float = Field(default=0.15, gt=0.0)
+    command_timeout: float = Field(default=0.15, gt=0.0)
+    max_forward_speed: float = Field(default=0.2, gt=0.0)
+    max_lateral_speed: float = Field(default=0.2, gt=0.0)
+    max_yaw_speed: float = Field(default=0.25, gt=0.0)
 
 
 class G1HolosomaTask(BaseControlTask):
@@ -100,6 +104,16 @@ class G1HolosomaTask(BaseControlTask):
         self.dry_run = config.auto_dry_run
         self.tracker: Tracker | None = None
         self.reference: ReferenceMotion | None = None
+        self.kinematics: KeypointKinematics | None = None
+        self.global_reference: GlobalReference | None = None
+        self.points = ThreePointReference()
+        self.tracking_paused = False
+        self.command = np.zeros(3)
+        self.command_at = -float("inf")
+        self.buttons_at = -float("inf")
+        self.last_buttons = 0
+        self.current_root: RootState | None = None
+        self.current_quat = np.array([1.0, 0, 0, 0])
         self.frame = 0
         self.last_reference_frame = 0
         self.clip_name: str | None = None
@@ -142,6 +156,8 @@ class G1HolosomaTask(BaseControlTask):
             self.default_q = np.asarray(self.tracker.contract.default_joint_pos)[order]
             self.kp = np.asarray(self.tracker.native.joint_kp)
             self.kd = np.asarray(self.tracker.native.joint_kd)
+            if self.config.variant != "local":
+                self.kinematics = KeypointKinematics()
             self.phase = "initializing" if self.config.auto_arm else "unarmed"
             self.active = True
             return True
@@ -171,6 +187,7 @@ class G1HolosomaTask(BaseControlTask):
         with self.lock:
             self.fault_reason = self.fault_reason or reason
             self.phase = "fault"
+            self.command[:] = 0
 
     def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
         self.latch_fault(f"Whole-body control preempted by {by_task}")
@@ -191,6 +208,11 @@ class G1HolosomaTask(BaseControlTask):
             self.ramp_seconds = duration
             self.ramp_at = self.started_at = None
             self.reference = None
+            self.global_reference = None
+            self.points.reset()
+            self.tracking_paused = False
+            self.command[:] = 0
+            self.command_at = -float("inf")
             self.frame = 0
             self.last_reference_frame = 0
             self.clip_name = None
@@ -244,7 +266,76 @@ class G1HolosomaTask(BaseControlTask):
                 self.frame = 0
                 self.last_reference_frame = 0
             self.mode = "hold"
-            self.reason = "Holding the last dense reference"
+            self.command[:] = 0
+            self.command_at = -float("inf")
+            self.tracking_paused = False
+            self.reason = (
+                "Holding the last sparse reference"
+                if self.global_reference
+                else "Holding the last dense reference"
+            )
+
+    def list_modes(self) -> list[str]:
+        """List modes implemented by this checkpoint's reference generator."""
+        return ["hold"] if self.config.variant == "local" else ["hold", "walk", "three_point"]
+
+    def set_mode(self, mode: Annotated[str, ChoicesFrom("list_modes")]) -> bool:
+        with self.lock:
+            if mode not in self.list_modes():
+                self.reason = "This mode needs a supported reference generator; Local currently requires dense references"
+                return False
+            if self.phase != "control" or self.dry_run or self.fault_reason:
+                self.reason = "Activate live control before selecting a reference mode"
+                return False
+            if mode == "hold":
+                self.stop_motion()
+                return True
+            now = time.perf_counter()
+            if (
+                self.current_root is None
+                or self.kinematics is None
+                or not self.connection.ready_for_control()
+                or not 0 <= now - self.odom_at < self.config.root_timeout
+            ):
+                self.reason = "Need fresh joint feedback and world pelvis pose"
+                return False
+            if mode == "three_point":
+                if not 0 <= now - self.buttons_at <= THREE_POINT_TIMEOUT:
+                    self.reason = "Need fresh controller buttons"
+                    return False
+                local = self.kinematics.local(self.current_q)
+                indices = [4, 5, 1]
+                robot_points = np.column_stack(
+                    [
+                        local.positions[indices],
+                        Rotation.from_quat(
+                            local.orientations[indices], scalar_first=True
+                        ).as_quat(),
+                    ]
+                )
+                try:
+                    self.points.calibrate(robot_points, now)
+                except ValueError as error:
+                    self.reason = str(error)
+                    return False
+                self.global_reference = GlobalReference(
+                    local, self.current_root.position, self.current_quat
+                )
+            elif self.global_reference is None:
+                self.global_reference = GlobalReference(
+                    self.kinematics.local(self.current_q),
+                    self.current_root.position,
+                    self.current_quat,
+                )
+            # Mode changes preserve native history and the current wrist target.
+            # Only explicit three-point calibration establishes a new target frame.
+            self.mode = mode
+            self.clip_name = None
+            self.command[:] = 0
+            self.command_at = -float("inf")
+            self.tracking_paused = False
+            self.reason = None
+            return True
 
     def on_odometry(self, msg: Odometry, t_now: float) -> None:
         with self.lock:
@@ -262,25 +353,75 @@ class G1HolosomaTask(BaseControlTask):
             self.root_reason = None
 
     def on_twist_command(self, command: Twist, t_now: float) -> None:
-        if command.linear.x or command.linear.y or command.angular.z:
-            with self.lock:
-                self.reason = "Holosoma dense-reference qualification: live walking reference generation is not available yet"
+        with self.lock:
+            values = finite(
+                np.array([command.linear.x, command.linear.y, command.angular.z]),
+                (3,),
+                "velocity command",
+            )
+            if self.config.variant == "local":
+                if values.any():
+                    self.reason = (
+                        "Holosoma Local live walking reference generation is not available yet"
+                    )
+                return
+            if self.phase != "control" or self.dry_run or self.fault_reason:
+                self.command[:] = 0
+                if values.any() and not self.fault_reason:
+                    self.reason = "Activate live control before driving"
+                return
+            if self.mode == "three_point" and self.tracking_paused:
+                self.reason = "Tracking paused; L3 recalibrates, or select walk to retain the held wrist targets"
+                self.command[:] = 0
+                return
+            if (
+                values.any()
+                and self.mode not in ("walk", "three_point")
+                and not self.set_mode("walk")
+            ):
+                return
+            # Match the bounded speeds exercised in the sparse movement qualification.
+            limits = np.array(
+                [
+                    self.config.max_forward_speed,
+                    self.config.max_lateral_speed,
+                    self.config.max_yaw_speed,
+                ]
+            )
+            self.command = np.clip(values, -limits, limits)
+            self.command_at = t_now
+            if values.any():
+                self.reason = None
+
+    def on_three_point_pose(self, pose: PoseStamped, t_now: float) -> None:
+        with self.lock:
+            self.points.pose(pose, t_now)
 
     def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
-        if (
-            buttons.left_primary
-            and buttons.right_primary
-            and buttons.left_secondary
-            and buttons.right_secondary
-        ):
-            self.latch_fault("Controller emergency stop; restart stack")
-        elif (
-            buttons.left_thumbstick
-            or buttons.right_thumbstick
-            or (buttons.left_primary and buttons.right_primary)
-        ):
-            with self.lock:
-                self.reason = "Holosoma dense-reference qualification: controller/body reference generation is not available yet"
+        with self.lock:
+            self.buttons_at = t_now
+            if (
+                buttons.left_primary
+                and buttons.right_primary
+                and buttons.left_secondary
+                and buttons.right_secondary
+            ):
+                self.latch_fault("Controller emergency stop; restart stack")
+            elif buttons.left_primary and buttons.right_primary:
+                self.reason = "Five-point body control needs qualified torso and ankle tracking; use L3 for three-point"
+            elif buttons.left_thumbstick and not self.last_buttons & (
+                1 << Buttons.BITS["left_thumbstick"]
+            ):
+                self.set_mode(
+                    "hold"
+                    if self.mode == "three_point" and not self.tracking_paused
+                    else "three_point"
+                )
+            elif buttons.right_thumbstick and not self.last_buttons & (
+                1 << Buttons.BITS["right_thumbstick"]
+            ):
+                self.set_mode("hold" if self.mode == "walk" else "walk")
+            self.last_buttons = buttons.data
 
     def list_motion_clips(self) -> list[str]:
         """List configured dense references without activating or changing the task."""
@@ -299,6 +440,9 @@ class G1HolosomaTask(BaseControlTask):
                 self.reason = f"Motion start differs by {difference:.3f} rad; entry limit {self.config.clip_entry_tolerance:.3f}. Align the initial pose in the evaluator."
                 return False
             self.reference = reference
+            self.global_reference = None
+            self.command[:] = 0
+            self.tracking_paused = False
             self.frame = 0
             self.last_reference_frame = 0
             self.clip_name = name
@@ -363,6 +507,7 @@ class G1HolosomaTask(BaseControlTask):
                         ),
                     )
                 self.state_seen = True
+                self.current_root, self.current_quat = root, quat.copy()
                 self.last_tick = state.t_now
                 target = self.current_q.copy()
                 velocities = efforts = np.zeros(29)
@@ -395,7 +540,39 @@ class G1HolosomaTask(BaseControlTask):
                     if self.started_at is None:
                         self.started_at = state.t_now
                     started = time.perf_counter()
-                    self.tracker.set_reference(self.reference, self.frame)
+                    sparse, keypoints = None, None
+                    if self.global_reference is not None:
+                        assert self.kinematics is not None and root is not None
+                        if self.mode == "three_point" and not self.tracking_paused:
+                            if (
+                                not self.points.fresh(state.t_now)
+                                or not 0 <= state.t_now - self.buttons_at <= THREE_POINT_TIMEOUT
+                            ):
+                                self.tracking_paused = True
+                                self.command[:] = 0
+                                self.reason = f"{self.points.reason or 'Controller buttons timed out'}; holding last targets. L3 recalibrates."
+                            else:
+                                positions, orientations = self.points.targets()
+                                self.global_reference.set_three_point(
+                                    positions.reshape(3, 3).astype(np.float64),
+                                    orientations.reshape(3, 4).astype(np.float64),
+                                )
+                        drive = self.command.copy()
+                        if (
+                            self.mode not in ("walk", "three_point")
+                            or self.tracking_paused
+                            or not 0 <= state.t_now - self.command_at < self.config.command_timeout
+                        ):
+                            if drive.any() and not self.tracking_paused:
+                                self.reason = "Drive input expired; holding planar reference"
+                            drive[:] = 0
+                            self.command[:] = 0
+                        self.global_reference.advance(drive, state.dt)
+                        sparse = self.global_reference.window(
+                            drive, self.tracker.native.lookahead_offsets
+                        )
+                        keypoints = self.kinematics.world(self.current_q, root.position, quat)
+                    self.tracker.set_reference(self.reference, self.frame, sparse=sparse)
                     self.last_reference_frame = self.frame
                     command = self.tracker.step(
                         self.current_q,
@@ -404,6 +581,7 @@ class G1HolosomaTask(BaseControlTask):
                         gyro,
                         elapsed_seconds=state.t_now - self.started_at,
                         root=root,
+                        keypoints=keypoints,
                     )
                     self.inference_ms = (time.perf_counter() - started) * 1000
                     target, velocities, efforts, kp, kd = (
@@ -463,6 +641,23 @@ class G1HolosomaTask(BaseControlTask):
                 "inference_ms": self.inference_ms,
                 "clip": self.clip_name,
                 "frame": self.frame,
+                "tracking_paused": self.tracking_paused,
+                "three_point": self.points.status(time.perf_counter()),
+                "reference_anchor": self.global_reference.position.tolist()
+                if self.global_reference
+                else None,
+                "torso_reference": "prescribed robot FK at calibration, moved by drive input"
+                if self.global_reference
+                else None,
+                "command_velocity": self.command.tolist(),
+                "command_limits": [
+                    self.config.max_forward_speed,
+                    self.config.max_lateral_speed,
+                    self.config.max_yaw_speed,
+                ],
+                "command_age_ms": (time.perf_counter() - self.command_at) * 1000
+                if np.isfinite(self.command_at)
+                else None,
                 "fault_diagnostics": self.fault_diagnostics,
                 "root_source": self.config.root_source if self.config.variant != "local" else None,
                 "root_frame": self.odom.frame_id if self.odom is not None else None,
@@ -471,9 +666,9 @@ class G1HolosomaTask(BaseControlTask):
                 else None,
                 "capabilities": {
                     "dense_reference": True,
-                    "three_point": False,
+                    "three_point": self.config.variant != "local",
                     "body_tracking": False,
-                    "walk_while_tracking": False,
+                    "walk_while_tracking": self.config.variant != "local",
                     "root_pose_fallback": False,
                 },
             }

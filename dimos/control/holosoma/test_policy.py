@@ -45,6 +45,8 @@ def tracker(request, tmp_path):
     # Gather non-adjacent observations as actions to expose mapping and scaling errors.
     indices = np.linspace(0, width - 1, 29).astype(np.int64)
     indices[2] = 54 + 8 * 29  # newest joint-position sample, including zero-padded histories
+    if request.param != "local":
+        indices[-4] = 1199 + 4 * 9 + 2  # first lookahead's left-wrist height residual
     graph = onnx.helper.make_graph(
         [onnx.helper.make_node("Gather", ["obs", "indices"], ["actions"], axis=1)],
         "contract_probe",

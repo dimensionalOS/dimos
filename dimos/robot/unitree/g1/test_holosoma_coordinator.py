@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Dense tracker routing, lifecycle, root coordinates and fail-closed output."""
+"""Tracker routing, lifecycle, sparse controller input and fail-closed output."""
 
 import importlib.util
 from unittest.mock import PropertyMock
@@ -32,14 +32,17 @@ from dimos.control.holosoma.policy import JOINT_NAMES
 from dimos.control.holosoma.test_policy import tracker as tracker
 from dimos.control.tick_loop import TickLoop
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
-from dimos.teleop.webxr.controller_types import Buttons
+from dimos.teleop.webxr.controller_types import Buttons, Hand
+from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
 
 def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
@@ -123,16 +126,22 @@ def test_native_gains_and_action_flow_through_single_motor_owner(coordinator):
     assert not np.allclose(sent[-1].q, q)
 
 
-def test_list_motion_has_no_control_side_effect_and_drive_rejection_is_visible(coordinator):
-    c, _, _, _, _ = coordinator
+def test_list_motion_is_read_only_and_modes_reflect_reference_support(coordinator):
+    c, _, _, native, _ = coordinator
     before = c.task_invoke("holosoma", "status")
     assert c.task_invoke("holosoma", "list_motion_clips") == []
     assert c.task_invoke("holosoma", "status") == before
     c.twist_command.transport.publish(Twist(linear=[0.3, 0, 0]))
     status = c.task_invoke("holosoma", "status")
-    assert status["reference_mode"] == "hold"
-    assert "not available" in status["reason"]
-    assert not status["capabilities"]["walk_while_tracking"]
+    if native.variant == "local":
+        assert status["reference_mode"] == "hold"
+        assert "not available" in status["reason"]
+        assert not status["capabilities"]["walk_while_tracking"]
+        assert c.task_invoke("holosoma", "list_modes") == ["hold"]
+    else:
+        assert status["reference_mode"] == "walk"
+        assert status["capabilities"]["walk_while_tracking"]
+        assert c.task_invoke("holosoma", "list_modes") == ["hold", "walk", "three_point"]
 
 
 def test_global_uses_odom_orientation_and_rotates_child_frame_velocity(coordinator, mocker):
@@ -248,3 +257,167 @@ def test_clip_rejects_pose_jump_and_dry_run_requires_explicit_reactivation(coord
     c._tick_loop._tick()
     status = c.task_invoke("holosoma", "status")
     assert status["armed"] and not status["dry_run"] and status["fault_reason"] is None
+
+
+@pytest.fixture
+def webxr(coordinator):
+    c, _, _, native, _ = coordinator
+    module = HumanoidWebXRTeleopModule(policy=f"holosoma_{native.variant}")
+    for port in [*module.inputs, *module.outputs]:
+        module.set_transport(port, LocalTransport())
+    for source, target in (
+        ("tele_cmd_vel", "twist_command"),
+        ("teleop_buttons", "teleop_buttons"),
+        ("left_controller_output", "left_cartesian_command"),
+        ("right_controller_output", "right_cartesian_command"),
+        ("head_pose", "head_pose"),
+    ):
+        module.set_transport(source, getattr(c, target).transport)
+    try:
+        yield module
+    finally:
+        module.stop()
+
+
+def xr_frame(
+    coordinator,
+    webxr,
+    *,
+    l3=0,
+    r3=0,
+    reach=0.0,
+    forward=0.0,
+    yaw=0.0,
+    head_yaw=0.0,
+    translation=0.0,
+    poses=True,
+    buttons=True,
+    face=False,
+):
+    c, _, clock, _, q = coordinator
+    clock.return_value += 0.02
+    stamp = clock.return_value
+    feedback(c, q, stamp=stamp)
+    if poses:
+        for side, position in (
+            ("left", [-0.25 + translation, 1.2 + reach, -0.3]),
+            ("right", [0.25 + translation, 1.2, -0.3]),
+            ("head", [translation, 1.6, 0.0]),
+        ):
+            pose = PoseStamped(
+                ts=stamp,
+                frame_id=side,
+                position=position,
+                orientation=Rotation.from_euler("y", head_yaw if side == "head" else 0).as_quat(),
+            )
+            assert webxr._dispatch_binary_message(pose.lcm_encode())
+    if buttons:
+        for side in ("left", "right"):
+            joy = Joy(
+                ts=stamp,
+                frame_id=side,
+                axes=[-yaw if side == "right" else 0, -forward if side == "left" else 0, 0, 0],
+                buttons=[0, 0, 0, l3 if side == "left" else r3, int(face), int(face)],
+            )
+            assert webxr._dispatch_binary_message(joy.lcm_encode())
+        webxr._publish_button_state(webxr._controllers[Hand.LEFT], webxr._controllers[Hand.RIGHT])
+    c._tick_loop._tick()
+
+
+def test_webxr_l3_wrist_reach_and_drive_keep_sparse_tracking_and_motor_gains(
+    coordinator, webxr, mocker
+):
+    c, sent, _, native, _ = coordinator
+    reset = mocker.spy(native, "reset")
+    xr_frame(coordinator, webxr, l3=1)
+    status = c.task_invoke("holosoma", "status")
+    if native.variant == "local":
+        assert status["reference_mode"] == "hold"
+        assert "dense references" in status["reason"]
+        return
+    assert status["reference_mode"] == "three_point" and not status["tracking_paused"]
+    task = c._tasks["holosoma"]
+    initial = task.global_reference.local_positions.copy()
+    previous_command = np.asarray(sent[-1].q)
+    xr_frame(coordinator, webxr, reach=0.1)
+    assert task.global_reference.local_positions[4, 2] == pytest.approx(initial[4, 2] + 0.1)
+    assert np.linalg.norm(np.asarray(sent[-1].q) - previous_command) > 0.01
+    held = task.global_reference.local_positions.copy()
+    anchor = task.global_reference.position.copy()
+    xr_frame(coordinator, webxr, reach=0.1, forward=0.4, yaw=0.4)
+    assert c.task_invoke("holosoma", "status")["reference_mode"] == "three_point"
+    np.testing.assert_array_equal(task.global_reference.local_positions, held)
+    assert np.linalg.norm(task.global_reference.position - anchor) > 0.003
+    assert sent[-1].kp == pytest.approx(native.native.joint_kp)
+    assert sent[-1].kd == pytest.approx(native.native.joint_kd)
+    reset.assert_not_called()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_head_look_and_common_room_translation_do_not_change_torso_or_wrists(coordinator, webxr):
+    c, _, _, _, _ = coordinator
+    xr_frame(coordinator, webxr, l3=1)
+    task = c._tasks["holosoma"]
+    initial = task.global_reference.window(np.zeros(3), [0])
+    xr_frame(coordinator, webxr, head_yaw=0.8, translation=0.2)
+    changed = task.global_reference.window(np.zeros(3), [0])
+    np.testing.assert_allclose(changed.positions, initial.positions, atol=1e-6)
+    np.testing.assert_allclose(changed.orientations, initial.orientations, atol=1e-6)
+
+
+@pytest.mark.parametrize("missing", ["poses", "buttons"])
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_tracking_expiry_holds_last_targets_until_explicit_l3_recovery(
+    coordinator, webxr, missing, mocker
+):
+    c, _, _, native, _ = coordinator
+    xr_frame(coordinator, webxr, l3=1)
+    xr_frame(coordinator, webxr, reach=0.1)
+    task = c._tasks["holosoma"]
+    held = task.global_reference.window(np.zeros(3), [0])
+    reset = mocker.spy(native, "reset")
+    for _ in range(9):
+        xr_frame(
+            coordinator, webxr, reach=0.1, poses=missing != "poses", buttons=missing != "buttons"
+        )
+    status = c.task_invoke("holosoma", "status")
+    assert status["tracking_paused"] and status["fault_reason"] is None
+    assert "L3" in status["reason"]
+    xr_frame(coordinator, webxr, reach=0.25, forward=0.4)
+    still_held = task.global_reference.window(np.zeros(3), [0])
+    np.testing.assert_array_equal(still_held.positions, held.positions)
+    np.testing.assert_array_equal(still_held.orientations, held.orientations)
+    assert c.task_invoke("holosoma", "status")["tracking_paused"]
+    xr_frame(coordinator, webxr, l3=1, reach=0.25)
+    assert not c.task_invoke("holosoma", "status")["tracking_paused"]
+    reset.assert_not_called()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_drive_release_and_expiry_stop_anchor_without_resetting_wrist_targets(coordinator, webxr):
+    c, _, clock, _, q = coordinator
+    c.twist_command.transport.publish(Twist(linear=[0.2, 0, 0]))
+    clock.return_value += 0.02
+    feedback(c, q, stamp=clock.return_value)
+    c._tick_loop._tick()
+    task = c._tasks["holosoma"]
+    anchor = task.global_reference.position.copy()
+    c.twist_command.transport.publish(Twist())
+    clock.return_value += 0.02
+    c._tick_loop._tick()
+    np.testing.assert_array_equal(task.global_reference.position, anchor)
+    c.twist_command.transport.publish(Twist(linear=[0.2, 0, 0]))
+    clock.return_value += 0.16
+    feedback(c, q, stamp=clock.return_value)
+    c._tick_loop._tick()
+    np.testing.assert_array_equal(task.global_reference.position, anchor)
+    assert "expired" in c.task_invoke("holosoma", "status")["reason"]
+
+
+def test_controller_stop_still_suppresses_motors_during_sparse_tracking(coordinator, webxr):
+    c, sent, _, native, _ = coordinator
+    xr_frame(coordinator, webxr, l3=1)
+    count = len(sent)
+    xr_frame(coordinator, webxr, face=True)
+    assert len(sent) == count
+    assert c.task_invoke("holosoma", "status")["control_state"] == "fault"

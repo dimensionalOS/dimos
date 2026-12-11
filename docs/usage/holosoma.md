@@ -1,12 +1,12 @@
 # Holosoma tracker integration
 
-Holosoma runs as a dense-reference task in the existing G1 coordinator on Apple
-Silicon. The existing meta-blueprint has three simulation choices:
+Holosoma runs in the existing G1 coordinator on Apple Silicon. The existing
+meta-blueprint has three simulation choices:
 `holosoma_local`, `holosoma_global_mocap` and `holosoma_global_superodom`. These
-are qualification configurations, not complete teleoperation modes. Live driving
-and controller/body reference generation report explicit rejection reasons;
-grippers, recording and the shared stop retain the existing wiring. Hardware
-deployment and physical-headset acceptance remain pending.
+are qualification configurations. Global supports native three-point wrist/torso
+references and simultaneous planar driving; Local currently requires dense
+references. Grippers, recording and the shared stop retain the existing wiring.
+Hardware deployment and actual Desktop/physical-headset acceptance remain pending.
 
 Install the optional library and explicitly download checkpoints:
 
@@ -69,9 +69,41 @@ pitch/yaw versus Local's 8.61; SuperOdom uses 8.6 with higher damping. The
 adapter preserves each checkpoint's values rather than substituting the shared
 Model 15 configuration.
 The library adapter also accepts explicit Global sparse references. The running
-coordinator task still exposes dense references only: live sparse input and
-simultaneous walking/hand control must pass the operator-path qualification
-before being advertised.
+Global task connects these to the same controller poses, buttons and drive stream
+used by the other policies. No separate actuator owner or IK solver is introduced.
+
+## Global controller behavior
+
+Activate the task through the ordinary controls before commanding motion. L3
+calibrates three-point tracking from the current robot FK and fresh head/controller
+poses. Look forward during calibration. Wrists then follow the existing continuous
+three-point adapter without a grip clutch. The torso target is **prescribed from
+robot FK at calibration**, not measured from the headset; head look does not command
+torso rotation. Common room translation of head and controllers cancels in the
+adapter. Controller orientation calibration retains the existing conventions.
+
+Left-stick or Desktop translation and right-stick turning move a world-aligned
+reference anchor while preserving local wrist targets and native policy history.
+Default tested limits are 0.2 m/s forward/lateral and 0.25 rad/s yaw, configurable
+on `HolosomaConfig`. The anchor follows exact constant body-velocity integration
+and predicts the same command across the model's five lookahead slots. Releasing
+drive, or its 150 ms expiry, stops anchor progression without changing wrist targets.
+R3 selects walking with the last wrist targets; selecting hold freezes the targets.
+
+Missing poses or controller buttons for 150 ms pauses three-point tracking and
+freezes the last world targets. Fresh input alone cannot resume it. L3 explicitly
+recalibrates at the current robot pose; the status exposes the pause, input ages and
+recovery reason. This reference hold still uses policy output to balance; it is not
+an emergency stop. All four face buttons latch the existing emergency stop. Grip
+plus trigger operates each gripper; A starts/saves a recording. A+X reports that
+five-point body control is not qualified. Two-point mode is not exposed.
+
+Serialized WebXR/coordinator regressions cover motor response, gains, head-motion
+effects, simultaneous driving, expiry, explicit recovery and emergency stop. Both
+released Global models also completed the same bounded input sequence in apartment
+physics. These checks do not prove physical AVP acquisition, Desktop command leases,
+payload carrying or general tracking stability. Live network-input diagnostics keep
+all three cameras enabled; the full comparison and operator acceptance remain open.
 
 For native sparse inference, pass `SparseReference` to `Tracker.set_reference`
 and `KeypointPoses` to `Tracker.step`. Targets have shape `(5, 6, 3)` for positions
@@ -110,12 +142,15 @@ not qualified. Three-/five-point operation on that single motion does not
 establish general stability.
 
 
-Run a dense-reference qualification configuration through the same blueprint:
+Run a qualification configuration through the same blueprint:
 
 ```bash
 dimos --transport zenoh run unitree-g1-sonic-wbc --choice backend=mujoco \
   --choice scene=kitchen_living --choice policy=holosoma_local
 ```
+
+Select `holosoma_global_mocap` or `holosoma_global_superodom` for the Global
+controller path. These choices do not change the headset or recording interfaces.
 
 The Holosoma choices select `plant=model15` on the existing G1 body module.
 This explicit overlay changes motor armatures, joint friction and torque limits;
@@ -133,6 +168,12 @@ come from the same odometry; the pelvis IMU supplies body angular velocity. Fram
 names and monotonically increasing capture stamps are checked, and root receipt
 expiry latches a stop. Estimated localization, relocalization and SuperOdom's
 optional fallback are not yet qualified in this task.
+Root and encoder publications are currently sampled independently. A live Mocap
+input diagnostic measured a 10 ms median and 22 ms maximum difference between
+the latest received root and encoder capture stamps at motor-message receipt.
+This is an external measurement, not an exact trace of the task's input snapshot.
+Capture alignment and its effect on moving FK remain pending qualification; receipt
+freshness alone does not establish synchronized state.
 
 `motion_directory` configures the NPZ catalog exposed by `list_motion_clips` and
 `play_motion_clip`. Listing has no control side effects. Playing requires active
