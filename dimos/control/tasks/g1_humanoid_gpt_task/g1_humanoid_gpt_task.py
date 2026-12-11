@@ -199,6 +199,9 @@ class G1HumanoidGPTTask(BaseControlTask):
                 raise ValueError("Ramp duration must be finite and nonnegative")
             self.ramp_seconds = duration
             self.ramp_at = None
+            self.mode = "hold"
+            self.command[:] = 0
+            self.command_at = -float("inf")
             self.phase = "initializing"
             return True
 
@@ -208,6 +211,8 @@ class G1HumanoidGPTTask(BaseControlTask):
                 raise G1ControlError(self.fault_reason)
             self.dry_run = enabled
             self.hold_q = self.current_q.copy()
+            self.command[:] = 0
+            self.command_at = -float("inf")
 
     def disarm(self) -> bool:
         with self.lock:
@@ -266,6 +271,7 @@ class G1HumanoidGPTTask(BaseControlTask):
             self.clip = None
             self.clip_name = None
             self.command[:] = 0
+            self.command_at = -float("inf")
             self.reference_qpos[7:] = self.current_q
             self.reference_qpos[3:7] = self.current_quat
             self.reference_qpos[:2] = 0
@@ -279,12 +285,28 @@ class G1HumanoidGPTTask(BaseControlTask):
             return True
 
     def on_twist_command(self, command: Twist, t_now: float) -> None:
+        """An explicit drive input selects locomotion; idle zeros never change modes."""
         with self.lock:
             values = np.array(
                 [command.linear.x, command.linear.y, command.angular.z], dtype=np.float32
             )
             if not np.isfinite(values).all():
                 raise ValueError("Velocity command must be finite")
+            if self.phase != "control" or self.fault_reason or self.dry_run:
+                self.command[:] = 0
+                self.command_at = -float("inf")
+                if values.any() and not self.fault_reason:
+                    self.reason = (
+                        "Drive unavailable in dry run; activate live control first"
+                        if self.dry_run
+                        else "Drive unavailable until activation completes"
+                    )
+                return
+            # Desktop keys, pads, WebXR sticks and navigation all use this inlet.
+            # The operator's movement command owns the reference, just as selecting
+            # tracking owns it. Do not require a separate policy-specific RPC.
+            if values.any() and self.mode != "walk" and not self.set_mode("walk"):
+                return
             self.command = np.clip(values, [-0.5, -0.3, -0.5], [0.5, 0.3, 0.5])
             self.command_at = t_now
 

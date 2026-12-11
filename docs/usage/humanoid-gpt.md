@@ -17,14 +17,17 @@ The existing blueprint name is retained for compatibility; `policy=sonic` remain
 | Control | Action |
 | --- | --- |
 | Left stick click (L3) | Calibrate and enter three-point tracking; click again to hold |
-| Right stick click (R3) | Enter/exit walking; sticks command translation and turning in this mode |
+| Desktop W/pad or controller sticks | Select walking on nonzero input; release or input expiry stops velocity |
+| Right stick click (R3) | Explicitly enter/exit walking |
 | A+X | Enter/exit full-body tracking, requiring hips, both wrists, both ankles and upper spine |
 | Trigger or grip | Operate the corresponding Dex1 gripper |
 | A | Episode recording, with A+X and the estop chord reserved |
 | A+B+X+Y | Latched emergency stop |
 | Desktop Control Stop | Same coordinator emergency stop; restart required |
 
-Desktop's task command viewer exposes `set_mode` as finite choices and `play_motion_clip` as the available clip list. Changing mode releases clip ownership. A clip completes by holding its final reference. `stop_motion` holds balance; it is distinct from emergency stop.
+Arming Desktop grants input permission; real hardware still requires ACTIVATE. Velocity commands received before activation or during dry run are rejected and never queued for later. A nonzero drive command takes reference ownership from pose tracking or a clip; L3 returns to three-point tracking. Idle zero messages do not switch modes.
+
+The Control panel shows the active reference mode, paused tracking and refusal reasons, with mode buttons generated from the task metadata. Desktop's task command viewer exposes `set_mode` as finite choices and `play_motion_clip` as the available clip list. Changing mode releases clip ownership. A clip completes by holding its final reference. `stop_motion` holds balance; it is distinct from emergency stop.
 
 Missing head/controller/body data holds the last robot reference and latches tracking paused; new packets alone do not resume movement. Explicitly re-enter tracking to recalibrate. Stale robot feedback or an inference exception latches a control fault and suppresses motor publication so the hardware deadman takes over. The real backend starts unarmed and in dry run; operator activation ramps to the upstream nominal pose before policy control.
 
@@ -40,9 +43,9 @@ Walking and pose tracking are separate upstream policies. Simultaneous joystick 
 
 Validation includes direct comparisons against the pinned upstream implementations (100 MLP frames, 100 Transformer frames, 200 walking frames), sim2 balance/walk checks, and a 35-second coordinator/physics sequence exercising controller movement, tracking loss/re-entry, walk/track transitions, clip playback/exit and estop. These checks cover synthetic inputs, not an operator's headset session or physical stability.
 
-The full Office555/Desktop graph has **not passed sustained control validation**. December 11 macOS runs latched feedback faults against the unchanged 100 ms limit. A later audit exercised the actual mounted G1/Dex1 model, SimBody IMU conversion, coordinator arbitration, atomic motor messages and world actions for 30 virtual seconds with that same 100 ms limit: minimum body height was 0.767 m and maximum tilt was 2.39 degrees. This verifies the command and observation contract under timely delivery; it does not qualify realtime delivery between workers. The earlier 35-second synthetic mode sequence used a one-second allowance and likewise does not establish realtime performance.
+December 11 full-graph runs initially faulted at the unchanged 100 ms feedback limit, including a preserved SONIC checkout. Speculative startup-timeout and scheduling changes were reverted. After the operator reconnected Mac power, unchanged HGPT code completed a six-minute normal full-graph run without a feedback fault and with approximately 2 ms inference. An earlier instrumented run also passed synthetic controller movement. This timing correlation supports a host power/performance explanation, but is not a controlled proof of the throttling mechanism. A subsequent recording check failed because the blueprint inherited B while its help said A; the diagnostic cleanup sent an estop and caused the observed fall. That fall was not a spontaneous policy failure.
 
-With the experimental runtime changes removed, the live full graph balanced for about 13 seconds before a 109 ms feedback gap, with the last inference taking 6.8 ms. An instrumented run subsequently recorded delays at both the world-to-body and body-to-controller delivery boundaries before another fault. The preserved SONIC checkout also reproduced a feedback timeout; this rules out attributing the timeout solely to HGPT inference, but does not explain the difference from earlier successful SONIC sessions. The startup-timeout and macOS scheduling changes were reverted because they did not establish a fix. No physical G1 deployment was performed. HGPT task status now reports feedback ages and inference wall/CPU time at a fault for further diagnosis.
+Control regressions now cover Desktop W emission and release, velocity-to-walking selection through the real coordinator, activation/dry-run gating, command expiry, WebXR L3/pose/stick routing, and the explicit A binding with chord suppression for both policy/backend choices. The model session is mocked in these deterministic routing tests. They do not establish an operator headset session or hardware qualification. A live Spatial Desktop check then armed the Control panel, held W for two seconds and released it: 33 velocity packets reached the backend, the robot moved 0.44 m, and it remained upright without a fault. Selecting Hold in that same panel returned it to hold. The physical headset has not been exercised by this check. No physical G1 deployment was performed.
 
 That local full-graph attempt used the existing `DIMOS_NATIVE_DIR` mechanism with a Cargo build of the unchanged, pinned voxel mapper after the normal Nix build stalled. This was a temporary validation override, not qualification of normal packaged installation or Desktop restart. No native binary or sibling-checkout import is included in this integration.
 

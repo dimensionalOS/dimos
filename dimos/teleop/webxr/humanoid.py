@@ -47,7 +47,9 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
         if self.config.policy == "humanoid_gpt":
             return (
                 "L3: enter/leave continuous three-point tracking. R3: enter/leave walk mode. "
-                "Left stick moves and right stick turns in walk mode. "
+                "Left stick moves and right stick turns, selecting walk mode on movement. "
+                "Desktop drive controls work the same way. Walking leaves pose tracking; "
+                "use L3 to return to three-point tracking. "
                 "Tracking loss holds the last reference; use L3 to recalibrate. "
                 "Grip + trigger operates each gripper; A records; all four face buttons latch STOP. "
                 "A+X enters/leaves full-body tracking when hips, wrists, ankles and torso are available."

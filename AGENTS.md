@@ -408,3 +408,7 @@ CI asserts the file is current — if it's stale, CI fails. Externally packaged 
 - Web (cockpit, web SDK, relay): `docs/web/index.md`
 - LFS data: `docs/development/large_file_management.md`
 - Agent system: `docs/capabilities/agents/`
+
+## Control integration acceptance
+
+A policy or hardware integration is not complete because it starts, balances, or passes direct task calls. Preserve the existing operator workflow: Desktop Arm/Activate then W/pad drive, release and input expiry, WebXR enable and controller mode changes, grippers, recording bindings, and the shared emergency stop. Test at the user input boundary and assert the resulting actuator/reference behavior; internal packet injection does not establish a working browser or headset. Keep mode choices and rejection reasons visible through the existing generic controls. Add deterministic regressions for the discovered failure and every supported policy choice affected by shared wiring. Never leave a handoff session estopped or fallen by test cleanup: end diagnostic publishers, restart when needed, and check its actual final state. Report untested paths explicitly; do not substitute another long balance soak for interaction validation.

@@ -26,13 +26,16 @@ from dimos.control.coordinator import TaskConfig
 from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS, TRACK_KP, WALK_KP
 from dimos.control.tick_loop import TickLoop
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
-from dimos.teleop.webxr.controller_types import Buttons
+from dimos.teleop.webxr.controller_types import Buttons, Hand
+from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
 
 @pytest.fixture
@@ -233,3 +236,97 @@ def test_status_exposes_activation_state_to_generic_desktop_controls(coordinator
     assert c.task_invoke("humanoid_gpt", "activate")
     status = c.task_invoke("humanoid_gpt", "status")
     assert status["arming"] and not status["armed"]
+
+
+def test_drive_input_selects_walking_and_release_and_expiry_stop_velocity(coordinator):
+    c, sent, clock, _, walker = coordinator
+    c.twist_command.transport.publish(Twist())
+    assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "hold"
+    c.twist_command.transport.publish(Twist(linear=(0.3, 0.0, 0.0)))
+    c._tick_loop._tick()
+    assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "walk"
+    assert walker.run.call_args.args[1]["obs"][0, 65:68] == pytest.approx([0.3, 0, 0])
+    assert sent[-1].kp == pytest.approx(WALK_KP)
+    c.twist_command.transport.publish(Twist())
+    c._tick_loop._tick()
+    assert walker.run.call_args.args[1]["obs"][0, 65:68] == pytest.approx([0, 0, 0])
+    c.twist_command.transport.publish(Twist(linear=(0.3, 0.0, 0.0)))
+    clock.return_value += 0.16
+    c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+    )
+    c.g1_imu.transport.publish(Imu())
+    c._tick_loop._tick()
+    assert walker.run.call_args.args[1]["obs"][0, 65:68] == pytest.approx([0, 0, 0])
+    assert c.task_invoke("humanoid_gpt", "status")["fault_reason"] is None
+
+
+@pytest.mark.parametrize(
+    "lifecycle,kwargs", [("disarm", {}), ("arm", {}), ("set_dry_run", {"enabled": True})]
+)
+def test_drive_cannot_activate_or_queue_motion_before_live_control(coordinator, lifecycle, kwargs):
+    c, _, _, _, walker = coordinator
+    c.task_invoke("humanoid_gpt", lifecycle, kwargs=kwargs)
+    c.twist_command.transport.publish(Twist(linear=(0.3, 0.0, 0.0)))
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert status["reference_mode"] == "hold"
+    assert "Drive unavailable" in status["reason"]
+    c.task_invoke("humanoid_gpt", "activate")
+    c._tick_loop._tick()
+    c._tick_loop._tick()
+    walker.run.assert_not_called()
+
+
+@pytest.fixture
+def webxr(coordinator):
+    c, *_ = coordinator
+    module = HumanoidWebXRTeleopModule(policy="humanoid_gpt")
+    for port in [*module.inputs, *module.outputs]:
+        module.set_transport(port, LocalTransport())
+    for source, target in (
+        ("tele_cmd_vel", "twist_command"),
+        ("teleop_buttons", "teleop_buttons"),
+        ("left_controller_output", "left_cartesian_command"),
+        ("right_controller_output", "right_cartesian_command"),
+        ("head_pose", "head_pose"),
+    ):
+        module.set_transport(source, getattr(c, target).transport)
+    try:
+        yield module
+    finally:
+        module.stop()
+
+
+def test_webxr_l3_arm_movement_and_sticks_reach_the_active_policy(coordinator, webxr):
+    c, sent, _, tracker, walker = coordinator
+
+    def frame(capture, forward=0.0, l3=0, reach=0.0):
+        for side, position in (
+            ("left", [-0.25, 1.2 + reach, -0.3]),
+            ("right", [0.25, 1.2, -0.3]),
+            ("head", [0.0, 1.6, 0.0]),
+        ):
+            webxr._on_pose(PoseStamped(ts=capture, frame_id=side, position=position))
+        for side in ("left", "right"):
+            webxr._on_joy(
+                Joy(
+                    frame_id=side,
+                    axes=[0, -forward, 0, 0],
+                    buttons=[0, 0, 0, l3 if side == "left" else 0, 0, 0],
+                )
+            )
+        webxr._publish_button_state(webxr._controllers[Hand.LEFT], webxr._controllers[Hand.RIGHT])
+        c._tick_loop._tick()
+
+    frame(1.0, l3=1)
+    assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "three_point"
+    reference = tracker.run.call_args.args[1]["obs"][0, -1, 93:122].copy()
+    frame(2.0, reach=0.1)
+    assert np.linalg.norm(tracker.run.call_args.args[1]["obs"][0, -1, 93:122] - reference) > 0.01
+    frame(3.0, forward=0.6)
+    assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "walk"
+    assert walker.run.call_args.args[1]["obs"][0, 65:68] == pytest.approx([0.3, 0, 0])
+    assert sent[-1].kp == pytest.approx(WALK_KP)
+    frame(4.0, l3=1)
+    assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "three_point"
+    assert sent[-1].kp == pytest.approx(TRACK_KP)

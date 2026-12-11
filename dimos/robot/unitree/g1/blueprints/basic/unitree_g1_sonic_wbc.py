@@ -213,6 +213,7 @@ def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
     recording = autoconnect(
         EpisodeMonitorModule.blueprint(
             task=f"G1 {policy} teleoperation",
+            button_map={"toggle": "A", "discard": "Y"},
             reserved_button_chords=[["A", "B", "X", "Y"], ["A", "X"]],
         ),
         G1SonicRecorder.blueprint(

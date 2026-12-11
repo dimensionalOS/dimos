@@ -27,6 +27,7 @@ from dimos.control.tick_loop import TickLoop
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount
+from dimos.imitation.collection.episode_monitor import EpisodeMonitorModule
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Image import Image
@@ -180,6 +181,46 @@ def test_webxr_button_stream_stops_coordinator_publication(coordinator):
     c._tick_loop._tick()
     assert len(sent) == before
     assert c.task_invoke("sonic", "status")["fault_reason"] == "operator stop"
+
+
+@pytest.mark.parametrize("policy", ["sonic", "humanoid_gpt"])
+@pytest.mark.parametrize("backend", ["mujoco", "real"])
+def test_policy_choices_preserve_drive_and_recording_controls(monkeypatch, mocker, policy, backend):
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
+        "unitree_g1_sonic_wbc"
+    ].solidify(choices={"backend": backend, "policy": policy})
+    control = next(
+        atom for atom in bp.active_blueprints if atom.name.endswith("ControlCoordinator")
+    )
+    headset = next(
+        atom for atom in bp.active_blueprints if atom.module.__name__ == "HumanoidWebXRTeleopModule"
+    )
+    assert bp.remapping_map[(control.name, "twist_command")] == "cmd_vel"
+    assert bp.remapping_map[(headset.name, "tele_cmd_vel")] == "cmd_vel"
+    recorder = next(atom for atom in bp.active_blueprints if atom.module is EpisodeMonitorModule)
+    monitor = EpisodeMonitorModule(**recorder.kwargs)
+    monitor.set_transport("status", LocalTransport())
+    try:
+        a = Buttons()
+        a.right_primary = True
+        monitor._on_buttons(a)
+        monitor._on_buttons(Buttons())
+        assert monitor.get_status().state == "recording"
+        # A+X is a mode change, never an accidental recording save.
+        a.left_primary = True
+        monitor._on_buttons(a)
+        monitor._on_buttons(Buttons())
+        assert monitor.get_status().state == "recording"
+        a.left_primary = False
+        monitor._on_buttons(a)
+        monitor._on_buttons(Buttons())
+        assert monitor.get_status().state == "idle"
+        assert monitor.get_status().episodes_saved == 1
+    finally:
+        monitor.stop()
 
 
 def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(monkeypatch, mocker):
