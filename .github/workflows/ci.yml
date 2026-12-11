@@ -951,7 +951,7 @@ jobs:
                 # provision step roots the live closure so GC keeps it.
                 - /var/cache/dimos-nix:/nix
             markers: "self_hosted or skipif_no_ros"
-            # cyclonedds builds from sdist against the C lib only this image ships.
+            # TODO(cyclonedds1.11.1+): Test if wheels work on macos and this group can be removed.
             dep-group: tests-self-hosted-dds
             # Follows .python-version: the ros-dev image's ROS debs are built
             # for its Ubuntu's Python and reach the venv through PYTHONPATH, so
@@ -1012,6 +1012,16 @@ jobs:
           # We persist on disk above, cache would clean some of this up.
           enable-cache: false
           python-version: ${{ matrix.pyver }}
+      - name: Build CycloneDDS 11.1.0
+        # TODO(cyclonedds1.11.1+): Drop this step
+        if: matrix.dep-group == 'tests-self-hosted-dds'
+        run: |
+          git clone -q --depth 1 -b 11.1.0 https://github.com/eclipse-cyclonedds/cyclonedds "$RUNNER_TEMP/cyclonedds-src"
+          cmake -S "$RUNNER_TEMP/cyclonedds-src" -B "$RUNNER_TEMP/cyclonedds-src/build" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/cyclonedds" \
+            -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_SSL=OFF -DENABLE_SECURITY=OFF
+          cmake --build "$RUNNER_TEMP/cyclonedds-src/build" --target install -j"$(nproc)"
+          echo "CYCLONEDDS_HOME=$RUNNER_TEMP/cyclonedds" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: uv sync --group ${{ matrix.dep-group }} --frozen
       - name: Start a PulseAudio server for PortAudio
