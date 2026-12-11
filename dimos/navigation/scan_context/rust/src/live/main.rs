@@ -16,13 +16,13 @@
 
 use std::collections::BTreeMap;
 
+use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
 use dimos_module::pointcloud::extract_xyz;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_scan_context::closure_candidate::{
     candidates_of, premap_candidates, ClosureCandidate, PREMAP,
 };
 use dimos_scan_context::index::{self, look_alike_cap, PremapIndex, ScanContextIndex};
-use lcm_msgs::sensor_msgs::PointCloud2;
 use lcm_msgs::std_msgs::{Bool, Float32, Int32};
 use tracing::{error, info};
 
