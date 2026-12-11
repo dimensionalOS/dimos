@@ -27,7 +27,7 @@ native = ["dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:serde", "dep:ser
 
 [dependencies]
 rayon = "1"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "7c838b4355e8dd788d5d6205c5069ed9de5ff160", optional = true }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "bb6b9596ec4429550a7cca8670fc6485338d2ce9", optional = true }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
