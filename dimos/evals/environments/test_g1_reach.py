@@ -32,6 +32,7 @@ from dimos.evals.agents.g1_reach import ReachSubject
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_reach import (
     DURATIONS,
+    PROTOCOLS,
     REFINEMENT,
     STAGES,
     ReachEnvironment,
@@ -100,12 +101,16 @@ def score(tmp_path, mocker):
             for index, row in enumerate(rows):
                 stream.append(row, ts=index / 50)
         metrics = tmp_path / "metrics.json"
+        scenario = (
+            manifest.get("config", {}).get("scenario", "near_handle") if manifest else "near_handle"
+        )
         metrics.write_text(
             json.dumps(
                 {
                     "failure": failure,
-                    "completed_stages": list(STAGES),
-                    "refinement": "bounded_position" if manifest is not None else "none",
+                    "completed_stages": list(PROTOCOLS[scenario].stages),
+                    "scenario": scenario,
+                    "refinement": manifest["refinement"] if manifest else "none",
                 }
             )
         )
@@ -247,4 +252,98 @@ def test_unbounded_reference_correction_cannot_pass(score, refined_case):
 def test_correction_while_moving_cannot_pass(score, refined_case):
     rows, manifest = refined_case
     rows[315]["arrival_sample"]["linear_speeds"] = (0.031, 0.001)
+    assert score(rows, manifest=manifest) == 0.0
+
+
+def test_position_refinement_cannot_ignore_wrist_orientation_failure(score, refined_case):
+    rows, manifest = refined_case
+    rows[315]["arrival_sample"]["orientation_errors"] = (0.25, 0.01)
+    assert score(rows, manifest=manifest) == 0.0
+
+
+def test_overhead_grasp_raises_hands_before_moving_the_prescribed_torso():
+    object_rotation = Rotation.from_euler("zyx", [0.8, 0.1, -0.07])
+    tote = KeypointPoses(
+        np.array([[1.2, -0.4, 0.72]]), object_rotation.as_quat(scalar_first=True)[None]
+    )
+    robot = KeypointPoses(np.arange(18, dtype=float).reshape(6, 3), np.tile([1.0, 0, 0, 0], (6, 1)))
+
+    raised, above, lowered = approach_targets(tote, robot, "opposed_overhead")
+
+    np.testing.assert_array_equal(raised.positions[2], robot.positions[1])
+    np.testing.assert_array_equal(raised.orientations[2], robot.orientations[1])
+    np.testing.assert_allclose(
+        above.positions[2] - robot.positions[1], object_rotation.apply([0, 0.18, 0])
+    )
+    np.testing.assert_allclose(
+        Rotation.from_quat(above.orientations[2], scalar_first=True).as_rotvec(), [0, 0.30, 0]
+    )
+    for target, forward, height in ((raised, -0.40, 0.41), (above, 0, 0.41), (lowered, 0, 0.331)):
+        np.testing.assert_allclose(
+            object_rotation.inv().apply(target.positions[:2] - tote.positions[0]),
+            [[-0.194, forward, height], [0.194, forward, height]],
+            atol=1e-14,
+        )
+        tool = object_rotation.inv() * Rotation.from_quat(
+            target.orientations[:2], scalar_first=True
+        )
+        np.testing.assert_allclose(tool.apply([1, 0, 0]), [[0, 0, -1]] * 2, atol=1e-14)
+        np.testing.assert_allclose(tool.apply([0, 1, 0]), [[1, 0, 0]] * 2, atol=1e-14)
+    np.testing.assert_array_equal(lowered.positions[2], above.positions[2])
+
+
+@pytest.fixture
+def overhead_case():
+    protocol = PROTOCOLS["opposed_overhead"]
+    positions = np.array([[0.3, -0.194, 1.0], [0.3, 0.194, 1.0], [0, 0, 0.8]])
+    orientations = np.tile([1.0, 0, 0, 0], (3, 1))
+    rows = []
+    start = 1.0
+    for stage, duration in zip(protocol.stages, protocol.durations, strict=True):
+        for frame in range(round((duration + 0.2) * 50) + 1):
+            now = start + frame / 50
+            actual = np.zeros((6, 3))
+            actual[[4, 5, 1]] = positions + np.array([0, 0, 0.005])
+            rows.append(
+                {
+                    "stage": stage,
+                    "failure": None,
+                    "arm_contact_force_n": 0.0,
+                    "world_keypoints": actual.tolist(),
+                    "world_orientations": np.tile([1.0, 0, 0, 0], (6, 1)).tolist(),
+                    "arrival_sample": asdict(
+                        ArrivalSample(now, (0.005,) * 3, (0.0,) * 3, (0.001,) * 3, (0.001,) * 3)
+                    ),
+                }
+            )
+        start = now + 0.02
+    manifest = {
+        "config": {"scenario": "opposed_overhead"},
+        "refinement": "none",
+        "targets": [
+            {"positions": positions.tolist(), "orientations": orientations.tolist()}
+            for _ in protocol.stages
+        ],
+    }
+    return rows, manifest
+
+
+def test_overhead_grading_requires_all_three_physical_arrivals(score, overhead_case):
+    rows, manifest = overhead_case
+    assert score(rows, manifest=manifest) == 1.0
+
+
+@pytest.mark.parametrize("part", ["position", "orientation", "unobserved", "skipped_stage"])
+def test_overhead_grading_rejects_unreached_torso_or_skipped_approach(score, overhead_case, part):
+    rows, manifest = overhead_case
+    if part == "position":
+        rows[-1]["world_keypoints"][1][0] += 0.04
+    elif part == "orientation":
+        rows[-1]["world_orientations"][1] = (
+            Rotation.from_euler("y", 0.2).as_quat(scalar_first=True).tolist()
+        )
+    elif part == "unobserved":
+        rows[-1]["arrival_sample"]["position_errors"] = (0.005, 0.005)
+    else:
+        rows[:] = [row for row in rows if row["stage"] != "approach_handles"]
     assert score(rows, manifest=manifest) == 0.0

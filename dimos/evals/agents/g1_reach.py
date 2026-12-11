@@ -50,11 +50,10 @@ from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_reach import (
     ARM_CONTACT_LIMIT_N,
-    DURATIONS,
     GRIPPER_OPENING,
     PREPARE_SECONDS,
+    PROTOCOLS,
     REFINEMENT,
-    STAGES,
     ReachEnvironment,
     ReachRun,
     approach_targets,
@@ -172,7 +171,8 @@ class ReachSubject(EvalSubject):
         )
         limits = model.jnt_range[[model.joint(f"main/{name}").id for name in JOINT_NAMES]]
         refine = self.config.refinement == "bounded_position"
-        arrival_limits = stage_limits(refine)
+        protocol = PROTOCOLS[env.settings.scenario]
+        arrival_limits = stage_limits(refine, env.settings.scenario)
         manifest = json.loads(env.artifacts["manifest"].read_text())
         manifest.update(
             policy=f"holosoma_{self.config.variant}",
@@ -184,6 +184,7 @@ class ReachSubject(EvalSubject):
             initial_qvel=data.qvel.tolist(),
             joint_target_limits=limits.tolist(),
             joint_target_limit_source="composed plant joint ranges",
+            scenario=env.settings.scenario,
             refinement=self.config.refinement,
             refinement_limits=asdict(REFINEMENT) if refine else None,
             arrival_limits=[asdict(value) for value in arrival_limits],
@@ -223,6 +224,7 @@ class ReachSubject(EvalSubject):
                     targets = approach_targets(
                         KeypointPoses(data.xpos[tote][None].copy(), data.xquat[tote][None].copy()),
                         keypoints,
+                        env.settings.scenario,
                     )
                     manifest["targets"] = [asdict(target) for target in targets]
                     manifest["targets"] = [
@@ -239,7 +241,7 @@ class ReachSubject(EvalSubject):
                     else keypoints
                 )
                 trajectory = WorldTrajectory(
-                    start, target.positions, target.orientations, DURATIONS[next_stage]
+                    start, target.positions, target.orientations, protocol.durations[next_stage]
                 )
                 if trajectory.peak_linear_speed > 0.25 or trajectory.peak_angular_speed > 1.0:
                     failure = "prescribed reference exceeds runtime trajectory speed limits"
@@ -249,13 +251,17 @@ class ReachSubject(EvalSubject):
                 endpoint = target.positions.copy()
                 stage_corrections = 0
                 gate = ArrivalGate(
-                    start_time=stage_start, bodies=2, limits=arrival_limits[next_stage]
+                    start_time=stage_start,
+                    bodies=len(protocol.observed_keypoints),
+                    limits=arrival_limits[next_stage],
                 )
                 observer = ArrivalObserver(
                     model,
-                    bodies=[model.body(plant.body_ids[i]).name for i in (4, 5)],
-                    positions=target.positions[:2].tolist(),
-                    quaternions=target.orientations[:2].tolist(),
+                    bodies=[
+                        model.body(plant.body_ids[i]).name for i in protocol.observed_keypoints
+                    ],
+                    positions=target.positions[: len(protocol.observed_keypoints)].tolist(),
+                    quaternions=target.orientations[: len(protocol.observed_keypoints)].tolist(),
                 )
             elapsed = float(data.time) - reference_started
             sparse = (
@@ -293,11 +299,11 @@ class ReachSubject(EvalSubject):
                 else None
             )
             if result is not None and result.state == "failed":
-                failure = failure or f"{STAGES[next_stage]}: {result.reason}"
+                failure = failure or f"{protocol.stages[next_stage]}: {result.reason}"
             row = {
                 "frame": frame,
                 "sim_time": float(data.time),
-                "stage": STAGES[next_stage] if trajectory else "prepare",
+                "stage": protocol.stages[next_stage] if trajectory else "prepare",
                 "failure": failure,
                 "qpos": data.qpos.tolist(),
                 "qvel": data.qvel.tolist(),
@@ -337,12 +343,16 @@ class ReachSubject(EvalSubject):
                 and result.state == "waiting"
                 and stage_corrections < REFINEMENT.max_corrections
                 and elapsed + 1e-9 >= trajectory.duration + REFINEMENT.settle
-                and max(sample.position_errors) > arrival_limits[next_stage].position
+                and max(sample.position_errors[:2]) > arrival_limits[next_stage].position
                 and max(sample.linear_speeds) <= arrival_limits[next_stage].linear_speed
                 and max(sample.angular_speeds) <= arrival_limits[next_stage].angular_speed
             ):
                 assert targets is not None
                 try:
+                    if max(sample.orientation_errors[:2]) > arrival_limits[next_stage].angle:
+                        raise ValueError(
+                            "position-only refinement cannot correct wrist orientation error"
+                        )
                     proposal = refine_wrist_positions(
                         targets[next_stage].positions,
                         endpoint,
@@ -373,7 +383,11 @@ class ReachSubject(EvalSubject):
                     }
                     row["correction"] = correction
                     corrections.append(
-                        {"stage": STAGES[next_stage], "time": float(data.time), **correction}
+                        {
+                            "stage": protocol.stages[next_stage],
+                            "time": float(data.time),
+                            **correction,
+                        }
                     )
                     trajectory, endpoint, reference_started = revised, proposal, float(data.time)
             last_sparse = sparse
@@ -383,9 +397,9 @@ class ReachSubject(EvalSubject):
             if failure:
                 break
             if result is not None and result.state == "arrived":
-                completed.append(STAGES[next_stage])
+                completed.append(protocol.stages[next_stage])
                 next_stage += 1
-                if next_stage == len(STAGES):
+                if next_stage == len(protocol.stages):
                     break
                 trajectory, observer, gate = None, None, None
             backend.advance(
@@ -403,11 +417,12 @@ class ReachSubject(EvalSubject):
                     *fingers,
                 ],
             )
-        if completed != list(STAGES) and failure is None:
+        if completed != list(protocol.stages) and failure is None:
             failure = "incomplete approach"
         metrics = {
             "policy": f"holosoma_{self.config.variant}",
             "seed": env.settings.seed,
+            "scenario": env.settings.scenario,
             "refinement": self.config.refinement,
             "corrections": corrections,
             "failure": failure,

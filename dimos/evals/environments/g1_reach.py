@@ -16,7 +16,8 @@
 
 Targets use simulator-truth object pose, frozen after preparation. This is a
 prescribed reference experiment, not perception, planning or operator input.
-The protocol deliberately ends outside the handle: insertion is not qualified.
+The near-handle protocol ends outside the handle. The opposed-overhead scenario
+adds torso movement and lowers into the open grasp pose; neither closes or lifts.
 """
 
 from collections.abc import Sequence
@@ -26,6 +27,7 @@ import json
 import math
 from pathlib import Path
 import tempfile
+from typing import Literal
 
 import mujoco
 import numpy as np
@@ -46,8 +48,24 @@ from dimos.memory.store.sqlite import SqliteStore
 ARM_CONTACT_LIMIT_N = 1.0
 PREPARE_SECONDS = 1.0
 GRIPPER_OPENING = 0.6
-STAGES = ("above_handle", "outside_handle")
-DURATIONS = (6.0, 2.0)
+ApproachScenario = Literal["near_handle", "opposed_overhead"]
+
+
+@dataclass(frozen=True)
+class ReachProtocol:
+    stages: tuple[str, ...]
+    durations: tuple[float, ...]
+    observed_keypoints: tuple[int, ...]
+
+
+PROTOCOLS: dict[ApproachScenario, ReachProtocol] = {
+    "near_handle": ReachProtocol(("above_handle", "outside_handle"), (6.0, 2.0), (4, 5)),
+    "opposed_overhead": ReachProtocol(
+        ("raise_hands", "approach_handles", "lower_to_handles"), (6.0, 6.0, 2.0), (4, 5, 1)
+    ),
+}
+STAGES = PROTOCOLS["near_handle"].stages
+DURATIONS = PROTOCOLS["near_handle"].durations
 ARRIVAL_LIMITS = tuple(
     ArrivalLimits(
         position=0.015,
@@ -75,28 +93,61 @@ class RefinementLimits:
 REFINEMENT = RefinementLimits()
 
 
-def stage_limits(refine: bool) -> tuple[ArrivalLimits, ...]:
+def stage_limits(
+    refine: bool, scenario: ApproachScenario = "near_handle"
+) -> tuple[ArrivalLimits, ...]:
     """Extra time for bounded corrections; physical accuracy/dwell never changes."""
+    base = tuple(
+        replace(ARRIVAL_LIMITS[0], timeout=duration + 2.0)
+        for duration in PROTOCOLS[scenario].durations
+    )
     return (
         tuple(
-            replace(limits, timeout=limits.timeout + REFINEMENT.extra_stage_time)
-            for limits in ARRIVAL_LIMITS
+            replace(limits, timeout=limits.timeout + REFINEMENT.extra_stage_time) for limits in base
         )
         if refine
-        else ARRIVAL_LIMITS
+        else base
     )
 
 
 def approach_targets(
-    object_pose: KeypointPoses, robot_pose: KeypointPoses
+    object_pose: KeypointPoses,
+    robot_pose: KeypointPoses,
+    scenario: ApproachScenario = "near_handle",
 ) -> tuple[KeypointPoses, ...]:
-    """Prescribed wrist/torso poses, with mirrored wrists and outward cameras.
+    """Prescribed object-relative wrists and explicit robot torso references.
 
-    Local +X is the tote's near short end; the handle is at x ~= 0.194 m.
-    Wrists stay at x=0.390 m, outside the handle. Heights are relative to the
-    tote bottom. No fitted arm joints or body-tracking estimates are supplied.
+    The near-handle case uses mirrored wrists at local x=0.390 m. The opposed
+    case approaches the two end handles at x=+/-0.194 m from above, after a hand
+    raise, with prescribed torso translation/lean. Heights are relative to the
+    tote bottom. No fitted joints or body-tracking estimates are supplied.
     """
     rotation = Rotation.from_quat(object_pose.orientations[0], scalar_first=True)
+    if scenario == "opposed_overhead":
+        # Both tools point down. Fingers close across the end-handle thickness;
+        # they do not have to enter the narrow slot from its side. Raise hands
+        # before approaching the table, and prescribe the torso motion too.
+        tool = rotation * Rotation.from_euler("z", -np.pi / 2) * Rotation.from_euler("y", np.pi / 2)
+        torso = Rotation.from_quat(robot_pose.orientations[1], scalar_first=True)
+        targets = []
+        for forward, height, approaching in (
+            (-0.40, 0.41, False),
+            (0, 0.41, True),
+            (0, 0.331, True),
+        ):
+            positions = robot_pose.positions[[4, 5, 1]].copy()
+            positions[:2] = object_pose.positions[0] + rotation.apply(
+                [[-0.194, forward, height], [0.194, forward, height]]
+            )
+            orientations = robot_pose.orientations[[4, 5, 1]].copy()
+            orientations[:2] = tool.as_quat(scalar_first=True)
+            if approaching:
+                positions[2] += rotation.apply([0, 0.18, 0])
+                orientations[2] = (torso * Rotation.from_euler("y", 0.30)).as_quat(
+                    scalar_first=True
+                )
+            targets.append(KeypointPoses(positions, orientations))
+        return tuple(targets)
     wrist_rotations = [
         rotation * Rotation.from_euler("z", np.pi) * Rotation.from_euler("x", roll)
         for roll in (-np.pi / 2, np.pi / 2)
@@ -113,6 +164,7 @@ def approach_targets(
 
 
 class ReachConfig(EnvironmentConfig):
+    scenario: ApproachScenario = "near_handle"
     seed: int = Field(default=0, ge=0)
     initial_joint_noise_rad: float = Field(default=0.003, ge=0, allow_inf_nan=False)
     output_root: Path = STATE_DIR / "evals" / "tracker-artifacts"
@@ -139,6 +191,20 @@ class ReachEnvironment(Environment):
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-reach-", dir=self.config.output_root))
         plant = apartment_plant(self._resources)
+        protocol = PROTOCOLS[self.config.scenario]
+        if self.config.scenario == "opposed_overhead":
+            # Episode reset only. The physical tote remains unchanged and is
+            # fully supported by the sorting table at this declared pose.
+            model, data = plant.backend.model, plant.backend.data
+            tote = model.body("/apartment/tote_sand").id
+            address = model.jnt_qposadr[model.body_jntadr[tote]]
+            data.qpos[address : address + 7] = [
+                -0.35,
+                0.08,
+                0.723,
+                *Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True),
+            ]
+            mujoco.mj_forward(model, data)
         model_path = directory / "plant.mjb"
         mujoco.mj_saveModel(plant.backend.model, str(model_path))
         manifest_path = directory / "manifest.json"
@@ -158,9 +224,12 @@ class ReachEnvironment(Environment):
                     "physics_dt": float(plant.backend.model.opt.timestep),
                     "policy_dt": 0.02,
                     "config": self.config.model_dump(mode="json"),
-                    "stages": STAGES,
-                    "durations": DURATIONS,
-                    "arrival_limits": [asdict(limits) for limits in ARRIVAL_LIMITS],
+                    "stages": protocol.stages,
+                    "durations": protocol.durations,
+                    "observed_keypoints": protocol.observed_keypoints,
+                    "arrival_limits": [
+                        asdict(limits) for limits in stage_limits(False, self.config.scenario)
+                    ],
                     "arm_contact_limit_n": ARM_CONTACT_LIMIT_N,
                     "gripper_opening": GRIPPER_OPENING,
                     "gripper_control": "constant physical fixture using declared Dex calibration/gains; not driver or button acceptance",
@@ -199,22 +268,29 @@ class ReachEnvironment(Environment):
 def grade_reach(outcome: Outcome) -> float:
     """Recheck recorded physical arrival in order; endpoint time alone never passes."""
     metrics = json.loads(outcome.artifacts["metrics"].read_text())
-    if metrics["failure"] or metrics["completed_stages"] != list(STAGES):
+    scenario = metrics.get("scenario", "near_handle")
+    if scenario not in PROTOCOLS:
+        return 0.0
+    protocol = PROTOCOLS[scenario]
+    if metrics["failure"] or metrics["completed_stages"] != list(protocol.stages):
         return 0.0
     mode = metrics.get("refinement", "none")
     if mode not in ("none", "bounded_position"):
         return 0.0
     refine = mode == "bounded_position"
-    limits = stage_limits(refine)
+    limits = stage_limits(refine, scenario)
     targets = []
-    if refine:
+    physical_check = refine or scenario != "near_handle"
+    if physical_check:
         manifest = json.loads(outcome.artifacts["manifest"].read_text())
-        if manifest.get("refinement") != mode or manifest.get("refinement_limits") != asdict(
-            REFINEMENT
+        if (
+            manifest.get("refinement") != mode
+            or (refine and manifest.get("refinement_limits") != asdict(REFINEMENT))
+            or manifest.get("config", {}).get("scenario", "near_handle") != scenario
         ):
             return 0.0
         targets = [np.asarray(target["positions"]) for target in manifest["targets"]]
-        if len(targets) != len(STAGES):
+        if len(targets) != len(protocol.stages):
             return 0.0
     index = 0
     gate: ArrivalGate | None = None
@@ -238,14 +314,29 @@ def grade_reach(outcome: Outcome) -> float:
                 if gate is not None or index:
                     return 0.0
                 continue
-            if index >= len(STAGES) or row["stage"] != STAGES[index]:
+            if index >= len(protocol.stages) or row["stage"] != protocol.stages[index]:
                 return 0.0
             sample = ArrivalSample(**row["arrival_sample"])
-            if refine:
-                actual_wrists = np.asarray(row["world_keypoints"])[[4, 5]]
-                physical_errors = np.linalg.norm(actual_wrists - targets[index][:2], axis=1)
-                if not np.allclose(sample.position_errors, physical_errors, atol=1e-10, rtol=0):
+            if physical_check:
+                actual = np.asarray(row["world_keypoints"])[list(protocol.observed_keypoints)]
+                physical_errors = np.linalg.norm(actual - targets[index][: len(actual)], axis=1)
+                if len(sample.position_errors) != len(actual) or not np.allclose(
+                    sample.position_errors, physical_errors, atol=1e-10, rtol=0
+                ):
                     return 0.0
+                if scenario == "opposed_overhead":
+                    actual_rotation = Rotation.from_quat(
+                        np.asarray(row["world_orientations"])[list(protocol.observed_keypoints)],
+                        scalar_first=True,
+                    )
+                    target_rotation = Rotation.from_quat(
+                        manifest["targets"][index]["orientations"], scalar_first=True
+                    )
+                    errors = (target_rotation.inv() * actual_rotation).magnitude()
+                    if len(sample.orientation_errors) != len(errors) or not np.allclose(
+                        sample.orientation_errors, errors, atol=1e-10, rtol=0
+                    ):
+                        return 0.0
             if not math.isfinite(sample.time) or (
                 previous is not None
                 and not 0 < sample.time - previous <= limits[index].max_gap + 1e-9
@@ -254,8 +345,12 @@ def grade_reach(outcome: Outcome) -> float:
             previous = sample.time
             if gate is None:
                 started = sample.time
-                gate = ArrivalGate(start_time=started, bodies=2, limits=limits[index])
-                reference_started, reference_duration = started, DURATIONS[index]
+                gate = ArrivalGate(
+                    start_time=started,
+                    bodies=len(protocol.observed_keypoints),
+                    limits=limits[index],
+                )
+                reference_started, reference_duration = started, protocol.durations[index]
                 corrections = 0
                 if refine:
                     endpoint = targets[index].copy()
@@ -280,7 +375,8 @@ def grade_reach(outcome: Outcome) -> float:
                     < reference_duration + REFINEMENT.settle
                     or max(sample.linear_speeds) > limits[index].linear_speed
                     or max(sample.angular_speeds) > limits[index].angular_speed
-                    or max(sample.position_errors) <= limits[index].position
+                    or max(sample.orientation_errors[:2]) > limits[index].angle
+                    or max(sample.position_errors[:2]) <= limits[index].position
                 ):
                     return 0.0
                 try:
@@ -301,4 +397,4 @@ def grade_reach(outcome: Outcome) -> float:
             if result.state == "arrived":
                 index += 1
                 gate = None
-    return float(index == len(STAGES))
+    return float(index == len(protocol.stages))

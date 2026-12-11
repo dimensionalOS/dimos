@@ -23,8 +23,20 @@ SUITE = [
         inputs="Reach above then outside the tote handle, with both measured wrists settled at each endpoint and no arm contact. This does not test insertion, a grasp, or operator controls.",
         environment=ReachEnvironment(seed=seed),
         grade=grade_reach,
-        tags=frozenset({"g1", "three_point", "approach", f"seed_{seed}"}),
+        tags=frozenset({"g1", "three_point", "approach", "near_handle", f"seed_{seed}"}),
         timeout_s=60.0,
+    )
+    for seed in (0, 1, 2)
+]
+
+SUITE += [
+    EvalCase(
+        id=f"g1_tote_opposed_overhead_seed_{seed}",
+        inputs="Raise the hands before approaching the table, then reach and lower to opposite end handles from above. Both wrists and the prescribed torso must settle. No closure, lift or operator controls are tested.",
+        environment=ReachEnvironment(seed=seed, scenario="opposed_overhead"),
+        grade=grade_reach,
+        tags=frozenset({"g1", "three_point", "approach", "opposed_overhead", f"seed_{seed}"}),
+        timeout_s=90.0,
     )
     for seed in (0, 1, 2)
 ]
