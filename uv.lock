@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-02T17:37:59.017716Z"
+exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -2487,7 +2487,7 @@ wheels = [
 
 [[package]]
 name = "dimos"
-version = "0.0.16.post1"
+version = "0.0.17"
 source = { editable = "." }
 dependencies = [
     { name = "annotation-protocol" },
