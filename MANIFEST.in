@@ -8,8 +8,10 @@ global-exclude .DS_Store
 # *.lock, *.patch, CMakeLists.txt, Dockerfile) and .gitignore are NOT Python
 # runtime data and must stay out. Add a new extension here when code starts
 # loading a new data type — never go back to per-package globs.
-recursive-include dimos *.yaml *.yml *.json *.urdf *.html *.css *.js *.svg *.tcss
+recursive-include dimos *.yaml *.yml *.json *.urdf *.html *.css *.js *.svg *.tcss *.usda *.usdc
+include dimos/hardware/end_effectors/unitree/dex1/assets/LICENSE.unitree
 recursive-include dimos/orchestration *.toml
+include dimos/sim2/mujoco/assets/agx_base_srgb.npz
 recursive-include dimos/robot/*/*/blueprints *.toml
 include dimos/robot/galaxea/r1pro/vendor_setup.sh
 

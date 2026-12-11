@@ -89,7 +89,7 @@ fi
     || fail "$SONIC_VENV must use Python $SONIC_PYTHON; move it aside and retry"
 DIMOS_ALLOW_MISSING_COCKPIT=1 VIRTUAL_ENV="$SONIC_VENV" uv sync \
     --active --python "$SONIC_VENV/bin/python" --locked --no-default-groups \
-    --extra unitree-dds --extra control --inexact \
+    --extra unitree-dds --extra control --extra sim --inexact \
     --no-install-package onnxruntime --no-install-package onnxruntime-gpu \
     "${SONIC_SYNC_ARGS[@]}"
 
@@ -115,7 +115,6 @@ import onnxruntime as ort
 
 from dimos.cli.dimos import cli_main
 from dimos.control.sonic.sonic_onnx_runtime import prepare_sonic_onnx_runtime
-from dimos.core.o3dpickle import register_picklers
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 
 if sys.argv[1] == "5":
@@ -124,7 +123,6 @@ if sys.argv[1] == "5":
     if actual != expected:
         raise SystemExit(f"unexpected ONNX Runtime packages: expected {expected}, found {actual}")
 prepare_sonic_onnx_runtime()
-register_picklers()
 print(f"PASS  ONNX Runtime {ort.__version__}: {ort.get_available_providers()}")
 print("PASS  DimOS CLI and SONIC controller blueprint imports")
 PY

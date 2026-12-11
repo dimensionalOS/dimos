@@ -50,6 +50,7 @@ _EXCLUDED_MODULE_NAMES = {
     "ModuleBase",
     "StreamModule",
     "ConnectionModule",
+    "Dex1Base",
     "DamiaoConnection",
     "FeetechConnection",
     "SimWorld",

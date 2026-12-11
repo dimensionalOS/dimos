@@ -20,19 +20,27 @@ from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.control.task import ControlTask
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import G1SonicWBCTask
 from dimos.core.stream import In, Out
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
+from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
+from dimos.teleop.webxr.controller_types import Buttons
 
 
 class G1SonicCoordinator(ControlCoordinator):
     """Run SONIC on the coordinator tick; connections own real/sim IO and watchdogs."""
 
     dedicated_worker: ClassVar[bool] = True
+    left_cartesian_command: In[PoseStamped]
+    right_cartesian_command: In[PoseStamped]
+    head_pose: In[PoseStamped]
     g1_position_command: Out[JointState]
     g1_joint_state: In[JointState]
     g1_imu: In[Imu]
     g1_fault: In[String]
+    body_tracking: In[BodyTrackingSnapshot]
+    teleop_buttons: In[Buttons]
     _sonic_task: G1SonicWBCTask | None = None
 
     def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:

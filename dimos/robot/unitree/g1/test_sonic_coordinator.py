@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dataclasses import replace
 from pathlib import Path
 import platform
 import runpy
+from unittest.mock import PropertyMock
 
 import pytest
 
@@ -22,14 +24,18 @@ from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.coordinator import TaskConfig
 from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS
 from dimos.control.tick_loop import TickLoop
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.global_config import global_config
+from dimos.hardware.hardware_module import Mount
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.sonic_coordinator import G1SonicCoordinator
+from dimos.teleop.webxr.controller_types import Buttons
 
 
 @pytest.fixture
@@ -41,6 +47,7 @@ def coordinator(mocker, tmp_path):
     ).return_value
     pipeline.step.return_value = DEFAULT_ANGLES_DDS.copy()
     pipeline.snapshot.return_value = {}
+    mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
     mocker.patch.object(TickLoop, "start")  # tick explicitly, with actual routing and arbitration
     c = G1SonicCoordinator(
         tick_rate=50,
@@ -54,6 +61,7 @@ def coordinator(mocker, tmp_path):
                 auto_start=True,
                 params={
                     "simulation": True,
+                    "webxr_enabled": True,
                     "auto_arm": True,
                     "auto_dry_run": False,
                     "default_ramp_seconds": 0,
@@ -69,6 +77,8 @@ def coordinator(mocker, tmp_path):
         "g1_joint_state",
         "g1_imu",
         "g1_fault",
+        "body_tracking",
+        "teleop_buttons",
         "twist_command",
         "joint_command",
         "coordinator_joint_state",
@@ -119,31 +129,93 @@ def test_coordinator_estop_cannot_be_cleared_to_resume_sonic(coordinator):
         c.set_estop(False)
 
 
-@pytest.mark.parametrize(
-    "simulation, backend", [("", "G1WholeBodyConnection"), ("mujoco", "MujocoG1Connection")]
-)
+@pytest.mark.parametrize("simulation, backend", [("", "G1Body"), ("mujoco", "G1Dex1BodySim")])
 def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     monkeypatch, mocker, simulation, backend
 ):
     monkeypatch.setattr(global_config, "simulation", simulation)
     monkeypatch.setattr(global_config, "transport", "zenoh")
     monkeypatch.setattr(global_config, "scene_package", None)
+    # A composition needs the spawn name, not the multi-gigabyte scene asset.
+    mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
     mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ]
     bp = bp.solidify()
     modules = {atom.module.__name__ for atom in bp.active_blueprints}
-    assert {"G1SonicCoordinator", "MovementManager", backend} <= modules
+    assert {"G1SonicCoordinator", "SonicWebXRTeleopModule", "G1SonicRecorder", backend} <= modules
+    assert "G1Walker" not in modules
+    assert "MovementManager" not in modules
+    assert ("RayTracingVoxelMap" in modules) == bool(simulation)
     assert "G1SonicPolicyModule" not in modules
     atom = next(atom for atom in bp.active_blueprints if atom.module is G1SonicCoordinator)
     assert atom.kwargs["tasks"][0].params["cpu_simulation"] is (
         simulation == "mujoco" and platform.system() == "Darwin"
     )
-    assert bp.remapping_map[("ControlCoordinator", "twist_command")] == "cmd_vel"
+    assert atom.kwargs["tasks"][0].params["webxr_enabled"] is True
+    assert bp.remapping_map[(atom.name, "twist_command")] == "cmd_vel"
+    prefix = "main/" if simulation else ""
     assert (
-        bp.transport_map[("joint_command", JointState)].channel
+        bp.transport_map[(f"{prefix}joint_command", JointState)].channel
         == "dimos/g1/arm_reference/sensor_msgs.JointState"
     )
-    assert bp.transport_map[("g1_position_command", JointState)].topic.queue_capacity == 1
+    assert bp.transport_map[(f"{prefix}position_command", JointState)].topic.queue_capacity == 1
     assert bp.transport_map[("cmd_vel", Twist)].topic.queue_capacity == 1
+
+
+def test_webxr_button_stream_stops_coordinator_publication(coordinator):
+    c, _, sent = coordinator
+    c._tick_loop._tick()
+    buttons = Buttons()
+    buttons.left_primary = buttons.right_primary = True
+    buttons.left_secondary = buttons.right_secondary = True
+    c.teleop_buttons.transport.publish(buttons)
+    before = len(sent)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    assert c.task_invoke("sonic", "status")["fault_reason"] == "operator stop"
+
+
+def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(monkeypatch, mocker):
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
+        "unitree_g1_sonic_wbc"
+    ].solidify(choices={"backend": "real", "wrist_cameras": "usb"})
+    # Validate camera config without loading the body's multi-gigabyte USD asset.
+    cameras = tuple(atom for atom in bp.active_blueprints if atom.name.endswith("_wrist"))
+    assert len(cameras) == 2
+    parser = BlueprintConfigParser(replace(bp, blueprints=cameras))
+    defaults = parser.parse([], environ={})
+    for side, device in (("left", "JR0001"), ("right", "JR0002")):
+        assert defaults.module_configs[f"{side}_wrist"]["hardware"]["camera_index"] == (
+            f"/dev/v4l/by-id/usb-{device}_{device}_{device}-video-index0"
+        )
+    parsed = parser.parse(
+        [
+            "--left-wrist.hardware.camera-index",
+            "/dev/v4l/by-path/test-left-video-index0",
+            "--right-wrist.hardware.camera-index",
+            "/dev/v4l/by-path/test-right-video-index0",
+        ],
+        environ={},
+    )
+    recorder = next(
+        atom for atom in bp.active_blueprints if atom.module.__name__ == "G1SonicRecorder"
+    )
+    inputs = {
+        port.name for port in recorder.streams if port.direction == "in" and port.type is Image
+    }
+    assert inputs == {"color_image", "left_wrist_image", "right_wrist_image"}
+    for side in ("left", "right"):
+        name = f"{side}_wrist"
+        assert (
+            parsed.module_configs[name]["hardware"]["camera_index"]
+            == f"/dev/v4l/by-path/test-{side}-video-index0"
+        )
+        assert bp.remapping_map[(name, "color_image")] == f"{name}_image"
+        assert bp.remapping_map[(name, "camera_info")] == f"{name}_camera_info"
+        assert f"{name}_image" in recorder.kwargs["poseless_streams"]
+        assert parsed.module_configs[name]["transform"] is None

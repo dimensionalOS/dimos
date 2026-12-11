@@ -18,12 +18,15 @@ import numpy as np
 import pytest
 
 from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS
+from dimos.control.sonic.webxr._test_helpers import body_snapshot
 from dimos.control.task import CoordinatorState, SensorStateSnapshot
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.teleop.webxr.controller_types import Buttons
 
 
 def _step(task, t_now, positions=0.0):
@@ -315,6 +318,91 @@ def test_status_reports_independent_joint_and_imu_receipt_age(task, mocker):
     assert status["feedback_received"]
 
 
+@pytest.mark.parametrize("task", [True], indirect=True)
+def test_webxr_buttons_cannot_arm_and_stop_motion_returns_to_planner(task, mocker):
+    c = task
+    clock = mocker.patch(
+        "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.time.perf_counter",
+        return_value=10.0,
+    )
+    held = Buttons()
+    held.left_primary = held.right_primary = True
+    task.start()
+    c.on_teleop_buttons(Buttons(), 0.0)
+    c.on_teleop_buttons(held, 0.0)
+    assert not task.status()["arm_pending"]
+    assert task.status()["control_state"] == "unarmed"
+    task.arm(0)
+    _step(task, 10)
+    for i in range(10):
+        clock.return_value = 11 + i * 0.02
+        c.on_body_tracking(body_snapshot(capture_time_s=clock.return_value), 0.0)
+    c.on_teleop_buttons(Buttons(), 0.0)
+    c.on_teleop_buttons(held, 0.0)
+    _step(task, 11.18)
+    c._policy.begin_pose_transition.assert_called_once_with(1.0)
+    assert task.status()["reference_source"] == "webxr"
+    with pytest.raises(RuntimeError, match="WebXR pose mode"):
+        task.set_upper_body([0.0] * 14)
+    task.stop_motion()
+    _step(task, 11.20)
+    c._policy.return_to_planner.assert_called_once_with(1.0)
+    assert task.status()["control_state"] == "control"
+    assert task.status()["webxr"]["mode"] == "returning"
+    task.disarm()
+    assert task.status()["webxr"]["buffered_frames"] == 0
+    assert task.status()["webxr"]["mode"] == "planner"
+
+
+@pytest.mark.parametrize("task", [True], indirect=True)
+def test_webxr_tick_uses_time_after_waiting_for_input_lock(task, mocker):
+    c = task
+    clock = mocker.patch(
+        "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.time.perf_counter",
+        return_value=10.0,
+    )
+    task.start()
+    task.arm(0)
+    _step(task, 10.0)
+    for i in range(10):
+        clock.return_value = 11.0 + i * 0.02
+        c.on_body_tracking(body_snapshot(capture_time_s=clock.return_value), 0.0)
+    c.on_teleop_buttons(Buttons(), 0.0)
+    held = Buttons()
+    held.left_primary = held.right_primary = True
+    c.on_teleop_buttons(held, 0.0)
+
+    # A callback completes while the tick waits for the lock: the loop's old
+    # timestamp would be 11.17, but the newest input was received at 11.18.
+    clock.return_value = 11.17
+    lock = mocker.patch.object(c, "_control_lock")
+    lock.__enter__.side_effect = lambda: setattr(clock, "return_value", 11.19)
+    _step(task, 11.17)
+
+    assert c._webxr.mode == "entering"
+    assert c._webxr.reason is None
+    c._policy.return_to_planner.assert_not_called()
+
+    # Correct clock ordering must not weaken the one-second freshness check.
+    lock.__enter__.side_effect = lambda: setattr(clock, "return_value", 12.20)
+    _step(task, 12.20)
+    assert c._webxr.mode == "returning"
+    assert c._webxr.reason == "WebXR body or controller input timed out"
+    c._policy.return_to_planner.assert_called_once_with(1.0)
+
+
+@pytest.mark.parametrize("task", [True], indirect=True)
+def test_webxr_four_button_stop_latches_damping(task):
+    _arm(task)
+    buttons = Buttons()
+    buttons.left_primary = buttons.right_primary = True
+    buttons.left_secondary = buttons.right_secondary = True
+    task.on_teleop_buttons(buttons, 0.0)
+    assert task.status()["fault_reason"] == "operator stop"
+    assert not task.can_command()
+    assert _step(task, 3.02) is None
+
+
 def test_policy_targets_respect_connection_joint_limits(task):
     _arm(task)
     targets = DEFAULT_ANGLES_DDS.copy()
@@ -325,4 +413,96 @@ def test_policy_targets_respect_connection_joint_limits(task):
     assert result[4] == pytest.approx(0.5236)
     assert result[5] == pytest.approx(-0.2618)
     assert result[:4] == pytest.approx(targets[:4])
+    assert task.fault_reason is None
+
+
+@pytest.mark.parametrize("task", [{"webxr_enabled": True}], indirect=True)
+def test_controller_grips_do_not_select_an_arm_reference(task):
+    _arm(task)
+    buttons = Buttons()
+    buttons.left_grip = buttons.right_grip = True
+    task.on_teleop_buttons(buttons, 3.02)
+    assert _step(task, 3.04) == pytest.approx([0.1] * 29)
+    task.on_teleop_buttons(Buttons(), 3.08)
+    _step(task, 3.10)
+    task._policy.set_upper_body.assert_not_called()
+    assert task.status()["webxr"]["mode"] == "planner"
+
+
+@pytest.mark.parametrize("task", [{"webxr_enabled": True}], indirect=True)
+def test_controller_three_point_uses_measured_fk_and_sonics_existing_api(task, mocker):
+    clock = mocker.patch(
+        "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.time.perf_counter",
+        return_value=10.0,
+    )
+    _arm(task)
+    for name, xyz in (
+        ("left", (-0.2, 1.2, -0.3)),
+        ("right", (0.2, 1.2, -0.3)),
+        ("head", (0, 1.6, 0)),
+    ):
+        task.on_three_point_pose(PoseStamped(ts=10.0, frame_id=name, position=Vector3(*xyz)), 10.0)
+    task.on_teleop_buttons(Buttons(), 10.0)
+    button = Buttons()
+    button.left_thumbstick = True
+    task.on_teleop_buttons(button, 10.0)
+    _step(task, 10.0)
+    assert task.status()["webxr"]["mode"] == "three_point"
+    before = task._policy.set_vr_3point.call_args.args[0].copy()
+    np.testing.assert_allclose(
+        before, task._three_point_robot_reference()[:, :3].reshape(9), atol=1e-6
+    )
+    clock.return_value = 10.02
+    task.on_three_point_pose(
+        PoseStamped(ts=10.02, frame_id="left", position=Vector3(-0.2, 1.3, -0.3)), 10.02
+    )
+    task.on_teleop_buttons(Buttons(), 10.02)
+    _step(task, 10.02)
+    # One point arriving early must not mix captures or end the mode.
+    np.testing.assert_array_equal(task._policy.set_vr_3point.call_args.args[0], before)
+    assert task.status()["webxr"]["mode"] == "three_point"
+    clock.return_value = 10.04
+    for name, xyz in (("right", (0.2, 1.2, -0.3)), ("head", (0, 1.6, 0))):
+        task.on_three_point_pose(
+            PoseStamped(ts=10.02, frame_id=name, position=Vector3(*xyz)), 10.04
+        )
+    _step(task, 10.04)
+    after = task._policy.set_vr_3point.call_args.args[0]
+    np.testing.assert_allclose(after - before, [0, 0, 0.1, 0, 0, 0, 0, 0, 0], atol=1e-6)
+    assert task.fault_reason is None
+
+
+@pytest.mark.parametrize("task", [{"webxr_enabled": True}], indirect=True)
+def test_body_tracking_handover_clears_prior_arm_references(task, mocker):
+    clock = mocker.patch(
+        "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.time.perf_counter",
+        return_value=10.0,
+    )
+    _arm(task)
+    task.set_upper_body([0.2] * 14)
+    for i in range(10):
+        clock.return_value = 11 + i * 0.02
+        task.on_body_tracking(body_snapshot(capture_time_s=clock.return_value), clock.return_value)
+    held = Buttons()
+    held.left_grip = held.right_grip = True
+    task.on_teleop_buttons(Buttons(), 11.18)
+    held.left_primary = held.right_primary = True
+    task.on_teleop_buttons(held, 11.18)
+    _step(task, 11.18)
+    assert task.status()["webxr"]["mode"] == "entering"
+    np.testing.assert_array_equal(
+        task._policy.set_upper_body.call_args.args[0], DEFAULT_ANGLES_DDS[15:]
+    )
+
+    task.stop_motion()
+    task._policy.reference_transition_active = False
+    _step(task, 11.20)
+    assert task.status()["webxr"]["mode"] == "planner"
+    held.left_primary = held.right_primary = False
+    task._policy.set_upper_body.reset_mock()
+    task.on_teleop_buttons(held, 11.22)
+    task.on_teleop_buttons(Buttons(), 11.24)
+    task.on_teleop_buttons(held, 11.26)
+    assert _step(task, 11.28) == pytest.approx([0.1] * 29)
+    task._policy.set_upper_body.assert_not_called()
     assert task.fault_reason is None

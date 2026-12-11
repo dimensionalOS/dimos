@@ -26,6 +26,7 @@ import pytest_mock
 
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.String import String
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
@@ -37,6 +38,80 @@ from dimos.teleop.webxr.controller_types import (
 )
 from dimos.teleop.webxr.extensions import ArmTeleopModule, Go2TeleopModule, HandTeleopModule
 from dimos.teleop.webxr.module import WebXRTeleopModule, _ws_send_text
+from dimos.teleop.webxr.sonic import SonicWebXRTeleopModule
+
+
+async def test_sonic_forwards_raw_head_and_controller_poses_for_joint_calibration(mocker):
+    module = SonicWebXRTeleopModule()
+    head = mocker.patch.object(module.head_pose, "publish")
+    hand = mocker.patch.object(module.left_controller_output, "publish")
+    try:
+        left = PoseStamped(ts=10.0, frame_id="left", position=Vector3(-0.2, 1.2, -0.3))
+        viewer = PoseStamped(ts=10.0, frame_id="head", position=Vector3(0, 1.6, 0))
+        module._on_pose(left)
+        await module.handle_webxr_head(viewer)
+        assert module._get_output_pose(Hand.LEFT) is left
+        head.assert_called_once_with(viewer)
+        hand.assert_called_once_with(left)
+        assert not module._should_publish(Hand.LEFT)
+    finally:
+        module.stop()
+
+
+def test_sonic_sticks_publish_movement_and_one_stop_then_leave_desktop_uncontested(mocker):
+    module = SonicWebXRTeleopModule()
+    publish = mocker.patch.object(module.tele_cmd_vel, "publish")
+    buttons = mocker.patch.object(module, "_publish_buttons")
+    try:
+        module._publish_button_state(None, None)
+        publish.assert_not_called()
+        buttons.assert_not_called()
+        module._publish_button_state(
+            WebXRControllerState(thumbstick=ThumbstickState(x=0.5, y=-1.0)),
+            WebXRControllerState(thumbstick=ThumbstickState(x=-0.5, y=0.0)),
+        )
+        movement = publish.call_args.args[0]
+        assert movement.linear.x == 0.5
+        assert movement.linear.y == -0.125
+        assert movement.angular.z == 0.3
+        module._publish_button_state(None, None)
+        assert publish.call_count == 2
+        assert buttons.call_count == 1
+        module._publish_button_state(
+            WebXRControllerState(primary=True), WebXRControllerState(primary=True)
+        )
+        assert publish.call_count == 3
+        assert publish.call_args.args[0].linear.x == 0.0
+        module._publish_button_state(None, None)
+        assert publish.call_count == 3
+    finally:
+        module.stop()
+
+
+def test_sonic_controller_input_survives_subsecond_gap_then_expires(mocker):
+    module = SonicWebXRTeleopModule()
+    publish = mocker.patch.object(module, "_publish_buttons")
+    try:
+        with module._lock:
+            for hand in Hand:
+                module._controllers[hand] = WebXRControllerState(is_left=hand == Hand.LEFT)
+                module._last_controller_update[hand] = 10.0
+
+            module._expire_stale_state(10.8)
+            module._publish_button_state(
+                module._controllers[Hand.LEFT], module._controllers[Hand.RIGHT]
+            )
+            publish.assert_called_once()
+
+            module._expire_stale_state(11.01)
+            module._publish_button_state(
+                module._controllers[Hand.LEFT], module._controllers[Hand.RIGHT]
+            )
+            assert module._controllers[Hand.LEFT] is None
+            assert module._controllers[Hand.RIGHT] is None
+            publish.assert_called_once()
+    finally:
+        module.stop()
 
 
 @pytest.mark.parametrize("state", ["unavailable", "empty", "tracking"])
@@ -653,19 +728,25 @@ def test_go2_malformed_joy_clears_stale_state_and_publishes_zero_velocity(
         module.stop()
 
 
-def test_webxr_body_reader_is_served_as_javascript(
+@pytest.mark.parametrize(
+    ("filename", "export"),
+    [("webxr_body.mjs", "captureBody"), ("tracking_timing.mjs", "scheduleTrackingFrame")],
+)
+def test_webxr_helpers_are_served_as_javascript(
     mocker: pytest_mock.MockerFixture,
+    filename: str,
+    export: str,
 ) -> None:
     module = WebXRTeleopModule()
     app = _setup_test_app(module, mocker)
 
     try:
         with TestClient(app) as client:
-            response = client.get("/static/webxr_body.mjs")
+            response = client.get(f"/static/{filename}")
 
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/javascript")
-        assert "export function captureBody" in response.text
+        assert f"export function {export}" in response.text
     finally:
         module.stop()
 

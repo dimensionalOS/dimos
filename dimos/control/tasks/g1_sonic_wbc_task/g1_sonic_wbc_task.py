@@ -23,7 +23,7 @@ import math
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from typing import Annotated, Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -40,6 +40,7 @@ from dimos.control.sonic.sonic_pipeline import (
     SonicPipeline,
 )
 from dimos.control.sonic.streamed_motion import StreamedMotion
+from dimos.control.sonic.webxr.reference import WebXRReference
 from dimos.control.task import (
     BaseControlTask,
     ControlMode,
@@ -47,15 +48,22 @@ from dimos.control.task import (
     JointCommandOutput,
     ResourceClaim,
 )
+from dimos.core.introspection.module.info import ChoicesFrom
+from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.service.spec import BaseConfig
+from dimos.robot.unitree.g1.config import G1_JOINT_MODEL
 from dimos.robot.unitree.g1.control_safety import (
     JOINT_VELOCITY_LIMIT,
     G1ControlError,
     check_joint_velocities,
 )
 from dimos.robot.unitree.g1.jetson_clocks import require_jetson_clocks
+from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
+from dimos.teleop.webxr.controller_types import Buttons
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -63,8 +71,14 @@ logger = setup_logger()
 # Match the former coordinator's arm-reference limit, in radians per second.
 _ARM_REFERENCE_VELOCITY_LIMIT = 1.0
 
+# SONIC mode-1 virtual points from upstream GatherVR3PointPosition. These are
+# policy training landmarks, independent of the mounted gripper's tool frame.
+_VR_FRAMES = ("left_wrist_yaw_link", "right_wrist_yaw_link", "torso_link")
+_VR_OFFSETS = ((0.18, -0.025, 0.0), (0.18, 0.025, 0.0), (0.0, 0.0, 0.35))
+
 
 class G1SonicWBCTaskConfig(BaseConfig):
+    webxr_enabled: bool = False
     encoder_onnx: Path = Field(
         default_factory=lambda: sonic_model_directory() / "sonic_v1_1/model_encoder.onnx"
     )
@@ -109,6 +123,10 @@ class G1SonicWBCTask(BaseControlTask):
     ) -> None:
         self._name = name
         self.config = config
+        if config.webxr_enabled and not math.isclose(config.tick_rate / config.decimation, 50.0):
+            raise ValueError("SONIC WebXR references require a 50 Hz policy loop")
+        self._webxr = WebXRReference() if config.webxr_enabled else None
+        self._reference_fk: PinocchioFK | None = None
         self._connection = connection
         self._priority = priority
         self._pipeline: SonicPipeline | None = None
@@ -175,6 +193,10 @@ class G1SonicWBCTask(BaseControlTask):
                 f"SONIC models missing: {missing}. Run dimos-sonic-models first."
             )
         try:
+            if self.config.webxr_enabled:
+                self._reference_fk = PinocchioFK(
+                    G1_JOINT_MODEL, self.config.joint_names, "pelvis", _VR_FRAMES
+                )
             self._pipeline = SonicPipeline(
                 encoder_path=paths[0],
                 decoder_path=paths[1],
@@ -269,6 +291,11 @@ class G1SonicWBCTask(BaseControlTask):
                 )
                 targets = self._compute_policy(state.t_now, imu)
                 if not self._connection.ready_for_control():
+                    logger.error(
+                        "SONIC feedback expired",
+                        feedback_ages=self._connection.reading_ages(),
+                        policy_timing=self._policy_timing_snapshot(),
+                    )
                     raise G1ControlError("SONIC feedback expired during inference")
                 if not self.can_command() or targets is None:
                     return None
@@ -371,6 +398,26 @@ class G1SonicWBCTask(BaseControlTask):
                 cmd = np.zeros(3, dtype=np.float32)
             else:
                 cmd = self._cmd.copy()
+        if self._webxr is not None:
+            previous_mode = self._webxr.mode
+            previous_reason = self._webxr.reason
+            # Input callbacks can finish after the coordinator captured t_now.
+            # Evaluate their leases using time read under the same control lock.
+            robot_points = None
+            if self._webxr.needs_three_point_calibration:
+                robot_points = self._three_point_robot_reference()
+            cmd = self._webxr.tick(self._policy, cmd, time.perf_counter(), robot_points)
+            if self._webxr.mode != previous_mode or self._webxr.reason != previous_reason:
+                logger.info(
+                    "SONIC WebXR reference changed",
+                    previous_mode=previous_mode,
+                    mode=self._webxr.mode,
+                    reason=self._webxr.reason,
+                )
+            if self._webxr.mode != previous_mode:
+                self.set_velocity_command(0.0, 0.0, 0.0)
+                self._arm_reference_output = None
+                self._policy.set_upper_body(self._default_29[15:].copy())
         self._policy.set_velocity(float(cmd[0]), float(cmd[1]), float(cmd[2]))
 
         policy_started_at = time.perf_counter()
@@ -432,8 +479,12 @@ class G1SonicWBCTask(BaseControlTask):
             self._cmd[:] = [vx, vy, yaw_rate]
             self._last_cmd_time = t_now
 
-    def play_motion_clip(self, name: str) -> dict[str, Any]:
+    def play_motion_clip(
+        self, name: Annotated[str, ChoicesFrom("list_motion_clips")]
+    ) -> dict[str, Any]:
+        """Play an installed motion clip. Stop headset tracking before selecting a clip."""
         with self._control_lock:
+            self._require_no_webxr_reference()
             motions = Path(self.config.planner_onnx).parent / "motions"
             if name not in self.list_motion_clips():
                 raise ValueError(f"unknown or uninstalled motion clip: {name}")
@@ -470,6 +521,7 @@ class G1SonicWBCTask(BaseControlTask):
         t_now: float | None = None,
     ) -> dict[str, Any]:
         with self._control_lock:
+            self._require_no_webxr_reference()
             self._policy.set_vr_3point(
                 np.asarray(positions, dtype=np.float32),
                 np.asarray(orientations, dtype=np.float32),
@@ -484,6 +536,9 @@ class G1SonicWBCTask(BaseControlTask):
 
     def stop_motion_clip(self) -> bool:
         with self._control_lock:
+            if self._webxr is not None and self._webxr.owns_reference:
+                self._webxr.stop()
+                return True
             self._stream_source_requested = False
             self._policy.stop_clip()
             return True
@@ -495,8 +550,12 @@ class G1SonicWBCTask(BaseControlTask):
                 return []
             return sorted(p.name for p in motions.iterdir() if p.is_dir())
 
-    def set_locomotion_mode(self, mode: int | str | None) -> dict[str, Any]:
+    def set_locomotion_mode(
+        self, mode: Annotated[int | str | None, ChoicesFrom("list_locomotion_modes")]
+    ) -> dict[str, Any]:
+        """Select a locomotion mode. None restores automatic mode selection."""
         with self._control_lock:
+            self._require_no_webxr_reference()
             applied = self._policy.set_mode(mode)
             logger.info(
                 "G1SonicWBCTask locomotion mode",
@@ -512,12 +571,14 @@ class G1SonicWBCTask(BaseControlTask):
 
     def set_base_height(self, height: float) -> None:
         with self._control_lock:
+            self._require_no_webxr_reference()
             if not math.isfinite(height):
                 raise ValueError("Height must be finite")
             self._policy.set_base_height(float(height))
 
     def set_upper_body(self, positions: list[float]) -> bool:
         with self._control_lock:
+            self._require_no_webxr_reference()
             if len(positions) != 14:
                 raise ValueError(f"set_upper_body expects 14 values, got {len(positions)}")
             if not np.isfinite(positions).all():
@@ -529,7 +590,9 @@ class G1SonicWBCTask(BaseControlTask):
 
     def clear_upper_body(self) -> None:
         with self._control_lock:
-            self.set_upper_body(DEFAULT_ANGLES_DDS[15:].tolist())
+            self._arm_reference = self._default_29[15:].copy()
+            if self._arm_reference_output is None:
+                self._arm_reference_output = self._cached_q_29[15:].copy()
 
     def activate(self, ramp_seconds: float | None = None) -> bool:
         """Request live control atomically, after checking feedback and lifecycle state."""
@@ -650,6 +713,8 @@ class G1SonicWBCTask(BaseControlTask):
                 return
             if not new_val:
                 self._require_hardware_clocks()
+            if self._webxr is not None and self._webxr.owns_reference:
+                raise RuntimeError("Stop WebXR pose mode before changing dry-run")
             self._dry_run = new_val
             self._last_dry_run_log_t = 0.0
             logger.info("G1SonicWBCTask dry_run changed", connection="g1", dry_run=new_val)
@@ -679,6 +744,10 @@ class G1SonicWBCTask(BaseControlTask):
             if self._pipeline is not None:
                 snap.update(self._pipeline.snapshot())
             snap["reference_source"] = "stream" if snap.get("stream_active") else "planner"
+            if self._webxr is not None:
+                snap["webxr"] = self._webxr.status(time.perf_counter())
+                if self._webxr.owns_reference:
+                    snap["reference_source"] = "webxr"
             snap["debug_q_leg"] = [round(float(v), 4) for v in self._cached_q_29[:6]]
             snap["debug_dq_leg"] = [round(float(v), 4) for v in self._cached_dq_29[:6]]
             snap["policy_timing"] = self._policy_timing_snapshot()
@@ -690,12 +759,62 @@ class G1SonicWBCTask(BaseControlTask):
             self._cmd[:] = 0.0
             self._last_cmd_time = 0.0
         self._policy.reset()
+        if self._webxr is not None:
+            self._webxr.reset()
         self._arm_reference = self._default_29[15:].copy()
         self._arm_reference_output = None
         self._tick_count = 0
         self._policy_durations_ms.clear()
         self._policy_intervals_ms.clear()
         self._last_policy_started_at = None
+
+    def _require_no_webxr_reference(self) -> None:
+        if self._webxr is not None and self._webxr.owns_reference:
+            raise RuntimeError("Stop WebXR pose mode before selecting another reference")
+
+    def on_body_tracking(self, snapshot: BodyTrackingSnapshot, t_now: float) -> None:
+        with self._control_lock:
+            if self._webxr is not None:
+                self._webxr.body(snapshot, time.perf_counter())
+
+    def on_three_point_pose(self, pose: PoseStamped, t_now: float) -> None:
+        with self._control_lock:
+            if self._webxr is not None:
+                self._webxr.three_point.pose(pose, time.perf_counter())
+
+    def _three_point_robot_reference(self) -> NDArray[np.float64]:
+        assert self._reference_fk is not None
+        poses = self._reference_fk.frame_poses(self._cached_q_29.tolist(), _VR_FRAMES)
+        points = []
+        for name, offset in zip(_VR_FRAMES, _VR_OFFSETS, strict=True):
+            pose = poses[name]
+            point = pose.position + pose.orientation.rotate_vector(Vector3(*offset))
+            points.append([*point, *pose.orientation])
+        return np.asarray(points, dtype=np.float64)
+
+    def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
+        # Suppress further targets; the connection deadman applies damping.
+        if all(
+            (
+                buttons.left_primary,
+                buttons.right_primary,
+                buttons.left_secondary,
+                buttons.right_secondary,
+            )
+        ):
+            self.set_estop(True)
+            return
+        with self._control_lock:
+            if self._webxr is None:
+                return
+            self._webxr.buttons(
+                buttons,
+                time.perf_counter(),
+                enabled=self._control_state is SonicControlState.CONTROL
+                and not self._dry_run
+                and self.fault_reason is None
+                and not self._stream_source_requested,
+            )
 
     def _record_policy_timing(self, duration_seconds: float, started_at: float) -> None:
         duration_ms = duration_seconds * 1000.0
