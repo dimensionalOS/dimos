@@ -441,6 +441,9 @@
           HOOKS_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-path hooks 2>/dev/null)
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
+        # a dimos source checkout, not a library project that only downloaded this flake
+        isCheckout = builtins.pathExists ./uv.lock && builtins.pathExists ./pyproject.toml
+          && ((builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.name or null) == "dimos";
         devShell = env: pkgs.mkShell {
           # first, so its python wins over any a tool brings along
           buildInputs = [ env ] ++ devPackages;
@@ -448,8 +451,8 @@
         };
         devShells = {
           # basic shell (blends with your current environment)
-          # a library project has only this flake, no uv.lock: it gets plain python, and uv makes its .venv
-          default = devShell (if builtins.pathExists ./uv.lock then devEnvs.default else py.python);
+          # a library project (no dimos pyproject next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
+          default = devShell (if isCheckout then devEnvs.default else py.python);
           # dimos with no extras, and nothing else but uv and git
           core = pkgs.mkShell {
             buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];
