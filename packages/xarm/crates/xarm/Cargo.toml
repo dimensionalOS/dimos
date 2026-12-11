@@ -1,0 +1,29 @@
+[package]
+name = "xarm"
+version = "0.1.0"
+edition = "2021"
+description = "What the xArm 6 and 7 drivers share: the arm's TCP protocol, its client, the driver thread and the dimos module"
+license = "Apache-2.0"
+
+[lib]
+
+[dependencies]
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+tracing = "0.1"
+validator = { version = "0.21", features = ["derive"] }
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

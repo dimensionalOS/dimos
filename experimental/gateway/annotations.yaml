@@ -623,7 +623,7 @@ robots:
       description: UFactory xArm6, xArm7 and Lite6 arms.
       type: arm
       manufacturer: UFactory
-      dirs: [dimos/robot/manipulators/xarm]
+      dirs: [dimos/robot/manipulators/xarm, dimos/robot/xarm]
       defaults:
         recommended_config: &xarm7_connection_config
         - *robot_or_simulator
@@ -673,6 +673,11 @@ robots:
           description: Move a real xArm7's end and its gripper from the Desktop Manipulation app, through XArmConnection.
           recommended_config:
           - {module: xarmconnection, field: ip, label: xArm7 IP, placeholder: 192.168.1.185, required: true}
+        xarm6:
+          title: xArm6 hardware module
+          description: A real xArm6 and its gripper driven from Rust over the arm's own protocol, its links and fingers on tf from its joint readings.
+          recommended_config:
+          - {module: xarm6, field: ip, label: xArm6 IP, placeholder: 192.168.1.185, required: true}
         xarm6-teleop:
           title: xArm6 teleop
           description: Move a real xArm6's end and its gripper from the Desktop Manipulation app, through XArmConnection.
