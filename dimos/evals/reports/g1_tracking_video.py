@@ -79,6 +79,17 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                     )
                     renderer.scene.ngeom += 1
                 pixels = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
+                error = manifest.get("config", {}).get("root_error", {}).get("kind", "none")
+                if error != "none":
+                    cv2.putText(
+                        pixels,
+                        f"Root {error}: {row.get('root_error_phase', 'unknown')}",
+                        (12, 68),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45,
+                        (100, 220, 255),
+                        1,
+                    )
                 cv2.putText(
                     pixels,
                     f"{manifest['policy']} / {row.get('reference_mode', manifest.get('reference_mode', 'dense'))} "
@@ -122,6 +133,7 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                 "fps": 25,
                 "kind": "saved-state review, not live cameras or task success",
                 "reference_mode": manifest.get("reference_mode", "dense"),
+                "root_error": manifest.get("config", {}).get("root_error"),
                 "recording_stream": stream or manifest.get("recording_stream", "tracking"),
                 "renderer": "MuJoCo classic with display-only light normalization; some material textures differ from Filament",
             },

@@ -142,6 +142,26 @@ def test_walk_report_does_not_present_post_entry_reference_errors_as_gait_fideli
     assert "abrupt_counterfactual | False | 37.030 | -0.002 | joint velocity cutoff" in text
 
 
+def test_root_report_keeps_failed_effort_and_perturbation_visible(tmp_path, comparison_row):
+    comparison_row["passed"] = False
+    comparison_row["manifest"]["config"]["root_error"] = {"kind": "dropout"}
+    comparison_row["metrics"].update(
+        root_error={"kind": "dropout"},
+        frames=117,
+        failure="PD command rejected",
+        rejected_command={
+            "violations": [
+                {"joint": "left_elbow_joint", "required_nm": 26.0, "limits_nm": [-25.0, 25.0]}
+            ]
+        },
+    )
+    write_report([comparison_row], tmp_path / "report")
+    text = (tmp_path / "report/README.md").read_text()
+    assert "root dropout" in text
+    assert "117 | PD command rejected | left_elbow_joint: 26.00 Nm outside [-25.0, 25.0]" in text
+    assert "bypass the runtime's root rejection guards" in text
+
+
 def test_matching_conditions_pool_seeds_without_pooling_failures_away(tmp_path, comparison_row):
     other = deepcopy(comparison_row)
     other["case"] = "seed1"

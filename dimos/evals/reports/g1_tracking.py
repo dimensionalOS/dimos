@@ -39,6 +39,7 @@ def read_runs(paths: Sequence[Path]) -> list[dict[str, Any]]:
                 "run": str(path.resolve()),
                 "suite": source.get("value", source.get("path", "unavailable")),
                 "source": source,
+                "code": run.get("code"),
                 "case": result["case_id"],
                 "policy": arguments.get("policy", "unavailable"),
                 "reference_mode": arguments.get("reference_mode", "dense"),
@@ -161,7 +162,10 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
                     f"| {policy} / {mode} / {case['case']} | {arrival.get('state', 'unavailable')} | "
                     f"{position_text} | {angle_text} | {reason} |"
                 )
-        labels.append(f"{policy}, {mode}\n{suite_label}, delay={delay}\n{condition_id[:12]}")
+        root_label = f", root={root_error['kind']}" if root_error else ""
+        labels.append(
+            f"{policy}, {mode}\n{suite_label}, delay={delay}{root_label}\n{condition_id[:12]}"
+        )
         roots.append(float(np.mean([m["root_rmse_m"] for m in metrics])) if metrics else np.nan)
         wrists.append(float(np.mean([m["wrist_rmse_m"] for m in metrics])) if metrics else np.nan)
     if endpoints:
@@ -180,6 +184,40 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
             ]
         )
     walks = [row for row in rows if row["metrics"].get("walk_transition")]
+    root_failures = [
+        row
+        for row in rows
+        if row["metrics"].get("root_error", {}).get("kind", "none") != "none" and not row["passed"]
+    ]
+    if root_failures:
+        lines.extend(
+            [
+                "",
+                "## Controlled root-error failures",
+                "",
+                "These native checkpoint experiments bypass the runtime's root rejection guards. "
+                "A failed physical/error gate or rejected motor command remains a failed case. "
+                "Passing another condition does not qualify fallback, relocalization recovery or "
+                "tote placement. Seed prefixes and phase metrics remain available in the recordings.",
+                "",
+                "| Policy / input / case | Recorded frames | Reason | Rejected effort |",
+                "|---|---:|---|---|",
+            ]
+        )
+        for row in root_failures:
+            metric = row["metrics"]
+            rejected = metric.get("rejected_command") or {}
+            violations = (
+                "; ".join(
+                    f"{item['joint']}: {item['required_nm']:.2f} Nm outside {item['limits_nm']}"
+                    for item in rejected.get("violations", [])
+                )
+                or "not recorded / not an effort rejection"
+            )
+            reason = str(metric.get("failure") or "fidelity thresholds exceeded").replace("|", "/")
+            lines.append(
+                f"| {row['policy']} / {row['reference_mode']} / {row['case']} | {metric['frames']} | {reason} | {violations} |"
+            )
     if walks:
         lines.extend(
             [
