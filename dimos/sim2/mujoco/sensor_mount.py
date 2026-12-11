@@ -32,6 +32,8 @@ class SensorMount:
     frame_id: str
     name: str
     fovy: float = 60.0
+    intrinsics: tuple[float, float, float, float] | None = None
+    resolution: tuple[int, int] = (640, 480)
 
 
 def mount_sensor(
@@ -68,8 +70,15 @@ def mount_sensor(
     name = sensor.name
     if sensor.kind == "camera":
         optical = Rotation.from_quat(quat, scalar_first=True) * Rotation.from_euler("x", np.pi)
-        body.add_camera(
+        camera = body.add_camera(
             name=name, fovy=sensor.fovy, pos=pos, quat=optical.as_quat(scalar_first=True)
         )
+        if sensor.intrinsics is not None:
+            fx, fy, cx, cy = sensor.intrinsics
+            width, height = sensor.resolution
+            camera.resolution = [width, height]
+            camera.sensor_size = [width * 1e-5, height * 1e-5]
+            camera.focal_pixel = [fx, fy]
+            camera.principal_pixel = [width / 2 - cx, height / 2 - cy]
     elif resolved([s.name for s in spec.sites], name) != name:
         body.add_site(name=name, size=_SITE_SIZE, rgba=(0, 0, 0, 0), pos=pos, quat=quat)

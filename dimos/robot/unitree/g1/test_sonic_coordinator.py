@@ -38,6 +38,7 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
+from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.teleop.webxr.controller_types import Buttons
 
 
@@ -285,6 +286,12 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
     ].solidify(choices={"backend": "mujoco", "policy": policy})
     cameras = tuple(atom for atom in bp.active_blueprints if atom.module is SimCamera)
     assert len(cameras) == 3
+    assert all(atom.kwargs["shared_renderer"] for atom in cameras)
+    renderers = [atom for atom in bp.active_blueprints if atom.module is CameraRenderModule]
+    assert len(renderers) == 1
+    assert {f"main/{name}" for name in renderers[0].kwargs["cameras"]} == {
+        atom.name for atom in cameras
+    }
     optical_frames = {SimCamera.frame_ids_of(atom)["camera_optical"] for atom in cameras}
     assert optical_frames == {
         f"main/{mount}/camera_optical"

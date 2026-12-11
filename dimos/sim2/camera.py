@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A simulated camera on any mount: a MuJoCo camera drawn with the stage's tone curve, sending what a real camera sends."""
+"""A mounted camera device, rendered locally or by a shared Filament worker."""
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import AsyncIterator, Coroutine
 import math
 from typing import Any
 
@@ -23,10 +23,12 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field, model_validator
 
+from dimos.core.core import rpc
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.camera_config import CameraConfig
 from dimos.sim2.mujoco.renders import RenderQuality
 from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.sim import SimSensorConfig
@@ -93,10 +95,12 @@ class SimCameraConfig(SimSensorConfig):
     # Its vertical field of view, in degrees.
     fovy: float = 60.0
     rate_hz: float = 10.0
-    # Its frames are drawn on this many views at once (each its own render process on macOS), so one draws while another is tone mapped.
+    # Local rendering only: views in flight, each its own render process on macOS.
     views: int = 4
-    # Shadows, multisampling, reflections, sky, textures, tone curve and headlight.
+    # Local renderer quality. Shared rendering uses Filament's native postprocessing.
     render: RenderQuality = RenderQuality()
+    # A CameraRenderModule owns rendering and publishes on this device's streams.
+    shared_renderer: bool = False
 
 
 class SimCamera(ViewSensor, perception.Camera):
@@ -105,6 +109,49 @@ class SimCamera(ViewSensor, perception.Camera):
     config: SimCameraConfig
     color_image: Out[Image]
     camera_info: Out[CameraInfo]
+
+    async def main(self) -> AsyncIterator[None]:
+        if self.config.shared_renderer:
+            # Hardware lifecycle still publishes the USD, files and fixed TF.
+            # Only articulated sensor housings need a local world subscription.
+            running = None
+            if self.moving_transforms(ts=0.0):
+                self._world = self.mirror_world()
+                running = asyncio.create_task(self._track_tf())
+            yield
+            if running is not None:
+                running.cancel()
+                await asyncio.gather(running, return_exceptions=True)
+        else:
+            async for _ in super().main():
+                yield
+
+    async def _track_tf(self) -> None:
+        async for _ in self._world.ticks(self.config.rate_hz):
+            self.publish_moving_tf(self._world.time)
+
+    @rpc
+    def renderer_config(self, owner: str) -> CameraConfig:
+        """Claim this shared device once and return its actual optical calibration."""
+        if not self.config.shared_renderer:
+            raise ValueError("camera is configured to render locally")
+        if getattr(self, "_renderer_owner", owner) != owner:
+            raise ValueError("camera already belongs to another renderer")
+        self._renderer_owner = owner
+        lens = self.lens()
+        return CameraConfig(
+            frame_id=lens.frame_id,
+            hz=self.config.rate_hz,
+            width=lens.width,
+            height=lens.height,
+            fx=lens.K[0],
+            fy=lens.K[4],
+            cx=lens.K[2],
+            cy=lens.K[5],
+            color=True,
+            depth=False,
+            stamp_tolerance=self.config.stamp_tolerance,
+        )
 
     @property
     def optical_frame_id(self) -> str:

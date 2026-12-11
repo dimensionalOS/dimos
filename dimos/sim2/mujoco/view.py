@@ -54,6 +54,9 @@ class MujocoView:
         ids: Iterable[str] = (),
         mount: SensorMount | None = None,
         quality: RenderQuality = RenderQuality(),
+        *,
+        mounts: Sequence[SensorMount] = (),
+        tone_mapping: bool = True,
     ) -> None:
         self._quality = quality
         self._robots = set(ids)
@@ -65,7 +68,8 @@ class MujocoView:
             stage = load_pxr().Usd.Stage.Open(str(scene))
         spec = compile_world(scene, ids=self._robots)
         # Only a camera draws the world, and decoding a scene's textures can take gigabytes a view.
-        self._draws = mount is None or mount.kind == "camera"
+        mounted = [*mounts, *([mount] if mount is not None else [])]
+        self._draws = not mounted or any(m.kind == "camera" for m in mounted)
         if stage is not None:
             apply_lights(spec, Path(scene))
         if not self._draws:
@@ -76,11 +80,12 @@ class MujocoView:
                 texture.width = texture.height = 1
         elif stage is not None:
             _textured_materials_win(spec)
-        if mount is not None:
-            mount_sensor(spec, mount, world_frame_prims(stage) if stage is not None else None)
+        frame_paths = world_frame_prims(stage) if stage is not None else None
+        for sensor in mounted:
+            mount_sensor(spec, sensor, frame_paths)
         self._tone_map = (
             (quality.tone_map or stage_tone_map(Path(scene)))
-            if stage is not None and self._draws
+            if stage is not None and self._draws and tone_mapping
             else None
         )
         if self._tone_map is not None:
@@ -109,7 +114,7 @@ class MujocoView:
         self._renders: Renders | RenderProcess | None = None
         self._previous: dict[str, tuple[float, NDArray[np.float64]]] = {}
         self._offsets: dict[int, tuple[NDArray[np.float64], Rotation]] = {}
-        if mount is not None and mount.kind == "camera":
+        for mount in (sensor for sensor in mounted if sensor.kind == "camera"):
             # The lens is inside its housing. Hide only that body, so wrist cameras
             # still see the grippers and head cameras still see the robot's arms.
             camera_body = self.model.cam_bodyid[self.model.camera(mount.name).id]

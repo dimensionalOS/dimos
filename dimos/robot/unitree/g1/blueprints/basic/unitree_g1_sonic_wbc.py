@@ -68,6 +68,7 @@ from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator, G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
+from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.sim2.livox import LivoxSim
 from dimos.sim2.mujoco.sim import MujocoSim
 from dimos.sim2.odom_tf import OdomTf
@@ -188,8 +189,14 @@ def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
         )
     sensors = (
         autoconnect(
+            CameraRenderModule.blueprint(
+                cameras=tuple(
+                    f"{mount}/simcamera"
+                    for mount in ("camera", "left_wrist_camera", "right_wrist_camera")
+                ),
+            ),
             on_mount(
-                SimCamera.blueprint(attached_to=body.mounts.camera.name, views=1),
+                SimCamera.blueprint(attached_to=body.mounts.camera.name, shared_renderer=True),
                 body.mounts.camera,
                 shared={"color_image", "camera_info"},
             ),
@@ -198,10 +205,10 @@ def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
                     SimCamera.blueprint(
                         attached_to=getattr(body.mounts, f"{side}_wrist_camera").name,
                         # Small nominal USB camera housing; physical mass/extrinsics
-                        # still require measurement. Keep one renderer per camera.
+                        # still require measurement. Rendering shares one Filament scene.
                         mass_kg=0.02,
                         size_m=(0.025, 0.025, 0.02),
-                        views=1,
+                        shared_renderer=True,
                     ).remappings(
                         [
                             (SimCamera, "color_image", f"{side}_wrist_image"),
