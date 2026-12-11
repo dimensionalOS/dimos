@@ -1,0 +1,58 @@
+[package]
+name = "dimos-r1pro-canfd"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust module: the Galaxea R1 Pro CAN FD bus, its feedback published as IMU, battery, joint, wheel, odometry, e-stop and diagnostics messages, and the vendor command path (chassis, torso, arm, gripper, fan) ported, sent only with transmit on"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_r1pro_canfd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "r1pro_canfd"
+path = "src/bin/r1pro_canfd.rs"
+
+[package.metadata.dimos.module.r1pro_canfd]
+path = "dimos_r1pro_canfd::module::R1ProCanFd"
+python = "dimos.robot.galaxea.r1pro.canfd.module:R1ProCanFd"
+
+[package.metadata.dimos.module.r1pro_canfd.inputs]
+cmd_vel = "geometry_msgs.Twist"
+torso_command = "sensor_msgs.JointState"
+left_arm_command = "sensor_msgs.JointState"
+right_arm_command = "sensor_msgs.JointState"
+left_gripper_command = "std_msgs.Float32"
+right_gripper_command = "std_msgs.Float32"
+
+[package.metadata.dimos.module.r1pro_canfd.outputs]
+chassis_imu = "sensor_msgs.Imu"
+torso_imu = "sensor_msgs.Imu"
+battery = "sensor_msgs.BatteryState"
+joint_state = "sensor_msgs.JointState"
+wheel_state = "sensor_msgs.JointState"
+estop = "std_msgs.Bool"
+diagnostics = "diagnostic_msgs.DiagnosticArray"
+wheel_odometry = "nav_msgs.Odometry"
+tf = "tf2_msgs.TFMessage"
+
+[dependencies]
+# `transmit` only compiles Bus::send in; the module's own `transmit` config decides whether it is called.
+r1-canfd = { git = "https://github.com/jeff-hykin/r1-canfd-rust", rev = "82f83eb0a64bea30ba902650ca666b36deff6c61", features = ["transmit"] }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "66c16108abbef05ddca6518ad495145d6283249f" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tracing = "0.1"
+validator = { version = "0.21", features = ["derive"] }
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

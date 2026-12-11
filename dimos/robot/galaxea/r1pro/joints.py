@@ -29,9 +29,12 @@ UPPER_BODY_JOINTS = (*TORSO_JOINTS, *LEFT_ARM_JOINTS, *RIGHT_ARM_JOINTS)
 
 # Driven by the chassis velocity task or the gripper control tasks, never
 # planned, so the planning model welds them at their URDF zero.
+STEER_JOINTS = tuple(f"steer_motor_joint{i}" for i in range(1, 4))
+WHEEL_JOINTS = tuple(f"wheel_motor_joint{i}" for i in range(1, 4))
+
 PASSIVE_JOINTS = (
-    *(f"steer_motor_joint{i}" for i in range(1, 4)),
-    *(f"wheel_motor_joint{i}" for i in range(1, 4)),
+    *STEER_JOINTS,
+    *WHEEL_JOINTS,
     *(f"{side}_gripper_finger_joint{i}" for side in ("left", "right") for i in (1, 2)),
 )
 
