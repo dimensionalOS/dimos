@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The M20's eth1 motor bus as rl_deploy's libecanmaster drives it (m20_policy_sim/SPEC.md); never run on the robot.
+//! The M20's eth1 motor bus as rl_deploy's libecanmaster drives it (spec/SPEC.md); never run on the robot.
 
 use anyhow::{bail, Result};
 

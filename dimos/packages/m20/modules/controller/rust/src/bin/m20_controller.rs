@@ -35,7 +35,6 @@ use anyhow::{bail, Context, Result};
 use m20_controller::commands::{CommandSource, ScriptedCommands, UdpCommands};
 use m20_controller::config::Config;
 use m20_controller::hardware::ecan::{EcanBus, NoImu};
-use m20_controller::hardware::mujoco::MujocoSim;
 use m20_controller::hardware::Hardware;
 use m20_controller::policy::{policy_dir, InlinePolicy, PolicyService, RunnerSet, ThreadedPolicy};
 use m20_controller::rt::{self, Pacing};
@@ -48,7 +47,7 @@ extern "C" fn on_signal(_: libc::c_int) {
 }
 
 const USAGE: &str = "\
-m20_controller --config m20_controller.toml --policies DIR --backend mujoco [--sim 127.0.0.1:43921]
+m20_controller --config m20_controller.toml --policies DIR --backend ecan|bus
                [--script commands.json] [--seconds N] [--pacing realtime|free] [--inline-policy]
 m20_controller ... --backend ecan   (eth1 motor bus; needs CAP_NET_RAW and an IMU source; untested on hardware)
 m20_controller ... --backend bus    (the shared m20-ecan bus owner: rl_deploy's startup first; gains only with
@@ -58,7 +57,6 @@ struct Args {
     config: PathBuf,
     policies: PathBuf,
     backend: String,
-    sim: String,
     script: Option<PathBuf>,
     seconds: Option<f64>,
     pacing: Pacing,
@@ -69,8 +67,7 @@ fn parse_args() -> Result<Args> {
     let mut a = Args {
         config: PathBuf::from("m20_controller.toml"),
         policies: policy_dir(""),
-        backend: "mujoco".into(),
-        sim: "127.0.0.1:43921".into(),
+        backend: "ecan".into(),
         script: None,
         seconds: None,
         pacing: Pacing::Realtime,
@@ -83,7 +80,6 @@ fn parse_args() -> Result<Args> {
             "--config" => a.config = value()?.into(),
             "--policies" => a.policies = value()?.into(),
             "--backend" => a.backend = value()?,
-            "--sim" => a.sim = value()?,
             "--script" => a.script = Some(value()?.into()),
             "--seconds" => a.seconds = Some(value()?.parse()?),
             "--pacing" => {
@@ -126,11 +122,6 @@ fn main() -> Result<()> {
         })?)
     };
     let mut hardware: Box<dyn Hardware> = match args.backend.as_str() {
-        "mujoco" => {
-            let mut sim = MujocoSim::connect(&args.sim)?;
-            sim.reset(&serde_json::json!({ "pose": "lie" }))?;
-            Box::new(sim)
-        }
         "ecan" => Box::new(EcanBus::open(&cfg.ecan, Box::new(NoImu))?),
         #[cfg(target_os = "linux")]
         "bus" => {

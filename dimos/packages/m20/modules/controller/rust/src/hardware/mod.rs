@@ -18,7 +18,6 @@
 pub mod bus;
 #[cfg(feature = "ecan")]
 pub mod ecan;
-pub mod mujoco;
 
 use anyhow::Result;
 
