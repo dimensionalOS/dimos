@@ -15,6 +15,7 @@
 """Policy inputs use the moving pelvis link, not its offset inertial frame."""
 
 import importlib.util
+import json
 
 import numpy as np
 import pytest
@@ -25,7 +26,7 @@ if importlib.util.find_spec("holosoma_inference") is None:
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
-from dimos.control.holosoma.policy import JOINT_NAMES, MotorTargets
+from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES, MotorTargets
 from dimos.control.sonic import models as sonic_models
 from dimos.control.sonic.sonic_pipeline import ONNX_TO_DDS
 from dimos.evals.agents import g1_tracker
@@ -36,7 +37,13 @@ from dimos.evals.agents.g1_tracker import (
     command_transfer,
     read_state,
 )
-from dimos.evals.environments.g1_tracking import DenseMotion, TrackingEnvironment, TrackingRun
+from dimos.evals.environments.g1_tracking import (
+    DenseMotion,
+    TrackingConfig,
+    TrackingEnvironment,
+    TrackingRun,
+)
+from dimos.memory.store.sqlite import SqliteStore
 
 
 def test_root_velocity_is_at_pelvis_origin_and_gyro_uses_link_axes():
@@ -182,3 +189,63 @@ def test_invalid_transfer_is_rejected_before_loading_models(options, reason):
             TrackerSubject(policy="sonic", **options).preflight(environment)
     finally:
         environment.stop()
+
+
+@pytest.mark.parametrize(
+    "policy_name",
+    [
+        "sonic",
+        "humanoid_gpt",
+        "holosoma_local",
+        "holosoma_global_mocap",
+        "holosoma_global_superodom",
+    ],
+)
+@pytest.mark.parametrize("limit,force,advances", [(1.0, 1.01, 0), (1.0, 1.0, 2), (None, 1.01, 2)])
+def test_contact_cutoff_records_failure_before_next_motor_write(
+    tmp_path, mocker, transfer_plant, policy_name, limit, force, advances
+):
+    model = transfer_plant
+    model.body_pos[1:, 2] = 0.8
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    bodies = tuple(range(1, 7))
+    motion = DenseMotion(
+        tmp_path / "unused.npz",
+        np.zeros((2, 29)),
+        np.zeros((2, 29)),
+        np.repeat(data.xpos[list(bodies)][None], 2, axis=0),
+        np.repeat(data.xquat[list(bodies)][None], 2, axis=0),
+        KEYPOINT_NAMES,
+    )
+    command = MotorTargets(*(np.zeros(29) for _ in range(5)))
+    policy = Policy(mocker.Mock(return_value=command), mocker.Mock(), {})
+    mocker.patch.object(g1_tracker, "load_policy", return_value=policy)
+    mocker.patch.object(g1_tracker, "arm_contacts", return_value=[{"normal_force_n": force}])
+    backend = mocker.Mock(model=model, data=data)
+    artifacts = {name: tmp_path / f"{name}.json" for name in ("manifest", "metrics")}
+    artifacts["manifest"].write_text("{}")
+    with SqliteStore(path=tmp_path / "recording.db") as store:
+        env = TrackingRun(
+            mcp_url="",
+            streams=(),
+            artifacts=artifacts,
+            backend=backend,
+            motion=motion,
+            store=store,
+            settings=TrackingConfig(frames=2),
+            joint_q=model.jnt_qposadr,
+            joint_v=model.jnt_dofadr,
+            body_ids=bodies,
+        )
+        TrackerSubject(policy=policy_name, arm_contact_limit_n=limit).run(
+            "contact cutoff", env, tmp_path, timeout_s=10
+        )
+        rows = [record.data for record in store.streams["tracking"]]
+    metrics = json.loads(artifacts["metrics"].read_text())
+    assert backend.advance.call_count == advances
+    assert metrics["failure"] == ("arm contact cutoff" if advances == 0 else None)
+    assert metrics["arm_contact_limit_n"] == limit
+    assert rows[-1]["arm_contact_force_n"] == force
+    assert len(rows) == max(1, advances)
+    policy.close.assert_called_once_with()

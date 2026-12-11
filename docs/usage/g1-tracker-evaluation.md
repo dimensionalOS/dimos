@@ -114,6 +114,13 @@ plant/scene hashes, package versions, native install revision, seed and threshol
 Simulation capture time is not wall time; these inference timings exclude cameras
 and do not establish live throughput.
 
+For a free-space reference experiment, set `arm_contact_limit_n=1.0` on
+`TrackerSubject` to end the trial before the next motor write when measured arm
+contact exceeds 1 N. The triggering state/contact remains in the recording and
+the cutoff is recorded in the manifest and metrics. The default is `None` because
+general motion clips can contain intentional contacts; this opt-in cutoff does
+not replace task-specific arrival, grasp or placement scoring.
+
 Summarize normal run directories without rerunning physics or rescoring failures:
 
 ```bash

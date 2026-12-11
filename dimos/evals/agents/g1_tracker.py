@@ -50,7 +50,6 @@ from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_tracking import (
     DENSE_LIMITS,
-    HANDOVER_LIMITS,
     TrackingEnvironment,
     TrackingRun,
     sha256,
@@ -60,6 +59,7 @@ from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
 from dimos.sim2.sim import JointCommand
 
 PolicyName = Literal[
@@ -74,6 +74,7 @@ class TrackerSubjectConfig(SubjectConfig):
     handover_to: PolicyName | None = None
     handover_frame: int = Field(default=150, gt=0)
     handover_history: Literal["cold", "executed"] = "cold"
+    arm_contact_limit_n: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 def validate_reference_mode(policy: PolicyName, mode: ReferenceMode) -> None:
@@ -418,6 +419,7 @@ class TrackerSubject(EvalSubject):
             manifest = json.loads(env.artifacts["manifest"].read_text())
             manifest.update(policy.manifest)
             manifest["reference_mode"] = self.config.reference_mode
+            manifest["arm_contact_limit_n"] = self.config.arm_contact_limit_n
             manifest["track"] = (
                 f"matched robot-motion fidelity with {self.config.reference_mode} input; "
                 "not live controls/cameras or tote success"
@@ -542,6 +544,11 @@ class TrackerSubject(EvalSubject):
                     failure = "pelvis below minimum height"
                 elif np.max(np.abs(state.dq)) > DENSE_LIMITS["joint_velocity_max_rad_s"]:
                     failure = "joint velocity cutoff"
+                elif (
+                    self.config.arm_contact_limit_n is not None
+                    and row["arm_contact_force_n"] > self.config.arm_contact_limit_n
+                ):
+                    failure = "arm contact cutoff"
                 if failure:
                     break
                 env.backend.advance(
@@ -564,6 +571,7 @@ class TrackerSubject(EvalSubject):
             metrics = {
                 "policy": self.config.policy,
                 "reference_mode": self.config.reference_mode,
+                "arm_contact_limit_n": self.config.arm_contact_limit_n,
                 "handover": handover,
                 "failure": failure,
                 "frames": len(rows),
