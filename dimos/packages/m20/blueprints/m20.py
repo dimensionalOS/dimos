@@ -481,6 +481,8 @@ _m20_sim = autoconnect(
     ),
     m20_nav_stack(
         lidar="deskewed_cloud",
+        # the Airy twins already cast only the points the ray tracer would keep, so it thins no further
+        pre_trace_subsample=1,
         # the scene's root holds every spawn point, as world holds the robot's map
         world_frame=_SCENE_FRAME,
         odom_frame=f"{_SPAWN.name}/{MAP_FRAME}",
