@@ -33,6 +33,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.protocol.encode.cbor import decode, encode
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1PositionCoordinator
@@ -201,6 +202,10 @@ def test_policy_choices_preserve_drive_and_recording_controls(monkeypatch, mocke
     )
     assert bp.remapping_map[(control.name, "twist_command")] == "cmd_vel"
     assert bp.remapping_map[(headset.name, "tele_cmd_vel")] == "cmd_vel"
+    prefix = "main/" if backend == "mujoco" else ""
+    for port, message in (("joint_state", JointState), ("imu", Imu)):
+        deployed = decode(encode(bp.transport_map[(f"{prefix}{port}", message)]))
+        assert deployed.topic.queue_capacity == 1
     recorder = next(atom for atom in bp.active_blueprints if atom.module is EpisodeMonitorModule)
     monitor = EpisodeMonitorModule(**recorder.kwargs)
     monitor.set_transport("status", LocalTransport())

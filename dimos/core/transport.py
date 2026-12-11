@@ -529,10 +529,11 @@ class ZenohTransport(PubSubTransport[T]):
         topic: str | ZenohTopic,
         type: type | None = None,
         qos: ZenohQoS | None = None,
+        queue_capacity: int | None = None,
         **kwargs: Any,
     ) -> None:
         if isinstance(topic, str):
-            topic = ZenohTopic(topic, type, qos=qos)
+            topic = ZenohTopic(topic, type, qos=qos, queue_capacity=queue_capacity)
         super().__init__(topic)
         self.zenoh = Zenoh(**kwargs)
         self._start_lock = threading.RLock()
@@ -547,7 +548,12 @@ class ZenohTransport(PubSubTransport[T]):
         return qos.to_wire() if qos is not None else None
 
     def cbor_encode(self) -> dict[str, Any]:
-        return {"topic": self.topic.topic, "type": self.topic.lcm_type, "qos": self.topic.qos}
+        return {
+            "topic": self.topic.topic,
+            "type": self.topic.lcm_type,
+            "qos": self.topic.qos,
+            "queue_capacity": self.topic.queue_capacity,
+        }
 
     def start(self) -> None:
         with self._start_lock:
@@ -583,8 +589,18 @@ class pZenohTransport(PubSubTransport[T]):
 
     _started: bool = False
 
-    def __init__(self, topic: str | ZenohTopic, qos: ZenohQoS | None = None, **kwargs: Any) -> None:
-        self._zenoh_topic = ZenohTopic(topic, qos=qos) if isinstance(topic, str) else topic
+    def __init__(
+        self,
+        topic: str | ZenohTopic,
+        qos: ZenohQoS | None = None,
+        queue_capacity: int | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self._zenoh_topic = (
+            ZenohTopic(topic, qos=qos, queue_capacity=queue_capacity)
+            if isinstance(topic, str)
+            else topic
+        )
         super().__init__(self._zenoh_topic.pattern)
         self.zenoh = CborZenoh(**kwargs)
         self._start_lock = threading.RLock()
@@ -599,7 +615,11 @@ class pZenohTransport(PubSubTransport[T]):
         return qos.to_wire() if qos is not None else None
 
     def cbor_encode(self) -> dict[str, Any]:
-        return {"topic": self._zenoh_topic.topic, "qos": self._zenoh_topic.qos}
+        return {
+            "topic": self._zenoh_topic.topic,
+            "qos": self._zenoh_topic.qos,
+            "queue_capacity": self._zenoh_topic.queue_capacity,
+        }
 
     def start(self) -> None:
         with self._start_lock:

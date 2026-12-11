@@ -224,15 +224,21 @@ def test_stop_and_restart(session_pool) -> None:
     t.stop()
 
 
-def test_zenoh_transport_roundtrip_preserves_topic_qos() -> None:
-    t = ZenohTransport(ZenohTopic("dimos/camera/color", Image, qos=QOS_LATEST_WINS))
+@pytest.mark.parametrize("capacity", [None, 1, 3])
+def test_zenoh_transport_roundtrip_preserves_delivery_settings(capacity) -> None:
+    t = ZenohTransport(
+        ZenohTopic("dimos/camera/color", Image, qos=QOS_LATEST_WINS, queue_capacity=capacity)
+    )
     t2 = decode(encode(t))
     assert type(t2) is ZenohTransport
-    assert t2.topic == t.topic  # topic, lcm_type and qos all round-trip
+    assert t2.topic == t.topic
 
 
-def test_pzenoh_transport_roundtrip_preserves_topic_qos() -> None:
-    t = pZenohTransport(ZenohTopic("dimos/human_input", qos=QOS_NEVER_DROP))
+@pytest.mark.parametrize("capacity", [None, 1, 3])
+def test_pzenoh_transport_roundtrip_preserves_delivery_settings(capacity) -> None:
+    t = pZenohTransport(
+        ZenohTopic("dimos/human_input", qos=QOS_NEVER_DROP, queue_capacity=capacity)
+    )
     t2 = decode(encode(t))
     assert type(t2) is pZenohTransport
     assert t2.topic == "dimos/human_input"
