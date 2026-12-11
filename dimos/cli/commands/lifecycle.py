@@ -164,9 +164,11 @@ def _run_hosted(
     tag_sets = [p.tags for p in blueprint.hosted_placements if p.tags]
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    # The fragments run in the run's own domain, as clients of their Host's router. So does a recorder.
+    # The fragments run in the run's own domain, as clients of their Host's router. So does a recorder,
+    # on this board's Host when it has one, so the streams made here are recorded without leaving it.
     domain = global_config.model_copy(update={"zenoh_domain": entry.run_id})
-    client = ZenohConfig(mode="client", connect=connect, multicast=False, scouting=False)
+    recorded_from = [local.client_endpoint] if local else connect
+    client = ZenohConfig(mode="client", connect=recorded_from, multicast=False, scouting=False)
     entry.zenoh = RunZenoh(zenoh_prefix(domain), client.to_wire())
     try:
         typer.echo("Waiting for Hosts...")
