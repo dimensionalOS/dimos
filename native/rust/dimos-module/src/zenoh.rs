@@ -227,13 +227,45 @@ async fn await_connect(session: &Session, endpoints: &[String], mode: Mode, time
     }
 }
 
+/// Open the session the launch config's `session` settings describe, or one on zenoh's
+/// own defaults when it carries none.
+pub async fn open_session(launch: &serde_json::Value) -> io::Result<Session> {
+    let Some(settings) = SessionSettings::from_launch(launch)? else {
+        return ::zenoh::open(::zenoh::Config::default())
+            .await
+            .map_err(to_io);
+    };
+    if settings.mode == Mode::Client && settings.connect.len() > 1 {
+        tracing::warn!(
+            connect = ?settings.connect,
+            "zenoh client mode holds a single link, traffic flows only through \
+             the first endpoint that connects"
+        );
+    }
+    let session = ::zenoh::open(settings.zenoh_config()?)
+        .await
+        .map_err(to_io)?;
+    tracing::info!(
+        zid = %session.zid(),
+        mode = ?settings.mode,
+        connect = ?settings.connect,
+        listen = ?settings.listen,
+        "zenoh session opened"
+    );
+    await_connect(
+        &session,
+        &settings.connect,
+        settings.mode,
+        settings.connect_timeout(),
+    )
+    .await;
+    Ok(session)
+}
+
 impl ZenohTransport {
     /// Open the session the launch config describes.
     pub(crate) async fn from_launch(launch: &serde_json::Value) -> io::Result<Self> {
-        match SessionSettings::from_launch(launch)? {
-            Some(settings) => Self::open(&settings).await,
-            None => Self::new().await,
-        }
+        Ok(Self::wrap(open_session(launch).await?))
     }
 
     /// Open a session on zenoh's own defaults.
@@ -241,34 +273,6 @@ impl ZenohTransport {
         let session = ::zenoh::open(::zenoh::Config::default())
             .await
             .map_err(to_io)?;
-        Ok(Self::wrap(session))
-    }
-
-    async fn open(settings: &SessionSettings) -> io::Result<Self> {
-        if settings.mode == Mode::Client && settings.connect.len() > 1 {
-            tracing::warn!(
-                connect = ?settings.connect,
-                "zenoh client mode holds a single link, traffic flows only through \
-                 the first endpoint that connects"
-            );
-        }
-        let session = ::zenoh::open(settings.zenoh_config()?)
-            .await
-            .map_err(to_io)?;
-        tracing::info!(
-            zid = %session.zid(),
-            mode = ?settings.mode,
-            connect = ?settings.connect,
-            listen = ?settings.listen,
-            "zenoh session opened"
-        );
-        await_connect(
-            &session,
-            &settings.connect,
-            settings.mode,
-            settings.connect_timeout(),
-        )
-        .await;
         Ok(Self::wrap(session))
     }
 
@@ -613,7 +617,7 @@ mod tests {
 
     /// Session in a test topology, discovery off so only the dialed endpoints
     /// can produce a link.
-    async fn open_session(mode: &str, connect: &[&str], listen: &[&str]) -> Session {
+    async fn open_topology_session(mode: &str, connect: &[&str], listen: &[&str]) -> Session {
         let config = settings(topology(mode, connect, listen))
             .zenoh_config()
             .expect("valid settings apply");
@@ -645,7 +649,7 @@ mod tests {
             .expect("open from launch");
 
         // The listen endpoint reached zenoh only if a peer can dial it.
-        let peer = open_session("peer", &[&endpoint], &[]).await;
+        let peer = open_topology_session("peer", &[&endpoint], &[]).await;
         await_connect(
             &peer,
             std::slice::from_ref(&endpoint),
@@ -672,8 +676,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn await_connect_returns_once_the_endpoint_links() {
         let endpoint = free_endpoint();
-        let _router = open_session("router", &[], &[&endpoint]).await;
-        let peer = open_session("peer", &[&endpoint], &[]).await;
+        let _router = open_topology_session("router", &[], &[&endpoint]).await;
+        let peer = open_topology_session("peer", &[&endpoint], &[]).await;
 
         let started = Instant::now();
         await_connect(
@@ -725,7 +729,7 @@ mod tests {
     async fn await_connect_gives_up_after_the_timeout() {
         // Nothing listens here, so the endpoint never links.
         let endpoint = free_endpoint();
-        let peer = open_session("peer", &[&endpoint], &[]).await;
+        let peer = open_topology_session("peer", &[&endpoint], &[]).await;
 
         let started = Instant::now();
         await_connect(
@@ -742,7 +746,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn await_connect_is_skipped_without_endpoints_or_timeout() {
-        let peer = open_session("peer", &[], &[]).await;
+        let peer = open_topology_session("peer", &[], &[]).await;
         let started = Instant::now();
         await_connect(&peer, &[], Mode::Peer, Duration::from_secs(30)).await;
         await_connect(&peer, &[free_endpoint()], Mode::Peer, Duration::ZERO).await;
@@ -753,8 +757,8 @@ mod tests {
     async fn client_await_is_satisfied_by_one_of_its_alternatives() {
         let endpoint = free_endpoint();
         let unreachable = free_endpoint();
-        let _router = open_session("router", &[], &[&endpoint]).await;
-        let client = open_session("client", &[&endpoint, &unreachable], &[]).await;
+        let _router = open_topology_session("router", &[], &[&endpoint]).await;
+        let client = open_topology_session("client", &[&endpoint, &unreachable], &[]).await;
 
         let started = Instant::now();
         await_connect(

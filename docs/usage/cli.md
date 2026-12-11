@@ -20,7 +20,6 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 | `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite ([Recording](/docs/usage/recording.md)) |
 | `--record-engine` | `python\|rust` | `python` | Recording implementation; Rust is experimental and never selected implicitly |
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
-| `--record-encoding-threads` | INT | unset (Rust uses `4`) | Native encoding workers; valid only with `--record-engine rust` |
 | `--viewer` | `rerun\|none` | `rerun` | Visualization backend |
 | `--n-workers` | INT | `2` | Number of forkserver workers |
 | `--transport` | `lcm\|zenoh` | `zenoh` | Transport backend for streams, RPC, and TF. Zenoh is the default on every platform and is pinned to localhost until you pass `--robot-ip` or enable scouting. Set `DIMOS_TRANSPORT` (env var or `.env`) to switch every process at once. Standalone CLIs like `humancli`, `agentspy`, and `dtop` also accept `--transport`. |
@@ -240,7 +239,7 @@ Show the running dimOS instance.
 dimos status
 ```
 
-Reads the run registry, verifies the PID is alive, and displays the run ID, PID, blueprint name, uptime, and log path. If the stack provides an MCP server, its full endpoint URL is also shown.
+Reads the run registry, verifies the PID is alive, and displays the run ID, PID, blueprint name, uptime, and log path. If the stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of the run as `recording`, `finishing` or `dead`, with its PID and file.
 
 ### `dimos stop`
 
@@ -255,6 +254,24 @@ dimos stop [--force]
 | `--force`, `-f` | Immediate SIGKILL (skip graceful SIGTERM) |
 
 Default behavior: send SIGTERM and wait up to 30s before SIGKILL. This gives workers time to finish cleanup. Cleans up the run registry entry.
+
+If the run has Rust recorders, `dimos stop` then waits for each to finish its file, with no time limit, and prints the file. With `--force` it kills them, which leaves their files unfinished.
+
+### `dimos record`
+
+Record a running dimOS instance with the Rust engine, and stop recording it. See [Recording](/docs/usage/recording.md#recording-a-running-instance).
+
+```bash
+dimos record start [--run <run-id>] [--topics <globs>]
+dimos record stop [--run <run-id>]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--run`, `-r` | Run ID. Default: the most recently started running instance |
+| `--topics` | Comma-separated globs on stream names to record. Default `*` |
+
+`start` returns once the recorder is subscribed and prints its file, `recordings/<run-id>/memory-<HHMMSS>.mcap`. `stop` finishes every recording of the instance and waits for the files. The instance keeps running.
 
 ### `dimos restart`
 

@@ -32,7 +32,9 @@ import pytest
 from dimos.core import run_registry
 from dimos.core.coordination.process_lifecycle import kill_run_processes
 from dimos.core.run_registry import (
+    RecorderEntry,
     RunEntry,
+    RunZenoh,
     blueprint_from_run_id,
     cleanup_stale,
     generate_run_id,
@@ -72,12 +74,16 @@ class TestRunEntryCRUD:
 
     def test_run_entry_save_load_remove(self, tmp_registry: Path):
         entry = _make_entry()
+        entry.zenoh = RunZenoh("dimos/", {"mode": "peer"})
+        entry.recorders.append(RecorderEntry(pid=7, path="memory.mcap", log="recorder.log"))
         entry.save()
 
         loaded = RunEntry.load(entry.registry_path)
         assert loaded.run_id == entry.run_id
         assert loaded.pid == entry.pid
         assert loaded.blueprint == entry.blueprint
+        assert loaded.zenoh == entry.zenoh
+        assert loaded.recorders == entry.recorders
 
         entry.remove()
         assert not entry.registry_path.exists()

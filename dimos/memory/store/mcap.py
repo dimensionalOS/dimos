@@ -57,7 +57,7 @@ from dimos.memory.observationstore.base import ObservationStore, ObservationStor
 from dimos.memory.store.base import Store, StoreConfig
 from dimos.memory.type.filter import BeforeFilter, NearFilter, StreamQuery, TimeRangeFilter
 from dimos.memory.type.observation import Observation
-from dimos.msgs.helpers import lcm_msg_type
+from dimos.msgs.helpers import lcm_msg_type, resolve_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.rospubsub_conversion import get_dimos_type
@@ -214,7 +214,8 @@ def _dimos_wire(topic: str) -> tuple[str, type] | None:
     port, _, msg_name = rest.rpartition("/")
     if prefix != "dimos" or not port:
         return None
-    msg_type = get_dimos_type(msg_name)
+    # The transport reads this segment the same way. A type with no dimos class is its generated one.
+    msg_type = resolve_msg_type(msg_name)
     return (port, msg_type) if msg_type is not None else None
 
 

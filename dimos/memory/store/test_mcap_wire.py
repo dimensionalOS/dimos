@@ -20,6 +20,7 @@ from dimos.memory.store.mcap import McapStore, _dimos_wire, _DimosCodec, _slug
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 
@@ -29,6 +30,8 @@ def test_a_dimos_topic_names_its_own_type():
         "local_map",
         PointCloud2,
     )
+    # a type with no dimos class resolves to its generated one
+    assert _dimos_wire("dimos/nav_status/actionlib_msgs.GoalStatus") == ("nav_status", GoalStatus)
 
 
 def test_everything_else_stays_the_injected_codecs_business():

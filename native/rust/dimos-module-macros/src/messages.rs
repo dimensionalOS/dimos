@@ -22,10 +22,15 @@ use proc_macro2::{Span, TokenStream as TokenStream2};
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 
+pub mod stamp_offsets;
+
 include!("dimos_module_messages.rs");
 
 // DIMOS_MODULE_FILES: the <pkg>/<Type>.lcm files of DIMOS_MODULE_MESSAGES and what they include, embedded by build.rs.
 include!(concat!(env!("OUT_DIR"), "/lcm_files.rs"));
+
+// ALL_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
+include!(concat!(env!("OUT_DIR"), "/all_lcm_files.rs"));
 
 fn dimos_module_source(package: &str, name: &str) -> Option<&'static str> {
     let key = format!("{package}/{name}");
@@ -479,6 +484,32 @@ fn compute_struct_hash(s: &LcmStruct) -> u64 {
         }
     }
     v as u64
+}
+
+/// The fingerprint a payload of the type starts with: the type's own hash and the fingerprints
+/// of the types nested in it. The generated `hash_recursive` works out the same at run time.
+fn lcm_fingerprint(structs: &BTreeMap<String, LcmStruct>, ty: &str) -> u64 {
+    fn nested<'a>(
+        structs: &'a BTreeMap<String, LcmStruct>,
+        ty: &str,
+        parents: &mut Vec<&'a str>,
+    ) -> u64 {
+        let (name, s) = structs
+            .get_key_value(ty)
+            .unwrap_or_else(|| panic!("dimos/messages does not define {ty}"));
+        if parents.contains(&name.as_str()) {
+            return 0;
+        }
+        parents.push(name);
+        let mut hash = s.hash;
+        for member in s.members.iter().filter(|m| !is_primitive(&m.ty)) {
+            let member_type = qualified(&member.ty, &s.package);
+            hash = hash.wrapping_add(nested(structs, &member_type, parents));
+        }
+        parents.pop();
+        hash.rotate_left(1)
+    }
+    nested(structs, ty, &mut Vec::new())
 }
 
 // ── Loading ──────────────────────────────────────────────────────────────────
@@ -1192,9 +1223,6 @@ mod tests {
     use super::*;
     use quote::quote;
 
-    // ALL_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
-    include!(concat!(env!("OUT_DIR"), "/all_lcm_files.rs"));
-
     pub(super) fn all_source(package: &str, name: &str) -> Option<&'static str> {
         let key = format!("{package}/{name}");
         ALL_FILES
@@ -1217,6 +1245,13 @@ mod tests {
         assert_eq!(load("control_msgs.ControlValues").hash, 0x98D9F64B18D5A4CF);
         assert_eq!(load("sensor_msgs.CameraInfo").hash, 0xB4EA6258BC6D0702);
         assert_eq!(load("std_msgs.String").hash, 0x90DF9B84CDCEAF0A);
+
+        // What the generated Python classes pack ahead of a message. A TFMessage nests three levels.
+        let mut registry = Registry::new();
+        registry.load("tf2_msgs.TFMessage").unwrap();
+        let fingerprint = |name| lcm_fingerprint(&registry.structs, name);
+        assert_eq!(fingerprint("std_msgs.Header"), 0x2FDB11453BE64AF7);
+        assert_eq!(fingerprint("tf2_msgs.TFMessage"), 0xC2B8A1C33A8923EC);
     }
 
     #[test]

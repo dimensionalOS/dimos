@@ -22,12 +22,14 @@ nix --extra-experimental-features 'nix-command flakes' \
 ```
 
 The resulting executable is available at
-`dimos/experimental/memory/rust/result/bin/dimos-memory-recorder`. Both the
-blueprint module and experimental `dimos --record-engine rust` integration use
-this executable. The global `--build-native` flag forces a rebuild through Nix.
+`dimos/experimental/memory/rust/result/bin/dimos-memory-recorder`. The blueprint
+module uses this executable. The global `--build-native` flag forces a rebuild
+through Nix.
 
-The CLI integration is deliberately staged: Python remains the default recorder,
-and Rust is selected only with `--record-engine rust`.
+`dimos --record-engine rust` runs a different program, `dimos-transport-recorder`,
+built the same way from `dimos/experimental/memory/transport_recorder`. See
+[Recording](/docs/usage/recording.md). Python remains the default recorder, and
+Rust is selected only with `--record-engine rust`.
 
 ## SQLite
 

@@ -24,6 +24,9 @@ import re
 import secrets
 import signal
 import time
+from typing import Any
+
+from filelock import FileLock
 
 from dimos.constants import RUN_SHUTDOWN_TIMEOUT, STATE_DIR
 from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, without_secret_values
@@ -36,6 +39,13 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 REGISTRY_DIR = STATE_DIR / "runs"
+
+
+def registry_lock() -> FileLock:
+    """Held from the read of an entry to the save of its change, so no other process's change is lost."""
+    REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
+    # not *.json, so list_runs never reads it
+    return FileLock(REGISTRY_DIR / "registry.lock")
 
 
 def _without_secret_options(argv: list[str]) -> list[str]:
@@ -54,6 +64,29 @@ def _without_secret_options(argv: list[str]) -> list[str]:
 
 
 @dataclass
+class RecorderEntry:
+    """A recorder process writing one file of a run."""
+
+    pid: int
+    path: str
+    log: str
+
+
+@dataclass
+class RunZenoh:
+    """Where a run's streams are on zenoh, and the session settings that reach them."""
+
+    key_prefix: str
+    session: dict[str, object]
+
+
+def _known_fields(cls: type, data: dict[str, Any]) -> dict[str, Any]:
+    """``data`` without the keys ``cls`` does not know, which a newer dimos version may have added."""
+    valid = {f.name for f in fields(cls)}
+    return {key: value for key, value in data.items() if key in valid}
+
+
+@dataclass
 class RunEntry:
     """Metadata for a single DimOS run (daemon or foreground)."""
 
@@ -66,6 +99,9 @@ class RunEntry:
     config_overrides: dict[str, object] = field(default_factory=dict)
     original_argv: list[str] = field(default_factory=list)
     mcp_url: str | None = None
+    # None for a run on another transport.
+    zenoh: RunZenoh | None = None
+    recorders: list[RecorderEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.config_overrides = without_secret_values(self.config_overrides)
@@ -87,6 +123,17 @@ class RunEntry:
         """Delete this entry from disk."""
         self.registry_path.unlink(missing_ok=True)
 
+    def unregister(self) -> list[RecorderEntry]:
+        """Delete this entry from disk. Returns its recorders, with the ones other processes saved in it."""
+        with registry_lock():
+            try:
+                recorders = RunEntry.load(self.registry_path).recorders
+            except FileNotFoundError:
+                # Never saved: the run ended before it was ready.
+                recorders = self.recorders
+            self.remove()
+        return recorders
+
     @classmethod
     def load(cls, path: Path) -> RunEntry:
         """Load a RunEntry from a JSON file. Unknown keys are dropped so
@@ -94,7 +141,14 @@ class RunEntry:
         """
         data = json.loads(path.read_text())
         valid = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in valid})
+        known = {k: v for k, v in data.items() if k in valid}
+        if known.get("zenoh") is not None:
+            known["zenoh"] = RunZenoh(**_known_fields(RunZenoh, known["zenoh"]))
+        known["recorders"] = [
+            RecorderEntry(**_known_fields(RecorderEntry, recorder))
+            for recorder in known.get("recorders", [])
+        ]
+        return cls(**known)
 
 
 def generate_run_id(blueprint: str) -> str:

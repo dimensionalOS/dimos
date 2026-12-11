@@ -24,7 +24,6 @@ from pytest_mock import MockerFixture
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.global_config import global_config
 from dimos.core.stream import Transport
-from dimos.experimental.memory import rust_cli_recorder
 from dimos.memory import tap
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tap import TransportRecorder
@@ -185,24 +184,17 @@ def test_recording_fails_loudly_when_no_stream_matches(
     assert not any(tmp_path.rglob("memory.db"))
 
 
-def test_recording_delegates_to_rust_session(
-    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+def test_recording_leaves_the_rust_engine_to_dimos_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:
-    transport = _Transport()
-    transports: dict[tuple[str, type], Transport[Any]] = {("odom", PoseStamped): transport}
+    transports: dict[tuple[str, type], Transport[Any]] = {("odom", PoseStamped): _Transport()}
     coordinator = mocker.Mock(spec=ModuleCoordinator, transports=transports)
-    session = mocker.Mock()
-    make_plan = mocker.patch.object(rust_cli_recorder, "make_plan", return_value="plan")
-    create_session = mocker.patch.object(
-        rust_cli_recorder, "RustRecordingSession", return_value=session
-    )
-    monkeypatch.setattr(global_config, "record", "sqlite")
+    monkeypatch.setattr(tap, "RECORDINGS_DIR", tmp_path)
     monkeypatch.setattr(global_config, "record_engine", "rust")
-    monkeypatch.setattr(global_config, "record_topics", "*")
+    monkeypatch.setattr(global_config, "record", "mcap")
 
     with tap.recording(coordinator):
-        session.start.assert_called_once_with()
+        pass
 
-    make_plan.assert_called_once_with(transports)
-    create_session.assert_called_once_with("plan")
-    session.stop.assert_called_once_with()
+    coordinator.observe_transports.assert_not_called()
+    assert not any(tmp_path.rglob("memory.*"))
