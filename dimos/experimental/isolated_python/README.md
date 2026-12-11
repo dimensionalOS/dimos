@@ -73,7 +73,8 @@ If `pixi.toml` exists, Pixi supplies `uv`. If `uv.lock` exists, dimOS uses
 
 The runtime project and child dimOS come from `get_project_root()`, the shared
 LFS checkout helper. Development uses the current checkout, including local edits.
-Installed hosts reuse the cached repository or clone `main` on first use. The child
+Installed hosts reuse the cached repository or clone it on first use: a release
+clones its own tag, any other build clones `main`. The child
 installs dimOS from that checkout with `--with-editable`; its revision may differ
 from the host's. Existing clones are not updated automatically. The checkout must
 contain the declared project. Restart running modules after editing sources.
