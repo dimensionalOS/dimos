@@ -414,6 +414,14 @@ class HardwareModule(TfModule):
 
     @cached_property
     def _hardware_files(self) -> HardwareFiles:
+        return HardwareFiles(self.local_usd())
+
+    def local_usd(self) -> str:
+        """Namespaced USD with local asset paths, for offline composition tools.
+
+        The file service packages this same description for remote consumers.
+        This method does no transport IO and does not start the hardware.
+        """
         from dimos.utils.usd_utils.assets import resolve_usd_assets
         from dimos.utils.usd_utils.frames import usd_with_frame_names
         from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -428,8 +436,7 @@ class HardwareModule(TfModule):
             {frame: self.tf_frames[frame] for frame, name in names.items() if name != frame},
             root or None,
         )
-        usd = usd_under_namespace(named, self.namespace, root or None)
-        return HardwareFiles(usd)
+        return usd_under_namespace(named, self.namespace, root or None)
 
     def _on_hardware_file_request(self, request: String) -> None:
         # Unanswered until its USD passed the check: an asker then gets root.usda from the announcement.

@@ -131,6 +131,22 @@ class MujocoBackend:
         with self._lock:
             self._pending.extend(actions)
 
+    def advance(self, steps: int, actions: Sequence[Action] = ()) -> float:
+        """Advance isolated physics by exactly ``steps``, independent of wall time.
+
+        Offline evaluators own this call; do not interleave it with the live
+        ``step`` loop. Actions take effect before integration and derived body
+        poses are refreshed to the returned state.
+        """
+        if steps < 0:
+            raise ValueError("steps must be non-negative")
+        self.apply(actions)
+        self._apply_pending()
+        for _ in range(steps):
+            mujoco.mj_step(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
+        return float(self.data.time)
+
     def snapshot(self) -> dict[str, Any]:
         return self.world.snapshot()
 

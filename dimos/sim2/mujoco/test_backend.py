@@ -100,6 +100,25 @@ def world(robot_model: UsdModel) -> UsdModel:
     return _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": robot_model})
 
 
+def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
+    world: UsdModel, robot_model: UsdModel, mocker: Any
+) -> None:
+    with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
+        # An offline advance must not consult the host clock or drop sim time.
+        clock = mocker.patch("dimos.sim2.mujoco.backend.time.monotonic")
+        command = JointCommand("dog", ("neck",), effort=(0.5,))
+        assert backend.advance(10, [command]) == pytest.approx(10 * backend.model.opt.timestep)
+        clock.assert_not_called()
+        assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
+        assert backend.data.qvel[backend.model.joint("dog/neck").dofadr[0]] > 0
+        measured = backend.data.xpos.copy()
+        mujoco.mj_forward(backend.model, backend.data)
+        np.testing.assert_array_equal(measured, backend.data.xpos)
+        with pytest.raises(ValueError, match="non-negative"):
+            backend.advance(-1)
+        assert backend.data.time == pytest.approx(10 * backend.model.opt.timestep)
+
+
 def test_robots_mounted_in_a_scene_compile_into_one_world_free_or_held_by_their_mount(
     robot_model: UsdModel,
 ) -> None:
