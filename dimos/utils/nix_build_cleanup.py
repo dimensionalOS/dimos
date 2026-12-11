@@ -30,8 +30,8 @@ logger = setup_logger()
 _STILL_IN_USE = re.compile(r"Cannot delete path '([^']+)'")
 
 
-def nix_build_out_link(build_command: str, cwd: str | Path | None) -> Path | None:
-    """The out link a `nix build` command writes, or None if it isn't one or writes none."""
+def nix_build_result(build_command: str, cwd: str | Path | None) -> str | None:
+    """The store path a `nix build` command's out link points at now, or None if there is none."""
     if cwd is None:
         return None
     try:
@@ -40,40 +40,40 @@ def nix_build_out_link(build_command: str, cwd: str | Path | None) -> Path | Non
         return None
     if words[:2] != ["nix", "build"] or "--no-link" in words:
         return None
+    out_link = Path(cwd) / "result"
     for flag in ("--out-link", "-o"):
         if flag in words and words.index(flag) + 1 < len(words):
-            return Path(cwd) / words[words.index(flag) + 1]
-    return Path(cwd) / "result"
-
-
-def built_path(out_link: Path | None) -> str | None:
-    """The store path an out link points at, or None if there is none."""
-    return os.path.realpath(out_link) if out_link and out_link.exists() else None
-
-
-def _nix(*args: str) -> str:
-    return subprocess.run(["nix", *args], check=True, capture_output=True, text=True).stdout
+            out_link = Path(cwd) / words[words.index(flag) + 1]
+    return os.path.realpath(out_link) if out_link.exists() else None
 
 
 def _build_graph(out_path: str) -> set[str]:
     """Store paths out_path's build used or made; just its runtime closure if its derivation is gone."""
-    paths = set(_nix("path-info", "--recursive", out_path).split())
+    paths = set(
+        subprocess.check_output(["nix", "path-info", "--recursive", out_path], text=True).split()
+    )
     try:
-        shown = json.loads(_nix("derivation", "show", "--recursive", out_path))
+        shown = json.loads(
+            subprocess.check_output(
+                ["nix", "derivation", "show", "--recursive", out_path],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+        )
     except subprocess.CalledProcessError:
         return paths
     derivations = shown.get("derivations", shown)
+    # Newer nix names paths without the store directory; join keeps an absolute path as is.
     store_dir = os.path.dirname(out_path)
 
-    def full(path: str) -> str:
-        return path if path.startswith("/") else f"{store_dir}/{path}"
-
     for drv_path, drv in derivations.items():
-        paths.add(full(drv_path))
+        paths.add(os.path.join(store_dir, drv_path))
         # Newer nix lists sources under inputs.srcs, older nix under inputSrcs.
         sources = drv.get("inputSrcs") or drv.get("inputs", {}).get("srcs", [])
-        paths.update(full(src) for src in sources)
-        paths.update(full(out["path"]) for out in drv["outputs"].values() if "path" in out)
+        paths.update(os.path.join(store_dir, src) for src in sources)
+        paths.update(
+            os.path.join(store_dir, out["path"]) for out in drv["outputs"].values() if "path" in out
+        )
     return {path for path in paths if os.path.lexists(path)}
 
 
@@ -104,7 +104,11 @@ def _free(old_path: str, new_path: str) -> None:
         if in_use is None or in_use.group(1) not in doomed:
             logger.warning("Could not free the old nix build", old=old_path, error=result.stderr)
             return
-        kept = set(_nix("path-info", "--recursive", in_use.group(1)).split())
+        kept = set(
+            subprocess.check_output(
+                ["nix", "path-info", "--recursive", in_use.group(1)], text=True
+            ).split()
+        )
         doomed = {path for path in doomed if os.path.lexists(path)} - kept
     freed = sum(not os.path.lexists(path) for path in old_only)
     logger.info("Freed the replaced nix build", old=old_path, store_paths_deleted=freed)

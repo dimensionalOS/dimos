@@ -21,7 +21,7 @@ import uuid
 
 import pytest
 
-from dimos.utils.nix_build_cleanup import built_path, free_replaced_build, nix_build_out_link
+from dimos.utils.nix_build_cleanup import free_replaced_build, nix_build_result
 
 # Plain store files, not derivations: nothing runs a builder, so a build sandbox can't break it.
 _BUILDS = """
@@ -39,11 +39,15 @@ in {
 """
 
 
-def test_out_link_of_a_build_command(tmp_path: Path) -> None:
-    assert nix_build_out_link("nix build -L path:.#thor", tmp_path) == tmp_path / "result"
-    assert nix_build_out_link("nix build -o out path:.", tmp_path) == tmp_path / "out"
-    assert nix_build_out_link("nix build --no-link path:.", tmp_path) is None
-    assert nix_build_out_link("cargo build --release", tmp_path) is None
+def test_result_of_a_build_command(tmp_path: Path) -> None:
+    (tmp_path / "result").symlink_to(tmp_path / "default-build")
+    (tmp_path / "out").symlink_to(tmp_path / "named-build")
+    (tmp_path / "default-build").touch()
+    (tmp_path / "named-build").touch()
+    assert nix_build_result("nix build -L path:.#thor", tmp_path) == str(tmp_path / "default-build")
+    assert nix_build_result("nix build -o out path:.", tmp_path) == str(tmp_path / "named-build")
+    assert nix_build_result("nix build --no-link path:.", tmp_path) is None
+    assert nix_build_result("cargo build --release", tmp_path) is None
 
 
 @pytest.fixture
@@ -95,7 +99,7 @@ def test_rebuild_frees_only_what_the_old_build_alone_used(tmp_path: Path, made: 
     build("other", "old", "other-root")
     unrelated = build("unrelated", "old", None)
     old = build("build", "old", "result")
-    assert built_path(tmp_path / "result") == old
+    assert nix_build_result("nix build", tmp_path) == old
     only_old, shared = dependency(old, "only-old"), dependency(old, "shared-elsewhere")
     new = build("build", "new", "result")
 
