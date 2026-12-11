@@ -91,7 +91,9 @@ def comparison_row():
     }
 
 
-@pytest.mark.parametrize("difference", ["motion", "plant", "heading", "grippers", "handover"])
+@pytest.mark.parametrize(
+    "difference", ["motion", "plant", "heading", "grippers", "handover", "arrival"]
+)
 def test_changed_reference_or_physics_conditions_cannot_share_a_score(
     tmp_path, comparison_row, difference
 ):
@@ -103,6 +105,14 @@ def test_changed_reference_or_physics_conditions_cannot_share_a_score(
         "heading": {"config": {"seed": 0, "heading_rad": 3.14, "gripper_opening": 0.6}},
         "grippers": {"config": {"seed": 0, "heading_rad": 0.0, "gripper_opening": 1.0}},
         "handover": {"handover": {"frame": 150, "destination": {"policy": "sonic"}}},
+        "arrival": {
+            "config": {
+                "seed": 0,
+                "heading_rad": 0.0,
+                "gripper_opening": 0.6,
+                "arrival": {"position": 0.015},
+            }
+        },
     }
     other["manifest"].update(replacements[difference])
 
@@ -124,6 +134,23 @@ def test_matching_conditions_pool_seeds_without_pooling_failures_away(tmp_path, 
 
     assert "1/2" in (tmp_path / "report/README.md").read_text()
     assert len(json.loads((tmp_path / "report/conditions.json").read_text())) == 1
+
+
+def test_endpoint_report_shows_physical_failure_and_missing_samples(tmp_path, comparison_row):
+    comparison_row["passed"] = False
+    comparison_row["metrics"].update(
+        arrival_required=True,
+        arrival={"state": "failed", "reason": "arrival timeout: body outside position tolerance"},
+        final_arrival_sample={"position_errors": [0.017, 0.032], "orientation_errors": [0.1, 0.05]},
+    )
+    missing = deepcopy(comparison_row)
+    missing["case"] = "seed1"
+    missing["metrics"]["arrival"] = None
+    missing["metrics"]["final_arrival_sample"] = None
+    write_report([comparison_row, missing], tmp_path / "report")
+    text = (tmp_path / "report/README.md").read_text()
+    assert "failed | 32.00 | 5.73 | arrival timeout: body outside position tolerance" in text
+    assert "seed1 | unavailable | unavailable | unavailable | missing arrival result" in text
 
 
 def test_direct_runner_file_provenance_preserves_an_errored_case(tmp_path):

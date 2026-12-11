@@ -123,7 +123,7 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
         "World wrist RMSE (m) | Pelvis-relative wrist RMSE (m) | Peak joint speed (rad/s) |",
         "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
-    labels, roots, wrists, errors = [], [], [], []
+    labels, roots, wrists, errors, endpoints = [], [], [], [], []
     for (suite, policy, mode, delay, condition_id), cases in sorted(groups.items()):
         suite_label = Path(suite).stem if "/" in suite else suite.rsplit(".", 1)[-1]
         label = f"{suite_label} / {policy} / {mode} / {delay} frames"
@@ -141,9 +141,40 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
         for case in cases:
             if case["error"]:
                 errors.append(f"Infrastructure error in `{case['case']}`: {case['error']}")
+            measured = case["metrics"]
+            if measured.get("arrival_required") or case["manifest"].get("config", {}).get(
+                "arrival"
+            ):
+                arrival = measured.get("arrival") or {}
+                sample = measured.get("final_arrival_sample") or {}
+                position = sample.get("position_errors", [])
+                angle = sample.get("orientation_errors", [])
+                position_text = f"{1000 * max(position):.2f}" if position else "unavailable"
+                angle_text = f"{np.degrees(max(angle)):.2f}" if angle else "unavailable"
+                reason = measured.get("failure") or arrival.get("reason", "missing arrival result")
+                reason = str(reason).replace("|", "\\|").replace("\n", " ")
+                endpoints.append(
+                    f"| {policy} / {mode} / {case['case']} | {arrival.get('state', 'unavailable')} | "
+                    f"{position_text} | {angle_text} | {reason} |"
+                )
         labels.append(f"{policy}, {mode}\n{suite_label}, delay={delay}\n{condition_id[:12]}")
         roots.append(float(np.mean([m["root_rmse_m"] for m in metrics])) if metrics else np.nan)
         wrists.append(float(np.mean([m["wrist_rmse_m"] for m in metrics])) if metrics else np.nan)
+    if endpoints:
+        lines.extend(
+            [
+                "",
+                "## Physical endpoint results",
+                "",
+                "Maximum final error across the declared bodies; arrival also requires the recorded "
+                "speed and continuous-settling gates. These are endpoint errors, not trial RMSE. "
+                "Missing observations remain unavailable. Per-body values are in results.json.",
+                "",
+                "| Policy / input / case | Arrival | Final position error (mm) | Final angle error (deg) | Reason |",
+                "|---|---|---:|---:|---|",
+                *endpoints,
+            ]
+        )
     (output / "README.md").write_text("\n".join([*lines, "", *errors]) + "\n")
     figure = Figure(figsize=(max(8, len(labels) * 1.7), 5), layout="constrained")
     axes = figure.subplots(1, 2)

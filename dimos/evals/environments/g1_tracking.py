@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import hashlib
 import importlib.metadata
 import json
+import math
 from pathlib import Path
 import shutil
 import tempfile
@@ -33,7 +34,7 @@ from holosoma_inference.tracking.reference import forward_difference_joint_veloc
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field
+from pydantic import Field, model_validator
 import requests
 from scipy.spatial.transform import Rotation
 
@@ -41,6 +42,7 @@ from dimos.constants import CACHE_DIR, STATE_DIR
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES, SparseReference
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
+from dimos.evals.environments.lib.arrival import ArrivalLimits
 from dimos.evals.environments.lib.g1_plant import apartment_plant, hold_grippers
 from dimos.evals.types import Outcome, RunningEnvironment
 from dimos.memory.store.sqlite import SqliteStore
@@ -191,6 +193,45 @@ class DenseMotion:
         )
 
 
+@dataclass(frozen=True)
+class TrackingArrival:
+    """Fixed physical endpoints in the aligned simulation world, not reference errors.
+
+    Use task tolerances declared before scoring. The normal fidelity metrics
+    remain required; reaching an endpoint does not establish grasp success.
+    """
+
+    body_names: tuple[str, ...]
+    positions: tuple[tuple[float, float, float], ...]
+    orientations: tuple[tuple[float, float, float, float], ...]  # WXYZ
+    start_frame: int
+    reference_finished_frame: int
+    limits: ArrivalLimits
+
+    def __post_init__(self) -> None:
+        count = len(self.body_names)
+        positions = np.asarray(self.positions)
+        rotations = np.asarray(self.orientations)
+        if (
+            not count
+            or len(set(self.body_names)) != count
+            or not set(self.body_names).issubset(KEYPOINT_NAMES)
+            or positions.shape != (count, 3)
+            or rotations.shape != (count, 4)
+            or not np.isfinite(positions).all()
+            or not np.isfinite(rotations).all()
+            or not np.allclose(np.linalg.norm(rotations, axis=1), 1.0, atol=1e-6, rtol=0)
+        ):
+            raise ValueError("Arrival requires distinct G1 bodies and finite unit world poses")
+        if (
+            self.start_frame < 0
+            or self.reference_finished_frame < self.start_frame
+            or (self.reference_finished_frame - self.start_frame) / 50 + self.limits.dwell
+            > self.limits.timeout
+        ):
+            raise ValueError("Arrival window must include reference completion and settling")
+
+
 class TrackingConfig(EnvironmentConfig):
     contact_rate_hz: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     seed: int = Field(default=0, ge=0)
@@ -203,8 +244,17 @@ class TrackingConfig(EnvironmentConfig):
     spawn_xy: tuple[float, float] | None = None
     heading_rad: float = Field(default=0.0, allow_inf_nan=False)
     gripper_opening: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    arrival: TrackingArrival | None = None
     output_root: Path = STATE_DIR / "evals" / "tracker-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
+
+    @model_validator(mode="after")
+    def arrival_deadline(self) -> "TrackingConfig":
+        if self.arrival is not None:
+            deadline = self.arrival.start_frame + math.ceil(50 * self.arrival.limits.timeout)
+            if deadline >= self.frames:
+                raise ValueError("Evaluation must include the complete arrival deadline")
+        return self
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -337,6 +387,10 @@ class TrackingEnvironment(Environment):
 def grade_dense(outcome: Outcome) -> float:
     """All gates must pass; a fall/early termination cannot earn partial success."""
     metrics = json.loads(outcome.artifacts["metrics"].read_text())
+    arrival_required = metrics.get("arrival_required", False)
+    if "manifest" in outcome.artifacts:
+        manifest = json.loads(outcome.artifacts["manifest"].read_text())
+        arrival_required |= manifest.get("config", {}).get("arrival") is not None
     return float(
         not metrics["failure"]
         and metrics["frames"] == metrics["required_frames"]
@@ -345,6 +399,7 @@ def grade_dense(outcome: Outcome) -> float:
         and metrics["joint_rmse_rad"] <= DENSE_LIMITS["joint_rmse_rad"]
         and metrics["root_rmse_m"] <= DENSE_LIMITS["root_rmse_m"]
         and metrics["wrist_rmse_m"] <= DENSE_LIMITS["wrist_rmse_m"]
+        and (not arrival_required or (metrics.get("arrival") or {}).get("state") == "arrived")
     )
 
 

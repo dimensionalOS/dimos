@@ -39,11 +39,87 @@ from dimos.evals.agents.g1_tracker import (
 )
 from dimos.evals.environments.g1_tracking import (
     DenseMotion,
+    TrackingArrival,
     TrackingConfig,
     TrackingEnvironment,
     TrackingRun,
 )
+from dimos.evals.environments.lib.arrival import ArrivalLimits
 from dimos.memory.store.sqlite import SqliteStore
+
+
+@pytest.mark.parametrize("error", [0.0, 0.025])
+def test_subject_scores_measured_endpoint_and_settling_at_the_physics_boundary(
+    tmp_path, mocker, error
+):
+    bodies_xml = "".join(
+        f'<body name="main/{KEYPOINT_NAMES[i] if i < 6 else name}" pos="0 0 0.8">'
+        f'<joint name="main/{name}"/><geom type="sphere" size="0.01" mass="1"/>'
+        "</body>"
+        for i, name in enumerate(JOINT_NAMES)
+    )
+    model = mujoco.MjModel.from_xml_string(
+        '<mujoco><option timestep="0.002" gravity="0 0 0"/>'
+        f"<worldbody>{bodies_xml}</worldbody></mujoco>"
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    bodies = tuple(range(1, 7))
+    frames = 5
+    motion = DenseMotion(
+        tmp_path / "unused.npz",
+        np.zeros((frames, 29)),
+        np.zeros((frames, 29)),
+        np.repeat(data.xpos[list(bodies)][None], frames, axis=0),
+        np.repeat(data.xquat[list(bodies)][None], frames, axis=0),
+        KEYPOINT_NAMES,
+    )
+    zeros = np.zeros(29)
+    policy = Policy(lambda *_: MotorTargets(zeros, zeros, zeros, zeros, zeros), lambda: None, {})
+    mocker.patch.object(g1_tracker, "load_policy", return_value=policy)
+    mocker.patch.object(g1_tracker, "arm_contacts", return_value=[])
+    backend = mocker.Mock(model=model, data=data)
+
+    # Real body transforms and velocities, deterministic clock, no policy weights.
+    def advance(steps, commands):
+        data.time += steps * model.opt.timestep
+        mujoco.mj_forward(model, data)
+
+    backend.advance.side_effect = advance
+    endpoint = TrackingArrival(
+        body_names=("left_wrist_yaw_link",),
+        positions=((error, 0.0, 0.8),),
+        orientations=((1.0, 0.0, 0.0, 0.0),),
+        start_frame=1,
+        reference_finished_frame=2,
+        limits=ArrivalLimits(0.015, 0.1, 0.03, 0.1, 0.02, 0.06),
+    )
+    artifacts = {name: tmp_path / f"{name}.json" for name in ("manifest", "metrics")}
+    artifacts["manifest"].write_text("{}")
+    with SqliteStore(path=tmp_path / "recording.db") as store:
+        env = TrackingRun(
+            mcp_url="",
+            streams=(),
+            artifacts=artifacts,
+            backend=backend,
+            motion=motion,
+            store=store,
+            settings=TrackingConfig(frames=frames, arrival=endpoint),
+            joint_q=model.jnt_qposadr,
+            joint_v=model.jnt_dofadr,
+            body_ids=bodies,
+        )
+        TrackerSubject().run("physical arrival", env, tmp_path, timeout_s=10)
+        rows = [entry.data for entry in store.streams["tracking"]]
+    metrics = json.loads(artifacts["metrics"].read_text())
+    assert metrics["arrival_required"] is True
+    assert rows[0]["arrival"] is None
+    assert rows[1]["arrival"]["reason"] == "reference is still advancing"
+    assert rows[2]["arrival"]["state"] == "waiting"
+    assert metrics["final_arrival_sample"]["position_errors"] == pytest.approx([error])
+    assert metrics["arrival"]["state"] == ("arrived" if error == 0 else "failed")
+    assert (metrics["failure"] is None) == (error == 0)
+    assert backend.advance.call_count == (frames if error == 0 else frames - 1)
 
 
 def test_root_velocity_is_at_pelvis_origin_and_gyro_uses_link_axes():

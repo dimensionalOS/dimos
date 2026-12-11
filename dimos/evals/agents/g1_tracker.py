@@ -17,7 +17,7 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
 import time
@@ -54,6 +54,7 @@ from dimos.evals.environments.g1_tracking import (
     TrackingRun,
     sha256,
 )
+from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
 from dimos.evals.environments.lib.g1_plant import arm_contacts
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -469,6 +470,20 @@ class TrackerSubject(EvalSubject):
             handover = None
             deadline = time.perf_counter() + timeout_s
             reference_ids = [env.motion.body_names.index(n) for n in KEYPOINT_NAMES]
+            endpoint = env.settings.arrival
+            observer = (
+                ArrivalObserver(
+                    model,
+                    bodies=[f"main/{name}" for name in endpoint.body_names],
+                    positions=endpoint.positions,
+                    quaternions=endpoint.orientations,
+                )
+                if endpoint is not None
+                else None
+            )
+            gate = None
+            arrival = None
+            arrival_sample = None
             for frame in range(env.settings.frames):
                 if time.perf_counter() >= deadline:
                     failure = "evaluation deadline"
@@ -521,6 +536,18 @@ class TrackerSubject(EvalSubject):
                     desired_rotations[0].inv().apply(desired[[4, 5]] - desired[0])
                 )
                 contacts = arm_contacts(model, data)
+                if endpoint is not None and observer is not None and frame >= endpoint.start_frame:
+                    if gate is None:
+                        gate = ArrivalGate(
+                            start_time=float(data.time),
+                            bodies=len(endpoint.body_names),
+                            limits=endpoint.limits,
+                        )
+                    arrival_sample = observer.sample(data)
+                    arrival = gate.update(
+                        arrival_sample,
+                        reference_finished=frame >= endpoint.reference_finished_frame,
+                    )
                 row = {
                     "frame": frame,
                     "sim_time": float(data.time),
@@ -552,6 +579,10 @@ class TrackerSubject(EvalSubject):
                     "arm_contact_force_n": max(
                         (item["normal_force_n"] for item in contacts), default=0.0
                     ),
+                    "arrival_sample": asdict(arrival_sample)
+                    if arrival_sample is not None
+                    else None,
+                    "arrival": asdict(arrival) if arrival is not None else None,
                     "kp": command.kp.tolist(),
                     "kd": command.kd.tolist(),
                     "inference_ms": inference_ms,
@@ -582,6 +613,8 @@ class TrackerSubject(EvalSubject):
                     and row["arm_contact_force_n"] > self.config.arm_contact_limit_n
                 ):
                     failure = "arm contact cutoff"
+                elif arrival is not None and arrival.state == "failed":
+                    failure = arrival.reason
                 if failure:
                     break
                 env.backend.advance(
@@ -601,6 +634,8 @@ class TrackerSubject(EvalSubject):
                 )
             if not rows:
                 raise RuntimeError(f"No evaluated frames: {failure}")
+            if endpoint is not None and (arrival is None or arrival.state != "arrived"):
+                failure = failure or "Physical endpoint arrival was not completed"
             metrics = {
                 "policy": self.config.policy,
                 "reference_mode": self.config.reference_mode,
@@ -609,6 +644,11 @@ class TrackerSubject(EvalSubject):
                 "clipped_frames": sum(bool(row["clipped_joints"]) for row in rows),
                 "handover": handover,
                 "failure": failure,
+                "arrival_required": endpoint is not None,
+                "arrival": asdict(arrival) if arrival is not None else None,
+                "final_arrival_sample": asdict(arrival_sample)
+                if arrival_sample is not None
+                else None,
                 "frames": len(rows),
                 "required_frames": env.settings.frames,
                 "min_pelvis_height_m": min(r["pose"][2] for r in rows),

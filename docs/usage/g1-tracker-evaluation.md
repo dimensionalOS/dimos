@@ -70,8 +70,22 @@ Dex gains; leaving it unset preserves the original plant's initial fingers.
 Contact forces are recorded beside tracking errors. These fixtures do not test
 gripper buttons or grasping. A measured motion can be replayed as a fidelity
 reference without asserting that it reaches the original intended task targets.
-Declare an appropriate grader on the case: `grade_dense` still uses the coarse
-imitation gates below, not physical arrival or manipulation tolerances.
+Without an explicit endpoint contract, `grade_dense` uses the coarse imitation
+gates below. For task-related replay, configure `TrackingEnvironment(arrival=...)`
+with a `TrackingArrival`: named G1 bodies, immutable world-frame positions and
+WXYZ orientations, `start_frame`, `reference_finished_frame`, and `ArrivalLimits`.
+These goals are in the simulation world after the motion's declared placement;
+they are not automatically moved with `spawn_xy` or `heading_rad`. Preserve the
+intended physical goals when correcting a reference.
+
+The subject measures actual body poses and velocities every tick through the
+existing `ArrivalObserver`/`ArrivalGate`. It requires reference completion and
+continuous settling within the declared position, angle and speed tolerances.
+The complete deadline must fit in the episode. Timeout ends the trial before
+another motor write; the failed sample and reason remain in mem2 and metrics.
+`grade_dense` then requires both fidelity and physical arrival, and checks the
+manifest so missing arrival results cannot silently pass. This opt-in contract
+does not score a grasp, load, or placement, and it does not change policy inputs.
 
 Each policy retains its own trained gains/history. HGPT consumes matched dense
 poses without its clip low-pass filter; SONIC uses joint-based encoder mode 0;

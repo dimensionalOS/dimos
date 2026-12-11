@@ -14,6 +14,7 @@
 
 """Reference frame/order conversion and honest dense tracking scores."""
 
+from dataclasses import replace
 import importlib.util
 import json
 
@@ -30,6 +31,7 @@ from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.evals.environments import g1_tracking as tracking
 from dimos.evals.environments.lib import g1_plant
+from dimos.evals.environments.lib.arrival import ArrivalLimits
 from dimos.evals.types import Outcome
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.sim2.livox import LivoxSim
@@ -139,6 +141,54 @@ def test_all_declared_gates_must_pass(metrics, mocker):
     path.write_text(json.dumps(values))
     outcome = Outcome(trajectory=mocker.Mock(), artifacts={"metrics": path})
     assert tracking.grade_dense(outcome) == 1.0
+
+
+@pytest.mark.parametrize("state", [None, "waiting", "failed", "arrived"])
+def test_task_arrival_cannot_be_replaced_by_good_average_fidelity(metrics, mocker, state):
+    path, values = metrics
+    # Manifest declares the physical task independently of the metrics producer.
+    manifest = path.with_name("manifest.json")
+    manifest.write_text(json.dumps({"config": {"arrival": {"position": 0.015}}}))
+    values["arrival"] = {"state": state} if state else None
+    path.write_text(json.dumps(values))
+    outcome = Outcome(trajectory=mocker.Mock(), artifacts={"metrics": path, "manifest": manifest})
+    assert tracking.grade_dense(outcome) == float(state == "arrived")
+
+
+@pytest.fixture
+def endpoint():
+    return tracking.TrackingArrival(
+        body_names=("left_wrist_yaw_link", "right_wrist_yaw_link"),
+        positions=((0.2, 0.3, 0.9), (0.2, -0.3, 0.9)),
+        orientations=((1.0, 0.0, 0.0, 0.0),) * 2,
+        start_frame=50,
+        reference_finished_frame=100,
+        limits=ArrivalLimits(0.015, 0.1, 0.03, 0.1, 0.2, 2.0),
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"body_names": ("pelvis", "pelvis")},
+        {"body_names": ("headset", "pelvis")},
+        {"positions": ((float("nan"), 0.0, 0.0),) * 2},
+        {"orientations": ((0.0, 0.0, 0.0, 0.0),) * 2},
+        {"start_frame": -1},
+        {"reference_finished_frame": 49},
+        {"reference_finished_frame": 150},
+    ],
+)
+def test_invalid_endpoint_contract_is_rejected_before_physics(endpoint, changes):
+    with pytest.raises(ValueError):
+        replace(endpoint, **changes)
+
+
+def test_arrival_deadline_must_fit_and_survive_config_round_trip(endpoint):
+    with pytest.raises(ValueError, match="complete arrival deadline"):
+        tracking.TrackingConfig(arrival=endpoint, frames=150)
+    config = tracking.TrackingConfig(arrival=endpoint, frames=151)
+    assert tracking.TrackingConfig.model_validate_json(config.model_dump_json()).arrival == endpoint
 
 
 @pytest.mark.parametrize(
