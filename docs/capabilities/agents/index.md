@@ -1,12 +1,14 @@
 # Agents
 
-To run the on-robot agent, see [The on-robot agent](/docs/usage/agent.md).
-To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
-[client SDK](/docs/usage/agent/sdk.md). The sections below cover the native `Agent` agent and module skills.
+Use `McpServer` to expose `@skill` methods on dimOS modules as Model Context Protocol (MCP) tools, with or without the built-in `Agent`.
 
-LLM agents run as native dimOS modules. They subscribe to camera, LiDAR, odometry, and spatial memory streams and they control the robot through skills.
+To run the built-in agent, see [The on-robot agent](/docs/usage/agent.md).
+To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
+[client SDK](/docs/usage/agent/sdk.md).
 
 ## Architecture
+
+The built-in agent runs as a native dimOS module. Its skills can read camera images, query spatial memory, and control the robot.
 
 <details>
 <summary>Pikchr</summary>
@@ -124,16 +126,19 @@ class MySkillContainer(Module):
 
 ## MCP
 
-All agentic blueprints use two modules: `McpServer` and `Agent`.
+External clients and the built-in agent can share one MCP server.
 
 * `McpServer` exposes methods annotated with `@skill` as MCP tools over Streamable HTTP at `http://localhost:9990/mcp` by default. External MCP clients can connect directly without running `Agent`.
 * `Agent` has a LangGraph LLM which calls MCP tools from `McpServer`.
 
-CLI access:
+The [v0.0.16 example](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/demos/stress_test_blueprint.py#L20-L27) pairs `StressTestModule` with `McpServer`. It uses no robot hardware or LLM. Its [integration test](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/test_mcp_integration.py#L149-L153) calls `ping` and checks that it returns `"pong"`.
+
+Run `dimos run demo-mcp-stress-test` in one terminal and use the CLI from a second terminal.
 
 ```bash
 dimos mcp list-tools                                # List available skills
-dimos mcp call move_to --arg x=0.5 --arg relative=true  # Call a skill
+dimos mcp call ping                                 # Call a skill with no arguments
+dimos mcp call echo --arg message=hello             # Pass arguments as --arg key=value
 dimos mcp status                                    # Server status
 ```
 
