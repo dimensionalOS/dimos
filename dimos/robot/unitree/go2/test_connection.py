@@ -33,7 +33,6 @@ from reactivex import Subject, empty, timer
 from reactivex.disposable import Disposable
 from reactivex.testing import TestScheduler
 
-from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
@@ -41,6 +40,8 @@ from dimos.core.global_config import GlobalConfig, global_config
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -320,7 +321,7 @@ def connection(stub_webrtc: MagicMock) -> Iterator[Callable[[bool], GO2Connectio
             odom_frame_id="go2_odom",
         )
         conn.tf = MagicMock()
-        conn.odom = MagicMock()
+        conn.odometry = MagicMock()
         built.append(conn)
         return conn
 
@@ -336,14 +337,14 @@ def test_publish_tf_off_keeps_odometry_on_its_port(
     conn = connection(publish_tf=False)
     conn._publish_tf(PoseStamped(ts=1.0, frame_id="ignored"))
     assert conn.tf.publish.call_count == 0
-    assert conn.odom.publish.call_count == 1
+    assert conn.odometry.publish.call_count == 1
 
 
 def test_publish_tf_on_by_default(connection: Callable[[bool], GO2Connection]) -> None:
     conn = connection(publish_tf=True)
     conn._publish_tf(PoseStamped(ts=1.0, frame_id="ignored"))
     assert conn.tf.publish.call_count == 1
-    assert conn.odom.publish.call_count == 1
+    assert conn.odometry.publish.call_count == 1
 
 
 def test_body_command_and_pose_derived_feedback(connection):
@@ -358,7 +359,10 @@ def test_body_command_and_pose_derived_feedback(connection):
     q = Quaternion(0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4))
     conn._publish_tf(PoseStamped(ts=10.0, position=[2.0, 3.0, 0.0], orientation=q))
     conn.joint_state.publish.assert_not_called()  # No invented first rate.
-    conn.odometry.publish.assert_not_called()
+    # The pose still goes out; only the rate is unknown, so the twist is zero.
+    first = conn.odometry.publish.call_args.args[0]
+    assert first.ts == 10.0
+    assert [first.twist.linear.x, first.twist.angular.z] == pytest.approx([0.0, 0.0])
     conn._publish_tf(PoseStamped(ts=10.1, position=[1.99, 3.04, 0.0], orientation=q))
     state = conn.joint_state.publish.call_args.args[0]
     odom = conn.odometry.publish.call_args.args[0]
@@ -621,21 +625,44 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
     if dataset_kind == "named-sqlite":
         monkeypatch.chdir(tmp_path)
         dataset = "recording"
+    odometry, tf = _replay_window(dataset)
+    # The older odom pose comes out on the odometry port.
+    assert [(value.ts, value.child_frame_id) for value in odometry] == [(13.5, "base_link")]
+    assert len(tf) == 1
+
+
+def test_go2_replay_publishes_recorded_odometry_as_is(tmp_path) -> None:
+    values = [
+        Odometry(
+            ts=ts, frame_id="world", child_frame_id="base_link", twist=Twist([0.5, 0, 0], [0, 0, 0])
+        )
+        for ts in (12.5, 13.5, 14.0)
+    ]
+    path = tmp_path / "recording.db"
+    with SqliteStore(path=str(path)) as store:
+        stream = store.stream("odometry", Odometry)
+        for value in values:
+            stream.append(value, ts=value.ts)
+    odometry, tf = _replay_window(str(path))
+    assert [value.lcm_encode() for value in odometry] == [values[1].lcm_encode()]
+    assert len(tf) == 1
+
+
+def _replay_window(dataset: str) -> tuple[list[Odometry], list[TFMessage]]:
     module = Go2Replay(g=GlobalConfig(replay=True), dataset=dataset, seek=1.0, duration=0.25)
-    odom: list[PoseStamped] = []
+    odometry: list[Odometry] = []
     tf: list[TFMessage] = []
     try:
         with (
-            Disposable(module.odom.subscribe(odom.append)),
+            Disposable(module.odometry.subscribe(odometry.append)),
             Disposable(module.tf.subscribe(tf.append)),
         ):
             module.start()
             module.on_system_modules_ready([])
-            assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+            module.replay_done.wait()
     finally:
         module.stop()
-    assert [value.lcm_encode() for value in odom] == [values[1].lcm_encode()]
-    assert len(tf) == 1
+    return odometry, tf
 
 
 @pytest.mark.parametrize(
@@ -646,10 +673,15 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
             {"go2_lidar", "go2_odom", "color_image", "tf"},
             ("go2_lidar", "go2_odom", "color_image", None),
         ),
+        # Recorded after the odom -> odometry rename: the pose comes from odometry.
+        (
+            {"lidar", "odom", "go2_odometry", "color_image"},
+            ("lidar", "go2_odometry", "color_image", None),
+        ),
     ],
 )
 def test_go2_replay_reads_mid360_stream_names_and_derives_tf(
     available: set[str], expected: tuple[str | None, ...]
 ) -> None:
-    ports = ("lidar", "odom", "color_image", "tf")
+    ports = ("lidar", "odometry", "color_image", "tf")
     assert tuple(Go2Replay._stream_name(None, p, available) for p in ports) == expected  # type: ignore[arg-type]

@@ -65,9 +65,9 @@ class RosImu:
 CHASSIS_FEEDBACK_TOPIC = "/motion_control/chassis_speed"
 
 
-def feed_chassis_interval(fake: FakeRos, turn: float = 0.0) -> None:
-    """Two real-topic measured samples, defining origin then integrating a turn."""
-    now = time.time()
+def feed_chassis_interval(fake: FakeRos, turn: float = 0.0, now: float | None = None) -> None:
+    """Two real-topic measured samples, defining origin then integrating a turn, the last at ``now``."""
+    now = time.time() if now is None else now
     start = now - 0.1
     fake.control.feed(CHASSIS_FEEDBACK_TOPIC, chassis_speed(0.0, 0.0, 0.0, start))
     fake.control.feed(CHASSIS_FEEDBACK_TOPIC, chassis_speed(0.0, 0.0, turn / (now - start), now))

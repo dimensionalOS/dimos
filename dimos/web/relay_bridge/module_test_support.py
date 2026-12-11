@@ -26,11 +26,12 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from dimos.web.relay_bridge import relay_bridge_module
+from dimos.web.relay_bridge import relay_bridge_module, teleop
 from dimos.web.relay_bridge.protocol import PROTOCOL_VERSION, DataFrame, IceServer, Msg, RtcTrack
 from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
 from dimos.web.relay_bridge.wt_client import RelayClient, RelayInfo
@@ -41,6 +42,83 @@ FAKE_INFO = RelayInfo(wt_url="https://127.0.0.1:1", cert_hash="fake", v=PROTOCOL
 FAKE_INFO_RTC = RelayInfo(
     wt_url="https://127.0.0.1:1", cert_hash="fake", v=PROTOCOL_VERSION, rtc=True
 )
+
+
+# Every fake below notifies this after it changes, so a test can wait on the change itself.
+CHANGED = threading.Condition()
+
+
+def notify_changed() -> None:
+    with CHANGED:
+        CHANGED.notify_all()
+
+
+def wait_for(cond: Callable[[], Any]) -> None:
+    """Block until a fake's change makes `cond` true; no time limit (pytest-timeout bounds a hang)."""
+    with CHANGED:
+        CHANGED.wait_for(cond)
+
+
+class NotifyingList(list[Any]):
+    """A list a callback appends to from another thread, notifying CHANGED so wait_for sees it."""
+
+    def append(self, item: Any) -> None:
+        super().append(item)
+        notify_changed()
+
+
+class TeleopClock:
+    """The teleop clock, stepped by the test; the deadman's poll returns only when the test ticks it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = (
+            time.monotonic()
+        )  # any nonzero start; the teleop code reads 0.0 as "nothing received"
+        self.requested = 0  # poll returns the test allowed
+        self.served = 0  # poll returns that happened
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._wake: asyncio.Event | None = None
+
+        async def ticked_poll(seconds: float) -> None:
+            while self.served >= self.requested:
+                self._loop = asyncio.get_running_loop()
+                self._wake = asyncio.Event()
+                await self._wake.wait()
+            self.served += 1
+            notify_changed()
+
+        monkeypatch.setattr(teleop, "time", SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(teleop, "asyncio", SimpleNamespace(sleep=ticked_poll))
+
+    def tick(self) -> None:
+        """Let the deadman's poll return once, so it checks the clock."""
+        self.requested += 1
+        loop = self._loop
+        if loop is not None:
+            loop.call_soon_threadsafe(self._set_wake)
+
+    def _set_wake(self) -> None:
+        if self._wake is not None:
+            self._wake.set()
+
+    def step(self, seconds: float) -> None:
+        """Advance the clock, and let the deadman check it."""
+        self.now += seconds
+        self.tick()
+
+    def watchdog_checked(self) -> None:
+        """Wait until the deadman has run one full check at the current time."""
+        start = self.served
+        self.tick()
+        self.tick()
+        # The second poll returning means the check after the first one finished.
+        wait_for(lambda: self.served >= start + 2)
+
+
+def wait_task_done(module: RelayBridgeModule, task: asyncio.Future[Any]) -> None:
+    """Block until a task on the module loop finishes (done, failed or cancelled); no time limit."""
+    assert module._loop is not None
+    asyncio.run_coroutine_threadsafe(asyncio.wait({task}), module._loop).result()
 
 
 class FakePublisher:
@@ -66,6 +144,7 @@ class FakePublisher:
 
     async def accept(self, answer_sdp: str) -> None:
         self.accepted = answer_sdp
+        notify_changed()
         if self.accept_error is not None:
             raise self.accept_error
 
@@ -75,6 +154,7 @@ class FakePublisher:
 
     def feed(self, ch: str, image: Any) -> bool:
         self.fed.append((ch, image))
+        notify_changed()
         if ch not in self.stalled:
             return False
         self.stalled.discard(ch)
@@ -82,6 +162,7 @@ class FakePublisher:
 
     async def close(self) -> None:
         self.closed += 1
+        notify_changed()
 
 
 def install_fake_publisher(monkeypatch: pytest.MonkeyPatch) -> list[FakePublisher]:
@@ -91,6 +172,7 @@ def install_fake_publisher(monkeypatch: pytest.MonkeyPatch) -> list[FakePublishe
 
     def factory(channels: Sequence[str]) -> FakePublisher:
         made.append(FakePublisher(channels))
+        notify_changed()
         return made[-1]
 
     monkeypatch.setattr(relay_bridge_module, "_make_rtc_publisher", factory)
@@ -109,6 +191,7 @@ class FakeWriter:
     ) -> None:
         self.offers.append((payload, meta))
         self.tss.append(ts)
+        notify_changed()
 
 
 class FakeClient:
@@ -126,6 +209,9 @@ class FakeClient:
         self.control_frames: list[Msg] = []
         self.close_count = 0
         self.keepalive_started = False
+        # Relay pushes sent by the test, and how many the bridge has finished handling.
+        self.pushed = 0
+        self.handled = 0
 
     async def hello(
         self,
@@ -137,15 +223,18 @@ class FakeClient:
     ) -> None:
         self.hello_args = (robot, manifest)
         self.hello_token = token
+        notify_changed()
         if self.hello_error is not None:
             raise self.hello_error
 
     def start_keepalive(self) -> None:
         self.keepalive_started = True
+        notify_changed()
 
     def latest_writer(self, ch: str, *, stale_after: float = 0.5) -> FakeWriter:
         writer = FakeWriter()
         self.writers[ch] = writer
+        notify_changed()
         return writer
 
     def send_frame(
@@ -158,10 +247,12 @@ class FakeClient:
         ts: float | None = None,
     ) -> int:
         self.frames.append((ch, bytes(payload), delivery, meta))
+        notify_changed()
         return 1
 
     def send_control_frame(self, msg: Msg) -> int:
         self.control_frames.append(msg)
+        notify_changed()
         return 1
 
     async def control_messages(self) -> AsyncIterator[Msg | DataFrame]:
@@ -176,12 +267,16 @@ class FakeClient:
                     get.cancel()
             if get in done:
                 yield get.result()
+                # The consumer asked for the next one, so it finished handling this one.
+                self.handled += 1
+                notify_changed()
                 continue
             return
 
     async def close(self) -> None:
         self.close_count += 1
         self.closed.set()
+        notify_changed()
 
 
 class FakeTransport:
@@ -196,13 +291,16 @@ class FakeTransport:
 
     def subscribe(self, cb: Callable[[Any], Any], stream: Any = None) -> Callable[[], None]:
         self.subscribers.append(cb)
+        notify_changed()
 
         def unsubscribe() -> None:
             self.unsubscribe_attempts += 1
+            notify_changed()
             if self.unsubscribe_error is not None:
                 raise self.unsubscribe_error
             self.subscribers.remove(cb)
             self.unsubscribed += 1
+            notify_changed()
 
         return unsubscribe
 
@@ -212,6 +310,7 @@ class FakeTransport:
 
     def stop(self) -> None:  # called by In.stop() during module close
         self.subscribers.clear()
+        notify_changed()
 
 
 class FakeRelay:
@@ -232,22 +331,13 @@ class FakeRelay:
         self.running = False
 
 
-def wait_until(cond: Callable[[], bool], timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if cond():
-            return True
-        time.sleep(0.01)
-    return cond()
-
-
 def flush_loop(module: RelayBridgeModule) -> None:
     """Wait until all callbacks already queued on the module loop have run."""
     loop = module._loop
     assert loop is not None
     flushed = threading.Event()
     loop.call_soon_threadsafe(flushed.set)
-    assert flushed.wait(timeout=5.0)
+    flushed.wait()
 
 
 def patch_relay(
@@ -266,7 +356,7 @@ def patch_relay(
 def make_bridge(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    wire: tuple[str, ...] = ("color_image", "odom"),
+    wire: tuple[str, ...] = ("color_image", "odometry"),
     available_channels: tuple[str, ...] | None = None,
     manifest: dict[str, Any] | None = None,
     hello_errors: tuple[Exception | None, ...] = (),
@@ -279,6 +369,7 @@ def make_bridge(
     async def fake_connect(url: str, role: str, **kwargs: Any) -> FakeClient:
         error = hello_errors[len(clients)] if len(clients) < len(hello_errors) else None
         clients.append(FakeClient(hello_error=error))
+        notify_changed()
         return clients[-1]
 
     patch_relay(monkeypatch, fake_connect, info)
@@ -300,6 +391,7 @@ def make_bridge(
 def push(module: RelayBridgeModule, client: FakeClient, msg: Msg | DataFrame) -> None:
     """Deliver a relay push onto the module's own event loop (queue affinity)."""
     assert module._loop is not None
+    client.pushed += 1
     module._loop.call_soon_threadsafe(client.control_msgs.put_nowait, msg)
 
 
@@ -320,8 +412,8 @@ def image_transport(module: RelayBridgeModule) -> FakeTransport:
     return transport
 
 
-def odom_transport(module: RelayBridgeModule) -> FakeTransport:
-    transport = module.odom.transport
+def odometry_transport(module: RelayBridgeModule) -> FakeTransport:
+    transport = module.odometry.transport
     assert isinstance(transport, FakeTransport)
     return transport
 
@@ -342,6 +434,7 @@ def start_authored(
 
     async def fake_connect(url: str, role: str, **kwargs: Any) -> FakeClient:
         clients.append(FakeClient())
+        notify_changed()
         return clients[-1]
 
     patch_relay(monkeypatch, fake_connect)

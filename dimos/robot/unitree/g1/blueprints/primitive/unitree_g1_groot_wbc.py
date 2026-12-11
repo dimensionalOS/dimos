@@ -279,10 +279,7 @@ if global_config.simulation == "mujoco":
         # The connection publishes the G1's IMU, as on hardware; the sim's own copy moves off it.
         (MujocoSimModule, "imu", "sim_imu"),
     ]
-    # MujocoSimModule's ``odom`` Out is the sole producer of ``/odom``
-    # now - the coordinator no longer polls the whole-body adapter for
-    # base pose (read_odom was dropped from the Protocol). autoconnect
-    # maps ``(odom, PoseStamped)`` to ``/odom`` by default; no override.
+    # MujocoSimModule's odometry output is the only source of the robot's pose; autoconnect wires it by default.
 
     _tick_rate = 50.0
     _auto_arm = True

@@ -26,9 +26,12 @@ from typing import Any, Literal
 import pytest
 
 from dimos.core.stream import Stream, Transport
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.navigation.base import NavigationState
@@ -74,12 +77,12 @@ def _yaw_quaternion(yaw_rad: float) -> Quaternion:
     return Quaternion(0.0, 0.0, math.sin(yaw_rad / 2.0), math.cos(yaw_rad / 2.0))
 
 
-def _odom(x: float, y: float, yaw_rad: float, *, ts: float = 1.0) -> PoseStamped:
-    return PoseStamped(
+def _odom(x: float, y: float, yaw_rad: float, *, ts: float = 1.0) -> Odometry:
+    return Odometry(
         ts=ts,
         frame_id="map",
-        position=[x, y, 0.0],
-        orientation=_yaw_quaternion(yaw_rad),
+        child_frame_id="base_link",
+        pose=Pose(Vector3(x, y, 0.0), _yaw_quaternion(yaw_rad)),
     )
 
 
@@ -129,7 +132,7 @@ class _ModuleHarness:
         self._unsubs = unsubs
 
     def feed_odom(self, x: float, y: float, yaw_rad: float, *, ts: float = 1.0) -> None:
-        self.module.odom.transport.broadcast(None, _odom(x, y, yaw_rad, ts=ts))
+        self.module.odometry.transport.broadcast(None, _odom(x, y, yaw_rad, ts=ts))
 
     def feed_path(self, path: Path) -> None:
         self.module.path.transport.broadcast(None, path)
@@ -150,7 +153,7 @@ class _ModuleHarness:
 def _running_module(**config: Any) -> Iterator[_ModuleHarness]:
     module = DanHolonomicTC(**config)
     module.path.transport = _DirectTransport()
-    module.odom.transport = _DirectTransport()
+    module.odometry.transport = _DirectTransport()
     module.stop_movement.transport = _DirectTransport()
     captured = _Captured()
     unsubs = [

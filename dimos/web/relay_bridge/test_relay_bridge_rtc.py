@@ -20,7 +20,6 @@ as test_relay_bridge_module.py (see module_test_support).
 from __future__ import annotations
 
 from pathlib import Path
-import time
 from typing import Any
 
 import numpy as np
@@ -40,7 +39,7 @@ from dimos.web.relay_bridge.module_test_support import (
     kill_session,
     make_bridge,
     push,
-    wait_until,
+    wait_for,
 )
 from dimos.web.relay_bridge.protocol import (
     IceServer,
@@ -57,7 +56,7 @@ from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
 def _rtc_bridge(monkeypatch, **kwargs):
     publishers = install_fake_publisher(monkeypatch)
     module, clients = make_bridge(monkeypatch, info=FAKE_INFO_RTC, **kwargs)
-    assert wait_until(lambda: bool(clients) and clients[0].hello_args is not None)
+    wait_for(lambda: bool(clients) and clients[0].hello_args is not None)
     return module, clients, publishers
 
 
@@ -76,7 +75,7 @@ def test_rtc_relay_advertises_jpeg_channels_as_tracks(monkeypatch) -> None:
         cam = _wire_channel(clients[0], "color_image")
         assert cam["encoding"] == TRACK_ENCODING
         assert cam["params"] == {}  # jpeg quality means nothing to a track
-        assert _wire_channel(clients[0], "odom")["encoding"] == "pose.json.v1"
+        assert _wire_channel(clients[0], "odometry")["encoding"] == "odometry.json.v1"
         # Only the wire copy changes: the runtime spec keeps its JPEG encoder.
         spec = next(s for s in module._channel_specs if s.ch == "color_image")
         assert spec.encoding == "jpeg.v1" and spec.encoder is not None
@@ -90,21 +89,21 @@ def test_rtc_ice_offers_the_answer_connects_and_frames_feed_the_track(monkeypatc
         client = clients[0]
         ice = RtcIce(iceServers=[IceServer(urls=["stun:stun.cloudflare.com:3478"])])
         push(module, client, ice)
-        assert wait_until(lambda: len(_offers(client)) == 1)
+        wait_for(lambda: len(_offers(client)) == 1)
         assert _offers(client)[0].tracks == [RtcTrack(ch="color_image", mid="0")]
         assert publishers[0].ice == ice.iceServers
         push(module, client, RtcIce(iceServers=[]))  # a repeat starts no second peer
         push(module, client, RtcAnswer(sdp="v=0\r\nsfu-answer\r\n"))
-        assert wait_until(lambda: publishers[0].accepted == "v=0\r\nsfu-answer\r\n")
+        wait_for(lambda: publishers[0].accepted == "v=0\r\nsfu-answer\r\n")
         flush_loop(module)
         assert len(publishers) == 1
         # The subs snapshot still gates the input; a frame feeds the track and
         # never a JPEG writer.
         push(module, client, Subs(chs=["color_image"], n=1))
-        assert wait_until(lambda: bool(image_transport(module).subscribers))
+        wait_for(lambda: bool(image_transport(module).subscribers))
         image = Image(data=np.zeros((4, 4, 3), np.uint8), format=ImageFormat.RGB)
         image_transport(module).publish(image)
-        assert wait_until(lambda: publishers[0].fed == [("color_image", image)])
+        wait_for(lambda: publishers[0].fed == [("color_image", image)])
         assert module.encoded["color_image"] == 1
         assert client.frames == []
     finally:
@@ -119,10 +118,10 @@ def test_rtc_unanswered_offer_is_torn_down_and_resent(monkeypatch) -> None:
     try:
         client = clients[0]
         push(module, client, RtcIce(iceServers=[]))
-        assert wait_until(lambda: len(_offers(client)) >= 2)
+        wait_for(lambda: len(_offers(client)) >= 2)
         assert publishers[0].closed == 1  # the unanswered peer was torn down
         push(module, client, RtcAnswer(sdp="late"))
-        assert wait_until(lambda: any(p.accepted == "late" for p in publishers))
+        wait_for(lambda: any(p.accepted == "late" for p in publishers))
     finally:
         stop_module(module)
 
@@ -133,7 +132,7 @@ def test_rtc_refreshed_ice_servers_are_used_by_the_next_peer(monkeypatch) -> Non
     try:
         client = clients[0]
         push(module, client, RtcIce(iceServers=[IceServer(urls=["stun:s"])]))
-        assert wait_until(lambda: len(_offers(client)) == 1)
+        wait_for(lambda: len(_offers(client)) == 1)
         # The relay re-minted its TURN credentials: the live peer stays, the
         # next attempt uses the new set.
         turn = [IceServer(urls=["turn:t"], username="u2", credential="c2")]
@@ -142,7 +141,7 @@ def test_rtc_refreshed_ice_servers_are_used_by_the_next_peer(monkeypatch) -> Non
         assert len(publishers) == 1
         publishers[0].accept_error = RuntimeError("PeerConnection failed: failed")
         push(module, client, RtcAnswer(sdp="a"))
-        assert wait_until(lambda: len(publishers) == 2 and len(_offers(client)) == 2)
+        wait_for(lambda: len(publishers) == 2 and len(_offers(client)) == 2)
         assert publishers[1].ice == turn
     finally:
         stop_module(module)
@@ -153,21 +152,21 @@ def test_rtc_feed_gap_past_the_track_lifetime_is_reported_to_the_relay(monkeypat
     try:
         client = clients[0]
         push(module, client, RtcIce(iceServers=[]))
-        assert wait_until(lambda: len(_offers(client)) == 1)
+        wait_for(lambda: len(_offers(client)) == 1)
         push(module, client, RtcAnswer(sdp="a"))
-        assert wait_until(lambda: publishers[0].accepted == "a")
+        wait_for(lambda: publishers[0].accepted == "a")
         push(module, client, Subs(chs=["color_image"], n=1))
-        assert wait_until(lambda: bool(image_transport(module).subscribers))
+        wait_for(lambda: bool(image_transport(module).subscribers))
+        module._min_interval = {"color_image": 0.0}  # the gap is the fake's stall, not elapsed time
         image = Image(data=np.zeros((4, 4, 3), np.uint8), format=ImageFormat.RGB)
         image_transport(module).publish(image)
-        assert wait_until(lambda: len(publishers[0].fed) == 1)
+        wait_for(lambda: len(publishers[0].fed) == 1)
         flush_loop(module)
         assert not any(isinstance(m, RtcStalled) for m in client.control_frames)
         # The next frame ends a gap the SFU does not survive.
         publishers[0].stalled.add("color_image")
-        time.sleep(0.2)  # past the channel's rate gate
         image_transport(module).publish(image)
-        assert wait_until(lambda: RtcStalled(ch="color_image") in client.control_frames)
+        wait_for(lambda: RtcStalled(ch="color_image") in client.control_frames)
         assert module.encoded["color_image"] == 2
     finally:
         stop_module(module)
@@ -192,14 +191,14 @@ def test_rtc_peer_dies_with_the_session_and_the_next_one_offers_again(monkeypatc
     module, clients, publishers = _rtc_bridge(monkeypatch)
     try:
         push(module, clients[0], RtcIce(iceServers=[]))
-        assert wait_until(lambda: len(_offers(clients[0])) == 1)
+        wait_for(lambda: len(_offers(clients[0])) == 1)
         push(module, clients[0], RtcAnswer(sdp="a"))
-        assert wait_until(lambda: publishers[0].accepted == "a")
+        wait_for(lambda: publishers[0].accepted == "a")
         kill_session(module, clients[0])
-        assert wait_until(lambda: len(clients) == 2 and clients[1].hello_args is not None)
-        assert wait_until(lambda: publishers[0].closed == 1)
+        wait_for(lambda: len(clients) == 2 and clients[1].hello_args is not None)
+        wait_for(lambda: publishers[0].closed == 1)
         push(module, clients[1], RtcIce(iceServers=[]))
-        assert wait_until(lambda: len(publishers) == 2 and len(_offers(clients[1])) == 1)
+        wait_for(lambda: len(publishers) == 2 and len(_offers(clients[1])) == 1)
     finally:
         stop_module(module)
 
@@ -210,13 +209,13 @@ def test_rtc_connect_failure_after_the_answer_is_torn_down_and_reoffered(monkeyp
     try:
         client = clients[0]
         push(module, client, RtcIce(iceServers=[]))
-        assert wait_until(lambda: len(_offers(client)) == 1)
+        wait_for(lambda: len(_offers(client)) == 1)
         # The answer applies but ICE/DTLS never come up.
         publishers[0].accept_error = RuntimeError("PeerConnection failed: failed")
         push(module, client, RtcAnswer(sdp="a"))
-        assert wait_until(lambda: publishers[0].closed == 1 and len(_offers(client)) == 2)
+        wait_for(lambda: publishers[0].closed == 1 and len(_offers(client)) == 2)
         push(module, client, RtcAnswer(sdp="b"))
-        assert wait_until(lambda: len(publishers) == 2 and publishers[1].accepted == "b")
+        wait_for(lambda: len(publishers) == 2 and publishers[1].accepted == "b")
     finally:
         stop_module(module)
 
@@ -227,14 +226,14 @@ def test_rtc_peer_loss_after_connect_is_torn_down_and_reoffered(monkeypatch) -> 
     try:
         client = clients[0]
         push(module, client, RtcIce(iceServers=[]))
-        assert wait_until(lambda: len(_offers(client)) == 1)
+        wait_for(lambda: len(_offers(client)) == 1)
         push(module, client, RtcAnswer(sdp="a"))
-        assert wait_until(lambda: publishers[0].accepted == "a")
+        wait_for(lambda: publishers[0].accepted == "a")
         push(module, client, Subs(chs=["color_image"], n=1))
-        assert wait_until(lambda: bool(image_transport(module).subscribers))
+        wait_for(lambda: bool(image_transport(module).subscribers))
         flush_loop(module)
         fail_peer(module, publishers[0])
-        assert wait_until(lambda: publishers[0].closed == 1 and len(_offers(client)) == 2)
+        wait_for(lambda: publishers[0].closed == 1 and len(_offers(client)) == 2)
         # Frames fed while the peer is down are dropped, not counted.
         image = Image(data=np.zeros((4, 4, 3), np.uint8), format=ImageFormat.RGB)
         image_transport(module).publish(image)

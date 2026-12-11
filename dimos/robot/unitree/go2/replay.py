@@ -16,9 +16,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Generator
 from threading import Lock
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import Field, model_validator
 from reactivex import interval
@@ -27,6 +28,7 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.memory.replay_module import ReplayModule, ReplayModuleConfig
+from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
@@ -51,17 +53,10 @@ class Go2ReplayConfig(ConnectionConfig, ReplayModuleConfig):
 
 
 class Go2Replay(ReplayModule):
-    """Replays a Go2 recording's lidar, odom and camera, and derives tf, odometry and camera_info.
-
-    Reads streams lidar, odom and color_image; mid360 recordings name the first two
-    go2_lidar and go2_odom.
-
-    ``GO2Connection.blueprint()`` returns this under ``--replay``, under GO2Connection's name.
-    """
+    """A Go2 recording as GO2Connection's ports; an older recording's odom poses become odometry."""
 
     config: Go2ReplayConfig
     lidar: Out[PointCloud2]
-    odom: Out[PoseStamped]
     color_image: Out[Image]
     odometry: Out[Odometry]
     joint_state: Out[JointState]
@@ -75,7 +70,13 @@ class Go2Replay(ReplayModule):
         # GO2Connection's name: its remaps and --go2connection.* flags apply to this.
         return GO2Connection.name  # type: ignore[no-any-return]
 
-    _publish_from_odom = GO2Connection._publish_from_odom
+    # GO2Connection's methods; `Any` self since they only touch ports and config this class shares.
+    _odometry_from_pose: ClassVar[Callable[[Any, PoseStamped], tuple[Odometry, bool] | None]] = (
+        GO2Connection._odometry_from_pose
+    )
+    _publish_from_odometry: ClassVar[Callable[[Any, Odometry], None]] = (
+        GO2Connection._publish_from_odometry
+    )
     _odom_to_tf = GO2Connection._odom_to_tf
 
     def __init__(self, **kwargs: Any) -> None:
@@ -84,7 +85,10 @@ class Go2Replay(ReplayModule):
         self._previous_odom: PoseStamped | None = None
 
     def _stream_name(self, port: str, available: set[str]) -> str | None:
-        if port not in ("lidar", "odom", "color_image"):
+        if port == "odometry":
+            names = ("go2_odometry", "odometry", "go2_odom", "odom")
+            return next((n for n in names if n in available), port)
+        if port not in ("lidar", "color_image"):
             return None  # derived here, not replayed
         recorded = f"go2_{port}"
         return recorded if recorded in available else port
@@ -92,7 +96,7 @@ class Go2Replay(ReplayModule):
     def _start(self) -> None:
         super()._start()
         # GO2Connection's own method: this class has the ports and config it uses.
-        self.register_disposable(Disposable(self.odom.subscribe(self._publish_from_odom)))  # type: ignore[misc]
+        self.register_disposable(Disposable(self.odometry.subscribe(self._publish_from_odometry)))
         if self.config.camera:
             info = GO2Connection.camera_info_static
             self.register_disposable(
@@ -100,6 +104,22 @@ class Go2Replay(ReplayModule):
                     lambda _: self.camera_info.publish(info.with_ts(time.time()))
                 )
             )
+
+    def _rows_of(self, name: str) -> Generator[tuple[float, str, Any], None, None]:
+        """*name*'s rows, with an older recording's odom poses read as odometry."""
+        for ts, row_name, obs in super()._rows_of(name):
+            if isinstance(obs, Observation) and issubclass(obs.data_type, PoseStamped):
+                try:
+                    pose = obs.data
+                except Exception:
+                    yield ts, row_name, obs  # the reader reports the failed read
+                    continue
+                # GO2Connection's own method, on the reader thread so poses convert in order.
+                measured = self._odometry_from_pose(pose)
+                if measured is None:
+                    continue  # an invalid pose is dropped, as live
+                obs = obs.derive(data=measured[0])
+            yield ts, row_name, obs
 
     @rpc
     def publish_request(self, topic: str, data: dict[str, Any]) -> dict[str, Any]:

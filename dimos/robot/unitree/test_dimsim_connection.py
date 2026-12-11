@@ -27,6 +27,7 @@ from dimos.core.transport import ZenohTransport
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -107,7 +108,7 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
         for name, kind in [
             ("color_image", Image),
             ("lidar", PointCloud2),
-            ("odom", PoseStamped),
+            ("odometry", Odometry),
             ("tf", TFMessage),
             ("camera_info", CameraInfo),
             ("cmd_vel", Twist),
@@ -147,11 +148,13 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
         for topic, msg in messages.items():
             sources[topic].put(msg.lcm_encode())
 
-        expected = {"odom", "color_image", "lidar", "tf", "camera_info"} if sensors else {"odom"}
+        expected = (
+            {"odometry", "color_image", "lidar", "tf", "camera_info"} if sensors else {"odometry"}
+        )
         with changed:
             assert changed.wait_for(lambda: expected <= got.keys())
-            assert tuple(got["odom"].position) == pytest.approx((1, 2, 0.5))
-            assert got["odom"].frame_id == "world"
+            assert tuple(got["odometry"].position) == pytest.approx((1, 2, 0.5))
+            assert got["odometry"].frame_id == "world"
             if sensors:
                 assert got["color_image"].frame_id == "test_robot/camera_optical"
                 assert got["lidar"].frame_id == "world"
@@ -161,7 +164,7 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
                     f"test_robot/{n}" for n in ("base_link", "camera_link", "camera_optical")
                 }
             else:
-                assert got.keys() == {"odom"}
+                assert got.keys() == {"odometry"}
 
         module.cmd_vel.transport.publish(Twist(linear=[0.3, 0, 0]))
         with changed:
