@@ -82,6 +82,7 @@ class MujocoBackend:
         self._refusals: list[tuple[str, str]] = []
         self._servo_lookup: dict[tuple[str, tuple[str, ...]], tuple[np.ndarray, np.ndarray]] = {}
         self._started = time.monotonic()
+        self._wall_clock_offset_ns = 0
         self._rebase = True
         self._reset()
 
@@ -116,8 +117,14 @@ class MujocoBackend:
         else:
             for _ in range(steps):
                 mujoco.mj_step(model, data)
+        wall_clock_offset_ns = time.time_ns() - time.monotonic_ns()
         if rebased:
             self.world.rebase(float(data.time))
+        elif self.world.start_ns is not None:
+            # Physics follows monotonic time. Track wall-clock corrections separately so
+            # sensor stamps stay in the current epoch without hiding physics/delivery lag.
+            self.world.start_ns += wall_clock_offset_ns - self._wall_clock_offset_ns
+        self._wall_clock_offset_ns = wall_clock_offset_ns
         return float(data.time), self.frame()
 
     def apply(self, actions: Sequence[Action]) -> None:

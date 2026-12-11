@@ -309,6 +309,51 @@ def test_a_held_robot_stands_still_on_a_running_clock_until_commanded_then_moves
     assert _seen(published.world, "dog").velocity is not None
 
 
+@pytest.mark.parametrize("wall_jump", [0.210954309, -0.210954309])
+def test_wall_clock_corrections_keep_sensor_stamps_fresh_without_advancing_physics(
+    world: UsdModel, wall_jump: float, mocker
+) -> None:
+    backend = MujocoBackend(world)
+    monotonic = mocker.patch("time.monotonic", return_value=10.0)
+    mocker.patch("time.monotonic_ns", side_effect=lambda: round(monotonic.return_value * 1e9))
+    wall = mocker.patch("time.time_ns", return_value=1_000_000_000_000)
+    try:
+        before, _ = backend.step(hold=True)
+        monotonic.return_value += 0.006
+        wall.return_value += round((0.006 + wall_jump) * 1e9)
+        after, frame = backend.step(hold=True)
+        # A time-service correction changes epoch stamps, never the number of physics steps.
+        assert 0 < after - before <= 0.006 + backend.timestep
+        assert abs(frame.ts - wall.return_value) <= round(backend.timestep * 1e9)
+        assert backend.snapshot()["ts"] == frame.ts
+    finally:
+        backend.close()
+
+
+def test_slow_physics_keeps_its_real_age_in_sensor_stamps(world: UsdModel, mocker) -> None:
+    backend = MujocoBackend(world)
+    monotonic = mocker.patch("time.monotonic", return_value=10.0)
+    mocker.patch("time.monotonic_ns", side_effect=lambda: round(monotonic.return_value * 1e9))
+    wall = mocker.patch("time.time_ns", return_value=1_000_000_000_000)
+    step = mujoco.mj_step
+
+    def slow_step(model: Any, data: Any) -> None:
+        step(model, data)
+        monotonic.return_value += 0.02
+        wall.return_value += 20_000_000
+
+    mocker.patch.object(mujoco, "mj_step", side_effect=slow_step)
+    try:
+        backend.step()
+        monotonic.return_value += 0.006
+        wall.return_value += 6_000_000
+        _, frame = backend.step()
+        # Epoch correction must not disguise time actually spent computing physics.
+        assert wall.return_value - frame.ts >= 40_000_000
+    finally:
+        backend.close()
+
+
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
