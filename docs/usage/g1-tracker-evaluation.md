@@ -177,6 +177,26 @@ implement live coordinator switching, preserve an operator lease by themselves,
 or establish camera, Desktop, headset, contact-state or emergency-stop acceptance.
 Those requirements remain separate before exposing runtime policy choices.
 
+The existing G1 coordinator now retains up to 64 paired controller observations
+and complete motor publications. `control_history_status` exposes the count,
+observation/publication timing and last continuity break through the ordinary
+module RPC viewer. SONIC, HGPT and Holosoma supply the exact feedback snapshot
+used for their command computation; a newer message arriving during inference
+cannot rewrite that snapshot. Only successful complete PD publications enter
+the history. Failed/suppressed publication, stop, owner change, nonmonotonic
+timestamps and gaps break continuity; stale windows cannot initialize a candidate.
+Observation time means the coordinator tick, not hardware capture time, and
+publication does not prove motor receipt. Root translation and contacts are
+absent from this history and must be qualified separately.
+
+HGPT's internal `prepare_stationary_handover` consumes a fresh 17-frame window
+to build its 16 preceding observations with correctly paired prior commands.
+It requires an initialized, unarmed, dry-run candidate and an explicitly local
+XY reference within joint limits. Preparation emits no command, changes no
+activation/stop state and is not on the operator command card. Normal arm/disarm
+or a fault cancels it. This supplies candidate history preparation only; final
+reference/contact checks and atomic ownership transfer are still pending.
+
 ## Physical placement acceptance
 
 `dimos.evals.environments.lib.placement` supplies a MuJoCo observation helper and

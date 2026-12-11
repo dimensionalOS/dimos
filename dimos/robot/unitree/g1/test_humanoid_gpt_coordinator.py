@@ -115,6 +115,108 @@ def test_mode_switch_changes_position_and_gains_in_the_same_motor_message(coordi
     assert sent[-1].kp == pytest.approx(TRACK_KP)
 
 
+def test_control_history_records_published_pd_and_the_computed_state_not_newer_feedback(
+    coordinator,
+):
+    c, sent, clock, tracker, _ = coordinator
+    original = DEFAULT_QPOS[7:].copy()
+    newer = original + 0.01
+
+    def infer(*args, **kwargs):
+        c.g1_joint_state.transport.publish(
+            JointState(name=G1_JOINT_NAMES, position=newer.tolist(), velocity=[0.2] * 29)
+        )
+        return [np.zeros((1, 29), dtype=np.float32)]
+
+    tracker.run.side_effect = infer
+    clock.return_value += 0.02
+    c._tick_loop._tick()
+
+    frame = c.control_history.recent(1, clock.return_value)[0]
+    np.testing.assert_array_equal(frame.q, original)
+    assert frame.target == tuple(sent[-1].q)
+    assert frame.target_velocity == tuple(sent[-1].dq)
+    assert frame.feedforward == tuple(sent[-1].tau)
+    assert frame.kp == tuple(sent[-1].kp)
+    assert frame.kd == tuple(sent[-1].kd)
+
+
+def test_failed_motor_publication_never_becomes_handover_history(coordinator, mocker):
+    c, sent, clock, _, _ = coordinator
+    before = len(sent)
+    mocker.patch.object(c.g1_motor_command, "publish", side_effect=RuntimeError("publish failed"))
+    clock.return_value += 0.02
+
+    c._tick_loop._tick()
+
+    assert len(sent) == before
+    assert c.control_history_status()["frames"] == 0
+    assert c.control_history_status()["reason"] == "Motor publication failed"
+
+
+def test_emergency_stop_invalidates_published_history(coordinator):
+    c, _, _, _, _ = coordinator
+    assert c.control_history_status()["frames"] == 1
+
+    c.set_estop(True)
+
+    assert c.control_history_status()["frames"] == 0
+    assert c.control_history_status()["reason"] == "Emergency stop"
+
+
+def test_candidate_preparation_uses_published_history_without_command_or_activation(coordinator):
+    c, sent, clock, _, _ = coordinator
+    for index in range(16):
+        clock.return_value += 0.02
+        c.g1_joint_state.transport.publish(
+            JointState(
+                name=G1_JOINT_NAMES,
+                position=(DEFAULT_QPOS[7:] + (index + 1) * 0.001).tolist(),
+                velocity=[0.0] * 29,
+            )
+        )
+        c.g1_imu.transport.publish(Imu())
+        c._tick_loop._tick()
+    frames = c.control_history.recent(17, clock.return_value)
+    c.set_activated(False)
+    c.set_dry_run(True)
+    task = c.get_task("humanoid_gpt")
+    count = len(sent)
+
+    assert (
+        task.prepare_stationary_handover(
+            c.control_history, DEFAULT_QPOS.tolist(), clock.return_value
+        )
+        == 16
+    )
+
+    assert len(sent) == count
+    assert task.status()["control_state"] == "unarmed"
+    assert task.status()["dry_run"] is True
+    expected = np.stack([np.asarray(frame.q) - DEFAULT_QPOS[7:] for frame in frames[1:]])
+    np.testing.assert_allclose(task.tracker.history[:, 6:35], expected, atol=1e-7)
+    np.testing.assert_allclose(task.tracker.history[:, 64:93], 0, atol=1e-7)
+    c.set_activated(True)
+    assert task.prepared_handover_at is None
+    assert task.tracker.history is None
+
+
+def test_preparation_cannot_reset_an_active_or_estopped_policy(coordinator):
+    c, _, clock, _, _ = coordinator
+    task = c.get_task("humanoid_gpt")
+    with pytest.raises(RuntimeError, match="unarmed dry-run"):
+        task.prepare_stationary_handover(
+            c.control_history, DEFAULT_QPOS.tolist(), clock.return_value
+        )
+    assert task.status()["control_state"] == "control"
+    c.set_estop(True)
+    with pytest.raises(RuntimeError, match="unarmed dry-run"):
+        task.prepare_stationary_handover(
+            c.control_history, DEFAULT_QPOS.tolist(), clock.return_value
+        )
+    assert task.status()["fault_reason"] == "Operator stop; restart stack"
+
+
 def test_controller_loss_holds_reference_until_explicit_reentry(coordinator):
     c, _, clock, tracker, _ = coordinator
     poses(c, 1.0)

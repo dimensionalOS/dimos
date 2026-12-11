@@ -251,6 +251,8 @@ def test_sonic_motor_route_carries_trained_gains_through_control_dry_run_and_dis
     assert status["control_state"] == "unarmed"
     assert status["command_interface"] == "motor"
     assert status["gain_owner"] == "policy"
+    assert c.control_history_status()["frames"] > 0
+    assert c.control_history_status()["reason"] is None
 
 
 @pytest.mark.parametrize("simulation, backend", [("", "G1Body"), ("mujoco", "G1Dex1BodySim")])

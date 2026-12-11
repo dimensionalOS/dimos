@@ -147,6 +147,7 @@ class G1HolosomaTask(BaseControlTask):
         self.clip_name: str | None = None
         self.state_seen = False
         self.current_q = np.zeros(29)
+        self.last_control_state: CoordinatorState | None = None
         self.hold_q = self.current_q.copy()
         self.ramp_start = self.current_q.copy()
         self.ramp_seconds = config.default_ramp_seconds
@@ -814,6 +815,7 @@ class G1HolosomaTask(BaseControlTask):
                     raise G1ControlError("G1 feedback expired during inference")
                 target = np.clip(self.hold_q if self.dry_run else target, self.lower, self.upper)
                 self.last_targets = finite(target, (29,), "motor target").tolist()
+                self.last_control_state = state
                 return JointCommandOutput(
                     joint_names=list(G1_JOINT_NAMES),
                     positions=self.last_targets,

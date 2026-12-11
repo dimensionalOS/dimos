@@ -161,6 +161,7 @@ class G1SonicWBCTask(BaseControlTask):
         self._stream_source_requested = False
         self._tick_count = 0
         self._last_targets: list[float] | None = None
+        self.last_control_state: CoordinatorState | None = None
         self._hold_targets: list[float] | None = None
         self._cmd = np.zeros(3, dtype=np.float32)
         self._last_cmd_time = 0.0
@@ -310,6 +311,7 @@ class G1SonicWBCTask(BaseControlTask):
                     raise G1ControlError("SONIC feedback expired during inference")
                 if not self.can_command() or targets is None:
                     return None
+                self.last_control_state = state
                 return JointCommandOutput(
                     joint_names=self._joint_names_list,
                     positions=targets,

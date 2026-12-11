@@ -138,6 +138,17 @@ def coordinator(tracker, mocker, tmp_path, request):
         c.stop()
 
 
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+def test_holosoma_history_matches_the_complete_published_motor_command(coordinator):
+    c, sent, clock, _, q = coordinator
+    frame = c.control_history.recent(1, clock.return_value)[0]
+
+    np.testing.assert_array_equal(frame.q, q)
+    assert frame.target == tuple(sent[-1].q)
+    assert frame.kp == tuple(sent[-1].kp)
+    assert frame.kd == tuple(sent[-1].kd)
+
+
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
 @pytest.mark.parametrize(
     "coordinator",

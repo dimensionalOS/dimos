@@ -15,6 +15,7 @@
 """Humanoid-GPT tracking and walking on the standard coordinator clock."""
 
 from collections.abc import Mapping
+from itertools import pairwise
 from pathlib import Path
 import threading
 import time
@@ -43,6 +44,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.protocol.service.spec import BaseConfig
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_history import PublishedControlHistory
 from dimos.robot.unitree.g1.control_safety import (
     JOINT_VELOCITY_LIMIT,
     G1ControlError,
@@ -115,6 +117,8 @@ class G1HumanoidGPTTask(BaseControlTask):
         self.last_inference_cpu_ms = 0.0
         self.fault_diagnostics: dict[str, Any] | None = None
         self.last_targets: list[float] | None = None
+        self.last_control_state: CoordinatorState | None = None
+        self.prepared_handover_at: float | None = None
         self.walk_transition: WalkPostureTransition | None = None
         bounds = [connection.position_limit(name) for name in G1_JOINT_NAMES]
         self.lower = np.array([b.lo if b.lo is not None else -np.inf for b in bounds])
@@ -171,6 +175,7 @@ class G1HumanoidGPTTask(BaseControlTask):
 
     def latch_fault(self, reason: str) -> None:
         with self.lock:
+            self._discard_prepared_handover()
             self.fault_reason = self.fault_reason or reason
             self.phase = "fault"
             self.command[:] = 0
@@ -199,6 +204,9 @@ class G1HumanoidGPTTask(BaseControlTask):
             duration = self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
             if not np.isfinite(duration) or duration < 0:
                 raise ValueError("Ramp duration must be finite and nonnegative")
+            # Normal operator activation follows its ordinary startup path;
+            # a prepared transfer must never leak history into that path.
+            self._discard_prepared_handover()
             self.ramp_seconds = duration
             self.ramp_at = None
             self.mode = "hold"
@@ -211,6 +219,7 @@ class G1HumanoidGPTTask(BaseControlTask):
         with self.lock:
             if self.fault_reason:
                 raise G1ControlError(self.fault_reason)
+            self._discard_prepared_handover()
             self.dry_run = enabled
             self.hold_q = self.current_q.copy()
             self.command[:] = 0
@@ -220,11 +229,59 @@ class G1HumanoidGPTTask(BaseControlTask):
         with self.lock:
             if self.fault_reason:
                 return False
+            self._discard_prepared_handover()
             self.mode = "hold"
             self.phase = "unarmed"
             self.hold_q = self.current_q.copy()
             self.command[:] = 0
             return True
+
+    def prepare_stationary_handover(
+        self, history: PublishedControlHistory, reference_qpos: list[float], t_now: float
+    ) -> int:
+        """Prime an unarmed candidate from published feedback without activating it.
+
+        The coordinator must supply and qualify a stationary incoming reference
+        in HGPT's local XY convention, and separately qualify root motion/contact
+        and the actual transfer command. This is preparation only: no ownership,
+        phase, dry-run, lease or stop state changes, and no motor output occurs.
+        It is deliberately absent from the operator command card until runtime
+        transfer is implemented. Normal arm/disarm cancels this preparation.
+        """
+        with self.lock:
+            if not self.active or self.phase != "unarmed" or not self.dry_run or self.fault_reason:
+                raise G1ControlError("Prepare only an unarmed dry-run candidate without a fault")
+            if self.tracker is None:
+                raise G1ControlError("Load the candidate before preparing history")
+            self._discard_prepared_handover()
+            reference = Reference.from_qpos(np.asarray(reference_qpos))
+            if np.any(reference.qpos[:2] != 0):
+                raise ValueError("HGPT task handover requires an explicitly local XY reference")
+            if np.any(reference.qpos[7:] < self.lower) or np.any(reference.qpos[7:] > self.upper):
+                raise ValueError("Incoming reference exceeds declared joint limits")
+            frames = history.recent(self.tracker.history_len + 1, t_now)
+            observations = []
+            for previous, frame in pairwise(frames):
+                observations.append(
+                    self.tracker.observation(
+                        np.asarray(frame.q, dtype=np.float32),
+                        np.asarray(frame.dq, dtype=np.float32),
+                        np.asarray(frame.quaternion),
+                        np.asarray(frame.gyro, dtype=np.float32),
+                        reference,
+                        reference,
+                        previous_target=np.asarray(previous.target),
+                    )
+                )
+            self.tracker.prime_history(np.stack(observations), np.asarray(frames[-1].target))
+            self.prepared_handover_at = t_now
+            return self.tracker.history_len
+
+    def _discard_prepared_handover(self) -> None:
+        if self.prepared_handover_at is not None:
+            if self.tracker is not None:
+                self.tracker.reset()
+            self.prepared_handover_at = None
 
     def stop_motion(self) -> None:
         """Stop operator reference movement while retaining policy balance."""
@@ -493,6 +550,7 @@ class G1HumanoidGPTTask(BaseControlTask):
                     raise G1ControlError("Nonfinite whole-body command")
                 target = np.clip(self.hold_q if self.dry_run else target, self.lower, self.upper)
                 self.last_targets = target.tolist()
+                self.last_control_state = state
                 return JointCommandOutput(
                     joint_names=list(G1_JOINT_NAMES),
                     positions=self.last_targets,
