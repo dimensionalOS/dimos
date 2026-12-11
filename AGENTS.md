@@ -14,7 +14,7 @@ If you are a coding agent working on this dimos codebase, our coding agent focus
 - **The person who opens the PR must understand it.** They must be able to explain in their own words what it does and how it fits into the rest of the system (`CONTRIBUTING.md`, `AI_POLICY.md`); if they cannot, it is not ready.
 - **Match the PR to its weight.** Small, safe fixes can go straight to a PR, anything non-trivial maps to an accepted issue first, and core architecture changes start as a discussion. Unscoped PRs may sit unreviewed or be closed.
 - **Test in simulation or replay before hardware.** For a change that can move a robot, the PR says which robot and firmware it ran on and what happened, or that it was not tested on hardware.
-- **Run `uv run pytest` and pre-commit locally before pushing** (see Testing and Pre-commit & Code Style). Each push starts about an hour of CI, so a failure CI finds costs another hour.
+- **Run `uv run pytest` and pre-commit before pushing.** Every push triggers about an hour of CI.
 
 Adding a robot arm: follow `docs/capabilities/manipulation/adding_a_custom_arm.md`.
 
@@ -28,9 +28,11 @@ bash scripts/install.sh --mode dev --project-dir . --dry-run
 
 # Set up the current checkout, including test and lint dependencies
 bash scripts/install.sh --mode dev --project-dir .
-# With no terminal it stops ("no terminal available"). --non-interactive takes every default, including
-# apt or brew system packages (Nix on other Linux distributions), Linux sysctl and memlock limits, a 60 s Go2 replay
-bash scripts/install.sh --mode dev --project-dir . --non-interactive --no-sysctl --skip-tests  # skip the last two
+
+# Without a terminal the command above stops ("no terminal available"). --non-interactive takes every
+# default, including apt or brew system packages (Nix on other Linux distributions), Linux sysctl and
+# memlock limits, and a 60 s Go2 replay. --no-sysctl and --skip-tests leave out the last two.
+bash scripts/install.sh --mode dev --project-dir . --non-interactive --no-sysctl --skip-tests
 
 # List all runnable blueprints
 dimos list
@@ -191,7 +193,7 @@ class Doubler(Module):
 ```
 
 - `async def handle_<input>` is subscribed when the module starts and disposed when it stops. While it runs, newer messages replace the pending one, so a slow handler skips messages. A plain `def handle_<input>` raises `TypeError` at start.
-- For a synchronous callback, subscribe yourself and register the returned unsubscribe function so `stop()` disposes it: `self.register_disposable(Disposable(self.number.subscribe(callback)))`, with `Disposable` from `reactivex.disposable`.
+- For a synchronous callback, subscribe in `start()` and register the unsubscribe function so `stop()` disposes it: `self.register_disposable(Disposable(self.number.subscribe(callback)))`, with `Disposable` from `reactivex.disposable`.
 - **Keep `@rpc` on an override of `start()` or `stop()`, and call `super()`.** Without `@rpc` the module's `start()` fails at deploy time (`dimos/codebase_checks/test_rpc_overrides.py` catches it), and without `super().start()` no `handle_<input>` is bound.
 
 ### Blueprints
@@ -207,7 +209,7 @@ from dimos.core.coordination.blueprints import autoconnect
 my_blueprint = autoconnect(Doubler.blueprint())
 ```
 
-**Keep blueprint imports free of downloads, device connections and model loading.** That work would also run on `dimos run <blueprint> --help` and in `dimos/robot/test_all_blueprints.py`, which imports every registered blueprint.
+**Do no work at import time in a blueprint file: no subprocesses, viewers, model parsing or network.** The import also runs on `dimos run <blueprint> --help` and in `dimos/robot/test_all_blueprints.py`, which loads every registered blueprint.
 
 To run a blueprint directly from Python:
 
@@ -255,7 +257,7 @@ Every `GlobalConfig` field is a CLI flag: `--robot-ip`, `--simulation [mujoco|di
 | `dimos restart [--force]` | Stop + re-exec with original args |
 | `dimos list` | List all non-demo blueprints |
 | `dimos show-config` | Print resolved GlobalConfig values |
-| `dimos cache clean [--yes] [--force]` | Remove DimOS caches; preserve robot Git work unless forced |
+| `dimos cache clean [--yes] [--force]` | Remove dimOS caches; preserve robot Git work unless forced |
 | `dimos log [-f] [-n N] [--json] [-r <run-id>]` | View per-run logs |
 | `dimos graph <blueprint> [--rpc]` | Render the blueprint's modules and streams to `<blueprint>.svg`; `--rpc` adds RPC links |
 | `dimos spy` | Topics, rates and sizes across all transports |
@@ -278,7 +280,8 @@ Run registry: `~/.local/state/dimos/runs/<run-id>.json`
 
 - `@rpc` alone: callable via RPC, not exposed to LLM
 - `@skill`: implies `@rpc` AND exposes method to the LLM as a tool. **Do not stack both.**
-- `@skill(uses=["movement"])`: capabilities are exclusive, so the MCP server makes another skill that needs `"movement"` wait or refuses it. `lifecycle="background"` is for a skill that returns while its work continues: it must call `start_tool` and `stop_tool`, or its capabilities stay held and every other skill that needs them is refused.
+- `@skill(uses=["movement"])`: capabilities are exclusive. While one skill holds `"movement"`, the MCP server makes another skill that needs it wait, or refuses the call.
+- `@skill(uses=[...], lifecycle="background")`: for a skill that returns while its work continues. It must call `start_tool` and later `stop_tool`, or its capabilities stay held and every other skill that needs them is refused.
 
 #### Schema generation rules
 
@@ -411,14 +414,15 @@ Pre-commit runs on `git commit` once the hooks are installed with `pre-commit in
 **Always activate the venv before committing:** `source .venv/bin/activate`
 
 Code style rules:
-- Imports at top of file. No inline imports unless circular dependency, or a heavy or optional dependency (say which in a comment). Import `cv2`, `open3d` and `rerun` inside the function that uses them, or under `if TYPE_CHECKING:` for annotations: they load native libraries into every process that imports the module, and `dimos/codebase_checks/test_inline_heavy_imports.py` fails on a module-level import.
+- Imports at top of file. No inline imports unless circular dependency, or a heavy or optional dependency (say which in a comment).
 - Use `requests` for HTTP (not `urllib`). Use `Any` (not `object`) for JSON values.
+- Import `cv2`, `open3d` and `rerun` inside the function that uses them, or under `if TYPE_CHECKING:` for annotations. At module level they load a native library into every process that imports the module, including workers that never use it.
 - No `__init__.py` in `dimos/` subpackages (the root `dimos/__init__.py` is the only one): they pull in imports nobody asked for.
-- Import each name from the module that defines it, not from one that re-exports it: pre-commit's `ruff check --fix` deletes an import that its own module does not use. Mark a deliberate re-export with `# noqa: F401` or `from x import Y as Y`.
+- Import each name from the module that defines it, not from one that re-imports it. A deliberate re-export needs `# noqa: F401` or `from x import Y as Y`; without one, pre-commit's `ruff check --fix` deletes it as unused.
 - No `__all__`: nothing here uses `from x import *`, so the list serves no purpose.
 - Log with `logger = setup_logger()` from `dimos.utils.logging_config`, not `logging.getLogger`: a `logging.getLogger` logger has no handler, so its records never reach the run log that `dimos log` reads.
 - No section-banner comments such as `# ==========` or `# --- Setup ---` in Python, YAML or Dockerfiles: if a file needs sections, the sections should be files.
-- The default `uv run pytest` fails on the five rules above through the tests in `dimos/codebase_checks/`; that folder has the rest, such as no bare `_ = ...` assignments and no `__new__` calls in tests.
+- `uv run pytest` fails on the six rules above through the tests in `dimos/codebase_checks/`. That folder has the rest, such as no bare `_ = ...` assignments and no `__new__` calls in tests.
 - Prefix manual test scripts with `demo_` to exclude from pytest collection.
 - Don't hardcode ports/URLs — use the owning module's configuration and shared constants.
 - Type annotations required. Mypy strict mode.
