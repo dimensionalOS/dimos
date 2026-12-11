@@ -22,33 +22,8 @@ from structlog.testing import capture_logs
 from dimos.core.coordination.test_worker import SimpleModule
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.global_config import GlobalConfig
-from dimos.core.module import ModuleConfig
 from dimos.core.resource_monitor.monitor import StatsMonitor
 from dimos.protocol.encode.cbor import decode, encode
-
-
-class LongStartupConfig(ModuleConfig):
-    rpc_timeouts: dict[str, float] = {"start": 1200.0, "get_counter": 300.0}
-
-
-class LongStartupModule(SimpleModule):
-    config: LongStartupConfig
-
-
-@pytest.mark.parametrize("override", [False, True])
-def test_module_timeouts_reach_callers_and_injected_proxies(override: bool) -> None:
-    config = GlobalConfig(n_workers=1, viewer="none")
-    kwargs = {"rpc_timeouts": {"get_counter": 600.0}} if override else {}
-    manager = WorkerManagerPython(g=config)
-    with ExitStack() as cleanup:
-        cleanup.callback(manager.stop)
-        proxy = manager.deploy(LongStartupModule, config, kwargs)
-        cleanup.callback(proxy.stop_rpc_client)
-        restored = decode(encode(proxy))
-        cleanup.callback(restored.stop_rpc_client)
-        for caller in (proxy, restored):
-            assert caller.rpc.rpc_timeouts["get_counter"] == (600.0 if override else 300.0)
-            assert caller.get_counter() == 0
 
 
 @pytest.fixture

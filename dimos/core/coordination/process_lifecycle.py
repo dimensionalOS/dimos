@@ -28,7 +28,6 @@ the sweep so workers and grandchildren cannot survive as orphans.
 from __future__ import annotations
 
 from collections.abc import Iterable
-import ctypes
 import os
 import subprocess
 import sys
@@ -41,44 +40,6 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 DIMOS_RUN_ID_ENV = "DIMOS_RUN_ID"
-
-
-def configure_process_scheduling() -> None:
-    """Use ordinary application scheduling for macOS runtime processes.
-
-    Darwin's task category is not inherited across process creation. Leaving
-    daemon/worker children unspecified can coalesce a 20 ms control timer by
-    hundreds of milliseconds. This is the category used by ``taskpolicy -a``,
-    not realtime priority; explicit caller-assigned categories are preserved.
-    """
-    if sys.platform != "darwin":
-        return
-    system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-    task = ctypes.c_uint.in_dll(system, "mach_task_self_").value
-    system.task_policy_get.argtypes = [
-        ctypes.c_uint,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_int),
-        ctypes.POINTER(ctypes.c_uint),
-        ctypes.POINTER(ctypes.c_int),
-    ]
-    system.task_policy_set.argtypes = [
-        ctypes.c_uint,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_int),
-        ctypes.c_uint,
-    ]
-    role, count, default = ctypes.c_int(), ctypes.c_uint(1), ctypes.c_int()
-    # mach/task_policy.h: TASK_CATEGORY_POLICY=1, TASK_UNSPECIFIED=0,
-    # TASK_DEFAULT_APPLICATION=7, TASK_CATEGORY_POLICY_COUNT=1.
-    result = system.task_policy_get(
-        task, 1, ctypes.byref(role), ctypes.byref(count), ctypes.byref(default)
-    )
-    if result == 0 and role.value == 0:
-        role.value = 7
-        result = system.task_policy_set(task, 1, ctypes.byref(role), 1)
-    if result != 0:
-        logger.warning("Could not configure macOS runtime scheduling", kernel_result=result)
 
 
 def _iter_matching_processes(

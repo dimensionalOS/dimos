@@ -34,37 +34,6 @@ from dimos.core.coordination.process_lifecycle import (
 from dimos.utils.testing.waiting import wait_until
 
 
-def test_scheduling_category_is_initialized_in_a_child_and_preserves_explicit_roles() -> None:
-    # Check the real kernel category in a child, without changing pytest's role.
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            """
-import ctypes
-import sys
-from dimos.core.coordination.process_lifecycle import configure_process_scheduling
-configure_process_scheduling()
-configure_process_scheduling()
-if sys.platform == "darwin":
-    system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-    task = ctypes.c_uint.in_dll(system, "mach_task_self_").value
-    role, count, default = ctypes.c_int(), ctypes.c_uint(1), ctypes.c_int()
-    def read_role():
-        assert system.task_policy_get(task, 1, ctypes.byref(role), ctypes.byref(count), ctypes.byref(default)) == 0
-        return role.value
-    assert read_role() == 7
-    role.value = 2
-    assert system.task_policy_set(task, 1, ctypes.byref(role), 1) == 0
-    configure_process_scheduling()
-    assert read_role() == 2
-""",
-        ],
-        check=True,
-        timeout=30,
-    )
-
-
 def _wait_gone(proc: subprocess.Popen, timeout: float = 3.0) -> bool:
     try:
         proc.wait(timeout=timeout)

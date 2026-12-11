@@ -35,7 +35,6 @@ from dimos_lcm.world_msgs import (
 )
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
@@ -44,11 +43,10 @@ from dimos.core.coordination.blueprints import (
     MetaBlueprint,
 )
 from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
+from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUTS
 from dimos.robot.assets.model import UsdModel
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger
@@ -512,24 +510,9 @@ class Backend(Protocol):
     def close(self) -> None: ...
 
 
-class SimWorldConfig(ModuleConfig):
-    # These RPCs either build the world or wait for that build. A cold USD scene
-    # can exceed an ordinary RPC's deadline; all three need the startup budget.
-    rpc_timeouts: dict[str, float] = Field(
-        default_factory=lambda: {
-            **DEFAULT_RPC_TIMEOUTS,
-            **dict.fromkeys(
-                ("on_system_modules", "get_world_usd", "snapshot"),
-                DEFAULT_RPC_TIMEOUTS["start"],
-            ),
-        }
-    )
-
-
 class SimWorld(Module):
     """A physics backend's module: builds its backend from the running hardware, steps it, publishes it and applies the actions sent to it."""
 
-    config: SimWorldConfig
     world_actions: In[WorldAction]
     world_observations: Out[WorldObservations]
 

@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, get_type_hints
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from dimos.core.coordination.python_worker import PythonWorker
@@ -125,14 +125,7 @@ class WorkerManagerPython:
         alias = kwargs.get("rpc_name") or instance_name
         rpc_name = prefix + alias.removeprefix(prefix).lstrip("/")
         actor = worker.deploy_module(module_class, global_config, {**kwargs, "rpc_name": rpc_name})
-        fields = get_type_hints(module_class)["config"].model_fields
-        timeouts = {
-            key: kwargs[key]
-            if key in kwargs
-            else fields[key].get_default(call_default_factory=True)
-            for key in ("rpc_timeouts", "default_rpc_timeout")
-        }
-        return RPCClient(actor, module_class, rpc_name, instance_name=instance_name, **timeouts)
+        return RPCClient(actor, module_class, rpc_name, instance_name=instance_name)
 
     def undeploy(self, proxy: ModuleProxyProtocol) -> None:
         """Undeploy a module and shut down its worker if it is now empty."""
