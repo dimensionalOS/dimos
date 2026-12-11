@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from dimos.cloud import preview
-from dimos.cloud.constants import PREVIEW_SCALE
+from dimos.cloud.constants import PREVIEW_SCALE, TIMELAPSE_FPS
 from dimos.memory.store.base import Store
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -298,6 +298,19 @@ def test_a_video_camera_makes_a_timelapse(tmp_path: Path, format: str) -> None:
     assert meta is not None and meta["type"] == "video/mp4"
     assert meta["bytes"] == out.stat().st_size > 0
     assert meta["speed"] == 1.0
+
+
+def test_a_timelapse_that_starts_between_keyframes_says_its_real_duration(tmp_path: Path) -> None:
+    import av
+
+    packets = video_frames(12)[1:]  # decoding resumes at the next keyframe
+    out = tmp_path / "t.mp4"
+    meta = preview.timelapse(store(front_camera=packets), out)
+    assert meta is not None
+    with av.open(str(out)) as clip:
+        frames = sum(1 for _ in clip.decode(video=0))
+    assert meta["duration_s"] == pytest.approx(frames / TIMELAPSE_FPS, abs=1e-3)
+    assert meta["duration_s"] < packets[-1][0] - packets[0][0]
 
 
 def test_a_go2_h264_camera_is_decoded_too() -> None:
