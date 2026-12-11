@@ -39,6 +39,7 @@ from dimos.msgs.raw.std_msgs.UInt32MultiArray import UInt32MultiArray
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32
+from dimos.packages.m20.usd import M20_MOUNTS, airy_frame
 
 # What the MCU holds before any request: basic_server's DevEnable defaults (front/back pairs are back | front << 16)
 VENDOR_POWER_ON_STATE = {
@@ -92,9 +93,12 @@ class M20CtrlMcuConfig(NativeModuleConfig):
     exclusive_with: list[str] = Field(default_factory=lambda: ["ctrlmcu_node"])
     # The switch state before any request; a one-lidar request takes the other lidar's half from it.
     power_on_state: dict[str, int] = Field(default_factory=lambda: dict(VENDOR_POWER_ON_STATE))
-    # Which half of lidar_power each lidar is (frame_id -> "front" | "rear").
+    # Which half of lidar_power each lidar is (its sweeps' frame_id -> "front" | "rear").
     lidar_frames: dict[str, str] = Field(
-        default_factory=lambda: {"front_lidar": "front", "rear_lidar": "rear"}
+        default_factory=lambda: {
+            airy_frame(M20_MOUNTS.front_lidar): "front",
+            airy_frame(M20_MOUNTS.rear_lidar): "rear",
+        }
     )
     # Seconds a power-cycled lidar stays off; a guess (no vendor code power-cycles a lidar), long past any brown-out
     lidar_power_cycle_off_s: float = Field(default=3.0, ge=0)

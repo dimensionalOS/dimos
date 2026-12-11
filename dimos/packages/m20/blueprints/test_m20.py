@@ -53,6 +53,7 @@ from dimos.packages.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.packages.m20.sim.body import M20BodySim
 from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
 from dimos.packages.m20.sim.walker import M20Walker
+from dimos.packages.m20.usd import M20_MOUNTS
 from dimos.sim2.airy import AirySim
 from dimos.sim2.sim_slam import SimSlam
 from dimos.sim2.yesense import YesenseImuSim
@@ -69,7 +70,7 @@ _HOSTS = (
         host_id="nos", name="nos", tags={"board": "nos"}, revision=_REVISION, active_run_ids=()
     ),
 )
-_AOS_DRIVERS = {"m20controller", "yesenseimu", "rockchiph264cameras", "m20ctrlmcu"}
+_AOS_DRIVERS = {"m20controller", "imu/yesenseimu", "cameras/rockchiph264cameras", "m20ctrlmcu"}
 # one driver per Airy reads the multicast on NOS, dimSLAM and the dock detector beside them on the same raw sweeps
 _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
 _NOS_DRIVERS = _NOS_LIDARS | {"dimslam", "m20dockdetector"}
@@ -126,11 +127,18 @@ def test_dimslam_runs_on_nos_reads_the_raw_sweeps_and_the_map_reads_its_deskewed
     assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
 
 
-def test_exactly_two_airys_each_publishing_its_mount() -> None:
+def test_exactly_two_airys_each_on_its_mount() -> None:
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     assert {name for name in atoms if name.endswith("/airy")} == _NOS_LIDARS
     for name in _NOS_LIDARS:
-        assert atoms[name].kwargs["mount_parent_frame_id"] == "base_link"
+        assert atoms[name].kwargs["attached_to"] == name.partition("/")[0]
+    assert {getattr(M20_MOUNTS, f"{side}_lidar").name for side in ("front", "rear")} == {
+        name.partition("/")[0] for name in _NOS_LIDARS
+    }
+
+
+def _lidar_frames(atoms: dict[str, BlueprintAtom], role: str = "lidar_link") -> set[str]:
+    return {Airy.frame_ids_of(atoms[name])[role] for name in _NOS_LIDARS}
 
 
 def _topic(blueprint: Blueprint, module: str, stream: str) -> object:
@@ -156,12 +164,18 @@ def test_both_lidars_publish_raw_sweeps_onto_one_stream() -> None:
         )
         assert _topic(blueprint, lidar, "tf") == "tf"
         assert not any(key.startswith("body_filter") for key in atoms[lidar].kwargs)
-    assert {atoms[name].kwargs["frame_id"] for name in _NOS_LIDARS} == {"front_lidar", "rear_lidar"}
+    assert _lidar_frames(atoms) == {"front_lidar/lidar_link", "rear_lidar/lidar_link"}
     # dimSLAM cuts the body: no separate filter
     assert "urdfmanagerpointclearing" not in atoms
     streams = stream_name_types(blueprint)
     assert {("lidar", PointCloud2), ("lidar_imu", Imu), ("tf", TFMessage)} <= streams
-    assert not any(name.startswith(("front_lidar", "rear_lidar")) for name, _ in streams)
+    # only what a HardwareModule answers in its own namespace stays in the lidar's
+    own = {"hardware_file_request", "hardware_file_response", "tf_static"}
+    assert {
+        name.partition("/")[2]
+        for name, _ in streams
+        if name.startswith(("front_lidar/", "rear_lidar/"))
+    } == own
 
 
 def test_the_controller_serves_viewers_the_usd_with_no_urdf() -> None:
@@ -214,9 +228,8 @@ def test_dimslam_keeps_its_own_lidar_and_imu_frames() -> None:
     slam = atoms["dimslam"].kwargs
     expected = m20_dim_slam().blueprints[0].kwargs
     assert (slam["lidars"], slam["imus"]) == (expected["lidars"], expected["imus"])
-    lidar_frames = {atoms[name].kwargs["imu_frame_id"] for name in _NOS_LIDARS}
-    assert {imu.frame_id for imu in slam["imus"]} <= lidar_frames
-    assert {lidar.frame_id for lidar in slam["lidars"]} == lidar_frames
+    assert {imu.frame_id for imu in slam["imus"]} <= _lidar_frames(atoms, "imu_link")
+    assert {lidar.frame_id for lidar in slam["lidars"]} == _lidar_frames(atoms)
 
 
 def test_navigation_and_relocalization_match_m20() -> None:
@@ -252,7 +265,8 @@ def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_i
     """A Host validates each module's config when it starts the fragment; nothing the blueprint sets may fail there."""
     for atom in _solid().active_blueprints:
         config_type = typing.get_type_hints(atom.module)["config"]
-        config_type(**{key: value for key, value in atom.kwargs.items() if key != "instance_name"})
+        # as the Host builds it: under its instance name, which mounted hardware checks its mount against
+        config_type(**{**atom.kwargs, "instance_name": atom.name})
 
 
 def test_the_controller_walks_on_cmd_vel_and_never_sends_gains() -> None:
@@ -267,29 +281,17 @@ def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars()
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     m20_atoms = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
     assert atoms["raytracingvoxelmap"].kwargs["emit_every"] == 1
-    lidar_frames = {
-        atoms[name].kwargs["frame_id"] for name in ("front_lidar/airy", "rear_lidar/airy")
-    }
-    assert set(atoms["premapmodule"].kwargs["attempt_after_frames"]) == lidar_frames
+    assert set(atoms["premapmodule"].kwargs["attempt_after_frames"]) == _lidar_frames(atoms)
     assert atoms["premapmodule"].kwargs["attempt_every_sweeps"] == 10
     assert m20_atoms["premapmodule"].kwargs["attempt_after_frames"] == []
 
 
-def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
-    (atom,) = (a for a in _solid().active_blueprints if a.name == "rockchiph264cameras")
-    config = RockchipH264CamerasConfig(
-        **{k: v for k, v in atom.kwargs.items() if k != "instance_name"}
-    )
+def test_the_cameras_get_the_m20s_devices_mount_and_focal_length() -> None:
+    (atom,) = (a for a in _solid().active_blueprints if a.name == "cameras/rockchiph264cameras")
+    config = RockchipH264CamerasConfig(**{**atom.kwargs, "instance_name": atom.name})
     assert (config.front_device, config.rear_device) == ("/dev/video0", "/dev/video2")
-    assert (config.front_camera_xyz, config.rear_camera_xyz) == (
-        (0.37646, 0.0, 0.03738),
-        (-0.37646, 0.0, 0.03738),
-    )
-    assert (config.front_camera_yaw_rad, config.rear_camera_yaw_rad, config.focal_length_px) == (
-        0.0,
-        math.pi,
-        607.0,
-    )
+    assert config.attached_to == M20_MOUNTS.cameras.name
+    assert config.focal_length_px == 607.0
     assert (config.width, config.height, config.fps, config.bitrate_bps, config.deskew) == (
         1920,
         1080,
@@ -302,13 +304,9 @@ def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
 
 
 def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
-    (atom,) = (a for a in _solid().active_blueprints if a.name == "yesenseimu")
-    config = YesenseImuConfig(**{k: v for k, v in atom.kwargs.items() if k != "instance_name"})
-    assert (config.device, config.frame_id, config.imu_xyz) == (
-        "/dev/ttyS9",
-        "imu_link",
-        (0.0632, -0.0268, -0.0435),
-    )
+    (atom,) = (a for a in _solid().active_blueprints if a.name == "imu/yesenseimu")
+    config = YesenseImuConfig(**{**atom.kwargs, "instance_name": atom.name})
+    assert (config.device, config.attached_to) == ("/dev/ttyS9", M20_MOUNTS.imu.name)
     assert config.mount_rpy_rad == (math.pi / 2, 0.0, 0.0)
     # yesense_node's read: one 49-byte frame per 'Y' 'S' sync through syscall 0x1cb, not 256-byte chunks
     assert (config.read_syscall, config.frame_sync_bytes) == (0x1CB, 0x31)

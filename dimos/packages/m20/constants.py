@@ -47,8 +47,6 @@ REAR_LIDAR_XYZ_M = (-0.32028, 0.0, -0.013)
 # Lidar mounts (roll, pitch, yaw) from the vendor driver's node_driver/config/config.yaml: x up, the spin axis out its end.
 FRONT_LIDAR_RPY = (0.0, -math.pi / 2, math.pi)
 REAR_LIDAR_RPY = (0.0, -math.pi / 2, 0.0)
-FRONT_LIDAR_FRAME = "front_lidar"
-REAR_LIDAR_FRAME = "rear_lidar"
 
 # The Airys' streams on AOS's eth0 (vendor config.yaml): multicast group, lidar address, MSOP/DIFOP/IMU ports.
 FRONT_LIDAR_GROUP = "224.10.10.201"
@@ -58,9 +56,7 @@ REAR_LIDAR_IP = "10.21.33.202"
 FRONT_LIDAR_PORTS = (6691, 7781, 6681)
 REAR_LIDAR_PORTS = (6692, 7782, 6682)
 
-# The body IMU in base_link: position from the vendor MJCF's imu_site, turn as yesense_node undoes it (+90 deg about x).
-IMU_FRAME = "imu_link"
-IMU_XYZ_M = (0.0632, -0.0268, -0.0435)
+# The body IMU's turn in base_link, which yesense_node undoes (+90 deg about x); its position is m20.usda's imu_site.
 IMU_MOUNT_RPY_RAD = (math.pi / 2, 0.0, 0.0)
 # the M20 Yesense's output frame length (yesense_node's data_proc length)
 YESENSE_FRAME_BYTES = 0x31
