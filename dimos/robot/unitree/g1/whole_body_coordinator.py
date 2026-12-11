@@ -157,6 +157,12 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         age = self._support_clock.age(support.ts, now)
         if age is None or not 0 <= age <= MAX_EVIDENCE_AGE:
             raise ValueError("Support/root capture is missing, stale or ahead of joint feedback")
+        # This qualifier requires simulator and coordinator clocks to agree.
+        # Relative encoder age alone undercounts a backlog delaying both inputs.
+        wall_age = time.time() - support.ts
+        if not 0 <= wall_age <= MAX_EVIDENCE_AGE:
+            raise ValueError("Support/root host-clock age is stale or unsynchronized")
+        age = max(age, wall_age)
         if not 0 <= now - self._support_received <= MAX_EVIDENCE_AGE:
             raise ValueError("Support/root delivery expired")
         imu = state.sensors.readings["g1/imu"]
@@ -318,6 +324,9 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 "support": {
                     "capture_time_s": self._support.ts if self._support else None,
                     "capture_age_ms": age * 1000 if age is not None else None,
+                    "host_capture_age_ms": (time.time() - self._support.ts) * 1000
+                    if self._support
+                    else None,
                     "reason": self._support_reason,
                     "measurement_source": "simulator_truth",
                 },

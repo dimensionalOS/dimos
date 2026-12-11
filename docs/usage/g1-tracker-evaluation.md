@@ -218,8 +218,11 @@ DimSim rejects a request to measure contact forces, which it does not provide.
 Use the generic module viewer's `request_policy_switch` RPC and select its finite
 `candidate` choice. The RPC cannot supply contact evidence. It queues a request;
 inspect `policy_handover_status` for commitment or the rejection reason and capture
-age. Joint and support timestamps must share the simulator clock; delivery time
-alone does not refresh old measurements. The internal `queue_simulator_handover`
+age. Joint and support timestamps must share the simulator clock, and that clock
+must agree with the coordinator host for this simulation qualifier. Both relative
+encoder age and host capture age must be within 40 ms: delaying both streams
+together cannot refresh old evidence. Clock disagreement rejects the request;
+it does not widen the deadline. Delivery time alone does not refresh measurements. The internal `queue_simulator_handover`
 still accepts explicit evidence for isolated evaluators. `TrackingEnvironment`
 can opt into the same measured path with `contact_rate_hz=50`.
 

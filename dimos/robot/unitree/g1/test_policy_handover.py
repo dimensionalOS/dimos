@@ -44,6 +44,7 @@ from dimos.teleop.webxr.controller_types import Buttons
 def rig(mocker, tmp_path):
     clock = mocker.patch("time.perf_counter", return_value=10.0)
     mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
+    mocker.patch("time.time", side_effect=lambda: 1000 + clock.return_value)
     mocker.patch.object(TickLoop, "start")
     mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
     model = tmp_path / "model.onnx"
@@ -395,5 +396,29 @@ def test_operator_rpc_rejects_invalid_support_without_changing_owner(rig, mocker
     result = rig.c.policy_handover_status()
     assert result["state"] == "rejected", result
     assert reason in result["reason"]
+    assert rig.c.get_task("control") is rig.source
+    assert not rig.tracker.run.called
+
+
+def test_delaying_joint_and_support_together_cannot_refresh_capture_age(rig):
+    captured = 1000 + rig.clock.return_value + 0.02
+    rig.clock.return_value += 0.12
+    rig.c.g1_joint_state.transport.publish(
+        JointState(
+            ts=captured,
+            name=G1_JOINT_NAMES,
+            position=DEFAULT_QPOS[7:].tolist(),
+            velocity=[0.0] * 29,
+        )
+    )
+    publish_support(rig, ts=captured)
+    status = rig.c.policy_handover_status()
+    assert status["support"]["capture_age_ms"] == pytest.approx(0)
+    assert status["support"]["host_capture_age_ms"] == pytest.approx(100)
+    rig.c.request_policy_switch("hgpt")
+    tick(rig)
+    result = rig.c.policy_handover_status()
+    assert result["state"] == "rejected"
+    assert "host-clock age" in result["reason"]
     assert rig.c.get_task("control") is rig.source
     assert not rig.tracker.run.called
