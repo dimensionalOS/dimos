@@ -178,6 +178,9 @@ and document their direct invocation. Do not use pytest as a manual script runne
 We have a few markers in use now.
 
 * `self_hosted`: used to mark tests that need the self-hosted runner (LFS, ROS, CUDA, heavy deps).
+* `self_hosted_serial`: like `self_hosted`, but must not run concurrently with other tests (GPU,
+  exclusive hardware/display). CI runs these in a serial step while the rest of the self-hosted
+  suite runs in parallel under xdist.
 * `self_hosted_large`: the end-to-end tests (DimSim, the rest of `dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
 * `web_browser`: the Playwright tests of the cockpit and the web SDK in `dimos/e2e_tests/` (see [Development](/docs/web/development.md#tests)).
 

@@ -108,7 +108,7 @@ def test_rpc_signatures_keep_plain_and_message_types(navigation: Navigation) -> 
     assert decode(encode(navigate_to)) == navigate_to
 
 
-@pytest.mark.self_hosted
+@pytest.mark.self_hosted_serial
 def test_basic_deployment(dimos) -> None:
     robot = dimos.deploy(MockRobotClient)
 

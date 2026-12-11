@@ -178,7 +178,7 @@ class SpyLCMTransport(LCMTransport):
         return wrapped_unsubscribe
 
 
-@pytest.mark.self_hosted
+@pytest.mark.self_hosted_serial
 @pytest.mark.parametrize("subscriber_class", [ClassicSubscriber, RXPYSubscriber])
 def test_subscription(dimos, subscriber_class) -> None:
     robot = dimos.deploy(MockRobotClient)
@@ -252,7 +252,7 @@ def test_get_next(dimos, odometry_publisher) -> None:
             wait_until(lambda: subscriber.active_subscribers() == 0, timeout=5.0)
 
 
-@pytest.mark.self_hosted
+@pytest.mark.self_hosted_serial
 def test_hot_getter(dimos) -> None:
     robot = dimos.deploy(MockRobotClient)
 
