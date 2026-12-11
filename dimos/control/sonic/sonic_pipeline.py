@@ -427,8 +427,10 @@ def _transition_stages(current: int, target: int) -> list[int]:
         if a != b:
             break
         common += 1
-    up = list(reversed(cur_chain[common:-1]))
     down = tgt_chain[common:]
+    # Switching branches climbs back to the last shared rung before descending.
+    start = common - 1 if down and common < len(cur_chain) else common
+    up = list(reversed(cur_chain[start:-1]))
     stages = [*up, *down]
     return stages if stages else [target]
 
@@ -761,6 +763,7 @@ class SonicPipeline:
         """Command-topic planner-flag inverse: True -> pose-topic motion."""
         if use_stream != self._use_stream:
             self._needs_replan = not use_stream
+            self._drop_planner_work(drop_trajectory=not use_stream)
             # Motion-source switch = heading re-anchor (C++ sets
             # reinitialize_heading_ on every motion switch). Without this the
             # next source keeps the previous source's heading delta - after a
@@ -768,6 +771,28 @@ class SonicPipeline:
             # mocap heading and the policy turns instead of tracking.
             self._reset_heading_alignment()
         self._use_stream = bool(use_stream)
+
+    def _drop_planner_work(self, *, drop_trajectory: bool) -> None:
+        """Discard in-flight planner output when the motion source changes.
+
+        A result seeded by the previous source must not re-anchor the heading
+        for the next one. Leaving the stream also drops the stale planner
+        trajectory so the next plan is seeded from the measured state, like
+        startup. A running ONNX call cannot be cancelled: it keeps its
+        deadline and its result is discarded when it finishes."""
+        if drop_trajectory:
+            self._trajectory = None
+            self._traj_frame = 0
+            self._planner_generation_frame = None
+        future = self._planner_future
+        if future is None:
+            return
+        if future.done():
+            self._planner_future = None
+            self._planner_started_at = None
+            self._discard_planner_result = False
+        else:
+            self._discard_planner_result = True
 
     def _reset_heading_alignment(self) -> None:
         self._heading_delta_quat = np.array([1, 0, 0, 0], dtype=np.float64)
@@ -814,6 +839,7 @@ class SonicPipeline:
         self._streamed = motion
         self._streamed_frame = 0
         self._use_stream = True
+        self._drop_planner_work(drop_trajectory=False)
         self._reset_heading_alignment()
 
     def stop_clip(self) -> None:
@@ -824,6 +850,7 @@ class SonicPipeline:
         self._streamed_frame = 0
         self._merger.reset()
         self._needs_replan = True
+        self._drop_planner_work(drop_trajectory=True)
         self._reset_heading_alignment()
 
     def apply_pose_message(self, fields: dict[str, NDArray[Any]]) -> dict[str, Any]:
@@ -874,6 +901,7 @@ class SonicPipeline:
         self._needs_replan = True
         self._reset_heading_alignment()
         self._vx = self._vy = self._yaw_rate = 0.0
+        self._height_cmd = -1.0
         self._last_planned_velocity = (0.0, 0.0, 0.0)
         if (
             self._planner_future is not None
@@ -1150,11 +1178,11 @@ class SonicPipeline:
             self._planner_started_at = None
             self._discard_planner_result = False
             return
-        if self._planner_started_at is not None and (
-            time.perf_counter() - self._planner_started_at >= PLANNER_TIMEOUT_SECONDS
-        ):
-            raise G1ControlError("planner inference timeout")
         if not self._planner_future.done():
+            if self._planner_started_at is not None and (
+                time.perf_counter() - self._planner_started_at >= PLANNER_TIMEOUT_SECONDS
+            ):
+                raise G1ControlError("planner inference timeout")
             return
         try:
             self._apply_planner_result(self._planner_future.result())
