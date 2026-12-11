@@ -1,5 +1,5 @@
 {
   "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#lcm-msgs@0.1.0": "sha256-GGkx4Mn6NYP6KZecmoRLKGWIih/+y8OgNn12DeXX6n8=",
-  "git+https://github.com/dimensionalOS/dimos?rev=f1ec71fc3100b216dc94dcc626a0797b2b62ddbc#dimos-module-macros@0.1.0": "sha256-SbJvpdU1Gx8ilxCENtMEa5xX/7nRNToAXq/JbggAlEg=",
-  "git+https://github.com/dimensionalOS/dimos?rev=f1ec71fc3100b216dc94dcc626a0797b2b62ddbc#dimos-module@0.1.0": "sha256-SbJvpdU1Gx8ilxCENtMEa5xX/7nRNToAXq/JbggAlEg="
+  "git+https://github.com/dimensionalOS/dimos?rev=e3fbaff32c5dfe4f9eba1a892fccf4b849677d95#dimos-module-macros@0.1.0": "sha256-VoBDauRJTT83oL5DJJS/X4nXmM4EvqBy1ZQD0ha66rQ=",
+  "git+https://github.com/dimensionalOS/dimos?rev=e3fbaff32c5dfe4f9eba1a892fccf4b849677d95#dimos-module@0.1.0": "sha256-VoBDauRJTT83oL5DJJS/X4nXmM4EvqBy1ZQD0ha66rQ="
 }
