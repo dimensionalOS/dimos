@@ -148,6 +148,22 @@ def _deploy(rpc: Any, blueprint: Any, descriptors: tuple[HostDescriptor, ...]) -
     )
 
 
+def test_placement_tells_apart_two_hosts_that_share_a_name(mocker: MockerFixture) -> None:
+    mocker.patch("dimos.hosted.deploy.code_revision", return_value="r")
+    rpc = mocker.MagicMock()
+    rpc.call_sync.return_value = (
+        DeploymentStatus("running", "run-1", 1, "/logs", None),
+        mocker.Mock(),
+    )
+    blueprint = autoconnect(
+        Left.blueprint().hosted(host="a"), Right.blueprint().hosted(host="b")
+    ).solidify()
+    twins = (replace(_host("a"), name="ubuntu"), replace(_host("b"), name="ubuntu"))
+
+    with _deploy(rpc, blueprint, twins) as placement:
+        assert placement == {"left": "a", "right": "b"}
+
+
 def test_a_start_is_given_the_hosts_own_limit(mocker: MockerFixture) -> None:
     mocker.patch("dimos.hosted.deploy.code_revision", return_value="r")
     rpc = mocker.MagicMock()

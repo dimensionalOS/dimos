@@ -158,20 +158,19 @@ def _run_hosted(
                 global_overrides=global_overrides,
                 on_log=log_printer(),
             ) as placement:
-                for module, host in sorted(placement.items()):
-                    typer.echo(f"{host:>16}  {module}")
+                host_names = {descriptor.host_id: descriptor.name for descriptor in descriptors}
+                for module, host_id in sorted(placement.items()):
+                    typer.echo(f"{host_names[host_id]:>16}  {module}")
                 typer.echo("Running; Ctrl-C stops every fragment")
                 entry.save()
                 served = None
                 if global_config.serve_coordinator_rpc:
-                    placed = set(placement.values())
                     served = serve_hosted_run_coordinator(
                         rpc,
-                        [
-                            run_coordinator_rpc_name(entry.run_id, d.host_id)
-                            for d in descriptors
-                            if d.name in placed
-                        ],
+                        {
+                            module: run_coordinator_rpc_name(entry.run_id, host_id)
+                            for module, host_id in placement.items()
+                        },
                     )
                 try:
                     stop.wait()

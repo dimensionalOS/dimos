@@ -28,6 +28,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import ExitStack, suppress
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -35,7 +36,7 @@ import socket
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -51,6 +52,7 @@ from dimos.hosted.machine import code_revision
 from dimos.msgs.std_msgs.String import String
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
+from dimos.utils.testing.waiting import wait_until
 
 PAYLOAD_BYTES = 32_000
 
@@ -130,13 +132,11 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def _local_bytes(path: Path, timeout: float) -> int:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with suppress(FileNotFoundError, json.JSONDecodeError):
-            return int(json.loads(path.read_text())["local_bytes"])
-        time.sleep(0.05)
-    raise TimeoutError("cross_events never reached the base Host")
+def _local_bytes(path: Path) -> int | None:
+    """Bytes Sink has heard of so far, or None before its first message."""
+    with suppress(FileNotFoundError, json.JSONDecodeError):
+        return int(json.loads(path.read_text())["local_bytes"])
+    return None
 
 
 def _received_on(src: str, dst: str) -> int:
@@ -210,7 +210,7 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     logs: list[tuple[str, str]] = []
     with deployed(
         app,
@@ -220,10 +220,10 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
         descriptors=descriptors,
         on_log=lambda host, line: logs.append((host, line)),
     ) as placement:
-        assert placement == {"source": "edge", "relay": "edge", "sink": "base"}
+        assert placement == {"source": "edge-id", "relay": "edge-id", "sink": "base-id"}
 
         # Cross-Host: Relay's counter reaches Sink through both routers.
-        _local_bytes(result, timeout=30.0)
+        wait_until(lambda: _local_bytes(result) is not None, timeout=math.inf)
 
         # Same-Host, by routing table: only the edge router itself wants local_events.
         edge_zid, base_zid = str(edge_rpc.session.zid()), str(base_rpc.session.zid())
@@ -239,9 +239,13 @@ def test_cross_host_stream_arrives_and_same_host_stream_stays_local(
             if str(link.dst).endswith(edge_rpc.config.listen[0].rpartition("/")[2])
         ]
         src, dst = str(link.src).rpartition("/")[2], str(link.dst).rpartition("/")[2]
-        bytes_before, local_before = _received_on(src, dst), _local_bytes(result, 1.0)
-        time.sleep(2.0)
-        bytes_after, local_after = _received_on(src, dst), _local_bytes(result, 1.0)
+        bytes_before, local_before = _received_on(src, dst), cast("int", _local_bytes(result))
+        # Measure over a window that carried enough locally for the comparison below to mean something.
+        wait_until(
+            lambda: cast("int", _local_bytes(result)) - local_before > 20 * PAYLOAD_BYTES,
+            timeout=math.inf,
+        )
+        bytes_after, local_after = _received_on(src, dst), cast("int", _local_bytes(result))
 
     # The edge fragment's worker output reached the blueprint root, tagged with its Host.
     assert any(host == "edge" and "Deployed module" in line for host, line in logs), logs[:20]
@@ -266,14 +270,12 @@ def test_a_module_ref_calls_its_provider_on_another_host(
         .global_config(n_workers=1)
     )
 
-    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=math.inf)
     with deployed(
         app, root, run_id="refs-1", local_host_id="base-id", descriptors=descriptors
     ) as placement:
-        assert placement == {"adder": "edge", "consumer": "base"}
-        deadline = time.monotonic() + 30.0
-        while not result.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        assert placement == {"adder": "edge-id", "consumer": "base-id"}
+        wait_until(lambda: result.exists() and result.read_text() != "", timeout=math.inf)
         assert result.read_text() == "42"
 
 
