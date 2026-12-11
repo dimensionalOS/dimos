@@ -193,6 +193,24 @@ def test_feedback_expiry_during_inference_cannot_publish_or_resume(coordinator):
     assert len(sent) == before
 
 
+def test_stale_imu_reports_port_age_without_running_inference(coordinator):
+    c, sent, clock, tracker, _ = coordinator
+    clock.return_value = 10.19
+    c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+    )
+    clock.return_value = 10.21
+    before = len(sent)
+    c._tick_loop._tick()
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert status["fault_reason"] == "G1 feedback expired"
+    assert status["fault_diagnostics"]["feedback_age_ms"] == pytest.approx(
+        {"joint_state": 20.0, "imu": 210.0}
+    )
+    tracker.run.assert_not_called()
+    assert len(sent) == before
+
+
 def test_switching_out_of_clip_releases_reference_ownership(coordinator, tmp_path):
     c, _, _, _, _ = coordinator
     directory = tmp_path / "storage/test"

@@ -111,6 +111,8 @@ class G1HumanoidGPTTask(BaseControlTask):
         self.clip_step = 0
         self.clip_name: str | None = None
         self.last_inference_ms = 0.0
+        self.last_inference_cpu_ms = 0.0
+        self.fault_diagnostics: dict[str, Any] | None = None
         self.last_targets: list[float] | None = None
         bounds = [connection.position_limit(name) for name in G1_JOINT_NAMES]
         self.lower = np.array([b.lo if b.lo is not None else -np.inf for b in bounds])
@@ -397,6 +399,7 @@ class G1HumanoidGPTTask(BaseControlTask):
                         self.previous_reference = None
                 else:
                     started = time.perf_counter()
+                    cpu_started = time.thread_time()
                     if self.mode == "walk":
                         assert self.walker is not None
                         command = (
@@ -447,6 +450,7 @@ class G1HumanoidGPTTask(BaseControlTask):
                         )
                         self.previous_reference = new_ref
                     self.last_inference_ms = (time.perf_counter() - started) * 1000
+                    self.last_inference_cpu_ms = (time.thread_time() - cpu_started) * 1000
                 if not self.connection.ready_for_control():
                     raise G1ControlError("G1 feedback expired during inference")
                 if not np.isfinite(target).all():
@@ -461,7 +465,14 @@ class G1HumanoidGPTTask(BaseControlTask):
                     mode=ControlMode.SERVO_POSITION,
                 )
             except Exception as error:
-                logger.exception("Humanoid-GPT control fault")
+                self.fault_diagnostics = {
+                    "feedback_age_ms": {
+                        port: age * 1000 for port, age in self.connection.reading_ages().items()
+                    },
+                    "inference_ms": self.last_inference_ms,
+                    "inference_cpu_ms": self.last_inference_cpu_ms,
+                }
+                logger.exception("Humanoid-GPT control fault", **self.fault_diagnostics)
                 self.latch_fault(str(error))
                 return None
 
@@ -477,6 +488,8 @@ class G1HumanoidGPTTask(BaseControlTask):
                 "reason": self.reason,
                 "tracker": self.config.tracker,
                 "inference_ms": self.last_inference_ms,
+                "inference_cpu_ms": self.last_inference_cpu_ms,
+                "fault_diagnostics": self.fault_diagnostics,
                 "clip": self.clip_name,
                 "tracking_paused": self.tracking_paused,
                 "three_point": self.points.status(time.perf_counter()),
