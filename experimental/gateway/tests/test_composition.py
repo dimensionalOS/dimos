@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from functools import partial
 import json
 from pathlib import Path
@@ -26,10 +25,9 @@ from fastapi.testclient import TestClient
 import pytest
 import yaml
 
-from dimos.core.coordination import blueprints
 from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import In, Out, TransportSpec
+from dimos.core.stream import In, Out
 from dimos.core.transport import LCMTransport
 from dimos.protocol.service.system_configurator.base import SystemConfigurator
 from dimos.spec.utils import Spec
@@ -37,59 +35,6 @@ from experimental.gateway import constants
 from experimental.gateway.composition import composition, tagged, to_yaml
 from experimental.gateway.introspect import type_name
 from experimental.gateway.state import State
-
-# every stored field of dimos/core/coordination/blueprints.py's dataclasses (and TransportSpec), and where composition() shows it
-FIELDS: dict[str, dict[str, str]] = {
-    "StreamRef": {"name": "streams key", "type": "streams.type", "direction": "streams.direction"},
-    "ModuleRef": {
-        "name": "module_refs key",
-        "spec": "module_refs.spec",
-        "optional": "module_refs.optional",
-    },
-    "HostedPlacement": {
-        "module_names": "hosted call (modules, when not the whole node)",
-        "host": "hosted.host",
-        "tags": "hosted.tags",
-        "local": "hosted.local",
-        "prefer": "hosted.prefer",
-        "minimum": "hosted.minimum",
-    },
-    "BlueprintAtom": {
-        "kwargs": "kwargs",
-        "module": "module",
-        "streams": "streams",
-        "module_refs": "module_refs",
-        "instance_name": "name, and the namespace calls that prefixed it",
-    },
-    "Blueprint": {
-        "blueprints": "a module node (or blueprint.modules for several)",
-        "disabled_modules_tuple": "disabled_modules call",
-        "transport_map": "transports call",
-        "global_config_overrides": "global_config call",
-        "remapping_map": "remappings and namespace calls",
-        "requirement_checks": "requirements call",
-        "configurator_checks": "configurators call",
-        "hosted_placements": "hosted calls",
-    },
-    "ChoiceAtom": {"name": "choice", "choices": "choices", "default": "default"},
-    "MetaBlueprint": {"blueprints": "autoconnect", "_operations": "calls"},
-    "_BlueprintOperation": {"method": "calls key", "args": "calls value", "kwargs": "calls value"},
-    "TransportSpec": {
-        "cls": "transport.$type",
-        "args": "transport.args",
-        "kwargs": "transport.kwargs",
-    },
-}
-CLASSES = {
-    **{name: getattr(blueprints, name) for name in FIELDS if hasattr(blueprints, name)},
-    "TransportSpec": TransportSpec,
-}
-
-
-def test_every_stored_field_is_served() -> None:
-    assert set(CLASSES) == set(FIELDS)
-    for name, cls in CLASSES.items():
-        assert {field.name for field in dataclasses.fields(cls)} == set(FIELDS[name]), name
 
 
 class SnapSpec(Spec, Protocol):

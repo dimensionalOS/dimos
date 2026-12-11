@@ -35,8 +35,8 @@ from experimental.gateway.composition import composition, to_yaml
 
 # the dimos-react release whose resolver this checks; DIMOS_REACT_DIR=<a checkout> checks that one instead
 DIMOS_REACT_TAG = "v0.3.23"
-# the YAML reader Desktop and the app parse composition_yaml with
-YAML_VERSION = "2.9.1"
+# the yaml package range Desktop's app declares (dimos-react has no YAML reader); DIMOS_YAML_VERSION=<version> checks another
+YAML_VERSION = os.environ.get("DIMOS_YAML_VERSION", "^2.9.1")
 
 RUNNER = """
 import { parse } from "npm:yaml@YAML_VERSION"
