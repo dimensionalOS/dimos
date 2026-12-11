@@ -18,6 +18,7 @@ import ast
 from pathlib import Path
 import re
 
+from dimos.codebase_checks.import_paths import module_name, resolve_from
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 DIMOS_DIR = DIMOS_PROJECT_ROOT / "dimos"
@@ -37,24 +38,6 @@ class _Module:
         self.imports: dict[str, tuple[str, str, bool]] = {}
 
 
-def _module_name(path: Path) -> str:
-    parts = path.relative_to(DIMOS_PROJECT_ROOT).with_suffix("").parts
-    if parts[-1] == "__init__":
-        parts = parts[:-1]
-    return ".".join(parts)
-
-
-def _resolve_from(module: _Module, level: int, target: str | None) -> str:
-    """Absolute module a `from ... import` refers to (handles relative imports)."""
-    if not level:
-        return target or ""
-    parts = module.name.split(".")
-    anchor = parts if module.is_package else parts[:-1]
-    if level > 1:
-        anchor = anchor[: len(anchor) - (level - 1)]
-    return ".".join(anchor + (target.split(".") if target else []))
-
-
 def _is_reexport(alias: ast.alias, stmt: ast.ImportFrom, lines: list[str]) -> bool:
     """True if this imported name is deliberately re-exported by the module."""
     if alias.asname is not None and alias.asname == alias.name:
@@ -70,7 +53,8 @@ def _is_reexport(alias: ast.alias, stmt: ast.ImportFrom, lines: list[str]) -> bo
 def _build_index() -> dict[str, _Module]:
     modules: dict[str, _Module] = {}
     for path in sorted(DIMOS_DIR.rglob("*.py")):
-        modules[_module_name(path)] = _Module(_module_name(path), path, path.name == "__init__.py")
+        name = module_name(path.relative_to(DIMOS_PROJECT_ROOT))
+        modules[name] = _Module(name, path, path.name == "__init__.py")
     for mod in modules.values():
         lines = mod.path.read_text(encoding="utf-8").splitlines()
         for node in ast.parse("\n".join(lines), filename=str(mod.path)).body:
@@ -84,7 +68,7 @@ def _build_index() -> dict[str, _Module]:
                 # `import a.b.c [as d]` binds a module, not a re-exportable name.
                 mod.defined.update(a.asname or a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom):
-                src = _resolve_from(mod, node.level, node.module)
+                src = resolve_from(mod.name, mod.is_package, node.level, node.module)
                 for alias in node.names:
                     if alias.name == "*":
                         continue
@@ -117,7 +101,7 @@ def find_reexport_imports() -> list[tuple[Path, int, str, str, str]]:
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom):
                 continue
-            src = _resolve_from(consumer, node.level, node.module)
+            src = resolve_from(consumer.name, consumer.is_package, node.level, node.module)
             if src not in modules or src == consumer.name:
                 continue  # only internal modules; a module re-importing itself is moot
             origin = modules[src]
