@@ -46,6 +46,8 @@ class LivoxSimConfig(SimSensorConfig):
     geom_groups: tuple[int, ...] = (0, 3)
     # Every keep_every-th point of the pattern is cast, for a consumer that would thin the cloud as much anyway.
     keep_every: int = 1
+    # False: no returns off the robot it rides, as a SLAM module's body mask leaves its clouds.
+    sees_own_robot: bool = True
     seed: int = 0
 
 
@@ -88,7 +90,12 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
         async for _ in self._world.ticks(self.config.rate_hz):
             if view is None:
                 view, waited = await self._view()
-                sensor = self.make_lidar(view.raycaster(self.config.geom_groups, mounted_at=site))
+                blind = (
+                    () if self.config.sees_own_robot else tuple(filter(None, [view.owner(site)]))
+                )
+                sensor = self.make_lidar(
+                    view.raycaster(self.config.geom_groups, mounted_at=site, blind_to_robots=blind)
+                )
                 if waited:
                     # Opening took this tick, so the next tick is the first read on time.
                     continue

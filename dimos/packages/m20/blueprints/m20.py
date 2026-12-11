@@ -429,6 +429,8 @@ def _airy_sim(mount: Mount) -> Blueprint:
         AirySim.blueprint(
             attached_to=mount.name,
             keep_every=PRE_TRACE_SUBSAMPLE,
+            # SimSlam passes clouds on as they come, so the M20's own legs are left out here, as dimSLAM's body mask does
+            sees_own_robot=False,
             stamp_tolerance=2 * constants.AIRY_SWEEP_S,
             imu_stamp_tolerance=constants.AIRY_SWEEP_S,
         ).remappings([(AirySim, "imu", "lidar_imu")]),
