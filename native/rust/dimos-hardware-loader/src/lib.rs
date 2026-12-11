@@ -16,6 +16,9 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+// `lcm_msgs`: the joint_state a hardware module poses its moving joints from.
+dimos_module::messages!(dir = "../../../dimos/messages", sensor_msgs::JointState);
+
 mod assets;
 pub mod fetch;
 mod files;
@@ -30,7 +33,7 @@ pub use fetch::{
     check_namespace, frame_namespaces, Added, Composed, FetchError, HardwareUsds, Options, Waiting,
 };
 pub use files::{HardwareFiles, FILES};
-pub use model::{Hardware, HardwareUsd, TfEdge};
+pub use model::{Hardware, HardwareUsd, JointPoser, TfEdge};
 pub use runtime::HARDWARE_MODULE;
 pub use wire::HardwareFileChannels;
 

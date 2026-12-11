@@ -30,8 +30,12 @@ use dimos_module::tf::{Tf, Transform};
 use dimos_module::time;
 use dimos_module::{Builder, Input, ModuleTrait, Output, TraitRuntime, TraitStart};
 
+use crate::lcm_msgs::sensor_msgs::JointState;
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
-use crate::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
+use crate::{Hardware, HardwareFiles, HardwareUsd, JointPoser, TfEdge};
+
+/// The stream a hardware module publishes its joint positions on, which its dynamic tf joints pose.
+const JOINT_STATE_STREAM: &str = "joint_state";
 
 /// The launch's `hardware` section: the USD and how it is published and checked.
 #[derive(Clone, Debug, Deserialize)]
@@ -46,6 +50,8 @@ struct HardwareLaunch {
     attached_to: Option<String>,
     tf_frames_local: Vec<(String, String)>,
     mounts: Vec<(String, String)>,
+    /// The moving joints (by name in its USD) it poses from its own joint_state onto tf, with the joints that mimic them; the wrapper resolves them from publish_dynamic_tf.
+    dynamic_tf_joints: Vec<String>,
 }
 
 /// Python's `HardwareModule` (publishes the USD's static tf and serves its files); list it after `dimos_module::tf::TF_MODULE` in `#[module(traits(...))]`.
@@ -66,7 +72,7 @@ fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRunti
 
 impl TraitRuntime for HardwareLaunch {
     fn claim(self: Box<Self>, builder: &mut Builder) -> TraitStart {
-        let ports = HardwarePorts::claim(builder);
+        let ports = HardwarePorts::claim(builder, !self.dynamic_tf_joints.is_empty());
         Box::pin(async move {
             let running = start(*self, ports).await?;
             Ok(Box::new(running) as Box<dyn Any + Send>)
@@ -80,15 +86,19 @@ struct HardwarePorts {
     tf_static: Output<dimos_module::lcm_msgs::tf2_msgs::TFMessage>,
     request: Input<String>,
     response: Output<File>,
+    /// The module's own joint_state, which its dynamic tf joints pose onto tf.
+    joint_state: Option<Input<JointState>>,
 }
 
 impl HardwarePorts {
-    fn claim(builder: &mut Builder) -> Self {
+    fn claim(builder: &mut Builder, poses_joints: bool) -> Self {
         Self {
             tf: builder.tf(),
             tf_static: builder.output("tf_static", encode_tf),
             request: builder.input(REQUEST_STREAM, decode_uri),
             response: builder.output(RESPONSE_STREAM, encode_file),
+            joint_state: poses_joints
+                .then(|| builder.input(JOINT_STATE_STREAM, JointState::decode)),
         }
     }
 }
@@ -139,8 +149,15 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
         tf_static,
         request,
         response,
+        joint_state,
     } = ports;
     let mut tasks = Vec::new();
+    if let Some(joint_state) = joint_state {
+        let poser = hardware
+            .joint_poser(&launch.dynamic_tf_joints)
+            .map_err(|e| invalid(e.to_string()))?;
+        tasks.push(tokio::spawn(publish_joints(tf.clone(), poser, joint_state)));
+    }
     if !static_edges.is_empty() {
         let stamped = stamp(&static_edges, now_secs());
         tf_static
@@ -164,6 +181,21 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
         _tf: tf,
         _tf_static: tf_static,
     })
+}
+
+/// Each joint reading's moving-joint edges on tf, stamped with the reading's time.
+async fn publish_joints(tf: Tf, poser: JointPoser, mut joint_state: Input<JointState>) {
+    while let Some(reading) = joint_state.recv().await {
+        let edges = poser.pose(&reading.name, &reading.position);
+        if edges.is_empty() {
+            continue;
+        }
+        let time = &reading.header.stamp;
+        let stamp_s = Duration::new(time.sec as u64, time.nsec as u32).as_secs_f64();
+        if let Err(e) = tf.publish(&stamp(&edges, stamp_s)).await {
+            warn!(error = %e, "could not publish the moving joints on tf");
+        }
+    }
 }
 
 async fn republish(tf: Tf, static_edges: Vec<TfEdge>, period: Duration) {
