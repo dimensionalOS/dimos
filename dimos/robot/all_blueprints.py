@@ -335,6 +335,7 @@ all_modules = {
     "joycon-connection-module": "dimos.hardware.controllers.joycon.joycon_module.JoyconConnectionModule",
     "keyboard-teleop": "dimos.robot.unitree.keyboard_teleop.KeyboardTeleop",
     "keyboard-teleop-module": "dimos.teleop.keyboard.keyboard_teleop_module.KeyboardTeleopModule",
+    "kitchen-living": "dimos.simulation.scenes.kitchen_living.room.KitchenLiving",
     "le-robot-policy-module": "dimos.imitation.policy.lerobot.module.LeRobotPolicyModule",
     "livox-sim": "dimos.sim2.livox.LivoxSim",
     "local-planner-native": "dimos.navigation.local_planner.native.LocalPlannerNative",

@@ -275,15 +275,30 @@ def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(mon
 
 
 @pytest.mark.parametrize("policy", ["sonic", "humanoid_gpt"])
+@pytest.mark.parametrize(
+    "scene, scene_module, world_frame",
+    [("office_555", "Office555", "office_555"), ("kitchen_living", "KitchenLiving", "apartment")],
+)
 def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
-    monkeypatch, mocker, policy
+    monkeypatch, mocker, policy, scene, scene_module, world_frame
 ):
     monkeypatch.setattr(global_config, "transport", "zenoh")
-    mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
+    mocker.patch(
+        "dimos.sim2.scene.SpawnMounts.__getattr__",
+        return_value=Mount(f"{world_frame}/spawns/main", "main"),
+    )
     mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
-    ].solidify(choices={"backend": "mujoco", "policy": policy})
+    ].solidify(choices={"backend": "mujoco", "policy": policy, "scene": scene})
+    assert scene_module in {atom.module.__name__ for atom in bp.active_blueprints}
+    mapper = next(
+        atom for atom in bp.active_blueprints if atom.module.__name__ == "RayTracingVoxelMap"
+    )
+    assert mapper.kwargs["world_frame"] == world_frame
+    control = next(atom for atom in bp.active_blueprints if atom.name == "main/ControlCoordinator")
+    assert control.kwargs["connections"][0].imu_frame == "main/base_link"
+    assert bp.remapping_map[(control.name, "twist_command")] == "cmd_vel"
     cameras = tuple(atom for atom in bp.active_blueprints if atom.module is SimCamera)
     assert len(cameras) == 3
     assert all(atom.kwargs["shared_renderer"] for atom in cameras)

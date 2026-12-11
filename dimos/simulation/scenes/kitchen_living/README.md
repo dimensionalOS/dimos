@@ -1,0 +1,41 @@
+# Kitchen/living tote scene
+
+Select this scene in the existing G1 whole-body composition:
+
+```bash
+dimos --transport zenoh run unitree-g1-sonic-wbc --choice backend=mujoco --choice scene=kitchen_living --choice policy=humanoid_gpt
+```
+
+`policy=sonic` uses the same scene, camera renderer, grippers, recording and
+operator-control streams. The office remains the default. The apartment's TF
+root is `apartment`; its `main` floor spawn determines robot attachment and
+the mapping world frame. This is a scene choice, not another robot blueprint.
+
+The ready-to-load USD and textures are distributed through DimOS's normal
+`data/.lfs/kitchen_living_usd.tar.gz` asset mechanism. Runtime needs no sibling
+checkout, wheel installation, Blender, or absolute path into `outputs`.
+The archive preserves the authored `dimos-kitchen-living-scene` 0.2.0 geometry,
+physics and license/asset lock. `prepare.py` externalizes mesh arrays into
+referenced USD files and stamps content hashes, as required by sim2's existing
+hardware-file contract. It compares all composed properties before and after
+conversion and runs the normal skeleton-USD validator. `provenance.json`
+records the source wheel hash and conversion checks. The source wheel SHA-256 is
+`7963271df5646ec5f241556fb23ca1bc1214aed652fbe95010a7c4c7d412dd25`.
+
+Rebuild the runtime archive from that pinned source package:
+
+```bash
+python -m dimos.simulation.scenes.kitchen_living.prepare /path/to/dimos_kitchen_living_scene-0.2.0-py3-none-any.whl data/.lfs/kitchen_living_usd.tar.gz
+```
+
+The 8 by 6 metre room contains four independent dynamic totes, eight loose
+objects, static furniture, and three floor spawns. Tote mass, friction and
+geometry are authored assumptions, not measurements of the physical study
+equipment. Original scene work is Apache-2.0; the referenced Poly Haven assets
+are CC0, with individual attribution in `assets.lock.json`.
+
+The archive's README documents contact-fixture and renderer validation. Those
+checks do not establish G1 grasping, stacking, or headset acceptance. Scene
+authoring sources remain in the original scene project and must be preserved
+with the final contribution; this runtime-asset import does not finish that
+source ownership work.

@@ -17,6 +17,7 @@
 Select policy=sonic (default) or policy=humanoid_gpt in this same composition.
 
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco
+    dimos run unitree-g1-sonic-wbc --choice backend=mujoco --choice scene=kitchen_living
     dimos run unitree-g1-sonic-wbc --choice backend=real
 
 All headsets use the same WebXR input. Body tracking is requested as an
@@ -72,7 +73,9 @@ from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.sim2.livox import LivoxSim
 from dimos.sim2.mujoco.sim import MujocoSim
 from dimos.sim2.odom_tf import OdomTf
+from dimos.sim2.scene import SimScene
 from dimos.sim2.sim import on_mount
+from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
@@ -161,10 +164,13 @@ def _usb_wrist_cameras() -> MetaBlueprint:
     )
 
 
-def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
+def _robot(
+    *, simulation: bool, policy: str = "sonic", scene: type[SimScene] = Office555
+) -> MetaBlueprint:
     body = G1Dex1BodySim if simulation else G1Body
     hand = Dex1Sim if simulation else Dex1
-    mounted = Office555.mounts.main.name if simulation else None
+    spawn = scene.mounts.main if simulation else None
+    mounted = spawn.name if spawn is not None else None
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
     humanoid_gpt = policy == "humanoid_gpt"
     coordinator = G1MotorCoordinator if humanoid_gpt else G1PositionCoordinator
@@ -333,8 +339,9 @@ def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
         ]
     )
     if simulation:
+        assert spawn is not None
         robot = autoconnect(
-            Office555.blueprint(),
+            scene.blueprint(),
             MujocoSim.blueprint(),
             # Andrew's G1 mapper (#5640/#5641), registered to this scene's
             # actual TF root. Mapping does not require autonomous navigation.
@@ -342,15 +349,15 @@ def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
                 voxel_size=0.08,
                 max_range=15.0,
                 global_emit_every=50,
-                world_frame="office_555",
+                world_frame=spawn.frame.partition("/")[0],
             ),
             on_mount(
                 robot,
-                Office555.mounts.main,
+                spawn,
                 shared={"odom", "color_image", "camera_info", "lidar", "cmd_vel"},
             ),
         )
-    prefix = "main/" if simulation else ""
+    prefix = f"{mounted}/" if mounted else ""
     return robot.transports(
         {
             ("cmd_vel", Twist): _latest("cmd_vel", Twist),
@@ -377,20 +384,38 @@ def _require_zenoh() -> str | None:
     )
 
 
+def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBlueprint:
+    return autoconnect(
+        ChoiceAtom(
+            name="policy",
+            choices={
+                policy: _robot(simulation=simulation, policy=policy, scene=scene)
+                for policy in ("sonic", "humanoid_gpt")
+            },
+            default="sonic",
+        )
+    )
+
+
 unitree_g1_sonic_wbc = (
     autoconnect(
         ChoiceAtom(
             name="backend",
             choices={
-                backend: ChoiceAtom(
-                    name="policy",
-                    choices={
-                        policy: _robot(simulation=simulation, policy=policy)
-                        for policy in ("sonic", "humanoid_gpt")
-                    },
-                    default="sonic",
-                )
-                for backend, simulation in (("real", False), ("mujoco", True))
+                "real": _policy(simulation=False),
+                "mujoco": autoconnect(
+                    ChoiceAtom(
+                        name="scene",
+                        choices={
+                            name: _policy(simulation=True, scene=scene)
+                            for name, scene in (
+                                ("office_555", Office555),
+                                ("kitchen_living", KitchenLiving),
+                            )
+                        },
+                        default="office_555",
+                    )
+                ),
             },
             default="mujoco" if global_config.simulation else "real",
         ),
