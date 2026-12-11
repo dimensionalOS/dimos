@@ -4,7 +4,7 @@ Full autonomous navigation, mapping, and agentic control on a real Go2. No ROS r
 
 ## Requirements
 
-- Unitree Go2 Pro or Air (stock firmware 1.1.7+, no jailbreak needed)
+- Unitree Go2 Pro or Air (stock firmware 1.1.7+, no jailbreak needed). Firmware 1.1.15+ also needs an [AES key](#aes-key-firmware-1115)
 - Ubuntu 22.04/24.04/26.04 with CUDA GPU (recommended), or macOS (experimental)
 - Python 3.10 or newer, which the installer provides
 
@@ -70,6 +70,22 @@ lookup when discovery receives no reply. If you obtain an IP through the Unitree
 app or network administrator, verify that it belongs to the intended serial
 before setting `ROBOT_IP`. A successful ping alone does not identify the robot.
 
+### AES key (firmware 1.1.15+)
+
+Firmware 1.1.15+ needs the robot's AES key to connect. Fetch it from the Unitree account the robot is bound to:
+
+```bash
+unitree-fetch-aes-key --email <email> --device-type Go2 --sn <serial>
+```
+
+Add `--region cn` if the robot was bound with the Mainland China app.
+
+Set the printed key, or put it in `.env`:
+
+```bash
+export GO2CONNECTION__AES_128_KEY=<key>
+```
+
 ### Pre-flight checks
 
 1. Robot is reachable and low latency `<10ms`, 0% packet loss
@@ -78,6 +94,10 @@ ping $ROBOT_IP
 ```
 
 2. Built-in obstacle avoidance is on. (dimOS handles path planning, but the onboard obstacle avoidance provides an extra safety layer around tight spots)
+
+3. The Unitree app is disconnected. The Go2 accepts one WebRTC client: with the app connected, dimOS fails with `RobotBusyError`.
+
+4. The robot has room to stand. It stands up when dimOS connects and lies down on Ctrl-C.
 
 ### Ready to run dimOS
 
