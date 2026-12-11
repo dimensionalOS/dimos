@@ -362,6 +362,8 @@ def stubbed_run(
             reserve_rpc_name: str | None = None,
             module_rpc_namespace: str | None = None,
             remote_module_refs: Any = None,
+            remote_modules: Any = (),
+            before_system_modules: Any = None,
         ) -> "FakeCoordinator":
             recorded["blueprint"] = blueprint
             recorded["parsed_config"] = parsed_config

@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 import dataclasses
 import importlib
@@ -115,8 +115,11 @@ class ModuleCoordinator(Resource):
         self._class_aliases: dict[type[ModuleBase], type[ModuleBase]] = {}
         self._module_transports: dict[str, dict[str, Transport[Any]]] = {}
         self._remote_module_ref_clients: list[RPCClient] = []
-        # A hosted fragment's view of the run's modules on other Hosts, for on_system_modules
+        # A hosted fragment's view of the run's modules on other Hosts, for discovery
+        self._remote_module_descriptors: list[ModuleDescriptor] = []
         self._remote_modules: list[RPCClient] = []
+        # Runs once before the first on_system_modules, e.g. to wait for other Hosts' wiring
+        self._before_system_modules: Callable[[], None] | None = None
         self._started = False
         self._stopped = False
         self._modules_lock = threading.RLock()
@@ -227,10 +230,10 @@ class ModuleCoordinator(Resource):
                         instance_name=self._deployed_modules[name].instance_name,
                     )
                 )
-            return descriptors
+            return [*descriptors, *self._remote_module_descriptors]
 
     def list_streams(self) -> list[StreamDescriptor]:
-        """Describe the wired streams of deployed modules using their existing RPCs."""
+        """Describe the wired streams of deployed modules (and other Hosts' ones) using their existing RPCs."""
         with self._modules_lock:
             descriptors: list[StreamDescriptor] = []
             for module in self._deployed_modules.values():
@@ -238,7 +241,8 @@ class ModuleCoordinator(Resource):
                     descriptor._replace(module=module.instance_name)
                     for descriptor in module.get_stream_descriptors()
                 )
-            return descriptors
+        remote = safe_thread_map(self._remote_modules, _remote_stream_descriptors)
+        return [*descriptors, *(descriptor for found in remote for descriptor in found)]
 
     def load_blueprint_by_name(self, name: str) -> None:
         # Avoid circular import.
@@ -415,6 +419,9 @@ class ModuleCoordinator(Resource):
 
         Both phases run on startup and whenever the deployed module list changes.
         """
+        if self._before_system_modules is not None:
+            self._before_system_modules()
+            self._before_system_modules = None
         local = list(self._deployed_modules.values())
         modules = [*local, *self._remote_modules]
         for hook in ("on_system_modules", "on_system_modules_ready"):
@@ -470,7 +477,8 @@ class ModuleCoordinator(Resource):
         module_rpc_namespace: str | None = None,
         remote_module_refs: Mapping[tuple[str, str], tuple[type[ModuleBase] | frozenset[str], str]]
         | None = None,
-        remote_modules: Mapping[str, tuple[frozenset[str], str]] | None = None,
+        remote_modules: Sequence[ModuleDescriptor] = (),
+        before_system_modules: Callable[[], None] | None = None,
     ) -> ModuleCoordinator:
         """Resolve an unresolved composition, then build its concrete blueprint.
 
@@ -479,9 +487,9 @@ class ModuleCoordinator(Resource):
         sources); :meth:`load_blueprint` instead applies only explicitly-set
         fields. Passing ``reserve_rpc_name`` claims the Coordinator address before
         deploying. The default address honors ``serve_coordinator_rpc``. Hosted
-        fragments pass the ``module_rpc_namespace`` assigned at compilation, and
-        ``remote_modules`` (name -> rpc names, rpc address): the run's modules on other Hosts,
-        which on_system_modules lists beside this fragment's own.
+        fragments pass the ``module_rpc_namespace`` assigned at compilation,
+        ``remote_modules``: the run's modules on other Hosts, which discovery lists beside this
+        fragment's own, and ``before_system_modules``, run once before the first on_system_modules.
         """
         if isinstance(blueprint, MetaBlueprint):
             blueprint = blueprint.solidify()
@@ -511,10 +519,14 @@ class ModuleCoordinator(Resource):
             remote_ref_proxies = coordinator._create_remote_module_ref_clients(
                 remote_module_refs or {}
             )
+            coordinator._remote_module_descriptors = list(remote_modules)
             coordinator._remote_modules = [
-                coordinator._remote_client(rpcs, rpc_name, instance_name=name)
-                for name, (rpcs, rpc_name) in (remote_modules or {}).items()
+                coordinator._remote_client(
+                    frozenset(module.rpc_names), module.rpc_name, instance_name=module.instance_name
+                )
+                for module in remote_modules
             ]
+            coordinator._before_system_modules = before_system_modules
             _deploy_all_modules(blueprint, coordinator, global_config, module_kwargs)
             t1 = time.perf_counter()
             coordinator._connect_streams(blueprint, transports)
@@ -870,6 +882,18 @@ class ModuleCoordinator(Resource):
             return
         finally:
             self.stop()
+
+
+def _remote_stream_descriptors(module: RPCClient) -> list[StreamDescriptor]:
+    """A module's streams on another Host; none if its Host does not answer."""
+    try:
+        return [
+            descriptor._replace(module=module.instance_name)
+            for descriptor in module.get_stream_descriptors()
+        ]
+    except TimeoutError:
+        logger.warning("No stream list from a module on another Host", module=module.instance_name)
+        return []
 
 
 def stream_name_types(blueprint: Blueprint) -> set[tuple[str, type]]:

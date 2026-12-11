@@ -32,10 +32,13 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import psutil
+import zenoh
 
 from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.daemon import run_coordinator
+from dimos.core.global_config import global_config
 from dimos.hosted.config import HostConfig
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.protocol import (
@@ -43,6 +46,7 @@ from dimos.hosted.protocol import (
     HOST_LIVELINESS_KEY,
     RUN_LIVELINESS_KEY,
     RUN_LOG_KEY,
+    RUN_WIRED_KEY,
     DeploymentState,
     DeploymentStatus,
     HostDescriptor,
@@ -50,13 +54,17 @@ from dimos.hosted.protocol import (
     run_module_rpc_namespace,
 )
 from dimos.hosted.tags import as_tags, live_tags
-from dimos.protocol.service.zenohservice import ZenohSessionPool, split_csv
+from dimos.protocol.service.zenohservice import (
+    ZenohConfig,
+    ZenohSessionPool,
+    default_session_pool,
+    split_csv,
+)
 from dimos.utils.logging_config import set_run_log_dir, setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
 
 if TYPE_CHECKING:
-    import zenoh
-
+    from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.protocol.rpc.zenohrpc import ZenohRPC
 
 logger = setup_logger()
@@ -422,19 +430,29 @@ def _run_fragment(
             overrides=payload.overrides,
             global_overrides={**(payload.global_overrides or {}), **_pins(fragment.run_id, router)},
         )
-        run_coordinator(
-            payload.blueprint,
-            config,
-            run_id=fragment.run_id,
-            log_dir=log_dir,
-            rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
-            module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
-            remote_module_refs=remote_module_refs,
-            remote_modules={
-                module.name: (module.rpcs, module.rpc_name) for module in payload.remote_modules
-            },
-            on_ready=lambda _: ready.send((True, None)),
-        )
+        with ExitStack() as cleanup:
+
+            def on_ready(coordinator: ModuleCoordinator) -> None:
+                if payload.serves_coordinator:
+                    served = _serve_run_coordinator(coordinator)
+                    if served is not None:
+                        cleanup.callback(served.stop)
+                ready.send((True, None))
+
+            run_coordinator(
+                payload.blueprint,
+                config,
+                run_id=fragment.run_id,
+                log_dir=log_dir,
+                rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
+                module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
+                remote_module_refs=remote_module_refs,
+                remote_modules=payload.remote_modules,
+                before_system_modules=cleanup.enter_context(
+                    _other_hosts_wired(fragment.run_id, fragment.host_id, payload.other_host_ids)
+                ),
+                on_ready=on_ready,
+            )
     except Exception as exc:
         with contextlib.suppress(OSError):
             ready.send((False, str(exc)))
@@ -446,6 +464,64 @@ def _run_fragment(
         sys.stderr.flush()
         # ponytail: fixed grace for the tee thread to publish the last lines.
         time.sleep(0.3)
+
+
+def _serve_run_coordinator(coordinator: ModuleCoordinator) -> CoordinatorRPC | None:
+    """Answer ``Coordinator`` for the whole run, unless off or another stack owns the name."""
+    if not global_config.serve_coordinator_rpc:
+        return None
+    try:
+        return CoordinatorRPC.serve(coordinator)
+    except RuntimeError as error:
+        logger.warning(f"hosted run: not serving Coordinator: {error}")
+        return None
+
+
+@contextmanager
+def _other_hosts_wired(
+    run_id: str, host_id: str, other_host_ids: tuple[str, ...]
+) -> Iterator[Callable[[], None] | None]:
+    """Mark this fragment wired, then wait for the run's other fragments: on_system_modules may ask for their streams."""
+    if not other_host_ids:
+        yield None
+        return
+    # The fragment's own session: its config is only known once the build applied the run's pins.
+    configs: list[ZenohConfig] = []
+    tokens: list[zenoh.LivelinessToken] = []
+
+    def barrier() -> None:
+        configs.append(ZenohConfig())
+        liveliness = default_session_pool.acquire(configs[0]).liveliness()
+        tokens.append(
+            liveliness.declare_token(RUN_WIRED_KEY.format(run_id=run_id, host_id=host_id))
+        )
+        waiting = set(other_host_ids)
+        lock = threading.Lock()
+        all_wired = threading.Event()
+
+        def on_token(sample: zenoh.Sample) -> None:
+            if sample.kind != zenoh.SampleKind.PUT:
+                return
+            with lock:
+                waiting.discard(str(sample.key_expr).rsplit("/", 1)[1])
+                if not waiting:
+                    all_wired.set()
+
+        subscriber = liveliness.declare_subscriber(
+            RUN_WIRED_KEY.format(run_id=run_id, host_id="*"), on_token, history=True
+        )
+        try:
+            all_wired.wait()
+        finally:
+            subscriber.undeclare()
+
+    try:
+        yield barrier
+    finally:
+        for token in tokens:
+            token.undeclare()
+        for config in configs:
+            default_session_pool.release(config)
 
 
 def _pins(run_id: str, router: str | None) -> dict[str, Any]:
@@ -460,8 +536,6 @@ def _pins(run_id: str, router: str | None) -> dict[str, Any]:
 
 def _publish_output(key: str, router: str) -> None:
     """Tee stdout and stderr, inherited by every worker, onto ``key``; the original still gets all."""
-    from dimos.protocol.service.zenohservice import ZenohConfig, default_session_pool
-
     session = default_session_pool.acquire(
         ZenohConfig(mode="client", connect=[router], multicast=False, scouting=False)
     )

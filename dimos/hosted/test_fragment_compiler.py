@@ -16,10 +16,11 @@ import pytest
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out, TransportSpec
 from dimos.core.transport import ZenohTransport
-from dimos.hosted.fragment import RemoteModule, RemoteModuleReference
+from dimos.hosted.fragment import RemoteModuleReference
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor, run_module_rpc_name
 from dimos.msgs.std_msgs.Bool import Bool
@@ -196,20 +197,20 @@ def test_compiler_lists_the_other_hosts_modules_in_each_fragment() -> None:
         revision="revision-1",
     )
 
-    assert fragments["host-a"].load_payload().remote_modules == (
-        RemoteModule(
-            name="sinkmodule",
-            rpcs=frozenset(SinkModule.rpcs),
+    host_a, host_b = fragments["host-a"].load_payload(), fragments["host-b"].load_payload()
+    assert host_a.remote_modules == (
+        ModuleDescriptor(
+            class_name="SinkModule",
+            qualified_path=f"{__name__}.SinkModule",
+            rpc_names=list(SinkModule.rpcs),
             rpc_name=run_module_rpc_name("run-1", "host-b", "sinkmodule"),
+            instance_name="SinkModule",
         ),
     )
-    assert fragments["host-b"].load_payload().remote_modules == (
-        RemoteModule(
-            name="sourcemodule",
-            rpcs=frozenset(SourceModule.rpcs),
-            rpc_name=run_module_rpc_name("run-1", "host-a", "sourcemodule"),
-        ),
-    )
+    assert [module.instance_name for module in host_b.remote_modules] == ["SourceModule"]
+    assert (host_a.other_host_ids, host_b.other_host_ids) == (("host-b",), ("host-a",))
+    # Exactly one fragment answers the bus-wide Coordinator name for the run.
+    assert (host_a.serves_coordinator, host_b.serves_coordinator) == (True, False)
 
 
 def test_compiler_keeps_same_host_module_reference_local_with_hosted_rpc_names() -> None:

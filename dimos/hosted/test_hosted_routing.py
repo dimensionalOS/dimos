@@ -40,14 +40,17 @@ from typing import Any
 import pytest
 
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
 from dimos.hosted.config import HostConfig
 from dimos.hosted.daemon import HostDaemon
 from dimos.hosted.deploy import deployed, wait_for_hosts
 from dimos.hosted.discovery import merge, probe_all, scouted_endpoints
 from dimos.hosted.machine import code_revision
+from dimos.hosted.protocol import run_module_rpc_name
 from dimos.msgs.std_msgs.String import String
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
@@ -106,6 +109,8 @@ class Sink(Module):
 
 
 class Adder(Module):
+    total: Out[String]
+
     @rpc
     def add(self, a: int, b: int) -> int:
         return a + b
@@ -275,6 +280,68 @@ def test_a_module_ref_calls_its_provider_on_another_host(
         while not result.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert result.read_text() == "42"
+
+
+class AdderCaller(Module):
+    """Asks every module on_system_modules hands it that can add for a sum and its wired streams."""
+
+    total: In[String]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._seen: dict[str, tuple[int, list[str]]] = {}
+
+    @rpc
+    def on_system_modules(self, modules: list[RPCClient]) -> None:
+        self._seen = {
+            module.instance_name: (
+                module.add(20, 22),
+                [stream.name for stream in module.get_stream_descriptors()],
+            )
+            for module in modules
+            if "add" in module.rpcs
+        }
+
+    @rpc
+    def seen(self) -> dict[str, tuple[int, list[str]]]:
+        return self._seen
+
+
+def test_a_split_run_lists_every_hosts_modules_to_its_modules_and_outside_clients(
+    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC],
+) -> None:
+    _edge_rpc, _base_rpc, root = hosts
+    app = (
+        autoconnect(
+            Adder.blueprint().hosted(host="edge"),
+            AdderCaller.blueprint().hosted(host="base"),
+        )
+        .solidify()
+        .global_config(n_workers=1)
+    )
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    with deployed(
+        app, root, run_id="discovery-1", local_host_id="base-id", descriptors=descriptors
+    ):
+        # on_system_modules ran during the start the deploy waited for, once Adder's Host had wired its stream.
+        caller = RPCClient(
+            None,
+            None,
+            run_module_rpc_name("discovery-1", "base-id", "addercaller"),
+            ["seen"],
+            rpc=root,
+        )
+        assert caller.seen() == {"Adder": (42, ["total"])}
+
+        # An outside client (Controller, Desktop, Dimos.connect) asks the run's one Coordinator.
+        modules = {
+            module.instance_name: module for module in CoordinatorRPC(root).call("list_modules")
+        }
+        assert set(modules) == {"Adder", "AdderCaller"}
+        adder = modules["Adder"]
+        assert adder.rpc_name == run_module_rpc_name("discovery-1", "edge-id", "adder")
+        assert "add" in adder.rpc_names
 
 
 def test_hosts_scout_each_other_and_answer_probes(

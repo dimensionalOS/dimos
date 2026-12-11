@@ -27,6 +27,8 @@ HOST_CONTROL_RPC_NAME = "hosts/{host_id}"
 RUN_LIVELINESS_KEY = "dimos/runs/{run_id}/live"
 # Every output line of a fragment, published while its run's blueprint root listens.
 RUN_LOG_KEY = "dimos/runs/{run_id}/logs/{host}"
+# Held by a fragment once its modules are wired; the run's other fragments wait for it.
+RUN_WIRED_KEY = "dimos/runs/{run_id}/wired/{host_id}"
 RUN_MODULE_RPC_NAMESPACE = "runs/{run_id}/hosts/{host_id}/modules"
 RUN_MODULE_RPC_NAME = RUN_MODULE_RPC_NAMESPACE + "/{module}"
 RUN_COORDINATOR_RPC_NAME = "runs/{run_id}/hosts/{host_id}/coordinator"
