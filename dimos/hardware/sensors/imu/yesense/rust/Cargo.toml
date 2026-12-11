@@ -25,7 +25,7 @@ imu = "sensor_msgs.Imu"
 imu_rpy = "geometry_msgs.Vector3"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "16393aab17b5d3b7e5f6ff127c6f0742ad9826ad" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "8e06a90d770bc04d52c4ca927e49dbd59e19b3c6" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 yesense-imu = "0.2.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
