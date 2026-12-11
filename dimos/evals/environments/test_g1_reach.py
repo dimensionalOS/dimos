@@ -32,6 +32,7 @@ from dimos.evals.agents.g1_reach import ReachSubject
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_reach import (
     DURATIONS,
+    REFINEMENT,
     STAGES,
     ReachEnvironment,
     approach_targets,
@@ -92,17 +93,28 @@ def arrival_rows():
 
 @pytest.fixture
 def score(tmp_path, mocker):
-    def run(rows, failure=None):
+    def run(rows, failure=None, manifest=None):
         db = tmp_path / "recording.db"
         with SqliteStore(path=db) as store:
             stream = store.stream("reach", dict, codec="pickle")
             for index, row in enumerate(rows):
                 stream.append(row, ts=index / 50)
         metrics = tmp_path / "metrics.json"
-        metrics.write_text(json.dumps({"failure": failure, "completed_stages": list(STAGES)}))
-        return grade_reach(
-            Outcome(trajectory=mocker.Mock(), artifacts={"recording": db, "metrics": metrics})
+        metrics.write_text(
+            json.dumps(
+                {
+                    "failure": failure,
+                    "completed_stages": list(STAGES),
+                    "refinement": "bounded_position" if manifest is not None else "none",
+                }
+            )
         )
+        artifacts = {"recording": db, "metrics": metrics}
+        if manifest is not None:
+            manifest_path = tmp_path / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest))
+            artifacts["manifest"] = manifest_path
+        return grade_reach(Outcome(trajectory=mocker.Mock(), artifacts=artifacts))
 
     return run
 
@@ -164,3 +176,75 @@ def test_live_modules_rejected_before_physics(mocker):
         subject.preflight(ReachEnvironment())
     with pytest.raises(ValueError, match="without modules"):
         ReachSubject().preflight(mocker.Mock(spec=Environment))
+
+
+@pytest.fixture
+def refined_case():
+    goal = np.array([[0.3, -0.06, 1.0], [0.3, 0.06, 1.0], [0, 0, 0.8]])
+    rows = []
+    start = 1.0
+    for index, stage in enumerate(STAGES):
+        reference_started = start
+        duration = DURATIONS[index]
+        frames = 376 if index == 0 else 111
+        for frame in range(frames):
+            now = start + frame / 50
+            error = 0.03 if index == 0 and frame <= 315 else 0.005
+            positions = np.zeros((6, 3))
+            positions[[4, 5]] = goal[:2] + np.array([0, 0, error])
+            sample = ArrivalSample(now, (error, error), (0, 0), (0.001, 0.001), (0.001, 0.001))
+            correction = None
+            if index == 0 and frame == 315:
+                corrected = goal.copy()
+                corrected[:2, 2] -= 0.021
+                correction = {"positions": corrected.tolist()}
+            rows.append(
+                {
+                    "stage": stage,
+                    "failure": None,
+                    "arm_contact_force_n": 0.0,
+                    "arrival_sample": asdict(sample),
+                    "world_keypoints": positions.tolist(),
+                    "reference_started_at": reference_started,
+                    "reference_duration": duration,
+                    "correction": correction,
+                }
+            )
+            if correction is not None:
+                reference_started, duration = now, REFINEMENT.duration
+        start = now + 0.02
+    manifest = {
+        "refinement": "bounded_position",
+        "refinement_limits": asdict(REFINEMENT),
+        "targets": [{"positions": goal.tolist()} for _ in STAGES],
+    }
+    return rows, manifest
+
+
+def test_refined_arrival_uses_fixed_goal_and_waits_for_revised_reference(score, refined_case):
+    rows, manifest = refined_case
+    assert score(rows, manifest=manifest) == 1.0
+
+
+def test_refinement_cannot_relabel_biased_reference_as_physical_goal(score, refined_case):
+    rows, manifest = refined_case
+    rows[-1]["world_keypoints"][4][2] += 0.03
+    assert score(rows, manifest=manifest) == 0.0
+
+
+def test_refinement_cannot_restart_the_arrival_deadline(score, refined_case):
+    rows, manifest = refined_case
+    rows[-1]["reference_started_at"] += 0.02
+    assert score(rows, manifest=manifest) == 0.0
+
+
+def test_unbounded_reference_correction_cannot_pass(score, refined_case):
+    rows, manifest = refined_case
+    rows[315]["correction"]["positions"][0][2] -= 0.1
+    assert score(rows, manifest=manifest) == 0.0
+
+
+def test_correction_while_moving_cannot_pass(score, refined_case):
+    rows, manifest = refined_case
+    rows[315]["arrival_sample"]["linear_speeds"] = (0.031, 0.001)
+    assert score(rows, manifest=manifest) == 0.0

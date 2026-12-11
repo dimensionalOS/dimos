@@ -16,6 +16,10 @@
 
 No coordinator, workers, network IO or clock patches. The separate operator
 suite must establish RPC, lease, gripper-button and headset acceptance.
+
+Optional ``refinement=bounded_position`` applies settled wrist-error feedback
+to the native reference, with a fixed physical goal and cumulative offset cap.
+It is a separately labelled reference strategy, not an automatic runtime fix.
 """
 
 from dataclasses import asdict
@@ -36,23 +40,25 @@ from dimos.control.holosoma.policy import (
     JOINT_NAMES,
     KeypointPoses,
     RootState,
+    SparseReference,
     Tracker,
 )
-from dimos.control.holosoma.reference import WorldTrajectory
+from dimos.control.holosoma.reference import WorldTrajectory, refine_wrist_positions
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.g1_tracker import read_state
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_reach import (
     ARM_CONTACT_LIMIT_N,
-    ARRIVAL_LIMITS,
     DURATIONS,
     GRIPPER_OPENING,
     PREPARE_SECONDS,
+    REFINEMENT,
     STAGES,
     ReachEnvironment,
     ReachRun,
     approach_targets,
+    stage_limits,
 )
 from dimos.evals.environments.g1_tracking import DENSE_LIMITS, sha256
 from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
@@ -63,6 +69,7 @@ from dimos.sim2.sim import JointCommand
 
 class ReachSubjectConfig(SubjectConfig):
     variant: Literal["global_mocap", "global_superodom"] = "global_superodom"
+    refinement: Literal["none", "bounded_position"] = "none"
 
 
 def arm_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> list[dict[str, Any]]:
@@ -164,6 +171,8 @@ class ReachSubject(EvalSubject):
             fps=CONTROL_RATE,
         )
         limits = model.jnt_range[[model.joint(f"main/{name}").id for name in JOINT_NAMES]]
+        refine = self.config.refinement == "bounded_position"
+        arrival_limits = stage_limits(refine)
         manifest = json.loads(env.artifacts["manifest"].read_text())
         manifest.update(
             policy=f"holosoma_{self.config.variant}",
@@ -175,6 +184,9 @@ class ReachSubject(EvalSubject):
             initial_qvel=data.qvel.tolist(),
             joint_target_limits=limits.tolist(),
             joint_target_limit_source="composed plant joint ranges",
+            refinement=self.config.refinement,
+            refinement_limits=asdict(REFINEMENT) if refine else None,
+            arrival_limits=[asdict(value) for value in arrival_limits],
         )
         env.artifacts["manifest"].write_text(json.dumps(manifest, indent=2) + "\n")
         steps = round(1 / CONTROL_RATE / model.opt.timestep)
@@ -189,11 +201,16 @@ class ReachSubject(EvalSubject):
         observer: ArrivalObserver | None = None
         gate: ArrivalGate | None = None
         stage_start = 0.0
+        reference_started = 0.0
+        endpoint = np.zeros((3, 3))
+        stage_corrections = 0
+        corrections: list[dict[str, Any]] = []
+        last_sparse: SparseReference | None = None
         next_stage = 0
         previous: np.ndarray | None = None
         failure: str | None = None
         maximum_frames = (
-            round((PREPARE_SECONDS + sum(x.timeout for x in ARRIVAL_LIMITS)) * CONTROL_RATE) + 1
+            round((PREPARE_SECONDS + sum(x.timeout for x in arrival_limits)) * CONTROL_RATE) + 1
         )
         for frame in range(maximum_frames):
             if time.monotonic() >= deadline:
@@ -214,15 +231,25 @@ class ReachSubject(EvalSubject):
                     ]
                     env.artifacts["manifest"].write_text(json.dumps(manifest, indent=2) + "\n")
                 target = targets[next_stage]
+                # Preserve the last executed reference across stages, including
+                # any correction bias. Recapturing measured FK would drop it.
+                start = (
+                    KeypointPoses(last_sparse.positions[0], last_sparse.orientations[0])
+                    if last_sparse is not None
+                    else keypoints
+                )
                 trajectory = WorldTrajectory(
-                    keypoints, target.positions, target.orientations, DURATIONS[next_stage]
+                    start, target.positions, target.orientations, DURATIONS[next_stage]
                 )
                 if trajectory.peak_linear_speed > 0.25 or trajectory.peak_angular_speed > 1.0:
                     failure = "prescribed reference exceeds runtime trajectory speed limits"
                     break
                 stage_start = float(data.time)
+                reference_started = stage_start
+                endpoint = target.positions.copy()
+                stage_corrections = 0
                 gate = ArrivalGate(
-                    start_time=stage_start, bodies=2, limits=ARRIVAL_LIMITS[next_stage]
+                    start_time=stage_start, bodies=2, limits=arrival_limits[next_stage]
                 )
                 observer = ArrivalObserver(
                     model,
@@ -230,7 +257,7 @@ class ReachSubject(EvalSubject):
                     positions=target.positions[:2].tolist(),
                     quaternions=target.orientations[:2].tolist(),
                 )
-            elapsed = float(data.time) - stage_start
+            elapsed = float(data.time) - reference_started
             sparse = (
                 trajectory.window(elapsed, tracker.native.lookahead_offsets) if trajectory else None
             )
@@ -257,7 +284,11 @@ class ReachSubject(EvalSubject):
                 failure = "arm contact during free-space approach"
             sample = observer.sample(data) if observer is not None else None
             result = (
-                gate.update(sample, reference_finished=elapsed + 1e-9 >= DURATIONS[next_stage])
+                gate.update(
+                    sample,
+                    reference_finished=trajectory is not None
+                    and elapsed + 1e-9 >= trajectory.duration,
+                )
                 if gate is not None and sample is not None
                 else None
             )
@@ -287,12 +318,65 @@ class ReachSubject(EvalSubject):
                 "tote_pose": np.r_[data.xpos[tote], data.xquat[tote]].tolist(),
                 "arrival_sample": asdict(sample) if sample is not None else None,
                 "arrival_result": asdict(result) if result is not None else None,
+                "reference_started_at": reference_started if trajectory else None,
+                "reference_duration": trajectory.duration if trajectory else None,
+                "correction": None,
                 "inference_ms": inference_ms,
                 "action_jump_rad": float(np.max(np.abs(target_q - previous)))
                 if previous is not None
                 else 0.0,
                 "clipped_joints": np.flatnonzero(command.q != target_q).tolist(),
             }
+            if (
+                refine
+                and not failure
+                and trajectory is not None
+                and sparse is not None
+                and sample is not None
+                and result is not None
+                and result.state == "waiting"
+                and stage_corrections < REFINEMENT.max_corrections
+                and elapsed + 1e-9 >= trajectory.duration + REFINEMENT.settle
+                and max(sample.position_errors) > arrival_limits[next_stage].position
+                and max(sample.linear_speeds) <= arrival_limits[next_stage].linear_speed
+                and max(sample.angular_speeds) <= arrival_limits[next_stage].angular_speed
+            ):
+                assert targets is not None
+                try:
+                    proposal = refine_wrist_positions(
+                        targets[next_stage].positions,
+                        endpoint,
+                        data.xpos[[plant.body_ids[4], plant.body_ids[5]]],
+                        gain=REFINEMENT.gain,
+                        max_offset=REFINEMENT.max_offset,
+                    )
+                    revised = WorldTrajectory(
+                        KeypointPoses(sparse.positions[0], sparse.orientations[0]),
+                        proposal,
+                        targets[next_stage].orientations,
+                        REFINEMENT.duration,
+                    )
+                    if revised.peak_linear_speed > 0.25 or revised.peak_angular_speed > 1.0:
+                        raise ValueError("correction exceeds runtime reference speed limits")
+                except ValueError as error:
+                    failure = f"bounded correction rejected: {error}"
+                    row["failure"] = failure
+                else:
+                    stage_corrections += 1
+                    correction = {
+                        "positions": proposal.tolist(),
+                        "number": stage_corrections,
+                        "offset_m": np.linalg.norm(
+                            proposal[:2] - targets[next_stage].positions[:2], axis=1
+                        ).tolist(),
+                        "goal_errors_m": list(sample.position_errors),
+                    }
+                    row["correction"] = correction
+                    corrections.append(
+                        {"stage": STAGES[next_stage], "time": float(data.time), **correction}
+                    )
+                    trajectory, endpoint, reference_started = revised, proposal, float(data.time)
+            last_sparse = sparse
             trace.append(row, ts=float(data.time))
             rows.append(row)
             previous = target_q.copy()
@@ -324,6 +408,8 @@ class ReachSubject(EvalSubject):
         metrics = {
             "policy": f"holosoma_{self.config.variant}",
             "seed": env.settings.seed,
+            "refinement": self.config.refinement,
+            "corrections": corrections,
             "failure": failure,
             "completed_stages": completed,
             "frames": len(rows),

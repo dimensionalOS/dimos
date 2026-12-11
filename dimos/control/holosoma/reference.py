@@ -151,3 +151,35 @@ class WorldTrajectory:
                 )
             )
         return SparseReference("three_point", np.asarray(positions), np.asarray(orientations))
+
+
+def refine_wrist_positions(
+    goal: FloatArray,
+    reference: FloatArray,
+    measured_wrists: FloatArray,
+    *,
+    gain: float,
+    max_offset: float,
+) -> FloatArray:
+    """Propose a bounded world-reference correction toward fixed physical goals.
+
+    Inputs are world positions ordered left wrist, right wrist, torso; measured
+    positions contain only the two wrists. The prescribed torso does not move.
+    This does not command joints or certify feasibility. The caller owns contact,
+    settling, freshness, iteration/deadline guards and smooth trajectory limits.
+    Arrival must still be measured against ``goal``, never the corrected target.
+    """
+    goal = finite(goal, (3, 3), "physical world goals")
+    reference = finite(reference, (3, 3), "current world reference")
+    actual = finite(measured_wrists, (2, 3), "measured world wrists")
+    if not math.isfinite(gain) or not 0 < gain <= 1:
+        raise ValueError("Reference correction gain must be finite and in (0, 1]")
+    if not math.isfinite(max_offset) or max_offset <= 0:
+        raise ValueError("Reference correction bound must be finite and positive")
+    if not np.array_equal(reference[2], goal[2]):
+        raise ValueError("Wrist refinement must preserve the prescribed torso")
+    proposal = reference.copy()
+    proposal[:2] += gain * (goal[:2] - actual)
+    if np.any(np.linalg.norm(proposal[:2] - goal[:2], axis=1) > max_offset):
+        raise ValueError("Cumulative world-reference correction bound exceeded")
+    return proposal

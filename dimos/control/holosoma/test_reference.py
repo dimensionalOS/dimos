@@ -24,7 +24,11 @@ if importlib.util.find_spec("holosoma_inference") is None:
     pytest.skip("Requires dimos[holosoma]", allow_module_level=True)
 
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.control.holosoma.reference import GlobalReference, WorldTrajectory
+from dimos.control.holosoma.reference import (
+    GlobalReference,
+    WorldTrajectory,
+    refine_wrist_positions,
+)
 
 
 @pytest.fixture
@@ -131,3 +135,54 @@ def test_world_trajectory_rejects_nonpositive_or_unbounded_duration(reference, d
             initial.orientations[0, [4, 5, 1]],
             duration,
         )
+
+
+def test_wrist_refinement_preserves_physical_goal_torso_and_world_frame():
+    goal = np.array([[1.0, 2.0, 1.0], [1.0, 2.2, 1.0], [1.3, 2.1, 0.8]])
+    original = goal.copy()
+    measured = goal[:2] + np.array([0.02, -0.01, 0.03])
+    result = refine_wrist_positions(goal, goal, measured, gain=0.7, max_offset=0.08)
+    np.testing.assert_allclose(result[:2], goal[:2] - [0.014, -0.007, 0.021])
+    np.testing.assert_array_equal(result[2], goal[2])
+    np.testing.assert_array_equal(goal, original)
+    rotation = Rotation.from_euler("zyx", [0.7, 0.4, -0.6])
+    shifted = refine_wrist_positions(
+        rotation.apply(goal) + np.array([2, 3, 4]),
+        rotation.apply(goal) + np.array([2, 3, 4]),
+        rotation.apply(measured) + np.array([2, 3, 4]),
+        gain=0.7,
+        max_offset=0.08,
+    )
+    np.testing.assert_allclose(shifted, rotation.apply(result) + np.array([2, 3, 4]))
+    # Reaching the physical goal keeps the required bias instead of dropping it.
+    held = refine_wrist_positions(goal, result, goal[:2], gain=0.7, max_offset=0.08)
+    np.testing.assert_array_equal(held, result)
+
+
+def test_refinement_bounds_cumulative_offset_without_mutating_previous_reference():
+    goal = np.zeros((3, 3))
+    previous = goal.copy()
+    previous[:2, 0] = 0.07
+    with pytest.raises(ValueError, match="Cumulative"):
+        refine_wrist_positions(goal, previous, np.full((2, 3), -0.03), gain=0.7, max_offset=0.08)
+    np.testing.assert_array_equal(previous[:2, 0], [0.07, 0.07])
+
+
+@pytest.mark.parametrize(
+    "gain,bound", [(0, 0.08), (1.1, 0.08), (float("nan"), 0.08), (0.7, 0), (0.7, float("inf"))]
+)
+def test_refinement_rejects_invalid_gain_or_bound(gain, bound):
+    with pytest.raises(ValueError):
+        refine_wrist_positions(
+            np.zeros((3, 3)), np.zeros((3, 3)), np.zeros((2, 3)), gain=gain, max_offset=bound
+        )
+
+
+def test_refinement_rejects_invalid_feedback_and_changed_torso():
+    goal = np.zeros((3, 3))
+    with pytest.raises(ValueError, match="finite"):
+        refine_wrist_positions(goal, goal, np.full((2, 3), np.nan), gain=0.7, max_offset=0.08)
+    previous = goal.copy()
+    previous[2, 0] = 0.01
+    with pytest.raises(ValueError, match="torso"):
+        refine_wrist_positions(goal, previous, goal[:2], gain=0.7, max_offset=0.08)

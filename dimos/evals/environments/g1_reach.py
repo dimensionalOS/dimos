@@ -20,7 +20,7 @@ The protocol deliberately ends outside the handle: insertion is not qualified.
 """
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import importlib.metadata
 import json
 import math
@@ -34,6 +34,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.constants import STATE_DIR
 from dimos.control.holosoma.policy import KeypointPoses
+from dimos.control.holosoma.reference import refine_wrist_positions
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.g1_tracking import sha256
@@ -59,6 +60,31 @@ ARRIVAL_LIMITS = tuple(
     )
     for duration in DURATIONS
 )
+
+
+@dataclass(frozen=True)
+class RefinementLimits:
+    gain: float = 0.7
+    max_offset: float = 0.08
+    max_corrections: int = 3
+    duration: float = 1.0
+    settle: float = 0.3
+    extra_stage_time: float = 4.0
+
+
+REFINEMENT = RefinementLimits()
+
+
+def stage_limits(refine: bool) -> tuple[ArrivalLimits, ...]:
+    """Extra time for bounded corrections; physical accuracy/dwell never changes."""
+    return (
+        tuple(
+            replace(limits, timeout=limits.timeout + REFINEMENT.extra_stage_time)
+            for limits in ARRIVAL_LIMITS
+        )
+        if refine
+        else ARRIVAL_LIMITS
+    )
 
 
 def approach_targets(
@@ -175,10 +201,29 @@ def grade_reach(outcome: Outcome) -> float:
     metrics = json.loads(outcome.artifacts["metrics"].read_text())
     if metrics["failure"] or metrics["completed_stages"] != list(STAGES):
         return 0.0
+    mode = metrics.get("refinement", "none")
+    if mode not in ("none", "bounded_position"):
+        return 0.0
+    refine = mode == "bounded_position"
+    limits = stage_limits(refine)
+    targets = []
+    if refine:
+        manifest = json.loads(outcome.artifacts["manifest"].read_text())
+        if manifest.get("refinement") != mode or manifest.get("refinement_limits") != asdict(
+            REFINEMENT
+        ):
+            return 0.0
+        targets = [np.asarray(target["positions"]) for target in manifest["targets"]]
+        if len(targets) != len(STAGES):
+            return 0.0
     index = 0
     gate: ArrivalGate | None = None
     started = 0.0
     previous: float | None = None
+    reference_started = 0.0
+    reference_duration = 0.0
+    corrections = 0
+    endpoint = np.zeros((3, 3))
     with recording(outcome) as store:
         if "reach" not in store.streams:
             return 0.0
@@ -196,20 +241,63 @@ def grade_reach(outcome: Outcome) -> float:
             if index >= len(STAGES) or row["stage"] != STAGES[index]:
                 return 0.0
             sample = ArrivalSample(**row["arrival_sample"])
+            if refine:
+                actual_wrists = np.asarray(row["world_keypoints"])[[4, 5]]
+                physical_errors = np.linalg.norm(actual_wrists - targets[index][:2], axis=1)
+                if not np.allclose(sample.position_errors, physical_errors, atol=1e-10, rtol=0):
+                    return 0.0
             if not math.isfinite(sample.time) or (
                 previous is not None
-                and not 0 < sample.time - previous <= ARRIVAL_LIMITS[index].max_gap + 1e-9
+                and not 0 < sample.time - previous <= limits[index].max_gap + 1e-9
             ):
                 return 0.0
             previous = sample.time
             if gate is None:
                 started = sample.time
-                gate = ArrivalGate(start_time=started, bodies=2, limits=ARRIVAL_LIMITS[index])
+                gate = ArrivalGate(start_time=started, bodies=2, limits=limits[index])
+                reference_started, reference_duration = started, DURATIONS[index]
+                corrections = 0
+                if refine:
+                    endpoint = targets[index].copy()
+            if refine and (
+                row["reference_started_at"] != reference_started
+                or row["reference_duration"] != reference_duration
+            ):
+                return 0.0
             result = gate.update(
-                sample, reference_finished=sample.time - started + 1e-9 >= DURATIONS[index]
+                sample,
+                reference_finished=sample.time - reference_started + 1e-9 >= reference_duration,
             )
             if result.state == "failed":
                 return 0.0
+            correction = row.get("correction")
+            if correction is not None:
+                if (
+                    not refine
+                    or result.state != "waiting"
+                    or corrections >= REFINEMENT.max_corrections
+                    or sample.time - reference_started + 1e-9
+                    < reference_duration + REFINEMENT.settle
+                    or max(sample.linear_speeds) > limits[index].linear_speed
+                    or max(sample.angular_speeds) > limits[index].angular_speed
+                    or max(sample.position_errors) <= limits[index].position
+                ):
+                    return 0.0
+                try:
+                    expected = refine_wrist_positions(
+                        targets[index],
+                        endpoint,
+                        np.asarray(row["world_keypoints"])[[4, 5]],
+                        gain=REFINEMENT.gain,
+                        max_offset=REFINEMENT.max_offset,
+                    )
+                except ValueError:
+                    return 0.0
+                if not np.allclose(correction["positions"], expected, atol=1e-12, rtol=0):
+                    return 0.0
+                endpoint = expected
+                corrections += 1
+                reference_started, reference_duration = sample.time, REFINEMENT.duration
             if result.state == "arrived":
                 index += 1
                 gate = None
