@@ -478,6 +478,10 @@ robots:
           - *robot_or_simulator
           - global: robot_ip
             when: {simulation: ''}
+        unitree-g1-sonic-wbc:
+          title: G1 whole-body teleoperation
+          description: Selectable SONIC, HGPT and simulation-only Holosoma policies with WebXR, Dex hands, cameras and recording.
+          recommended_config: []
         unitree-g1-replay-mesh:
           title: G1 RGB-D mesh replay
           description: 'Replays a G1 recording and reconstructs a colored 3D triangle mesh from its RealSense RGB-D stream: no robot needed.'
