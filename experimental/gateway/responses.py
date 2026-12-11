@@ -280,7 +280,7 @@ ModuleFields = TypedDict(
         "name": str,
         "class": str,
         "doc": str,
-        # "native" for a native process, then the traits its launch line names ("tf", "hardware")
+        # the traits a native launch line names for it ("tf", "hardware"), Python modules too
         "traits": list[str],
         "inputs": list[PortType],
         "outputs": list[PortType],

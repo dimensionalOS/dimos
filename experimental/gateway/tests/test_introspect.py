@@ -424,11 +424,11 @@ class Lidar(TfModule):
     "cls, traits",
     [
         (Dog, []),
-        (PlainNative, ["native"]),
+        (PlainNative, []),
         (Lidar, ["tf"]),
         (PythonCamera, ["tf", "hardware"]),
         # the same names, in the same order, as the native launch line's traits
-        (NativeCamera, ["native", "tf", "hardware"]),
+        (NativeCamera, ["tf", "hardware"]),
     ],
 )
 def test_a_module_lists_its_traits(cls: type, traits: list[str]) -> None:
