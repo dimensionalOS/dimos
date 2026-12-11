@@ -22,13 +22,13 @@ import pytest
 
 from dimos.navigation.embodiment.alfred import ALFRED
 from dimos.navigation.embodiment.go2 import GO2
-from dimos.navigation.embodiment.m20 import M20
-from dimos.robot.deeprobotics.m20.constants import (
+from dimos.packages.m20.constants import (
     BASE_LINK_HEIGHT_M,
     BODY_LENGTH_M,
     BODY_WIDTH_M,
     PLANNING_HEIGHT_M,
 )
+from dimos.packages.m20.embodiment import M20
 from dimos.robot.diy.alfred.config import alfred_model
 from dimos.robot.unitree.go2.constants import ROBOT_HEIGHT
 

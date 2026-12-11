@@ -581,7 +581,7 @@ robots:
       description: DeepRobotics' wheel-legged quadruped; dimos runs on the robot.
       type: dog
       manufacturer: DeepRobotics
-      dirs: [dimos/robot/deeprobotics/m20]
+      dirs: [dimos/packages/m20]
       blueprints:
         m20:
           title: 'M20: navigation'

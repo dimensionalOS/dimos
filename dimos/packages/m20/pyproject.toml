@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dimos-m20"
+version = "0.0.17"
+description = "The Deep Robotics M20 on dimOS: its hardware modules, their simulated twins, and its blueprints"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+dependencies = ["dimos==0.0.17", "mujoco>=3.3.4", "onnxruntime>=1.21"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+# The code imports as dimos.packages.m20: found from the repository root, only this folder.
+where = ["../../.."]
+include = ["dimos.packages.m20*"]
+
+[tool.setuptools.package-data]
+"dimos.packages.m20" = ["**/*.usda", "**/*.toml", "**/*.json", "assets/meshes/**/*"]

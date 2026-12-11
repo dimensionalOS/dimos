@@ -28,6 +28,8 @@ include = ["dimos*", "experimental.gateway*"]
 # .py modules out of the wheel too).
 exclude = [
     "experimental.gateway.tests*",
+    # Each folder under dimos/packages is its own distribution, with its own pyproject.toml.
+    "dimos.packages*",
     "dimos.agents.node_modules*",
     "dimos.agents.dist*",
     "dimos.web.websocket_vis.node_modules*",
@@ -65,6 +67,7 @@ exclude = [
 # the on-robot agent's Node package (it runs from a checkout) and the native
 # (C++/nix) build tree, which is built separately.
 "dimos" = [
+    "packages/**",
     "agents/node_modules/**",
     "agents/dist/**",
     "agents/package.json",
@@ -928,6 +931,7 @@ ignore = [
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
     "dimos/robot/*/*/assets/*.usda",
+    "dimos/packages/*/assets/*.usda",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
