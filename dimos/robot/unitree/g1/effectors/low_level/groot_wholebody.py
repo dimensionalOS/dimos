@@ -22,10 +22,11 @@ make_humanoid_joints("g1") (left leg -> right leg -> waist -> left arm -> right 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import threading
 from threading import Thread
 import time
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -45,8 +46,16 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_safety import (
+    DAMPING_KD,
+    FEEDBACK_TIMEOUT_SECONDS,
+    JOINT_VELOCITY_LIMIT,
+    G1ControlError,
+    check_joint_velocities,
+)
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -96,10 +105,15 @@ class G1WholeBodyConnectionConfig(ConnectionConfig):
     }
     kp: tuple[_Gain, ...] = Field(default=(40.0,) * _NUM_MOTORS, min_length=29, max_length=29)
     kd: tuple[_Gain, ...] = Field(default=(3.0,) * _NUM_MOTORS, min_length=29, max_length=29)
-    feedback_timeout_s: float = Field(default=0.2, gt=0.0, allow_inf_nan=False)
+    feedback_timeout_s: float = Field(default=FEEDBACK_TIMEOUT_SECONDS, gt=0.0, allow_inf_nan=False)
+    joint_velocity_limit: float = Field(default=JOINT_VELOCITY_LIMIT, gt=0.0, allow_inf_nan=False)
     network_interface: str = Field(default="")
     release_sport_mode: bool = True
-    publish_rate_hz: float = 500.0
+    publish_rate_hz: float = Field(default=500.0, gt=0.0, allow_inf_nan=False)
+    # DDS command refresh and feedback decoding have different timing needs.
+    # Keep the writer at firmware rate without forcing Python to deserialize
+    # and forward every LowState sample at that rate as well.
+    feedback_rate_hz: float = Field(default=500.0, gt=0.0, allow_inf_nan=False)
     frame_id: str = "g1_pelvis"
     mode_machine: int = _MODE_MACHINE_G1
     # Stiffness soft-start on taking low-level control: the first commands go
@@ -134,11 +148,13 @@ class G1LowStateSnapshot:
 class G1WholeBodyConnection(ConnectionModule):
     """G1 humanoid Module - owns the DDS connection in its own worker."""
 
+    dedicated_worker: ClassVar[bool] = True
     config: G1WholeBodyConnectionConfig
 
     position_command: In[JointState]
     joint_state: Out[JointState]
     imu: Out[Imu]
+    g1_fault: Out[String]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -158,6 +174,12 @@ class G1WholeBodyConnection(ConnectionModule):
         self._dds_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._publish_thread: Thread | None = None
+        self._command_thread: Thread | None = None
+        self._last_feedback_tick: int | None = None
+        self._targets: tuple[float, ...] | None = None
+        self._command_frames_sent = 0
+        self._command_received_at = float("-inf")
+        self._fault_reason: str | None = None
         # Soft-start clock, armed by the first motor command after start().
         self._soft_start_t0: float | None = None
         self._soft_start_done = False
@@ -175,6 +197,8 @@ class G1WholeBodyConnection(ConnectionModule):
         )
 
     def connect(self) -> None:
+        if self._fault_reason is not None:
+            raise G1ControlError("G1 damping stop is latched; restart the stack")
         self._stop_event.clear()
         self._state_received_at = float("-inf")
         self._mode_machine_verified = False
@@ -241,6 +265,10 @@ class G1WholeBodyConnection(ConnectionModule):
             target=self._publish_loop, name="g1-wholebody-pump", daemon=True
         )
         self._publish_thread.start()
+        self._command_thread = Thread(
+            target=self._command_loop, name="g1-command-writer", daemon=True
+        )
+        self._command_thread.start()
 
     @rpc
     def stop(self) -> None:
@@ -250,31 +278,16 @@ class G1WholeBodyConnection(ConnectionModule):
             self._publish_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
             self._publish_thread = None
 
-        # Final safe-stop lowcmd: disable every motor (mode=0x00, kp=kd=0,
-        # tau=0).  Without this, the motors freeze stiffly at whatever
-        # the last commanded pose was and the next ``dimos run`` opens
-        # against a robot that's actively fighting its own controllers
-        # - observed as horrible mechanical noise during sport-mode
-        # release.  Best-effort: any failure is logged, not raised, so
-        # cleanup still drains the DDS endpoints.
-        if self._publisher is not None and self._low_cmd is not None and self._crc is not None:
-            sent_safe_stop = False
+        if self._command_thread is not None:
+            self._command_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
+            self._command_thread = None
+
+        # Leave the last accepted firmware command in damping on shutdown.
+        try:
             with self._dds_lock:
-                for i in range(_NUM_MOTOR_SLOTS):
-                    self._low_cmd.motor_cmd[i].mode = 0x00  # disable
-                    self._low_cmd.motor_cmd[i].q = POS_STOP
-                    self._low_cmd.motor_cmd[i].dq = VEL_STOP
-                    self._low_cmd.motor_cmd[i].kp = 0
-                    self._low_cmd.motor_cmd[i].kd = 0
-                    self._low_cmd.motor_cmd[i].tau = 0
-                self._low_cmd.crc = self._crc.Crc(self._low_cmd)
-                try:
-                    self._publisher.Write(self._low_cmd)
-                    sent_safe_stop = True
-                except (OSError, RuntimeError) as e:
-                    logger.warning("Safe-stop lowcmd failed", error=str(e))
-            if sent_safe_stop:
-                logger.info("Sent safe-stop lowcmd (motors disabled)")
+                self._send_damping_locked()
+        except (OSError, RuntimeError) as error:
+            logger.warning("Final G1 damping command failed", error=str(error))
 
         # Close DDS endpoints explicitly - GC-based cleanup races with in-flight
         # callbacks and segfaults on process exit (mirrors the Go2 adapter).
@@ -307,8 +320,23 @@ class G1WholeBodyConnection(ConnectionModule):
         if fresh is None:
             return False
         with self._dds_lock:
+            if fresh.tick == self._last_feedback_tick:
+                return False
+            self._last_feedback_tick = int(fresh.tick)
             self._low_state = fresh
             self._state_received_at = time.monotonic()
+            try:
+                check_joint_velocities(
+                    [float(fresh.motor_state[i].dq) for i in range(_NUM_MOTORS)],
+                    self.config.joint_velocity_limit,
+                )
+                values = [float(fresh.motor_state[i].q) for i in range(_NUM_MOTORS)]
+                values.extend(fresh.imu_state.quaternion)
+                values.extend(fresh.imu_state.gyroscope)
+                if not all(math.isfinite(value) for value in values):
+                    raise G1ControlError("non-finite robot feedback")
+            except G1ControlError as error:
+                self._latch_fault_locked(str(error))
         self._verify_mode_machine_once(fresh)
         return True
 
@@ -388,20 +416,26 @@ class G1WholeBodyConnection(ConnectionModule):
         )
 
     def _publish_loop(self) -> None:
-        period = 1.0 / float(self.config.publish_rate_hz)
+        period = 1.0 / self.config.feedback_rate_hz
         next_tick = time.perf_counter()
         frame_id = self.config.frame_id
 
         while not self._stop_event.is_set():
-            fresh = self._drain_low_state()
-            sample = self._snapshot_motor_imu() if fresh else None
+            try:
+                fresh = self._drain_low_state()
+                sample = self._snapshot_motor_imu() if fresh else None
+            except Exception:
+                logger.exception("G1 feedback pump failed")
+                with self._dds_lock:
+                    self._latch_fault_locked("feedback pump failed")
+                return
             if sample is not None:
                 self._publish_motor_state_and_imu(now=time.time(), frame_id=frame_id, sample=sample)
 
             next_tick += period
             sleep_for = next_tick - time.perf_counter()
             if sleep_for > 0:
-                time.sleep(sleep_for)
+                self._stop_event.wait(sleep_for)
             else:
                 next_tick = time.perf_counter()
 
@@ -427,44 +461,108 @@ class G1WholeBodyConnection(ConnectionModule):
         if not all(key in values for key in keys):
             raise ValueError("G1 requires a complete 29-joint position command")
         with self._dds_lock:
+            if self._fault_reason is not None:
+                raise G1ControlError(self._fault_reason)
             if (
                 self._low_state is None
                 or time.monotonic() - self._state_received_at > self.config.feedback_timeout_s
             ):
                 raise ValueError("G1 requires fresh measured low-state before commanding motors")
-            if (
-                self._low_cmd is None
-                or self._crc is None
-                or self._publisher is None
-                or self._mode_machine is None
-            ):
+            if self._low_cmd is None or self._publisher is None or self._crc is None:
                 raise RuntimeError("G1 DDS is not connected")
-            self._low_cmd.mode_machine = self._mode_machine
-            # Full damping from the first frame; stiffness fades in. The public
-            # interface is position only, so desired velocity and feedforward
-            # torque are zero, not a second motor-command protocol.
-            scale = self._soft_start_scale(time.perf_counter())
-            for i, key in enumerate(keys):
-                motor = self._low_cmd.motor_cmd[i]
-                motor.q, motor.dq = values[key], 0.0
-                motor.kp, motor.kd = self.config.kp[i] * scale, self.config.kd[i]
-                motor.tau = 0.0
-            self._low_cmd.crc = self._crc.Crc(self._low_cmd)
-            self._publisher.Write(self._low_cmd)
+            self._targets = tuple(values[key] for key in keys)
+            self._command_received_at = time.monotonic()
+            self._send_targets_locked(self._command_received_at)
+
+    def _send_targets_locked(self, now: float) -> None:
+        assert self._targets is not None
+        assert self._low_cmd is not None and self._publisher is not None and self._crc is not None
+        assert self._mode_machine is not None
+        self._low_cmd.mode_machine = self._mode_machine
+        scale = self._soft_start_scale(now)
+        for i, target in enumerate(self._targets):
+            motor = self._low_cmd.motor_cmd[i]
+            motor.q, motor.dq = target, 0.0
+            motor.kp, motor.kd, motor.tau = self.config.kp[i] * scale, self.config.kd[i], 0.0
+        self._low_cmd.crc = self._crc.Crc(self._low_cmd)
+        self._publisher.Write(self._low_cmd)
+        self._command_frames_sent += 1
+
+    def _publish_latest_command(self, now: float) -> None:
+        """Refresh DDS independently of inference; stale targets latch damping."""
+        with self._dds_lock:
+            if self._targets is not None and self._fault_reason is None:
+                if now - self._command_received_at >= self.config.deadman_timeout_s:
+                    self._latch_fault_locked("motor command timeout")
+                elif now - self._state_received_at >= self.config.feedback_timeout_s:
+                    self._latch_fault_locked("robot feedback timeout")
+            if self._fault_reason is not None:
+                self._send_damping_locked()
+            elif self._targets is not None:
+                self._send_targets_locked(now)
+
+    def _command_loop(self) -> None:
+        period = 1.0 / self.config.publish_rate_hz
+        next_at = time.monotonic()
+        last_report = 0.0
+        while not self._stop_event.is_set():
+            now = time.monotonic()
+            try:
+                self._publish_latest_command(now)
+            except Exception:
+                # DDS may recover. Keep retrying damping, never the old target.
+                with self._dds_lock:
+                    self._latch_fault_locked("motor command publication failed")
+            with self._dds_lock:
+                fault = self._fault_reason
+            if fault is not None and now - last_report >= 0.5:
+                try:
+                    self.g1_fault.publish(String(fault))
+                except Exception:
+                    logger.exception("G1 fault status publication failed")
+                last_report = now
+            next_at = max(next_at + period, time.monotonic())
+            self._stop_event.wait(max(0.0, next_at - time.monotonic()))
+
+    def _latch_fault_locked(self, reason: str) -> None:
+        if self._fault_reason is None:
+            self._fault_reason = reason
+            self._targets = None
+            self._report(f"G1 damping stop latched; restart required: {reason}")
+
+    def _send_damping_locked(self) -> None:
+        if self._low_cmd is None or self._crc is None or self._publisher is None:
+            return
+        for i in range(_NUM_MOTORS):
+            motor = self._low_cmd.motor_cmd[i]
+            motor.q, motor.dq = POS_STOP, 0.0
+            motor.kp, motor.kd, motor.tau = 0.0, DAMPING_KD, 0.0
+        self._low_cmd.crc = self._crc.Crc(self._low_cmd)
+        self._publisher.Write(self._low_cmd)
 
     def halt(self) -> None:
-        """Request firmware damping, not torque disable; never replay a target."""
+        """Latch damping: new targets cannot resume control until the stack restarts."""
         with self._dds_lock:
-            self._soft_start_t0 = None
-            self._soft_start_done = False
-            if self._low_cmd is None or self._crc is None or self._publisher is None:
-                return
-            for i in range(_NUM_MOTORS):
-                motor = self._low_cmd.motor_cmd[i]
-                motor.q, motor.dq = POS_STOP, 0.0
-                motor.kp, motor.kd, motor.tau = 0.0, self.config.kd[i], 0.0
-            self._low_cmd.crc = self._crc.Crc(self._low_cmd)
-            self._publisher.Write(self._low_cmd)
+            self._latch_fault_locked("connection halted")
+            self._send_damping_locked()
+
+    @rpc
+    def command_stream_status(self) -> dict[str, Any]:
+        """DDS target-delivery diagnostics; times are local receipt ages."""
+        with self._dds_lock:
+            now = time.monotonic()
+            return {
+                "configured_rate_hz": self.config.publish_rate_hz,
+                "feedback_rate_hz": self.config.feedback_rate_hz,
+                "frames_sent": self._command_frames_sent,
+                "latest_command_age_ms": (now - self._command_received_at) * 1000
+                if math.isfinite(self._command_received_at)
+                else None,
+                "feedback_age_ms": (now - self._state_received_at) * 1000
+                if math.isfinite(self._state_received_at)
+                else None,
+                "fault_reason": self._fault_reason,
+            }
 
     def _release_sport_mode(self) -> None:
         """Loop ReleaseMode until MotionSwitcher reports no active controller.
@@ -488,14 +586,25 @@ class G1WholeBodyConnection(ConnectionModule):
         # CheckMode returns (status, None) - or (status, {"name": ""}) on
         # some firmwares - once nothing is active.  Treat both as "already
         # released" and return without poking ReleaseMode.
-        _status, result = msc.CheckMode()
+        status, result = msc.CheckMode()
+        if status != 0:
+            raise G1ControlError(f"Cannot verify Unitree controller ownership: CheckMode={status}")
         if not result or not result.get("name"):
             logger.info("Sport mode already released - skipping ReleaseMode")
             return
 
+        deadline = time.monotonic() + 15.0
         while result and result.get("name"):
-            msc.ReleaseMode()
-            _status, result = msc.CheckMode()
+            if time.monotonic() >= deadline:
+                raise G1ControlError("Unitree controller did not release within 15 seconds")
+            status, _ = msc.ReleaseMode()
+            if status != 0:
+                raise G1ControlError(f"Unitree controller release failed: ReleaseMode={status}")
+            status, result = msc.CheckMode()
+            if status != 0:
+                raise G1ControlError(
+                    f"Cannot confirm Unitree controller release: CheckMode={status}"
+                )
             time.sleep(1)
 
         logger.info("Sport mode released - low-level control active")
