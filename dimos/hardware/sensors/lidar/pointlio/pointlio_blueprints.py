@@ -18,7 +18,7 @@ from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.global_config import global_config
-from dimos.hardware.sensors.lidar.livox.module import Mid360
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio, PointLioConfig
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.voxels.module import VoxelGridMapper
@@ -27,12 +27,15 @@ from dimos.visualization.vis_module import vis_module
 voxel_size = 0.05
 
 
-def mid360_for_pointlio(**kwargs: Any) -> Blueprint:
-    """Mid360 driver wired into PointLio: raw streams renamed, stamped in the LIO's sensor frame.
-
-    The full point format carries the tag byte Point-LIO's Livox noise gate reads.
-    """
-    kwargs.setdefault("frame_id", PointLioConfig.model_fields["sensor_frame_id"].default)
+def mid360_for_pointlio(
+    sensor_frame_id: str = PointLioConfig.model_fields["sensor_frame_id"].default, **kwargs: Any
+) -> Blueprint:
+    """Mid360 driver wired into PointLio: raw streams renamed, its USD root named sensor_frame_id."""
+    # Naming its USD root after Point-LIO's moving sensor frame hangs its own frames under it.
+    usd_root = Mid360Config.model_fields["usd"].default.top_frame
+    frames = Mid360Config.model_fields["tf_frames_local"].get_default(call_default_factory=True)
+    kwargs.setdefault("tf_frames_local", {**frames, sensor_frame_id: usd_root})
+    # The full point format carries the tag byte Point-LIO's Livox noise gate reads.
     kwargs.setdefault("point_format", "full")
     return Mid360.blueprint(**kwargs).remappings(
         [(Mid360, "lidar", "lidar_raw"), (Mid360, "imu", "imu_raw")]

@@ -14,6 +14,7 @@
 
 """The stored USD hardware fixtures (which the Rust port is checked against) still match what Python writes for them today."""
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -38,6 +39,17 @@ def tree(root: Path) -> dict[str, bytes]:
     }
 
 
+def rounded(value: object) -> object:
+    """Floats to 9 decimals: a normalized quaternion's last bit differs across platforms, and the Rust check allows 1e-6."""
+    if isinstance(value, float):
+        return round(value, 9) + 0.0
+    if isinstance(value, list):
+        return [rounded(item) for item in value]
+    if isinstance(value, dict):
+        return {key: rounded(item) for key, item in value.items()}
+    return value
+
+
 def test_stored_usd_hardware_fixtures_match_a_fresh_dump(tmp_path: Path) -> None:
     try:
         stored = get_data("dimos_module_usd_fixtures/usd_hardware")
@@ -47,4 +59,8 @@ def test_stored_usd_hardware_fixtures_match_a_fresh_dump(tmp_path: Path) -> None
     fresh, kept = tree(tmp_path), tree(stored)
     assert sorted(fresh) == sorted(kept)
     for name in fresh:
-        assert fresh[name] == kept[name], f"{name} drifted: rerun {DUMP.name}"
+        if name.endswith(".json"):
+            same = rounded(json.loads(fresh[name])) == rounded(json.loads(kept[name]))
+        else:
+            same = fresh[name] == kept[name]
+        assert same, f"{name} drifted: rerun {DUMP.name}"

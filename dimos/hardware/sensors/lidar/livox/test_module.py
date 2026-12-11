@@ -21,19 +21,27 @@ from pydantic import ValidationError
 import pytest
 
 from dimos.core.native_module import NativeModuleConfig
-from dimos.hardware.sensors.lidar.livox.module import Mid360Config
+from dimos.hardware.hardware_module import HardwareModuleConfig
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 
 _RUST_SRC = Path(__file__).parent / "rust" / "src"
 
 
 def _wire_fields() -> set[str]:
-    own = set(Mid360Config.model_fields) - set(NativeModuleConfig.model_fields)
-    return own | {"frame_id"}
+    # A HardwareModule's USD and frames cross in the launch's tf and hardware sections, not its config.
+    return (
+        set(Mid360Config.model_fields)
+        - set(NativeModuleConfig.model_fields)
+        - set(HardwareModuleConfig.model_fields)
+    )
 
 
 def test_config_dict_is_the_wire_config() -> None:
     config = Mid360Config(host_ip=None, pcap=None, replay_rate=None, multicast_ip=None)
-    wire = config.to_config_dict()
+    # The launch line leaves out what the tf and hardware sections carry.
+    wire = {
+        k: v for k, v in config.to_config_dict().items() if k not in Mid360._launch_section_fields()
+    }
     assert set(wire) == _wire_fields()
     # Nones cross as nulls, never as missing keys.
     assert wire["host_ip"] is None
@@ -58,3 +66,8 @@ def test_rust_struct_has_every_config_key() -> None:
 def test_empty_pcap_is_rejected() -> None:
     with pytest.raises(ValidationError, match="DIMOS_MID360_PCAP"):
         Mid360Config(pcap="")
+
+
+def test_frame_id_is_refused() -> None:
+    with pytest.raises(ValidationError, match="tf_frames_local"):
+        Mid360Config(frame_id="mid360_link")

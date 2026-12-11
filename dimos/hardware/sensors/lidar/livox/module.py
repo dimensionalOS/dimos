@@ -27,6 +27,7 @@ Usage::
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -34,6 +35,7 @@ from pydantic import Field, field_validator
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_CMD_DATA_PORT,
     SDK_HOST_CMD_DATA_PORT,
@@ -47,15 +49,23 @@ from dimos.hardware.sensors.lidar.livox.ports import (
 )
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.robot.assets.model import UsdModel
 from dimos.spec import perception
 
 
-class Mid360Config(NativeModuleConfig):
+class Mid360Config(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
     executable: str = "result/bin/mid360_native"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
-    base_fields: frozenset[str] = frozenset({"frame_id"})
+    usd: UsdModel = UsdModel.from_file(Path(__file__).parent / "assets" / "mid360.usda")
+    # The frames its clouds and imu samples are stamped with, by role.
+    tf_frames_local: dict[str, str] = Field(
+        default_factory=lambda: {
+            "lidar_link": "mid360/lidar_link",
+            "imu_link": "mid360/lidar_link/imu_link",
+        }
+    )
     # None derives host_ip from a NIC on the lidar's subnet; a box with two links
     # into that subnet sets it explicitly.
     host_ip: str | None = None
@@ -79,8 +89,6 @@ class Mid360Config(NativeModuleConfig):
     #   "full"    x,y,z,intensity,offset_time,tag,line - 22 B
     #   "legacy"  x,y,z,intensity                      - 16 B
     point_format: Literal["full", "minimal", "legacy"] = "minimal"
-    frame_id: str = "lidar_link"
-    imu_frame_id: str = "imu_link"
 
     # SDK port configuration (see livox/ports.py for defaults)
     cmd_data_port: int = SDK_CMD_DATA_PORT
@@ -91,6 +99,17 @@ class Mid360Config(NativeModuleConfig):
     host_push_msg_port: int = SDK_HOST_PUSH_MSG_PORT
     host_point_data_port: int = SDK_HOST_POINT_DATA_PORT
     host_imu_data_port: int = SDK_HOST_IMU_DATA_PORT
+
+    @field_validator("frame_id")
+    @classmethod
+    def _refuse_frame_id(cls, value: str | None) -> str | None:
+        if value:
+            raise ValueError(
+                "the Mid360 stamps its clouds and imu samples with its USD's frames "
+                "(tf_frames_local), so frame_id (which nothing reads) is refused; namespace "
+                "the blueprint or name its USD frames in tf_frames_local instead"
+            )
+        return value
 
     @field_validator("pcap")
     @classmethod
@@ -107,7 +126,7 @@ class Mid360Config(NativeModuleConfig):
         return config
 
 
-class Mid360(NativeModule, perception.Lidar, perception.IMU):
+class Mid360(NativeModule, HardwareModule, perception.Lidar, perception.IMU):
     config: Mid360Config
 
     lidar: Out[PointCloud2]

@@ -177,6 +177,10 @@ dependencies = [
     "websocket-client>=1.8",
     "websockets>=16.0", # Rerun viewer bridge (visualization/rerun/websocket_server.py)
     "simplejpeg==1.10.1",
+    # HardwareModules (the Mid360, ...) read their USD. 26.11 is the first with linux-aarch64
+    # wheels and needs Python 3.11, so a 3.10 arm machine has no usd-core.
+    "usd-core>=26.11; python_full_version >= '3.11'",
+    "usd-core>=23.11; python_full_version < '3.11' and (platform_system != 'Linux' or platform_machine != 'aarch64')",
 ]
 
 
@@ -398,14 +402,13 @@ apriltag = [
     "manifold3d>=2.5.0",
 ]
 
-# Offline scene-package cooking + loading: USD import (usd-core), convex
-# decomposition for collision (coacd), and mesh ops (trimesh). open3d is
-# already a core dependency. The Blender visual bake is an optional external
+# Offline scene-package cooking + loading: convex decomposition for collision
+# (coacd) and mesh ops (trimesh). open3d and usd-core (USD import) are
+# already core dependencies. The Blender visual bake is an optional external
 # `blender` binary, not a wheel.
 scene = [
     "trimesh>=4.0.0",
     "coacd>=1.0.0",
-    "usd-core>=23.11",
 ]
 
 all = [
@@ -474,8 +477,7 @@ tests = [
     # Deps the lint job swaps for stubs (`stubs/<pkg>/` or `types-*`):
     # the real packages are needed at test time, stubs cover mypy.
     "dimos[apriltag,mapping,drone,cpu,learning]",
-    # Scene-cooking tests need these two from the `scene` extra. The full
-    # extra can't be included: usd-core ships no linux-aarch64 wheel.
+    # Scene-cooking tests need these two from the `scene` extra (usd-core is a core dependency).
     "coacd>=1.0.0",
     "trimesh>=4.0.0",
     # RoboPlan 0.7 splits its bindings into packages. The roboplan meta-package

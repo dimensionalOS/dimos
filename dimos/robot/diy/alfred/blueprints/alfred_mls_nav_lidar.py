@@ -26,22 +26,27 @@ from __future__ import annotations
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.camera.realsense.constants import IMU_BMI055
-from dimos.hardware.sensors.lidar.livox.module import Mid360
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.mapping.dim_slam.dim_slam import ImuConfig
 from dimos.robot.diy.alfred.blueprints.alfred_mls_nav import alfred_mls_nav
 from dimos.robot.diy.alfred.blueprints.alfred_nav import MID360_MAX_RANGE_METERS
 from dimos.robot.diy.alfred.blueprints.vis_nav import vis_nav
 from dimos.robot.diy.alfred.config import ALFRED_HARDWARE
+from dimos.robot.diy.alfred.mount_tf import AlfredMountTf
 
-MID360_IMU_FRAME = "mid360_imu_link"
+_mid360 = Mid360.blueprint(lidar_ip=ALFRED_HARDWARE.mid360_ip)
+_mid360_atom = _mid360.blueprints[0]
+# The Mid-360's tf frames, named by its USD.
+_mid360_frames = Mid360.frame_ids_of(_mid360_atom)
+_mid360_imu_frame = _mid360_frames["imu_link"]
+# The Mid-360's USD root, which the urdf's mid360_link mount holds it by.
+_mid360_root_frame = _mid360_frames[Mid360Config.model_validate(_mid360_atom.kwargs).usd.top_frame]
 
 alfred_mls_nav_lidar = autoconnect(
     alfred_mls_nav,
-    Mid360.blueprint(
-        lidar_ip=ALFRED_HARDWARE.mid360_ip,
-        frame_id="mid360_link",
-        imu_frame_id=MID360_IMU_FRAME,
-    ),
+    _mid360,
+    # Replaces alfred_mls_nav's mount tree, joining base_link to the Mid-360's own frames.
+    AlfredMountTf.blueprint(renamed_links={"mid360_link": _mid360_root_frame}),
     # Same modules as alfred_mls_nav's vis_nav, so this replaces it: both IMUs fused, and
     # free space carved from the lidar instead of the depth cloud.
     vis_nav(
@@ -54,7 +59,7 @@ alfred_mls_nav_lidar = autoconnect(
             # the point of the pairing: the filter keeps a bias pair per IMU, so the good gyro keeps its
             # say instead of being averaged into the cheap one.
             ImuConfig(
-                frame_id=MID360_IMU_FRAME,
+                frame_id=_mid360_imu_frame,
                 gyro_noise_density=7.9e-5,
                 gyro_random_walk=2e-6,
                 accel_noise_density=9.8e-4,

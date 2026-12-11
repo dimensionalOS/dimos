@@ -26,6 +26,7 @@ import json
 import math
 import os
 from pathlib import Path
+import select
 import signal
 import struct
 import subprocess
@@ -35,7 +36,7 @@ import lcm as lcm_module
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.hardware.sensors.lidar.livox.module import Mid360Config
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_HOST_POINT_DATA_PORT,
     SDK_IMU_DATA_PORT,
@@ -43,8 +44,10 @@ from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_POINT_DATA_PORT,
 )
 from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360Config
+from dimos.msgs.files.File import File
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.data import get_data
 
 _LIDAR = DIMOS_PROJECT_ROOT / "dimos" / "hardware" / "sensors" / "lidar"
@@ -141,9 +144,14 @@ class Spawner:
     def __init__(self, stderr_dir: Path) -> None:
         self._stderr_dir = stderr_dir
         self._spawned: list[tuple[Path, subprocess.Popen[bytes], Path]] = []
+        # One read end per binary; it reads EOF once that binary exits, which wakes collect.
+        self._exit_pipes: list[int] = []
 
-    def __call__(self, binary: Path, blob: Mapping[str, object]) -> subprocess.Popen[bytes]:
+    def __call__(
+        self, binary: Path, blob: Mapping[str, object], must_keep_running: bool = True
+    ) -> subprocess.Popen[bytes]:
         stderr = self._stderr_dir / f"{len(self._spawned)}-{binary.name}.stderr"
+        exit_read, exit_write = os.pipe()
         with stderr.open("wb") as handle:
             process = subprocess.Popen(
                 [str(binary)],
@@ -151,7 +159,11 @@ class Spawner:
                 stdout=subprocess.DEVNULL,
                 stderr=handle,
                 env={**os.environ, "DIMOS_TRANSPORT": "lcm"},
+                pass_fds=(exit_write,),
             )
+        os.close(exit_write)
+        # A finite source (the fake sensor) may finish before collection does; only the others fail it by exiting.
+        self._exit_pipes.append(exit_read if must_keep_running else -1)
         self._spawned.append((binary, process, stderr))
         assert process.stdin is not None
         process.stdin.write(json.dumps(blob).encode() + b"\n")
@@ -160,9 +172,11 @@ class Spawner:
 
     @contextmanager
     def collect(
-        self, topics: dict[str, type[PointCloud2 | Imu]], seconds: float, enough: dict[str, int]
+        self,
+        topics: dict[str, type[PointCloud2 | Imu | TFMessage | File]],
+        enough: dict[str, int],
     ) -> Iterator[dict[str, list[bytes]]]:
-        """Subscribe before yielding, then collect after the caller starts the binaries."""
+        """Subscribe before yielding, then collect until every topic has enough or a binary exits; pytest's own timeout bounds a hang."""
         raw: dict[str, list[bytes]] = {topic: [] for topic in topics}
         lc = lcm_module.LCM()
         subscriptions = []
@@ -173,43 +187,43 @@ class Spawner:
                     raw[topic].append(data)
 
                 msg_type = topics[topic]
-                subscriptions.append(
-                    lc.subscribe(f"{topic}#sensor_msgs.{msg_type.__name__}", on_msg)
-                )
+                subscriptions.append(lc.subscribe(f"{topic}#{msg_type.msg_name}", on_msg))
             yield raw
-            end = time.monotonic() + seconds
             while not all(len(raw[topic]) >= count for topic, count in enough.items()):
-                self._assert_running()
-                if time.monotonic() >= end:
-                    counts = {topic: len(messages) for topic, messages in raw.items()}
-                    logs = "\n".join(
-                        f"{binary.name} stderr:\n{stderr.read_text(errors='replace')[-4000:]}"
-                        for binary, _, stderr in self._spawned
-                    )
-                    pytest.fail(
-                        f"Timed out collecting streams: {counts}, expected {enough}\n{logs}"
-                    )
-                lc.handle_timeout(200)
+                watched = [pipe for pipe in self._exit_pipes if pipe >= 0]
+                readable, _, _ = select.select([lc.fileno(), *watched], [], [])
+                if lc.fileno() in readable:
+                    lc.handle()
+                for index, pipe in enumerate(self._exit_pipes):
+                    if pipe >= 0 and pipe in readable:
+                        # Messages it sent before exiting may still be waiting; count them before judging.
+                        while lc.handle_timeout(0) > 0:
+                            pass
+                        if not all(len(raw[topic]) >= count for topic, count in enough.items()):
+                            self._fail_on_exit(index)
+                        os.close(pipe)
+                        self._exit_pipes[index] = -1
         finally:
             for subscription in subscriptions:
                 lc.unsubscribe(subscription)
 
-    def _assert_running(self) -> None:
+    def _fail_on_exit(self, index: int) -> None:
         """A binary that exited says why on stderr, e.g. a port a stray process still holds."""
-        for binary, process, stderr in self._spawned:
-            if process.poll() is not None:
-                tail = stderr.read_text(errors="replace")[-2000:]
-                pytest.fail(f"{binary.name} exited with code {process.returncode}:\n{tail}")
+        binary, process, stderr = self._spawned[index]
+        code = process.wait()
+        tail = stderr.read_text(errors="replace")[-2000:]
+        pytest.fail(f"{binary.name} exited with code {code}:\n{tail}")
 
     def terminate(self) -> None:
+        for pipe in self._exit_pipes:
+            if pipe >= 0:
+                os.close(pipe)
         for _, process, _ in self._spawned:
             if process.poll() is None:
                 process.send_signal(signal.SIGTERM)
+        # Both binaries exit on SIGTERM; one that hangs is bounded by pytest's own timeout.
         for _, process, _ in self._spawned:
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            process.wait()
 
 
 @pytest.fixture
@@ -218,6 +232,24 @@ def spawn(tmp_path: Path) -> Iterator[Spawner]:
     spawner = Spawner(tmp_path)
     yield spawner
     spawner.terminate()
+
+
+def _mid360_launch(config: Mid360Config, prefix: str) -> dict[str, object]:
+    """The launch line Mid360's wrapper sends its binary, every port on a topic under ``prefix``."""
+    topics = {
+        "lidar": f"{prefix}_lidar#sensor_msgs.PointCloud2",
+        "imu": f"{prefix}_imu#sensor_msgs.Imu",
+        "tf": f"{prefix}_tf#tf2_msgs.TFMessage",
+        "tf_static": f"{prefix}_tf_static#tf2_msgs.TFMessage",
+        "hardware_file_request": f"{prefix}_file_request#std_msgs.String",
+        "hardware_file_response": f"{prefix}_file_response#files.File",
+    }
+    module = Mid360(**{name: getattr(config, name) for name in config.model_fields_set})
+    try:
+        launch: dict[str, object] = json.loads(module._stdin_blob(topics))
+        return launch
+    finally:
+        module.stop()
 
 
 def _magnitude(sample: Imu) -> float:
@@ -250,22 +282,25 @@ def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
     pcap = get_data("mid360_shake_stairs/mid360_shake_stairs.pcap")
     config = Mid360Config(
         pcap=str(pcap),
+        # Paced like the sensor, so a slow subscriber is not flooded; the waits still end on messages, not time.
         replay_rate=1.0,
         multicast_ip=None,
         point_format="full",
     )
-    blob = {
-        "topics": {
-            "lidar": "/e2e_real_lidar#sensor_msgs.PointCloud2",
-            "imu": "/e2e_real_imu#sensor_msgs.Imu",
-        },
-        "config": config.to_config_dict(),
-        "session": {"id": "pointlio-e2e", "links": []},
-    }
+    blob = _mid360_launch(config, "/e2e_real")
     with spawn.collect(
-        {"/e2e_real_lidar": PointCloud2, "/e2e_real_imu": Imu},
-        seconds=15.0,
-        enough={"/e2e_real_lidar": 20, "/e2e_real_imu": 800},
+        {
+            "/e2e_real_lidar": PointCloud2,
+            "/e2e_real_imu": Imu,
+            "/e2e_real_tf_static": TFMessage,
+            "/e2e_real_file_response": File,
+        },
+        enough={
+            "/e2e_real_lidar": 20,
+            "/e2e_real_imu": 800,
+            "/e2e_real_tf_static": 1,
+            "/e2e_real_file_response": 1,
+        },
     ) as received:
         spawn(binary, blob)
 
@@ -282,6 +317,13 @@ def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
     assert 5.0 < median < 15.0, f"median accel magnitude {median}"
     assert imus[0].orientation_covariance[0] == -1.0
     assert imus[0].frame_id == "imu_link"
+    # As a HardwareModule: its USD's static edges on tf_static, and its root.usda announced.
+    static = TFMessage.lcm_decode(received["/e2e_real_tf_static"][0])
+    assert {(t.frame_id, t.child_frame_id) for t in static.transforms} >= {
+        ("lidar_link", "imu_link")
+    }
+    announced = File.lcm_decode(received["/e2e_real_file_response"][0])
+    assert announced.uri == "root.usda" and b"lidar_link" in announced.data
 
     # Replayed stamps sit on the recording's clock, not the sensor's power-on
     # clock: within the collected window of the first capture record. The offset
@@ -298,7 +340,8 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
 
     virtual_config = VirtualMid360Config(
         pcap=str(synth_pcap),
-        rate=0.5,
+        # Real time: the driver's stamps are host receive times, so a faster replay would not change what is checked.
+        rate=1.0,
         # A positive delay also enables streaming without a handshake. Wait for
         # the driver's request instead, which comes after its receive sockets bind.
         delay=0.0,
@@ -317,23 +360,17 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
         multicast_ip=None,
         point_format="full",
     )
-    driver_blob = {
-        "topics": {
-            "lidar": "/e2e_live_lidar#sensor_msgs.PointCloud2",
-            "imu": "/e2e_live_imu#sensor_msgs.Imu",
-        },
-        "config": config.to_config_dict(),
-        "session": {"id": "pointlio-e2e", "links": []},
-    }
+    driver_blob = _mid360_launch(config, "/e2e_live")
 
-    # Subscribe before either process can publish the finite, half-rate capture.
+    # Subscribe before either process can publish the finite capture.
+    spawned_at = time.time()
     with spawn.collect(
         {"/e2e_live_lidar": PointCloud2, "/e2e_live_imu": Imu},
-        seconds=10.0,
         enough={"/e2e_live_lidar": 3, "/e2e_live_imu": 120},
     ) as received:
         spawn(driver_binary, driver_blob)
-        spawn(virtual_binary, virtual_blob)
+        spawn(virtual_binary, virtual_blob, must_keep_running=False)
+    collected_at = time.time()
 
     clouds = [PointCloud2.lcm_decode(data) for data in received["/e2e_live_lidar"]]
     imus = [Imu.lcm_decode(data) for data in received["/e2e_live_imu"]]
@@ -357,7 +394,8 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
     assert sample.orientation_covariance[0] == -1.0
     assert sample.frame_id == "imu_link"
 
-    # Live stamps are anchored to the host clock, whatever the device reports.
-    now = time.time()
+    # Live stamps are anchored to the host clock: each lands between spawning and the end of collection.
     for msg in (clouds[-1], imus[-1]):
-        assert abs(msg.ts - now) < 15.0, f"stamp {msg.ts} vs host {now}"
+        assert spawned_at <= msg.ts <= collected_at, (
+            f"stamp {msg.ts} outside {spawned_at}..{collected_at}"
+        )
