@@ -203,8 +203,21 @@ hardware must supply its calibrated mount explicitly. Rotated-pose regressions
 and three nonzero compiled Dex/waist/base motion cases check pose and velocity
 conversion to 2e-6 tolerance.
 
-This adapter preserves Point-LIO's local origin. It does **not** make its zero
-height ground level, align it with apartment/object coordinates, qualify its
-drift or latency, or enable relocalization recovery. Those checks and an explicit
-world-alignment source are required before wiring its output to Global control.
-It also cannot supply covariance that the native estimator does not report.
+The default adapter preserves Point-LIO's local origin. The existing simulation
+meta-blueprint offers `--choice localization=pointlio_validation` to run it
+alongside the active truth-driven policy. The native estimator uses distinct
+`main/lio` and `main/lio_imu` TF frames and cannot replace the physical IMU's
+parent. It consumes the lidar's IMU, not the pelvis control IMU.
+
+This qualification choice explicitly selects `alignment_source=simulator_truth_once`:
+it interpolates the truth pelvis pose at the first estimated capture time, with
+at most a 30 ms reference bracket, then freezes that local-to-world transform.
+The output `main/estimated_odom` is in `main/odom` (the robot's spawn frame).
+The initial alignment timestamp, transform and source are visible in `G1Lio.status`.
+Subsequent truth updates cannot correct drift, estimator resets or jumps. No
+ground-height estimate or automatic relocalization recovery is implied. The
+normal native Point-LIO package must be installed before selecting this choice.
+
+Estimated-pose control, drift/dropout/relocalization handling and runtime latency
+remain unqualified; the coordinator continues consuming simulator truth in both
+choices. The adapter cannot supply covariance the native estimator does not report.

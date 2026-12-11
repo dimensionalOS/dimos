@@ -22,12 +22,12 @@ reported by the current Point-LIO interface; no precision is inferred from it.
 from bisect import bisect_left
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field
-from scipy.spatial.transform import Rotation
+from pydantic import Field, model_validator
+from scipy.spatial.transform import Rotation, Slerp
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -133,39 +133,127 @@ class WaistHistory:
         if i == 0 or i == len(samples):
             raise ValueError("Waiting for waist samples bracketing the odometry capture time")
         a, b = samples[i - 1], samples[i]
-        if b.ts - a.ts > self.maximum_gap:
+        # Epoch seconds lose sub-microsecond precision; an exactly-on-limit
+        # bracket must not be rejected by floating-point subtraction alone.
+        if b.ts - a.ts > self.maximum_gap + 1e-6:
             raise ValueError("Waist capture gap is too large")
         weight = (ts - a.ts) / (b.ts - a.ts)
         return EncoderSample(ts, a.q + weight * (b.q - a.q), a.dq + weight * (b.dq - a.dq))
 
 
+class InitialWorldAlignment:
+    """One fixed local->world transform from capture-matched reference poses.
+
+    After initialization, reference updates are ignored. In particular a drift,
+    estimator reset or world-pose jump cannot silently re-anchor the estimate.
+    This does not detect or repair those events; qualification must measure them.
+    """
+
+    def __init__(self, maximum_gap: float) -> None:
+        self.samples: deque[Odometry] = deque(maxlen=1500)
+        self.maximum_gap = maximum_gap
+        self.transform: Pose | None = None
+        self.capture_time: float | None = None
+
+    def add(self, msg: Odometry) -> None:
+        if self.transform is not None:
+            return
+        if not np.isfinite(msg.ts) or (self.samples and msg.ts <= self.samples[-1].ts):
+            raise ValueError("Alignment reference timestamps must increase")
+        rotation(msg.pose.pose)
+        if not np.isfinite(tuple(msg.position)).all():
+            raise ValueError("Alignment reference position must be finite")
+        self.samples.append(msg)
+
+    def _reference(self, ts: float) -> Pose:
+        samples = list(self.samples)
+        index = bisect_left([s.ts for s in samples], ts)
+        if index < len(samples) and abs(samples[index].ts - ts) < 1e-7:
+            return samples[index].pose.pose
+        if index == 0 or index == len(samples):
+            raise ValueError("Waiting for world poses bracketing the odometry capture time")
+        a, b = samples[index - 1], samples[index]
+        if b.ts - a.ts > self.maximum_gap + 1e-6:
+            raise ValueError("World alignment reference capture gap is too large")
+        weight = (ts - a.ts) / (b.ts - a.ts)
+        position = (1 - weight) * np.array(tuple(a.position)) + weight * np.array(tuple(b.position))
+        orientations = Rotation.from_quat([tuple(a.orientation), tuple(b.orientation)])
+        orientation = Slerp([0, 1], orientations)(weight)
+        return Pose(position=position, orientation=orientation.as_quat())
+
+    def apply(self, msg: Odometry, world_frame: str) -> Odometry:
+        local_rotation = rotation(msg.pose.pose)
+        if not np.isfinite(tuple(msg.position)).all():
+            raise ValueError("Estimated pelvis position must be finite")
+        if self.transform is None:
+            reference = self._reference(msg.ts)
+            world_local = rotation(reference) * local_rotation.inv()
+            translation = np.array(tuple(reference.position)) - world_local.apply(
+                tuple(msg.position)
+            )
+            self.transform = Pose(position=translation, orientation=world_local.as_quat())
+            self.capture_time = msg.ts
+            self.samples.clear()
+        return Odometry(
+            ts=msg.ts,
+            frame_id=world_frame,
+            child_frame_id=msg.child_frame_id,
+            pose=self.transform + msg.pose.pose,
+            # Re-expressing the fixed world changes neither child-local velocity
+            # nor the origin at which it is measured.
+            twist=Twist(linear=tuple(msg.linear_velocity), angular=tuple(msg.angular_velocity)),
+        )
+
+
 class G1LioConfig(ModuleConfig):
-    """Explicit frames and measured torso->lidar IMU mount; no world-pose oracle."""
+    """Explicit mount and frames; optional labelled one-time oracle alignment."""
 
     sensor_frame: str
     pelvis_frame: str
     odometry_frame: str
-    torso_from_imu_xyz: tuple[float, float, float]
-    torso_from_imu_rpy: tuple[float, float, float]
+    mount_source: Literal["calibrated", "simulated_usd"] = "calibrated"
+    torso_from_imu_xyz: tuple[float, float, float] | None = None
+    torso_from_imu_rpy: tuple[float, float, float] | None = None
     maximum_joint_gap: float = Field(default=0.02, gt=0)
+    alignment_source: Literal["none", "simulator_truth_once"] = "none"
+    world_frame: str = ""
+    maximum_alignment_gap: float = Field(default=0.03, gt=0)
+
+    @model_validator(mode="after")
+    def explicit_contract(self) -> "G1LioConfig":
+        mount = (self.torso_from_imu_xyz, self.torso_from_imu_rpy)
+        if self.mount_source == "calibrated":
+            xyz, rpy = mount
+            if xyz is None or rpy is None:
+                raise ValueError("Calibrated mount requires torso_from_imu_xyz and rpy")
+            if not np.isfinite((xyz, rpy)).all():
+                raise ValueError("Calibrated mount must be finite")
+        elif any(value is not None for value in mount):
+            raise ValueError("simulated_usd derives its mount; do not also supply extrinsics")
+        if self.alignment_source != "none" and not self.world_frame:
+            raise ValueError("World alignment requires an explicit world_frame")
+        return self
 
 
 class G1Lio(Module):
     """Timestamp-aligned pelvis pose from Point-LIO and waist encoders.
 
-    The output retains the localizer's origin (which is not ground height).
-    A world alignment is required before a Global policy consumes this stream.
+    The default output retains the localizer's origin (not ground height).
+    Optional simulator_truth_once alignment is a labelled qualification aid,
+    not an estimated localization or ground-height initialization algorithm.
     No TF edge is published over the existing robot or simulator tree.
     """
 
     config: G1LioConfig
     lidar_odometry: In[Odometry]
     joint_state: In[JointState]
+    initial_world_odometry: In[Odometry]
     pelvis_odometry: Out[Odometry]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._history = WaistHistory(self.config.maximum_joint_gap)
+        self._alignment = InitialWorldAlignment(self.config.maximum_alignment_gap)
         self._fk: PinocchioFK | None = None
         self._pending: Odometry | None = None
         self._last_stamp: float | None = None
@@ -175,11 +263,17 @@ class G1Lio(Module):
 
     def _kinematics(self) -> PinocchioFK:
         if self._fk is None:
+            xyz, rpy = self.config.torso_from_imu_xyz, self.config.torso_from_imu_rpy
+            if self.config.mount_source == "simulated_usd":
+                mount = simulated_lidar_imu_mount()
+                xyz = tuple(mount.position)
+                rpy = tuple(rotation(mount).as_euler("xyz"))
+            assert xyz is not None and rpy is not None
             model = G1_JOINT_MODEL.with_fixed_frame(
                 SENSOR,
                 "torso_link",
-                xyz=self.config.torso_from_imu_xyz,
-                rpy=self.config.torso_from_imu_rpy,
+                xyz=xyz,
+                rpy=rpy,
             )
             self._fk = PinocchioFK(model, WAIST_JOINTS, "pelvis", (SENSOR,))
         return self._fk
@@ -187,6 +281,24 @@ class G1Lio(Module):
     async def handle_joint_state(self, msg: JointState) -> None:
         try:
             self._history.add(msg)
+        except ValueError as exc:
+            self._reason = str(exc)
+            self._rejected += 1
+            return
+        self._drain()
+
+    async def handle_initial_world_odometry(self, msg: Odometry) -> None:
+        if self.config.alignment_source == "none" or self._alignment.transform is not None:
+            return
+        if (
+            msg.frame_id != self.config.world_frame
+            or msg.child_frame_id != self.config.pelvis_frame
+        ):
+            self._reason = "World alignment reference frame mismatch"
+            self._rejected += 1
+            return
+        try:
+            self._alignment.add(msg)
         except ValueError as exc:
             self._reason = str(exc)
             self._rejected += 1
@@ -218,6 +330,8 @@ class G1Lio(Module):
             pose = fk.frame_poses(sample.q.tolist(), (SENSOR,))[SENSOR]
             velocity = fk.frame_velocities(sample.q.tolist(), sample.dq.tolist(), (SENSOR,))[SENSOR]
             output = pelvis_odometry(self._pending, pose, velocity, self.config.pelvis_frame)
+            if self.config.alignment_source != "none":
+                output = self._alignment.apply(output, self.config.world_frame)
         except ValueError as exc:
             self._reason = str(exc)
             return
@@ -231,8 +345,18 @@ class G1Lio(Module):
         """Report frame ownership and why an estimated pelvis pose is unavailable."""
         return {
             "source": "pointlio",
-            "world_aligned": False,
-            "frame": self.config.odometry_frame,
+            "world_aligned": self._alignment.transform is not None,
+            "alignment_source": self.config.alignment_source,
+            "alignment_capture_time": self._alignment.capture_time,
+            "alignment_pose": None
+            if self._alignment.transform is None
+            else [
+                *self._alignment.transform.position,
+                *self._alignment.transform.orientation,
+            ],
+            "frame": self.config.world_frame
+            if self.config.alignment_source != "none"
+            else self.config.odometry_frame,
             "pelvis_frame": self.config.pelvis_frame,
             "reason": self._reason,
             "published": self._published,

@@ -23,7 +23,13 @@ from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.unitree.g1.lio import WAIST_JOINTS, G1Lio, WaistHistory, pelvis_odometry
+from dimos.robot.unitree.g1.lio import (
+    WAIST_JOINTS,
+    G1Lio,
+    InitialWorldAlignment,
+    WaistHistory,
+    pelvis_odometry,
+)
 
 
 def test_waist_motion_does_not_invent_pelvis_translation():
@@ -104,13 +110,14 @@ def test_bad_encoder_data_cannot_replace_valid_history(bad):
 
 
 @pytest.fixture
-def module():
+def module(request):
     m = G1Lio(
         sensor_frame="imu",
         pelvis_frame="pelvis",
         odometry_frame="lio",
         torso_from_imu_xyz=(0, 0, 0.4),
         torso_from_imu_rpy=(np.pi, 0, 0),
+        **getattr(request, "param", {}),
     )
     m.pelvis_odometry.transport = LocalTransport()
     try:
@@ -146,3 +153,106 @@ async def test_wrong_localization_frame_is_rejected(module):
     await module.handle_lidar_odometry(Odometry(ts=1, frame_id="truth", child_frame_id="imu"))
     assert module.status()["published"] == 0
     assert module.status()["reason"] == "Point-LIO odometry frame mismatch"
+
+
+def test_one_time_alignment_preserves_estimated_motion_and_child_local_velocity():
+    alignment = InitialWorldAlignment(0.03)
+    # Capture lies halfway between world references. Initial LIO pelvis is
+    # below its IMU-origin plane; the world pelvis is at normal standing height.
+    for ts, x, yaw in ((1.0, 2.0, 80), (1.02, 2.02, 100)):
+        alignment.add(
+            Odometry(
+                ts=ts,
+                pose=Pose(
+                    position=[x, 3, 0.8],
+                    orientation=Rotation.from_euler("z", yaw, degrees=True).as_quat(),
+                ),
+            )
+        )
+    estimate = Odometry(
+        ts=1.01,
+        child_frame_id="pelvis",
+        pose=Pose(position=[0, 0, -0.4]),
+        twist=Twist(linear=[1, 0, 0], angular=[0, 0, 0.2]),
+    )
+    first = alignment.apply(estimate, "world")
+    np.testing.assert_allclose(tuple(first.position), [2.01, 3, 0.8], atol=1e-12)
+    np.testing.assert_allclose(tuple(first.orientation), [0, 0, np.sqrt(0.5), np.sqrt(0.5)])
+    assert (first.ts, first.frame_id, first.child_frame_id) == (1.01, "world", "pelvis")
+    # Subsequent truth changes, including a huge jump, cannot correct drift.
+    alignment.add(Odometry(ts=2, pose=Pose(position=[500, 300, 10])))
+    estimate = Odometry(
+        ts=2,
+        child_frame_id="pelvis",
+        pose=Pose(position=[0.1, 0, -0.4]),
+        twist=Twist(linear=[1, 0, 0], angular=[0, 0, 0.2]),
+    )
+    moved = alignment.apply(estimate, "world")
+    np.testing.assert_allclose(tuple(moved.position), [2.01, 3.1, 0.8], atol=1e-12)
+    np.testing.assert_allclose(tuple(moved.linear_velocity), [1, 0, 0], atol=1e-12)
+    np.testing.assert_allclose(tuple(moved.angular_velocity), [0, 0, 0.2], atol=1e-12)
+    assert alignment.capture_time == 1.01
+
+
+def test_world_alignment_never_extrapolates_or_spans_missing_reference_data():
+    alignment = InitialWorldAlignment(0.03)
+    alignment.add(Odometry(ts=1))
+    with pytest.raises(ValueError, match="bracketing"):
+        alignment.apply(Odometry(ts=1.01), "world")
+    alignment.add(Odometry(ts=1.1))
+    with pytest.raises(ValueError, match="capture gap"):
+        alignment.apply(Odometry(ts=1.01), "world")
+    assert alignment.transform is None
+    with pytest.raises(ValueError, match="timestamps"):
+        alignment.add(Odometry(ts=1.1))
+    with pytest.raises(ValueError, match="finite"):
+        alignment.add(Odometry(ts=1.2, pose=Pose(position=[np.nan, 0, 0])))
+    assert len(alignment.samples) == 2
+
+
+@pytest.mark.parametrize(
+    "module", [{"alignment_source": "simulator_truth_once", "world_frame": "world"}], indirect=True
+)
+@pytest.mark.asyncio
+async def test_module_requires_capture_matched_alignment_before_publishing_world_pose(module):
+    output = []
+    unsubscribe = module.pelvis_odometry.subscribe(output.append)
+    try:
+        await module.handle_joint_state(joints(1))
+        await module.handle_joint_state(joints(1.02))
+        await module.handle_initial_world_odometry(
+            Odometry(ts=1, frame_id="wrong", child_frame_id="pelvis")
+        )
+        assert module.status()["reason"] == "World alignment reference frame mismatch"
+        await module.handle_initial_world_odometry(
+            Odometry(
+                ts=1, frame_id="world", child_frame_id="pelvis", pose=Pose(position=[2, 0, 0.8])
+            )
+        )
+        await module.handle_lidar_odometry(Odometry(ts=1.01, frame_id="lio", child_frame_id="imu"))
+        assert output == []
+        assert "world poses bracketing" in module.status()["reason"]
+        await module.handle_initial_world_odometry(
+            Odometry(
+                ts=1.02,
+                frame_id="world",
+                child_frame_id="pelvis",
+                pose=Pose(position=[2.02, 0, 0.8]),
+            )
+        )
+        np.testing.assert_allclose(tuple(output[0].position), [2.01, 0, 0.8], atol=1e-12)
+        assert output[0].frame_id == "world"
+        status = module.status()
+        assert status["world_aligned"] is True
+        assert status["alignment_source"] == "simulator_truth_once"
+        assert status["alignment_capture_time"] == 1.01
+        # A truth packet cannot independently publish or adjust the result.
+        await module.handle_initial_world_odometry(
+            Odometry(
+                ts=1.03, frame_id="world", child_frame_id="pelvis", pose=Pose(position=[500, 0, 0])
+            )
+        )
+        assert len(output) == 1
+        assert module.status()["alignment_pose"] == status["alignment_pose"]
+    finally:
+        unsubscribe()

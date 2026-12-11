@@ -45,6 +45,7 @@ from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.hardware.sensors.camera.module import WebcamModule
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
+from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.collection.episode_monitor import EpisodeMonitorModule
 from dimos.mapping.costmapper import CostMapper
@@ -68,6 +69,7 @@ from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator, G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.camera_renderer import CameraRenderModule
@@ -101,6 +103,8 @@ class G1SonicRecorder(Recorder):
     right_wrist_image: In[Image]
     joint_state: In[JointState]
     odom: In[Odometry]
+    estimated_odom: In[Odometry]
+    lio_sensor_odometry: In[Odometry]
     position_command: In[JointState]
     motor_command: In[MotorCommandArray]
     left_cartesian_command: In[PoseStamped]
@@ -236,6 +240,40 @@ def _robot(
                 shared={"lidar"},
             ),
             OdomTf.blueprint(**G1_ODOM_TF),
+            ChoiceAtom(
+                name="localization",
+                default="truth",
+                choices={
+                    "truth": autoconnect(),
+                    # Measure the existing estimator alongside truth before
+                    # qualifying it as the policy's root source. Its TF edge
+                    # owns distinct frames, never the physical IMU frame.
+                    "pointlio_validation": autoconnect(
+                        PointLio.blueprint(
+                            frame_id="lio",
+                            sensor_frame_id="lio_imu",
+                        ),
+                        G1Lio.blueprint(
+                            mount_source="simulated_usd",
+                            sensor_frame=f"{mounted}/lio_imu",
+                            odometry_frame=f"{mounted}/lio",
+                            pelvis_frame=imu_frame,
+                            alignment_source="simulator_truth_once",
+                            world_frame=f"{mounted}/{G1_ODOM_FRAME}",
+                        ),
+                    ).remappings(
+                        [
+                            (PointLio, "lidar_raw", "lidar"),
+                            (PointLio, "imu_raw", "lidar/imu"),
+                            (PointLio, "lidar", "lio_lidar"),
+                            (PointLio, "odometry", "lio_sensor_odometry"),
+                            (G1Lio, "lidar_odometry", "lio_sensor_odometry"),
+                            (G1Lio, "initial_world_odometry", "odom"),
+                            (G1Lio, "pelvis_odometry", "estimated_odom"),
+                        ]
+                    ),
+                },
+            ),
         )
         if simulation
         else autoconnect(
@@ -261,6 +299,8 @@ def _robot(
                 "right_wrist_image",
                 "joint_state",
                 "odom",
+                "estimated_odom",
+                "lio_sensor_odometry",
                 "position_command",
                 "motor_command",
                 "left_cartesian_command",

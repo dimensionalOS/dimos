@@ -27,6 +27,7 @@ from dimos.control.tick_loop import TickLoop
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount
+from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.imitation.collection.episode_monitor import EpisodeMonitorModule
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -36,10 +37,59 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.whole_body_coordinator import G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.teleop.webxr.controller_types import Buttons
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        "sonic",
+        "humanoid_gpt",
+        "holosoma_local",
+        "holosoma_global_mocap",
+        "holosoma_global_superodom",
+    ],
+)
+def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
+    monkeypatch, mocker, policy
+):
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    mocker.patch(
+        "dimos.sim2.scene.SpawnMounts.__getattr__",
+        return_value=Mount("apartment/spawns/main", "main"),
+    )
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
+        "unitree_g1_sonic_wbc"
+    ].solidify(
+        choices={
+            "backend": "mujoco",
+            "scene": "kitchen_living",
+            "policy": policy,
+            "localization": "pointlio_validation",
+        }
+    )
+    estimator = next(a for a in bp.active_blueprints if a.module is PointLio)
+    adapter = next(a for a in bp.active_blueprints if a.module is G1Lio)
+    control = next(a for a in bp.active_blueprints if a.name == "main/ControlCoordinator")
+    ports = bp.remapping_map
+    assert ports[(estimator.name, "lidar_raw")] == "lidar"
+    assert ports[(estimator.name, "imu_raw")] == "main/lidar/imu"
+    assert ports[(control.name, "g1_imu")] == "main/imu"
+    assert ports[(adapter.name, "lidar_odometry")] == ports[(estimator.name, "odometry")]
+    assert ports[(adapter.name, "joint_state")] == ports[(control.name, "g1_joint_state")]
+    assert ports[(adapter.name, "initial_world_odometry")] == "odom"
+    assert ports[(adapter.name, "pelvis_odometry")] == "main/estimated_odom"
+    if policy.startswith("holosoma_"):
+        assert ports[(control.name, "g1_odom")] == "odom"
+    assert estimator.kwargs["sensor_frame_id"] == "lio_imu"
+    assert adapter.kwargs["sensor_frame"] == "main/lio_imu"
+    assert adapter.kwargs["world_frame"] == "main/odom"
+    assert adapter.kwargs["alignment_source"] == "simulator_truth_once"
 
 
 @pytest.fixture
