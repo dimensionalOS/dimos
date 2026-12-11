@@ -65,4 +65,5 @@ def test_no_m20_mount_is_a_mujoco_site() -> None:
 def test_a_lidar_s_frame_carries_no_geometry(usd: str) -> None:
     # A sim lidar is blind to the geometry-less bodies up to the link it rides; a housing on its frame leaves it inside that link, every ray blocked.
     model = mujoco.MjSpec.from_file(str(_REPO / usd)).compile()
-    assert model.body_geomnum[model.body("lidar_link").id] == 0
+    (frame,) = [b for b in range(model.nbody) if model.body(b).name.endswith("/lidar_link")]
+    assert model.body_geomnum[frame] == 0
