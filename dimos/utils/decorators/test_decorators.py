@@ -24,11 +24,15 @@ from dimos.utils.decorators.decorators import (
     simple_mcache,
     ttl_cache,
 )
+from dimos.utils.testing.waiting import wait_until
 
 
-def test_limit() -> None:
+def test_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test limit decorator with keyword arguments."""
     calls = []
+    # The decorator compares time.time() readings; a stalled runner must not move them.
+    clock = [1000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
 
     @limit(20)  # 20 Hz
     def process(msg: str, keyword: int = 0) -> str:
@@ -47,8 +51,9 @@ def test_limit() -> None:
     result3 = process("third", keyword=3)
     assert result3 is None
 
-    # Wait for interval, expect to be called after it passes
-    time.sleep(0.6)
+    # The timer delivers the accumulated call once the interval has passed
+    wait_until(lambda: len(calls) == 2, timeout=2.0, interval=0.01)
+    clock[0] += 1.0
 
     result4 = process("fourth")
     assert result4 == "fourth:0"
@@ -56,9 +61,11 @@ def test_limit() -> None:
     assert calls == [("first", 1), ("third", 3), ("fourth", 0)]
 
 
-def test_latest_rolling_average() -> None:
+def test_latest_rolling_average(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test RollingAverageAccumulator with limit decorator."""
     calls = []
+    clock = [1000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
 
     accumulator = RollingAverageAccumulator()
 
@@ -79,10 +86,8 @@ def test_latest_rolling_average() -> None:
     result3 = process(30.0, label="third")
     assert result3 is None
 
-    # Wait for interval
-    time.sleep(0.6)
-
-    # Should see the average of accumulated values
+    # The timer delivers the average of the accumulated values once the interval has passed
+    wait_until(lambda: len(calls) == 2, timeout=2.0, interval=0.01)
     assert calls == [(10.0, "first"), (25.0, "third")]  # (20+30)/2 = 25
 
 

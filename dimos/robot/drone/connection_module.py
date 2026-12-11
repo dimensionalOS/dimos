@@ -21,7 +21,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.std_msgs import String
 from reactivex.disposable import Disposable
 
 from dimos.agents.annotation import skill
@@ -37,6 +36,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.std_msgs.String import String
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.drone.dji_video_stream import DJIDroneVideoStream

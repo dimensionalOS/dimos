@@ -24,7 +24,6 @@ from __future__ import annotations
 from threading import Event, RLock, Thread
 from typing import Any
 
-from dimos_lcm.std_msgs import Bool
 from pydantic import Field
 from reactivex.disposable import Disposable
 
@@ -36,6 +35,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.navigation.base import NavigationState
 from dimos.navigation.experimental.dannav.holonomic_tc.holonomic_path_controller import (
     HolonomicPathController,

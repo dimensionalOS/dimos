@@ -25,10 +25,10 @@ import threading
 from typing import Any
 
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
-from dimos_lcm.sensor_msgs import Image
 import pytest
 import zenoh
 
+from dimos.msgs.raw.sensor_msgs.Image import Image
 from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.utils.asyncio_timeout import timeout
 from dimos.utils.deno import ensure_deno
@@ -1518,7 +1518,8 @@ async def test_direct_video_viewers_receive_the_rate_each_requested(relay: Relay
                 f"fast gaps {[round(g, 3) for g in gaps(fast_frames)]}"
             )
             assert 3.5 <= rate(slow_frames) <= 6.5, detail
-            assert min(gaps(slow_frames)) >= 0.15, detail
+            # Three frames within 1.5 periods mean the gate let one through between its slots.
+            assert min(a + b for a, b in itertools.pairwise(gaps(slow_frames))) >= 0.3, detail
             assert min(gaps(fast_frames)) <= 0.1, detail
             assert rate(fast_frames) > rate(slow_frames), detail
 

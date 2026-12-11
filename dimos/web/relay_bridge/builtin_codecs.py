@@ -27,7 +27,6 @@ import json
 from typing import Any
 import zlib
 
-from dimos_lcm.std_msgs import Bool
 import numpy as np
 
 from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
@@ -36,6 +35,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid, block_max_reduce
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.generic import finite_number
@@ -57,7 +57,7 @@ def _check_jpeg_params(params: Mapping[str, Any]) -> None:
 
 @web_encoder("jpeg.v1", check_params=_check_jpeg_params)
 def encode_jpeg(msg: Image, params: Mapping[str, Any]) -> EncodedPayload:
-    # TurboJPEG via the message's own encoder (handles BGR/RGB/gray inputs).
+    # libjpeg-turbo via the message's own encoder (handles BGR/RGB/gray inputs).
     return EncodedPayload(
         msg.to_jpeg_bytes(quality=params.get("quality", _DEFAULT_JPEG_QUALITY)),
         {"w": msg.width, "h": msg.height},

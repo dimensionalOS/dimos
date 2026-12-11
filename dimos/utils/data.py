@@ -15,8 +15,9 @@
 from datetime import datetime
 from functools import cache
 from hashlib import sha256 as hash_bytes
+from importlib.metadata import version
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import platform
 import re
 import shutil
@@ -33,6 +34,8 @@ from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+_REPO_URL = "https://github.com/dimensionalOS/dimos.git"
 
 
 def _get_user_data_dir() -> Path:
@@ -57,6 +60,27 @@ def _get_user_data_dir() -> Path:
     else:
         # Fallback for other systems
         return Path.home() / ".dimos"
+
+
+def _repo_ref() -> str:
+    """The ref an installed package clones: the tag of its release, or main.
+
+    A source tree without .git, such as sources copied into a Docker image, is a build
+    of main whatever its version says. A version that has no tag yet is not released.
+    """
+    # Installing a wheel puts its dist-info next to the package. A source tree has none.
+    if not any(DIMOS_PROJECT_ROOT.glob("dimos-*.dist-info")):
+        return "main"
+    tag = f"v{version('dimos')}"
+    found = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--tags", _REPO_URL, f"refs/tags/{tag}"],
+        capture_output=True,
+        text=True,
+    )
+    if found.returncode == 2:  # the remote answered and has no such tag
+        return "main"
+    found.check_returncode()
+    return tag
 
 
 @cache
@@ -98,8 +122,8 @@ def get_project_root() -> Path:
                         "--depth",
                         "1",
                         "--branch",
-                        "main",
-                        "https://github.com/dimensionalOS/dimos.git",
+                        _repo_ref(),
+                        _REPO_URL,
                         str(repo_dir),
                     ],
                     check=True,
@@ -558,6 +582,20 @@ class LfsPath(type(Path())):  # type: ignore[misc]
     def __hash__(self) -> int:
         """Hash the resolved path instead of pathlib's placeholder state."""
         return hash(self._ensure_downloaded())
+
+    def __eq__(self, other: object) -> bool:
+        """Two lazy paths compare by name without downloading; anything else by resolved path.
+
+        pathlib's __eq__ reads attributes that would materialize the asset, and since
+        Python 3.13 dataclasses compare fields with == even when they are the same object.
+        """
+        if isinstance(other, LfsPath):
+            return str(object.__getattribute__(self, "_lfs_filename")) == str(
+                object.__getattribute__(other, "_lfs_filename")
+            )
+        if not isinstance(other, PurePath):
+            return NotImplemented
+        return self._ensure_downloaded() == other
 
     def __truediv__(self, other: object) -> "LfsPath":
         """Path division operator - returns a new lazy LfsPath (no download)."""

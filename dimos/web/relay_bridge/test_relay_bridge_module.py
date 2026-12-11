@@ -227,7 +227,7 @@ def test_encode_paths_and_max_hz_gate(bridge, monkeypatch) -> None:
     assert module.encoded["color_image"] == 1
     wait_for(lambda: client.writers["color_image"].offers)
     jpeg, meta = client.writers["color_image"].offers[0]
-    assert jpeg[:2] == b"\xff\xd8"  # JPEG magic: TurboJPEG really encoded
+    assert jpeg[:2] == b"\xff\xd8"  # JPEG magic: libjpeg-turbo really encoded
     assert meta == {"w": 12, "h": 8}
 
     # maxHz gate: once the interval passes, a back-to-back pair encodes exactly once.

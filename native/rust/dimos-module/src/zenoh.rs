@@ -17,12 +17,15 @@ use std::io;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use ::zenoh::bytes::Encoding;
 use ::zenoh::pubsub::Publisher;
 use ::zenoh::qos::{CongestionControl, Reliability};
+use ::zenoh::query::Query;
 use ::zenoh::Session;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use crate::rpc::RpcCall;
 use crate::transport::{Dispatch, Transport};
 
 const SESSION_KEY: &str = "session";
@@ -43,7 +46,7 @@ enum Mode {
 }
 
 /// The session settings python sends on the launch line. It owns every value
-/// and resolves every derived one, so no field here has a default.
+/// and resolves every derived one, so only shm has a default.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionSettings {
@@ -55,6 +58,13 @@ struct SessionSettings {
     gossip: bool,
     interface: String,
     connect_timeout_ms: u64,
+    // Sent only when off, so it defaults to on.
+    #[serde(default = "shm_on")]
+    shm: bool,
+}
+
+fn shm_on() -> bool {
+    true
 }
 
 /// A setting as the JSON text zenoh's config setter takes.
@@ -92,6 +102,7 @@ impl SessionSettings {
                 "transport/shared_memory/transport_optimization/pool_size",
                 json_text(&SHM_POOL_BYTES),
             ),
+            ("transport/shared_memory/enabled", json_text(&self.shm)),
         ];
         // Empty means the stock multicast group. A moved group is a private
         // discovery bus, which is how parallel sessions on one host stay apart.
@@ -287,22 +298,36 @@ impl ZenohTransport {
         }
         builder.await.map_err(to_io)
     }
+
+    /// The cached publisher for `channel`, declared on first use.
+    async fn publisher(&self, channel: &str) -> io::Result<Arc<Publisher<'static>>> {
+        // Released before the caller's `put` so a stalled channel can't block others.
+        let mut publishers = self.publishers.lock().await;
+        if let Some(publisher) = publishers.get(channel) {
+            return Ok(Arc::clone(publisher));
+        }
+        let publisher = Arc::new(self.declare_publisher(channel).await?);
+        publishers.insert(channel.to_string(), Arc::clone(&publisher));
+        Ok(publisher)
+    }
 }
 
 impl Transport for ZenohTransport {
     async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
-        // Release the lock before `put` so a stalled channel can't block others.
-        let publisher = {
-            let mut publishers = self.publishers.lock().await;
-            match publishers.get(channel) {
-                Some(publisher) => Arc::clone(publisher),
-                None => {
-                    let publisher = Arc::new(self.declare_publisher(channel).await?);
-                    publishers.insert(channel.to_string(), Arc::clone(&publisher));
-                    publisher
-                }
-            }
-        };
+        self.publisher(channel)
+            .await?
+            .put(data)
+            .await
+            .map_err(to_io)
+    }
+
+    async fn publish_once_heard(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+        // A put made before zenoh routes it to the subscriber is dropped, so wait for the route.
+        let publisher = self.publisher(channel).await?;
+        let listener = publisher.matching_listener().await.map_err(to_io)?;
+        if !publisher.matching_status().await.map_err(to_io)?.matching() {
+            while !listener.recv_async().await.map_err(to_io)?.matching() {}
+        }
         publisher.put(data).await.map_err(to_io)
     }
 
@@ -317,6 +342,83 @@ impl Transport for ZenohTransport {
 
     fn set_publisher_qos(&self, qos: &serde_json::Value) {
         let _ = self.qos.set(parse_channel_qos(qos));
+    }
+
+    /// `ZenohRPC.serve_rpc`: a queryable on the address's key.
+    async fn serve_rpc(
+        self: Arc<Self>,
+        address: crate::rpc::RpcAddress,
+        method: String,
+        inbox: tokio::sync::mpsc::UnboundedSender<RpcCall>,
+    ) -> io::Result<()> {
+        let crate::rpc::RpcWire::Query {
+            key,
+            error_encoding,
+        } = address.wire
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("rpc {} has no zenoh key to serve on", address.name),
+            ));
+        };
+        let runtime = tokio::runtime::Handle::current();
+        self.session
+            .declare_queryable(key)
+            .complete(true)
+            .callback(move |query| {
+                // python's call_nowait marks its query with an attachment.
+                let nowait = query.attachment().is_some();
+                let body = query
+                    .payload()
+                    .map(|p| p.to_bytes().into_owned())
+                    .unwrap_or_default();
+                let admitted = crate::rpc::admit(&inbox, method.clone(), body, !nowait);
+                if nowait {
+                    if let Err(e) = admitted {
+                        tracing::error!(error = %e, "dropped a call_nowait");
+                    }
+                    return;
+                }
+                let pending = crate::rpc::PendingReply::new();
+                let error_encoding = error_encoding.clone();
+                runtime.spawn(async move {
+                    answer_query(query, admitted, &error_encoding).await;
+                    drop(pending);
+                });
+            })
+            .background()
+            .await
+            .map_err(to_io)
+    }
+}
+
+async fn answer_query(
+    query: Query,
+    admitted: Result<
+        Option<tokio::sync::oneshot::Receiver<crate::rpc::RpcReply>>,
+        crate::rpc::RpcError,
+    >,
+    error_encoding: &str,
+) {
+    let reply = match admitted {
+        Ok(answer) => match answer.expect("a waiting query has an answer").await {
+            Ok(reply) => reply,
+            // The module stopped before answering.
+            Err(_) => return,
+        },
+        Err(refused) => Err(refused),
+    };
+    let sent = match reply {
+        Ok(result) => query.reply(query.key_expr().clone(), result).await,
+        Err(e) => {
+            query
+                .reply_err(e.encode())
+                .encoding(Encoding::from(error_encoding.to_string()))
+                .await
+        }
+    };
+    if let Err(e) = sent {
+        tracing::error!(key = %query.key_expr(), error = %e, "failed to send an rpc reply");
     }
 }
 
@@ -346,6 +448,7 @@ mod tests {
             "gossip": false,
             "interface": "lo",
             "connect_timeout_ms": 1000,
+            "shm": true,
         });
         let session_map = session.as_object_mut().unwrap();
         for (key, value) in overrides.as_object().expect("an object of overrides") {
@@ -383,6 +486,7 @@ mod tests {
         assert!(!settings.gossip);
         assert_eq!(settings.interface, "lo");
         assert_eq!(settings.connect_timeout_ms, 2000);
+        assert!(settings.shm);
     }
 
     #[test]
@@ -396,6 +500,7 @@ mod tests {
         assert!(settings.gossip);
         assert_eq!(settings.interface, "auto");
         assert_eq!(settings.connect_timeout_ms, 0);
+        assert!(!settings.shm);
     }
 
     #[test]
@@ -581,6 +686,39 @@ mod tests {
 
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(peer.info().links().await.next().is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shm_switch_decides_whether_a_link_uses_shared_memory() {
+        for shm in [true, false] {
+            let endpoint = free_endpoint();
+            let open = |mode, connect: &[&str], listen: &[&str]| {
+                let mut session = topology(mode, connect, listen);
+                session["shm"] = serde_json::json!(shm);
+                let config = settings(session)
+                    .zenoh_config()
+                    .expect("valid settings apply");
+                ::zenoh::open(config)
+            };
+            let _router = open("router", &[], &[&endpoint])
+                .await
+                .expect("open router");
+            let peer = open("peer", &[&endpoint], &[]).await.expect("open peer");
+            let events = peer
+                .info()
+                .transport_events_listener()
+                .history(true)
+                .await
+                .expect("listen for transports");
+            let linked = loop {
+                let event = events.recv_async().await.expect("transport event");
+                if event.kind() == ::zenoh::sample::SampleKind::Put {
+                    break event;
+                }
+            };
+
+            assert_eq!(linked.transport().is_shm(), shm, "shm setting {shm}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -25,7 +25,6 @@ from enum import IntFlag
 import threading
 from typing import Any
 
-from dimos_lcm.std_msgs import Bool
 import numpy as np
 from reactivex.disposable import Disposable
 
@@ -40,6 +39,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.transform_utils import get_distance
 
