@@ -22,11 +22,9 @@ calibration are config, published natively by GO2DDS.
 
 from __future__ import annotations
 
-import threading
 from typing import Any, Literal
 
 from pydantic import Field, field_validator
-from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.module import Module
@@ -96,18 +94,6 @@ class Go2Base(Module):
 
     camera_info: Out[CameraInfo]
     tf: Out[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        # Deferred: a verb sent before the transport matches the robot side is dropped.
-        timer = threading.Timer(5.0, self._startup_pose)
-        timer.daemon = True
-        timer.start()
-        self.register_disposable(Disposable(timer.cancel))
-
-    def _startup_pose(self) -> None:
-        self.standup()
 
     @rpc
     def send_command(self, verb: str) -> None:

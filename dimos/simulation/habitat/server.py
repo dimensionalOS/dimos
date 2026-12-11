@@ -26,17 +26,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 from enum import Enum
 import importlib.util
-import json
 import math
 from pathlib import Path
+import queue
 import sys
+import threading
 import time
 import types
 from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
-import zenoh
 
 # setup.py's generated dimos/msgs/raw, without running dimos/__init__.py (it needs python 3.10+).
 _DIMOS_DIR = Path(__file__).resolve().parents[2]
@@ -63,6 +63,7 @@ from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.raw.vision_msgs.Detection3DArray import Detection3DArray as LCMDetection3DArray
 from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
 from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
+from dimos.native_python.process import NativeProcess
 
 _spec = importlib.util.spec_from_file_location(
     "_habitat_frames", Path(__file__).parent / "frames.py"
@@ -464,61 +465,67 @@ class HabitatHost:
         return frames.position_to_ros(achieved), self.yaw, self._sim.get_sensor_observations()
 
 
-# Mirrors _ZENOH_KEYS in dimos/protocol/service/zenohservice.py.
-_ZENOH_KEYS = {
-    "mode": "mode",
-    "connect": "connect/endpoints",
-    "listen": "listen/endpoints",
-    "multicast": "scouting/multicast/enabled",
-    "scout_addr": "scouting/multicast/address",
-    "interface": "scouting/multicast/interface",
-    "gossip": "scouting/gossip/enabled",
-    "connect_timeout_ms": "connect/timeout_ms",
-    "shm": "transport/shared_memory/enabled",
-}
-# Empty means zenoh's own default.
-_ZENOH_DEFAULTED_WHEN_EMPTY = ("connect", "listen", "scout_addr", "connect_timeout_ms")
+class HabitatServer(NativeProcess):
+    """Loads the scene on start and steps it on its own thread until stop."""
 
+    def __init__(self, launch: dict[str, Any]) -> None:
+        super().__init__(launch)
+        log(f"topics: {sorted(self.topics)}")
+        self._pubs = {
+            name: self.session.declare_publisher(key)
+            for name, key in self.topics.items()
+            if name != "cmd_vel"
+        }
+        self._cmd = {"vx": 0.0, "vy": 0.0, "wz": 0.0, "ts": 0.0}
+        if "cmd_vel" in self.topics:
+            self.session.declare_subscriber(self.topics["cmd_vel"], self._on_cmd_vel)
+        self._ended = threading.Event()
+        self._sim_thread: threading.Thread | None = None
 
-def zenoh_session(session: dict[str, Any]) -> Any:
-    """Open a zenoh session on the settings NativeModule handed us."""
-    if not session.get("mode"):
-        # {} is an LCM-transport launch; fail loudly rather than publish into the void.
-        warn("no zenoh session on stdin; habitat is zenoh-only (DIMOS_TRANSPORT=zenoh)")
-        sys.exit(2)
-    cfg = zenoh.Config()
-    for name, value in session.items():
-        key = _ZENOH_KEYS.get(name)
-        if key is None or (not value and name in _ZENOH_DEFAULTED_WHEN_EMPTY):
-            continue
-        cfg.insert_json5(key, json.dumps(value))
-    return zenoh.open(cfg)
-
-
-def main() -> None:
-    launch = json.loads(sys.stdin.readline())
-    topics: dict[str, str] = launch["topics"]
-    cfg: dict[str, Any] = launch.get("config") or {}
-    session = launch.get("session") or {}
-
-    log(f"topics: {sorted(topics)}")
-    z = zenoh_session(session)
-    pubs = {name: z.declare_publisher(key) for name, key in topics.items() if name != "cmd_vel"}
-
-    cmd = {"vx": 0.0, "vy": 0.0, "wz": 0.0, "ts": 0.0}
-
-    def on_cmd_vel(sample: Any) -> None:
+    def _on_cmd_vel(self, sample: Any) -> None:
         try:
             t = LCMTwist.lcm_decode(bytes(sample.payload.to_bytes()))
-            cmd["vx"], cmd["vy"], cmd["wz"] = t.linear.x, t.linear.y, t.angular.z
-            cmd["ts"] = time.time()
+            self._cmd["vx"], self._cmd["vy"], self._cmd["wz"] = t.linear.x, t.linear.y, t.angular.z
+            self._cmd["ts"] = time.time()
         except Exception as exc:
             warn(f"bad cmd_vel: {exc}")
 
-    if "cmd_vel" in topics:
-        z.declare_subscriber(topics["cmd_vel"], on_cmd_vel)
+    def start(self) -> None:
+        # Loaded and stepped on one thread: the sim's GL context belongs to the thread that made it.
+        loaded: queue.Queue[Exception | None] = queue.Queue()
+        self._sim_thread = threading.Thread(target=self._simulate, args=(loaded,), daemon=True)
+        self._sim_thread.start()
+        error = loaded.get()
+        if error is not None:
+            raise error
 
-    host = HabitatHost(cfg)
+    def stop(self) -> None:
+        self._ended.set()
+        if self._sim_thread is not None:
+            self._sim_thread.join()
+
+    def _simulate(self, loaded: queue.Queue[Exception | None]) -> None:
+        try:
+            host = HabitatHost(self.config)
+        except Exception as exc:
+            loaded.put(exc)
+            return
+        loaded.put(None)
+        try:
+            simulate(host, self.config, self._pubs, self._cmd, self._ended)
+        except Exception as exc:
+            # A dead sim must end the process, or the module looks alive and publishes nothing.
+            self.fail(exc)
+
+
+def simulate(
+    host: HabitatHost,
+    cfg: dict[str, Any],
+    pubs: dict[str, Any],
+    cmd: dict[str, float],
+    ended: threading.Event,
+) -> None:
+    """Step the scene and publish what the robot sees, until ended."""
     k = host.intrinsics()
     log("ready: {} fx={:.1f}".format(cfg.get("scene_id"), k["fx"]))
 
@@ -541,7 +548,7 @@ def main() -> None:
     next_objects = 0.0
     prev: tuple[np.ndarray, float, float] | None = None
     next_tick = last = time.time()
-    while True:
+    while not ended.is_set():
         now = time.time()
         # Integrate real elapsed time (clamped): a fixed dt under-drives on overrun.
         step_dt = min(now - last, 2.0 * dt)
@@ -621,8 +628,8 @@ def main() -> None:
         next_tick += dt
         if next_tick < time.time() - dt:
             next_tick = time.time()
-        time.sleep(max(0.0, next_tick - time.time()))
+        ended.wait(max(0.0, next_tick - time.time()))
 
 
 if __name__ == "__main__":
-    main()
+    HabitatServer.main()

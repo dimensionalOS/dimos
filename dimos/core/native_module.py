@@ -54,7 +54,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, TYPE_CHECKING, Any, ParamSpec, cast
+from typing import IO, TYPE_CHECKING, Any, ClassVar, ParamSpec, cast
 
 from pydantic import Field, model_validator
 
@@ -63,6 +63,8 @@ from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, session_config
+from dimos.native_python.process import NativeProcess, rpc_names
+from dimos.protocol.encode.cbor import TAG_TUPLE
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
@@ -313,15 +315,17 @@ class NativeModule(Module):
     The native process should parse whichever it uses and pub/sub on the given
     topics directly. On ``stop()``, the process receives SIGTERM.
 
-    With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), the process
-    serves this module's ``start`` and ``stop`` rpcs itself, which run its start and
-    stop hooks. ``build()`` launches it and waits until it registers on
-    ``REGISTER_CHANNEL``, saying which rpcs it serves.
+    A process that gets the stdin launch line (the Rust SDK, or a Python
+    :class:`NativeProcess`) serves this module's ``start`` and ``stop`` rpcs itself,
+    which run its start and stop hooks, and its ``@native_rpc`` methods. A Python
+    process's ``@rpc`` methods become those when ``process_class`` names its class.
+    ``build()`` launches it and waits until it registers on ``REGISTER_CHANNEL``,
+    saying which rpcs it serves.
     """
 
     config: NativeModuleConfig
     warm_up_inputs = False  # the native process subscribes and decodes itself
-    native_lifecycle: bool = False
+    process_class: ClassVar[type[NativeProcess] | None] = None
 
     _process: subprocess.Popen[bytes] | None = None
     _registrations: queue.Queue[dict[str, Any] | None] | None = None
@@ -334,6 +338,14 @@ class NativeModule(Module):
     _cwd: str | None = None
     _executable: str = ""
     _prepared: bool = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        process_class = vars(cls).get("process_class")
+        for name in rpc_names(process_class) if process_class is not None else []:
+            # A method the wrapper defines itself wins.
+            if name not in vars(cls):
+                setattr(cls, name, native_rpc(getattr(process_class, name)))
 
     @functools.cached_property
     def _module_label(self) -> str:
@@ -360,8 +372,8 @@ class NativeModule(Module):
 
     @property
     def _serves_rpcs(self) -> bool:
-        """Whether the process serves rpcs, its start and stop among them."""
-        return self.native_lifecycle or bool(self.native_rpc_names())
+        """Whether the process serves rpcs, its start and stop among them: every process on the launch line does."""
+        return self._sends_the_launch_line
 
     @property
     def rpcs_served_by_process(self) -> frozenset[str]:
@@ -371,6 +383,11 @@ class NativeModule(Module):
 
     @rpc
     def build(self) -> None:
+        if self.native_rpc_names() and not self._sends_the_launch_line:
+            raise ValueError(
+                f"[{self._module_label}] has @native_rpc methods, whose address only "
+                "reaches the process on the stdin line; set stdin_config"
+            )
         super().build()
         self._prepare_native(force=True)
         if self._serves_rpcs:
@@ -474,6 +491,8 @@ class NativeModule(Module):
         if self._serves_rpcs:
             section["start"] = address("start")
             section["stop"] = address("stop")
+            # How dimos tags a tuple in a call's arguments, for a process that can't import dimos.
+            section["tuple_tag"] = TAG_TUPLE
             section["register"] = {
                 "channel": self._register_channel,
                 "kind": MODULE_REGISTRATION_KIND,
@@ -508,11 +527,6 @@ class NativeModule(Module):
 
     def _launch_serving_process(self) -> None:
         """Launch the process and wait until it registers its rpcs; a running one is kept."""
-        if not self._sends_the_launch_line:
-            raise ValueError(
-                f"[{self._module_label}] has @native_rpc methods or native_lifecycle, whose "
-                "address only reaches the process on the stdin line; set stdin_config"
-            )
         if self._process is not None and self._process.poll() is None:
             return
         self._prepare_native()

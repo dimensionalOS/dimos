@@ -60,7 +60,6 @@ class CounterConfig(NativeModuleConfig):
 
 class Counter(NativeModule):
     config: CounterConfig
-    native_lifecycle = True
 
     @native_rpc
     def add(self, amount: float) -> float: ...
@@ -92,14 +91,9 @@ def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator
         executable=str(counter_binary), stop_marker=str(stop_marker), instance_name="counter"
     )
     try:
-        # As the coordinator does: build() launches the process, whose own start rpc it then calls.
+        # As the coordinator does: build() launches the process, start() runs its start hook.
         module.build()
-        client = rpc_backend()()
-        client.start()
-        try:
-            client.call_sync("counter/start", ((), {}))
-        finally:
-            client.stop()
+        module.start()
         yield module
     finally:
         module.stop()
@@ -131,7 +125,6 @@ def test_a_failing_rust_start_raises_from_start(
 
 class CounterMissingAStub(NativeModule):
     config: CounterConfig
-    native_lifecycle = True
 
     @native_rpc
     def add(self, amount: float) -> float: ...

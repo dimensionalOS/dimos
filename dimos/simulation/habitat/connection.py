@@ -36,7 +36,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.simulation.habitat.constants import HABITAT_ROOT, HM3D_EXAMPLE_DATASET_CONFIG
-from dimos.simulation.habitat.server import HabitatProp
+from dimos.simulation.habitat.server import HabitatProp, HabitatServer
 
 
 def _default_scene_dataset_config(config: dict[str, Any]) -> str:
@@ -98,6 +98,7 @@ class HabitatConnection(NativeModule):
     """Drive a Habitat scene with Twist; publish what a depth robot would see."""
 
     config: HabitatConnectionConfig
+    process_class = HabitatServer
 
     cmd_vel: In[Twist]
 
@@ -109,3 +110,12 @@ class HabitatConnection(NativeModule):
     tf: Out[TFMessage]
     semantic_image: Out[Image]
     objects: Out[Detection3DArray]
+
+    def _maybe_build(self) -> None:
+        # An env installed before server.py needed cbor2 keeps its launcher, so the installer would never add it.
+        launcher = Path(self._executable)
+        env = launcher.parent / "env"
+        built_here = self.config.prebuilt_executable() is None and env.is_dir()
+        if built_here and not any(env.glob("lib/python*/site-packages/cbor2")):
+            launcher.unlink(missing_ok=True)
+        super()._maybe_build()
