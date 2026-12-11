@@ -39,6 +39,7 @@ from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.msgs.std_msgs.Header import Header
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_CONTROL, QOS_LATEST_WINS, Topic
 from dimos.robot.galaxea.r1pro.joylo import UPPER
 from dimos.robot.galaxea.r1pro.joylo_coordinator import (
@@ -77,6 +78,10 @@ _transports: dict[tuple[str, type], TransportSpec | Transport[Any]] = {
         ("hand_buttons", Buttons),
     )
 }
+# The arm driver (r1pro-control) takes its resume on "resume".
+_transports[("driver_resume", Header)] = ZenohTransport.spec(
+    Topic("dimos/r1pro/joylo/resume", Header, qos=QOS_CONTROL)
+)
 
 # Compressed color goes out newest-first, on the same keys from either robot.
 _camera_transports: dict[tuple[str, type], TransportSpec | Transport[Any]] = {

@@ -32,6 +32,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.galaxea.r1pro.headset_gamepad import joycon_readings
 from dimos.robot.galaxea.r1pro.joylo import (
@@ -79,6 +80,10 @@ class R1ProJoylo(Module):
     webxr_gamepad: In[Joy]
     webxr_gamepad_observed: Out[Joy]
     leader_joint_command: Out[JointState]
+    # Stamped when an arm starts or goes back to following its leader. The r1pro-control arm
+    # driver leaves a hold, such as the one it takes when a pause stops its targets, only on a
+    # fresh resume.
+    driver_resume: Out[Header]
     left_gripper_command: Out[Float32]
     right_gripper_command: Out[Float32]
     cmd_vel: Out[Twist]
@@ -94,6 +99,7 @@ class R1ProJoylo(Module):
         self._speed_settings: dict[str, dict[str, Any]] = {}
         self._controller: JoyloController | None = None
         self._logged_pause_count = 0
+        self._following = [False, False]
         self._stamps = {
             name: -math.inf for name in ("leader", "joycon", "left", "right", "head", "gamepad")
         }
@@ -134,6 +140,7 @@ class R1ProJoylo(Module):
         with self._guard:
             self._controller = JoyloController(limits, self.config, fine)
             self._logged_pause_count = 0
+            self._following = [False, False]
             self._stamps = dict.fromkeys(self._stamps, -math.inf)
             self._feedback.clear()
             self._host_pad, self._host_pad_receipt = (None, None), -math.inf
@@ -511,6 +518,11 @@ class R1ProJoylo(Module):
         with self._guard:
             c = self._controller
             output = c.step(now, dt) if c else None
+            # Which arms move now; a late input holds them with following still set.
+            following = [c.active and on for on in c.following] if c else [False, False]
+            if any(on and not was for on, was in zip(following, self._following, strict=True)):
+                self.driver_resume.publish(Header.now())
+            self._following = following
             boost = output is not None and output.boost
             if boost != self._boosting:
                 # Any end of boost (release, stop, chassis off, late input) is seen here.

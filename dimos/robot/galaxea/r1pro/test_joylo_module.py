@@ -378,3 +378,23 @@ def test_hand_mode_publishes_explicit_torso_targets_without_leader_arm_targets(m
     assert target.name == list(TORSO)
     assert target.position == [0.1] * 4
     assert target.frame_id == "dimos/guarded-joint"
+
+
+def test_an_arm_moving_again_resumes_the_arm_driver_once(module, mocker):
+    controller = module._controller
+    mocker.patch.object(controller, "step", return_value=None)
+    sent = {name: mocker.patch.object(getattr(module, name), "publish") for name in module.outputs}
+    # Left starts, keeps following, right starts, a late input holds both, they come back,
+    # both stop, left starts again.
+    for following, late in [
+        ([True, False], None),
+        ([True, False], None),
+        ([True, True], None),
+        ([True, True], 11.0),
+        ([True, True], None),
+        ([False, False], None),
+        ([True, False], None),
+    ]:
+        controller.following, controller.recovery_deadline = following, late
+        module.tick(10, 0.01)
+    assert sent["driver_resume"].call_count == 4
