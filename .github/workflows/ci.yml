@@ -218,7 +218,7 @@ jobs:
           key: nix-fetcher-build-${{ runner.os }}-${{ hashFiles('bin/native-modules', '**/flake.lock', '**/flake.nix') }}
           restore-keys: nix-fetcher-build-${{ runner.os }}-
       - name: Authenticate Cachix
-        uses: cachix/cachix-action@v17
+        uses: cachix/cachix-action@v18
         with:
           name: dimensionalos
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -300,7 +300,7 @@ jobs:
           key: nix-fetcher-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/native-modules', '**/flake.lock', '**/flake.nix') }}
           restore-keys: nix-fetcher-build-${{ runner.os }}-${{ runner.arch }}-
       - name: Authenticate Cachix
-        uses: cachix/cachix-action@v17
+        uses: cachix/cachix-action@v18
         with:
           name: dimensionalos
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -367,7 +367,7 @@ jobs:
           key: nix-fetcher-build-${{ runner.os }}-${{ hashFiles('bin/native-modules', '**/flake.lock', '**/flake.nix') }}
           restore-keys: nix-fetcher-build-${{ runner.os }}-
       - name: Authenticate Cachix
-        uses: cachix/cachix-action@v17
+        uses: cachix/cachix-action@v18
         with:
           name: dimensionalos
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -424,7 +424,7 @@ jobs:
               )
           PY
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -520,7 +520,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -563,7 +563,7 @@ jobs:
         with:
           toolchain: stable
       - name: Restore cargo build cache
-        uses: actions/cache/restore@v4.3.0
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -573,7 +573,7 @@ jobs:
           key: pyo3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: pyo3-${{ runner.os }}-${{ runner.arch }}-
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Install dependencies for pyaudio and open3d (Ubuntu)
         if: runner.os == 'Linux'
         run: |
@@ -591,7 +591,7 @@ jobs:
         run: uv run python bin/pyo3-extensions --test
       - name: Save cargo build cache
         if: github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4.3.0
+        uses: actions/cache/save@v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -616,11 +616,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y portaudio19-dev libegl1
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 'lts/*'
       - name: Install Python dependencies
@@ -747,7 +747,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
       - name: Install Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -800,7 +800,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -1004,7 +1004,7 @@ jobs:
         if: matrix.os == 'Linux'
         run: echo "UV_CACHE_DIR=$(dirname "$RUNNER_WORKSPACE")/uv-cache" >> "$GITHUB_ENV"
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # We persist on disk above, cache would clean some of this up.
           enable-cache: false
@@ -1031,7 +1031,7 @@ jobs:
             { cat /tmp/pulseaudio.log; exit 1; }
           uv run python -c "import sounddevice"
       - name: Install Node 24 for the Pi and dimcode CLIs
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
       - name: Install the Pi and dimcode CLIs
@@ -1279,7 +1279,7 @@ jobs:
           # own processes in user space.
           sudo sysctl -w kernel.perf_event_paranoid=2
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -1394,7 +1394,7 @@ jobs:
           git fetch --depth=1 origin gh-pages
           git show FETCH_HEAD:dev/bench/data.js > data.js
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # Nothing worth caching: Otava's dependencies are all prebuilt wheels.
           enable-cache: false
