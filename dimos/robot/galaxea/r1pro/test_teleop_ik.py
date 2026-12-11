@@ -19,19 +19,30 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.contract.limits import limits
+from dimos.control.task import ControlMode, CoordinatorState, JointStateSnapshot
+from dimos.control.tasks.joint_impedance_task.joint_impedance_task import (
+    JointImpedanceTask,
+    JointImpedanceTaskParams,
+)
 from dimos.control.tasks.pose_target_ik import PoseTargetIKTaskConfig
+from dimos.control.tasks.registry import control_task_registry
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_inputs import _webxr_blueprint
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_real import make_joylo_real
-from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_vr_teleop import R1PRO_VR_TARGET_FRAMES
+from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_vr_teleop import (
+    R1PRO_VR_TARGET_FRAMES,
+    R1PRO_VR_TASK_NAME,
+)
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
 from dimos.robot.galaxea.r1pro.connection import R1ProConnectionConfig
-from dimos.robot.galaxea.r1pro.joylo import TORSO, UPPER
+from dimos.robot.galaxea.r1pro.impedance import joylo_impedance_task
+from dimos.robot.galaxea.r1pro.joylo import ARMS, TORSO, UPPER
 from dimos.robot.galaxea.r1pro.teleop_coordinator import shared_teleop_tasks
-from dimos.robot.galaxea.r1pro.teleop_ik import R1ProPinkPoseTargetSolver
+from dimos.robot.galaxea.r1pro.teleop_ik import R1ProPinkPoseTargetSolver, R1ProSpringTeleopIKTask
 from dimos.teleop.webxr.arm_calibration import ArmAnchors, CalibrationPose, map_arm
 from dimos.teleop.webxr.calibrated_arm import CalibratedArmTeleopModule
+from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.extensions import ArmTeleopModule
 from dimos.utils.transform_utils import matrix_to_pose, pose_to_matrix
 
@@ -39,7 +50,6 @@ from dimos.utils.transform_utils import matrix_to_pose, pose_to_matrix
 def _solid(blueprint):  # type: ignore[no-untyped-def]
     """autoconnect() gives a MetaBlueprint; its atoms exist once it is solidified."""
     return blueprint.solidify() if hasattr(blueprint, "solidify") else blueprint
-
 
 
 def test_elbow_posture_improves_without_moving_grippers_or_torso():
@@ -139,6 +149,64 @@ def test_elbow_soft_stop_overtravel_recovers_with_a_legal_command():
     command = solver.step(targets, measured, 0.01)
     recovered = dict(zip(command.name, command.position, strict=True))[elbow]
     assert lower <= recovered < lower + 0.02
+
+
+def test_headset_ik_moves_the_arms_only_through_the_spring_and_lets_go_when_a_grip_opens():
+    configs = {
+        cfg.name: cfg
+        for cfg in shared_teleop_tasks(
+            dict.fromkeys(UPPER, 1.0), arm_impedance=joylo_impedance_task(1.5, arm_driver=True)
+        )
+    }
+    ik = control_task_registry.create(configs[R1PRO_VR_TASK_NAME].type, configs[R1PRO_VR_TASK_NAME])
+    assert isinstance(ik, R1ProSpringTeleopIKTask)
+    arm_spring = configs["leader_impedance"]
+    spring = JointImpedanceTask(
+        arm_spring.name,
+        arm_spring.joint_names,
+        arm_spring.priority,
+        JointImpedanceTaskParams.model_validate(arm_spring.params),
+    )
+    ik.spring = spring
+    base = configs[R1PRO_VR_TASK_NAME].params["robot_model"].base_link
+    positions = {name: R1PRO_HOME_POSE[name.split("/")[-1]] for name in UPPER}
+
+    def state(t: float) -> CoordinatorState:
+        return CoordinatorState(joints=JointStateSnapshot(dict(positions)), t_now=t, dt=0.01)
+
+    start = ik.current_frame_poses(state(0.0), list(R1PRO_VR_TARGET_FRAMES.values()))
+    left = R1PRO_VR_TARGET_FRAMES["left"]
+    grips = Buttons()
+    grips.left_grip = grips.right_grip = True
+    for tick in range(100):
+        t = tick * 0.01
+        ik.on_teleop_buttons(grips, t)
+        for handler, frame in (
+            (ik.on_left_cartesian_command, left),
+            (ik.on_right_cartesian_command, R1PRO_VR_TARGET_FRAMES["right"]),
+        ):
+            pose = start[frame]
+            x = pose.position.x + (0.05 if frame == left else 0.0)
+            handler(
+                PoseStamped(
+                    ts=t,
+                    frame_id=base,
+                    position=[x, pose.position.y, pose.position.z],
+                    orientation=pose.orientation,
+                ),
+                t,
+            )
+        assert ik.compute(state(t)) is None
+        command = spring.compute(state(t))
+        if command is not None:
+            assert command.mode is ControlMode.IMPEDANCE
+            assert set(command.joint_names) == set(ARMS)
+            positions.update(zip(command.joint_names, command.positions, strict=True))
+    assert ik.current_frame_poses(state(t), [left])[left].position.x > start[left].position.x + 0.03
+
+    grips.right_grip = False
+    ik.on_teleop_buttons(grips, t)
+    assert not spring.is_active()
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
