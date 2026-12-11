@@ -183,3 +183,47 @@ def refine_wrist_positions(
     if np.any(np.linalg.norm(proposal[:2] - goal[:2], axis=1) > max_offset):
         raise ValueError("Cumulative world-reference correction bound exceeded")
     return proposal
+
+
+def refine_wrist_poses(
+    goal: KeypointPoses,
+    reference: KeypointPoses,
+    measured_wrists: KeypointPoses,
+    *,
+    gain: float,
+    max_position_offset: float,
+    max_orientation_offset: float,
+) -> KeypointPoses:
+    """Propose bounded wrist position/rotation corrections in one world frame.
+
+    Goal/reference contain left wrist, right wrist and prescribed torso; feedback
+    contains only the two measured wrists. Preserve the torso and accumulated
+    compensation when the physical goal is reached. Reject cumulative bounds
+    before returning a proposal; never clamp a neural action or command motors.
+    The caller owns contact, freshness, settling, iteration/deadline guards and
+    smooth application through the ordinary world-reference interface.
+    """
+    goal_pos, goal_quat = keypoint_arrays(goal.positions, goal.orientations, (3,), "pose goals")
+    ref_pos, ref_quat = keypoint_arrays(
+        reference.positions, reference.orientations, (3,), "pose reference"
+    )
+    actual_pos, actual_quat = keypoint_arrays(
+        measured_wrists.positions, measured_wrists.orientations, (2,), "measured wrists"
+    )
+    if not math.isfinite(max_orientation_offset) or not 0 < max_orientation_offset <= math.pi:
+        raise ValueError("Orientation correction bound must be finite and in (0, pi]")
+    goal_rot = Rotation.from_quat(goal_quat, scalar_first=True)
+    ref_rot = Rotation.from_quat(ref_quat, scalar_first=True)
+    if (goal_rot[2].inv() * ref_rot[2]).magnitude() > 1e-10:
+        raise ValueError("Wrist refinement must preserve the prescribed torso orientation")
+    positions = refine_wrist_positions(
+        goal_pos, ref_pos, actual_pos, gain=gain, max_offset=max_position_offset
+    )
+    actual_rot = Rotation.from_quat(actual_quat, scalar_first=True)
+    correction = Rotation.from_rotvec(gain * (goal_rot[:2] * actual_rot.inv()).as_rotvec())
+    proposed = correction * ref_rot[:2]
+    if np.max((proposed * goal_rot[:2].inv()).magnitude()) > max_orientation_offset:
+        raise ValueError("Cumulative world-reference orientation correction bound exceeded")
+    orientations = goal_quat.copy()
+    orientations[:2] = proposed.as_quat(scalar_first=True)
+    return KeypointPoses(positions, orientations)

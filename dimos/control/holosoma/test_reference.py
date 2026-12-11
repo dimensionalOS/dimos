@@ -27,6 +27,7 @@ from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import (
     GlobalReference,
     WorldTrajectory,
+    refine_wrist_poses,
     refine_wrist_positions,
 )
 
@@ -186,3 +187,96 @@ def test_refinement_rejects_invalid_feedback_and_changed_torso():
     previous[2, 0] = 0.01
     with pytest.raises(ValueError, match="torso"):
         refine_wrist_positions(goal, previous, goal[:2], gain=0.7, max_offset=0.08)
+
+
+@pytest.fixture
+def pose_refinement():
+    goal = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
+    reference = KeypointPoses(goal.positions.copy(), goal.orientations.copy())
+    reference.orientations[:2] = Rotation.from_euler("y", 0.05).as_quat(scalar_first=True)
+    measured = KeypointPoses(
+        np.tile([0.02, 0, 0], (2, 1)),
+        np.tile(Rotation.from_euler("z", 0.2).as_quat(scalar_first=True), (2, 1)),
+    )
+    return goal, reference, measured
+
+
+def test_pose_refinement_applies_world_rotation_and_preserves_compensation(pose_refinement):
+    goal, reference, measured = pose_refinement
+    original = reference.orientations.copy()
+    result = refine_wrist_poses(
+        goal, reference, measured, gain=0.5, max_position_offset=0.08, max_orientation_offset=0.2
+    )
+    expected = Rotation.from_euler("z", -0.1) * Rotation.from_euler("y", 0.05)
+    np.testing.assert_allclose(
+        Rotation.from_quat(result.orientations[0], scalar_first=True).as_matrix(),
+        expected.as_matrix(),
+    )
+    np.testing.assert_allclose(result.positions[:2], np.tile([-0.01, 0, 0], (2, 1)))
+    np.testing.assert_array_equal(result.positions[2], goal.positions[2])
+    np.testing.assert_array_equal(result.orientations[2], goal.orientations[2])
+    np.testing.assert_array_equal(reference.orientations, original)
+    held = refine_wrist_poses(
+        goal,
+        result,
+        KeypointPoses(goal.positions[:2], -goal.orientations[:2]),
+        gain=0.5,
+        max_position_offset=0.08,
+        max_orientation_offset=0.2,
+    )
+    np.testing.assert_array_equal(held.positions, result.positions)
+    np.testing.assert_allclose(held.orientations, result.orientations, atol=1e-15)
+
+
+def test_pose_refinement_is_invariant_to_world_coordinate_choice(pose_refinement):
+    goal, reference, measured = pose_refinement
+    rotation = Rotation.from_euler("xyz", [0.6, -0.9, 0.7])
+
+    def transform(poses):
+        return KeypointPoses(
+            rotation.apply(poses.positions) + np.array([3, -2, 1]),
+            (rotation * Rotation.from_quat(poses.orientations, scalar_first=True)).as_quat(
+                scalar_first=True
+            ),
+        )
+
+    kwargs = dict(gain=0.5, max_position_offset=0.08, max_orientation_offset=0.2)
+    expected = transform(refine_wrist_poses(goal, reference, measured, **kwargs))
+    actual = refine_wrist_poses(
+        transform(goal), transform(reference), transform(measured), **kwargs
+    )
+    np.testing.assert_allclose(actual.positions, expected.positions, atol=1e-14)
+    np.testing.assert_allclose(actual.orientations, expected.orientations, atol=1e-14)
+
+
+def test_pose_refinement_rejects_cumulative_rotation_and_changed_torso(pose_refinement):
+    goal, reference, measured = pose_refinement
+    previous = reference.orientations.copy()
+    with pytest.raises(ValueError, match="Cumulative.*orientation"):
+        refine_wrist_poses(
+            goal,
+            reference,
+            measured,
+            gain=0.7,
+            max_position_offset=0.08,
+            max_orientation_offset=0.1,
+        )
+    np.testing.assert_array_equal(reference.orientations, previous)
+    reference.orientations[2] = Rotation.from_euler("x", 0.001).as_quat(scalar_first=True)
+    with pytest.raises(ValueError, match="torso orientation"):
+        refine_wrist_poses(
+            goal,
+            reference,
+            measured,
+            gain=0.7,
+            max_position_offset=0.08,
+            max_orientation_offset=0.2,
+        )
+
+
+@pytest.mark.parametrize("bound", [0.0, float("nan"), 4.0])
+def test_pose_refinement_rejects_invalid_rotation_bound(pose_refinement, bound):
+    with pytest.raises(ValueError, match="Orientation correction bound"):
+        refine_wrist_poses(
+            *pose_refinement, gain=0.7, max_position_offset=0.08, max_orientation_offset=bound
+        )

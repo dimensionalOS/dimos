@@ -97,6 +97,16 @@ the current targets, not a future trajectory endpoint or a success declaration.
 Reading status never advances the reference or publishes a motor command. Dense
 clips and dense holds have no sparse `world_reference`.
 
+A task planner can use `refine_wrist_poses` to propose bounded corrections from
+measured wrist positions and orientations to fixed physical goals. It retains
+accumulated compensation, preserves the prescribed torso, and applies rotation
+errors in the declared world frame. Position and orientation bounds are
+cumulative relative to the physical goals; exceeding either rejects the proposal.
+Apply accepted proposals smoothly through `move_to_world_targets`. The caller
+must require fresh settled feedback, enforce contacts, iteration limits and a
+fixed deadline, and score arrival against the original physical goals. The
+helper itself does not schedule commands or establish path clearance.
+
 Missing poses or controller buttons for 150 ms pauses three-point tracking and
 freezes the last world targets. Fresh input alone cannot resume it. L3 explicitly
 recalibrates at the current robot pose; the status exposes the pause, input ages and
