@@ -280,9 +280,8 @@ ModuleFields = TypedDict(
         "name": str,
         "class": str,
         "doc": str,
-        # a HardwareModule (it has its own USD), and a NativeModule (it runs a native process)
-        "hardware": bool,
-        "native": bool,
+        # "native" for a native process, then the traits its launch line names ("tf", "hardware")
+        "traits": list[str],
         "inputs": list[PortType],
         "outputs": list[PortType],
         "robots": list[str],

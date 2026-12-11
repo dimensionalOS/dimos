@@ -34,6 +34,7 @@ from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.hardware.hardware_module import (
     HardwareModule,
@@ -415,17 +416,20 @@ class PythonCamera(HardwareModule):
     config: HardwareModuleConfig
 
 
+class Lidar(TfModule):
+    config: TfModuleConfig
+
+
 @pytest.mark.parametrize(
-    "cls, hardware, native",
+    "cls, traits",
     [
-        (Dog, False, False),
-        (PlainNative, False, True),
-        (PythonCamera, True, False),
-        (NativeCamera, True, True),
+        (Dog, []),
+        (PlainNative, ["native"]),
+        (Lidar, ["tf"]),
+        (PythonCamera, ["tf", "hardware"]),
+        # the same names, in the same order, as the native launch line's traits
+        (NativeCamera, ["native", "tf", "hardware"]),
     ],
 )
-def test_a_module_says_whether_it_is_hardware_and_whether_it_is_native(
-    cls: type, hardware: bool, native: bool
-) -> None:
-    record = introspect.module_record(cls.__name__, cls)
-    assert (record["hardware"], record["native"]) == (hardware, native)
+def test_a_module_lists_its_traits(cls: type, traits: list[str]) -> None:
+    assert introspect.module_record(cls.__name__, cls)["traits"] == traits

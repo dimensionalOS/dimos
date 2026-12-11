@@ -679,9 +679,15 @@ def missing_module(error: BaseException) -> str | None:
     return None
 
 
-def inherits(cls: Any, base: str) -> bool:
-    """By name, so an older checkout without that base still scans."""
-    return any(type_name(ancestor) == base for ancestor in cls.__mro__)
+def traits(cls: Any) -> list[str]:
+    """ "native" for a NativeModule, then the launch line's traits (each base defining native_launch_section, most basic first), named as Rust's ``X_MODULE`` for ``XModule``."""
+    found = [
+        base.__name__.removesuffix("Module").lower()
+        for base in reversed(cls.__mro__)
+        if "native_launch_section" in vars(base)
+    ]
+    native = any(type_name(base) == "dimos.core.native_module.NativeModule" for base in cls.__mro__)
+    return ["native", *found] if native else found
 
 
 def module_record(name: str, cls: Any) -> dict[str, Any]:
@@ -693,8 +699,7 @@ def module_record(name: str, cls: Any) -> dict[str, Any]:
         "name": name,
         "class": type_name(cls),
         "doc": first_line(cls),
-        "hardware": inherits(cls, "dimos.hardware.hardware_module.HardwareModule"),
-        "native": inherits(cls, "dimos.core.native_module.NativeModule"),
+        "traits": traits(cls),
         "inputs": [
             {"name": stream.name, "type": stream.type.__name__}
             for stream in streams
