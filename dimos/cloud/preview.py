@@ -324,7 +324,7 @@ def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
     container.mux(video.encode())
     container.close()
     return {
-        "duration_s": round(written / TIMELAPSE_FPS, 3),
+        "duration_s": written / TIMELAPSE_FPS,
         "speed": round(speed, 3),
         "bytes": out.stat().st_size,
         "type": "video/mp4",
