@@ -56,6 +56,9 @@ pub struct Config {
     /// The slowest intended ground speed driven, short of a stop (m/s).
     #[validate(range(min = 0.0))]
     pub min_walk_speed: f64,
+    /// How close to a turn's spot, or to a stop the walk floor would overshoot, counts as there (m).
+    #[validate(range(exclusive_min = 0.0))]
+    pub stop_radius: f64,
 }
 
 /// A path's end: where to stop, and the heading to stop at when the path carries one.
@@ -291,6 +294,7 @@ impl Worker {
 
         let hinted = HintedParams {
             min_walk_speed: self.config.min_walk_speed,
+            stop_radius: self.config.stop_radius,
             ..emb::hinted_params(&self.config.embodiment)
         };
         let mut latch = GoalLatch::new(self.config.goal_tolerance, self.config.goal_yaw_tolerance);

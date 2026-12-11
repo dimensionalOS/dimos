@@ -52,11 +52,17 @@ class TrajectoryFollowerNativeConfig(NativeModuleConfig):
     # The slowest intended ground speed driven, short of a stop (m/s). Unset, it is the
     # embodiment's min_speed, the slowest the planner's governor asks for.
     min_walk_speed: float | None = None
+    # How close to a turn's spot, or to a stop the walk floor would overshoot, counts as there (m).
+    # Unset, it is how far the body coasts from min_walk_speed, and never under its precision.
+    stop_radius: float | None = None
 
     @model_validator(mode="after")
-    def _min_walk_speed_from_body(self) -> TrajectoryFollowerNativeConfig:
+    def _defaults_from_body(self) -> TrajectoryFollowerNativeConfig:
         if self.min_walk_speed is None:
             self.min_walk_speed = self.embodiment.min_speed
+        if self.stop_radius is None:
+            body = self.embodiment
+            self.stop_radius = max(body.precision, body.coast(self.min_walk_speed))
         return self
 
 

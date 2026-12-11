@@ -33,6 +33,8 @@ GO2 = Embodiment(
     speed_clearance=0.35,  # room at which full speed is granted (m)
     max_yaw_rate=1.4,  # rad/s; prices a rotation in place
     command_slew=(2.5, 2.0, 5.0),  # d(vx, vy, wz)/dt the walking policy ramps at
+    walk_dead_time=(0.0, 0.0, 0.0),  # not measured (s)
+    walk_time_constant=(0.0, 0.0, 0.0),  # not measured (s)
     gait_band=(0.45, 0.95),  # commanded speeds it actually walks between (m/s)
     walk_gain=0.964,  # ground speed ~= walk_gain * cmd - walk_slip, probed open loop
     walk_slip=0.132,
