@@ -15,6 +15,7 @@
 from datetime import datetime
 from functools import cache
 from hashlib import sha256 as hash_bytes
+from importlib.metadata import version
 import os
 from pathlib import Path, PurePath
 import platform
@@ -33,6 +34,8 @@ from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+_REPO_URL = "https://github.com/dimensionalOS/dimos.git"
 
 
 def _get_user_data_dir() -> Path:
@@ -57,6 +60,27 @@ def _get_user_data_dir() -> Path:
     else:
         # Fallback for other systems
         return Path.home() / ".dimos"
+
+
+def _repo_ref() -> str:
+    """The ref an installed package clones: the tag of its release, or main.
+
+    A source tree without .git, such as sources copied into a Docker image, is a build
+    of main whatever its version says. A version that has no tag yet is not released.
+    """
+    # Installing a wheel puts its dist-info next to the package. A source tree has none.
+    if not any(DIMOS_PROJECT_ROOT.glob("dimos-*.dist-info")):
+        return "main"
+    tag = f"v{version('dimos')}"
+    found = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--tags", _REPO_URL, f"refs/tags/{tag}"],
+        capture_output=True,
+        text=True,
+    )
+    if found.returncode == 2:  # the remote answered and has no such tag
+        return "main"
+    found.check_returncode()
+    return tag
 
 
 @cache
@@ -98,8 +122,8 @@ def get_project_root() -> Path:
                         "--depth",
                         "1",
                         "--branch",
-                        "main",
-                        "https://github.com/dimensionalOS/dimos.git",
+                        _repo_ref(),
+                        _REPO_URL,
                         str(repo_dir),
                     ],
                     check=True,
