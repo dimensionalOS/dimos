@@ -10,6 +10,9 @@ requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
 license = "Apache-2.0"
 dependencies = ["dimos==0.0.17", "mujoco>=3.3.4", "onnxruntime>=1.21"]
 
+[tool.uv.sources]
+dimos = { workspace = true }
+
 [tool.setuptools]
 include-package-data = false
 
@@ -20,3 +23,17 @@ include = ["dimos.packages.m20*"]
 
 [tool.setuptools.package-data]
 "dimos.packages.m20" = ["**/*.usda", "**/*.toml", "**/*.json", "assets/meshes/**/*"]
+
+# A package outside the in-repo registry: dimos finds these as dimos-m20.<name> (dimos run dimos-m20.m20).
+[project.entry-points."dimos.blueprints"]
+m20 = "dimos.packages.m20.blueprints.m20:m20"
+m20-controller = "dimos.packages.m20.modules.controller.module:M20Controller"
+m20-controller-client = "dimos.packages.m20.modules.controller.service:M20ControllerClient"
+m20-ctrl-mcu = "dimos.packages.m20.modules.ctrlmcu.module:M20CtrlMcu"
+m20-dock-detector = "dimos.packages.m20.modules.controller.dock_detector:M20DockDetector"
+m20-body-tf = "dimos.packages.m20.body_tf:M20BodyTf"
+m20-body-sim = "dimos.packages.m20.sim.body:M20BodySim"
+m20-walker = "dimos.packages.m20.sim.walker:M20Walker"
+m20-ctrl-mcu-sim = "dimos.packages.m20.sim.ctrlmcu:M20CtrlMcuSim"
+echo = "dimos.packages.m20.hosts_smoke:Echo"
+ping = "dimos.packages.m20.hosts_smoke:Ping"

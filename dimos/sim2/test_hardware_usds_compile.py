@@ -1,0 +1,35 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from pathlib import Path
+
+import mujoco
+import pytest
+
+pytest.importorskip("mujoco._usd", reason="this MuJoCo cannot read a USD")
+
+_REPO = Path(__file__).parents[2]
+# Every hardware USD a sim twin puts in a world: one MuJoCo refuses (a massless moving link) fails the whole world's build.
+HARDWARE_USDS = [
+    "dimos/packages/m20/assets/m20.usda",
+    "dimos/hardware/sensors/lidar/robosense/assets/airy.usda",
+    "dimos/hardware/sensors/imu/yesense/assets/yesense.usda",
+    "dimos/hardware/sensors/camera/rockchip_h264/assets/rockchip_h264_cameras.usda",
+    "dimos/sim2/assets/mid360.usda",
+]
+
+
+@pytest.mark.parametrize("usd", HARDWARE_USDS)
+def test_a_hardware_usd_compiles_in_mujoco(usd: str) -> None:
+    mujoco.MjSpec.from_file(str(_REPO / usd)).compile()
