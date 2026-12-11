@@ -17,20 +17,18 @@
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
-from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
-from dimos.mapping.relocalization.module import PremapModule
-from dimos.robot.unitree.g1.blueprints._nav import WORLD_FRAME, g1_nav_stack
+from dimos.robot.unitree.g1.blueprints._nav import MAP_FRAME, g1_nav_stack, g1_relocalization
 from dimos.robot.unitree.g1.config import G1, G1_LIDAR_FRAME, G1_TF_MODEL
 from dimos.robot.unitree.g1.connection import G1Connection
 from dimos.robot.urdf_manager import UrdfManager
 
 g1 = autoconnect(
     mid360_for_pointlio(frame_id=G1_LIDAR_FRAME, host_ip=G1.lidar_host_ip, lidar_ip=G1.lidar_ip),
-    PointLio.blueprint(frame_id=WORLD_FRAME, sensor_frame_id=G1_LIDAR_FRAME),
+    PointLio.blueprint(frame_id=MAP_FRAME, sensor_frame_id=G1_LIDAR_FRAME),
     G1Connection.blueprint().remappings([(G1Connection, "joint_state", "coordinator_joint_state")]),
-    # Point-LIO places the lidar in the world, so the URDF hangs from the lidar down to base_link.
+    # Point-LIO places the lidar in map, so the URDF hangs from the lidar down to base_link.
     UrdfManager.blueprint(model=G1_TF_MODEL, root_frame=G1_LIDAR_FRAME),
-    g1_nav_stack(),
-    PremapModule.blueprint(world_frame=WORLD_FRAME, live_cloud="local_map", relocalize=MID360_NAV),
+    g1_nav_stack(odom_frame=MAP_FRAME),
+    g1_relocalization(),
     # One per module, so no two share a Python process (and its GIL).
 ).global_config(n_workers=10, robot_model="unitree_g1")
