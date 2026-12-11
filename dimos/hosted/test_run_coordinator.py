@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import time
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -96,19 +96,24 @@ def test_a_class_command_is_refused_while_a_fragment_that_may_run_the_class_is_s
     assert f"{AOS}/restart_module_by_class_name" not in [topic for topic, _ in rpc.calls]
 
 
-class SlowRPC(FakeRPC):
-    """A silent fragment that takes its whole timeout to give up, as a real one does."""
+class BarrierRPC(FakeRPC):
+    """Holds every call until all fragments are being asked; a fragment asked alone gives up at its own limit."""
+
+    def __init__(self, answers: dict[str, Any], fragments: int) -> None:
+        super().__init__(answers)
+        self.together = threading.Barrier(fragments)
 
     def call_sync(self, topic: str, args: Any, rpc_timeout: float | None = None) -> tuple[Any, Any]:
-        if topic not in self.answers:
-            time.sleep(0.5)
+        try:
+            self.together.wait(rpc_timeout)
+        except threading.BrokenBarrierError:
+            raise TimeoutError(topic) from None
         return super().call_sync(topic, args, rpc_timeout)
 
 
-def test_silent_fragments_are_waited_on_together_not_one_after_another() -> None:
-    rpc = SlowRPC({"runs/r/hosts/gos/coordinator/list_modules": ["planner"]})
+def test_fragments_are_asked_together_not_one_after_another() -> None:
+    rpc = BarrierRPC({f"{GOS}/list_modules": ["planner"]}, fragments=3)
     coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
 
-    started = time.monotonic()
     assert coordinator.list_modules() == ["planner"]
-    assert time.monotonic() - started < 0.9  # two 0.5 s silences in sequence would take 1.0 s
+    assert not rpc.together.broken
