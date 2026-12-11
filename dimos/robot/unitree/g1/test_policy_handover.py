@@ -1,0 +1,313 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Ownership transfer through the real tick/router/publisher, with inference mocked."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import threading
+from types import SimpleNamespace
+from unittest.mock import PropertyMock
+
+import numpy as np
+import pytest
+
+from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.contract.limits import PD_INTERFACES
+from dimos.control.coordinator import TaskConfig
+from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS, TRACK_KD, TRACK_KP
+from dimos.control.tick_loop import TickLoop
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.policy_handover import SimulatorHandoverEvidence
+from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+
+
+@pytest.fixture
+def rig(mocker, tmp_path):
+    clock = mocker.patch("time.perf_counter", return_value=10.0)
+    mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
+    mocker.patch.object(TickLoop, "start")
+    mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
+    model = tmp_path / "model.onnx"
+    model.touch()
+    pipeline = mocker.patch(
+        "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.SonicPipeline"
+    ).return_value
+    pipeline.step.return_value = DEFAULT_QPOS[7:].copy()
+    pipeline.snapshot.return_value = {}
+    tracker = mocker.Mock()
+    tracker.get_inputs.return_value = [SimpleNamespace(name="obs", shape=[1, 16, 136])]
+    tracker.run.return_value = [np.zeros((1, 29), dtype=np.float32)]
+    walker = mocker.Mock()
+    walker.run.return_value = [np.zeros((1, 12), dtype=np.float32)]
+    mocker.patch("dimos.control.humanoid_gpt.policy.session", side_effect=[tracker, walker])
+    c = G1MotorCoordinator(
+        tick_rate=50,
+        connections=[
+            G1WholeBodyConnectionConfig(joint_commands={n: PD_INTERFACES for n in G1_JOINT_NAMES})
+        ],
+        tasks=[
+            TaskConfig(
+                name="control",
+                type="g1_sonic_wbc",
+                joint_names=G1_JOINT_NAMES,
+                auto_start=True,
+                params={
+                    "simulation": True,
+                    "auto_arm": True,
+                    "auto_dry_run": False,
+                    "default_ramp_seconds": 0,
+                    "encoder_onnx": model,
+                    "decoder_onnx": model,
+                    "planner_onnx": model,
+                },
+            )
+        ],
+        standby_tasks=[
+            TaskConfig(
+                name="hgpt",
+                type="g1_humanoid_gpt",
+                joint_names=G1_JOINT_NAMES,
+                params={"simulation": True, "model_directory": tmp_path},
+            )
+        ],
+    )
+    for port in [*c.inputs, *c.outputs]:
+        c.set_transport(port, LocalTransport())
+    sent = []
+    unsubscribe = c.g1_motor_command.subscribe(sent.append)
+    try:
+        c.start()
+        for _ in range(20):
+            clock.return_value += 0.02
+            c.g1_joint_state.transport.publish(
+                JointState(
+                    name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29
+                )
+            )
+            c.g1_imu.transport.publish(Imu())
+            c._tick_loop._tick()
+        yield SimpleNamespace(
+            c=c,
+            clock=clock,
+            tracker=tracker,
+            walker=walker,
+            source=c.get_task("control"),
+            sent=sent,
+            pipeline=pipeline,
+        )
+    finally:
+        unsubscribe()
+        c.stop()
+
+
+def queue(rig, **changes):
+    evidence = SimulatorHandoverEvidence(
+        captured_at=rig.clock.return_value,
+        reference_qpos=tuple(DEFAULT_QPOS),
+        root_height=float(DEFAULT_QPOS[2]),
+        root_speed=0,
+        left_support_n=150,
+        right_support_n=150,
+        nonfoot_contact_n=0,
+    )
+    rig.c.queue_simulator_handover("hgpt", replace(evidence, **changes))
+
+
+def tick(rig):
+    rig.clock.return_value += 0.02
+    rig.c._tick_loop._tick()
+
+
+def test_transfer_publishes_once_then_routes_controls_to_new_owner(rig):
+    c = rig.c
+    before = len(rig.sent)
+    queue(rig)
+    assert c.list_tasks() == ["control"]
+    assert not rig.tracker.run.called
+    assert c.task_invoke("control", "status")["control_state"] == "control"
+    tick(rig)
+    status = c.policy_handover_status()
+    assert status["state"] == "committed", status
+    assert status["primed_frames"] == 16
+    assert status["active_policy"] == "g1_humanoid_gpt"
+    assert len(rig.sent) == before + 1
+    assert rig.sent[-1].kp == pytest.approx(TRACK_KP)
+    assert rig.sent[-1].kd == pytest.approx(TRACK_KD)
+    assert rig.tracker.run.call_count == 1
+    assert c.get_task("control") is not rig.source
+    assert not rig.source.is_active()
+    assert rig.source.status()["fault_reason"] is None
+    assert c.task_invoke("control", "status")["reference_mode"] == "hold"
+    assert "set_mode" in c.describe_task("control")["commands"]
+    assert c.control_history_status()["frames"] == 1
+    c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    tick(rig)
+    assert c.task_invoke("control", "status")["reference_mode"] == "walk"
+    assert rig.walker.run.call_count == 1
+    assert rig.pipeline.step.call_count == before  # 19 source steps + transfer step
+    c.set_estop(True)
+    tick(rig)
+    assert len(rig.sent) == before + 2
+
+
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ({"left_support_n": 0}, "both feet"),
+        ({"nonfoot_contact_n": 5}, "contact load"),
+        ({"captured_at": 0}, "stale"),
+        ({"root_speed": 0.2}, "entry_root_speed"),
+    ],
+)
+def test_rejected_evidence_leaves_source_and_its_command_intact(rig, change, reason):
+    queue(rig, **change)
+    before = len(rig.sent)
+    tick(rig)
+    assert rig.c.policy_handover_status()["state"] == "rejected"
+    assert reason in rig.c.policy_handover_status()["reason"]
+    assert rig.c.get_task("control") is rig.source
+    assert len(rig.sent) == before + 1
+    assert rig.sent[-1].q == pytest.approx(DEFAULT_QPOS[7:])
+    assert not rig.tracker.run.called
+
+
+@pytest.mark.parametrize("action", ["drive", "arm", "dry_run", "stop", "rpc", "reset"])
+def test_operator_mutation_cancels_pending_transfer(rig, action):
+    queue(rig)
+    if action == "drive":
+        rig.c.twist_command.transport.publish(Twist())
+    elif action == "arm":
+        rig.c.set_activated(False)
+    elif action == "dry_run":
+        rig.c.set_dry_run(True)
+    elif action == "reset":
+        rig.c.reset_runtime_state()
+    elif action == "rpc":
+        rig.c.task_invoke("control", "stop_motion")
+    else:
+        rig.c.set_estop(True)
+    tick(rig)
+    assert rig.c.policy_handover_status()["state"] == "cancelled"
+    assert rig.c.get_task("control") is rig.source
+    assert not rig.tracker.run.called
+
+
+@pytest.mark.parametrize("failure", ["inference", "jump", "slow"])
+def test_bad_candidate_does_not_replace_source(rig, failure):
+    if failure == "inference":
+        rig.tracker.run.side_effect = RuntimeError("candidate failed")
+    elif failure == "jump":
+        # Within joint limits, but beyond the 0.2rad transfer threshold.
+        action = np.zeros((1, 29), np.float32)
+        action[0, 19] = 2
+        rig.tracker.run.return_value = [action]
+    else:
+
+        def delayed(*args, **kwargs):
+            rig.clock.return_value += 0.06
+            return [np.zeros((1, 29), np.float32)]
+
+        rig.tracker.run.side_effect = delayed
+    queue(rig)
+    before = len(rig.sent)
+    tick(rig)
+    assert rig.c.policy_handover_status()["state"] == "rejected"
+    assert rig.c.get_task("control") is rig.source
+    assert len(rig.sent) == before + (0 if failure == "slow" else 1)
+    assert rig.source.status()["fault_reason"] is None
+
+
+def test_failed_publication_never_switches_or_double_publishes(rig, mocker):
+    queue(rig)
+    before = len(rig.sent)
+    publish = mocker.patch.object(
+        rig.c.g1_motor_command, "publish", side_effect=RuntimeError("link failed")
+    )
+    tick(rig)
+    publish.assert_called_once()
+    assert len(rig.sent) == before
+    assert rig.c.get_task("control") is rig.source
+    assert rig.c.policy_handover_status()["state"] == "fault"
+    assert rig.c.control_history_status()["frames"] == 0
+    assert "delivery uncertain" in rig.source.status()["fault_reason"]
+    tick(rig)
+    publish.assert_called_once()
+
+
+def test_estop_during_inference_finishes_fenced_and_never_resumes(rig):
+    entered, finish = threading.Event(), threading.Event()
+
+    def infer(*args, **kwargs):
+        entered.set()
+        assert finish.wait(5)
+        return [np.zeros((1, 29), np.float32)]
+
+    rig.tracker.run.side_effect = infer
+    queue(rig)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        step = pool.submit(tick, rig)
+        try:
+            assert entered.wait(5)
+            stop = pool.submit(rig.c.set_estop, True)
+        finally:
+            finish.set()
+        step.result(timeout=5)
+        assert stop.result(timeout=5)
+    count = len(rig.sent)
+    tick(rig)
+    assert len(rig.sent) == count
+    assert rig.c.task_invoke("control", "status")["control_state"] == "fault"
+
+
+def test_stopping_closes_source_and_standby_models(rig):
+    candidate = rig.c._standby["hgpt"].task
+    rig.c.stop()
+    assert not rig.source.is_active()
+    assert not candidate.is_active()
+    assert candidate.tracker is None
+    rig.pipeline.close.assert_called_once()
+
+
+def test_source_removed_before_publication_cannot_commit_candidate(rig):
+    queue(rig)
+    assert rig.c.remove_task("control")
+    tick(rig)
+    assert rig.c.policy_handover_status()["state"] == "cancelled"
+    assert rig.c.list_tasks() == []
+    assert not rig.source.is_active()
+    assert not rig.tracker.run.called
+    rig.pipeline.close.assert_called_once()
+
+
+def test_declared_effort_gate_detects_gain_change_with_identical_target(rig, mocker):
+    # Measured joints differ from the still-continuous motor target, so changing
+    # stiffness alone changes requested torque. Position continuity is not enough.
+    shifted = DEFAULT_QPOS[7:].copy()
+    shifted[0] += 0.1
+    rig.c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=shifted.tolist(), velocity=[0.0] * 29)
+    )
+    kp = TRACK_KP.copy()
+    kp[0] = 1000
+    mocker.patch("dimos.control.tasks.g1_humanoid_gpt_task.g1_humanoid_gpt_task.TRACK_KP", kp)
+    queue(rig)
+    tick(rig)
+    assert rig.c.policy_handover_status()["state"] == "rejected"
+    assert "requested_torque_jump_fraction" in rig.c.policy_handover_status()["reason"]
+    assert rig.c.get_task("control") is rig.source

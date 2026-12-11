@@ -44,6 +44,7 @@ from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.g1_plant import apartment_plant, hold_grippers
 from dimos.evals.types import Outcome, RunningEnvironment
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.sim import JointCommand
 
@@ -64,18 +65,6 @@ DENSE_LIMITS = {
     "joint_rmse_rad": 0.35,
     "root_rmse_m": 0.25,
     "wrist_rmse_m": 0.15,
-}
-
-# Initial stationary-transfer screening gates, declared before running a
-# candidate. Passing is not a hardware safety claim or runtime qualification.
-# Torque fractions use each joint's smaller absolute effort bound, and include
-# gain/damping changes at the same measured q/dq, before actuator dynamics.
-HANDOVER_LIMITS = {
-    "target_jump_rad": 0.2,
-    "requested_torque_jump_fraction": 0.25,
-    "entry_joint_speed_rad_s": 2.0,
-    "entry_root_speed_m_s": 0.1,
-    "entry_angular_speed_rad_s": 0.3,
 }
 
 

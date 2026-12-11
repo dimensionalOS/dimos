@@ -194,8 +194,46 @@ to build its 16 preceding observations with correctly paired prior commands.
 It requires an initialized, unarmed, dry-run candidate and an explicitly local
 XY reference within joint limits. Preparation emits no command, changes no
 activation/stop state and is not on the operator command card. Normal arm/disarm
-or a fault cancels it. This supplies candidate history preparation only; final
-reference/contact checks and atomic ownership transfer are still pending.
+or a fault cancels it. A preview advances inference exactly once; accepting it
+adopts that same command/history/reference without replaying the normal startup
+ramp or running a second first-frame inference.
+
+The existing G1 coordinator has an **opt-in simulation qualification path** for
+stationary, unloaded SONIC → HGPT transfer. `standby_tasks` preloads unarmed,
+dry-run candidates before starting the tick. They have no registered task slot,
+input routes, activation fanout or motor output. The internal
+`queue_simulator_handover` takes explicit, timestamped measured simulator contact
+and root evidence; it is deliberately not an RPC. Ordinary live simulation
+streams do not currently publish the needed contact forces, so no Desktop switch
+choice is advertised and this is not yet a live operator feature.
+
+At the existing hardware-locked publication boundary, the coordinator requires
+fresh source history and evidence, an upright standing pelvis, both feet carrying
+at least 10 N, at most 1 N of other contact, and the stationary motion/jump gates
+above. The incoming reference uses local XY zero and measured standing height;
+no root position or contact is fabricated from joint/IMU history. Full candidate
+positions, velocities, efforts and gains are checked by the existing connection
+encoder. Torque screening uses that connection's declared effort limits. Record
+those alongside plant limits: the current G1 declaration is more conservative
+than Model15 for hip pitch (88 versus 139 Nm) and wrist pitch/yaw (5 versus 10 Nm).
+Native comparisons normalize against their actual plant limits instead.
+
+Only after successful publication does the task slot, command card and stream
+routing change together. The original task name/RPC address stays stable. SONIC
+relinquishes ownership without claiming an emergency stop; model/thread teardown
+is deferred to coordinator shutdown. The same shared motor stream continues.
+Operator mutations cancel pending transfers; read-only status/list calls do not.
+Rejected evidence/inference/jump checks leave the source in control, except an
+expired computation is not published as fallback. A publication exception leaves
+the source registered but latches stop because delivery is uncertain; it never
+sends a second command in the same tick or automatically resumes. Runtime reset,
+removal and shutdown invalidate preparation/history and close owned resources.
+`policy_handover_status` reports the last transfer, active policy and reason.
+
+This path still needs live contact/root acquisition, complete operator/lease and
+recording-boundary acceptance, broader trials, and qualification of every other
+directed transition. It must not be enabled for hardware or moving/loaded
+transfers on the strength of the stationary experiment.
 
 ## Physical placement acceptance
 

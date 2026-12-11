@@ -50,6 +50,7 @@ from dimos.robot.unitree.g1.control_safety import (
     G1ControlError,
     check_joint_velocities,
 )
+from dimos.robot.unitree.g1.policy_handover import MAX_EVIDENCE_AGE
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
@@ -119,6 +120,9 @@ class G1HumanoidGPTTask(BaseControlTask):
         self.last_targets: list[float] | None = None
         self.last_control_state: CoordinatorState | None = None
         self.prepared_handover_at: float | None = None
+        self._handover_reference: Reference | None = None
+        self._handover_output: JointCommandOutput | None = None
+        self._handover_state: CoordinatorState | None = None
         self.walk_transition: WalkPostureTransition | None = None
         bounds = [connection.position_limit(name) for name in G1_JOINT_NAMES]
         self.lower = np.array([b.lo if b.lo is not None else -np.inf for b in bounds])
@@ -274,14 +278,100 @@ class G1HumanoidGPTTask(BaseControlTask):
                     )
                 )
             self.tracker.prime_history(np.stack(observations), np.asarray(frames[-1].target))
+            self._handover_reference = reference
             self.prepared_handover_at = t_now
             return self.tracker.history_len
 
-    def _discard_prepared_handover(self) -> None:
-        if self.prepared_handover_at is not None:
-            if self.tracker is not None:
-                self.tracker.reset()
+    def preview_stationary_handover(self, state: CoordinatorState) -> JointCommandOutput:
+        """Infer once from prepared history, without activation or publication.
+
+        The coordinator either commits this exact output or discards preparation;
+        it must not compute the first destination frame a second time.
+        """
+        with self.lock:
+            if (
+                self.prepared_handover_at is None
+                or self._handover_reference is None
+                or self.tracker is None
+                or self._handover_output is not None
+                or self.phase != "unarmed"
+                or not self.dry_run
+                or self.fault_reason
+                or not self.connection.ready_for_control()
+                or not 0 <= state.t_now - self.prepared_handover_at <= MAX_EVIDENCE_AGE
+            ):
+                raise G1ControlError("Candidate preparation is missing, consumed, stale or faulted")
+            q = np.array([state.joints.joint_positions[n] for n in G1_JOINT_NAMES], np.float32)
+            dq = np.array([state.joints.joint_velocities[n] for n in G1_JOINT_NAMES], np.float32)
+            imu = state.sensors.readings[f"{self.config.source}/imu"]
+            quat = np.array([imu[k] for k in ("qw", "qx", "qy", "qz")])
+            gyro = np.array([imu[k] for k in ("gx", "gy", "gz")], np.float32)
+            reference = self._handover_reference
+            started = time.perf_counter()
+            target = self.tracker.step(q, dq, quat, gyro, reference, reference)
+            self.last_inference_ms = (time.perf_counter() - started) * 1000
+            # A transfer cannot hide an out-of-range action by clamping it.
+            if (
+                not np.isfinite(target).all()
+                or np.any(target < self.lower)
+                or np.any(target > self.upper)
+            ):
+                raise G1ControlError("Candidate target is nonfinite or outside joint limits")
+            output = JointCommandOutput(
+                joint_names=list(G1_JOINT_NAMES),
+                positions=target.tolist(),
+                stiffness=TRACK_KP.tolist(),
+                damping=TRACK_KD.tolist(),
+                mode=ControlMode.SERVO_POSITION,
+            )
+            self._handover_output = output
+            self._handover_state = state
+            return output
+
+    def accept_stationary_handover(self) -> None:
+        """Adopt the exact preview after its successful motor publication."""
+        with self.lock:
+            reference, output, state = (
+                self._handover_reference,
+                self._handover_output,
+                self._handover_state,
+            )
+            if reference is None or output is None or state is None or self.fault_reason:
+                raise G1ControlError("No valid candidate command to adopt")
+            self.reference_qpos = reference.qpos.copy()
+            self.previous_reference = reference
+            self.current_q = np.array([state.joints.joint_positions[n] for n in G1_JOINT_NAMES])
+            imu = state.sensors.readings[f"{self.config.source}/imu"]
+            self.current_quat = np.array([imu[k] for k in ("qw", "qx", "qy", "qz")])
+            self.hold_q = self.current_q.copy()
+            assert output.positions is not None
+            self.last_targets = list(output.positions)
+            self.last_control_state = state
+            self.state_seen = True
+            self.mode = "hold"
+            self.phase = "control"
+            self.dry_run = False
+            self.command[:] = 0
+            self.command_at = -float("inf")
+            self.reason = "Stationary handover; holding the accepted reference"
+            # Keep primed history and its one preview step. Normal arm resets it.
             self.prepared_handover_at = None
+            self._handover_reference = None
+            self._handover_output = None
+            self._handover_state = None
+
+    def cancel_stationary_handover(self) -> None:
+        """Discard an uncommitted preview without clearing any candidate fault."""
+        with self.lock:
+            self._discard_prepared_handover()
+
+    def _discard_prepared_handover(self) -> None:
+        if self.prepared_handover_at is not None and self.tracker is not None:
+            self.tracker.reset()
+        self.prepared_handover_at = None
+        self._handover_reference = None
+        self._handover_output = None
+        self._handover_state = None
 
     def stop_motion(self) -> None:
         """Stop operator reference movement while retaining policy balance."""

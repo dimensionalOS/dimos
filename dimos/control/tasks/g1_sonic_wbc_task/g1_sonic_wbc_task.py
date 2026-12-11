@@ -234,6 +234,21 @@ class G1SonicWBCTask(BaseControlTask):
                 self._pipeline.close()
                 self._pipeline = None
 
+    def release_motor_ownership(self) -> None:
+        """Retire after a committed transfer; stop() later closes native resources.
+
+        This is not an emergency stop, does not clear a fault and cannot produce
+        further task output. Keeping model teardown outside the publication fence
+        avoids joining planner threads on the motor-command path.
+        """
+        with self._control_lock:
+            self._active = False
+            self._arm_pending = False
+            if self.fault_reason is None:
+                self._control_state = SonicControlState.STOPPED
+            with self._cmd_lock:
+                self._cmd[:] = 0
+
     def is_active(self) -> bool:
         with self._control_lock:
             return self._active

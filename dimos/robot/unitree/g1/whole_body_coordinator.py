@@ -14,10 +14,14 @@
 
 """The G1 whole-body coordinator: standard task routing and latched-stop publication."""
 
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
+import threading
 import time
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
-from dimos.control.coordinator import ControlCoordinator, TaskConfig
+from dimos.control.contract.limits import limits
+from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
 from dimos.control.task import ControlTask, CoordinatorState
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
@@ -27,22 +31,54 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.String import String
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_history import PublishedControlFrame, PublishedControlHistory
+from dimos.robot.unitree.g1.policy_handover import (
+    MAX_EVIDENCE_AGE,
+    HandoverSource,
+    SimulatorHandoverEvidence,
+    StationaryHandoverCandidate,
+    screen_command,
+)
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 
 
 @runtime_checkable
-class WholeBodyPolicyTask(Protocol):
+class WholeBodyPolicyTask(ControlTask, Protocol):
     @property
     def control_rate_hz(self) -> float: ...
     def can_command(self) -> bool: ...
     def latch_fault(self, reason: str) -> None: ...
+    def status(self) -> dict[str, Any]: ...
+    def start(self) -> bool: ...
+    def stop(self) -> None: ...
+
+
+class G1WholeBodyCoordinatorConfig(ControlCoordinatorConfig):
+    # Opt-in simulation qualification only. No models are loaded by default.
+    # Candidates are preloaded before the tick starts, never registered as tasks.
+    standby_tasks: list[TaskConfig] = field(default_factory=list)
+
+
+@dataclass
+class _StandbyPolicy:
+    config: TaskConfig
+    task: WholeBodyPolicyTask
+    commands: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _HandoverRequest:
+    candidate: str
+    evidence: SimulatorHandoverEvidence
+    source: WholeBodyPolicyTask
 
 
 class G1WholeBodyCoordinator(ControlCoordinator):
     """Run a whole-body policy on the coordinator tick; connections own real/sim IO and watchdogs."""
 
+    config: G1WholeBodyCoordinatorConfig
     dedicated_worker: ClassVar[bool] = True
     left_cartesian_command: In[PoseStamped]
     right_cartesian_command: In[PoseStamped]
@@ -58,6 +94,16 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.control_history = PublishedControlHistory()
+        # Lock order at publication: hardware -> intent -> task. Operator inputs
+        # acquire intent -> task and never hardware; estop retains its existing
+        # hardware publication fence. Core TickLoop and workers are unchanged.
+        self._intent_lock = threading.RLock()
+        self._standby: dict[str, _StandbyPolicy] = {}
+        self._retired: list[WholeBodyPolicyTask] = []
+        self._pending_handover: _HandoverRequest | None = None
+        self._handover_status: dict[str, Any] = {"state": "idle", "reason": None}
+        self._active_policy_type: str | None = None
+        self._effort_bounds: tuple[float, ...] = ()
 
     def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
         task = super()._create_task_from_config(cfg)
@@ -67,11 +113,286 @@ class G1WholeBodyCoordinator(ControlCoordinator):
             if task.control_rate_hz != self.config.tick_rate:
                 raise ValueError("Whole-body policy tick_rate must match the coordinator clock")
             self._whole_body_task = task
+            self._active_policy_type = cfg.type
         return task
+
+    def _setup_from_config(self) -> None:
+        if self.config.standby_tasks:
+            if (
+                len(self.config.tasks) != 1
+                or self.config.tasks[0].type != "g1_sonic_wbc"
+                or not self.config.tasks[0].params.get("simulation")
+                or len(self.config.connections) != 1
+                or "g1_motor_command" not in self.outputs
+            ):
+                raise ValueError("Standby qualification requires one simulated SONIC motor owner")
+            for cfg in self.config.standby_tasks:
+                if (
+                    cfg.type != "g1_humanoid_gpt"
+                    or not cfg.params.get("simulation")
+                    or cfg.params.get("auto_arm", False)
+                    or not cfg.params.get("auto_dry_run", True)
+                ):
+                    raise ValueError("Only unarmed dry-run simulated HGPT standby is supported")
+            names = [cfg.name for cfg in self.config.standby_tasks]
+            if len(set(names)) != len(names):
+                raise ValueError("Standby names must be unique")
+            bounds = limits(self.config.connections[0])
+            effort = [bounds[f"{name}/effort"] for name in G1_JOINT_NAMES]
+            if any(b.lo is None or b.hi is None or not b.lo < 0 < b.hi for b in effort):
+                raise ValueError("Handover requires declared bidirectional effort limits")
+            self._effort_bounds = tuple(
+                min(-b.lo, b.hi) for b in effort if b.lo is not None and b.hi is not None
+            )
+        super()._setup_from_config()
+        try:
+            for cfg in self.config.standby_tasks:
+                active = self.config.tasks[0]
+                # Preserve the task/RPC address through the transfer. The choice
+                # label is cfg.name; only one task ever occupies active.name.
+                prepared_cfg = replace(cfg, name=active.name, priority=active.priority)
+                candidate = super()._create_task_from_config(prepared_cfg)
+                if not isinstance(candidate, StationaryHandoverCandidate) or not isinstance(
+                    candidate, WholeBodyPolicyTask
+                ):
+                    raise TypeError("Candidate lacks the stationary transfer lifecycle")
+                standby = _StandbyPolicy(prepared_cfg, candidate, self._commands_for(cfg.type))
+                self._standby[cfg.name] = standby
+                # Validate routes now without registering/subscribing the standby.
+                with self._task_lock:
+                    original = self._routes
+                    self._routes = {}
+                    try:
+                        self._register_routes(candidate, cfg.type, cfg.stream_bind)
+                        if not set(self._routes) <= set(original):
+                            raise ValueError(
+                                "Standby requires inputs absent from the source routes"
+                            )
+                    finally:
+                        self._routes = original
+                candidate.start()
+        except Exception:
+            for standby in self._standby.values():
+                with suppress(Exception):
+                    standby.task.stop()
+            self._standby.clear()
+            for task in self._tasks.values():
+                if isinstance(task, WholeBodyPolicyTask):
+                    with suppress(Exception):
+                        task.stop()
+            raise
+
+    def queue_simulator_handover(self, candidate: str, evidence: SimulatorHandoverEvidence) -> None:
+        """Queue measured simulator evidence for the next motor publication.
+
+        Internal evaluator API, deliberately not an RPC: live support sensing
+        and operator boundary qualification are not yet available. No caller can
+        bypass the command/history/stop checks by selecting an ordinary RPC.
+        """
+        with self._intent_lock, self._task_lock:
+            if self._pending_handover is not None:
+                raise ValueError("A handover is already pending")
+            if self._active_policy_type != "g1_sonic_wbc" or candidate not in self._standby:
+                raise ValueError("Only preloaded SONIC to HGPT simulation transfer is supported")
+            if (
+                self._tasks_estopped
+                or self._whole_body_task is None
+                or not self._whole_body_task.can_command()
+            ):
+                raise ValueError("Source is stopped, faulted or not ready")
+            self._pending_handover = _HandoverRequest(candidate, evidence, self._whole_body_task)
+            self._handover_status = {"state": "pending", "candidate": candidate, "reason": None}
+
+    def _cancel_handover(self, reason: str) -> None:
+        with self._intent_lock:
+            if self._pending_handover is not None:
+                self._pending_handover = None
+                self._handover_status.update(state="cancelled", reason=reason)
+
+    @rpc
+    def policy_handover_status(self) -> dict[str, Any]:
+        """Report experimental transfer state; no live switch choice is advertised."""
+        with self._intent_lock:
+            return {
+                **self._handover_status,
+                "active_policy": self._active_policy_type,
+                "standby": list(self._standby),
+                "scope": "stationary unloaded simulation qualification; no live contact source",
+            }
+
+    def _dispatch(self, stream: str, msg: Any) -> None:
+        with self._intent_lock:
+            self._cancel_handover(f"Operator input on {stream}")
+            super()._dispatch(stream, msg)
+
+    @rpc
+    def task_invoke(self, task_name: str, method: str, kwargs: dict[str, Any] | None = None) -> Any:
+        with self._intent_lock:
+            if method != "status" and not method.startswith("list_"):
+                self._cancel_handover(f"Operator task command {method}")
+            return super().task_invoke(task_name, method, kwargs)
+
+    @rpc
+    def set_activated(self, engaged: bool) -> None:
+        with self._intent_lock:
+            self._cancel_handover("Operator activation changed")
+            super().set_activated(engaged)
+
+    @rpc
+    def set_dry_run(self, enabled: bool) -> None:
+        with self._intent_lock:
+            self._cancel_handover("Operator dry-run changed")
+            super().set_dry_run(enabled)
+
+    @rpc
+    def remove_task(self, task_name: str) -> bool:
+        """Removing the motor owner also stops its native policy resources."""
+        with self._hardware_lock, self._intent_lock:
+            self._cancel_handover("Control task removed")
+            task = self.get_task(task_name)
+            removed = super().remove_task(task_name)
+            if removed and task is self._whole_body_task:
+                self._whole_body_task = None
+                self._active_policy_type = None
+                self.control_history.clear("Control task removed")
+                assert isinstance(task, WholeBodyPolicyTask)
+                task.stop()
+            return removed
+
+    @rpc
+    def reset_runtime_state(self, reactivate: bool | None = None) -> dict[str, bool]:
+        with self._intent_lock:
+            self._cancel_handover("Runtime reset")
+            self.control_history.clear("Runtime reset")
+            return super().reset_runtime_state(reactivate)
+
+    def _try_handover(self, robot: str, values: dict[str, float]) -> bool:
+        """Called under the existing hardware fence; True means output handled."""
+        with self._intent_lock, self._task_lock:
+            request = self._pending_handover
+            if request is None:
+                return False
+            self._pending_handover = None
+            standby = self._standby[request.candidate]
+            candidate = standby.task
+            assert isinstance(candidate, StationaryHandoverCandidate)
+            source = self._whole_body_task
+            try:
+                if (
+                    source is not request.source
+                    or source is None
+                    or self._tasks.get(candidate.name) is not source
+                    or not source.can_command()
+                    or self._estopped
+                ):
+                    raise ValueError("Source changed, faulted or stopped")
+                if not isinstance(source, HandoverSource):
+                    raise ValueError("Source does not support motor ownership retirement")
+                state = getattr(source, "last_control_state", None)
+                if not isinstance(state, CoordinatorState):
+                    raise ValueError("Source has no computed state")
+                now = time.perf_counter()
+                frame = PublishedControlFrame.capture(state, values, now)
+                request.evidence.validate(frame, now)
+                status = source.status()
+                if status.get("control_state") != "control" or status.get("dry_run"):
+                    raise ValueError("Source must be armed and controlling")
+                primed = candidate.prepare_stationary_handover(
+                    self.control_history, list(request.evidence.reference_qpos), state.t_now
+                )
+                output = candidate.preview_stationary_handover(state)
+                incoming = {
+                    f"{name}/{interface}": value
+                    for index, name in enumerate(output.joint_names)
+                    for interface, value in output.motor_values(index).items()
+                }
+                if output.positions is None or output.joint_names != G1_JOINT_NAMES:
+                    raise ValueError("Candidate must control all 29 G1 positions")
+                incoming.update(
+                    {
+                        f"{name}/position": value
+                        for name, value in zip(output.joint_names, output.positions, strict=True)
+                    }
+                )
+                # Validate through the existing connection encoder before any
+                # publication, including all limits and all five motor fields.
+                self._connections[robot].command_messages(incoming, time.time())
+                now = time.perf_counter()
+                candidate_frame = PublishedControlFrame.capture(state, incoming, now)
+                request.evidence.validate(candidate_frame, now)
+                previous = self.control_history.recent(1, now)[-1]
+                metrics = screen_command(previous, candidate_frame, self._effort_bounds)
+                if not source.can_command() or self._estopped:
+                    raise ValueError("Source stopped during candidate inference")
+                # Construct replacement routing before the irreversible publish.
+                original_routes = self._routes
+                self._routes = {
+                    port: [entry for entry in entries if entry[0] is not source]
+                    for port, entries in original_routes.items()
+                }
+                try:
+                    self._register_routes(
+                        standby.task, standby.config.type, standby.config.stream_bind
+                    )
+                    replacement_routes = self._routes
+                finally:
+                    self._routes = original_routes
+            except Exception as error:
+                candidate.cancel_stationary_handover()
+                self._handover_status.update(state="rejected", reason=str(error))
+                state = getattr(source, "last_control_state", None)
+                if (
+                    isinstance(state, CoordinatorState)
+                    and time.perf_counter() - state.t_now > MAX_EVIDENCE_AGE
+                ):
+                    self.control_history.clear("Handover evaluation exceeded observation deadline")
+                    return True  # Never publish an expired source command as fallback.
+                return False
+            try:
+                # Exactly one complete motor message at the transfer boundary.
+                super()._publish_command(robot, incoming)
+            except Exception:
+                candidate.cancel_stationary_handover()
+                self.control_history.clear("Handover motor publication failed")
+                # A publisher exception cannot prove that nothing was sent.
+                # Keep the source registered, but latch the shared stop instead
+                # of resuming it with uncertain actuator/history state. Both
+                # standard stop flags are changed under their owning locks.
+                self._estopped = True
+                self._tasks_estopped = True
+                reason = "Handover publication failed; delivery uncertain; restart stack"
+                source.latch_fault(reason)
+                standby.task.latch_fault(reason)
+                self._handover_status.update(state="fault", reason=reason)
+                raise
+            candidate.accept_stationary_handover()
+            old = self._tasks[candidate.name]
+            self._tasks[candidate.name] = standby.task
+            self._routes = replacement_routes
+            self._task_commands[candidate.name] = standby.commands
+            assert isinstance(standby.task, WholeBodyPolicyTask)
+            self._whole_body_task = standby.task
+            self._active_policy_type = standby.config.type
+            assert isinstance(old, WholeBodyPolicyTask)
+            self._retired.append(old)
+            # Keep source model teardown off the publication path; stop() owns
+            # its resources. It has no route, task slot or actuator ownership.
+            source.release_motor_ownership()
+            del self._standby[request.candidate]
+            self.control_history.append(
+                id(standby.task),
+                PublishedControlFrame.capture(state, incoming, time.perf_counter()),
+            )
+            self._handover_status.update(
+                state="committed", reason=None, primed_frames=primed, **metrics
+            )
+            return True
 
     def _publish_command(self, robot: str, values: dict[str, float]) -> None:
         # Ordinary coordinator fallback holds must not keep the connection's
         # deadman alive after a whole-body policy fault, stop or preemption.
+        if self.config.standby_tasks and self._try_handover(robot, values):
+            return
         task = self._whole_body_task
         if task is None or not task.can_command() or self._estopped:
             self.control_history.clear("Whole-body motor publication suppressed")
@@ -105,14 +426,33 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         """Apply the shared emergency stop and invalidate transfer history on stop."""
         result = super().set_estop(estopped)
         if estopped:
+            self._cancel_handover("Emergency stop")
             self.control_history.clear("Emergency stop")
         return result
 
     @rpc
     def stop(self) -> None:
         """Stop the coordinator and discard its published control history."""
-        super().stop()
+        self._cancel_handover("Coordinator stopped")
+        errors = []
+        try:
+            super().stop()
+        except Exception as error:
+            errors.append(error)
+        # ControlCoordinator stops scheduling; this subclass owns the native
+        # policies it loaded, including standbys and retired sources.
+        tasks = [*self._retired, *(s.task for s in self._standby.values()), *self._tasks.values()]
+        for task in tasks:
+            if isinstance(task, WholeBodyPolicyTask):
+                try:
+                    task.stop()
+                except Exception as error:
+                    errors.append(error)
+        self._standby.clear()
+        self._retired.clear()
         self.control_history.clear("Coordinator stopped")
+        if errors:
+            raise ExceptionGroup("Stopping G1 policies failed", errors)
 
     async def handle_g1_fault(self, msg: String) -> None:
         if self._whole_body_task is not None:
