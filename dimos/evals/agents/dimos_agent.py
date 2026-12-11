@@ -88,6 +88,12 @@ def _unserved_port() -> int:
 class DimosAgentAdapterConfig(PiAdapterConfig):
     cli: str = "dimos"
     """The `dimos` executable whose `dimos agent run` answers each case."""
+    profile: str | None = None
+    """Select a saved profile by its directory name under ``CONFIG_DIR/agent/profiles/``.
+
+    For example, ``"snack-sorter"`` loads ``~/.config/dimos/agent/profiles/snack-sorter/``
+    with the default config location. ``None`` selects the General agent.
+    """
 
 
 class DimosAgentAdapter(PiAdapter):
@@ -105,7 +111,7 @@ class DimosAgentAdapter(PiAdapter):
 
     # The harness's tools without DimOS; inventory and agent_module join once the gateway links.
     default_tools: ClassVar[tuple[str, ...]] = (
-        "read", "bash", "edit", "write", "stream_get", "job", "background",
+        "read", "bash", "edit", "write", "stream_get", "job", "background", "profile",
     )  # fmt: skip
     tool_names: ClassVar[tuple[str, ...] | None] = None
     robot_via_bash: ClassVar[bool] = False
@@ -134,6 +140,9 @@ class DimosAgentAdapter(PiAdapter):
 
     def preflight(self, environment: Environment) -> None:
         super().preflight(environment)
+        if self.config.profile is not None:
+            self._profile_inputs(self.config.profile)
+            return
         # Checks Node and builds the agent when its inputs changed, before any case starts.
         version = subprocess.run(
             [shutil.which(self.config.cli) or self.config.cli, "agent", "version"],
@@ -143,6 +152,17 @@ class DimosAgentAdapter(PiAdapter):
         if version.returncode:
             tail = "\n".join(version.stderr.strip().splitlines()[-20:])
             raise RuntimeError(f"`{self.config.cli} agent version` failed:\n{tail}")
+
+    def _profile_inputs(self, profile: str) -> tuple[str, Path, list[Path]]:
+        result = subprocess.run(
+            [self.config.cli, "agent", "profile-inputs", "--", profile],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        spec = json.loads(result.stdout)
+        return spec["id"], Path(spec["directory"]), [Path(path) for path in spec["userSkills"]]
 
     def _prepare_case(self, env: RunningEnvironment, run_dir: Path) -> str:
         # The agent reaches the robot through its own tools and prompt, not an MCP tool listing.
@@ -159,6 +179,20 @@ class DimosAgentAdapter(PiAdapter):
             }
         agent_config = paths.config / "dimos" / "agent"
         agent_config.mkdir(parents=True, exist_ok=True)
+        self._profile_id = "general"
+        if self.config.profile is not None:
+            self._profile_id, directory, skills = self._profile_inputs(self.config.profile)
+            for source in [directory, *skills]:
+                relative = Path("profiles" if source == directory else "skills") / source.name
+                destination = (
+                    agent_config
+                    if source == directory
+                    else paths.workspace / "agent-data/dimos/agent"
+                )
+                # The agent can edit its working profile. Keep the starting files with the trial.
+                snapshot = paths.workspace / "profile-input" / relative
+                shutil.copytree(source, snapshot)
+                shutil.copytree(snapshot, destination / relative)
         (agent_config / "config.json").write_text(
             json.dumps(
                 {
@@ -174,7 +208,7 @@ class DimosAgentAdapter(PiAdapter):
     def _build_pi_command(self, inputs: str, system_prompt: str, paths: RunPaths) -> list[str]:
         return [
             shutil.which(self.config.cli) or self.config.cli,
-            "agent", "run", "--json", "--cwd", str(paths.workspace),
+            "agent", "run", "--json", "--profile", self._profile_id, "--cwd", str(paths.workspace),
             system_prompt + "\n\n" + inputs,
         ]  # fmt: skip
 

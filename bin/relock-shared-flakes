@@ -2,7 +2,9 @@
 """Relock every module onto the pushed revision that holds this commit's shared code.
 
 The shared code lives in this repository: native/cpp is a flake input of the C++
-modules, native/rust/dimos-module a git dependency of the rust ones. A change
+modules, native/rust/dimos-module a git dependency of the rust ones, and each
+dimos/messages .lcm file a rust module uses is a flake input of its own (a raw
+GitHub URL at a revision, written in flake.nix, so this script moves the revision). A change
 there lands while every module still pins the revision before it, and the modules
 keep building against the older code.
 
@@ -183,11 +185,48 @@ def _in_repo_inputs(nodes: dict) -> dict[str, dict]:
     return found
 
 
+# lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/<sha>/dimos/messages/geometry_msgs/Pose.lcm"; ... }
+_FILE_INPUT = re.compile(
+    rf'"file\+https://raw\.githubusercontent\.com/{OWNER}/{NAME}/(?P<rev>[0-9a-f]{{40}})/(?P<path>[^"]+)"'
+)
+
+
+def stale_file_inputs(flake: Path) -> list[str]:
+    """Repo files a flake pins by URL whose pinned content is not the content in this commit."""
+    if not flake.is_file():
+        return []
+    return [
+        m["path"]
+        for m in _FILE_INPUT.finditer(flake.read_text())
+        if tree_at(m["rev"], m["path"]) != tree_at("HEAD", m["path"])
+    ]
+
+
+def repin_file_inputs(flake: Path) -> list[str]:
+    """Move each stale file URL in flake.nix to the nearest pushed commit holding this commit's file. Returns failures."""
+    stale = set(stale_file_inputs(flake))
+    if not stale:
+        return []
+    failures = []
+
+    def repin(m: re.Match[str]) -> str:
+        if m["path"] not in stale:
+            return m[0]
+        rev = pushed_revision_holding((m["path"],))
+        if rev is None:
+            failures.append(_unpushed(flake, m["path"]))
+            return m[0]
+        return m[0].replace(m["rev"], rev)
+
+    flake.write_text(_FILE_INPUT.sub(repin, flake.read_text()))
+    return failures
+
+
 def stale_flake_inputs(lock: Path) -> list[str]:
     """In-repo inputs whose pinned tree is not the tree in this commit."""
+    stale = stale_file_inputs(lock.with_name("flake.nix"))
     if not lock.is_file():
-        return []
-    stale = []
+        return stale
     for name, node in _in_repo_inputs(json.loads(lock.read_text()).get("nodes", {})).items():
         subdir = node["locked"]["dir"]
         pinned = tree_at(node["locked"]["rev"], subdir)
@@ -199,7 +238,7 @@ def stale_flake_inputs(lock: Path) -> list[str]:
 def relock_flake(lock: Path) -> tuple[Path, bool, list[str]]:
     """Pin one lock's in-repo inputs to this commit's tree, then lock any input it lacks. Returns (lock, changed, failures)."""
     before = lock.read_text() if lock.is_file() else None
-    failures, overrides = [], []
+    failures, overrides = repin_file_inputs(lock.with_name("flake.nix")), []
     if before is not None:
         stale = set(stale_flake_inputs(lock))
         for name, node in _in_repo_inputs(json.loads(before)["nodes"]).items():

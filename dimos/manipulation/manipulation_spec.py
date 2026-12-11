@@ -80,6 +80,16 @@ class CommandStatus(Enum):
     FAILED = auto()
 
 
+@dataclass(frozen=True)
+class ObjectBox:
+    """An object as perception reports it to the planner: a box in the world frame."""
+
+    center: tuple[float, float, float]
+    size: tuple[float, float, float]
+    # The highest the surface is under the box; None when no surface is known.
+    surface_top: float | None = None
+
+
 @dataclass(frozen=True, repr=False)
 class PlanningGroupInfo:
     """Public planning-group capability metadata."""
@@ -289,5 +299,9 @@ class PlanningObstaclesSpec(Spec, Protocol):
         mesh_path: str | None = None,
         touch_links: list[str] | None = None,
     ) -> str: ...
+
+    def attach_obstacle(
+        self, obstacle_id: str, link: str, touch_links: list[str] | None = None
+    ) -> bool: ...
 
     def remove_obstacle(self, obstacle_id: str) -> bool: ...

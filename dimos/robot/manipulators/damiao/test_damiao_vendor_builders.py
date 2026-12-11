@@ -18,7 +18,7 @@ from can_motor_control import damiao
 import numpy as np
 import pytest
 
-from dimos.robot.manipulators.damiao import arm as common
+from dimos.control.mit import arm as common
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
 from dimos.robot.manipulators.damiao._damiao_test_helpers import _local_test_model
 from dimos.robot.manipulators.damiao.arm import DamiaoArm

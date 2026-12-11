@@ -46,6 +46,7 @@ fn basic_config() -> Config {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -225,6 +226,35 @@ fn hits_insert_voxels() {
 }
 
 #[test]
+fn a_voxel_is_emitted_at_the_centroid_of_its_returns() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    update_map(
+        &mut map,
+        (0.0, 0.0, 0.0),
+        &[(5.2, 0.5, 0.25), (5.4, 0.5, 0.75)],
+        &cfg,
+    );
+    let point = emit_points(&map, 1.0, None, &AHashSet::new());
+    assert_eq!(point.len(), 3);
+    for (got, want) in point.iter().zip([5.3, 0.5, 0.5]) {
+        assert!((got - want).abs() < 1e-5, "{point:?}");
+    }
+}
+
+#[test]
+fn an_emitted_point_stays_inside_its_voxel() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    // a lone return just under the voxel's upper face
+    update_map(&mut map, (0.0, 0.0, 0.0), &[(5.99999, 0.5, 0.5)], &cfg);
+    let point = emit_points(&map, 1.0, None, &AHashSet::new());
+    assert_eq!(point.len(), 3);
+    assert!((point[0] - 5.5).abs() <= CENTROID_REACH + 1e-6, "{point:?}");
+    assert_eq!(world_to_voxel(point[0], point[1], point[2], 1.0), (5, 0, 0));
+}
+
+#[test]
 fn voxels_on_ray_are_removed() {
     let cfg = basic_config();
     let mut map = VoxelMap::default();
@@ -368,6 +398,7 @@ fn ground_clipping_single_ray() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -529,6 +560,7 @@ fn stair_clipping_ray_fan() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -616,6 +648,7 @@ fn landing_floor_ray_fan() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -691,6 +724,7 @@ fn landing_grazed_from_below() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,
@@ -835,6 +869,7 @@ fn grazing_ray_spares_planar_floor() {
         global_emit_every: 1,
         region_percentile: 95.0,
         world_frame: "world".to_string(),
+        odom_frame: String::new(),
         tf_match_tolerance_s: 0.1,
         max_cloud_age_s: 0.0,
         tf_wait_timeout_s: 0.05,

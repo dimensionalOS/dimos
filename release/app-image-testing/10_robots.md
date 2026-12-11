@@ -2,16 +2,13 @@
 
 Needs the installed image and the desktop session. No robot, no network, no GPU. Check 10.5 needs a recording of [2.0](02_replay-and-simulation.md#20-supplying-recordings). The G1 walks with the GR00T policy from the image (`/opt/dimos/current/opt/data/groot`) in MuJoCo. Checks where a robot must move run with `--viewer none`, see "What the VM changes" in the README.
 
-Two things differ from the release plan:
-
-- `unitree-g1-agentic-sim` does not exist in this version. `dimos run unitree-g1-agentic-sim` ends with `Unknown blueprint or module: unitree-g1-agentic-sim`. `dimos --simulation run unitree-g1` runs the same simulated G1 without the agent.
-- The image has no scene packages. `--scene-package office` ends with `FileNotFoundError: Data 'scene_packages' not found in /opt/dimos/<version>/opt/data, the directory set by DIMOS_DATA_DIR` and exit code 1. The checks use the default scene, a flat floor.
+One thing differs from the release plan: the image has no scene packages. `--scene-package office` ends with `FileNotFoundError: Data 'scene_packages' not found in /opt/dimos/<version>/opt/data, the directory set by DIMOS_DATA_DIR` and exit code 1. The checks use the default scene, a flat floor.
 
 ## 10.1 G1 in simulation
 
-From release check 10.1. Time: about 1 minute.
+No release check of its own. Time: about 1 minute.
 
-The simulated G1 starts, stands, publishes odometry and walks forward on a velocity command sent by RPC. The command goes to the GR00T whole-body task of the coordinator, the same place where `cmd_vel` ends. The agent part of the release check is not converted.
+The simulated G1 starts, stands, publishes odometry and walks forward on a velocity command sent by RPC. The command goes to the GR00T whole-body task of the coordinator, the same place where `cmd_vel` ends.
 
 1. Start the simulation without the viewer.
 
@@ -124,7 +121,7 @@ Pass:
 Known issues:
 
 - The `EP Error` lines of 10.1, in `start.log`. Not a failure.
-- `Relative asset not found in (PosixPath('/opt/dimos/<version>/opt/python/lib/python3.12/site-packages/dimos/robot/unitree/g1'),): meshes/<name>.STL` in the log of every G1 simulation, 236 lines, also in 10.1 and 10.2b. The viewer draws the robot all the same. Not a failure.
+- `Relative asset not found in (PosixPath('/opt/dimos/<version>/opt/python/lib/python3.14/site-packages/dimos/robot/unitree/g1'),): meshes/<name>.STL` in the log of every G1 simulation, 236 lines, also in 10.1 and 10.2b. The viewer draws the robot all the same. Not a failure.
 - The viewer runs behind: its top bar shows `Software rasterizer` and a `Latency` of tens of seconds. The VM renders on the CPU. Not a failure.
 - `--scene-package office`, which the release check uses, does not work on the image. See the top of this chapter.
 
@@ -330,7 +327,6 @@ Cleanup: none. Step 2 closes the viewer and removes the `.rrd`.
 
 ## Left out
 
-- 10.1: the agent part (`unitree-g1-agentic-sim`, `dimos mcp call move`, `dimos agent-send`). That blueprint does not exist in this version, see the top of this chapter. An agentic blueprint also needs an API key and the network.
 - 10.2: `--scene-package office`. The image has no scene packages. The click in the DimOS Viewer is replaced by the RPC goal. The headset part of `unitree-g1-teleop` needs a Quest headset.
 - 10.3 G1 navigation and arm teleop on hardware: needs a G1.
 - 10.5, hardware part: needs a Go2 with a Jetson and a Mid-360.

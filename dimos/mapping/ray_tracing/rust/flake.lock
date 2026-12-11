@@ -199,6 +199,42 @@
         "type": "github"
       }
     },
+    "lcm-geometry_msgs-Point": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-sza6ZWKyqQp0rQZAHPuiHTWBGGVlvWro5HQKd6Rf6DQ=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"
+      }
+    },
+    "lcm-geometry_msgs-Pose": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-wejSpw8jn9Q2nyS8QAsaHgHoUXhUY86wUSdTblwJuN4=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"
+      }
+    },
+    "lcm-geometry_msgs-PoseStamped": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-p6Hbf2zgPaRVEWMC1it0qGWImyIn7lhYSiUwVEjlM3I=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseStamped.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseStamped.lcm"
+      }
+    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -292,6 +328,9 @@
       "inputs": {
         "crate2nix": "crate2nix",
         "flake-utils": "flake-utils",
+        "lcm-geometry_msgs-Point": "lcm-geometry_msgs-Point",
+        "lcm-geometry_msgs-Pose": "lcm-geometry_msgs-Pose",
+        "lcm-geometry_msgs-PoseStamped": "lcm-geometry_msgs-PoseStamped",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }

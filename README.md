@@ -19,6 +19,7 @@
 <big><big>
 
 [Docs](https://docs.dimensional.org) •
+[Research](https://research.dimensional.org/) •
 [Hardware](#hardware) •
 [Installation](#installation) •
 [Agent CLI & MCP](#agent-cli-and-mcp) •
@@ -156,7 +157,7 @@ Install DimOS from https://github.com/dimensionalOS/dimos and run the Go2 replay
 
 ## Guided installation (recommended)
 
-Use the official installer to set up system dependencies, Python 3.12, and dimOS:
+Use the official installer to set up system dependencies, Python, and dimOS:
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
@@ -234,6 +235,8 @@ dimos stop                                # Shut down
 ```
 
 > Full CLI reference: [docs/usage/cli.md](docs/usage/cli.md)
+>
+> Connect a coding agent (Claude Code, Codex, Cursor, …): [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md)
 
 # dimTELE: Remote Teleop
 
@@ -371,8 +374,3 @@ uv run pytest --numprocesses=auto dimos
 ## Multi Language Support
 
 Python is our glue and prototyping language, but we support many languages via LCM interop.
-
-Check our language interop examples:
-- [C++](examples/language-interop/cpp/)
-- [Lua](examples/language-interop/lua/)
-- [TypeScript](examples/language-interop/ts/)

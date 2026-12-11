@@ -1,12 +1,14 @@
 # Agents
 
-To run the on-robot agent, see [The on-robot agent](/docs/usage/agent.md).
-To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
-[client SDK](/docs/usage/agent/sdk.md). The sections below cover the native `Agent` agent and module skills.
+Use `McpServer` to expose `@skill` methods on dimOS modules as Model Context Protocol (MCP) tools, with or without the built-in `Agent`.
 
-LLM agents run as native dimOS modules. They subscribe to camera, LiDAR, odometry, and spatial memory streams and they control the robot through skills.
+To run the built-in agent, see [The on-robot agent](/docs/usage/agent.md).
+To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
+[client SDK](/docs/usage/agent/sdk.md).
 
 ## Architecture
+
+The built-in agent runs as a native dimOS module. Its skills can read camera images, query spatial memory, and control the robot.
 
 <details>
 <summary>Pikchr</summary>
@@ -16,7 +18,7 @@ color = white
 fill = none
 boxrad = 5px
 
-Input: box "humancli / WebInput" "dimos agent-send" fit wid 170% ht 170%
+Input: box "humancli / cockpit chat" "dimos agent-send" fit wid 170% ht 170%
 arrow right 0.85in "human_input" above "In[str]" below
 Agent: box "Agent" "LangGraph + LLM" fit wid 170% ht 170%
 Skills: box "@skill methods" "on any Module" fit wid 170% ht 170% \
@@ -44,11 +46,13 @@ arrow from Agent.n up 0.5in then left until even with Input.n then to Input.n \
 ![output](assets/agent_architecture.svg)
 
 **Agent** (`dimos/agents/agent.py`) is a `BaseAgent`, the `Module` in `dimos/agents/base_agent.py` that declares its streams:
-- `human_input: In[str]`: receives text from `humancli`, `WebInput`, or `agent-send`
+- `human_input: In[str]`: receives text from `humancli`, the cockpit chat, or `agent-send`
 - `agent: Out[BaseMessage]`: publishes the transcript: human input, agent responses (text, tool calls), tool results, and the turns fed to the model on a tool's behalf (`[tool:<name>]` stream updates, image artefacts tagged with the tool name in `additional_kwargs`), which chat UIs render as tool output
 - `agent_idle: Out[bool]`: signals when the agent is waiting for input
 
 The agent uses LangGraph with a configurable LLM. The default is `gpt-5.6-luna` and you need to provide an `OPENAI_API_KEY` environment variable. On startup, it discovers all `@skill`-annotated methods across deployed modules via RPC and exposes them as LangChain tools. A blueprint with no `McpServer` and no `mcp_server_url` gives the agent no tools.
+
+When an MCP skill reports failure, its LangChain tool message has status `error`. A failed continuation sends the diagnostic to the agent’s message queue.
 
 ### Input and output types
 
@@ -122,18 +126,30 @@ class MySkillContainer(Module):
 
 ## MCP
 
-All agentic blueprints use two modules: `McpServer` and `Agent`.
+External clients and the built-in agent can share one MCP server.
 
-* `McpServer` exposes the methods annotated with `@skill` as MCP tools. Any external client can connect to the server to use the MCP tools.
+* `McpServer` exposes methods annotated with `@skill` as MCP tools over Streamable HTTP at `http://localhost:9990/mcp` by default. External MCP clients can connect directly without running `Agent`.
 * `Agent` has a LangGraph LLM which calls MCP tools from `McpServer`.
 
-CLI access:
+The [v0.0.16 example](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/demos/stress_test_blueprint.py#L20-L27) pairs `StressTestModule` with `McpServer`. It uses no robot hardware or LLM. Its [integration test](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/test_mcp_integration.py#L149-L153) calls `ping` and checks that it returns `"pong"`.
+
+Run `dimos run demo-mcp-stress-test` in one terminal and use the CLI from a second terminal.
 
 ```bash
 dimos mcp list-tools                                # List available skills
-dimos mcp call move_to --arg x=0.5 --arg relative=true  # Call a skill
+dimos mcp call ping                                 # Call a skill with no arguments
+dimos mcp call echo --arg message=hello             # Pass arguments as --arg key=value
 dimos mcp status                                    # Server status
 ```
+
+Connect an external coding agent (Claude Code, Codex, Cursor, and more):
+
+```bash
+npx add-mcp http://localhost:9990/mcp --name dimos
+npx add-mcp list
+```
+
+To try this without a robot or an API key, start `dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill` (or `dimos run mcp-server` to run just the server). See the [MCP server README](/dimos/agents/mcp/README.md) for global setup and MCP Inspector.
 
 ## Input Methods
 
@@ -141,7 +157,7 @@ dimos mcp status                                    # Server status
 |--------|-------------|
 | `humancli` | Standalone terminal: type messages, see responses |
 | `dimos agent-send "text"` | One-shot CLI command via MCP (needs `McpServer`) |
-| `WebInput` | Web interface at localhost:5555 with Whisper STT |
+| Cockpit chat | Browser chat panel with push-to-talk (Whisper STT). See the [cockpit](/docs/web/cockpit.md#chat) |
 
 ## Models
 
