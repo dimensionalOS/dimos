@@ -10,9 +10,9 @@ name = "xarm7_native"
 path = "src/main.rs"
 
 [dependencies]
-xarm = { git = "https://github.com/dimensionalOS/dimos", rev = "cff23286bca6803c58a369213ee477b477cb6ada" }
-dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "8e06a90d770bc04d52c4ca927e49dbd59e19b3c6" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "8e06a90d770bc04d52c4ca927e49dbd59e19b3c6" }
+xarm = { git = "https://github.com/dimensionalOS/dimos", rev = "d819d177e061c64c3633bcd322d4b2d3fd3df722" }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 
 [workspace]
