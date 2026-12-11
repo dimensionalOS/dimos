@@ -106,6 +106,11 @@ class R1ProJoylo(Module):
         self._headset_pad_receipt = -math.inf
         self._done = threading.Event()
         self._thread: threading.Thread | None = None
+        # Whether the controller last asked for boost, and the shared speed settings
+        # boost raised, at what they were before (None while nothing is raised).
+        self._boosting = False
+        self._unboosted: dict[str, float] | None = None
+        self._boost_lock = threading.Lock()
 
     @rpc
     def start(self) -> None:
@@ -152,6 +157,12 @@ class R1ProJoylo(Module):
                 raise RuntimeError("JoyLo polling thread did not stop")
             self._thread = None
         self.cmd_vel.publish(Twist.zero())
+        # Put back what boost raised. The coordinator may be stopping too, so this
+        # is not waited for long.
+        self._boosting = False
+        restore = threading.Thread(target=self._sync_boost, name="r1pro-joylo-boost", daemon=True)
+        restore.start()
+        restore.join(timeout=1.0)
         super().stop()
 
     @rpc
@@ -213,6 +224,28 @@ class R1ProJoylo(Module):
             # All physical command limits are enforced by the coordinator.
             self.config.base_speed = settings["base_speed"]["rate"]
             self.config.yaw_speed = settings["yaw_speed"]["rate"]
+
+    def _sync_boost(self) -> None:
+        """Raise the shared drive and turn speeds while boost is asked for, else put them back.
+
+        Runs on its own thread, as changing a setting waits for the coordinator. A
+        setting already at or above its boost value is left alone.
+        """
+        with self._boost_lock:
+            with self._guard:
+                on = self._boosting
+                rates = {"base_speed": self.config.base_speed, "yaw_speed": self.config.yaw_speed}
+            if on and self._unboosted is None:
+                boost = {
+                    "base_speed": self.config.boost_base_speed,
+                    "yaw_speed": self.config.boost_yaw_speed,
+                }
+                raised = {name: rate for name, rate in rates.items() if rate < boost[name]}
+                self.set_motion_speeds(**{name: boost[name] for name in raised})
+                self._unboosted = raised
+            elif not on and self._unboosted is not None:
+                self.set_motion_speeds(**self._unboosted)
+                self._unboosted = None
 
     async def handle_motion_settings(self, sample: String) -> None:
         self._apply_motion_settings(json.loads(sample.data))
@@ -478,6 +511,13 @@ class R1ProJoylo(Module):
         with self._guard:
             c = self._controller
             output = c.step(now, dt) if c else None
+            boost = output is not None and output.boost
+            if boost != self._boosting:
+                # Any end of boost (release, stop, chassis off, late input) is seen here.
+                self._boosting = boost
+                threading.Thread(
+                    target=self._sync_boost, name="r1pro-joylo-boost", daemon=True
+                ).start()
             if c is not None and c.pause_count != self._logged_pause_count:
                 logger.warning(
                     "JoyLo following paused",

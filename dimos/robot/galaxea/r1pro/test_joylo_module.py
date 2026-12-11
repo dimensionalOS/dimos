@@ -30,6 +30,7 @@ from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.galaxea.r1pro._connection_test_fakes import LocalTransport
 from dimos.robot.galaxea.r1pro.joylo import (
+    ARMS,
     BASE_FRAME,
     JAWS,
     TORSO,
@@ -284,6 +285,50 @@ def test_speed_readback_describes_live_values_and_deployment_bounds(module):
     assert settings["settings"][settings["drive"]["angular"]]["value"] == 0.8
     assert settings["settings"]["arm_rate"]["max"] == 1.0
     assert module.status()["arm_following"] == [False, False]
+
+
+def test_holding_b_raises_the_drive_and_turn_speeds_until_a_release_or_a_stop(module, mocker):
+    c, settings = module._controller, module._motion_limits.get_motion_limits
+    module.set_motion_speeds()  # JoyLo takes the shared settings: 0.3 m/s and 0.6 rad/s.
+    sent = {name: mocker.patch.object(getattr(module, name), "publish") for name in module.outputs}
+    l1, l2 = c.config.torso_link_lengths
+
+    def height(q):
+        return l1 * math.cos(q[0]) + l2 * math.cos(q[0] + q[1])
+
+    def tick(now, left=(), right=()):
+        """A tick at full stick, lowering the torso: drive and turn sent, metres lowered."""
+        before = [c.target.get(name, 0.0) for name in TORSO]
+        c.set_leader(dict.fromkeys(ARMS, 0.0), now)
+        c.set_feedback({**dict.fromkeys(UPPER, 0.0), **dict.fromkeys(JAWS, 0.05)}, now)
+        c.set_joycon(
+            JoyConReading(frozenset({"down", *left}), (0, -1)),
+            JoyConReading(frozenset(right), (-1, 0)),
+            now,
+        )
+        module.tick(now, 0.02)
+        for thread in threading.enumerate():
+            if thread.name == "r1pro-joylo-boost":
+                thread.join(timeout=5)
+        twist = sent["cmd_vel"].call_args.args[0]
+        after = [c.target[name] for name in TORSO]
+        return twist.linear.x, twist.angular.z, height(before) - height(after)
+
+    def rates():
+        return settings()["base_speed"]["rate"], settings()["yaw_speed"]["rate"]
+
+    tick(0.0)
+    tick(0.02, left={"minus", "capture"}, right={"plus"})
+    tick(0.04, right={"B"})
+    assert rates() == (0.5, 1.2)
+    assert tick(0.06, right={"B"}) == pytest.approx((0.5, 1.2, 0.05 * 0.02), rel=1e-3)
+    tick(0.08)
+    assert rates() == (0.3, 0.6)
+    assert tick(0.10) == pytest.approx((0.3, 0.6, 0.03 * 0.02), rel=1e-3)
+    tick(0.12, right={"B"})
+    assert rates() == (0.5, 1.2)
+    assert tick(0.14, right={"B", "stick"})[:2] == (0, 0)
+    assert rates() == (0.3, 0.6)
 
 
 def test_feedback_burst_keeps_arm_and_jaw_updates_while_async_loop_is_busy(module, mocker):

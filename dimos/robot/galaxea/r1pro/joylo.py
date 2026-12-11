@@ -67,6 +67,7 @@ class JoyloButtons:
     gripper: tuple[str, str]
     torso_lift: tuple[str, str]
     mode: str
+    boost: str
 
 
 # Every button the controller reads; in fine EE mode, FineEE reads the sticks,
@@ -86,6 +87,9 @@ BUTTONS = JoyloButtons(
     torso_lift=("up", "down"),
     # A press switches between leader mode and fine EE mode.
     mode="home",
+    # Held, on the right Joy-Con, while the chassis and torso are on: they move at
+    # their boost speeds (JoyloConfig.boost_*). Released, the earlier speeds return.
+    boost="B",
 )
 Mode = Literal["leader", "fine_ee"]
 # What the controller takes as held after a stop: every button must be seen
@@ -109,6 +113,14 @@ class JoyloConfig(ModuleConfig):
     pitch_rate: float = Field(default=0.1, gt=0, le=0.2)
     base_speed: float = Field(default=0.1, ge=0, le=0.5)
     yaw_speed: float = Field(default=0.25, ge=0, le=2.0)
+    # While the boost button is held the torso lifts at boost_height_rate (m/s) and
+    # pitches at boost_pitch_rate (rad/s), and the shared drive and turn speed
+    # settings are raised to boost_base_speed (m/s) and boost_yaw_speed (rad/s);
+    # one already higher is left alone. Their ceilings are the coordinator's.
+    boost_height_rate: float = Field(default=0.05, gt=0, le=0.05)
+    boost_pitch_rate: float = Field(default=0.2, gt=0, le=0.2)
+    boost_base_speed: float = Field(default=0.5, gt=0, le=0.5)
+    boost_yaw_speed: float = Field(default=1.2, gt=0, le=2.0)
     deadzone: float = Field(default=0.15, ge=0, lt=1)
     max_leader_jump: float = Field(default=0.75, gt=0)
     # A tracked hand that moves this far between two samples was lost and found
@@ -136,14 +148,19 @@ def torso_step(
     dt: float,
     limits: list[tuple[float, float]],
     config: JoyloConfig,
+    *,
+    boost: bool = False,
 ) -> list[float]:
     """Height at fixed fore/aft reach, upper pitch trim, and retained yaw.
 
     Both vendor variants have two +Y folding axes and a -Y third pitch axis.
     q1 + q2 - q3 is the upper pitch. Bounds apply to the coordinated step.
+    With ``boost`` the step runs at the config's boost lift and pitch rates.
     """
     if not lift and not pitch:
         return q.copy()
+    height_rate = config.boost_height_rate if boost else config.height_rate
+    pitch_rate = config.boost_pitch_rate if boost else config.pitch_rate
     a, b, c, yaw = q
     l1, l2 = config.torso_link_lengths
     x = l1 * math.sin(a) + l2 * math.sin(a + b)
@@ -152,7 +169,7 @@ def torso_step(
     floor = math.sqrt(max(0.0, (l1 - l2) ** 2 - x * x))
     height = z
     if lift and floor - 1e-6 <= z <= ceiling + 1e-6:
-        height = min(ceiling, max(floor, z + lift * config.height_rate * dt))
+        height = min(ceiling, max(floor, z + lift * height_rate * dt))
 
     def candidate(fraction: float) -> list[float]:
         target_a, target_b = a, b
@@ -163,7 +180,7 @@ def torso_step(
             target_a = math.atan2(x, target_height) - math.atan2(
                 l2 * math.sin(target_b), l1 + l2 * math.cos(target_b)
             )
-        target_c = c + target_a + target_b - a - b - pitch * config.pitch_rate * dt * fraction
+        target_c = c + target_a + target_b - a - b - pitch * pitch_rate * dt * fraction
         return [target_a, target_b, target_c, yaw]
 
     def within_limits(target: list[float]) -> bool:
@@ -246,6 +263,8 @@ class JoyloOutput:
     velocity: tuple[float, float, float]
     # None while the leader arms are the arm source.
     hands: HandsOutput | None = None
+    # Whether the boost button is held while the chassis and torso move.
+    boost: bool = False
 
 
 class JoyloController:
@@ -521,6 +540,7 @@ class JoyloController:
             if self.active:
                 self._follow(left, right, buttons, presses, dt)
         velocity = (0.0, 0.0, 0.0)
+        boost = False
         if self.active and self.chassis_torso_on and left is not None and right is not None:
 
             def axis(value: float) -> float:
@@ -529,11 +549,13 @@ class JoyloController:
             speed = self.config.base_speed
             yaw = -axis(right.stick[0]) * self.config.yaw_speed
             velocity = (-axis(left.stick[1]) * speed, -axis(left.stick[0]) * speed, yaw)
+            boost = BUTTONS.boost in right.pressed
         return JoyloOutput(
             self.target.copy(),
             (self.grippers[0].opening, self.grippers[1].opening),
             velocity,
             self._hands_output() if hands else None,
+            boost,
         )
 
     def _press(
@@ -744,6 +766,7 @@ class JoyloController:
             dt,
             [self.limits[n] for n in TORSO],
             self.config,
+            boost=BUTTONS.boost in right.pressed,
         )
         self.target.update(zip(TORSO, torso, strict=True))
 
