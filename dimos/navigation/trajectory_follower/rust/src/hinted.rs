@@ -38,7 +38,7 @@ pub fn walk_command(want: f64, gain: f64, slip: f64, ramp: f64) -> f64 {
     if want <= 0.0 {
         return 0.0;
     }
-    let correction = (gain * want + slip) - want;
+    let correction = (want + slip) / gain - want;
     want + correction * (want / ramp).min(1.0)
 }
 

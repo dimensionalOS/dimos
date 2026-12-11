@@ -28,10 +28,10 @@ fn cfg() -> HintedParams {
     hinted_params(&Emb::fixture())
 }
 
-/// The ground speed a command is worth, inverting `walk_command` above the ramp.
+/// The ground speed a command is worth: the gait plant `walk_command` inverts above the ramp.
 fn ground(cmd: f64) -> f64 {
     let c = cfg();
-    (cmd - c.walk_slip) / c.walk_gain
+    c.walk_gain * cmd - c.walk_slip
 }
 
 /// A straight path along +x.
