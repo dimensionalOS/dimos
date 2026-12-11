@@ -13,11 +13,14 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
+from dimos.core.stream import Stream, Transport
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
 
 class OdomConfig(TfModuleConfig):
@@ -28,6 +31,23 @@ class OdomConfig(TfModuleConfig):
 
 class Odom(TfModule):
     config: OdomConfig
+
+
+class SentMessages(Transport[TFMessage]):
+    def __init__(self) -> None:
+        self.sent: list[TFMessage] = []
+
+    def broadcast(self, selfstream: Stream[TFMessage] | None, value: TFMessage) -> None:
+        self.sent.append(value)
+
+    def subscribe(self, callback: Any, selfstream: Any = None) -> Any:
+        return lambda: None
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
 
 
 @pytest.fixture
@@ -87,3 +107,18 @@ def test_frame_reads_local_and_global_roles(odom: Odom) -> None:
     assert (odom.frame.body, odom.frame.world) == ("base_link", "world")
     with pytest.raises(AttributeError, match="lidar"):
         odom.frame.lidar  # noqa: B018
+
+
+def test_the_tf_port_sends_declared_edges_and_refuses_others(odom: Odom) -> None:
+    sent = SentMessages()
+    odom.set_transport("tf", sent)
+    declared = TFMessage(Transform(frame_id="world", child_frame_id="base_link", ts=1.0))
+    odom.tf.publish(declared)
+    with pytest.raises(ValueError, match="Odom publishes undeclared tf edge"):
+        odom.tf.publish(TFMessage(Transform(frame_id="base_link", child_frame_id="lidar", ts=1.0)))
+    assert sent.sent == [declared]
+
+
+def test_looking_up_an_undeclared_frame_is_refused(odom: Odom) -> None:
+    with pytest.raises(ValueError, match="Odom looks up undeclared tf frame 'lidar'"):
+        odom.tfbuffer.get("world", "lidar")

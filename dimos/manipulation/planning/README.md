@@ -49,6 +49,12 @@ The Lite6 commands above use a mock when no arm address is configured.
 └─────────────────────────────────────────────────────────────┘
                               │
 ┌─────────────────────────────────────────────────────────────┐
+│                  MotionBackend Protocol                     │
+│     RoboPlanBackend or DrakeBackend, chosen at startup:     │
+│   model, joint state, obstacles, IK, planning and timing    │
+└─────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────┐
 │              Backend-Agnostic Components                    │
 │  ┌──────────────────┐  ┌─────────────────────────────┐     │
 │  │ RRTConnectPlanner│  │ JacobianIK                  │     │
@@ -101,9 +107,9 @@ config = RobotModelConfig(
 module = ManipulationModule(
     model=config,
     planning_timeout=10.0,
-    visualization={"backend": "meshcat"},  # or "viser"
+    visualization={"backend": "viser"},  # or "none"
     world_backend="drake",                # RoboPlan is the default
-    planner={"backend": "rrt_connect"},    # RoboPlan is the default
+    planner={"backend": "rrt_connect"},    # Drake's only planner, used when omitted
     trajectory_parametrization={"backend": "simple_trapezoid"},
     kinematics={"backend": "drake_optimization"}, # Or "jacobian" / "pink"
 )
@@ -186,10 +192,10 @@ When `trajectory_parametrization` is omitted, the world selects the matching
 default: `RoboPlanWorld` uses `roboplan_toppra`, while `DrakeWorld` uses
 `simple_trapezoid`. An explicit backend always overrides that default.
 
-This boundary is exposed internally as `TrajectoryParametrizerSpec`, alongside
-`PlannerSpec` and `WorldSpec`. Its implementations own conversion, validation,
-and `GeneratedPlan` construction; `ManipulationModule` only supplies the world,
-selected planning groups, planning result, and next-plan speed.
+`ManipulationModule` hands every plan to one `MotionBackend`, which owns the
+world, IK solver, planner and parametrizer. The module only supplies the
+selected planning groups, start and goal, and next-plan speed, and gets back a
+finished `GeneratedPlan`.
 
 A planner may instead return a trajectory that already contains timestamps and
 velocities. That result is already on the trajectory side of the boundary, so
@@ -240,9 +246,9 @@ ManipulationModuleConfig(
 DimOS uses zero-deviation linear fitting so parametrization changes timing,
 not the collision-checked geometric path.
 
-`roboplan_toppra` can parametrize a geometric path from any planner, but only
-when `world_backend="roboplan"`: it reuses the finalized `RoboPlanWorld` model
-and planning groups. Selecting it with another world fails during startup.
+`roboplan_toppra` needs `world_backend="roboplan"`: it reuses the finalized
+`RoboPlanWorld` model and planning groups. Selecting it with another world
+fails during startup.
 DimOS pins RoboPlan `0.8.0` for this integration.
 
 For every selected movable joint, the materialized URDF must provide a finite,
@@ -312,7 +318,7 @@ accepted.
 
 | Backend | Description |
 |---------|-------------|
-| `DrakeWorld` | Drake physics with Meshcat visualization |
+| `DrakeWorld` | Drake model, collision scene, and kinematics |
 | `RoboPlanWorld` | RoboPlan model, collision scene, native planner, and TOPP-RA support |
 
 ## Blueprints
@@ -331,7 +337,8 @@ accepted.
 ```
 planning/
 ├── spec/                    # Protocols, configs, enums and models
-├── factory.py               # create_world, create_kinematics, create_planner
+├── factory.py               # create_motion_backend, create_world, create_kinematics, create_planner
+├── backends/                # MotionBackend: RoboPlanBackend, DrakeBackend
 ├── world/
 │   └── drake_world.py       # DrakeWorld implementation
 ├── kinematics/
