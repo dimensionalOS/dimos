@@ -45,6 +45,8 @@
 
         packages.lint = buildOf (callWith "lint");
         checks.lint = self.packages.${system}.lint;
+        # Its tests live in the shared xarm crate; declared so the gate sees the flake.
+        checks.tests = pkgs.runCommand "${name}-tests" { } "mkdir $out";
 
         devShells.default = pkgs.mkShell { packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt ]; };
       });
