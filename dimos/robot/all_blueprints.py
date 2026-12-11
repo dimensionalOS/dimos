@@ -141,6 +141,7 @@ all_blueprints = {
     "r1pro-nav": "dimos.robot.galaxea.r1pro.blueprints.navigation.r1pro_nav:r1pro_nav",
     "r1pro-openarm-joylo-collect": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_openarm_joylo_collect",
     "r1pro-openarm-joylo-driver": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_openarm_joylo_driver",
+    "r1pro-openarm-joylo-driver-collect": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_openarm_joylo_driver_collect",
     "r1pro-openarm-joylo-impedance": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_openarm_joylo_impedance",
     "r1pro-openarm-joylo-real": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop:r1pro_openarm_joylo_real",
     "r1pro-openarm-joylo-sim2": "dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo:r1pro_openarm_joylo_sim2",

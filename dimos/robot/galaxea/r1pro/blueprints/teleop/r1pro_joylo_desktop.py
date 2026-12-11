@@ -191,6 +191,9 @@ r1pro_openarm_joylo_collect = autoconnect(make_joylo_desktop(recording=True))
 
 r1pro_openarm_joylo_impedance = autoconnect(make_joylo_desktop(impedance=True))
 r1pro_openarm_joylo_driver = autoconnect(make_joylo_desktop(impedance=True, arm_driver=True))
+r1pro_openarm_joylo_driver_collect = autoconnect(
+    make_joylo_desktop(recording=True, impedance=True, arm_driver=True)
+)
 
 # A Quest or Pico headset alone, through its browser's WebXR page, with the arms on the
 # r1pro-control driver's spring.

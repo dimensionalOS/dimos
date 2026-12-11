@@ -526,6 +526,9 @@ robots:
         r1pro-openarm-joylo-driver:
           title: JoyLo impedance teleop (arm driver)
           description: Physical leader arms drive the R1 Pro's arms and torso through the r1pro-control driver, grippers and base through HDAS, with head and wrist cameras.
+        r1pro-openarm-joylo-driver-collect:
+          title: JoyLo impedance teleop (arm driver) + recording
+          description: Physical leader arms drive the R1 Pro's arms and torso through the r1pro-control driver, grippers and base through HDAS; cameras and episodes are recorded on the robot.
         r1pro-openarm-joylo-real:
           title: R1 Pro teleop
           description: Leader arms, Joy-Cons or a headset drive the physical R1 Pro, with its head and wrist cameras.
