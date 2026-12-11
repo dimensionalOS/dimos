@@ -104,6 +104,35 @@ def test_halt_removes_effort_and_resumes_from_feedback(device):
     assert publisher.Write.call_args.args[0].cmds[0].q == pytest.approx(3.06)
 
 
+def test_estop_removes_effort_and_rejects_fresh_commands_and_clear(device):
+    module, publisher, _, _ = device
+    reading(module)
+    module.write(target(module, 2.0))
+    assert module.set_estop(True)
+    command = publisher.Write.call_args.args[0].cmds[0]
+    assert (command.q, command.dq, command.tau, command.kp, command.kd) == (0, 0, 0, 0, 0)
+    publisher.Write.reset_mock()
+    reading(module, 2.0)
+    with pytest.raises(RuntimeError, match="latched"):
+        module.write(target(module, 3.0))
+    with pytest.raises(RuntimeError, match="latched"):
+        module.set_estop(False)
+    publisher.Write.assert_not_called()
+    assert module.dex1_status()["estopped"]
+
+
+def test_estop_latches_even_when_the_stop_write_fails(device):
+    module, publisher, _, _ = device
+    publisher.Write.return_value = False
+    with pytest.raises(RuntimeError, match="write failed"):
+        module.set_estop(True)
+    publisher.Write.return_value = True
+    assert module.set_estop(True)
+    reading(module)
+    with pytest.raises(RuntimeError, match="latched"):
+        module.write(target(module, 3.0))
+
+
 def test_dds_write_failure_is_reported(device):
     module, publisher, _, _ = device
     reading(module)

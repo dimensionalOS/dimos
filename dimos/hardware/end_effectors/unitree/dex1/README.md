@@ -31,6 +31,14 @@ then selects brake mode. Receiving DDS samples does **not** prove fresh serial
 feedback or absence of a motor fault. `dex1_status()` leaves `motor_fault` and
 `serial_feedback_age_s` unknown because the vendor message carries neither.
 
+`set_estop(True)` latches zero effort and rejects subsequent targets until a
+stack restart; `set_estop(False)` cannot clear the latch. This does not diagnose
+or reset a motor-side protection fault. A later physical session showed a hand
+stop responding after about twelve seconds of sustained contact torque. The
+specific protection fault remains unobserved, and effort-limited grasp/holding
+behavior has not yet been implemented. Position rate limiting is not force
+limiting against an obstruction.
+
 `Dex1Sim` uses the same contract through sim2 world actions. The packaged USD
 has two coupled prismatic fingers and no free root. Mount it on a body or use
 a fixed-world joint in a standalone fixture. Simulation limits and masses come
