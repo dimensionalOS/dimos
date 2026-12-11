@@ -101,8 +101,19 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
 /// Below this angle (rad) the rotation is taken as identity, so the axis is never divided by ~0.
 const IDENTITY_ANGLE: f64 = 1e-12;
 
-/// `--world-positions` columns: time, frame, xyz, row-major 3x3 covariance, lever xyz.
-const WORLD_POSITION_COLUMNS: usize = 1 + 1 + 3 + 9 + 3;
+/// One `--world-positions` row, its columns in file order.
+#[repr(C)]
+struct WorldPositionRow {
+    time: f64,
+    frame: f64,
+    position: [f64; 3],
+    covariance: [[f64; 3]; 3],
+    lever: [f64; 3],
+}
+
+/// `--world-positions` columns: one per f64 of a row.
+const WORLD_POSITION_COLUMNS: usize =
+    std::mem::size_of::<WorldPositionRow>() / std::mem::size_of::<f64>();
 
 /// Rotation by axis-angle `w` (Rodrigues).
 pub(crate) fn rotation_vector(w: [f64; 3]) -> [[f64; 3]; 3] {
@@ -132,16 +143,21 @@ pub(crate) fn read_world_positions(path: &PathBuf) -> Result<Vec<WorldPositionFi
                 "{line}: needs {WORLD_POSITION_COLUMNS} values (time, frame, xyz, 3x3 covariance, lever xyz)"
             ));
         }
+        let mut column = v.iter().copied();
+        let mut next = || column.next().unwrap_or(f64::NAN);
+        let row = WorldPositionRow {
+            time: next(),
+            frame: next(),
+            position: std::array::from_fn(|_| next()),
+            covariance: std::array::from_fn(|_| std::array::from_fn(|_| next())),
+            lever: std::array::from_fn(|_| next()),
+        };
         fixes.push((
-            v[0],
-            v[1] as u32,
-            [v[14], v[15], v[16]],
-            [v[2], v[3], v[4]],
-            [
-                [v[5], v[6], v[7]],
-                [v[8], v[9], v[10]],
-                [v[11], v[12], v[13]],
-            ],
+            row.time,
+            row.frame as u32,
+            row.lever,
+            row.position,
+            row.covariance,
         ));
     }
     fixes.sort_by(|a, b| a.0.total_cmp(&b.0));
