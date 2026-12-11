@@ -465,13 +465,13 @@ def _manifest(recording: Path) -> dict[str, Any] | None:
     """What the recording holds: the server keeps it, and it is what says a preview can be built.
 
     A dimos sqlite database answers from its own `_streams` table, cheaply and without importing
-    any dimos type. Anything else — an .mcap — is opened as a store and asked instead. Without
-    that an .mcap had no manifest, and no manifest meant no console preview at all, whatever the
-    preview itself could make of it.
+    any dimos type. An .mcap is opened as a store and asked instead; only an .mcap, since opening
+    a .db as a store would write to the user's file before it is uploaded.
     """
-    streams = _sqlite_streams(recording)
-    if streams is None:
+    if recording.suffix == ".mcap":
         streams = _store_streams(recording)
+    else:
+        streams = _sqlite_streams(recording)
     return {"streams": streams} if streams else None
 
 

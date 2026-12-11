@@ -61,8 +61,10 @@ class H264Decoder(Transformer[CompressedVideo, Image]):
     ) -> Iterator[Observation[Image]]:
         import av  # optional dep (go2/unitree extra)
 
-        # Any: create() only narrows to a VideoCodecContext for a literal codec name
-        decoder: Any = av.codec.CodecContext.create(self.codec, "r")
+        # Any: create() narrows only for a literal name; FFmpeg calls the M20's "h265" "hevc"
+        decoder: Any = av.codec.CodecContext.create(
+            "hevc" if self.codec == "h265" else self.codec, "r"
+        )
         last: Observation[CompressedVideo] | None = None
         for obs in upstream:
             packet = obs.data

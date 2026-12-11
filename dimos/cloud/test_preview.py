@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 
 from dimos.cloud import preview
-from dimos.cloud.constants import PREVIEW_SCALE
+from dimos.cloud.constants import PREVIEW_SCALE, TIMELAPSE_FPS
 from dimos.memory.store.base import Store
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -171,17 +171,22 @@ def test_joystick_is_capped_evenly(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
 
 
-def h264_frames(tmp_path: Path, n: int, t0: float = 100.0) -> list[tuple[float, Any, None]]:
-    """n encoded h264 packets, as a camera that records video rather than frames gives them."""
+def h264_frames(
+    tmp_path: Path, n: int, t0: float = 100.0, codec: str = "h264", gop: int = 1
+) -> list[tuple[float, Any, None]]:
+    """n encoded packets, as a camera that records video rather than frames gives them."""
     import av
 
-    clip = tmp_path / "source.h264"
-    with av.open(str(clip), "w", format="h264") as container:
-        video = container.add_stream("libx264", rate=10)
+    clip = tmp_path / f"source.{codec}"
+    muxer, encoder = {"h264": ("h264", "libx264"), "h265": ("hevc", "libx265")}[codec]
+    with av.open(str(clip), "w", format=muxer) as container:
+        video = container.add_stream(encoder, rate=10)
         video.width, video.height, video.pix_fmt = 64, 48, "yuv420p"
-        video.options = {"preset": "ultrafast", "tune": "zerolatency", "g": "1"}
+        video.options = {"preset": "ultrafast", "tune": "zerolatency", "g": str(gop)}
+        if codec == "h265":
+            video.options["x265-params"] = f"keyint={gop}:log-level=none"
         for i in range(n):
-            picture = np.full((48, 64, 3), 20 * i, np.uint8)
+            picture = np.full((48, 64, 3), 15 * i, np.uint8)
             container.mux(
                 video.encode(av.VideoFrame.from_ndarray(picture, format="bgr24"))  # type: ignore[arg-type]
             )
@@ -189,7 +194,7 @@ def h264_frames(tmp_path: Path, n: int, t0: float = 100.0) -> list[tuple[float, 
     with av.open(str(clip)) as source:
         packets = [bytes(p) for p in source.demux(source.streams.video[0]) if p.size]
     return [
-        (t0 + i / 10, CompressedVideo(data=p, format="h264", frame_id="front"), None)
+        (t0 + i / 10, CompressedVideo(data=p, format=codec, frame_id="front"), None)
         for i, p in enumerate(packets)
     ]
 
@@ -222,3 +227,22 @@ def test_a_camera_whose_packets_never_decode_leaves_no_timelapse(tmp_path: Path)
     out = tmp_path / "t.mp4"
     assert preview.timelapse(store(front_camera=rubbish), out) is None
     assert not out.exists()
+
+
+def test_an_h265_camera_is_decoded_for_the_thumbnails(tmp_path: Path) -> None:
+    """The M20 records "h265", which FFmpeg's decoder knows only as "hevc"."""
+    doc = preview.build(store(front_camera=h264_frames(tmp_path, 12, codec="h265")))
+    assert doc is not None and doc["camera"] and doc["thumb"] is not None
+
+
+def test_a_timelapse_that_starts_between_keyframes_says_its_real_duration(tmp_path: Path) -> None:
+    import av
+
+    packets = h264_frames(tmp_path, 15, gop=5)[1:]  # decoding resumes at the next keyframe
+    out = tmp_path / "t.mp4"
+    meta = preview.timelapse(store(front_camera=packets), out)
+    assert meta is not None
+    with av.open(str(out)) as clip:
+        frames = sum(1 for _ in clip.decode(video=0))
+    assert meta["duration_s"] == pytest.approx(frames / TIMELAPSE_FPS)
+    assert meta["duration_s"] < (packets[-1][0] - packets[0][0])

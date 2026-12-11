@@ -218,6 +218,7 @@ def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
     repeats = np.bincount(at, minlength=len(ts))
     container = av.open(str(out), "w", options={"movflags": "faststart"})  # plays while downloading
     video: Any = None
+    written = 0  # frames muxed: slots before the first keyframe stay empty
     for obs in frames:
         # by timestamp, not by position: a decoder emits one picture per packet at best, and
         # drops the P-frames before the first keyframe, so the two are not the same count
@@ -240,6 +241,7 @@ def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
         )
         for _ in range(wanted):
             container.mux(video.encode(frame))
+        written += wanted
     if video is None:  # a camera stream that yielded no decodable picture
         container.close()
         out.unlink(missing_ok=True)
@@ -247,7 +249,7 @@ def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
     container.mux(video.encode())
     container.close()
     return {
-        "duration_s": round(n / TIMELAPSE_FPS, 3),
+        "duration_s": round(written / TIMELAPSE_FPS, 3),
         "speed": round(speed, 3),
         "bytes": out.stat().st_size,
         "type": "video/mp4",
