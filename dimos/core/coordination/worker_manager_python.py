@@ -261,7 +261,7 @@ class WorkerManagerPython:
         modules = list(adding)
         dedicated = sum(cls.dedicated_worker for cls in modules)
         empty = (
-            sum(not w.dedicated and not w.module_count for w in self._workers)
+            sum(not worker.dedicated and not worker.module_count for worker in self._workers)
             if self._started
             else self._n_workers
         )
@@ -270,12 +270,14 @@ class WorkerManagerPython:
         )
         native = sum(issubclass(cls, NativeModule) for cls in modules)
         native += sum(
-            issubclass(cls, NativeModule) for w in self._workers for cls in w.module_classes
+            issubclass(cls, NativeModule)
+            for worker in self._workers
+            for cls in worker.module_classes
         )
         self._cfg.set_deployment_memlock(required_memlock_bytes(workers, native))
 
     def _total_dedicated(self, adding: int) -> int:
-        return sum(w.dedicated for w in self._workers) + adding
+        return sum(worker.dedicated for worker in self._workers) + adding
 
     def _ensure_capacity_for_dedicated(self, specs: Iterable[ModuleSpec]) -> None:
         """Grow the pool so non-dedicated workers >= dedicated workers.

@@ -333,9 +333,9 @@ def _run_mesh_peer(peer: int, endpoints: list[str], barrier: threading.Barrier) 
         gossip=True,
         connect_timeout=10,
     )
-    others = [i for i in range(len(endpoints)) if i != peer]
+    other_peers = [other_peer for other_peer in range(len(endpoints)) if other_peer != peer]
     n_messages = 12
-    received: dict[int, list[int]] = {i: [] for i in others}
+    received: dict[int, list[int]] = {other_peer: [] for other_peer in other_peers}
     done = threading.Event()
 
     def receive(sample: zenoh.Sample) -> None:
@@ -350,11 +350,11 @@ def _run_mesh_peer(peer: int, endpoints: list[str], barrier: threading.Barrier) 
         sub = session.declare_subscriber(f"dimos/test/shm_mesh/{peer}/*", receive)
         pubs = [
             session.declare_publisher(
-                f"dimos/test/shm_mesh/{i}/{peer}",
+                f"dimos/test/shm_mesh/{other_peer}/{peer}",
                 reliability=zenoh.Reliability.RELIABLE,
                 congestion_control=zenoh.CongestionControl.BLOCK,
             )
-            for i in others
+            for other_peer in other_peers
         ]
         deadline = time.monotonic() + 10
         while not all(pub.matching_status.matching for pub in pubs):
