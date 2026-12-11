@@ -202,11 +202,26 @@ def test_invalid_transfer_is_rejected_before_loading_models(options, reason):
     ],
 )
 @pytest.mark.parametrize("limit,force,advances", [(1.0, 1.01, 0), (1.0, 1.0, 2), (None, 1.01, 2)])
-def test_contact_cutoff_records_failure_before_next_motor_write(
-    tmp_path, mocker, transfer_plant, policy_name, limit, force, advances
+@pytest.mark.parametrize(
+    "target_limits,expected_target,expected_effort",
+    [("native", 2.0, 0.0), ("plant", 1.0, 0.0), ("preserve_pd", 1.0, 2.0)],
+)
+def test_contact_cutoff_and_joint_limits_control_actual_motor_writes(
+    tmp_path,
+    mocker,
+    transfer_plant,
+    policy_name,
+    limit,
+    force,
+    advances,
+    target_limits,
+    expected_target,
+    expected_effort,
 ):
     model = transfer_plant
     model.body_pos[1:, 2] = 0.8
+    model.jnt_limited[:] = True
+    model.jnt_range[:] = [-1.0, 1.0]
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     bodies = tuple(range(1, 7))
@@ -218,7 +233,9 @@ def test_contact_cutoff_records_failure_before_next_motor_write(
         np.repeat(data.xquat[list(bodies)][None], 2, axis=0),
         KEYPOINT_NAMES,
     )
-    command = MotorTargets(*(np.zeros(29) for _ in range(5)))
+    command = MotorTargets(
+        np.full(29, 2.0), np.zeros(29), np.zeros(29), np.full(29, 2.0), np.zeros(29)
+    )
     policy = Policy(mocker.Mock(return_value=command), mocker.Mock(), {})
     mocker.patch.object(g1_tracker, "load_policy", return_value=policy)
     mocker.patch.object(g1_tracker, "arm_contacts", return_value=[{"normal_force_n": force}])
@@ -238,14 +255,23 @@ def test_contact_cutoff_records_failure_before_next_motor_write(
             joint_v=model.jnt_dofadr,
             body_ids=bodies,
         )
-        TrackerSubject(policy=policy_name, arm_contact_limit_n=limit).run(
-            "contact cutoff", env, tmp_path, timeout_s=10
-        )
+        TrackerSubject(
+            policy=policy_name, arm_contact_limit_n=limit, joint_target_limits=target_limits
+        ).run("contact cutoff", env, tmp_path, timeout_s=10)
         rows = [record.data for record in store.streams["tracking"]]
     metrics = json.loads(artifacts["metrics"].read_text())
     assert backend.advance.call_count == advances
+    assert [call.args[1][0].position for call in backend.advance.call_args_list] == [
+        (expected_target,) * 29
+    ] * advances
+    assert [call.args[1][0].effort for call in backend.advance.call_args_list] == [
+        (expected_effort,) * 29
+    ] * advances
     assert metrics["failure"] == ("arm contact cutoff" if advances == 0 else None)
     assert metrics["arm_contact_limit_n"] == limit
     assert rows[-1]["arm_contact_force_n"] == force
+    assert rows[-1]["raw_target"] == [2.0] * 29
+    assert rows[-1]["target"] == [expected_target] * 29
+    assert rows[-1]["feedforward_effort"] == [expected_effort] * 29
     assert len(rows) == max(1, advances)
     policy.close.assert_called_once_with()

@@ -17,7 +17,7 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import time
@@ -59,6 +59,7 @@ from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.robot.unitree.g1.policy_commands import bounded_pd_position
 from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
 from dimos.sim2.sim import JointCommand
 
@@ -75,6 +76,7 @@ class TrackerSubjectConfig(SubjectConfig):
     handover_frame: int = Field(default=150, gt=0)
     handover_history: Literal["cold", "executed"] = "cold"
     arm_contact_limit_n: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    joint_target_limits: Literal["native", "plant", "preserve_pd"] = "native"
 
 
 def validate_reference_mode(policy: PolicyName, mode: ReferenceMode) -> None:
@@ -401,6 +403,28 @@ class TrackerSubject(EvalSubject):
         if not isinstance(env, TrackingRun):
             raise TypeError("Expected a TrackingRun")
         model, data = env.backend.model, env.backend.data
+        bounds = None
+        effort_bounds = None
+        if self.config.joint_target_limits != "native":
+            joints = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
+            bounds = model.jnt_range[joints]
+            if not np.all(model.jnt_limited[joints]) or not np.isfinite(bounds).all():
+                raise ValueError("Plant target limits require finite ranges for all 29 joints")
+            if self.config.joint_target_limits == "preserve_pd":
+                effort_bounds = model.jnt_actfrcrange[joints]
+                if not np.all(model.jnt_actfrclimited[joints]):
+                    raise ValueError("PD conversion requires declared joint effort limits")
+
+        def encode(command: MotorTargets) -> MotorTargets:
+            if bounds is None:
+                return command
+            if effort_bounds is None:
+                return replace(command, q=np.clip(command.q, *bounds.T))
+            target, effort = bounded_pd_position(
+                command.q, command.kp, command.tau, bounds, effort_bounds
+            )
+            return replace(command, q=target, tau=effort)
+
         steps = round(0.02 / model.opt.timestep)
         if not np.isclose(steps * model.opt.timestep, 0.02):
             raise ValueError("Physics timestep must divide the policy interval")
@@ -420,6 +444,7 @@ class TrackerSubject(EvalSubject):
             manifest.update(policy.manifest)
             manifest["reference_mode"] = self.config.reference_mode
             manifest["arm_contact_limit_n"] = self.config.arm_contact_limit_n
+            manifest["joint_target_limits"] = self.config.joint_target_limits
             manifest["track"] = (
                 f"matched robot-motion fidelity with {self.config.reference_mode} input; "
                 "not live controls/cameras or tote success"
@@ -465,11 +490,17 @@ class TrackerSubject(EvalSubject):
                 if candidate is not None and frame >= self.config.handover_frame:
                     owner = candidate
                 command = owner.step(frame, state, sampled_root)
+                raw_target = command.q.copy()
+                try:
+                    command = encode(command)
+                except ValueError as error:
+                    failure = f"PD command rejected: {error}"
+                    break
                 inference_ms = (time.perf_counter() - started) * 1000
                 if candidate is not None and frame == self.config.handover_frame:
                     if previous is None:
                         raise RuntimeError("Handover has no outgoing motor command")
-                    continuation = policy.step(frame, state, sampled_root)
+                    continuation = encode(policy.step(frame, state, sampled_root))
                     handover = command_transfer(previous, command, continuation, state, model)
                     handover["frame"] = frame
                     handover["source"] = self.config.policy
@@ -509,6 +540,8 @@ class TrackerSubject(EvalSubject):
                     "world_orientations": data.xquat[list(env.body_ids)].tolist(),
                     "reference_keypoints": desired.tolist(),
                     "target": command.q.tolist(),
+                    "raw_target": raw_target.tolist(),
+                    "clipped_joints": np.flatnonzero(command.q != raw_target).tolist(),
                     "target_velocity": command.dq.tolist(),
                     "feedforward_effort": command.tau.tolist(),
                     "active_policy": self.config.handover_to
@@ -567,11 +600,13 @@ class TrackerSubject(EvalSubject):
                     ],
                 )
             if not rows:
-                raise RuntimeError("No evaluated frames")
+                raise RuntimeError(f"No evaluated frames: {failure}")
             metrics = {
                 "policy": self.config.policy,
                 "reference_mode": self.config.reference_mode,
                 "arm_contact_limit_n": self.config.arm_contact_limit_n,
+                "joint_target_limits": self.config.joint_target_limits,
+                "clipped_frames": sum(bool(row["clipped_joints"]) for row in rows),
                 "handover": handover,
                 "failure": failure,
                 "frames": len(rows),

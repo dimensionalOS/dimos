@@ -121,6 +121,22 @@ the cutoff is recorded in the manifest and metrics. The default is `None` becaus
 general motion clips can contain intentional contacts; this opt-in cutoff does
 not replace task-specific arrival, grasp or placement scoring.
 
+`joint_target_limits=plant` clamps requested joint positions to the composed
+plant's ranges before motor writes, including handover commands. The default
+`native` preserves the tracker fidelity benchmark's unmodified PD targets.
+Recordings retain both raw and applied targets, clipped joint indices, and the
+chosen limit mode. Qualify task references under the intended actuator path;
+native-target results do not establish behavior under the live coordinator clamp.
+
+The explicit experimental mode `joint_target_limits=preserve_pd` instead carries
+the removed spring contribution in feed-forward effort:
+`tau_new = tau_old + kp * (q_old - q_bounded)`. It preserves requested torque at
+every measured position while keeping the position field bounded. The trial
+rejects the command if the equivalent feed-forward term exceeds the plant's
+declared joint effort range. Physical joint travel and actuator force limits
+remain enabled. This evaluation option does not change the live task's encoder;
+coordinator, hardware and transition qualification are separate requirements.
+
 Summarize normal run directories without rerunning physics or rescoring failures:
 
 ```bash
