@@ -51,6 +51,7 @@ from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.resource import CompositeResource
 from dimos.core.stream import In, Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -64,9 +65,10 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.spec import cancel_goal
 from dimos.packages.m20.constants import WORLD_FRAME
+from dimos.packages.m20.usd import M20_MOUNTS, m20_usd
+from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
 
 # the vendor's control usage mode for navigation (cmd_vel is obeyed in it)
@@ -187,20 +189,26 @@ _PYTHON_ONLY = frozenset(
 )
 
 
-class M20ControllerConfig(NativeModuleConfig):
+class M20ControllerConfig(NativeModuleConfig, HardwareModuleConfig):
     # SIGTERM -> the native lies a standing robot down (safety.shutdown_lie_down_max_s 11 s) before it exits
     shutdown_timeout: float = 15.0
     source_dir: str | None = "dimos/packages/m20/modules/controller/rust"
     executable: str = "result/bin/m20_controller_module"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
-    # frame_id is a NativeModuleConfig field the native config needs too
-    base_fields: frozenset[str] = frozenset({"frame_id"})
+    usd: UsdModel = Field(default_factory=m20_usd)
+    # Each moving link on tf by its prim's name (fl_hipx, ...), as the links were named before its USD named its frames.
+    tf_frames_local: dict[str, str] = Field(
+        default_factory=lambda: {
+            joint.child_link.rpartition("/")[2]: joint.child_link for joint in m20_usd().joints
+        }
+    )
 
     # the motor-bus interface, and whether to send the BMS charge-enable request (docked, lying)
     interface: str = "eth1"
     charge_enable: bool = True
-    frame_id: str = "base_link"
+    # the frame_id of every header it publishes (frame_id itself is the HardwareModule's, which its USD names)
+    header_frame_id: str = "base_link"
     # black box on the module's board: battery_*.csv + controller_*.jsonl snapshots, each line fsynced ("" = none)
     blackbox_dir: str = "~/.local/state/dimos/blackbox"
     blackbox_keep_files: int = Field(default=30, ge=1)
@@ -218,7 +226,7 @@ class M20ControllerConfig(NativeModuleConfig):
     controller_config: str = ""
     # policy: the M20 walking policies (ONNX) ("" = /var/opt/robot/data/m20_policies, else ~/.cache/dimos/m20_policies)
     policy_dir: str = ""
-    # the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
+    # the M20's assets folder (m20.usda and meshes/), served to viewers on render_file_request
     hardware_dir: str = str(Path(__file__).parents[1] / "assets")
     # policy: seconds without a new command before velocity is zeroed (0 keeps the TOML's safety.command_timeout_s)
     command_timeout_s: float = Field(default=0.0, ge=0.0)
@@ -281,7 +289,7 @@ class M20ControllerApi(CompositeResource):
     dock_cmd: In[String]
     dock_obstacle: In[Float32]
     charge_manager_config: In[String]
-    # a file of the M20's USD by uri (hardware.usda or a mesh it references)
+    # a file of the M20's USD by uri (root.usda or a file it names)
     hardware_file_request: In[String]
     # a viewer's (UrdfManager's protocol): "*.usd" gets hardware.usda, a file it references that file, on file_info
     render_file_request: In[String]
@@ -299,12 +307,10 @@ class M20ControllerApi(CompositeResource):
     hes_status: Out[Int32]
     # true while the ECAN board's hard-stop byte is non-zero (hes_status as a Bool)
     hardware_estop: Out[Bool]
-    # the requested file whole (empty for one not provided), and hardware.usda once at start
+    # the requested file whole (empty for one not provided), and root.usda once at start
     hardware_file_response: Out[File]
     # render_file_request's replies, named as asked
     file_info: Out[File]
-    # each link of the USD on its parent link at every joint state (base_link -> fl_hipx -> ... -> fl_wheel)
-    tf: Out[TFMessage]
     # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
     led_status: Out[UInt8MultiArray]
     # nav goal cancels around docking
@@ -770,10 +776,11 @@ class M20ControllerApi(CompositeResource):
             return dict(self._dock_state)
 
 
-class M20Controller(M20ControllerApi, NativeModule):
-    """Joint state (1 kHz, URDF names), joint commands, both battery packs and, with the policy on, walking on cmd_vel."""
+class M20Controller(M20ControllerApi, NativeModule, HardwareModule):
+    """Joint state (1 kHz, URDF names), joint commands, both battery packs and, with the policy on, walking on cmd_vel; its USD's links on tf at each joint state."""
 
     config: M20ControllerConfig
+    mounts = M20_MOUNTS
 
     def _send(self, port: str, msg: Any) -> None:
         getattr(self, port).transport.publish(msg)

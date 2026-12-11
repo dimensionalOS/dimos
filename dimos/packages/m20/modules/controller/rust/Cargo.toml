@@ -48,7 +48,7 @@ ecan = ["dep:m20-ecan", "dep:m20-battery"]
 # passive inputs (shim stream, DDS sniffer, journal) and the shadow log; never with "ecan" on the robot
 shadow = []
 # the dimos native module: motor-bus owner, publishing, cmd_vel into the policy
-module = ["ecan", "dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:validator", "dep:usd-point-mask"]
+module = ["ecan", "dep:dimos-module", "dep:dimos-hardware-loader", "dep:lcm-msgs", "dep:tokio", "dep:validator"]
 
 [dependencies]
 anyhow = "1"
@@ -60,13 +60,12 @@ toml = "0.8"
 tract-onnx = "0.23"
 m20-ecan = { version = "0.3.3", optional = true }
 m20-battery = { version = "0.3.3", optional = true }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3fbaff32c5dfe4f9eba1a892fccf4b849677d95", optional = true }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2", optional = true }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2", optional = true }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
 tracing = "0.1"
 validator = { version = "0.21", features = ["derive"], optional = true }
-# the USD's joints posed at the joint state, for the links on tf (dimSLAM's body mask poses the same USD with it)
-usd-point-mask = { version = "0.1", optional = true }
 
 [dev-dependencies]
 m20-ecan = "0.3.3"
@@ -102,7 +101,6 @@ dock_pose = "geometry_msgs.PoseStamped"
 dock_cmd = "std_msgs.String"
 dock_obstacle = "std_msgs.Float32"
 charge_manager_config = "std_msgs.String"
-hardware_file_request = "std_msgs.String"
 render_file_request = "std_msgs.String"
 
 [package.metadata.dimos.module.m20_controller.outputs]
@@ -118,9 +116,7 @@ body_height = "std_msgs.Float32"
 controller_report = "std_msgs.String"
 hes_status = "std_msgs.Int32"
 hardware_estop = "std_msgs.Bool"
-hardware_file_response = "files.File"
 file_info = "files.File"
-tf = "tf2_msgs.TFMessage"
 led_status = "std_msgs.UInt8MultiArray"
 
 [package.metadata.dimos.module.m20_dock_detector]

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The M20's USD as a HardwareModule provides it: hardware.usda (assets/m20.usda) and the meshes it references, read from the assets folder.
+//! The M20's USD as a viewer asks for it on render_file_request: hardware.usda (assets/m20.usda) and the meshes it references, read from the assets folder.
 
 use std::path::{Path, PathBuf};
 
