@@ -679,6 +679,11 @@ def missing_module(error: BaseException) -> str | None:
     return None
 
 
+def inherits(cls: Any, base: str) -> bool:
+    """By name, so an older checkout without that base still scans."""
+    return any(type_name(ancestor) == base for ancestor in cls.__mro__)
+
+
 def module_record(name: str, cls: Any) -> dict[str, Any]:
     from dimos.core.coordination.blueprints import BlueprintAtom
 
@@ -688,6 +693,8 @@ def module_record(name: str, cls: Any) -> dict[str, Any]:
         "name": name,
         "class": type_name(cls),
         "doc": first_line(cls),
+        "hardware": inherits(cls, "dimos.hardware.hardware_module.HardwareModule"),
+        "native": inherits(cls, "dimos.core.native_module.NativeModule"),
         "inputs": [
             {"name": stream.name, "type": stream.type.__name__}
             for stream in streams

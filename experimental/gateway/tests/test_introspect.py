@@ -32,8 +32,14 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
 from dimos.core.transport import LCMTransport, ZenohTransport
+from dimos.hardware.hardware_module import (
+    HardwareModule,
+    HardwareModuleConfig,
+    native_hardware_module,
+)
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic
 from dimos.robot import get_all_blueprints
@@ -386,3 +392,40 @@ def test_targets_apply_launch_globals_before_selecting_blueprint(
     assert "dog" not in paths
     assert settings.replay is True
     assert settings.processed_robot_ips == ("192.0.2.2",)
+
+
+class PlainNativeConfig(NativeModuleConfig):
+    executable: str = "true"
+
+
+class PlainNative(NativeModule):
+    config: PlainNativeConfig
+
+
+class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
+    executable: str = "true"
+
+
+@native_hardware_module
+class NativeCamera(NativeModule):
+    config: CameraConfig
+
+
+class PythonCamera(HardwareModule):
+    config: HardwareModuleConfig
+
+
+@pytest.mark.parametrize(
+    "cls, hardware, native",
+    [
+        (Dog, False, False),
+        (PlainNative, False, True),
+        (PythonCamera, True, False),
+        (NativeCamera, True, True),
+    ],
+)
+def test_a_module_says_whether_it_is_hardware_and_whether_it_is_native(
+    cls: type, hardware: bool, native: bool
+) -> None:
+    record = introspect.module_record(cls.__name__, cls)
+    assert (record["hardware"], record["native"]) == (hardware, native)
