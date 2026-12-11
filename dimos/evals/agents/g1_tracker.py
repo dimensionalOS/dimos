@@ -51,6 +51,9 @@ from dimos.evals.environments.g1_tracking import (
     sha256,
 )
 from dimos.evals.types import RunningEnvironment, Trajectory
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.sim2.sim import JointCommand
 
 PolicyName = Literal[
@@ -70,6 +73,23 @@ class State:
     gyro: NDArray[np.float64]
     position: NDArray[np.float64]
     velocity: NDArray[np.float64]
+
+    def odometry(self, *, ts: float, frame_id: str, child_frame_id: str) -> Odometry:
+        """Encode world pose and child-frame twist for coordinator feedback.
+
+        Native trackers take world linear velocity, but Odometry carries both
+        twist vectors in child_frame_id. The coordinator performs the inverse
+        conversion before inference; passing self.velocity directly rotates it
+        twice whenever the robot is not facing the world X axis.
+        """
+        rotation = Rotation.from_quat(self.quat, scalar_first=True)
+        return Odometry(
+            ts=ts,
+            frame_id=frame_id,
+            child_frame_id=child_frame_id,
+            pose=Pose(position=self.position, orientation=rotation.as_quat()),
+            twist=Twist(linear=rotation.inv().apply(self.velocity), angular=self.gyro),
+        )
 
 
 def read_state(

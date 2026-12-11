@@ -25,7 +25,7 @@ if importlib.util.find_spec("holosoma_inference") is None:
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
-from dimos.evals.agents.g1_tracker import read_state
+from dimos.evals.agents.g1_tracker import State, read_state
 
 
 def test_root_velocity_is_at_pelvis_origin_and_gyro_uses_link_axes():
@@ -48,3 +48,26 @@ def test_root_velocity_is_at_pelvis_origin_and_gyro_uses_link_axes():
     np.testing.assert_allclose(state.gyro, [1, 2, 3], atol=1e-14)
     np.testing.assert_allclose(state.position, [2, 3, 0.8], atol=1e-14)
     np.testing.assert_allclose(state.quat, data.qpos[3:7], atol=1e-14)
+
+
+def test_coordinator_odometry_uses_child_frame_twist_not_native_world_velocity():
+    state = State(
+        q=np.zeros(29),
+        dq=np.zeros(29),
+        quat=Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True),
+        gyro=np.array([1.0, 2.0, 3.0]),
+        position=np.array([2.0, 3.0, 0.8]),
+        velocity=np.array([-0.2, 0.3, 0.4]),
+    )
+
+    message = state.odometry(ts=12.0, frame_id="episode", child_frame_id="pelvis")
+
+    np.testing.assert_allclose(tuple(message.linear_velocity), [0.3, 0.2, 0.4], atol=1e-14)
+    np.testing.assert_allclose(tuple(message.angular_velocity), [1, 2, 3])
+    np.testing.assert_allclose(tuple(message.position), [2, 3, 0.8])
+    np.testing.assert_allclose(
+        Rotation.from_quat(tuple(message.orientation)).apply(tuple(message.linear_velocity)),
+        state.velocity,
+        atol=1e-14,
+    )
+    assert (message.ts, message.frame_id, message.child_frame_id) == (12.0, "episode", "pelvis")
