@@ -275,6 +275,7 @@ all_modules = {
     "episode-driver": "dimos.navigation.bench.driver.EpisodeDriver",
     "episode-monitor-module": "dimos.imitation.collection.episode_monitor.EpisodeMonitorModule",
     "eval-module": "dimos.evals.module.EvalModule",
+    "fiducial-detector": "dimos.perception.fiducial.detector.FiducialDetector",
     "flow-base-connection": "dimos.robot.flowbase.connection.FlowBaseConnection",
     "flow-base-coordinator": "dimos.control.blueprints.mobile.FlowBaseCoordinator",
     "front-camera": "dimos.teleop.hosted.blueprints.cloudflare.FrontCamera",
