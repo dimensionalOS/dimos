@@ -25,6 +25,7 @@ class DeployModuleRequest:
     module_id: int
     module_class: type[ModuleBase]
     kwargs: dict[str, Any]
+    zenoh_memlock_bytes: int = 0
 
 
 @dataclass(frozen=True)

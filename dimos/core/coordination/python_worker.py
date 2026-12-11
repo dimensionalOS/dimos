@@ -227,14 +227,18 @@ class PythonWorker:
         return self._worker_id
 
     @property
-    def module_names(self) -> list[str]:
-        names = []
+    def module_classes(self) -> list[type[ModuleBase]]:
+        classes = []
         for actor in self._modules.values():
             # Parent-side actors always carry their class; only copies that crossed a
             # process boundary drop it.
             assert actor._cls is not None
-            names.append(actor._cls.__name__)
-        return names
+            classes.append(actor._cls)
+        return classes
+
+    @property
+    def module_names(self) -> list[str]:
+        return [cls.__name__ for cls in self.module_classes]
 
     def reserve_slot(self) -> None:
         """Reserve a slot so _select_worker() sees the pending load."""
@@ -258,6 +262,8 @@ class PythonWorker:
         module_class: type[ModuleBase],
         global_config: GlobalConfig = global_config,
         kwargs: dict[str, Any] | None = None,
+        *,
+        zenoh_memlock_bytes: int = 0,
     ) -> Actor:
         if self._conn is None:
             raise RuntimeError("Worker process not started")
@@ -266,7 +272,12 @@ class PythonWorker:
         kwargs["g"] = global_config
         module_id = _module_ids.next()
 
-        request = DeployModuleRequest(module_id=module_id, module_class=module_class, kwargs=kwargs)
+        request = DeployModuleRequest(
+            module_id,
+            module_class,
+            kwargs,
+            max(zenoh_memlock_bytes, global_config.zenoh_memlock_bytes),
+        )
         try:
             payload = encode(request)
             with self._lock:
@@ -475,6 +486,8 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
             host_config = kwargs.get("g")
             if host_config is not None:
                 global_config.update(**host_config.model_dump())
+                host_config.set_deployment_memlock(request.zenoh_memlock_bytes)
+                global_config.set_deployment_memlock(request.zenoh_memlock_bytes)
 
             instance = module_class(**kwargs)
             state.instances[module_id] = instance

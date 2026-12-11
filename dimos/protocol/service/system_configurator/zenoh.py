@@ -25,37 +25,11 @@ import tempfile
 
 from dimos.core.global_config import global_config
 from dimos.protocol.service.system_configurator.base import SystemConfigurator
+from dimos.protocol.service.zenoh_memlock import REQUIRED_MEMLOCK_BYTES as REQUIRED_MEMLOCK_BYTES
 from dimos.utils import prompt
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-# Zenoh's transport_optimization allocates a 16 MiB data pool plus ~1.25 MiB of
-# metadata and watchdog segments per session (transport/shared_memory/
-# transport_optimization/pool_size), and each receiving process mlock()s every
-# remote peer's segments it maps. When a receiver hits RLIMIT_MEMLOCK, zenoh
-# silently drops the sample rather than falling back to TCP
-# (eclipse-zenoh/zenoh#2788). 18 MiB per local session covers the default
-# 16 MiB pool plus metadata and watchdog overhead.
-DEFAULT_SHM_POOL_BYTES = 16 * 1024 * 1024
-SHM_SEGMENT_OVERHEAD_BYTES = 2 * 1024 * 1024
-SHM_BYTES_PER_SESSION = DEFAULT_SHM_POOL_BYTES + SHM_SEGMENT_OVERHEAD_BYTES
-
-# Default floor for host configuration: 256 MiB leaves room for ~14 concurrent
-# local sessions (for example n_workers=10 plus coordinator and native modules).
-REQUIRED_MEMLOCK_BYTES = 256 * 1024 * 1024
-
-
-def required_memlock_bytes(n_workers: int, *, pool_size: int = DEFAULT_SHM_POOL_BYTES) -> int:
-    """Locked memory one process needs to map its own SHM pool plus peers.
-
-    Counts ``n_workers`` sibling workers plus the coordinator process
-    (at least 2 sessions). Each session locks ``pool_size`` plus Zenoh's
-    metadata and watchdog segments (~2 MiB).
-    """
-    sessions = max(2, n_workers + 1)
-    return sessions * (pool_size + SHM_SEGMENT_OVERHEAD_BYTES)
-
 
 # pam_limits reads this at login, so it never helps the run that writes it --
 # fix() raises the live process for that. Scoped to the invoking user rather
@@ -67,16 +41,11 @@ LIMITS_FILE = Path("/etc/security/limits.d/99-dimos-memlock.conf")
 class MemlockConfiguratorLinux(SystemConfigurator):
     """Raise RLIMIT_MEMLOCK so zenoh can lock its shared-memory pool."""
 
-    # DimOS disables Zenoh's automatic SHM transport_optimization when
-    # RLIMIT_MEMLOCK is below the multi-worker budget, so a declined fix costs
-    # throughput on same-host traffic rather than silently dropping messages.
     critical = False
 
     def __init__(self, required_bytes: int | None = None) -> None:
         self.required_bytes = (
-            max(REQUIRED_MEMLOCK_BYTES, required_memlock_bytes(global_config.n_workers))
-            if required_bytes is None
-            else required_bytes
+            global_config.zenoh_memlock_bytes if required_bytes is None else required_bytes
         )
         self.soft, self.hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
 
@@ -139,9 +108,7 @@ class MemlockConfiguratorLinux(SystemConfigurator):
         have = self.soft // 1024 // 1024
         return (
             f"Zenoh shared memory: locked-memory limit is {have}MB, below the {need}MB "
-            "needed to map all local SHM pools. Until raised, DimOS disables Zenoh's "
-            "automatic SHM transport_optimization to avoid silent drops under "
-            "RLIMIT_MEMLOCK exhaustion (eclipse-zenoh/zenoh#2788).\n"
+            "budget for the local sessions. DimOS uses socket transport until the limit is raised.\n"
             f"- This run: sudo {' '.join(self._prlimit_cmd)}\n"
             f"- Future logins: write {LIMITS_FILE} for user {self._user} "
             "(needs a re-login to take effect)"

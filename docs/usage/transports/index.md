@@ -49,9 +49,12 @@ A stock zenoh session is pinned to localhost. It listens on `tcp/127.0.0.1:0` an
 scouts for peers over loopback only, so sibling dimOS processes on this machine
 find each other and nothing on the LAN can link to them.
 
-Peers on this machine carry their data through shared memory, not the socket.
-Zenoh negotiates it per link at handshake, a remote peer keeps getting the
-payload over TCP.
+Zenoh negotiates shared memory with local peers when the session opens. On Linux,
+DimOS checks the process's soft locked-memory limit against a 256 MiB minimum
+and the estimated pools of its workers, coordinator and native modules. A session
+below that budget uses the socket for both sending and receiving. Remote peers
+continue to use TCP. When several independent stacks share a host, allow room for
+their additional publishers or set `ZENOH_SHM=false` to use sockets.
 
 Reaching off the machine is opt-in
 

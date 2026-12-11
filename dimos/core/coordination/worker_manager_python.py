@@ -21,8 +21,10 @@ from uuid import uuid4
 from dimos.core.coordination.python_worker import PythonWorker
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import ModuleBase, ModuleSpec
+from dimos.core.native_module import NativeModule
 from dimos.core.resource_monitor.logger import RESOURCE_STATS_TOPIC
 from dimos.core.rpc_client import ModuleProxyProtocol, RPCClient
+from dimos.protocol.service.zenoh_memlock import required_memlock_bytes
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
 
@@ -87,6 +89,7 @@ class WorkerManagerPython:
         if not self._started:
             self.start()
 
+        self.plan_zenoh_memlock([module_class])
         self._ensure_capacity_for_dedicated([(module_class, global_config, kwargs)])
         worker = self._select_worker(dedicated=module_class.dedicated_worker)
         return self._deploy_on(worker, (module_class, global_config, kwargs))
@@ -112,6 +115,7 @@ class WorkerManagerPython:
         worker.start_process()
         self._workers.append(worker)
         self._n_workers += 1
+        self.plan_zenoh_memlock([module_class])
         if module_class.dedicated_worker:
             worker.dedicated = True
         return self._deploy_on(worker, (module_class, global_config, kwargs))
@@ -124,7 +128,12 @@ class WorkerManagerPython:
         prefix = self._module_rpc_namespace + "/"
         alias = kwargs.get("rpc_name") or instance_name
         rpc_name = prefix + alias.removeprefix(prefix).lstrip("/")
-        actor = worker.deploy_module(module_class, global_config, {**kwargs, "rpc_name": rpc_name})
+        actor = worker.deploy_module(
+            module_class,
+            global_config,
+            {**kwargs, "rpc_name": rpc_name},
+            zenoh_memlock_bytes=self._cfg.zenoh_memlock_bytes,
+        )
         return RPCClient(actor, module_class, rpc_name, instance_name=instance_name)
 
     def undeploy(self, proxy: ModuleProxyProtocol) -> None:
@@ -160,6 +169,7 @@ class WorkerManagerPython:
         if not self._started:
             self.start()
 
+        self.plan_zenoh_memlock(cls for cls, _, _ in specs)
         self._ensure_capacity_for_dedicated(specs)
 
         # Pre-assign workers sequentially (so least-loaded accounting is
@@ -244,6 +254,29 @@ class WorkerManagerPython:
             return self._workers[-1]
         return min(candidates, key=lambda w: w.module_count)
 
+    def plan_zenoh_memlock(self, adding: Iterable[type[ModuleBase]]) -> None:
+        """Size the host check and worker sessions before any new peer opens."""
+        if self._cfg.transport != "zenoh":
+            return
+        modules = list(adding)
+        dedicated = sum(cls.dedicated_worker for cls in modules)
+        empty = (
+            sum(not w.dedicated and not w.module_count for w in self._workers)
+            if self._started
+            else self._n_workers
+        )
+        workers = max(
+            self._n_workers + max(0, dedicated - empty), 2 * self._total_dedicated(dedicated)
+        )
+        native = sum(issubclass(cls, NativeModule) for cls in modules)
+        native += sum(
+            issubclass(cls, NativeModule) for w in self._workers for cls in w.module_classes
+        )
+        self._cfg.set_deployment_memlock(required_memlock_bytes(workers, native))
+
+    def _total_dedicated(self, adding: int) -> int:
+        return sum(w.dedicated for w in self._workers) + adding
+
     def _ensure_capacity_for_dedicated(self, specs: Iterable[ModuleSpec]) -> None:
         """Grow the pool so non-dedicated workers >= dedicated workers.
 
@@ -251,13 +284,11 @@ class WorkerManagerPython:
         exceeds half the worker pool, scale up to `2 * total_dedicated` workers.
         """
         new_dedicated = sum(1 for spec in specs if spec[0].dedicated_worker)
-        already_dedicated = sum(1 for w in self._workers if w.dedicated)
-        total_dedicated = already_dedicated + new_dedicated
-        if total_dedicated == 0:
-            return
+        total_dedicated = self._total_dedicated(new_dedicated)
+        required = 2 * total_dedicated
         total_workers = len(self._workers)
-        if total_dedicated * 2 > total_workers:
-            n_to_add = total_dedicated * 2 - total_workers
+        if required > total_workers:
+            n_to_add = required - total_workers
             logger.info(
                 "Auto-scaling worker pool for dedicated modules.",
                 dedicated=total_dedicated,
