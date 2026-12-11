@@ -109,7 +109,11 @@ class G1WholeBodyConnectionConfig(ConnectionConfig):
     joint_velocity_limit: float = Field(default=JOINT_VELOCITY_LIMIT, gt=0.0, allow_inf_nan=False)
     network_interface: str = Field(default="")
     release_sport_mode: bool = True
-    publish_rate_hz: float = 500.0
+    publish_rate_hz: float = Field(default=500.0, gt=0.0, allow_inf_nan=False)
+    # DDS command refresh and feedback decoding have different timing needs.
+    # Keep the writer at firmware rate without forcing Python to deserialize
+    # and forward every LowState sample at that rate as well.
+    feedback_rate_hz: float = Field(default=500.0, gt=0.0, allow_inf_nan=False)
     frame_id: str = "g1_pelvis"
     mode_machine: int = _MODE_MACHINE_G1
     # Stiffness soft-start on taking low-level control: the first commands go
@@ -173,6 +177,7 @@ class G1WholeBodyConnection(ConnectionModule):
         self._command_thread: Thread | None = None
         self._last_feedback_tick: int | None = None
         self._targets: tuple[float, ...] | None = None
+        self._command_frames_sent = 0
         self._command_received_at = float("-inf")
         self._fault_reason: str | None = None
         # Soft-start clock, armed by the first motor command after start().
@@ -411,7 +416,7 @@ class G1WholeBodyConnection(ConnectionModule):
         )
 
     def _publish_loop(self) -> None:
-        period = 1.0 / float(self.config.publish_rate_hz)
+        period = 1.0 / self.config.feedback_rate_hz
         next_tick = time.perf_counter()
         frame_id = self.config.frame_id
 
@@ -481,6 +486,7 @@ class G1WholeBodyConnection(ConnectionModule):
             motor.kp, motor.kd, motor.tau = self.config.kp[i] * scale, self.config.kd[i], 0.0
         self._low_cmd.crc = self._crc.Crc(self._low_cmd)
         self._publisher.Write(self._low_cmd)
+        self._command_frames_sent += 1
 
     def _publish_latest_command(self, now: float) -> None:
         """Refresh DDS independently of inference; stale targets latch damping."""
@@ -540,6 +546,24 @@ class G1WholeBodyConnection(ConnectionModule):
             self._latch_fault_locked("connection halted")
             self._send_damping_locked()
 
+    @rpc
+    def command_stream_status(self) -> dict[str, Any]:
+        """DDS target-delivery diagnostics; times are local receipt ages."""
+        with self._dds_lock:
+            now = time.monotonic()
+            return {
+                "configured_rate_hz": self.config.publish_rate_hz,
+                "feedback_rate_hz": self.config.feedback_rate_hz,
+                "frames_sent": self._command_frames_sent,
+                "latest_command_age_ms": (now - self._command_received_at) * 1000
+                if math.isfinite(self._command_received_at)
+                else None,
+                "feedback_age_ms": (now - self._state_received_at) * 1000
+                if math.isfinite(self._state_received_at)
+                else None,
+                "fault_reason": self._fault_reason,
+            }
+
     def _release_sport_mode(self) -> None:
         """Loop ReleaseMode until MotionSwitcher reports no active controller.
 
@@ -562,14 +586,25 @@ class G1WholeBodyConnection(ConnectionModule):
         # CheckMode returns (status, None) - or (status, {"name": ""}) on
         # some firmwares - once nothing is active.  Treat both as "already
         # released" and return without poking ReleaseMode.
-        _status, result = msc.CheckMode()
+        status, result = msc.CheckMode()
+        if status != 0:
+            raise G1ControlError(f"Cannot verify Unitree controller ownership: CheckMode={status}")
         if not result or not result.get("name"):
             logger.info("Sport mode already released - skipping ReleaseMode")
             return
 
+        deadline = time.monotonic() + 15.0
         while result and result.get("name"):
-            msc.ReleaseMode()
-            _status, result = msc.CheckMode()
+            if time.monotonic() >= deadline:
+                raise G1ControlError("Unitree controller did not release within 15 seconds")
+            status, _ = msc.ReleaseMode()
+            if status != 0:
+                raise G1ControlError(f"Unitree controller release failed: ReleaseMode={status}")
+            status, result = msc.CheckMode()
+            if status != 0:
+                raise G1ControlError(
+                    f"Cannot confirm Unitree controller release: CheckMode={status}"
+                )
             time.sleep(1)
 
         logger.info("Sport mode released - low-level control active")

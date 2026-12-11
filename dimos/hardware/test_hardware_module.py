@@ -394,6 +394,20 @@ def test_a_static_tf_rate_of_zero_publishes_static_edges_only_on_tf_static(clock
     assert clock.slept == []
 
 
+def test_publishing_hardware_frames_does_not_subscribe_to_tf(clock, mocker):
+    arm = Arm(instance_name="left/arm")
+    wire = _Wire()
+    arm.set_transport("tf", wire)
+    subscribe = mocker.spy(wire, "subscribe")
+    try:
+        arm.publish_static_tf()
+        assert clock.stopped.wait(timeout=2.0)
+        subscribe.assert_not_called()
+        assert len(wire.sent) == 3
+    finally:
+        arm.stop()
+
+
 _LINKAGE_USD = f"""#usda 1.0
 (defaultPrim = "linkage")
 def Xform "linkage" {{
