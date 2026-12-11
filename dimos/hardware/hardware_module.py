@@ -428,7 +428,9 @@ class HardwareModule(TfModule):
 
     def publish_dynamic_tf(self) -> None:
         """Pose the moving joints publish_dynamic_tf matches (and their mimics) from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when it has a joint_state and matches any."""
-        joint_state = {**self.inputs, **self.outputs}["joint_state"]
+        joint_state = cast(
+            "In[JointState] | Out[JointState]", {**self.inputs, **self.outputs}["joint_state"]
+        )
         prefix = f"{self.namespace}/" if self.namespace else ""
         usd = self.tf_usd
         owned, _ = dynamic_tf_edges(usd, self.dynamic_tf_joint_names(self.config))
