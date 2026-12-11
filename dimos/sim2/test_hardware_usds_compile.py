@@ -21,8 +21,11 @@ pytest.importorskip("mujoco._usd", reason="this MuJoCo cannot read a USD")
 
 _REPO = Path(__file__).parents[2]
 # Every hardware USD a sim twin puts in a world: one MuJoCo refuses (a massless moving link) fails the whole world's build.
+M20_USD = "dimos/packages/m20/assets/m20.usda"
+# The M20's meshes are in Git LFS, which the regular runner does not fetch.
+needs_m20_meshes = pytest.mark.self_hosted
 HARDWARE_USDS = [
-    "dimos/packages/m20/assets/m20.usda",
+    pytest.param(M20_USD, marks=needs_m20_meshes),
     "dimos/hardware/sensors/lidar/robosense/assets/airy.usda",
     "dimos/hardware/sensors/imu/yesense/assets/yesense.usda",
     "dimos/hardware/sensors/camera/rockchip_h264/assets/rockchip_h264_cameras.usda",
@@ -69,9 +72,10 @@ def test_a_lidar_s_frame_carries_no_geometry(usd: str) -> None:
     assert model.body_geomnum[frame] == 0
 
 
+@needs_m20_meshes
 def test_the_m20_collides_only_with_its_collision_shapes() -> None:
     # Its visual meshes colliding too (faceted wheels on the floor) turned it in place at zero command.
-    model = mujoco.MjSpec.from_file(str(_REPO / HARDWARE_USDS[0])).compile()
+    model = mujoco.MjSpec.from_file(str(_REPO / M20_USD)).compile()
     colliding_meshes = [
         model.geom(g).name
         for g in range(model.ngeom)
