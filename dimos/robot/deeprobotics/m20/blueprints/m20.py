@@ -139,36 +139,21 @@ def m20_nav_stack(
     )
 
 
-def m20_relocalization(
-    lidar: str = "slam_body_points",
-    attempt_after_frames: list[str] | None = None,
-    attempt_every_sweeps: int = 1,
-) -> Blueprint:
-    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
+def m20_relocalization(lidar: str = "slam_body_points") -> Blueprint:
+    """Continuous relocalization against the premap, matching the latest scans on `lidar` (each placed by tf at its stamp)."""
     return PremapModule.blueprint(
         world_frame=WORLD_FRAME,
         map_frame="premap",
-        # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
-        relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
-        # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
+        # on 7 raw scans a right office match scores ~0.8 and the best wrong one ~0.6; fewer scans
+        # find wrong places more often, more score right ones under the threshold. One core, as all
+        # cores starved GOS's planners
+        relocalize=MID360_NAV.model_copy(
+            update={"fitness_threshold": 0.65, "min_frames": 7, "max_frames": 7, "threads": 1}
+        ),
+        # body scans placed in map (odometry), so a world -> map jump leaves the recent scans as they were
         live_cloud="lidar",
-        # match the kept live map of the scans, not the preset's window of them
-        lidar_live_map=True,
         relocalize_once=False,
         new_map=True,
-        # attempts are paced by attempt_every_sweeps (a count), not a timer
-        match_interval_s=0.0,
-        # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
-        min_local_points=2_000,
-        # coarse enough that a robot that roams the office keeps ~10k points, not ~500k (a global search in seconds, not minutes)
-        live_voxel_m=0.2,
-        match_radius_m=15.0,
-        # dimSLAM poses come about once a sweep: two sweeps of slack, so a cloud that lands before its own pose still finds the last one
-        scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
-        # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores
-        global_after_refusals=0,
-        attempt_after_frames=attempt_after_frames or [],
-        attempt_every_sweeps=attempt_every_sweeps,
     ).remappings([(PremapModule, "lidar", lidar)])
 
 
@@ -361,12 +346,8 @@ _m20_real = autoconnect(
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
     m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
-    # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
-    m20_relocalization(
-        lidar="deskewed_cloud",
-        attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
-        attempt_every_sweeps=10,
-    ),
+    # ... and relocalized on the latest of them, at most once a second
+    m20_relocalization(lidar="deskewed_cloud"),
     # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
     ChoiceAtom(
         name="M20Orchestrator",
