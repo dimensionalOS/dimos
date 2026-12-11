@@ -61,7 +61,7 @@ tract-onnx = "0.23"
 m20-ecan = { version = "0.3.3", optional = true }
 m20-battery = { version = "0.3.3", optional = true }
 dimos-module = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time"], optional = true }
 tracing = { workspace = true }
 validator = { workspace = true, features = ["derive"], optional = true }
 # the USD's joints posed at the joint state, for the links on tf (dimSLAM's body mask poses the same USD with it)
