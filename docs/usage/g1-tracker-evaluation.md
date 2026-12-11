@@ -141,6 +141,42 @@ Report baseline and root-delay runs separately to keep the conditions clear.
 Keep failed trials and infrastructure errors. Three nearby initial states on one
 motion are a narrow comparison, not a population reliability estimate.
 
+## Native policy transfer screening
+
+`TrackerSubject(policy=..., handover_to=..., handover_frame=150)` can transfer
+one recorded reference between two preloaded policies in the isolated physics
+environment. Both models load before physics starts. The incoming policy begins
+at the original motion frame, including SONIC's streamed clip index; its native
+alignment and initialization semantics are retained. Exactly one complete motor
+command is applied per physics interval. No targets or gains are blended.
+
+Use `grade_handover` on the `EvalCase`, and provide at least 50 frames after the
+transfer. In addition to the ordinary dense fidelity gates and at most 1 N of arm
+contact, the initial stationary-transfer screening limits are: target jump at
+most 0.2 rad; requested PD torque jump at most 25% of each joint's smaller absolute
+effort bound; entry joint speed at most 2 rad/s; root speed at most 0.1 m/s; and
+root angular speed at most 0.3 rad/s. These are screening thresholds, not certified
+hardware safety limits. The trace compares outgoing and incoming commands at the
+same measured q/dq, including stiffness, damping and feedforward. Requested and
+force-limited torque estimates precede actuator dynamics; they are not measured
+impact forces. The outgoing policy's same-tick continuation is recorded for
+comparison but never applied.
+
+`handover_history=cold` uses the destination's normal reset behavior.
+`handover_history=executed` is currently defined only for an HGPT destination:
+it constructs the model's complete observation history from preceding measured
+states and actually issued motor targets, converted to HGPT action units. It does
+not substitute a shadow policy's unexecuted commands or duplicate the current
+observation. `Tracker.prime_history` validates/copies this history and appends the
+fresh transfer observation on the next step. Other destinations reject this
+history mode before physics starts. The reference/plant/model hashes, history
+protocol and destination are preserved in manifests and report grouping.
+
+These cases assess native inference transfers on a common plant. They do not
+implement live coordinator switching, preserve an operator lease by themselves,
+or establish camera, Desktop, headset, contact-state or emergency-stop acceptance.
+Those requirements remain separate before exposing runtime policy choices.
+
 ## Physical placement acceptance
 
 `dimos.evals.environments.lib.placement` supplies a MuJoCo observation helper and

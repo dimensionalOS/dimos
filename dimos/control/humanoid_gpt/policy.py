@@ -106,6 +106,30 @@ class Tracker:
         self.last_action = np.zeros(29, dtype=np.float32)
         self.history: FloatArray | None = None
 
+    @staticmethod
+    def action_from_target(target: NDArray[Any]) -> FloatArray:
+        """Express an issued DDS-order position target in the trained action units."""
+        target = np.asarray(target, dtype=np.float32)
+        if target.shape != (29,) or not np.isfinite(target).all():
+            raise ValueError("Issued target requires 29 finite joint positions")
+        return np.asarray((target - DEFAULT_QPOS[7:]) / ACTION_SCALE, dtype=np.float32)
+
+    def prime_history(self, observations: NDArray[Any], previous_target: NDArray[Any]) -> None:
+        """Initialize from a complete, chronological observed control history.
+
+        The caller supplies exactly history_len observations from preceding
+        ticks. Row k contains feedback observed before command k and the target
+        issued at k-1 expressed in action units. No inference, repetition, or synthetic
+        motion is performed here. The next step appends its fresh observation.
+        Compatibility of a different controller's history requires evaluation.
+        """
+        history = np.asarray(observations, dtype=np.float32)
+        if history.shape != (self.history_len, 136) or not np.isfinite(history).all():
+            raise ValueError("Priming requires a complete finite HGPT observation history")
+        action = self.action_from_target(previous_target)
+        self.history = history.copy()
+        self.last_action = action.copy()
+
     def observation(
         self,
         q: FloatArray,
@@ -115,6 +139,8 @@ class Tracker:
         current: Reference,
         next_reference: Reference,
         root_xy: NDArray[Any] | None = None,
+        *,
+        previous_target: NDArray[Any] | None = None,
     ) -> FloatArray:
         actual = rotation(quat)
         heading = yaw(quat)
@@ -130,7 +156,9 @@ class Tracker:
                 gravity,
                 q - DEFAULT_QPOS[7:],
                 dq,
-                self.last_action,
+                self.last_action
+                if previous_target is None
+                else self.action_from_target(previous_target),
                 ref[7:] - DEFAULT_QPOS[7:],
                 ref[2:3],
                 ref_gravity,

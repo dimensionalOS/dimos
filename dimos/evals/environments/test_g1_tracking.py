@@ -141,6 +141,33 @@ def test_all_declared_gates_must_pass(metrics, mocker):
     assert tracking.grade_dense(outcome) == 1.0
 
 
+@pytest.mark.parametrize(
+    "problem", ["none", "missing", "late", "gain_jump", "contact", "nonfinite"]
+)
+def test_handover_requires_a_small_transfer_and_complete_contact_free_destination(
+    metrics, mocker, problem
+):
+    path, values = metrics
+    transfer = {key: bound / 2 for key, bound in tracking.HANDOVER_LIMITS.items()}
+    transfer["frame"] = 150
+    values.update(handover=transfer, peak_arm_contact_force_n=0.0)
+    if problem == "missing":
+        values["handover"] = None
+    elif problem == "late":
+        transfer["frame"] = 324
+    elif problem == "gain_jump":
+        transfer["requested_torque_jump_fraction"] = 0.251
+    elif problem == "contact":
+        values["peak_arm_contact_force_n"] = 1.01
+    elif problem == "nonfinite":
+        transfer["target_jump_rad"] = float("nan")
+    path.write_text(json.dumps(values))
+
+    outcome = Outcome(trajectory=mocker.Mock(), artifacts={"metrics": path})
+
+    assert tracking.grade_handover(outcome) == float(problem == "none")
+
+
 def test_corrupt_motion_download_preserves_existing_file(tmp_path, monkeypatch, mocker):
     path = tmp_path / "motion.npz"
     path.write_bytes(b"old")

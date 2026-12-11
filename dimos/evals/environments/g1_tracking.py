@@ -66,6 +66,18 @@ DENSE_LIMITS = {
     "wrist_rmse_m": 0.15,
 }
 
+# Initial stationary-transfer screening gates, declared before running a
+# candidate. Passing is not a hardware safety claim or runtime qualification.
+# Torque fractions use each joint's smaller absolute effort bound, and include
+# gain/damping changes at the same measured q/dq, before actuator dynamics.
+HANDOVER_LIMITS = {
+    "target_jump_rad": 0.2,
+    "requested_torque_jump_fraction": 0.25,
+    "entry_joint_speed_rad_s": 2.0,
+    "entry_root_speed_m_s": 0.1,
+    "entry_angular_speed_rad_s": 0.3,
+}
+
 
 def sha256(path: Path) -> str:
     with path.open("rb") as source:
@@ -343,6 +355,27 @@ def grade_dense(outcome: Outcome) -> float:
         and metrics["joint_rmse_rad"] <= DENSE_LIMITS["joint_rmse_rad"]
         and metrics["root_rmse_m"] <= DENSE_LIMITS["root_rmse_m"]
         and metrics["wrist_rmse_m"] <= DENSE_LIMITS["wrist_rmse_m"]
+    )
+
+
+def grade_handover(outcome: Outcome) -> float:
+    """Native transfer screening, additional to the full fidelity gates.
+
+    A missing transfer, short destination run, contact, or large PD discontinuity
+    cannot pass just because the robot remained upright. This is intentionally
+    separate from the live coordinator/lease/estop and operator acceptance.
+    """
+    metrics = json.loads(outcome.artifacts["metrics"].read_text())
+    transfer = metrics.get("handover")
+    return float(
+        bool(transfer)
+        and grade_dense(outcome) == 1.0
+        and metrics["frames"] - transfer["frame"] >= 50
+        and metrics["peak_arm_contact_force_n"] <= 1.0
+        and all(
+            np.isfinite(transfer[key]) and 0 <= transfer[key] <= bound
+            for key, bound in HANDOVER_LIMITS.items()
+        )
     )
 
 

@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS
+from dimos.control.humanoid_gpt.constants import ACTION_SCALE, DEFAULT_QPOS
 from dimos.control.humanoid_gpt.policy import Reference, Tracker
 
 
@@ -70,3 +70,54 @@ def test_nonfinite_policy_output_never_becomes_a_motor_target(tracker):
     ref = Reference.from_qpos(DEFAULT_QPOS)
     with pytest.raises(ValueError, match="action"):
         policy.step(DEFAULT_QPOS[7:], np.zeros(29), DEFAULT_QPOS[3:7], np.zeros(3), ref, ref)
+
+
+def test_primed_history_uses_executed_targets_and_appends_fresh_state_once(tracker):
+    policy, runtime = tracker
+    ref = Reference.from_qpos(DEFAULT_QPOS)
+    observations = np.stack(
+        [
+            policy.observation(
+                DEFAULT_QPOS[7:],
+                np.zeros(29),
+                DEFAULT_QPOS[3:7],
+                np.array([index, 0, 0]),
+                ref,
+                ref,
+                previous_target=DEFAULT_QPOS[7:] + (index / 16) * ACTION_SCALE,
+            )
+            for index in range(16)
+        ]
+    )
+    np.testing.assert_array_equal(policy.last_action, np.zeros(29))
+
+    policy.prime_history(observations, DEFAULT_QPOS[7:] + ACTION_SCALE)
+    observations[:] = 0
+    runtime.run.assert_not_called()
+    policy.step(DEFAULT_QPOS[7:], np.zeros(29), DEFAULT_QPOS[3:7], np.array([16, 0, 0]), ref, ref)
+
+    actual = runtime.run.call_args.args[1]["obs"][0]
+    np.testing.assert_array_equal(actual[:, 0], np.arange(1, 17))
+    np.testing.assert_allclose(
+        actual[:, 64:93], np.repeat((np.arange(1, 17) / 16)[:, None], 29, axis=1), atol=1e-6
+    )
+    policy.reset()
+    assert policy.history is None
+    np.testing.assert_array_equal(policy.last_action, np.zeros(29))
+
+
+@pytest.mark.parametrize("problem", ["short", "nonfinite", "bad_target"])
+def test_invalid_priming_cannot_replace_existing_history(tracker, problem):
+    policy, _ = tracker
+    history = np.ones((16, 136), dtype=np.float32)
+    policy.prime_history(history, DEFAULT_QPOS[7:])
+    invalid = history[:15] if problem == "short" else history.copy()
+    if problem == "nonfinite":
+        invalid[0, 0] = np.nan
+    target = np.full(29, np.nan) if problem == "bad_target" else DEFAULT_QPOS[7:]
+
+    with pytest.raises(ValueError):
+        policy.prime_history(invalid, target)
+
+    np.testing.assert_array_equal(policy.history, history)
+    np.testing.assert_array_equal(policy.last_action, np.zeros(29))

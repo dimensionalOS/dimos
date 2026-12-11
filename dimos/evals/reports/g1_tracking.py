@@ -77,6 +77,7 @@ def comparison_conditions(row: dict[str, Any]) -> dict[str, Any]:
             "history",
             "reference_velocity",
             "motion_provenance",
+            "handover",
         )
     }
     conditions["config"] = {

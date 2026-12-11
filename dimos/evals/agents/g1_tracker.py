@@ -15,6 +15,8 @@
 """Whole-body policies as EvalSubjects, evaluated on matched dense references."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -25,6 +27,7 @@ from holosoma_inference.tracking.reference import ReferenceMotion
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma import models as holosoma_models
@@ -47,6 +50,7 @@ from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_tracking import (
     DENSE_LIMITS,
+    HANDOVER_LIMITS,
     TrackingEnvironment,
     TrackingRun,
     sha256,
@@ -67,6 +71,9 @@ ReferenceMode = Literal["dense", "three_point"]
 class TrackerSubjectConfig(SubjectConfig):
     policy: PolicyName = "holosoma_local"
     reference_mode: ReferenceMode = "dense"
+    handover_to: PolicyName | None = None
+    handover_frame: int = Field(default=150, gt=0)
+    handover_history: Literal["cold", "executed"] = "cold"
 
 
 def validate_reference_mode(policy: PolicyName, mode: ReferenceMode) -> None:
@@ -135,13 +142,80 @@ class Policy:
     step: Callable[[int, State, State], MotorTargets]
     close: Callable[[], None]
     manifest: dict[str, Any]
+    prime: Callable[[list[State], list[MotorTargets]], int] | None = None
+
+
+def command_transfer(
+    previous: MotorTargets,
+    incoming: MotorTargets,
+    continuation: MotorTargets,
+    state: State,
+    model: mujoco.MjModel,
+) -> dict[str, Any]:
+    """Compare complete PD commands at one measured state, including gain changes.
+
+    These are instantaneous requested torques and joint-force-limited estimates,
+    before the plant's actuator dynamics. They are not measured impact forces.
+    The outgoing policy's same-tick continuation is diagnostic only and never
+    written to the plant. No actions or gains are blended.
+    """
+    joints = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
+    bounds = model.jnt_actfrcrange[joints]
+    if not np.all(model.jnt_actfrclimited[joints]) or not np.all(
+        (bounds[:, 0] < 0) & (bounds[:, 1] > 0) & np.isfinite(bounds).all(axis=1)
+    ):
+        raise ValueError("Handover comparison requires declared bidirectional joint effort limits")
+    scale = np.minimum(-bounds[:, 0], bounds[:, 1])
+
+    def motor(command: MotorTargets) -> dict[str, Any]:
+        requested = (
+            command.kp * (command.q - state.q) + command.kd * (command.dq - state.dq) + command.tau
+        )
+        return {
+            "q": command.q.tolist(),
+            "dq": command.dq.tolist(),
+            "tau": command.tau.tolist(),
+            "kp": command.kp.tolist(),
+            "kd": command.kd.tolist(),
+            "requested_torque": requested.tolist(),
+            "limited_torque_estimate": np.clip(requested, *bounds.T).tolist(),
+        }
+
+    old, new, continued = motor(previous), motor(incoming), motor(continuation)
+    requested_jump = np.asarray(new["requested_torque"]) - old["requested_torque"]
+    limited_jump = np.asarray(new["limited_torque_estimate"]) - old["limited_torque_estimate"]
+    return {
+        "previous": old,
+        "incoming": new,
+        "source_continuation": continued,
+        "joint_effort_bounds": bounds.tolist(),
+        "target_jump_rad": float(np.max(np.abs(incoming.q - previous.q))),
+        "requested_torque_jump_nm": float(np.max(np.abs(requested_jump))),
+        "requested_torque_jump_fraction": float(np.max(np.abs(requested_jump) / scale)),
+        "limited_torque_jump_fraction": float(np.max(np.abs(limited_jump) / scale)),
+        "source_continuation_target_jump_rad": float(np.max(np.abs(continuation.q - previous.q))),
+        "source_continuation_torque_jump_fraction": float(
+            np.max(
+                np.abs(np.asarray(continued["requested_torque"]) - old["requested_torque"]) / scale
+            )
+        ),
+        "entry_joint_speed_rad_s": float(np.max(np.abs(state.dq))),
+        "entry_root_speed_m_s": float(np.linalg.norm(state.velocity)),
+        "entry_angular_speed_rad_s": float(np.linalg.norm(state.gyro)),
+    }
 
 
 def load_policy(
-    name: PolicyName, env: TrackingRun, *, reference_mode: ReferenceMode = "dense"
+    name: PolicyName,
+    env: TrackingRun,
+    *,
+    reference_mode: ReferenceMode = "dense",
+    start_frame: int = 0,
 ) -> Policy:
     validate_reference_mode(name, reference_mode)
     motion = env.motion
+    if not 0 <= start_frame < len(motion.joints):
+        raise ValueError("Policy start must lie within the declared reference")
     zeros = np.zeros(29)
     if name.startswith("holosoma_"):
         variant = cast("holosoma_models.Variant", name.removeprefix("holosoma_"))
@@ -171,7 +245,7 @@ def load_policy(
                 state.dq,
                 root.quat,
                 state.gyro,
-                elapsed_seconds=frame * 0.02,
+                elapsed_seconds=(frame - start_frame) * 0.02,
                 root=RootState(root.position, root.velocity) if variant != "local" else None,
                 keypoints=kinematics.world(state.q, root.position, root.quat)
                 if kinematics is not None
@@ -214,6 +288,31 @@ def load_policy(
                 BASE_KDs.astype(np.float64),
             )
 
+        def prime_hgpt(states: list[State], issued: list[MotorTargets]) -> int:
+            # states includes the current transfer tick; issued ends at the
+            # preceding tick. Each historical observation sees its own prior
+            # actually-issued command, not the output of a shadow controller.
+            frame = len(issued)
+            if len(states) != frame + 1 or frame <= hgpt.history_len:
+                raise ValueError("Not enough executed state/command history to prime HGPT")
+            observations = []
+            for index in range(frame - hgpt.history_len, frame):
+                sample = states[index]
+                observations.append(
+                    hgpt.observation(
+                        sample.q.astype(np.float32),
+                        sample.dq.astype(np.float32),
+                        sample.quat,
+                        sample.gyro.astype(np.float32),
+                        Reference.from_qpos(motion.qpos(index), motion.qpos(index - 1)),
+                        Reference.from_qpos(motion.qpos(index + 1), motion.qpos(index)),
+                        sample.position[:2],
+                        previous_target=issued[index - 1].q,
+                    )
+                )
+            hgpt.prime_history(np.stack(observations), issued[-1].q)
+            return hgpt.history_len
+
         return Policy(
             hgpt_step,
             lambda: None,
@@ -223,6 +322,7 @@ def load_policy(
                 "history": "repeat_first",
                 "reference": "matched dense poses; no HGPT clip low-pass filtering",
             },
+            prime_hgpt,
         )
     directory = sonic_models.sonic_model_directory()
     sonic_models.setup_models(directory, check=True, motions=False)
@@ -235,13 +335,13 @@ def load_policy(
     pelvis = motion.body_names.index("pelvis")
     sonic.play_clip(
         StreamedMotion(
-            joint_pos=motion.joints[:, ONNX_TO_DDS].astype(np.float32),
-            joint_vel=motion.velocities[:, ONNX_TO_DDS].astype(np.float32),
-            root_quat=motion.orientations[:, pelvis].astype(np.float32),
+            joint_pos=motion.joints[start_frame:, ONNX_TO_DDS].astype(np.float32),
+            joint_vel=motion.velocities[start_frame:, ONNX_TO_DDS].astype(np.float32),
+            root_quat=motion.orientations[start_frame:, pelvis].astype(np.float32),
             smpl_joints=None,
             smpl_pose=None,
             encode_mode=0,
-            timesteps=len(motion.joints),
+            timesteps=len(motion.joints) - start_frame,
         )
     )
 
@@ -278,6 +378,16 @@ class TrackerSubject(EvalSubject):
         validate_reference_mode(self.config.policy, self.config.reference_mode)
         if not isinstance(environment, TrackingEnvironment):
             raise TypeError("TrackerSubject requires the isolated tracking environment")
+        if self.config.handover_history == "executed" and self.config.handover_to != "humanoid_gpt":
+            raise ValueError("Executed-history initialization is currently defined only for HGPT")
+        if self.config.handover_to is not None:
+            validate_reference_mode(self.config.handover_to, self.config.reference_mode)
+            if self.config.handover_to == self.config.policy:
+                raise ValueError("A handover requires different source and destination policies")
+            if self.config.handover_frame >= environment.config.frames - 1:
+                raise ValueError("A handover requires source and destination physics frames")
+            if environment.config.root_delay_frames:
+                raise ValueError("Qualify handover with fresh root feedback before adding delay")
         if environment.config.root_delay_frames and self.config.policy not in (
             "holosoma_global_mocap",
             "holosoma_global_superodom",
@@ -293,8 +403,18 @@ class TrackerSubject(EvalSubject):
         steps = round(0.02 / model.opt.timestep)
         if not np.isclose(steps * model.opt.timestep, 0.02):
             raise ValueError("Physics timestep must divide the policy interval")
-        policy = load_policy(self.config.policy, env, reference_mode=self.config.reference_mode)
-        try:
+        with ExitStack() as resources:
+            policy = load_policy(self.config.policy, env, reference_mode=self.config.reference_mode)
+            resources.callback(policy.close)
+            candidate = None
+            if self.config.handover_to is not None:
+                candidate = load_policy(
+                    self.config.handover_to,
+                    env,
+                    reference_mode=self.config.reference_mode,
+                    start_frame=self.config.handover_frame,
+                )
+                resources.callback(candidate.close)
             manifest = json.loads(env.artifacts["manifest"].read_text())
             manifest.update(policy.manifest)
             manifest["reference_mode"] = self.config.reference_mode
@@ -302,11 +422,24 @@ class TrackerSubject(EvalSubject):
                 f"matched robot-motion fidelity with {self.config.reference_mode} input; "
                 "not live controls/cameras or tote success"
             )
+            if candidate is not None:
+                manifest["policy"] = f"{self.config.policy} -> {self.config.handover_to}"
+                manifest["handover"] = {
+                    "frame": self.config.handover_frame,
+                    "destination": candidate.manifest,
+                    "history": self.config.handover_history,
+                    "reference": "continuous original frame index; destination native alignment",
+                    "model_loading": "both policies loaded before any physics advances",
+                    "scope": "offline native inference transfer, not coordinator or operator acceptance",
+                    "limits": HANDOVER_LIMITS,
+                }
             env.artifacts["manifest"].write_text(json.dumps(manifest, indent=2) + "\n")
             trace = env.store.stream("tracking", dict, codec="pickle")
             rows, history = [], []
+            issued: list[MotorTargets] = []
             failure = None
-            previous = None
+            previous: MotorTargets | None = None
+            handover = None
             deadline = time.perf_counter() + timeout_s
             reference_ids = [env.motion.body_names.index(n) for n in KEYPOINT_NAMES]
             for frame in range(env.settings.frames):
@@ -317,8 +450,30 @@ class TrackerSubject(EvalSubject):
                 history.append(state)
                 sampled_root = history[max(0, frame - env.settings.root_delay_frames)]
                 started = time.perf_counter()
-                command = policy.step(frame, state, sampled_root)
+                primed_frames = 0
+                if (
+                    candidate is not None
+                    and frame == self.config.handover_frame
+                    and self.config.handover_history == "executed"
+                ):
+                    if candidate.prime is None:
+                        raise ValueError("Destination cannot consume executed history")
+                    primed_frames = candidate.prime(history, issued)
+                owner = policy
+                if candidate is not None and frame >= self.config.handover_frame:
+                    owner = candidate
+                command = owner.step(frame, state, sampled_root)
                 inference_ms = (time.perf_counter() - started) * 1000
+                if candidate is not None and frame == self.config.handover_frame:
+                    if previous is None:
+                        raise RuntimeError("Handover has no outgoing motor command")
+                    continuation = policy.step(frame, state, sampled_root)
+                    handover = command_transfer(previous, command, continuation, state, model)
+                    handover["frame"] = frame
+                    handover["source"] = self.config.policy
+                    handover["destination"] = self.config.handover_to
+                    handover["history"] = self.config.handover_history
+                    handover["primed_frames"] = primed_frames
                 actual = data.xpos[list(env.body_ids)].copy()
                 desired = env.motion.positions[frame, reference_ids]
                 actual_rotations = Rotation.from_quat(
@@ -352,6 +507,12 @@ class TrackerSubject(EvalSubject):
                     "world_orientations": data.xquat[list(env.body_ids)].tolist(),
                     "reference_keypoints": desired.tolist(),
                     "target": command.q.tolist(),
+                    "target_velocity": command.dq.tolist(),
+                    "feedforward_effort": command.tau.tolist(),
+                    "active_policy": self.config.handover_to
+                    if owner is candidate
+                    else self.config.policy,
+                    "handover": handover if frame == self.config.handover_frame else None,
                     "contacts": contacts,
                     "arm_contact_force_n": max(
                         (item["normal_force_n"] for item in contacts), default=0.0
@@ -359,7 +520,7 @@ class TrackerSubject(EvalSubject):
                     "kp": command.kp.tolist(),
                     "kd": command.kd.tolist(),
                     "inference_ms": inference_ms,
-                    "action_jump_rad": float(np.max(np.abs(command.q - previous)))
+                    "action_jump_rad": float(np.max(np.abs(command.q - previous.q)))
                     if previous is not None
                     else 0.0,
                     "joint_error_sq": float(np.mean((state.q - env.motion.joints[frame]) ** 2)),
@@ -375,7 +536,8 @@ class TrackerSubject(EvalSubject):
                 }
                 trace.append(row, ts=frame * 0.02)
                 rows.append(row)
-                previous = command.q.copy()
+                previous = deepcopy(command)
+                issued.append(previous)
                 if state.position[2] < DENSE_LIMITS["pelvis_height_min_m"]:
                     failure = "pelvis below minimum height"
                 elif np.max(np.abs(state.dq)) > DENSE_LIMITS["joint_velocity_max_rad_s"]:
@@ -402,6 +564,7 @@ class TrackerSubject(EvalSubject):
             metrics = {
                 "policy": self.config.policy,
                 "reference_mode": self.config.reference_mode,
+                "handover": handover,
                 "failure": failure,
                 "frames": len(rows),
                 "required_frames": env.settings.frames,
@@ -432,5 +595,3 @@ class TrackerSubject(EvalSubject):
                 response=env.artifacts["metrics"],
             )
             return trajectory.build("answer")
-        finally:
-            policy.close()

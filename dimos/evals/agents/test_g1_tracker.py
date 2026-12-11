@@ -25,8 +25,18 @@ if importlib.util.find_spec("holosoma_inference") is None:
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
-from dimos.evals.agents.g1_tracker import State, TrackerSubject, read_state
-from dimos.evals.environments.g1_tracking import TrackingEnvironment
+from dimos.control.holosoma.policy import JOINT_NAMES, MotorTargets
+from dimos.control.sonic import models as sonic_models
+from dimos.control.sonic.sonic_pipeline import ONNX_TO_DDS
+from dimos.evals.agents import g1_tracker
+from dimos.evals.agents.g1_tracker import (
+    Policy,
+    State,
+    TrackerSubject,
+    command_transfer,
+    read_state,
+)
+from dimos.evals.environments.g1_tracking import DenseMotion, TrackingEnvironment, TrackingRun
 
 
 def test_root_velocity_is_at_pelvis_origin_and_gyro_uses_link_axes():
@@ -80,5 +90,95 @@ def test_sparse_comparison_rejects_unsupported_policy_before_environment_start(p
     try:
         with pytest.raises(ValueError, match="require a Holosoma Global subject"):
             TrackerSubject(policy=policy, reference_mode="three_point").preflight(environment)
+    finally:
+        environment.stop()
+
+
+@pytest.fixture
+def transfer_plant():
+    bodies = "".join(
+        f'<body><joint name="main/{name}" actuatorfrcrange="-10 10"/>'
+        '<geom type="sphere" size="0.01" mass="1"/></body>'
+        for name in JOINT_NAMES
+    )
+    return mujoco.MjModel.from_xml_string(f"<mujoco><worldbody>{bodies}</worldbody></mujoco>")
+
+
+def test_transfer_detects_gain_and_damping_jump_even_when_position_target_is_unchanged(
+    transfer_plant,
+):
+    state = State(
+        np.zeros(29), np.ones(29), np.array([1.0, 0, 0, 0]), np.zeros(3), np.zeros(3), np.zeros(3)
+    )
+    old = MotorTargets(np.ones(29), np.zeros(29), np.zeros(29), np.full(29, 10.0), np.full(29, 2.0))
+    new = MotorTargets(np.ones(29), np.zeros(29), np.zeros(29), np.full(29, 30.0), np.full(29, 3.0))
+
+    result = command_transfer(old, new, old, state, transfer_plant)
+
+    assert result["target_jump_rad"] == 0
+    assert result["previous"]["requested_torque"] == [8.0] * 29
+    assert result["incoming"]["requested_torque"] == [27.0] * 29
+    assert result["requested_torque_jump_fraction"] == 1.9
+    assert result["limited_torque_jump_fraction"] == 0.2
+    assert result["source_continuation_torque_jump_fraction"] == 0
+
+
+def test_preloaded_sonic_candidate_starts_at_transfer_reference_not_clip_beginning(
+    tmp_path, mocker
+):
+    joints = np.arange(145).reshape(5, 29).astype(float)
+    rotations = np.tile([1.0, 0, 0, 0], (5, 1, 1))
+    motion = DenseMotion(
+        tmp_path / "unused.npz", joints, joints + 1, np.zeros((5, 1, 3)), rotations, ("pelvis",)
+    )
+    env = mocker.Mock(spec=TrackingRun, motion=motion)
+    mocker.patch.object(sonic_models, "setup_models")
+    mocker.patch.object(sonic_models, "sonic_model_directory", return_value=tmp_path)
+    mocker.patch.object(sonic_models, "MODEL_FILES", [])
+    pipeline = mocker.patch.object(g1_tracker, "SonicPipeline").return_value
+
+    policy = g1_tracker.load_policy("sonic", env, start_frame=2)
+    try:
+        clip = pipeline.play_clip.call_args.args[0]
+        np.testing.assert_array_equal(clip.joint_pos, joints[2:, ONNX_TO_DDS])
+        np.testing.assert_array_equal(clip.joint_vel, (joints + 1)[2:, ONNX_TO_DDS])
+        assert clip.timesteps == 3
+    finally:
+        policy.close()
+    pipeline.close.assert_called_once_with()
+
+
+def test_failed_candidate_loading_closes_source_without_advancing_physics(tmp_path, mocker):
+    env = mocker.Mock(spec=TrackingRun, backend=mocker.Mock())
+    env.backend.model.opt.timestep = 0.001
+    source = Policy(mocker.Mock(), mocker.Mock(), {})
+    load = mocker.patch.object(
+        g1_tracker, "load_policy", side_effect=[source, ValueError("bad model")]
+    )
+
+    with pytest.raises(ValueError, match="bad model"):
+        TrackerSubject(policy="sonic", handover_to="holosoma_local").run(
+            "", env, tmp_path, timeout_s=10
+        )
+
+    assert load.call_count == 2
+    source.close.assert_called_once_with()
+    source.step.assert_not_called()
+    env.backend.advance.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "options,reason",
+    [
+        ({"handover_to": "sonic"}, "different source"),
+        ({"handover_to": "holosoma_local", "handover_frame": 324}, "physics frames"),
+        ({"handover_to": "holosoma_local", "handover_history": "executed"}, "only for HGPT"),
+    ],
+)
+def test_invalid_transfer_is_rejected_before_loading_models(options, reason):
+    environment = TrackingEnvironment()
+    try:
+        with pytest.raises(ValueError, match=reason):
+            TrackerSubject(policy="sonic", **options).preflight(environment)
     finally:
         environment.stop()
