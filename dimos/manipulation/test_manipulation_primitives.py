@@ -15,12 +15,14 @@
 """Behavior tests for the primitive manipulation RPCs and skill adapter."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, call
 
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.manipulation.manipulation_module import HELD, TARGET
 from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
@@ -28,6 +30,7 @@ from dimos.manipulation.manipulation_spec import (
     ExecutionResult,
     ExecutionStatus,
     ManipulationSpec,
+    ObjectBox,
     PlanningGroupInfo,
     PlanResult,
     PlanStatus,
@@ -37,13 +40,18 @@ from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.enums import PlanningStatus
 from dimos.manipulation.planning.spec.models import GeneratedPlan
+from dimos.manipulation.planning.spec.validation import prepare_robot_model
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.dual_openyam.config import dual_openyam_model_config
 from dimos.robot.manipulators.openyam.config import make_openyam_model_config
+from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
 
 
 def _model(
@@ -107,7 +115,7 @@ def test_move_linear_uses_world_relative_target_and_default_speed(
     assert relative.translation.x == pytest.approx(0.02)
     assert relative.translation.y == pytest.approx(0.0)
     assert relative.translation.z == pytest.approx(-0.01)
-    assert generate.call_args.kwargs["check_collision"] is False
+    assert generate.call_args.kwargs["check_collision"] is True
     assert generate.call_args.kwargs["speed_scale"] == pytest.approx(0.5)
     execute.assert_called_once_with(blocking=False, timeout=None, plan_id=generated.plan_id)
 
@@ -184,6 +192,123 @@ def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factor
 
     assert module.get_state().groups["manipulator"].gripper_position == pytest.approx(0.4)
     coordinator.task_invoke.assert_called_once_with("openyam_gripper", "get_normalized", {})
+
+
+def test_attach_at_a_group_tip_allows_that_groups_hand(module_factory) -> None:
+    module = module_factory()
+    model = make_xarm7_model_config(add_gripper=True)
+    model.planning_groups = [
+        replace(group, joint_names=group.joint_names[::-1]) for group in model.planning_groups
+    ]
+    _set_groups(module, model)
+    module._world_monitor.get_prepared_model.return_value = prepare_robot_model(model)
+
+    module.attach_obstacle("held", "link_tcp")
+    module.attach_obstacle("held", "link7")
+    module.attach_obstacle("held", "link_tcp", [])
+
+    hand, not_a_tip, explicit = (
+        call.args[2] for call in module._world_monitor.attach_obstacle.call_args_list
+    )
+    assert {"link_tcp", "left_finger", "right_finger"} <= set(hand)
+    assert not {"link7", "link_base"} & set(hand)
+    assert not_a_tip == [] and explicit == []
+
+
+BLOCK = ObjectBox((0.5, 0.1, 0.14), (0.04, 0.04, 0.04), surface_top=0.12)
+
+
+def _gripping(module_factory, attached: object = True):
+    """A module with both voxel map filters and the tool tip 2 cm over BLOCK's centre,
+    pointing down: turned half round x."""
+    module = module_factory()
+    _set_groups(module, make_xarm7_model_config(add_gripper=True))
+    module.config.gripper_tasks = {"manipulator": "arm_gripper"}
+    module._box_filter, module._riding = MagicMock(), MagicMock()
+    module._world_monitor.get_link_pose.return_value = PoseStamped(
+        position=Vector3(0.5, 0.1, 0.16), orientation=Quaternion(1.0, 0.0, 0.0, 0.0)
+    )
+    module._world_monitor.add_obstacle.return_value = HELD
+    module._world_monitor.attach_obstacle.side_effect = [attached]
+    return module
+
+
+def test_ignore_object_cuts_one_box_round_the_object(module_factory) -> None:
+    module = _gripping(module_factory)
+
+    assert module.ignore_object(BLOCK).startswith("object left out of the planner's map")
+    name, pose, size = module._box_filter.set_box.call_args.args
+    assert name == TARGET
+    assert size.to_tuple() == pytest.approx((0.08, 0.08, 0.06))
+    assert pose.position.z == pytest.approx(0.15)
+
+    module.ignore_object(ObjectBox(BLOCK.center, BLOCK.size))
+    assert module._box_filter.set_box.call_args.args[2].to_tuple() == pytest.approx((0.08,) * 3)
+
+
+def test_hold_object_rides_the_object_on_the_tool_tip(module_factory) -> None:
+    module = _gripping(module_factory)
+
+    answer = module.hold_object(BLOCK)
+
+    assert answer == (
+        "holding the object: it rides on link_tcp, out of the map; "
+        "the planner keeps it clear of obstacles"
+    )
+    held = module._world_monitor.add_obstacle.call_args.args[0]
+    assert (held.name, held.pose.position.z) == (HELD, pytest.approx(0.145))
+    assert held.dimensions == pytest.approx((0.04, 0.04, 0.03))
+    assert module._world_monitor.attach_obstacle.call_args.args[:2] == (HELD, "link_tcp")
+    name, pose, size, frame = module._riding.ride_box.call_args.args
+    assert (name, frame) == (HELD, "link_tcp")
+    assert size.to_tuple() == pytest.approx((0.10, 0.10, 0.07))
+    assert [pose.position.x, pose.position.y, pose.position.z] == pytest.approx(
+        [0.0, 0.0, 0.005], abs=1e-6
+    )
+    assert module._box_filter.set_box.call_args.args[0] == TARGET
+
+
+def test_hold_object_without_a_surface_says_only_the_top_is_checked(module_factory) -> None:
+    module = _gripping(module_factory)
+
+    answer = module.hold_object(ObjectBox(BLOCK.center, BLOCK.size))
+
+    assert answer.endswith("no surface under it, so the planner checks only its top")
+
+
+@pytest.mark.parametrize("attached", [False, RuntimeError("No live joint state yet")])
+def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(
+    module_factory, attached: object
+) -> None:
+    module = _gripping(module_factory, attached)
+
+    answer = module.hold_object(BLOCK)
+
+    assert answer.endswith("the planner does not check it, so lift it clear before moving sideways")
+    assert module._world_monitor.remove_obstacle.call_args_list == [call(HELD), call(HELD)]
+    module._riding.ride_box.assert_called_once()
+
+
+def test_release_object_lets_the_held_and_ignored_boxes_go(module_factory) -> None:
+    module = _gripping(module_factory)
+    module._world_monitor.remove_obstacle.return_value = False
+    module._riding.drop_box.return_value = False
+    module._box_filter.clear_box.return_value = False
+
+    assert module.release_object() == "nothing held or ignored"
+    module._world_monitor.remove_obstacle.return_value = True
+    assert module.release_object() == "released"
+    module._riding.drop_box.assert_called_with(HELD)
+    module._world_monitor.remove_obstacle.assert_called_with(HELD)
+    module._box_filter.clear_box.assert_called_with(TARGET)
+
+
+def test_holding_needs_the_filters_and_one_gripper(module_factory) -> None:
+    module = module_factory()
+    _set_groups(module, _model())
+    assert "needs a motion planner" in module.hold_object(BLOCK)
+    module._box_filter, module._riding = MagicMock(), MagicMock()
+    assert "exactly one arm with a gripper" in module.hold_object(BLOCK)
 
 
 def test_multiple_grippers_route_commands_and_feedback_by_group(module_factory) -> None:

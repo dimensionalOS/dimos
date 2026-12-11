@@ -14,10 +14,11 @@
 
 """Plain Damiao robot data: motors, buses, grippers and the two models.
 
-Nothing here imports the DimOS control stack. A robot is a description of
-what is on the wire (motor type, address and firmware profile), how it should
-be driven (gains, gripper settings) and which URDFs describe it, so a
-deployment can be reviewed without reading any motor code.
+Nothing here imports the DimOS control stack beyond the plain MIT joint data.
+A robot is a description of what is on the wire (motor type, address and
+firmware profile), how it should be driven (gains, gripper settings) and which
+URDFs describe it, so a deployment can be reviewed without reading any motor
+code. It is a :class:`~dimos.control.mit.robot.MitRobot`.
 """
 
 from __future__ import annotations
@@ -25,7 +26,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from dimos.control.mit.robot import MitJoint
 from dimos.robot.assets.model import RobotModel
+
+#: Torque range of the stock Damiao MIT frames by motor type (the driver's T_MAX).
+DAMIAO_STOCK_TORQUE_LIMIT_NM: dict[str, float] = {"DM4310": 10.0, "DM4340": 28.0, "DM8009": 54.0}
+#: Rated continuous torque by motor type, from the Damiao datasheets: what a pose may hold.
+DAMIAO_CONTINUOUS_TORQUE_NM: dict[str, float] = {"DM4310": 3.0, "DM4340": 9.0, "DM8009": 20.0}
+#: Width of the torque field of a Damiao MIT frame (protocol): its resolution is 2 T_MAX / 4095.
+MIT_TORQUE_BITS = 12
 
 GripperOpening = Literal["increasing_position", "decreasing_position"]
 OpenAt = Literal["lower", "upper"]
@@ -127,6 +136,9 @@ class DamiaoRobot:
             stiffness while teaching, by native gripper name.
         home_joints: The canonical arm posture a simulator starts from; the
             grippers start closed.
+        name: The robot's name in its arms' calibration ids, e.g.
+            "dual_openyam"; see :meth:`arm_ids`. Empty for a robot that is
+            never calibrated, such as a test rig.
     """
 
     buses: list[DamiaoBus]
@@ -138,6 +150,7 @@ class DamiaoRobot:
     teach_kd: list[float] | None = None
     passive_grippers: frozenset[str] = frozenset()
     home_joints: list[float] | None = None
+    name: str = ""
 
     def __post_init__(self) -> None:
         if not self.buses:
@@ -195,6 +208,47 @@ class DamiaoRobot:
         """Gripper joint names keyed by their native group name."""
         return {gripper.name: gripper.joint for gripper in self.grippers}
 
+    def arm_ids(self) -> list[str]:
+        """Each bus's calibration arm id, in bus order; none for an unnamed robot.
+
+        A single-bus robot's arm is ``name``; on several buses each arm is
+        ``f"{name}/{arm}"``, where ``arm`` is the bus name without its "_arm"
+        suffix, e.g. "dual_openyam/left" for the bus "left_arm". These are the
+        ids the calibration tools save under.
+        """
+        if not self.name:
+            return []
+        if len(self.buses) == 1:
+            return [self.name]
+        return [f"{self.name}/{bus.name.removesuffix('_arm') or bus.name}" for bus in self.buses]
+
+    def mit_joints(self) -> list[MitJoint]:
+        """Each arm motor's MIT frame and default gains, in joint order.
+
+        A motor of unknown type with no custom profile raises ``ValueError``.
+        Its rated torque is its stock frame's range; a custom profile, which
+        names no type, gets the smallest stock range.
+        """
+        fallback = min(DAMIAO_STOCK_TORQUE_LIMIT_NM.values())
+        joints = []
+        for bus in self.buses:
+            for motor, kp, kd in zip(bus.arm, bus.kp, bus.kd, strict=True):
+                limit = motor_torque_limit_nm(motor)
+                joints.append(
+                    MitJoint(
+                        name=motor.name,
+                        kp=float(kp),
+                        kd=float(kd),
+                        torque_limit_nm=limit,
+                        torque_resolution_nm=2.0 * limit / (2**MIT_TORQUE_BITS - 1),
+                        rated_torque_nm=fallback
+                        if motor.profile is not None
+                        else DAMIAO_STOCK_TORQUE_LIMIT_NM.get(motor.type, fallback),
+                        continuous_torque_nm=DAMIAO_CONTINUOUS_TORQUE_NM.get(motor.type),
+                    )
+                )
+        return joints
+
     def gripper_travel(self) -> dict[str, tuple[float, float]]:
         """Each gripper joint's (closed, open) positions, from its URDF range in ``model``.
 
@@ -214,3 +268,14 @@ class DamiaoRobot:
             else:
                 travel[gripper.joint] = (joint.lower, joint.upper)
         return travel
+
+
+def motor_torque_limit_nm(motor: DamiaoMotor) -> float:
+    """The torque range a Damiao motor's MIT frames encode: its profile's ``t_max``, else stock."""
+    if motor.profile is not None:
+        return float(motor.profile.t_max)
+    if motor.type not in DAMIAO_STOCK_TORQUE_LIMIT_NM:
+        raise ValueError(
+            f"no torque limit known for Damiao motor type {motor.type!r} ({motor.name})"
+        )
+    return DAMIAO_STOCK_TORQUE_LIMIT_NM[motor.type]

@@ -1,0 +1,2 @@
+- During setup, read and update the [deployment guide](references/deployment.md) with the startup procedure, calibration checks, and open issues you discover.
+- When asked to compare or improve a policy, use the `autoresearch` skill if it is available. Record the deployment’s success criterion and a link to the trial evidence in the deployment guide.

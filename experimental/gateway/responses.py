@@ -116,6 +116,53 @@ BlueprintModule = TypedDict(
 with_config(CONFIG)(BlueprintModule)
 
 
+ChoiceModule = TypedDict("ChoiceModule", {"name": str, "class": str, "module": str})
+"""A module instance an option (or the blueprint itself) adds: its name in the blueprint, class and registry name."""
+with_config(CONFIG)(ChoiceModule)
+
+
+class ChoiceOption(Body):
+    """One option of a choice: the modules it adds, and the choices that apply only while it's picked."""
+
+    value: str
+    label: str
+    description: str | None
+    modules: list[ChoiceModule]
+    choices: list[Choice]
+
+
+class Choice(Body):
+    """A ChoiceAtom (dimos run --choice <id>=<value>), with annotations.yaml's labels; display: checkbox for off/on, buttons for 2-4 options, dropdown for more, unless annotations.yaml says otherwise."""
+
+    id: str
+    label: str
+    description: str | None
+    display: Literal["checkbox", "buttons", "dropdown"]
+    default: str | None
+    options: list[ChoiceOption]
+
+
+GraphModule = TypedDict(
+    "GraphModule",
+    {
+        "name": str,
+        "class": str,
+        "module": str,
+        "streams": list[Stream],
+    },
+)
+"""A module of a resolved graph."""
+with_config(CONFIG)(GraphModule)
+
+
+class BlueprintGraph(Body):
+    """The modules some picks resolve to (picks: every active choice's option)."""
+
+    name: str
+    picks: dict[str, str]
+    modules: list[GraphModule]
+
+
 class Arg(Body):
     """One config field: its type, default and description, and whether it's secret."""
 
@@ -193,6 +240,8 @@ class BlueprintFields(Body, total=False):
     scanned_at: str | None
     # annotations.yaml abilities it has: its modules'
     abilities: list[str]
+    # its ChoiceAtoms, labelled by annotations.yaml
+    choices: list[Choice]
 
 
 class CatalogBlueprint(BlueprintFields, total=False):
@@ -362,9 +411,14 @@ class JobLog(JobStatus):
 
 
 LaunchConfigShown = TypedDict(
-    "LaunchConfigShown", {"global": dict[str, Any], "modules": dict[str, dict[str, Any]]}
+    "LaunchConfigShown",
+    {
+        "global": dict[str, Any],
+        "modules": dict[str, dict[str, Any]],
+        "choices": NotRequired[dict[str, str]],
+    },
 )
-"""A launch's config, with secret values shown as •••."""
+"""A launch's config, with secret values shown as •••, and its ChoiceAtom picks."""
 with_config(CONFIG)(LaunchConfigShown)
 
 
@@ -463,6 +517,13 @@ class CallResult(Body):
     ok: bool
     result: Any
     error: str | None
+
+
+class ModuleConfig(Body):
+    """A running instance's config fields; a `readonly` one is a secret (sent as •••) or not JSON-able (its text)."""
+
+    config: dict[str, Any]
+    readonly: list[str]
 
 
 class ModuleAction(Body):
@@ -567,6 +628,17 @@ class Account(Body):
     login: NotRequired[Login]
 
 
+class UploadSettings(Body, total=False):
+    """An upload's own transfer settings, each over its DIMOS_CLOUD_* default."""
+
+    httpTimeout: float
+    """Seconds one HTTP request may take."""
+    uploadRetries: int
+    """Retries of a failed part."""
+    uploadChunkMb: int
+    """Size of each part but the last, in MB (at least 5, S3's smallest)."""
+
+
 class Upload(Body):
     """One upload in the queue: its progress, and its link once done."""
 
@@ -591,6 +663,7 @@ class Upload(Body):
     startedAt: int | None
     finishedAt: int | None
     link: str | None
+    settings: UploadSettings | None
 
 
 class Uploaded(Body):

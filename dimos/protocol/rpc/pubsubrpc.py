@@ -114,6 +114,12 @@ class PubSubRPCMixin(RPCSpec, PubSub[TopicT, MsgT], Generic[TopicT, MsgT]):
     @abstractmethod
     def topicgen(self, name: str, req_or_res: bool) -> TopicT: ...
 
+    def call_address(self, name: str) -> dict[str, str]:
+        return {
+            "request": str(self.topicgen(name, False)),
+            "response": str(self.topicgen(name, True)),
+        }
+
     def _wire_version_ok(self, msg: Any, topic: TopicT) -> bool:
         version = msg.get("v") if isinstance(msg, dict) else None
         if version == RPC_WIRE_VERSION:

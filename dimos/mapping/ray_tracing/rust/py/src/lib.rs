@@ -62,7 +62,7 @@ fn points_to_array<'py>(py: Python<'py>, points: &[(f32, f32, f32)]) -> Bound<'p
         .into_pyarray(py)
 }
 
-/// Centers, normals, and smallest eigenvalues from the viz fit query.
+/// Points, normals, and smallest eigenvalues from the viz fit query.
 type NormalFitArrays<'py> = (
     Bound<'py, PyArray2<f32>>,
     Bound<'py, PyArray2<f32>>,
@@ -158,6 +158,7 @@ impl VoxelRayMapper {
             global_emit_every: 1,
             region_percentile,
             world_frame: "world".to_string(),
+            odom_frame: String::new(),
             tf_match_tolerance_s: 0.1,
             max_cloud_age_s: 0.0,
             tf_wait_timeout_s: 0.05,
@@ -275,7 +276,7 @@ impl VoxelRayMapper {
         let mapper = &mut self.mapper;
         let points = py.allow_threads(|| {
             for tile in &region.tiles {
-                mapper.seed_tile(tile);
+                mapper.seed_tile(tile, &part.non_premap);
             }
             mapper.local_points(&region.cylinder.bounds())
         });
@@ -289,7 +290,7 @@ impl VoxelRayMapper {
         })
     }
 
-    /// Healthy voxel centers and their surface normals, both (M, 3) float32 in
+    /// Each healthy voxel's point and surface normal, both (M, 3) float32 in
     /// matching order. The normal is the zero vector where there is no plane.
     fn global_map_normals<'py>(
         &self,

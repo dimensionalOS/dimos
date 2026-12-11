@@ -51,7 +51,7 @@ When `start()` is called, NativeModule:
 4. **Launches the subprocess** with `Popen`, piping stdout/stderr.
 5. **Starts a watchdog** thread that calls `stop()` if the process crashes.
 
-For the example above, the launched command would look like:
+With LCM selected for the example above, the launched command would look like:
 
 ```sh skip
 ./build/my_lidar \
@@ -72,7 +72,7 @@ mylidar.start()
 2026-02-14T11:22:12.123963Z [info     ] Starting native process   [dimos/core/native_module.py] cmd='./build/my_lidar --pointcloud /lidar#sensor_msgs.PointCloud2 --imu /imu#sensor_msgs.Imu --host_ip 192.168.1.5 --frequency 10.0' cwd=/home/lesh/coding/dimos/docs/usage/build
 ```
 
-Topic strings use the format `/<name>#<msg_type>`, which is the LCM channel name that Python `LCMTransport` subscribers use. The native binary publishes on these exact channels.
+LCM topic strings use the format `/<name>#<msg_type>`, matching Python `LCMTransport` subscribers. With the default Zenoh transport, topics use `dimos/<name>/<msg_type>`. The native binary must support the selected transport and publish on the assigned topics.
 
 When `stop()` is called, the process receives SIGTERM. If it doesn't exit within `shutdown_timeout` seconds (default 2), it gets SIGKILL.
 
@@ -132,18 +132,25 @@ Native modules work with `autoconnect` exactly like Python modules:
 
 ```python skip
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.core.module import Module
+from dimos.core.stream import In
 
 class PointCloudConsumer(Module):
     pointcloud: In[PointCloud2]
     imu: In[Imu]
 
-autoconnect(
+blueprint = autoconnect(
     MyLidar.blueprint(host_ip="192.168.1.10"),
     PointCloudConsumer.blueprint(),
-).build().loop()
+)
+
+# Workers import this script again, so build under the __main__ guard
+if __name__ == "__main__":
+    ModuleCoordinator.build(blueprint).loop()
 ```
 
-`autoconnect` matches ports by `(name, type)`, assigns LCM topics, and passes them to the native binary as CLI args. You can override transports as usual:
+`autoconnect` matches ports by `(name, type)`, assigns topics on the active transport (Zenoh by default), and passes them to the native binary as CLI args. You can override transports as usual:
 
 ```python skip
 blueprint = autoconnect(
@@ -226,11 +233,76 @@ The config is a plain aggregate struct. `config.parse<PongConfig>()` reflects ov
 
 `run_with_transport` reads `DIMOS_TRANSPORT`, which the coordinator sets from the global `transport` setting, and opens LCM or zenoh. The zenoh side is built on [zenoh-c](https://github.com/eclipse-zenoh/zenoh-c) and [zenoh-cpp](https://github.com/eclipse-zenoh/zenoh-cpp), reads the same `session` and `qos` blocks the Rust SDK reads, and waits for the dialed endpoints to link before the module starts, so a C++ module behaves like a Rust one on either transport.
 
-A complete ping-pong pair lives at [/examples/native-modules/cpp/](/examples/native-modules/cpp/).
+## RPCs served by a Rust module
+
+A Rust module can serve its own RPCs. Callers use them like any `@rpc`. The Python wrapper declares each one as a typed stub with `@native_rpc`, which is the RPC's signature for callers and skills. The wrapper does not serve the stub. The process does, at the same address, over LCM or zenoh. Calling the stub from Python forwards the call to the process.
+
+```python skip
+class GainDemoConfig(NativeModuleConfig):
+    executable: str = "result/bin/gain_demo"
+    stdin_config: bool = True  # the rpc address reaches the process on stdin
+
+
+class GainDemo(NativeModule):
+    config: GainDemoConfig
+    cmd: In[Twist]
+
+    @native_rpc
+    def set_gain(self, gain: float) -> bool: ...
+```
+
+On the Rust side, an `#[rpc]` field receives the calls, and every method of a `#[rpc_methods]` impl block is an RPC. Each call runs on the module's own loop, between messages, so it gets `&mut self` with no locks. Arguments arrive by position or by name and are deserialized with serde. A method returns `Result<T, E>`: `T` goes back to the caller, and an `Err` raises `RuntimeError` there. Bad arguments raise `TypeError`.
+
+```rust
+#[derive(Module)]
+#[module(name = "gain_demo")]
+struct GainDemo {
+    #[input(decode = Twist::decode, handler = on_cmd)]
+    cmd: Input<Twist>,
+    #[rpc]
+    rpc: RpcInbox,
+    gain: f64,
+}
+
+#[dimos_module::rpc_methods]
+impl GainDemo {
+    async fn set_gain(&mut self, gain: f64) -> Result<bool, String> {
+        self.gain = gain;
+        Ok(true)
+    }
+}
+```
+
+At startup the process checks its methods against the wrapper's `@native_rpc` stubs.
+
+### Start and stop
+
+A process that serves RPCs also serves its module's `start` and `stop`, so Python never does. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called. A module with no `@native_rpc` stubs sets `native_lifecycle = True` on the wrapper to get this:
+
+```python skip
+class GainDemo(NativeModule):
+    config: GainDemoConfig
+    native_lifecycle = True
+```
+
+```rust
+#[dimos_module::rpc_methods]
+impl GainDemo {
+    async fn start(&mut self) -> Result<(), String> {
+        self.device.open().map_err(|e| e.to_string())
+    }
+
+    async fn stop(&mut self) -> Result<(), String> {
+        self.device.close().map_err(|e| e.to_string())
+    }
+}
+```
+
+`build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process with that channel and the kind and name to register as, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
+
+A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_counter.rs).
 
 ## Examples
-
-For language interop examples (subscribing to dimOS topics from C++, TypeScript, Lua), see [/examples/language-interop/](/examples/language-interop/README.md).
 
 ### Livox Mid-360 Module
 
@@ -245,8 +317,9 @@ from dimos.spec import perception
 
 class Mid360Config(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
-    executable: str = "../../../../../../target/release/mid360_native"
-    build_command: str | None = "cargo build --release"
+    executable: str = "result/bin/mid360_native"
+    build_command: str | None = "nix build -L path:."
+    stdin_config: bool = True
     host_ip: str | None = None  # auto-detected on the lidar's subnet
     lidar_ip: str | None = None  # required for a live sensor
     frequency: float = 10.0
@@ -298,6 +371,46 @@ Data downloads and IsolatedPython behavior are unchanged.
 
 Nix-based modules still require Nix and their normal build dependencies. This
 change does not establish additional platform or hardware support.
+
+## Prebuilt binaries in an installation
+
+An installation can ship its native modules already built. Set `DIMOS_NATIVE_DIR`
+to the folder that holds them. dimOS can start those binaries without a source
+checkout, Nix or a compiler.
+
+```sh skip
+DIMOS_NATIVE_DIR=/opt/dimos/native dimos --simulation run go2-sim-nav
+```
+
+The Go2 simulation also loads its robot model, walking policy and lidar occlusion
+map from the `go2_sim` dataset. A fresh pip installation clones the repository
+to fetch those assets, even when all four native executables are prebuilt. Set
+[`DIMOS_DATA_DIR`](/docs/development/large_file_management.md#a-data-directory-without-a-repository)
+as well to read them from a directory that the installation ships.
+
+Each module has a folder named after its executable, with the binary in `bin/`.
+Libraries that the binary brings along go next to it, for example in `lib/`.
+
+```
+/opt/dimos/native/
+    local_planner/
+        bin/local_planner
+        lib/
+    dim_slam/
+        bin/dim_slam
+        lib/
+```
+
+With the setting:
+
+- A module with a `source_dir` runs `$DIMOS_NATIVE_DIR/{name}/bin/{name}`. `{name}`
+  is the file name of its `executable`. The process runs from that `bin/` folder.
+- Nothing is built. `build_command`, `auto_build` and `--build-native` have no effect.
+- A missing binary raises `FileNotFoundError` when the blueprint is built. The
+  message names the module and the path.
+- The folder holds one build of each module. Modules that choose a build by
+  machine (dim_slam, depth2depth_cloud, the V4L2 camera) run the one that is there.
+- An external binary (`source_dir=None`) is used as given.
 
 ## Auto Building
 

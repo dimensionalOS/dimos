@@ -13,16 +13,8 @@ path = "src/lib.rs"
 name = "v4l2_camera"
 path = "src/bin/v4l2_camera.rs"
 
-[package.metadata.dimos.module.v4l2_camera]
-path = "dimos_v4l2_camera::module::V4L2Camera"
-python = "dimos.hardware.sensors.camera.v4l2.module:V4L2Camera"
-
-[package.metadata.dimos.module.v4l2_camera.outputs]
-jpeg_out = "sensor_msgs.CompressedImage"
-
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "30482d5b99126e5404b3c0a56dd0eddc8fcea6a8" }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3fbaff32c5dfe4f9eba1a892fccf4b849677d95" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"

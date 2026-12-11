@@ -28,10 +28,10 @@ import sys
 from typing import NoReturn
 
 import click
-from dotenv import dotenv_values, find_dotenv
 import typer
 from typer.core import TyperCommand, TyperGroup
 
+from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys
 from dimos.constants import CONFIG_DIR, DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.core.run_registry import REGISTRY_DIR
 
@@ -101,6 +101,7 @@ _forwarded(
 _forwarded("stop", "Stop the gateway.")
 _forwarded("status", "Show whether the gateway runs.")
 _forwarded("conversations", "List the conversations, newest first.")
+_forwarded("profile-inputs", "Print the directories needed to stage a saved profile in an eval.")
 _forwarded("version", "Print the agent's version and build.")
 
 
@@ -215,6 +216,7 @@ def _node_argv(args: list[str]) -> list[str]:
 def _build(package: Path, node: str) -> None:
     """`npm ci` when package.json or package-lock.json changed since the last install, and
     `npm run build` when a file the last build read changed. One launch builds at a time."""
+    _wait_for_build(package)
     if _installed(package) and _built(package):
         return
     try:
@@ -236,7 +238,7 @@ def _build(package: Path, node: str) -> None:
 
 
 def _wait_for_build(package: Path) -> None:
-    """Waits out a build in progress, so a gateway never starts on a half-installed node_modules."""
+    """Waits out a build in progress, so nothing starts on a half-written dist."""
     try:
         with (package / "dist" / ".build.lock").open() as lock:
             fcntl.flock(lock, fcntl.LOCK_SH)
@@ -337,7 +339,8 @@ def _npm(node: str, args: list[str], package: Path, environment: dict[str, str])
 
 def _node_environment() -> dict[str, str]:
     """This process's environment, plus where DimOS is. Of what `dimos` loaded from .env,
-    only GlobalConfig settings stay, such as the transport and the robot's address.
+    only GlobalConfig settings stay, such as the transport and the robot's address, and
+    McpServer's settings.
 
     bash inherits the gateway's environment, and .env holds API keys.
     """
@@ -346,12 +349,17 @@ def _node_environment() -> dict[str, str]:
     from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
     from dimos.core.coordination.blueprint_config.sources import global_environment_names
 
-    dotenv = dotenv_values(find_dotenv())
+    loaded = dotenv_keys() | {DOTENV_KEYS_ENV}
     settings = global_environment_names()
     environment = {
         name: value
         for name, value in os.environ.items()
-        if dotenv.get(name) != value or name.lower() in settings
+        if name not in loaded
+        or name.lower() in settings
+        # The gateway starts `dimos agent load` in the checkout, which does not read the
+        # working directory's .env again. Without these the loader dials another endpoint
+        # than DIMOS_MCP_URL below, which is built from them.
+        or name.lower().startswith("mcpserver__")
     }
     try:
         mcp_url = mcp_server_url()
@@ -379,7 +387,7 @@ def _unit_path() -> Path:
 
 def _unit_text() -> str:
     """`dimos agent gateway` from this checkout, with the installing shell's PATH and XDG dirs."""
-    captured = ["PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
+    captured = ["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
     environment = [
         f"Environment={_quoted(f'{name}={os.environ[name]}')}"
         for name in captured

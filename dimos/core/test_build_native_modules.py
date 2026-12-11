@@ -196,6 +196,15 @@ def test_recorder_is_in_the_publish_manifest() -> None:
     assert _SCRIPT._flake_ref_of(recorder) == "path:."
 
 
+@pytest.mark.parametrize(
+    ("config", "variants"),
+    [("V4L2CameraConfig", ("l4t-r36", "l4t-r39")), ("DimSlamConfig", ("thor",))],
+)
+def test_jetson_builds_are_published(config: str, variants: tuple[str, ...]) -> None:
+    module = next(m for m in _SCRIPT.discover() if m.qualname.endswith(f".{config}"))
+    assert module.alternate_builds == tuple(f"nix build -L path:.#{v}" for v in variants)
+
+
 @pytest.mark.parametrize("override", [None, "build_command", "source_dir"])
 def test_inherited_build_coverage_tracks_overrides(override: str | None) -> None:
     owner = _ClassDef(
@@ -231,6 +240,18 @@ def test_ast_extraction_matches_runtime() -> None:
         assert source_dir is not None
         runtime_dir = DIMOS_PROJECT_ROOT / source_dir
         assert runtime_dir == (DIMOS_PROJECT_ROOT / module.build_dir).resolve()
+
+
+def test_no_two_modules_share_an_executable_name() -> None:
+    """An install keeps each module in a folder named after its executable (DIMOS_NATIVE_DIR)."""
+    owners: dict[str, str] = {}
+    for module in _SCRIPT.discover():
+        dotted, class_name = module.qualname.rsplit(".", 1)
+        config_class = getattr(importlib.import_module(dotted), class_name)
+        name = Path(config_class.model_fields["executable"].default).name
+        assert owners.setdefault(name, module.build_dir) == module.build_dir, (
+            f"{name} is built by both {owners[name]} and {module.build_dir}"
+        )
 
 
 def test_every_module_builds_from_its_own_directory() -> None:

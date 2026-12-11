@@ -23,6 +23,7 @@ import importlib
 from io import BytesIO
 import json
 from pathlib import Path
+import pickle
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -37,15 +38,19 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
-from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
+from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import IO, In, Out
+from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
+from dimos.hardware.sensors.camera.v4l2 import module as v4l2
+from dimos.mapping.dim_slam import dim_slam
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
@@ -100,6 +105,11 @@ class StubNativeModule(NativeModule):
 
 class StubBuildModule(NativeModule):
     pass
+
+
+class StubRpcModule(NativeModule):
+    @native_rpc
+    def set_gain(self, gain: float) -> bool: ...
 
 
 class StubIoModule(NativeModule):
@@ -231,17 +241,21 @@ def test_io_port_publisher_qos_reaches_the_native_process() -> None:
 
 def test_autoconnect(args_file: str) -> None:
     """autoconnect passes correct topic args to the native subprocess."""
-    blueprint = autoconnect(
-        StubNativeModule.blueprint(
-            some_param=2.5,
-            output_file=args_file,
-        ),
-        StubConsumer.blueprint(),
-        StubProducer.blueprint(),
-    ).transports(
-        {
-            ("pointcloud", PointCloud2): make_transport("/my/custom/lidar", PointCloud2),
-        },
+    blueprint = (
+        autoconnect(
+            StubNativeModule.blueprint(
+                some_param=2.5,
+                output_file=args_file,
+            ),
+            StubConsumer.blueprint(),
+            StubProducer.blueprint(),
+        )
+        .solidify()
+        .transports(
+            {
+                ("pointcloud", PointCloud2): make_transport("/my/custom/lidar", PointCloud2),
+            },
+        )
     )
 
     coordinator = ModuleCoordinator.build(blueprint.global_config(viewer="none"))
@@ -308,8 +322,89 @@ def test_build_native_forces_build(tmp_path: Path, mocker) -> None:
     assert run_build(tmp_path, mocker, build_native=True).exists()
 
 
-def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> dict[str, Any]:
-    """The launch line the native subprocess would get, without spawning it."""
+def make_prebuilt(native_dir: Path, name: str) -> Path:
+    exe = native_dir / name / "bin" / name
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    return exe
+
+
+def test_prebuilt_binary_needs_no_checkout_and_no_build(tmp_path: Path, mocker, monkeypatch):
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    exe = make_prebuilt(tmp_path, "native")
+    sentinel = tmp_path / "build_ran"
+    mocker.patch(
+        "dimos.core.native_module.get_project_root", side_effect=AssertionError("checkout")
+    )
+    module = StubBuildModule(
+        source_dir="rust",
+        executable="result/bin/native",
+        build_command=f"touch {sentinel}",
+        g=GlobalConfig(build_native=True),
+    )
+    try:
+        module.build()
+        assert module._executable == str(exe)
+        assert module._cwd == str(exe.parent)
+    finally:
+        module.stop()
+    assert not sentinel.exists()
+
+
+def test_missing_prebuilt_binary_names_the_module(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    sentinel = tmp_path / "build_ran"
+    module = StubBuildModule(
+        source_dir="rust", executable="result/bin/native", build_command=f"touch {sentinel}"
+    )
+    try:
+        with pytest.raises(FileNotFoundError, match="'native' has no prebuilt binary"):
+            module.build()
+    finally:
+        module.stop()
+    assert not sentinel.exists()
+
+
+def test_external_binary_ignores_the_prebuilt_directory(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    config = NativeModuleConfig(executable="/provided/bin/native")
+    assert config.resolve_paths() == ("/provided/bin", "/provided/bin/native")
+
+
+@pytest.mark.parametrize(
+    ("release", "depth", "camera"),
+    # r38 (JetPack 7.0 and 7.1) matches neither hardware build, so it runs the defaults.
+    [(36, "#tensorrt", "#l4t-r36"), (38, "", ""), (39, "", "#l4t-r39")],
+)
+def test_install_runs_the_shipped_variant_of_a_module(
+    tmp_path: Path, monkeypatch, release, depth, camera
+):
+    # Each of these asks for another build on some machines. Here the machine is a Jetson.
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    monkeypatch.setattr(dim_slam, "sdk_variant", lambda: "thor")
+    monkeypatch.setattr(depth2depth_cloud, "l4t_release", lambda: release)
+    monkeypatch.setattr(v4l2, "l4t_release", lambda: release)
+    configs = {
+        "dim_slam": lambda: dim_slam.DimSlamConfig(camera_mode="stereo"),
+        "depth2depth_cloud": depth2depth_cloud.Depth2DepthCloudConfig,
+        "v4l2_camera": v4l2.V4L2CameraConfig,
+    }
+    assert [make().build_command for make in configs.values()] == [
+        "nix build -L path:.#thor",
+        f"nix build -L path:.{depth}",
+        f"nix build -L path:.{camera}",
+    ]
+
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    for name, make in configs.items():
+        exe = make_prebuilt(tmp_path, name)
+        config = make()
+        assert config.build_command == "nix build -L path:."
+        assert config.resolve_paths() == (str(exe.parent), str(exe))
+
+
+def _offline(monkeypatch, transport: TransportBackend) -> None:
+    """Global config and RPC set so a module can be built and serialized without a network."""
 
     def unexpected_open(*args, **kwargs):
         raise AssertionError("Serializing native configuration must not open a Zenoh session")
@@ -328,7 +423,17 @@ def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> d
     monkeypatch.setattr(backend, "start", Mock())
     monkeypatch.setattr(backend, "serve_module_rpc", Mock())
     monkeypatch.setattr(backend, "stop", Mock())
-    module = StubBuildModule(executable=_ECHO, stdin_config=True, **config_kwargs)
+
+
+def _launch(
+    monkeypatch,
+    transport: TransportBackend,
+    module_cls: type[NativeModule] = StubBuildModule,
+    **config_kwargs: Any,
+) -> dict[str, Any]:
+    """The launch line the native subprocess would get, without spawning it."""
+    _offline(monkeypatch, transport)
+    module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
     try:
         return json.loads(module._stdin_blob({}))
     finally:
@@ -339,6 +444,265 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     session = _launch(monkeypatch, "zenoh")["session"]
     assert session["mode"] == "peer"
     assert session["connect"] == ["tcp/192.0.2.10:7447"]
+
+
+def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
+
+    def address(name: str) -> dict[str, str]:
+        return {"name": name, "request": f"/rpc/{name}/req", "response": f"/rpc/{name}/res"}
+
+    assert rpc == {
+        "calls": {"set_gain": address("gain/set_gain")},
+        "start": address("gain/start"),
+        "stop": address("gain/stop"),
+        "register": {"channel": None, "kind": "module", "name": "gain"},
+    }
+
+
+def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "zenoh", StubRpcModule, instance_name="gain")["rpc"]
+    assert rpc["calls"]["set_gain"] == {
+        "name": "gain/set_gain",
+        "key": "dimos/rpc/gain/set_gain",
+        "error_encoding": "dimos/rpc-exception",
+    }
+
+
+class StubLifecycleModule(NativeModule):
+    native_lifecycle = True
+
+
+def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "lcm", StubLifecycleModule, instance_name="gain")["rpc"]
+    assert rpc["start"]["name"] == "gain/start"
+    assert rpc["stop"]["name"] == "gain/stop"
+
+
+def _recording_rpc() -> Any:
+    """The real rpc backend, also recording every name a module serves on it."""
+
+    class Recording(rpc_backend()):  # type: ignore[misc]
+        served: list[str]
+
+        def serve_rpc(self, f: Any, name: str) -> Any:
+            self.served = [*getattr(self, "served", []), name]
+            return super().serve_rpc(f, name)
+
+    return Recording
+
+
+def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
+    module = StubRpcModule(executable=_ECHO, instance_name="gain", rpc_transport=_recording_rpc())
+    plain = StubBuildModule(executable=_ECHO, instance_name="plain", rpc_transport=_recording_rpc())
+    try:
+        assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(module.rpc.served)
+        assert {"plain/start", "plain/stop"} <= set(plain.rpc.served)
+    finally:
+        module.stop()
+        plain.stop()
+
+
+def test_native_rpcs_need_the_stdin_line() -> None:
+    module = StubRpcModule(executable=_ECHO)
+    try:
+        with pytest.raises(ValueError, match="stdin_config"):
+            module.start()
+    finally:
+        module.stop()
+
+
+class StubLifecycleEchoModule(NativeModule):
+    config: StubNativeConfig
+    native_lifecycle = True
+
+
+def test_start_raises_when_the_process_exits_before_registering() -> None:
+    module = StubLifecycleEchoModule(stdin_config=True, die_after=0)
+    try:
+        with pytest.raises(RuntimeError, match="exited before it registered"):
+            module.start()
+    finally:
+        module.stop()
+
+
+def test_start_raises_when_the_process_never_registers() -> None:
+    # The stub never registers, so even a zero wait times out; nothing depends on machine speed.
+    module = StubLifecycleEchoModule(stdin_config=True, rpc_timeouts={"start": 0})
+    try:
+        with pytest.raises(TimeoutError, match="did not register"):
+            module.start()
+    finally:
+        module.stop()
+
+
+class StubTfConfig(NativeModuleConfig, TfModuleConfig):
+    executable: str = _ECHO
+    some_param: float = 1.5
+
+
+@native_tf_module
+class StubTfModule(NativeModule):
+    config: StubTfConfig
+
+
+def test_a_decorated_module_is_still_found_by_its_name() -> None:
+    """Workers get a module class by pickling it, which looks it up by module and name."""
+    assert pickle.loads(pickle.dumps(StubTfModule)) is StubTfModule
+
+
+def test_a_decorator_refuses_a_config_without_the_fields_it_needs() -> None:
+    class PlainConfig(NativeModuleConfig):
+        executable: str = _ECHO
+
+    class Plain(NativeModule):
+        config: PlainConfig
+
+    with pytest.raises(TypeError, match="TfModuleConfig"):
+        native_tf_module(Plain)
+
+
+def test_a_plain_launch_has_no_traits_and_no_tf_section(monkeypatch) -> None:
+    launch = _launch(monkeypatch, "lcm")
+    assert launch["traits"] == []
+    assert "tf" not in launch
+
+
+def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> None:
+    launch = _launch(
+        monkeypatch,
+        "lcm",
+        StubTfModule,
+        instance_name="go2/odom",
+        tf_frames_local={"body": "base_link"},
+        tf_frames_global={"world": "world"},
+        tf_edges=[("world", "body")],
+    )
+    assert launch["traits"] == ["tf"]
+    assert launch["tf"] == {
+        "frames": {"world": "world", "body": "go2/base_link"},
+        "edges": [["world", "go2/base_link"]],
+        "skip_tf_checks": False,
+    }
+    # The Rust config struct never sees them.
+    assert launch["config"] == {"some_param": 1.5}
+
+
+class _ExitedProcess:
+    """A spawned process that keeps what was written to its stdin and has already exited."""
+
+    pid = 0
+    stdout = None
+    stderr = None
+
+    def __init__(self) -> None:
+        self.written = b""
+        self.stdin = self
+
+    def write(self, data: bytes) -> None:
+        self.written += data
+
+    def close(self) -> None:
+        pass
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mocker) -> None:
+    _offline(monkeypatch, "lcm")
+    mocker.patch.object(Module, "start")
+    spawned = _ExitedProcess()
+    mocker.patch("dimos.core.native_module.subprocess.Popen", return_value=spawned)
+    module = StubTfModule(
+        executable=_ECHO,
+        stdin_config=False,
+        tf_frames_local={"body": "base_link"},
+        tf_edges=[("world", "body")],
+        tf_frames_global={"world": "world"},
+    )
+    mocker.patch.object(module, "_prepare_native")
+    module._executable = _ECHO
+    try:
+        module.start()
+        launch = json.loads(spawned.written)
+        assert launch["traits"] == ["tf"]
+        assert launch["tf"]["edges"] == [["world", "base_link"]]
+    finally:
+        module.stop()
+
+
+_CAMERA_USD = """#usda 1.0
+(defaultPrim = "camera")
+def Xform "camera" {
+    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+            double3 xformOp:translate = (0.02, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def PhysicsFixedJoint "optical_joint" {
+        rel physics:body0 = </camera/camera_link>
+        rel physics:body1 = </camera/camera_link/optical>
+        point3f physics:localPos0 = (0.02, 0, 0)
+    }
+}
+"""
+
+
+def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
+    pytest.importorskip("pxr")
+    from dimos.hardware.hardware_module import (
+        HardwareModule,
+        HardwareModuleConfig,
+        native_hardware_module,
+    )
+    from dimos.robot.assets.model import UsdModel
+
+    class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
+        executable: str = _ECHO
+        usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
+        some_param: float = 1.5
+
+    @native_hardware_module
+    class Camera(NativeModule):
+        config: CameraConfig
+
+    class BackwardsCamera(HardwareModule, NativeModule):
+        config: CameraConfig
+
+    # Any rate but the default proves the module's own rate reaches the launch line.
+    rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
+    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=rate)
+    # Mixing HardwareModule in by hand, in either order, launches the same.
+    backwards = _launch(
+        monkeypatch, "lcm", BackwardsCamera, instance_name="go2/camera", static_tf_rate_hz=rate
+    )
+    assert backwards == launch
+    assert launch["traits"] == ["tf", "hardware"]
+    assert launch["config"] == {"some_param": 1.5}
+    hardware = launch["hardware"]
+    assert hardware["usd"] == _CAMERA_USD
+    assert hardware["namespace"] == "go2"
+    assert hardware["static_tf_rate_hz"] == rate
+    assert hardware["tf_frames_local"] == [] and hardware["mounts"] == []
+    # Each USD frame path is a role, under the namespace on tf.
+    assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
+
+    # The process publishes tf_static and answers file requests, so the Python wrapper does neither.
+    mocker.patch.object(Module, "start")
+    camera = Camera(executable=_ECHO, instance_name="go2/camera")
+    try:
+        publish = mocker.patch.object(camera, "publish_static_tf")
+        provide = mocker.patch.object(camera, "provide_hardware_files")
+        HardwareModule.start(camera)
+        publish.assert_not_called()
+        provide.assert_not_called()
+    finally:
+        camera.stop()
 
 
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:
@@ -457,6 +821,73 @@ def test_json_mode_level_alias_is_case_insensitive() -> None:
     assert calls[0][0] == "warning"
 
 
+@pytest.fixture
+def log_module():
+    module = NativeModule(executable=_ECHO)
+    yield module
+    module.dispose()
+
+
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        ("dimos_module::tf", "No transform found between frames"),
+        (
+            "dimos_voxel_ray_tracing::module",
+            "No transform within tolerance of the cloud stamp, dropped a cloud.",
+        ),
+    ],
+)
+def test_native_tf_warnings_are_info_only_during_startup(log_module, mocker, target, message):
+    logger = mocker.patch.object(native_module_mod, "logger")
+    times = iter([100.0, 100.0, 109.999, 110.0])
+    mocker.patch.object(native_module_mod.time, "monotonic", side_effect=lambda: next(times, 110.0))
+    record = {
+        "level": "WARN",
+        "target": target,
+        "fields": {"message": message, "parent": "odom", "child": "base_link"},
+    }
+    with BytesIO((json.dumps(record).encode() + b"\n") * 3) as stream:
+        log_module._read_log_stream(stream, "warning", pid=123)
+
+    fields = {
+        "module": "NativeModule(native_echo.py)",
+        "pid": 123,
+        "target": target,
+        "parent": "odom",
+        "child": "base_link",
+    }
+    assert logger.method_calls == [
+        mocker.call.info(message, **fields),
+        mocker.call.info(message, **fields),
+        mocker.call.warning(message, **fields),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("target", "message", "level", "expected"),
+    [
+        ("dimos_module::tf", "Invalid transform rotation", "WARN", "warning"),
+        ("another_module", "No transform found between frames", "WARN", "warning"),
+        ("dimos_module::tf", "No transform found between frames", "ERROR", "error"),
+    ],
+)
+def test_native_startup_preserves_other_diagnostics(
+    log_module, mocker, target, message, level, expected
+):
+    logger = mocker.patch.object(native_module_mod, "logger")
+    mocker.patch.object(native_module_mod.time, "monotonic", return_value=100.0)
+    record = {"level": level, "target": target, "message": message}
+    with BytesIO(json.dumps(record).encode() + b"\n") as stream:
+        log_module._read_log_stream(stream, "warning", pid=123)
+
+    assert logger.method_calls == [
+        getattr(mocker.call, expected)(
+            message, module="NativeModule(native_echo.py)", pid=123, target=target
+        )
+    ]
+
+
 def test_json_mode_reads_tracing_subscriber_fields_message() -> None:
     calls = _capture_logs(
         LogFormat.JSON,
@@ -569,7 +1000,11 @@ def test_builtin_build_outputs_use_shared_checkout(
 ):
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     module_class = getattr(importlib.import_module(module_path), class_name)
-    options = {"setup_network": False} if class_name == "VirtualMid360" else {}
+    options = (
+        {"setup_network": False, "pcap": "capture.pcap", "host_ip": "192.168.1.5"}
+        if class_name == "VirtualMid360"
+        else {}
+    )
     module = module_class(**options)
     try:
         module.config.model_validate(module.config.model_dump())

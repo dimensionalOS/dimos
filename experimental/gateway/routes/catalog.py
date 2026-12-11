@@ -15,11 +15,12 @@
 from __future__ import annotations
 
 import asyncio
+from http import HTTPStatus
 import json
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from experimental.gateway import catalog, constants, introspect, launches, responses
 from experimental.gateway.names import check_name
@@ -138,6 +139,8 @@ async def everything(
 async def scan_all(
     state: GatewayState, timeout: float = constants.SCAN_ITEM_TIMEOUT_S
 ) -> dict[str, Any]:
+    # an asked-for rescan also rereads what was introspected (a blueprint's config defaults)
+    state.cache = introspect.Cache()
     return {"job": state.scanner.start("requested", timeout).id}
 
 
@@ -146,6 +149,7 @@ async def scan_blueprint(
     state: GatewayState, name: str, timeout: float = constants.SCAN_ITEM_TIMEOUT_S
 ) -> dict[str, Any]:
     await check_blueprint(state, name)
+    state.cache = introspect.Cache()
     return {"job": state.scanner.start_one(name, timeout).id}
 
 
@@ -185,6 +189,32 @@ async def blueprint_config(state: GatewayState, name: str) -> Any:
     found = await from_run_checkout(state, ["config", name], await has_locally(state, name))
     found.pop("checkout")
     found.pop("checkoutError")
+    return found
+
+
+@router.get(
+    "/blueprints/{name}/graph",
+    response_model=responses.BlueprintGraph,
+    openapi_extra={"x-slow": True},
+)
+async def blueprint_graph(
+    state: GatewayState,
+    name: str,
+    choice: Annotated[list[str] | None, Query()] = None,
+) -> dict[str, Any]:
+    """The graph ?choice=<id>=<value> picks resolve to (other choices at their defaults)."""
+    await check_blueprint(state, name)
+    picks: dict[str, str] = {}
+    for pick in choice or []:
+        choice_id, equals, value = pick.partition("=")
+        if not equals or not choice_id or choice_id in picks:
+            raise ApiError(
+                HTTPStatus.BAD_REQUEST, f"choice {pick!r}: give each choice once, as <id>=<value>"
+            )
+        picks[choice_id] = value
+    found: dict[str, Any] = await state.introspected(["graph", name], {"picks": picks})
+    if "refused" in found:
+        raise ApiError(HTTPStatus.BAD_REQUEST, found["refused"])
     return found
 
 
