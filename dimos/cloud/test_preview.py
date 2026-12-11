@@ -309,7 +309,7 @@ def test_a_timelapse_that_starts_between_keyframes_says_its_real_duration(tmp_pa
     assert meta is not None
     with av.open(str(out)) as clip:
         frames = sum(1 for _ in clip.decode(video=0))
-    assert meta["duration_s"] == pytest.approx(frames / TIMELAPSE_FPS, abs=1e-3)
+    assert round(meta["duration_s"] * TIMELAPSE_FPS) == frames
     assert meta["duration_s"] < packets[-1][0] - packets[0][0]
 
 
