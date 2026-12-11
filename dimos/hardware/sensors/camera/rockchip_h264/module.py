@@ -50,8 +50,8 @@ class RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     # The optical frames (z forward, x right, y down) each camera's video and CameraInfo are in, by role.
     tf_frames_local: dict[str, str] = Field(
         default_factory=lambda: {
-            "front_optical": "rockchip_h264_cameras/front_camera_link/optical",
-            "rear_optical": "rockchip_h264_cameras/rear_camera_link/optical",
+            "front_optical": "rockchip_h264_cameras/cameras_link/front_camera_link/optical",
+            "rear_optical": "rockchip_h264_cameras/cameras_link/rear_camera_link/optical",
         }
     )
 

@@ -33,3 +33,11 @@ HARDWARE_USDS = [
 @pytest.mark.parametrize("usd", HARDWARE_USDS)
 def test_a_hardware_usd_compiles_in_mujoco(usd: str) -> None:
     mujoco.MjSpec.from_file(str(_REPO / usd)).compile()
+
+
+@pytest.mark.parametrize("usd", HARDWARE_USDS)
+def test_a_hardware_usd_is_one_body_its_mount_holds(usd: str) -> None:
+    # A second rigid body under no joint would fall free of the mount, as a root of its own.
+    spec = mujoco.MjSpec.from_file(str(_REPO / usd))
+    roots = [body.name for body in spec.worldbody.bodies]
+    assert len(roots) == 1, f"{usd} has the root bodies {roots}"

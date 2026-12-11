@@ -8,69 +8,66 @@
 
 def Xform "rockchip_h264_cameras"
 {
-    def Xform "front_camera_link" (
+    def Xform "cameras_link" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
-        displayName = "front_camera_link"
+        displayName = "cameras_link"
     )
     {
-        # A small camera module's mass and housing, so a simulator keeps it as a body.
-        float physics:mass = 0.05
+        # The two camera modules as one body at the mount, so a simulator fixes them to it together.
+        float physics:mass = 0.1
 
-        def Cube "housing" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
-        )
+        def Xform "front_camera_link"
         {
-            double size = 1
-            token visibility = "invisible"
-            float3 xformOp:scale = (0.02, 0.04, 0.02)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
+            quatf xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0.37646, 0, 0.03738)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+            def Cube "housing" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (0.02, 0.04, 0.02)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+
+            def Xform "optical" (
+                prepend apiSchemas = ["IsaacSiteAPI"]
+            )
+            {
+                custom string isaac:description = "optical frame"
+                custom uniform token isaac:forwardAxis = "Z"
+                quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+                uniform token[] xformOpOrder = ["xformOp:orient"]
+            }
         }
 
-        quatf xformOp:orient = (1, 0, 0, 0)
-        double3 xformOp:translate = (0.37646, 0, 0.03738)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
-
-        def Xform "optical" (
-            prepend apiSchemas = ["IsaacSiteAPI"]
-        )
+        def Xform "rear_camera_link"
         {
-            custom string isaac:description = "optical frame"
-            custom uniform token isaac:forwardAxis = "Z"
-            quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
-            uniform token[] xformOpOrder = ["xformOp:orient"]
-        }
-    }
+            quatf xformOp:orient = (0, 0, 0, 1)
+            double3 xformOp:translate = (-0.37646, 0, 0.03738)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
 
-    def Xform "rear_camera_link" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
-        displayName = "rear_camera_link"
-    )
-    {
-        # A small camera module's mass and housing, so a simulator keeps it as a body.
-        float physics:mass = 0.05
+            def Cube "housing" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (0.02, 0.04, 0.02)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
 
-        def Cube "housing" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
-        )
-        {
-            double size = 1
-            token visibility = "invisible"
-            float3 xformOp:scale = (0.02, 0.04, 0.02)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
-
-        quatf xformOp:orient = (0, 0, 0, 1)
-        double3 xformOp:translate = (-0.37646, 0, 0.03738)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
-
-        def Xform "optical" (
-            prepend apiSchemas = ["IsaacSiteAPI"]
-        )
-        {
-            custom string isaac:description = "optical frame"
-            custom uniform token isaac:forwardAxis = "Z"
-            quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
-            uniform token[] xformOpOrder = ["xformOp:orient"]
+            def Xform "optical" (
+                prepend apiSchemas = ["IsaacSiteAPI"]
+            )
+            {
+                custom string isaac:description = "optical frame"
+                custom uniform token isaac:forwardAxis = "Z"
+                quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+                uniform token[] xformOpOrder = ["xformOp:orient"]
+            }
         }
     }
 }
