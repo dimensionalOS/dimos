@@ -86,6 +86,9 @@ pub struct Config {
     policy_dir: String,
     /// the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: String,
+    /// The USD's links on tf at most this often (Hz); joint_state keeps every state.
+    #[validate(range(exclusive_min = 0.0))]
+    links_tf_hz: f64,
     /// policy: seconds without a command before velocity is zeroed (overrides safety.command_timeout_s; 0 keeps the TOML's).
     #[validate(range(min = 0.0))]
     command_timeout_s: f64,
@@ -305,14 +308,18 @@ fn forward<T: Clone + Send + Sync + 'static>(
     });
 }
 
-/// Each joint state the channel holds as the USD's links on tf, as often as the output keeps up (newest wins).
+/// The latest joint state as the USD's links on tf, at most once a `period`: every tf listener decodes them.
 fn forward_links(
     links: crate::links::Links,
     mut latest: watch::Receiver<Option<JointState>>,
     output: Output<TFMessage>,
+    period: Duration,
 ) {
     tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(period);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         while latest.changed().await.is_ok() {
+            ticks.tick().await;
             let state = latest.borrow_and_update().clone();
             let Some(state) = state else { continue };
             match links.tf(&state) {
@@ -412,7 +419,12 @@ impl M20Controller {
             0.0,
         );
         match crate::links::Links::from_usd(&String::from_utf8_lossy(&usd.data)) {
-            Ok(links) => forward_links(links, joint_state.subscribe(), self.tf.clone()),
+            Ok(links) => forward_links(
+                links,
+                joint_state.subscribe(),
+                self.tf.clone(),
+                Duration::from_secs_f64(1.0 / config.links_tf_hz),
+            ),
             Err(error) => {
                 warn!(%error, hardware_dir = %config.hardware_dir, "no links on tf: cannot read the USD")
             }
@@ -1512,7 +1524,7 @@ mod tests {
             "frame_id": "base_link",
             "blackbox_dir": "", "blackbox_keep_files": 1, "blackbox_file_mb": 1.0, "blackbox_hz": 10.0,
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
-            "controller_config": "", "policy_dir": "", "hardware_dir": "",
+            "controller_config": "", "policy_dir": "", "hardware_dir": "", "links_tf_hz": 50.0,
             "command_timeout_s": command_timeout_s, "gait": 0x3002, "charge_manager_toml": "",
             "status_log_height_step_m": 0.01, "cmd_vel_limits": [2.0, 1.0, 2.0], "command_ready_hz": 10.0,
         });
