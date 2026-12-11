@@ -46,6 +46,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger
@@ -727,7 +728,7 @@ class SimSensor(HardwareModule):
         """Publish its USD's moving edges (at zero: a sensor drives no joint) stamped ``ts``, so a sensor USD with a joint keeps it on tf."""
         transforms = self.moving_transforms(ts=ts)
         if transforms:
-            self.tfbuffer.publish(*transforms)
+            self.tf.publish(TFMessage(*transforms))
 
     def on_time(self, stream: str, stamp: float, period: float, tolerance: float | None) -> bool:
         """Whether a ``stream`` reading stamped ``stamp`` is within ``tolerance`` (None: ``period``) of wall time: one that is not, the real sensor would have missed."""

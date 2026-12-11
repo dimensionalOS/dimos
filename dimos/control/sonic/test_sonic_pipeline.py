@@ -29,6 +29,8 @@ from dimos.control.sonic.sonic_pipeline import (
     DEFAULT_HEIGHT,
     NUM_JOINTS,
     SMPL_JOINTS_OFFSET,
+    VR_ORN_OFFSET,
+    VR_POS_OFFSET,
     WRIST_ONNX_INDICES,
     WRISTS_OFFSET,
     SonicPipeline,
@@ -102,6 +104,28 @@ def _pose_ready(reference, now=10.0):
     buttons = Buttons()
     buttons.left_primary = buttons.right_primary = True
     reference.buttons(buttons, now + 0.18, enabled=True)
+
+
+def test_three_point_targets_select_native_encoder_mode_and_expire(
+    velocity_pipeline, planner_requests, mocker
+):
+    policy = velocity_pipeline
+    clock = mocker.patch("dimos.control.sonic.sonic_pipeline.time.perf_counter", return_value=10.0)
+    _step(policy)
+    _step(policy)
+    positions = np.array([0.3, 0.2, 0.1, 0.3, -0.2, 0.1, 0, 0, 0.4], dtype=np.float32)
+    orientations = np.tile([1.0, 0, 0, 0], 3).astype(np.float32)
+    policy.set_vr_3point(positions, orientations, t_now=10.0)
+    _step(policy)
+    obs = policy._encoder.run.call_args.args[1]["encoder"][0]
+    assert obs[0] == 1.0
+    np.testing.assert_array_equal(obs[VR_POS_OFFSET : VR_POS_OFFSET + 9], positions)
+    np.testing.assert_array_equal(obs[VR_ORN_OFFSET : VR_ORN_OFFSET + 12], orientations)
+    clock.return_value = 10.6
+    _step(policy)
+    obs = policy._encoder.run.call_args.args[1]["encoder"][0]
+    assert obs[0] == 0.0
+    assert not policy.snapshot()["vr_active"]
 
 
 def test_webxr_blends_reference_not_motors_then_returns_on_tracking_loss(

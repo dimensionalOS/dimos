@@ -34,6 +34,7 @@ class G1SonicCoordinator(ControlCoordinator):
     dedicated_worker: ClassVar[bool] = True
     left_cartesian_command: In[PoseStamped]
     right_cartesian_command: In[PoseStamped]
+    head_pose: In[PoseStamped]
     g1_position_command: Out[JointState]
     g1_joint_state: In[JointState]
     g1_imu: In[Imu]

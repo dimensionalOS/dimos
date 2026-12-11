@@ -10,13 +10,23 @@ The SONIC blueprint does not launch Rerun; no `--viewer` flag is needed.
 uv run dimos --simulation mujoco --transport zenoh run unitree-g1-sonic-wbc
 ```
 
-Open the `ControlCoordinator` module panel in Spatial Desktop. Its RPC forms
-provide `list_tasks`, `describe_task`, `task_invoke` and `set_estop`.
-For `task_invoke`, set `task_name` to `sonic`, `method` to one of the commands
-below, and `kwargs` to `{}` unless supplying command arguments.
-Spatial Desktop can pin a filled-in RPC form to Control → ACTIONS.
-These are generic RPC controls; Spatial Desktop does not yet have a dedicated
-SONIC activation or telemetry panel. The separate Controller app is not required.
+Open **Control → TASKS** in Spatial Desktop. The panel discovers the coordinator's
+declared tasks and shows their status, **Activate**, **Stop motion**, **Deactivate**,
+and dry-run controls. Enable **ARM THE CONTROLS** before pressing task buttons;
+enabling UI input alone does not activate the policy. After an E-stop, use
+**Restart stack → Confirm restart**, wait for fresh unarmed status, then enable
+input and press **Activate** yourself. Restart does not automatically activate SONIC.
+The module RPC panel remains available for commands with arguments through
+`task_invoke(task_name="sonic", method=..., kwargs=...)`.
+
+**Control → TASKS → All commands** opens the same module form renderer for every
+declared SONIC command. `set_locomotion_mode` offers the backend's mode names;
+`play_motion_clip` offers installed clips. Choose an option, then press **CALL**.
+Selecting or inspecting an option does not execute it. Numeric quantities still
+use numeric fields, booleans use switches, and nullable finite choices include
+**None**. The coordinator's module viewer also lists these task command forms.
+The choices come from `Annotated[..., ChoicesFrom("read_only_provider")]` and
+`describe_task` parameter metadata, so Spatial Desktop contains no SONIC mode list.
 
 | Control | Operation |
 | --- | --- |
@@ -33,30 +43,79 @@ Spatial Desktop's generic drive controls.
 Motor watchdogs remain in the robot stack; the browser is not a safety controller.
 `dry_run` still holds the prepared robot pose and is not a no-motor-output mode.
 
+Spatial's red **E-STOP** calls `set_estop(estopped=True)` on every module exposing
+that RPC, independently of UI arming or headset ownership. The coordinator stops
+body command publication; the G1 connection's watchdog latches damping. Each
+Dex1 module immediately requests zero effort and rejects subsequent targets until
+restart. A failed or timed-out RPC is displayed as **E-STOP UNCONFIRMED**; a zero
+velocity command is never reported as an acknowledged emergency stop. This is a
+software stop, not an electrical power disconnect.
+
+## Onboard startup
+
+Desktop, `dex1_gripper.service`, and `dimos-jetson-clocks.service` may start at
+boot. Keep body control explicitly launched: starting the hardware blueprint
+releases Unitree's controller and begins measured-pose holding, even though
+SONIC starts unarmed with `dry_run=true`. Support the robot for this handover.
+Do not launch this hold state on an unsupported standing robot.
+
+1. Use the environment installed by `bin/hardware/g1/setup-sonic`. Verify the
+   models and clocks before launching. Desktop must inherit `CYCLONEDDS_HOME`
+   and the CUDA library path too; its configured checkout's `.venv` must resolve
+   to that SONIC environment. Do not run `uv run` over the Jetson GPU runtime.
+2. Release the head camera using Unitree's own service manager:
+   `sudo /unitree/sbin/mscli stopservice video_hub_pc4`. This leaves the motion
+   controller, chest camera, master service and Dex1 service alone. See the
+   [upstream camera ownership issue](https://github.com/unitreerobotics/xr_teleoperate/issues/299).
+   After stopping DimOS, `sudo /unitree/sbin/mscli startservice video_hub_pc4`
+   restores the factory head-camera stream.
+3. With the robot supported, launch the existing `unitree-g1-sonic-wbc` with
+   `backend=real`, transport `zenoh`, and viewer `none`. Check the `sonic` task's
+   status: fresh joint/IMU feedback, no fault, `control_state=unarmed`, and
+   `dry_run=true`. A failed controller-release query now refuses startup.
+4. For a supported pose rehearsal, invoke `arm` while dry-run remains enabled:
+   the default three-second ramp prepares the SONIC pose and then holds it while
+   inference runs. This is motor motion. Inspect feedback and timing, then
+   position the feet for load bearing before invoking `set_dry_run` with
+   `{"enabled": false}` to begin live balancing. Alternatively `activate`
+   combines the ramp and live balancing from the unarmed state.
+5. Enter Spatial over HTTPS, leave **Require body tracking** off, arm the UI,
+   enable headset input, and click the left stick for three-point control.
+   UI arming does not substitute for the hardware preparation above.
+
+After an E-stop, investigate the cause and support the robot before restarting;
+neither UI rearming nor `set_estop(False)` recovers a latched SONIC/Dex1 stack.
+Check clock agreement between the headset and robot before collecting episodes:
+their capture timestamps must share a time base.
+
 Start in simulation. Hardware testing requires the existing SONIC setup, gantry
 support, an operator and exclusive ownership of the motor command interface.
-Control runs through ControlCoordinator. This stack has no dependency on Sim2 or a native Pico service.
+Control runs through ControlCoordinator. Simulation uses sim2; headset input
+uses the shared WebXR protocol without a native Pico service. See the
+[known checkpoint issues](/docs/usage/sonic-webxr.md#known-issues-in-this-checkpoint) before
+physical teleoperation.
+
+## Wrist cameras on hardware
+
+The real backend includes the two G1 USB wrist cameras through the shared
+`WebcamModule`: JR0001 is bound to `left_wrist_image`, JR0002 to
+`right_wrist_image`. The bindings use `/dev/v4l/by-id/` capture nodes, so USB
+reconnection cannot silently swap cameras through changing `/dev/videoN` indices.
+Spatial Desktop discovers both image topics, and the episode recorder includes
+them alongside the head image. Capture requests 640×480 at 15 Hz; the driver may
+negotiate a higher capture rate while publication remains limited to 15 Hz.
+
+For other camera hardware, override `--left-wrist.hardware.camera-index` and
+`--right-wrist.hardware.camera-index` with the actual stable capture paths.
+Select `--choice wrist_cameras=off` for a robot without wrist cameras. Both devices
+must enumerate and be available before launching with wrist cameras enabled.
+The wrist feeds do not publish mounting extrinsics: those require calibration.
 
 ## Third-person view
 
-The simulator renders cameras and raycasts in a separate sensing thread, using a private
-state snapshot. Physics does not wait for image rendering. Inspect the simulator's
-`timing()` RPC for physics rate and sim/wall-time ratio, and the SONIC task's
-`status()` for policy timing and feedback age. These diagnostics do not certify
-stability or replace the robot-side feedback and command watchdogs.
-
-Add `--mujocosimmodule.enable-observer true` after the blueprint name to publish
-an operator-only `observer_image` stream. Open it as a camera screen in Spatial
-Desktop; open `color_image` as another screen for the head view.
-The observer follows the floating base from outside at 10 Hz and renders RGB
-only. It has no camera calibration or TF and must not be used as robot perception.
-Disable it when measuring control timing without viewer overhead.
-
-```bash
-uv run --no-sync dimos --simulation mujoco --transport zenoh \
-  run unitree-g1-sonic-wbc \
-  --mujocosimmodule.enable-color true \
-  --mujocosimmodule.camera-name head_color \
-  --mujocosimmodule.fps 10 \
-  --mujocosimmodule.enable-observer true
-```
+Spatial Desktop's 3D view follows the mounted robot model and its measured TF.
+Open `color_image` as a camera screen for the simulated head view. The sim2
+blueprint uses separate physics, camera and lidar modules; the former
+`MujocoSimModule` observer-camera flags do not apply to this composition.
+Inspect SONIC's `status()` for policy timing and feedback age. These diagnostics
+do not certify stability or replace the feedback and command watchdogs.

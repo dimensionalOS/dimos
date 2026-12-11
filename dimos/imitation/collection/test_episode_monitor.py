@@ -156,6 +156,42 @@ def test_rpc_commands_use_the_same_state_machine(
     assert saved.episodes_saved == 1
 
 
+@pytest.mark.parametrize("recording", [False, True])
+def test_reserved_stop_chord_cannot_save_start_or_discard_with_staggered_edges(
+    make_monitor, recording
+):
+    monitor = make_monitor(reserved_button_chords=[["A", "B", "X", "Y"]])
+    if recording:
+        monitor.command("start")
+    before = _events(monitor)
+    held = Buttons()
+    # Left and right controllers can arrive on different control-loop ticks.
+    for aliases in (("X", "Y"), ("A", "B")):
+        for alias in aliases:
+            setattr(held, BUTTON_ALIASES[alias], True)
+        monitor._on_buttons(held)
+    for alias in ("A", "X", "B", "Y"):
+        setattr(held, BUTTON_ALIASES[alias], False)
+        monitor._on_buttons(held)
+    assert _events(monitor) == before
+    _press(monitor, "B")
+    assert _events(monitor)[-1].last_event == ("save" if recording else "start")
+
+
+def test_reserved_chord_keeps_normal_recording_taps_and_body_switch_independent(make_monitor):
+    monitor = make_monitor(reserved_button_chords=[["A", "B", "X", "Y"]])
+    buttons = Buttons()
+    buttons.left_primary = buttons.right_primary = True
+    monitor._on_buttons(buttons)
+    monitor._on_buttons(Buttons())
+    assert _events(monitor) == []
+    _press(monitor, "B")
+    _press(monitor, "B")
+    _press(monitor, "B")
+    _press(monitor, "Y")
+    assert [e.last_event for e in _events(monitor)] == ["start", "save", "start", "discard"]
+
+
 def test_get_status_does_not_publish(
     make_monitor: Callable[..., EpisodeMonitorModule],
 ) -> None:

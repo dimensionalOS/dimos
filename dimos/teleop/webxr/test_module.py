@@ -26,6 +26,7 @@ import pytest_mock
 
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.String import String
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
@@ -38,6 +39,23 @@ from dimos.teleop.webxr.controller_types import (
 from dimos.teleop.webxr.extensions import ArmTeleopModule, Go2TeleopModule, HandTeleopModule
 from dimos.teleop.webxr.module import WebXRTeleopModule, _ws_send_text
 from dimos.teleop.webxr.sonic import SonicWebXRTeleopModule
+
+
+async def test_sonic_forwards_raw_head_and_controller_poses_for_joint_calibration(mocker):
+    module = SonicWebXRTeleopModule()
+    head = mocker.patch.object(module.head_pose, "publish")
+    hand = mocker.patch.object(module.left_controller_output, "publish")
+    try:
+        left = PoseStamped(ts=10.0, frame_id="left", position=Vector3(-0.2, 1.2, -0.3))
+        viewer = PoseStamped(ts=10.0, frame_id="head", position=Vector3(0, 1.6, 0))
+        module._on_pose(left)
+        await module.handle_webxr_head(viewer)
+        assert module._get_output_pose(Hand.LEFT) is left
+        head.assert_called_once_with(viewer)
+        hand.assert_called_once_with(left)
+        assert not module._should_publish(Hand.LEFT)
+    finally:
+        module.stop()
 
 
 def test_sonic_sticks_publish_movement_and_one_stop_then_leave_desktop_uncontested(mocker):

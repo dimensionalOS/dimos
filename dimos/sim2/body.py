@@ -36,6 +36,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.sim import (
     JointCommand,
@@ -315,7 +316,7 @@ class SimBody(HardwareModule):
         positions = {joint: float(row[0]) for joint, row in zip(names, rows, strict=True)}
         transforms = self.moving_transforms(positions, ts=stamp)
         if transforms:
-            self.tfbuffer.publish(*transforms)
+            self.tf.publish(TFMessage(*transforms))
 
     def odometry(
         self,

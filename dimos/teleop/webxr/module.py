@@ -124,6 +124,7 @@ class WebXRTeleopModule(Module):
     status: In[String]
     webxr_pose: In[PoseStamped]
     webxr_joy: In[Joy]
+    webxr_body: In[String]
     body_tracking: Out[BodyTrackingSnapshot]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -262,6 +263,11 @@ class WebXRTeleopModule(Module):
         self._log_body_tracking(snapshot)
         return True
 
+    def _on_body_stream(self, message: String) -> None:
+        """Use the same optional body snapshot protocol over topics and WebSocket."""
+        self._note_input_source("stream")
+        self._dispatch_text_message(message.data)
+
     def _on_stream_message(self, msg: PoseStamped | Joy) -> None:
         """Take one controller pose or button message from webxr_pose / webxr_joy.
 
@@ -378,6 +384,8 @@ class WebXRTeleopModule(Module):
         for stream in streams:
             if stream.connection is not None or stream._transport is not None:
                 self.register_disposable(Disposable(stream.subscribe(self._on_stream_message)))
+        if self.webxr_body.connection is not None or self.webxr_body._transport is not None:
+            self.register_disposable(Disposable(self.webxr_body.subscribe(self._on_body_stream)))
 
     @rpc
     def start(self) -> None:

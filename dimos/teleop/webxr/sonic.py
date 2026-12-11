@@ -12,28 +12,67 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""SONIC stick commands alongside the shared enterprise WebXR body stream."""
+"""SONIC controls from any WebXR headset, with optional body tracking."""
 
 import math
+import time
 from typing import Any
 
-from dimos.core.stream import Out
+from dimos.core.core import rpc
+from dimos.core.stream import In, Out
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.teleop.webxr.body_tracking import BodyTrackingMode
-from dimos.teleop.webxr.controller_types import WebXRControllerState
-from dimos.teleop.webxr.module import WebXRTeleopConfig, WebXRTeleopModule
+from dimos.teleop.webxr.controller_types import Hand, WebXRControllerState
+from dimos.teleop.webxr.extensions import VideoArmTeleopConfig, VideoArmTeleopModule
 
 
-class SonicWebXRConfig(WebXRTeleopConfig):
-    body_tracking_mode: BodyTrackingMode = "required"
+class SonicWebXRConfig(VideoArmTeleopConfig):
+    body_tracking_mode: BodyTrackingMode = "optional"
     input_timeout_s: float = 1.0
 
 
-class SonicWebXRTeleopModule(WebXRTeleopModule):
-    """Left stick translates, right stick turns; releasing sends one stop."""
+class SonicWebXRTeleopModule(VideoArmTeleopModule):
+    """Send body references, controller buttons, gripper commands and locomotion."""
 
     config: SonicWebXRConfig
     tele_cmd_vel: Out[Twist]
+    webxr_head: In[PoseStamped]
+    head_pose: Out[PoseStamped]
+
+    @rpc
+    def get_teleop_help(self) -> str:
+        """Return the controller instructions for this input backend."""
+        return (
+            "Left stick click: enter/leave three-point tracking (head and both controllers). "
+            "Look forward with hands in a comfortable neutral pose when entering; "
+            "then move continuously, without holding grips. "
+            "A+X: enter/leave full-body tracking with calibrated ankle trackers. "
+            "To switch back to three-point, leave full-body with A+X, wait one second, "
+            "then click the left stick. Left stick moves; right stick turns. "
+            "Grip + trigger controls each gripper. All four face buttons latch STOP."
+        )
+
+    async def handle_webxr_head(self, pose: PoseStamped) -> None:
+        """Forward the raw WebXR viewer pose to the same reference owner."""
+        self.head_pose.publish(pose)
+
+    def _on_pose(self, msg: PoseStamped) -> None:
+        """SONIC calibrates raw WebXR poses together with the headset heading."""
+        if msg.frame_id == "head":
+            self.head_pose.publish(msg)
+            return
+        hand = self._resolve_hand(msg.frame_id)
+        with self._lock:
+            self._current_poses[hand] = msg
+            self._last_pose_update[hand] = time.monotonic()
+        # Preserve each XR capture instead of resampling each hand's cache at
+        # 50 Hz. The reference owner joins these with the same frame's head.
+        self._publish_msg(hand, msg)
+
+    def _should_publish(self, hand: Hand) -> bool:
+        """Poses are forwarded on receipt; the timer only publishes controls."""
+        return False
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -53,7 +92,9 @@ class SonicWebXRTeleopModule(WebXRTeleopModule):
         vx = -axis(left.thumbstick.y) * 0.5 if left else 0.0
         vy = -axis(left.thumbstick.x) * 0.25 if left else 0.0
         yaw = -axis(right.thumbstick.x) * 0.6 if right else 0.0
-        switching = bool(left and right and left.primary and right.primary)
+        switching = bool(
+            left and right and ((left.primary and right.primary) or left.thumbstick_press)
+        )
         if switching:
             vx = vy = yaw = 0.0
         moving = bool(vx or vy or yaw)
