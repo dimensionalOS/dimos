@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 import inspect
 from pathlib import Path
-import sqlite3
+import threading
 import time
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
@@ -269,6 +269,25 @@ class Recorder(MemoryModule):
 
     _pose_setters: dict[str, Any] = {}
 
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._recording_lock = threading.Lock()
+        self._recording_stopped = False
+
+    @rpc
+    def stop(self) -> None:
+        """Finish active writes and reject pending callbacks before store disposal.
+
+        Module disposal cancels subscriptions after disposing the store. A
+        callback can already be running, or resume from pose lookup meanwhile.
+        Close its write gate before delegating resource/loop teardown. Release
+        the lock first so those callbacks can exit while the module joins them.
+        This does not drain the dispatchers' coalesced pending messages.
+        """
+        with self._recording_lock:
+            self._recording_stopped = True
+        super().stop()
+
     @rpc
     def start(self) -> None:
         super().start()
@@ -342,14 +361,17 @@ class Recorder(MemoryModule):
             recv_ts, msg = stamped
             ts = self._resolve_ts(name, msg)
             pose = await self._resolve_pose(name, msg, ts)
-            if not pose and name not in self.config.poseless_streams:
-                logger.warning(
-                    "[%s] No pose for time %s (msg ts: %s), storing without pose",
-                    name,
-                    ts,
-                    getattr(msg, "ts", None),
-                )
-            stream.append(msg, ts=ts, pose=pose, tags={"reception_ts": recv_ts})
+            with self._recording_lock:
+                if self._recording_stopped:
+                    return
+                if not pose and name not in self.config.poseless_streams:
+                    logger.warning(
+                        "[%s] No pose for time %s (msg ts: %s), storing without pose",
+                        name,
+                        ts,
+                        getattr(msg, "ts", None),
+                    )
+                stream.append(msg, ts=ts, pose=pose, tags={"reception_ts": recv_ts})
 
         # Stamp arrival time before the coalescing dispatch queue.
         stamped = input_topic.pure_observable().pipe(ops.map(lambda msg: (time.time(), msg)))
@@ -408,12 +430,11 @@ class Recorder(MemoryModule):
         tf_stream = self.store.stream("tf", TFMessage)
 
         def on_tf(msg: TFMessage) -> None:
-            try:
+            with self._recording_lock:
+                if self._recording_stopped:
+                    return
                 for transform in msg.transforms:
                     tf_stream.append(TFMessage(transform), ts=transform.ts, pose=None)
-            except sqlite3.ProgrammingError:
-                # A late LCM callback raced teardown and hit the closed store.
-                pass
 
         self.register_disposable(Disposable(self.tf.subscribe(on_tf)))
 

@@ -145,3 +145,10 @@ dimos map pose-fill recordings/<run-id>/memory.db --target color_image --pose-so
   drops and warns. The Rust recorder uses its existing native encoding pool and
   ordered writer pipeline.
 - We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`) that are unaffected and still record their own streams. These will be deprecated shortly.
+
+Explicit `dimos.memory.module.Recorder` modules finish an active append before
+closing their store. Once shutdown starts, pending input/TF callbacks are rejected
+at the write boundary, including callbacks returning from an async pose lookup.
+This does not flush their coalescing dispatch queues or guarantee that every
+published message was recorded. Database errors during active recording remain
+errors; they are not treated as expected shutdown races.

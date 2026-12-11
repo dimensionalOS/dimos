@@ -16,21 +16,28 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sqlite3
 import threading
 
 import pytest
 from reactivex.scheduler import ThreadPoolScheduler
 
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.core.module import ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.core.transport import pLCMTransport
 from dimos.memory import module as memory_module
-from dimos.memory.module import MemoryModuleConfig, RecorderConfig, StreamModule
+from dimos.memory.module import MemoryModuleConfig, Recorder, RecorderConfig, StreamModule
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
 from dimos.memory.transform import Transformer
 from dimos.memory.type.observation import Observation
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
 
 class Double(Transformer[int, int]):
@@ -131,3 +138,141 @@ def test_relative_db_path_is_resolved_from_the_write_root(
     assert RecorderConfig().db_path == tmp_path / "recording.db"
     assert MemoryModuleConfig(db_path="runs/a.db").db_path == tmp_path / "runs/a.db"
     assert MemoryModuleConfig(db_path="/abs/a.db").db_path == Path("/abs/a.db")
+
+
+class NumberRecorder(Recorder):
+    values: In[int]
+
+
+@pytest.fixture
+def recorder(tmp_path):
+    instance = NumberRecorder(
+        db_path=tmp_path / "recording.db", record_tf=False, poseless_streams=["values"]
+    )
+    instance.set_transport("values", LocalTransport())
+    try:
+        instance.start()
+        yield instance
+    finally:
+        instance.stop()
+
+
+def test_recorder_does_not_append_when_pose_resolution_finishes_during_store_close(
+    recorder, mocker
+):
+    """Force the live failure's interleaving before subscriptions are cancelled."""
+    entered = threading.Event()
+    gate = asyncio.Event()
+    drained = threading.Event()
+    loop = recorder._loop
+
+    async def resolve_pose(*args):
+        entered.set()
+        await gate.wait()
+        return None
+
+    mocker.patch.object(recorder, "_resolve_pose", side_effect=resolve_pose)
+    errors = mocker.patch.object(recorder, "_log_async_handler_exception")
+    close = recorder.store.stop
+
+    def close_and_finish_pose():
+        close()
+        loop.call_soon_threadsafe(gate.set)
+        # A second callback turn puts the barrier after the resumed handler.
+        loop.call_soon_threadsafe(lambda: loop.call_soon(drained.set))
+        assert drained.wait(5)
+
+    mocker.patch.object(recorder.store, "stop", side_effect=close_and_finish_pose)
+    recorder.values.transport.publish(17)
+    assert entered.wait(5)
+    recorder.stop()
+    errors.assert_not_called()
+    with SqliteStore(path=recorder.config.db_path, read_only=True) as db:
+        assert list(db.streams["values"]) == []
+
+
+def test_recorder_finishes_an_active_append_before_closing_store(recorder, mocker):
+    entered = threading.Event()
+    release = threading.Event()
+    closing = threading.Event()
+    stopping = threading.Event()
+    stream = recorder.store.streams["values"]
+    append = stream.append
+    close = recorder.store.stop
+
+    def paused_append(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return append(*args, **kwargs)
+
+    def observed_close():
+        closing.set()
+        close()
+
+    def stop():
+        stopping.set()
+        recorder.stop()
+
+    mocker.patch.object(stream, "append", side_effect=paused_append)
+    mocker.patch.object(recorder.store, "stop", side_effect=observed_close)
+    errors = mocker.patch.object(recorder, "_log_async_handler_exception")
+    recorder.values.transport.publish(23)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            assert entered.wait(5)
+            future = executor.submit(stop)
+            assert stopping.wait(5)
+            # Closing the database while the writer is held would lose this row.
+            assert not closing.wait(0.1)
+        finally:
+            release.set()
+        future.result(timeout=5)
+    errors.assert_not_called()
+    with SqliteStore(path=recorder.config.db_path, read_only=True) as db:
+        assert [row.data for row in db.streams["values"]] == [23]
+
+
+@pytest.fixture
+def tf_recorder(tmp_path, mocker):
+    instance = NumberRecorder(
+        db_path=tmp_path / "tf.db", record_tf=True, poseless_streams=["values"]
+    )
+    for port in ("values", "tf"):
+        instance.set_transport(port, LocalTransport())
+    # TF lookup is not involved in recording the incoming transform itself.
+    mocker.patch.object(instance, "_create_tfbuffer", return_value=mocker.Mock())
+    try:
+        instance.start()
+        yield instance
+    finally:
+        instance.stop()
+
+
+def test_recorder_rejects_late_tf_callback_before_attempting_a_write(tf_recorder, mocker):
+    recorder = tf_recorder
+    frame = TFMessage(Transform(ts=10, frame_id="world", child_frame_id="base"))
+    recorder.tf.transport.publish(frame)
+    append = mocker.spy(recorder.store.streams["tf"], "append")
+    close = recorder.store.stop
+
+    def close_with_late_tf():
+        close()
+        recorder.tf.transport.publish(frame)
+
+    mocker.patch.object(recorder.store, "stop", side_effect=close_with_late_tf)
+    recorder.stop()
+    append.assert_not_called()
+    with SqliteStore(path=recorder.config.db_path, read_only=True) as db:
+        assert [row.ts for row in db.streams["tf"]] == [10]
+
+
+def test_recorder_does_not_hide_unrelated_tf_database_errors(tf_recorder, mocker):
+    mocker.patch.object(
+        tf_recorder.store.streams["tf"],
+        "append",
+        side_effect=sqlite3.ProgrammingError("invalid schema"),
+    )
+    with pytest.raises(sqlite3.ProgrammingError, match="invalid schema"):
+        tf_recorder.tf.transport.publish(
+            TFMessage(Transform(ts=10, frame_id="world", child_frame_id="base"))
+        )
