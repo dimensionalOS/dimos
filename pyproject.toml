@@ -188,6 +188,7 @@ humancli = "dimos.cli.human.humanclianim:main"
 dimos = "dimos.cli.entry:main"
 dimos-sonic-models = "dimos.control.sonic.models:main"
 dimos-humanoid-gpt-models = "dimos.control.humanoid_gpt.models:main"
+dimos-holosoma-models = "dimos.control.holosoma.models:main"
 rerun-bridge = "dimos.cli.entry:rerun_bridge"
 doclinks = "dimos.cli.doclinks:main"
 dtop = "dimos.cli.dtop:main"
@@ -312,6 +313,13 @@ control = [
     "python-can>=4",
     "pygame>=2.6.1",
     "xacro",
+]
+
+# In-process Holosoma tracker library; checkpoint installation is explicit.
+holosoma = [
+    "dimos[control]",
+    # Temporary upstream packaging fix: portable native wheels and Linux-only evdev.
+    "holosoma-inference @ git+https://github.com/Nabla7/holosoma@f737ce3aa41da5f99eb8da68c84d061a87d931ad#subdirectory=src/holosoma_inference",
 ]
 
 # Motion planning and its interactive visualization, without perception or agents.
@@ -464,6 +472,7 @@ tests = [
     "pytest-rerunfailures>=15.0",
     "coverage>=7.0",
     "requests-mock==1.12.1",
+    "onnx>=1.17",  # Tiny deterministic policy actors for observation/action contract tests.
     "click>=8.3",  # click.testing in cli tests
     "tqdm>=4.67",  # dimos/conftest.py
     "traitlets>=5.14",  # IPython config in rpc/sdk tests
@@ -802,6 +811,8 @@ module = [
     "geometry_msgs.*",
     "h5py",
     "h5py.*",
+    "holosoma_inference",
+    "holosoma_inference.*",
     "mcap",
     "mcap.*",
     "mcap_ros2.*",

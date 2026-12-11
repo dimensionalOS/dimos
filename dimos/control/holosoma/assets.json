@@ -1,0 +1,20 @@
+{
+  "repository": "amazon-far/holosoma",
+  "revision": "caf7fe462e21672b9ef68ed53682c7ec291a2236",
+  "release": "holosoma-tracker-v1.0",
+  "checkpoint_license": "Not specified by upstream; download explicitly, do not redistribute",
+  "models": {
+    "local": {
+      "file": "holosoma_local.onnx",
+      "sha256": "21554e94a7fc81fbb7e04e3836addd01bc93fa03759a79ce4fbd56287a9d5b46"
+    },
+    "global_mocap": {
+      "file": "holosoma_global_mocap.onnx",
+      "sha256": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+    },
+    "global_superodom": {
+      "file": "holosoma_global_superodom.onnx",
+      "sha256": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+    }
+  }
+}
