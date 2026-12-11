@@ -42,6 +42,7 @@ from numpy.linalg import norm, solve
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -76,6 +77,7 @@ class PinocchioFK:
         if not joint_names or len(set(joint_names)) != len(joint_names):
             raise ValueError("FK joint names must be nonempty and unique")
         self._indices: list[int] = []
+        self._velocity_indices: list[int] = []
         for name in joint_names:
             if not model.existJointName(name):
                 raise ValueError(f"Unknown FK joint: {name}")
@@ -83,6 +85,7 @@ class PinocchioFK:
             if joint.nq != 1:
                 raise ValueError(f"FK requires a scalar joint: {name}")
             self._indices.append(joint.idx_q)
+            self._velocity_indices.append(joint.idx_v)
         self._base_link = base_link
         self._frame_ids = {name: model.getFrameId(name) for name in (base_link, *frames)}
         for name, frame_id in self._frame_ids.items():
@@ -120,6 +123,49 @@ class PinocchioFK:
         pose = self.frame_poses(positions, (frame,))[frame]
         p, r = pose.position, pose.orientation
         return (p.x, p.y, p.z, r.w, r.x, r.y, r.z)
+
+    def frame_velocities(
+        self, positions: Sequence[float], velocities: Sequence[float], frames: Sequence[str]
+    ) -> dict[str, Twist]:
+        """Frame-origin velocities relative to the configured base, in base axes.
+
+        The base's translation and rotation are subtracted, including its
+        angular contribution at each frame origin. These are derivatives of
+        ``frame_poses``; they are not twists about the world origin.
+        """
+        values = np.asarray(positions, dtype=np.float64)
+        speeds = np.asarray(velocities, dtype=np.float64)
+        expected = (len(self._indices),)
+        if (
+            values.shape != expected
+            or speeds.shape != expected
+            or not np.isfinite(values).all()
+            or not np.isfinite(speeds).all()
+        ):
+            raise ValueError("FK requires one finite position and velocity per configured joint")
+        q, v = self._neutral.copy(), np.zeros(self._model.nv)
+        q[self._indices] = values
+        v[self._velocity_indices] = speeds
+        with self._lock:
+            pinocchio.forwardKinematics(self._model, self._data, q, v)
+            pinocchio.updateFramePlacements(self._model, self._data)
+            base_id = self._frame_ids[self._base_link]
+            base = self._data.oMf[base_id]
+            axes = pinocchio.ReferenceFrame.LOCAL_WORLD_ALIGNED
+            base_velocity = pinocchio.getFrameVelocity(self._model, self._data, base_id, axes)
+            result = {}
+            for name in frames:
+                frame_id = self._frame_ids[name]
+                pose = self._data.oMf[frame_id]
+                velocity = pinocchio.getFrameVelocity(self._model, self._data, frame_id, axes)
+                linear = base.rotation.T @ (
+                    velocity.linear
+                    - base_velocity.linear
+                    - np.cross(base_velocity.angular, pose.translation - base.translation)
+                )
+                angular = base.rotation.T @ (velocity.angular - base_velocity.angular)
+                result[name] = Twist(linear=linear, angular=angular)
+        return result
 
 
 @dataclass

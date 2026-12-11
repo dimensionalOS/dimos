@@ -185,3 +185,26 @@ must establish compatible initial state for dense-reference comparisons.
 
 See [G1 tracker fidelity evaluations](/docs/usage/g1-tracker-evaluation.md) for the normal eval
 CLI, matched-policy cases, controlled root-delay experiment and recorded artifacts.
+
+The estimated-root adapter is `dimos.robot.unitree.g1.lio.G1Lio`. It consumes
+Point-LIO odometry and capture-stamped waist positions/velocities, interpolates
+only between samples at most 20 ms apart, and removes the moving torso-to-IMU
+mount using the existing Pinocchio FK. It is an odometry conversion module;
+it owns no actuators or policy state. Its `status` RPC explains missing or
+rejected data. It publishes a distinct pelvis-odometry stream without changing
+the existing TF tree. The ordinary policy blueprint still uses simulator truth.
+
+Point-LIO's pose and deskewed cloud describe the **lidar's IMU origin**, not the
+optical scan origin. Its internal linear velocity is world-expressed; the native
+DimOS message boundary rotates it into the reported child frame, as required by
+`nav_msgs/Odometry`. `simulated_lidar_imu_mount()` derives the torso-to-IMU
+extrinsic from the same robot and MID-360 USD definitions as the plant. Real
+hardware must supply its calibrated mount explicitly. Rotated-pose regressions
+and three nonzero compiled Dex/waist/base motion cases check pose and velocity
+conversion to 2e-6 tolerance.
+
+This adapter preserves Point-LIO's local origin. It does **not** make its zero
+height ground level, align it with apartment/object coordinates, qualify its
+drift or latency, or enable relocalization recovery. Those checks and an explicit
+world-alignment source are required before wiring its output to Global control.
+It also cannot supply covariance that the native estimator does not report.
