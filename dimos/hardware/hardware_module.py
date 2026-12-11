@@ -208,11 +208,6 @@ def _moving_joints(usd: UsdModel) -> list[JointDescription]:
     return [j for j in usd.joints if j.type not in ("fixed", "floating", "planar")]
 
 
-def _frame_pattern(pattern: str) -> "re.Pattern[str]":
-    """A publish_dynamic_tf entry as a regex: "*" matches any run of characters, "/" included."""
-    return re.compile(".*".join(re.escape(part) for part in pattern.split("*")))
-
-
 def check_dynamic_tf_joints(usd: UsdModel, patterns: list[str]) -> None:
     """Refuse a publish_dynamic_tf entry without "*" that is not a frame one of its USD's moving joints moves."""
     moving = {j.child_link for j in _moving_joints(usd)}
@@ -226,7 +221,8 @@ def check_dynamic_tf_joints(usd: UsdModel, patterns: list[str]) -> None:
 
 def dynamic_tf_joints(usd: UsdModel, patterns: list[str]) -> list[str]:
     """The moving joints whose frame a publish_dynamic_tf entry matches."""
-    regexes = [_frame_pattern(p) for p in patterns]
+    # "*" matches any run of characters, "/" included.
+    regexes = [re.compile(".*".join(re.escape(part) for part in p.split("*"))) for p in patterns]
     return [
         j.name
         for j in _moving_joints(usd)
