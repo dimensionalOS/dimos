@@ -19,6 +19,7 @@ import math
 
 import numpy as np
 from numpy.typing import NDArray
+import pytest
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -31,6 +32,7 @@ from dimos.navigation.local_planner.viz import (
     render_body,
     render_plan,
 )
+from dimos.navigation.spec import NO_HEADING
 
 
 def _pose(x: float, y: float, yaw: float = 0.0) -> PoseStamped:
@@ -69,6 +71,13 @@ def test_boxes_are_subsampled_by_arc_not_by_index() -> None:
     assert 8 <= n <= 14, f"{n} boxes for 3.9 m at 0.35 m stride"
     # ...and the stride is what sets it, not the waypoint count
     assert len(render_body(plan, GO2, stride_m=1.0).centers.pa_array) < n
+
+
+def test_a_plan_end_without_a_heading_is_drawn_facing_the_heading_before_it() -> None:
+    plan = _plan(yaw=0.7)
+    plan.poses[-1].orientation = Quaternion(*NO_HEADING)
+    angles = render_body(plan, GO2).rotation_axis_angles.pa_array.to_pylist()
+    assert angles[-1]["angle"] == pytest.approx(0.7, abs=1e-6)
 
 
 def test_colour_tracks_the_precision_the_planner_stamped() -> None:
