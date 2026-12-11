@@ -6,7 +6,7 @@ Start with the [official installer](/docs/installation/index.md) in developer mo
 
 Before the first run:
 
-- `bin/fetch-test-data` pulls the LFS archives the code references. Tests otherwise pull lazily, and a slow link trips the 600 s per-test timeout.
+- `bin/fetch-test-data` downloads the datasets the code references. Tests otherwise download lazily, and a slow link trips the 600 s per-test timeout.
 - `uv run playwright install chromium firefox` for the browser tests.
 - If tests get killed for lack of memory, pass a smaller `--numprocesses` than `auto`, which starts one worker per core regardless of RAM.
 

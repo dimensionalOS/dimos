@@ -23,6 +23,7 @@ import functools
 import os
 from pathlib import Path
 import shutil
+import stat
 from typing import ParamSpec, TypeVar
 import uuid
 
@@ -191,6 +192,10 @@ def _remove_path(path: Path) -> None:
     if path.is_symlink() or not path.is_dir():
         path.unlink()
     else:
+        # Downloaded datasets are read-only, and a directory without write permission
+        # cannot be emptied.
+        for directory, _, _ in os.walk(path):
+            os.chmod(directory, os.stat(directory).st_mode | stat.S_IWUSR)
         shutil.rmtree(path)
 
 

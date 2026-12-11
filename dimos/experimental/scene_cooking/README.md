@@ -210,12 +210,12 @@ render debugging; it can run much slower.
 ## Data Publishing
 
 Raw scene sources and cooked packages live under `data/` and should not be
-added with ordinary `git add`. Publish large data through the LFS bin workflow
+added with ordinary `git add`. Publish large data with `bin/data-push`, as
 documented in:
 
 ```text
 docs/development/large_file_management.md
 ```
 
-Code and docs changes go through normal git. Data archives should be updated
-with `./bin/lfs_push` when the package is ready to ship.
+Code and docs changes go through normal git. Publish a data archive with
+`bin/data-push` when the package is ready to ship.

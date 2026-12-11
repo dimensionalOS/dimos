@@ -791,6 +791,9 @@ jobs:
       RUST_LOG: "zenoh::net::runtime::orchestrator=debug"
       # Needed because runner's Python does not include sqlite extensions.
       UV_PYTHON_PREFERENCE: only-managed
+      # get_data refuses to download a larger dataset from the data bucket. This is the
+      # cap of the git-lfs guard below, for data that no longer comes from Git LFS.
+      DIMOS_DATA_MAX_DOWNLOAD_BYTES: "1048576"
     permissions:
       contents: read  # For checkout
       id-token: write  # For codecov-action's OIDC upload
@@ -1003,6 +1006,10 @@ jobs:
         # filesystem, making uv fall back to a minutes-long full copy.
         if: matrix.os == 'Linux'
         run: echo "UV_CACHE_DIR=$(dirname "$RUNNER_WORKSPACE")/uv-cache" >> "$GITHUB_ENV"
+      - name: Keep downloaded datasets on the workspace mount
+        # get_data unpacks them below ~/.cache by default, which is as ephemeral as
+        # the uv cache above, and `git clean` empties the checkout.
+        run: echo "DIMOS_DATA_CACHE=$(dirname "$RUNNER_WORKSPACE")/dimos-data" >> "$GITHUB_ENV"
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:

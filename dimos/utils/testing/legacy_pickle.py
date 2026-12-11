@@ -26,7 +26,12 @@ from typing import Any, cast
 
 from reactivex.observable import Observable
 
-from dimos.utils.data import get_data, get_generated_data_dir, writable_data_path
+from dimos.utils.data import (
+    get_data,
+    get_generated_data_dir,
+    is_reference,
+    writable_data_path,
+)
 from dimos.utils.timeseries.base import T, TimeSeriesStore
 
 
@@ -82,6 +87,9 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         """Get root directory, creating on first write if needed."""
         path = Path(self._name)
         if not path.is_absolute():
+            # A published dataset is not generated here, and reading it needs no checkout.
+            if not for_write and is_reference(path):
+                return get_data(self._name)
             path = get_generated_data_dir(self._name)
             if not for_write and not path.is_dir():
                 return get_data(self._name)

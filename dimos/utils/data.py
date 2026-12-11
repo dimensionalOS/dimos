@@ -27,15 +27,26 @@ import tarfile
 import tempfile
 import time
 from typing import Any
+import warnings
 
 from filelock import FileLock
+import requests
 
-from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
+from dimos.constants import CACHE_DIR, DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 _REPO_URL = "https://github.com/dimensionalOS/dimos.git"
+
+# The public bucket that bin/data-push uploads to. DIMOS_DATA_URL replaces it.
+DATA_URL = "https://dimos-data.s3.us-east-2.amazonaws.com"
+# A reference is the first 32 hex digits of an archive's SHA-256 and a path inside the archive.
+REFERENCE_PATTERN = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}/[\w.-]+")
+_REFERENCE_HASH = re.compile(r"[0-9a-f]{32}")
+_DOWNLOAD_ATTEMPTS = 4
+_DOWNLOAD_TIMEOUT_SECONDS = 60
+_PROGRESS_INTERVAL_SECONDS = 10
 
 
 def _get_user_data_dir() -> Path:
@@ -159,31 +170,49 @@ def get_data_dir(extra_path: str | None = None) -> Path:
     return data_dir / extra_path if extra_path else data_dir
 
 
+def _data_store() -> Path:
+    """Where downloaded datasets are unpacked, one read-only directory per hash."""
+    value = os.environ.get("DIMOS_DATA_CACHE")
+    return (Path(value).expanduser() if value else CACHE_DIR / "data").resolve()
+
+
+def is_reference(name: str | Path) -> bool:
+    """Whether a name starts with the hash of a published archive, as in ``<hash>/<path>``."""
+    parts = Path(name).parts
+    return bool(parts) and _REFERENCE_HASH.fullmatch(parts[0]) is not None
+
+
+def _read_only_roots() -> list[Path]:
+    """The directory set by DIMOS_DATA_DIR, if any, and the store of downloaded datasets."""
+    explicit = _explicit_data_dir()
+    return [*([explicit] if explicit else []), _data_store()]
+
+
 def is_packaged_data(path: str | Path) -> bool:
-    root = _explicit_data_dir()
-    if root is None:
-        return False
     path = Path(path)
-    return path.resolve().is_relative_to(root) or path.parent.resolve().is_relative_to(root)
+    return any(
+        path.resolve().is_relative_to(root) or path.parent.resolve().is_relative_to(root)
+        for root in _read_only_roots()
+    )
 
 
 def writable_data_path(path: str | Path) -> Path:
-    """Reject an output inside the configured read-only data directory."""
+    """Reject an output inside DIMOS_DATA_DIR or the store of downloaded datasets."""
     if is_packaged_data(path):
-        raise PermissionError(f"Cannot write {path} inside DIMOS_DATA_DIR")
+        raise PermissionError(
+            f"Cannot write {path}. DIMOS_DATA_DIR and downloaded datasets are read-only"
+        )
     return Path(path)
 
 
 def generated_sibling(path: Path) -> Path:
     """Redirect output normally written next to a packaged input to the state directory."""
-    root = _explicit_data_dir()
-    if root is None:
-        return path
     parent = path.parent.resolve()
-    if parent.is_relative_to(root):
-        path = writable_data_path(STATE_DIR / parent.relative_to(root) / path.name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return path
+    for root in _read_only_roots():
+        if parent.is_relative_to(root):
+            path = writable_data_path(STATE_DIR / parent.relative_to(root) / path.name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return path
     return writable_data_path(path)
 
 
@@ -216,7 +245,8 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
     try:
         return get_data(names[-1])
     except FileNotFoundError:
-        if p.name == names[-1]:
+        # A reference names one archive. Other data with the same base name is not that data.
+        if p.name == names[-1] or is_reference(p):
             raise
         return get_data(p.name)
 
@@ -412,58 +442,178 @@ def _pull_lfs_archive(filename: str | Path) -> Path:
     return file_path
 
 
-def get_data(name: str | Path) -> Path:
+def _remove_write_permission(tree: Path) -> None:
+    for directory, _, filenames in os.walk(tree):
+        for path in (Path(directory), *(Path(directory, filename) for filename in filenames)):
+            if not path.is_symlink():
+                path.chmod(path.stat().st_mode & ~0o222)
+
+
+def _remove_tree(tree: Path) -> None:
+    """Delete a tree, also one whose directories have lost their write permission."""
+    for directory, _, _ in os.walk(tree):
+        os.chmod(directory, 0o755)
+    shutil.rmtree(tree, ignore_errors=True)
+
+
+def _download(url: str, archive: Path) -> str:
+    """Stream ``url`` into ``archive`` and return the SHA-256 of what was written.
+
+    A connection that drops is resumed with a Range request.
     """
-    Get the path to a test data, downloading from LFS if needed.
+    limit = os.environ.get("DIMOS_DATA_MAX_DOWNLOAD_BYTES")
+    digest = hash_bytes()
+    done = 0
+    reported = time.monotonic()
+    with archive.open("wb") as out:
+        for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
+            try:
+                with requests.get(
+                    url,
+                    headers={"Range": f"bytes={done}-"} if done else {},
+                    stream=True,
+                    timeout=_DOWNLOAD_TIMEOUT_SECONDS,
+                ) as response:
+                    # The public cannot list the bucket, so it answers 403 for a missing key.
+                    if response.status_code in (403, 404):
+                        raise FileNotFoundError(
+                            f"{url} is not in the bucket. The hash is wrong, or the archive "
+                            "was never published with bin/data-push."
+                        )
+                    response.raise_for_status()
+                    total = done + int(response.headers["Content-Length"])
+                    if limit and total > int(limit):
+                        raise RuntimeError(
+                            f"{url} has {total} bytes, and DIMOS_DATA_MAX_DOWNLOAD_BYTES allows "
+                            f"{limit}. If a test needs this data, mark it self_hosted so that "
+                            "it only runs on the self-hosted runner."
+                        )
+                    if not done:
+                        logger.info("Downloading data", url=url, size=f"{total / 1e6:.1f} MB")
+                    for block in response.iter_content(1024 * 1024):
+                        out.write(block)
+                        digest.update(block)
+                        done += len(block)
+                        if time.monotonic() - reported > _PROGRESS_INTERVAL_SECONDS:
+                            reported = time.monotonic()
+                            logger.info("Downloading data", url=url, done=f"{done / total:.0%}")
+                    if done < total:
+                        raise requests.ConnectionError(f"{url} ended at {done} of {total} bytes")
+                break
+            except requests.RequestException as error:
+                if attempt == _DOWNLOAD_ATTEMPTS:
+                    raise
+                logger.warning("Data download interrupted, resuming", url=url, error=str(error))
+                time.sleep(attempt)
+    return digest.hexdigest()
 
-    This function will:
-    1. Check that Git LFS is available
-    2. Locate the file in the tests/data directory
-    3. Initialize Git LFS if needed
-    4. Download the file from LFS if it's a pointer file
-    5. Return the Path object to the actual file or dir
 
-    Supports nested paths like "dataset/subdir/file.jpg" - will download and
-    decompress "dataset" archive but return the full nested path.
+def _fetch_archive(reference_hash: str, store: Path) -> None:
+    """Download ``<hash>.tar.gz`` and unpack it as the read-only ``<store>/<hash>``.
+
+    It is unpacked into a staging directory that is renamed into place, so a
+    concurrent reader sees either nothing or the complete tree. The caller holds
+    the lock of the hash, so the two working paths belong to this call.
+    """
+    url = f"{os.environ.get('DIMOS_DATA_URL', DATA_URL).rstrip('/')}/{reference_hash}.tar.gz"
+    archive = store / f".{reference_hash}.tar.gz"
+    staging = store / f".{reference_hash}.unpacking"
+    try:
+        sha256 = _download(url, archive)
+        if not sha256.startswith(reference_hash):
+            raise RuntimeError(f"{url} has the SHA-256 {sha256}, which is not its name")
+        _remove_tree(staging)  # a process that was killed while it unpacked left one behind
+        staging.mkdir()
+        with tarfile.open(archive, "r:gz") as tar:
+            tar.extractall(staging, filter="data")
+        _remove_write_permission(staging)
+        staging.rename(store / reference_hash)
+    finally:
+        archive.unlink(missing_ok=True)
+        _remove_tree(staging)
+
+
+def _get_stored_data(reference: Path) -> Path:
+    """Resolve ``<hash>/<path in the archive>`` in the store, downloading the archive once."""
+    reference_hash = reference.parts[0]
+    store = _data_store()
+    unpacked = store / reference_hash
+    if not unpacked.is_dir():
+        store.mkdir(parents=True, exist_ok=True)
+        with FileLock(store / f".{reference_hash}.lock"):
+            if not unpacked.is_dir():  # another process may have fetched it meanwhile
+                _fetch_archive(reference_hash, store)
+    path = store / reference
+    if not path.exists():
+        holds = ", ".join(sorted(entry.name for entry in unpacked.iterdir()))
+        raise FileNotFoundError(f"'{reference}' is not in its archive, which holds: {holds}")
+    return path
+
+
+@cache
+def _frozen_references() -> dict[str, str]:
+    """The reference that replaces each archive name of data/.lfs/, for the move off Git LFS."""
+    frozen = _get_lfs_dir() / "frozen.tsv"
+    if not frozen.exists():  # a clone made before the list existed
+        return {}
+    return dict(line.split("\t") for line in frozen.read_text().splitlines())
+
+
+def get_data(name: str | Path) -> Path:
+    """Get the path to a data file or directory, downloading it on first use.
+
+    A reference is ``<hash>/<path>``: the first 32 hex digits of the SHA-256 of a
+    published ``.tar.gz``, then a path inside that archive. The archive is
+    downloaded from the data bucket, checked against the hash and unpacked once
+    per machine into a read-only store (``~/.cache/dimos/data``, moved by
+    DIMOS_DATA_CACHE). ``bin/data-push`` publishes a dataset and prints its reference.
+
+    Any other name is a path in ``data/`` of the checkout, for local and generated
+    data. A name of an archive in ``data/.lfs/`` is still pulled from Git LFS, with
+    a deprecation warning that gives the reference to use.
 
     When DIMOS_DATA_DIR is set, the path is looked up in that directory and
-    nothing else happens: no repository, no Git LFS, no write. A name that is
-    not there raises FileNotFoundError.
+    nothing else happens: no download, no repository, no write.
 
     Args:
-        name: Name of the test file or dir, optionally with nested path
-              (e.g., "lidar_sample.bin" or "dataset/frames/001.png")
-
-    Returns:
-        Path: Path object to the test file or dir
+        name: A reference such as "dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg",
+            or a path below ``data/``.
 
     Raises:
-        RuntimeError: If Git LFS is not available or LFS operations fail
-        FileNotFoundError: If the test file doesn't exist
-
-    Usage:
-        # Simple file/dir
-        file_path = get_data("sample.bin")
-
-        # Nested path - downloads "dataset" archive, returns path to nested file
-        frame = get_data("dataset/frames/001.png")
+        FileNotFoundError: The data, or the path inside its archive, does not exist.
+        RuntimeError: A download has the wrong SHA-256 or is larger than
+            DIMOS_DATA_MAX_DOWNLOAD_BYTES allows, or a Git LFS operation failed.
     """
+    explicit = _explicit_data_dir()
+    path_parts = Path(name).parts
+    archive_name = path_parts[0] if path_parts else ""
+    if explicit is None and is_reference(name):
+        return _get_stored_data(Path(name))
+
     data_dir = get_data_dir()
     file_path = data_dir / name
+
+    # An explicit data directory is complete as supplied. Nothing is fetched into it.
+    if explicit is not None:
+        if not file_path.exists():
+            raise FileNotFoundError(
+                f"Data '{name}' not found in {data_dir}, the directory set by DIMOS_DATA_DIR"
+            )
+        return file_path
+
+    reference = _frozen_references().get(archive_name)
+    if reference is not None:
+        warnings.warn(
+            f"get_data('{name}') reads a Git LFS archive, and those are going away. "
+            f"Use get_data('{'/'.join([reference, *path_parts[1:]])}').",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     # already pulled and decompressed, return it directly
     if file_path.exists():
         return file_path
 
-    # An explicit data directory is complete as supplied. Nothing is fetched into it.
-    if _explicit_data_dir() is not None:
-        raise FileNotFoundError(
-            f"Data '{name}' not found in {data_dir}, the directory set by DIMOS_DATA_DIR"
-        )
-
-    # extract archive root (first path component) and nested path
-    path_parts = Path(name).parts
-    archive_name = path_parts[0]
     nested_path = Path(*path_parts[1:]) if len(path_parts) > 1 else None
 
     # A refresh can replace other archives while they are being read. Serialize

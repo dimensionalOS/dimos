@@ -1,56 +1,53 @@
-#!/bin/bash
+#!/usr/bin/env python3
+"""Fail when data/.lfs/ holds an archive that is new or changed.
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
+Datasets are published to the data bucket with bin/data-push now. The archives that
+were in Git LFS at the switch are listed in data/.lfs/frozen.tsv, and they stay as they
+are until the code no longer names them.
 
-ROOT=$(git rev-parse --show-toplevel)
-cd $ROOT
+Stdlib only, so it runs on a bare `python3` like the other bin/ scripts.
+"""
 
-# Glob patterns (matched against directory name) to ignore
-IGNORE_GLOBS=(
-    ".lfs"
-    "*-wal"
-    "*-shm"
-)
+from pathlib import Path
+import subprocess
 
-new_data=()
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+ARCHIVES = "data/.lfs/*.tar.gz"
 
-# Enable nullglob to make globs expand to nothing when not matching
-shopt -s nullglob
 
-# Iterate through all directories in data/
-for dir_path in data/*; do
+def git(*args: str) -> list[str]:
+    result = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True)
+    return result.stdout.splitlines()
 
-    # Extract directory name
-    dir_name=$(basename "$dir_path")
 
-    # Skip ignored directories
-    skip=0
-    for pat in "${IGNORE_GLOBS[@]}"; do
-        if [[ "$dir_name" == $pat ]]; then
-            skip=1
-            break
-        fi
-    done
-    [ "$skip" = "1" ] && continue
+def main() -> int:
+    frozen = dict(
+        line.split("\t") for line in (REPO_ROOT / "data/.lfs/frozen.tsv").read_text().splitlines()
+    )
+    # The index holds the pointer of an archive, also when git-lfs has pulled the archive.
+    # The flags give `path:line` whatever the grep.* and color.* settings of the user are.
+    plain = ["-G", "--no-color", "--no-line-number", "--no-column"]
+    pointers = dict(
+        line.split(":oid sha256:")
+        for line in git("grep", "--cached", *plain, "^oid sha256:", "--", ARCHIVES)
+    )
+    not_frozen = []
+    for path in git("ls-files", "--", ARCHIVES):
+        frozen_hash = frozen.get(Path(path).name.removesuffix(".tar.gz"), "").split("/")[0]
+        if not frozen_hash or not pointers.get(path, "").startswith(frozen_hash):
+            not_frozen.append(path)
+    if not not_frozen:
+        return 0
+    print("data/.lfs/ takes no new or changed archives. Datasets go to the data bucket now:\n")
+    for path in not_frozen:
+        print(f"  bin/data-push --from-pointer {path}")
+    print(
+        "\nUse the reference that it prints where the code has the name. Then take the archive "
+        "out of the commit:\n`git rm` for a new one, `git checkout origin/main --` for a "
+        "changed one.\nSee docs/development/large_file_management.md."
+    )
+    return 1
 
-    # Define compressed file path
-    compressed_file="data/.lfs/${dir_name}.tar.gz"
 
-    # Check if compressed file already exists
-    if [ -f "$compressed_file" ]; then
-        continue
-    fi
-
-    new_data+=("$dir_name")
-done
-
-if [ ${#new_data[@]} -gt 0 ]; then
-   echo -e "${RED}✗${NC} New test data detected at /data:"
-   echo -e "  ${GREEN}${new_data[@]}${NC}"
-   echo -e "\nEither delete or run ${GREEN}./bin/lfs_push${NC}"
-   echo -e "(lfs_push will compress the files into /data/.lfs/, upload to LFS, and add them to your commit)"
-   exit 1
-fi
+if __name__ == "__main__":
+    raise SystemExit(main())

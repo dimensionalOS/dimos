@@ -47,6 +47,22 @@ def test_save_after_read_keeps_packaged_frames_intact(
         LegacyPickleStore[Timestamped](recording).save(Timestamped(ts=3.0))
 
 
+def test_published_recording_is_read_without_the_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_repository() -> Path:
+        raise AssertionError("an installed package would clone the repository here")
+
+    reference = "0" * 32 + "/walk"
+    (tmp_path / reference).mkdir(parents=True)
+    (tmp_path / reference / "000.pickle").write_bytes(pickle.dumps((1.0, "published")))
+    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    monkeypatch.setattr(data, "get_project_root", no_repository)
+
+    assert LegacyPickleStore[Timestamped](reference).load_one(0) == (1.0, "published")
+
+
 def test_old_recordings_load_classes_from_the_deleted_unitree_webrtc_path(tmp_path: Path) -> None:
     # Protocol 2 names classes as "module\nname" text, so the old path can be swapped in.
     old = pickle.dumps((1.0, Vector(1.0, 2.0, 3.0)), protocol=2).replace(

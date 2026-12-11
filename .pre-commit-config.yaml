@@ -79,7 +79,7 @@ repos:
         pass_filenames: false
 
       - id: lfs_check
-        name: LFS data
+        name: No new LFS data
         always_run: true
         pass_filenames: false
         entry: bin/hooks/lfs_check

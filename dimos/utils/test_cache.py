@@ -50,6 +50,19 @@ def test_clean_caches_removes_only_cache_root(
     assert outside_file.read_bytes() == b"state"
 
 
+def test_clean_caches_removes_read_only_datasets(cache_root: Path) -> None:
+    dataset = cache_root / "data" / "dd0c1e5aa5e8ec856cb471c5ed256c2d" / "recording"
+    dataset.mkdir(parents=True)
+    (dataset / "frame.bin").write_bytes(b"frame")
+    for path in (dataset / "frame.bin", dataset, dataset.parent):
+        path.chmod(path.stat().st_mode & ~0o222)
+
+    result = cache_utils.clean_caches()
+
+    assert result == cache_utils.CacheCleanResult(cleaned=[cache_root.absolute()])
+    assert not cache_root.exists()
+
+
 def test_clean_caches_missing_root_is_noop(cache_root: Path) -> None:
     result = cache_utils.clean_caches()
 
