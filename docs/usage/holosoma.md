@@ -182,3 +182,6 @@ live control and an initial joint pose within `clip_entry_tolerance` (default
 freezes the last reference without resetting alignment or history. New clips
 start new aligned episodes, not world-space continuation targets. The evaluator
 must establish compatible initial state for dense-reference comparisons.
+
+See [G1 tracker fidelity evaluations](/docs/usage/g1-tracker-evaluation.md) for the normal eval
+CLI, matched-policy cases, controlled root-delay experiment and recorded artifacts.

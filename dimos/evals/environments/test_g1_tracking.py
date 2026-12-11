@@ -1,0 +1,128 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Reference frame/order conversion and honest dense tracking scores."""
+
+import importlib.util
+import json
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+if importlib.util.find_spec("holosoma_inference") is None:
+    pytest.skip("Requires dimos[holosoma]", allow_module_level=True)
+pytest.importorskip("mujoco")
+pytest.importorskip("pxr")
+
+from dimos.control.holosoma.policy import JOINT_NAMES
+from dimos.evals.environments import g1_tracking as tracking
+from dimos.evals.types import Outcome
+
+
+@pytest.fixture
+def motion(tmp_path, monkeypatch):
+    path = tmp_path / "reference.npz"
+    order = np.arange(29)[::-1]
+    joints = np.tile(np.arange(29, dtype=float), (3, 1)) + np.arange(3)[:, None] * 0.01
+    positions = np.array([[[5.0, 6.0, 0.8]], [[5.0, 6.1, 0.8]], [[5.0, 6.2, 0.8]]])
+    quat = Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True)
+    np.savez(
+        path,
+        fps=np.array([50]),
+        joint_names=np.array(JOINT_NAMES)[order],
+        joint_pos=np.c_[np.zeros((3, 7)), joints[:, order]],
+        body_names=np.array(["pelvis"]),
+        body_pos_w=positions,
+        body_quat_w=np.tile(quat, (3, 1, 1)),
+    )
+    monkeypatch.setattr(tracking, "MOTION_SHA256", tracking.sha256(path))
+    return path, joints
+
+
+def test_motion_preserves_joint_order_and_aligns_world_translation_and_heading(motion):
+    path, joints = motion
+    loaded = tracking.DenseMotion.load(path, np.array([2.0, 3.0, 0.79]))
+    np.testing.assert_array_equal(loaded.joints, joints)
+    np.testing.assert_allclose(
+        loaded.positions[:, 0], [[2.0, 3.0, 0.8], [2.1, 3.0, 0.8], [2.2, 3.0, 0.8]]
+    )
+    np.testing.assert_allclose(
+        loaded.orientations[:, 0], np.tile([1.0, 0, 0, 0], (3, 1)), atol=1e-14
+    )
+    np.testing.assert_allclose(loaded.velocities[:2], 0.5, atol=1e-4)
+    np.testing.assert_array_equal(loaded.velocities[-1], np.zeros(29))
+    np.testing.assert_array_equal(loaded.qpos(99), loaded.qpos(2))
+
+
+def test_changed_reference_bytes_are_rejected(motion):
+    path, _ = motion
+    path.write_bytes(b"not the pinned reference")
+    with pytest.raises(ValueError, match="checksum"):
+        tracking.DenseMotion.load(path, np.zeros(3))
+
+
+@pytest.fixture
+def metrics(tmp_path):
+    path = tmp_path / "metrics.json"
+    values = {
+        "failure": None,
+        "frames": 325,
+        "required_frames": 325,
+        "min_pelvis_height_m": 0.75,
+        "peak_joint_velocity_rad_s": 8.0,
+        "joint_rmse_rad": 0.1,
+        "root_rmse_m": 0.1,
+        "wrist_rmse_m": 0.1,
+    }
+    return path, values
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("failure", "joint velocity cutoff"),
+        ("frames", 324),
+        ("min_pelvis_height_m", 0.44),
+        ("peak_joint_velocity_rad_s", 35.1),
+        ("joint_rmse_rad", 0.36),
+        ("root_rmse_m", 0.26),
+        ("wrist_rmse_m", 0.16),
+        ("root_rmse_m", float("nan")),
+    ],
+)
+def test_partial_or_failed_tracking_never_scores_success(metrics, field, value, mocker):
+    path, values = metrics
+    path.write_text(json.dumps({**values, field: value}))
+    outcome = Outcome(trajectory=mocker.Mock(), artifacts={"metrics": path})
+    assert tracking.grade_dense(outcome) == 0.0
+
+
+def test_all_declared_gates_must_pass(metrics, mocker):
+    path, values = metrics
+    path.write_text(json.dumps(values))
+    outcome = Outcome(trajectory=mocker.Mock(), artifacts={"metrics": path})
+    assert tracking.grade_dense(outcome) == 1.0
+
+
+def test_corrupt_motion_download_preserves_existing_file(tmp_path, monkeypatch, mocker):
+    path = tmp_path / "motion.npz"
+    path.write_bytes(b"old")
+    monkeypatch.setattr(tracking, "MOTION_SHA256", "0" * 64)
+    response = mocker.patch.object(tracking.requests, "get").return_value.__enter__.return_value
+    response.iter_content.return_value = [b"corrupt"]
+    with pytest.raises(ValueError, match="SHA256"):
+        tracking.install_motion(path)
+    assert path.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [path]

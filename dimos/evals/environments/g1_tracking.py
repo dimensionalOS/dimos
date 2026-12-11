@@ -1,0 +1,295 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Deterministic tracker fidelity in the existing sim2 apartment/Dex plant.
+
+This environment owns physics and recording. It starts no module workers and
+never connects to a robot. Live operator/camera acceptance is a separate suite.
+"""
+
+import argparse
+from collections.abc import Sequence
+from dataclasses import dataclass
+import hashlib
+import importlib.metadata
+import json
+from pathlib import Path
+import tempfile
+
+from holosoma_inference.tracking.reference import forward_difference_joint_velocity
+import mujoco
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import Field
+import requests
+from scipy.spatial.transform import Rotation
+
+from dimos.constants import CACHE_DIR, STATE_DIR
+from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
+from dimos.evals.agents.base import EvalSubject
+from dimos.evals.environments.base import Environment, EnvironmentConfig
+from dimos.evals.types import Outcome, RunningEnvironment
+from dimos.hardware.hardware_module import HardwareModule
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
+from dimos.sim2.mujoco.backend import MujocoBackend
+from dimos.sim2.mujoco.names import resolve
+from dimos.sim2.sim import SimulatedRobotSpec, compose_usds, meeting
+
+MOTION_REVISION = "caf7fe462e21672b9ef68ed53682c7ec291a2236"
+MOTION_NAME = "sub3_largebox_003_mj.npz"
+MOTION_SHA256 = "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf"
+MOTION_PATH = CACHE_DIR / "holosoma" / "motions" / MOTION_NAME
+MOTION_URL = (
+    f"https://raw.githubusercontent.com/amazon-far/holosoma/{MOTION_REVISION}/"
+    f"src/holosoma/holosoma/data/motions/g1_29dof/whole_body_tracking/{MOTION_NAME}"
+)
+
+# Declared before candidate scoring. These are dense imitation gates, not tote
+# placement tolerances or evidence of operator acceptance.
+DENSE_LIMITS = {
+    "pelvis_height_min_m": 0.45,
+    "joint_velocity_max_rad_s": 35.0,
+    "joint_rmse_rad": 0.35,
+    "root_rmse_m": 0.25,
+    "wrist_rmse_m": 0.15,
+}
+
+
+def sha256(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def install_motion(path: Path = MOTION_PATH) -> None:
+    """Explicit, atomic download from the pinned upstream revision."""
+    if path.is_file() and sha256(path) == MOTION_SHA256:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as target:
+        temporary = Path(target.name)
+        try:
+            with requests.get(MOTION_URL, stream=True, timeout=(10, 120)) as response:
+                response.raise_for_status()
+                for block in response.iter_content(chunk_size=1024 * 1024):
+                    target.write(block)
+            target.close()
+            if sha256(temporary) != MOTION_SHA256:
+                raise ValueError("Downloaded comparison reference failed SHA256 verification")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True)
+class DenseMotion:
+    path: Path
+    joints: NDArray[np.float64]
+    velocities: NDArray[np.float64]
+    positions: NDArray[np.float64]
+    orientations: NDArray[np.float64]
+    body_names: tuple[str, ...]
+
+    @classmethod
+    def load(cls, path: Path, spawn: NDArray[np.float64]) -> "DenseMotion":
+        if sha256(path) != MOTION_SHA256:
+            raise ValueError(f"Reference checksum mismatch: {path}")
+        with np.load(path, allow_pickle=False) as data:
+            if float(data["fps"].item()) != 50:
+                raise ValueError("The matched tracker reference must be 50 Hz")
+            names = list(map(str, data["joint_names"]))
+            order = [names.index(name) for name in JOINT_NAMES]
+            joints = np.asarray(data["joint_pos"][:, 7:][:, order], dtype=np.float64)
+            velocities = forward_difference_joint_velocity(joints.astype(np.float32), 50).astype(
+                np.float64
+            )
+            velocities[-1] = 0  # terminal reference holds, as ReferenceMotion.joint_vel does
+            positions = np.asarray(data["body_pos_w"], dtype=np.float64)
+            orientations = np.asarray(data["body_quat_w"], dtype=np.float64)
+            body_names = tuple(map(str, data["body_names"]))
+        pelvis = body_names.index("pelvis")
+        initial = positions[0, pelvis]
+        matrix = Rotation.from_quat(orientations[0, pelvis], scalar_first=True).as_matrix()
+        correction = Rotation.from_euler("z", -np.arctan2(matrix[1, 0], matrix[0, 0]))
+        offset = np.array([initial[0], initial[1], 0.0])
+        positions = correction.apply((positions - offset).reshape(-1, 3)).reshape(positions.shape)
+        positions += [spawn[0], spawn[1], 0.0]  # apartment floor is z=0
+        orientations = (
+            (correction * Rotation.from_quat(orientations.reshape(-1, 4), scalar_first=True))
+            .as_quat(scalar_first=True)
+            .reshape(orientations.shape)
+        )
+        return cls(path, joints, velocities, positions, orientations, body_names)
+
+    def qpos(self, frame: int) -> NDArray[np.float64]:
+        frame = min(max(frame, 0), len(self.joints) - 1)
+        pelvis = self.body_names.index("pelvis")
+        return np.asarray(
+            np.r_[
+                self.positions[frame, pelvis], self.orientations[frame, pelvis], self.joints[frame]
+            ],
+            dtype=np.float64,
+        )
+
+
+class TrackingConfig(EnvironmentConfig):
+    seed: int = Field(default=0, ge=0)
+    initial_joint_noise_rad: float = Field(default=0.003, ge=0)
+    root_delay_frames: int = Field(default=0, ge=0, le=2)
+    frames: int = Field(default=325, gt=0, le=325)
+    motion: Path = MOTION_PATH
+    output_root: Path = STATE_DIR / "evals" / "tracker-artifacts"
+    agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrackingRun(RunningEnvironment):
+    """In-process physics capabilities, owned and closed by TrackingEnvironment."""
+
+    backend: MujocoBackend
+    motion: DenseMotion
+    store: SqliteStore
+    settings: TrackingConfig
+    joint_q: NDArray[np.int32]
+    joint_v: NDArray[np.int32]
+    body_ids: tuple[int, ...]
+
+
+class TrackingEnvironment(Environment):
+    config: TrackingConfig
+
+    def preflight(self, agent: EvalSubject) -> None:
+        if agent.config.modules:
+            raise ValueError("Dense fidelity runs in isolated physics; no live modules are started")
+        if not self.config.motion.is_file():
+            raise FileNotFoundError(
+                f"Download {MOTION_URL} to {self.config.motion}; expected SHA256 {MOTION_SHA256}"
+            )
+        if sha256(self.config.motion) != MOTION_SHA256:
+            raise ValueError("The comparison motion is not the pinned reference")
+
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> TrackingRun:
+        if modules or requires_mcp:
+            raise ValueError("Dense tracker fidelity does not expose live modules or MCP")
+        self.config.output_root.mkdir(parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix="g1-dense-", dir=self.config.output_root))
+        blueprint = unitree_g1_sonic_wbc.solidify(
+            choices={"backend": "mujoco", "policy": "holosoma_local", "scene": "kitchen_living"}
+        )
+        # Exactly the existing composition, including Dex hands and camera masses.
+        # Construction reads configuration/USD; no hardware lifecycle is started.
+        parts = [
+            a.module(**a.kwargs)
+            for a in blueprint.blueprints
+            if issubclass(a.module, HardwareModule)
+        ]
+        world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
+        simulated = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
+        backend = MujocoBackend(world, simulated)
+        self._resources.callback(backend.close)
+        model, data = backend.model, backend.data
+        body_names = [model.body(i).name for i in range(model.nbody)]
+        body_ids = tuple(
+            model.body(resolve(body_names, f"main/{name}")).id for name in KEYPOINT_NAMES
+        )
+        root = body_ids[0]
+        motion = DenseMotion.load(self.config.motion, data.xpos[root].copy())
+        joint_ids = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
+        joint_q, joint_v = model.jnt_qposadr[joint_ids], model.jnt_dofadr[joint_ids]
+        root_adr = model.jnt_qposadr[model.body_jntadr[root]]
+        data.qpos[root_adr : root_adr + 7] = motion.qpos(0)[:7]
+        noise = np.random.default_rng(self.config.seed).normal(
+            0, self.config.initial_joint_noise_rad, 29
+        )
+        data.qpos[joint_q] = motion.joints[0] + noise
+        data.qvel[:] = 0
+        mujoco.mj_forward(model, data)
+        model_path = directory / "plant.mjb"
+        mujoco.mj_saveModel(model, str(model_path))
+        manifest = {
+            "track": "dense-reference fidelity; not live controls/cameras or tote success",
+            "scene": "kitchen_living",
+            "composition": "unitree-g1-sonic-wbc",
+            "plant": "model15",
+            "scene_sha256": hashlib.sha256(world.usd.encode()).hexdigest(),
+            "plant_sha256": sha256(model_path),
+            "motion_sha256": sha256(motion.path),
+            "motion_url": MOTION_URL,
+            "native_install": json.loads(
+                importlib.metadata.distribution("holosoma-inference").read_text("direct_url.json")
+                or "null"
+            ),
+            "physics_dt": float(model.opt.timestep),
+            "policy_dt": 0.02,
+            "initial_qpos": data.qpos.tolist(),
+            "initial_qvel": data.qvel.tolist(),
+            "config": self.config.model_dump(mode="json"),
+            "limits": DENSE_LIMITS,
+            "versions": {
+                name: importlib.metadata.version(name)
+                for name in (
+                    "dimos",
+                    "mujoco",
+                    "numpy",
+                    "scipy",
+                    "onnxruntime",
+                    "holosoma-inference",
+                )
+            },
+        }
+        manifest_path = directory / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        store = SqliteStore(path=directory / "recording.db")
+        self._resources.callback(store.stop)
+        return TrackingRun(
+            mcp_url="",
+            streams=(),
+            artifacts={
+                "recording": directory / "recording.db",
+                "manifest": manifest_path,
+                "model": model_path,
+                "metrics": directory / "metrics.json",
+            },
+            backend=backend,
+            motion=motion,
+            store=store,
+            settings=self.config,
+            joint_q=joint_q,
+            joint_v=joint_v,
+            body_ids=body_ids,
+        )
+
+
+def grade_dense(outcome: Outcome) -> float:
+    """All gates must pass; a fall/early termination cannot earn partial success."""
+    metrics = json.loads(outcome.artifacts["metrics"].read_text())
+    return float(
+        not metrics["failure"]
+        and metrics["frames"] == metrics["required_frames"]
+        and metrics["min_pelvis_height_m"] >= DENSE_LIMITS["pelvis_height_min_m"]
+        and metrics["peak_joint_velocity_rad_s"] <= DENSE_LIMITS["joint_velocity_max_rad_s"]
+        and metrics["joint_rmse_rad"] <= DENSE_LIMITS["joint_rmse_rad"]
+        and metrics["root_rmse_m"] <= DENSE_LIMITS["root_rmse_m"]
+        and metrics["wrist_rmse_m"] <= DENSE_LIMITS["wrist_rmse_m"]
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Install the pinned tracker-comparison motion; no inference or robot IO"
+    )
+    parser.add_argument("--destination", type=Path, default=MOTION_PATH)
+    args = parser.parse_args()
+    install_motion(args.destination)
+    print(f"Verified {args.destination}")
