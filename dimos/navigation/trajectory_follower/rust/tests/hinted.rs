@@ -131,6 +131,25 @@ fn a_crawl_walks_at_the_floor_or_stops() {
     assert_eq!((vx, vy), (0.0, 0.0));
 }
 
+/// Within `stop_radius` of a turn's spot the body turns where it stands instead of walking on.
+#[test]
+fn a_turn_starts_within_the_stop_radius() {
+    let mut c = cfg();
+    let p = terminal_fan();
+    let pose = (0.82, 0.0, 0.0);
+    let (vx, _, wz) = update(pose, &p, None, None, &c);
+    assert!(
+        vx > 0.0 && wz.abs() < 1e-9,
+        "walks on to the spot: vx={vx} wz={wz}"
+    );
+    c.stop_radius = 0.15;
+    let (vx, vy, wz) = update(pose, &p, None, None, &c);
+    assert!(
+        vx.hypot(vy) < 1e-9 && wz > 0.0,
+        "turns here: vx={vx} vy={vy} wz={wz}"
+    );
+}
+
 #[test]
 fn fan_rotates_in_place() {
     let (vx, vy, wz) = update((0.0, 0.0, 0.0), &fan(), None, None, &cfg());

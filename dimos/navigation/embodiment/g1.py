@@ -29,7 +29,11 @@ G1 = Embodiment(
     min_speed=0.2,  # creep at the precision floor (m/s)
     speed_clearance=0.35,  # room at which full speed is granted (m)
     max_yaw_rate=0.5,  # prices a rotation in place (rad/s)
-    command_slew=(1.0, 1.0, 2.0),  # d(vx, vy, wz)/dt
+    # Fitted on runs 20261212-050941 and 20261212-064459: a lag, with no slew limit up to the
+    # largest fitted, 3 per s.
+    command_slew=(3.0, 3.0, 3.0),
+    walk_dead_time=(0.40, 0.35, 0.20),
+    walk_time_constant=(0.40, 0.30, 0.30),
     gait_band=(0.0, 0.5),  # assumed to hold any commanded speed up to cruise (m/s)
     # Fitted on run 20261212-050941 for commands of 0.2 to 0.7 m/s. A 0.1 command marches in place.
     walk_gain=0.92,
