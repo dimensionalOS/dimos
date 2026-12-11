@@ -63,6 +63,7 @@ from dimos.evals.environments.g1_tracking import DENSE_LIMITS, sha256
 from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
 from dimos.evals.environments.lib.g1_plant import arm_contacts, hold_grippers
 from dimos.evals.types import RunningEnvironment, Trajectory
+from dimos.robot.unitree.g1.policy_commands import bounded_pd_position
 from dimos.sim2.sim import JointCommand
 
 
@@ -125,7 +126,11 @@ class ReachSubject(EvalSubject):
             anchor_pos_w=initial.position[None].copy(),
             fps=CONTROL_RATE,
         )
-        limits = model.jnt_range[[model.joint(f"main/{name}").id for name in JOINT_NAMES]]
+        joints = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
+        limits = model.jnt_range[joints]
+        effort_limits = model.jnt_actfrcrange[joints]
+        if not np.all(model.jnt_limited[joints]) or not np.all(model.jnt_actfrclimited[joints]):
+            raise ValueError("Reach evaluation requires declared joint position and effort limits")
         refine = self.config.refinement == "bounded_position"
         protocol = PROTOCOLS[env.settings.scenario]
         arrival_limits = stage_limits(refine, env.settings.scenario)
@@ -141,6 +146,8 @@ class ReachSubject(EvalSubject):
             initial_qvel=data.qvel.tolist(),
             joint_target_limits=limits.tolist(),
             joint_target_limit_source="composed plant joint ranges",
+            joint_target_encoding="preserve_pd",
+            feedforward_effort_limits=effort_limits.tolist(),
             scenario=env.settings.scenario,
             refinement=self.config.refinement,
             refinement_limits=asdict(REFINEMENT) if refine else None,
@@ -240,7 +247,9 @@ class ReachSubject(EvalSubject):
                 keypoints=keypoints if sparse else None,
             )
             inference_ms = (time.perf_counter() - started) * 1000
-            target_q = np.clip(command.q, limits[:, 0], limits[:, 1])
+            target_q, feedforward = bounded_pd_position(
+                command.q, command.kp, command.tau, limits, effort_limits
+            )
             contacts = arm_contacts(model, data)
             contact_force = max((x["normal_force_n"] for x in contacts), default=0.0)
             if state.position[2] < DENSE_LIMITS["pelvis_height_min_m"]:
@@ -276,6 +285,9 @@ class ReachSubject(EvalSubject):
                 "reference_mode": sparse.mode if sparse else "dense_prepare",
                 "target": target_q.tolist(),
                 "raw_target": command.q.tolist(),
+                "velocity_target": command.dq.tolist(),
+                "feedforward_effort": feedforward.tolist(),
+                "raw_feedforward_effort": command.tau.tolist(),
                 "kp": command.kp.tolist(),
                 "kd": command.kd.tolist(),
                 "applied_ctrl": data.ctrl.tolist(),
@@ -372,7 +384,7 @@ class ReachSubject(EvalSubject):
                         JOINT_NAMES,
                         position=tuple(target_q),
                         velocity=tuple(command.dq),
-                        effort=tuple(command.tau),
+                        effort=tuple(feedforward),
                         kp=tuple(command.kp),
                         kd=tuple(command.kd),
                     ),
@@ -395,6 +407,21 @@ class ReachSubject(EvalSubject):
             "peak_arm_contact_force_n": max((r["arm_contact_force_n"] for r in rows), default=0),
             "peak_action_jump_rad": max((r["action_jump_rad"] for r in rows), default=0),
             "clipped_frames": sum(bool(r["clipped_joints"]) for r in rows),
+            "joint_target_encoding": "preserve_pd",
+            "max_added_feedforward_nm": max(
+                (
+                    float(
+                        np.max(
+                            np.abs(
+                                np.asarray(r["feedforward_effort"])
+                                - np.asarray(r["raw_feedforward_effort"])
+                            )
+                        )
+                    )
+                    for r in rows
+                ),
+                default=0.0,
+            ),
             "inference_ms_p95": float(np.percentile([r["inference_ms"] for r in rows], 95))
             if rows
             else None,

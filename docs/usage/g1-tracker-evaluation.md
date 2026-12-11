@@ -435,6 +435,16 @@ The subject uses the native tracker, trained gains/history, encoder FK and shipp
 process clocks or claim coordinator, RPC, browser or headset acceptance. The
 normal coordinator path needs its own separate validation.
 
+Reach commands use the same `bounded_pd_position` encoding as the Holosoma
+coordinator: position bounds are satisfied by carrying the removed spring torque
+in feed-forward effort. Joint travel and actuator force limits remain enforced;
+an equivalent command that exceeds the declared feed-forward range is rejected
+before the motor write. The manifest labels this `joint_target_encoding=preserve_pd`
+and records the plant effort bounds. Traces include raw/bounded position, velocity,
+raw/encoded feed-forward effort and gains. `clipped_frames` counts bounded position
+fields, not discarded torque; `max_added_feedforward_nm` reports the compensation.
+Older reach artifacts without this encoding label used position-only clamping.
+
 Preparation lasts one simulated second using a dense standing reference. The
 tote pose is then sampled from simulator truth and frozen. Wrist endpoints are
 object-relative; their mirrored orientations keep the wrist cameras outward.
