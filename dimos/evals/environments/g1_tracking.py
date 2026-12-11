@@ -189,11 +189,14 @@ class TrackingEnvironment(Environment):
         )
         # Exactly the existing composition, including Dex hands and camera masses.
         # Construction reads configuration/USD; no hardware lifecycle is started.
-        parts = [
-            a.module(**a.kwargs)
-            for a in blueprint.blueprints
-            if issubclass(a.module, HardwareModule)
-        ]
+        parts = []
+        for atom in blueprint.blueprints:
+            if issubclass(atom.module, HardwareModule):
+                part = atom.module(**atom.kwargs)
+                # Module construction allocates lifecycle resources even when
+                # start() is never called. Own them for failed starts, too.
+                self._resources.callback(part.stop)
+                parts.append(part)
         world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
         simulated = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
         backend = MujocoBackend(world, simulated)

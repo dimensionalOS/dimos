@@ -27,8 +27,11 @@ pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
 from dimos.control.holosoma.policy import JOINT_NAMES
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.evals.environments import g1_tracking as tracking
 from dimos.evals.types import Outcome
+from dimos.hardware.hardware_module import HardwareModule
+from dimos.sim2.livox import LivoxSim
 
 
 @pytest.fixture
@@ -126,3 +129,20 @@ def test_corrupt_motion_download_preserves_existing_file(tmp_path, monkeypatch, 
         tracking.install_motion(path)
     assert path.read_bytes() == b"old"
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_failed_composition_releases_constructed_hardware_resources(tmp_path, mocker):
+    blueprint = autoconnect(LivoxSim.blueprint()).solidify()
+    selected = mocker.patch.object(tracking, "unitree_g1_sonic_wbc")
+    selected.solidify.return_value = blueprint
+    mocker.patch.object(HardwareModule, "local_usd", return_value="invalid USD")
+    mocker.patch.object(tracking, "compose_usds", side_effect=ValueError("invalid USD"))
+    stopped = mocker.spy(LivoxSim, "stop")
+    environment = tracking.TrackingEnvironment(output_root=tmp_path)
+    try:
+        with pytest.raises(ValueError, match="invalid USD"):
+            environment.start(())
+    finally:
+        environment.stop()
+    stopped.assert_called_once()
+    assert stopped.call_args.args[0]._loop_thread is None
