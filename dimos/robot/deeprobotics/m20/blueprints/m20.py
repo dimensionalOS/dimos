@@ -148,7 +148,7 @@ def m20_relocalization(
     return PremapModule.blueprint(
         world_frame=WORLD_FRAME,
         map_frame="premap",
-        # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
+        # 0.65: on the preset's window a right match scored 0.73-0.84 docked and a median 0.70 on a walk; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         # body scans placed in map (odometry), so a world -> map jump leaves the window of scans as it was
         live_cloud="lidar",
