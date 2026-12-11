@@ -25,7 +25,11 @@ if [[ -n "${ROBODOJO_CACHE:-}" ]]; then
     -v "${ROBODOJO_CACHE}/nvidia-omniverse:/root/.nvidia-omniverse"
   )
 fi
-exec docker run --rm --init --gpus all --network host --ipc host \
+# The eval stops this script with a signal. The docker client does not always pass it on
+# in time, and the container would run on: stop it by name.
+name="robodojo-$$"
+trap 'docker stop -t 10 "${name}" >/dev/null 2>&1' INT TERM
+docker run --rm --init --gpus all --network host --ipc host --name "${name}" \
   -e ROBODOJO_ENDPOINT -e ROBODOJO_PREFIX -e ROBODOJO_DIMOS_CAMERAS \
   -e VK_ICD_FILENAMES -e VK_DRIVER_FILES \
   -v "$(readlink -f "${ROBODOJO_DIR}/Assets"):${in}/Assets:ro" \
@@ -33,4 +37,9 @@ exec docker run --rm --init --gpus all --network host --ipc host \
   -v "${ROBODOJO_DIR}/env_cfg:${in}/env_cfg" \
   -v "${ROBODOJO_DIR}/XPolicyLab/policy/dimos_agent:${in}/XPolicyLab/policy/dimos_agent" \
   "${cache[@]}" \
-  "${ROBODOJO_IMAGE}" "$@"
+  "${ROBODOJO_IMAGE}" "$@" &
+wait $!
+status=$?
+# A signal ends the first wait early: wait again for the container to be gone.
+wait $! 2>/dev/null || true
+exit "${status}"
