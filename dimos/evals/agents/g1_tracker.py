@@ -51,6 +51,7 @@ from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_tracking import (
     DENSE_LIMITS,
+    RootErrorConfig,
     TrackingEnvironment,
     TrackingRun,
     sha256,
@@ -99,6 +100,7 @@ class State:
     gyro: NDArray[np.float64]
     position: NDArray[np.float64]
     velocity: NDArray[np.float64]
+    root_valid: bool = True
 
     def odometry(self, *, ts: float, frame_id: str, child_frame_id: str) -> Odometry:
         """Encode world pose and child-frame twist for coordinator feedback.
@@ -116,6 +118,58 @@ class State:
             pose=Pose(position=self.position, orientation=rotation.as_quat()),
             twist=Twist(linear=rotation.inv().apply(self.velocity), angular=self.gyro),
         )
+
+
+def perturb_root(history: list[State], frame: int, config: RootErrorConfig) -> tuple[State, str]:
+    """Apply a declared measurement error without changing the physical state.
+
+    During dropout the native validity input disables translation/velocity;
+    sparse FK explicitly uses the last available position with current body
+    orientation. That is a candidate belief, not a measured world position.
+    No hidden truth translation is passed to the sparse encoder in that phase.
+    """
+    current = history[frame]
+    if config.kind == "none" or frame < config.start_frame:
+        return current, "baseline"
+    offset = np.asarray(config.translation_m)
+    phase = "perturbed"
+    if config.kind == "dropout":
+        if frame >= config.start_frame + config.duration_frames:
+            return current, "restored"
+        return replace(
+            current,
+            position=history[config.start_frame - 1].position.copy(),
+            velocity=np.zeros(3),
+            root_valid=False,
+        ), "dropout"
+    if config.kind == "drift":
+        elapsed = frame - config.start_frame + 1
+        fraction = min(1.0, elapsed / config.duration_frames)
+        drift_velocity = (
+            offset / (config.duration_frames * 0.02)
+            if elapsed <= config.duration_frames
+            else np.zeros(3)
+        )
+        return replace(
+            current,
+            position=current.position + fraction * offset,
+            velocity=current.velocity + drift_velocity,
+        ), "drifting" if fraction < 1 else "biased"
+    if config.kind == "bias":
+        return replace(current, position=current.position + offset), phase
+    rotation = Rotation.from_euler("z", config.heading_rad)
+    orientation = (rotation * Rotation.from_quat(current.quat, scalar_first=True)).as_quat(
+        scalar_first=True
+    )
+    if config.kind == "heading":
+        return replace(current, quat=orientation), phase
+    origin = history[config.start_frame - 1].position
+    return replace(
+        current,
+        position=origin + rotation.apply(current.position - origin) + offset,
+        quat=orientation,
+        velocity=rotation.apply(current.velocity),
+    ), phase
 
 
 def read_state(
@@ -253,7 +307,9 @@ def load_policy(
                 root.quat,
                 state.gyro,
                 elapsed_seconds=(frame - start_frame) * 0.02,
-                root=RootState(root.position, root.velocity) if variant != "local" else None,
+                root=RootState(root.position, root.velocity)
+                if variant != "local" and root.root_valid
+                else None,
                 keypoints=kinematics.world(state.q, root.position, root.quat)
                 if kinematics is not None
                 else None,
@@ -385,6 +441,14 @@ class TrackerSubject(EvalSubject):
         validate_reference_mode(self.config.policy, self.config.reference_mode)
         if not isinstance(environment, TrackingEnvironment):
             raise TypeError("TrackerSubject requires the isolated tracking environment")
+        root_error = environment.config.root_error
+        if root_error.kind != "none":
+            if self.config.policy not in ("holosoma_global_mocap", "holosoma_global_superodom"):
+                raise ValueError("Root error cases require a Global checkpoint")
+            if self.config.handover_to is not None or self.config.walk_frame is not None:
+                raise ValueError("Root error cases exclude policy and walking transitions")
+            if root_error.kind == "dropout" and self.config.policy != "holosoma_global_superodom":
+                raise ValueError("Only SuperOdom has the trained root pose validity input")
         declared_walk_frame = environment.config.motion_provenance.get("walk_frame")
         if declared_walk_frame is not None and self.config.walk_frame != declared_walk_frame:
             raise ValueError(f"This protocol requires walk_frame={declared_walk_frame}")
@@ -529,6 +593,7 @@ class TrackerSubject(EvalSubject):
             gate = None
             arrival = None
             arrival_sample = None
+            rejected_command: dict[str, Any] | None = None
             for frame in range(env.settings.frames):
                 if time.perf_counter() >= deadline:
                     failure = "evaluation deadline"
@@ -536,6 +601,9 @@ class TrackerSubject(EvalSubject):
                 state = read_state(model, data, env.joint_q, env.joint_v, env.body_ids[0])
                 history.append(state)
                 sampled_root = history[max(0, frame - env.settings.root_delay_frames)]
+                root_phase = "baseline"
+                if env.settings.root_error.kind != "none":
+                    sampled_root, root_phase = perturb_root(history, frame, env.settings.root_error)
                 started = time.perf_counter()
                 primed_frames = 0
                 if (
@@ -583,6 +651,31 @@ class TrackerSubject(EvalSubject):
                     command = encode(command)
                 except ValueError as error:
                     failure = f"PD command rejected: {error}"
+                    rejected_command = {
+                        "frame": frame,
+                        "reason": str(error),
+                        "q": state.q.tolist(),
+                        "dq": state.dq.tolist(),
+                        "raw_target": command.q.tolist(),
+                        "kp": command.kp.tolist(),
+                        "feedforward_effort": command.tau.tolist(),
+                    }
+                    if bounds is not None and effort_bounds is not None:
+                        equivalent = command.tau + command.kp * (
+                            command.q - np.clip(command.q, *bounds.T)
+                        )
+                        rejected_command["equivalent_feedforward_effort"] = equivalent.tolist()
+                        rejected_command["violations"] = [
+                            {
+                                "joint": JOINT_NAMES[i],
+                                "required_nm": float(equivalent[i]),
+                                "limits_nm": effort_bounds[i].tolist(),
+                            }
+                            for i in np.flatnonzero(
+                                (equivalent < effort_bounds[:, 0])
+                                | (equivalent > effort_bounds[:, 1])
+                            )
+                        ]
                     break
                 inference_ms = (time.perf_counter() - started) * 1000
                 if walker is not None and frame == self.config.walk_frame:
@@ -641,8 +734,23 @@ class TrackerSubject(EvalSubject):
                     "reference_orientations": env.motion.orientations[
                         frame, reference_ids
                     ].tolist(),
-                    "root_input_frame": max(0, frame - env.settings.root_delay_frames),
+                    "root_input_frame": max(0, frame - env.settings.root_delay_frames)
+                    if sampled_root.root_valid
+                    else env.settings.root_error.start_frame - 1,
+                    "root_orientation_frame": max(0, frame - env.settings.root_delay_frames),
                     "root_input_pose": np.r_[sampled_root.position, sampled_root.quat].tolist(),
+                    "root_input_valid": sampled_root.root_valid,
+                    "root_error_phase": root_phase,
+                    "root_input_velocity": sampled_root.velocity.tolist(),
+                    "root_input_position_error_m": float(
+                        np.linalg.norm(sampled_root.position - state.position)
+                    ),
+                    "root_input_orientation_error_rad": float(
+                        (
+                            Rotation.from_quat(sampled_root.quat, scalar_first=True).inv()
+                            * Rotation.from_quat(state.quat, scalar_first=True)
+                        ).magnitude()
+                    ),
                     "world_keypoints": actual.tolist(),
                     "world_orientations": data.xquat[list(env.body_ids)].tolist(),
                     "reference_keypoints": desired.tolist(),
@@ -739,7 +847,26 @@ class TrackerSubject(EvalSubject):
                 "clipped_frames": sum(bool(row["clipped_joints"]) for row in rows),
                 "handover": handover,
                 "walk_transition": walk_transition,
+                "root_error": env.settings.root_error.model_dump(mode="json"),
+                "root_error_phases": {
+                    phase: {
+                        "frames": len(samples),
+                        "root_rmse_m": float(
+                            np.sqrt(np.mean([r["root_error_sq"] for r in samples]))
+                        ),
+                        "wrist_rmse_m": float(
+                            np.sqrt(np.mean([r["wrist_error_sq"] for r in samples]))
+                        ),
+                        "max_action_jump_rad": max(r["action_jump_rad"] for r in samples),
+                        "max_input_position_error_m": max(
+                            r["root_input_position_error_m"] for r in samples
+                        ),
+                    }
+                    for phase in dict.fromkeys(r["root_error_phase"] for r in rows)
+                    if (samples := [r for r in rows if r["root_error_phase"] == phase])
+                },
                 "failure": failure,
+                "rejected_command": rejected_command,
                 "arrival_required": endpoint is not None,
                 "arrival": asdict(arrival) if arrival is not None else None,
                 "final_arrival_sample": asdict(arrival_sample)

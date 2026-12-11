@@ -128,6 +128,9 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
     for (suite, policy, mode, delay, condition_id), cases in sorted(groups.items()):
         suite_label = Path(suite).stem if "/" in suite else suite.rsplit(".", 1)[-1]
         label = f"{suite_label} / {policy} / {mode} / {delay} frames"
+        root_error = conditions[condition_id].get("config", {}).get("root_error")
+        if root_error:
+            label += f" / root {root_error['kind']}"
         metrics = [case["metrics"] for case in cases if case["metrics"]]
         passed = sum(case["passed"] for case in cases)
         values = []

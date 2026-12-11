@@ -312,3 +312,40 @@ packaging remains unqualified. SuperOdom did not pass the same position gates;
 its startup recording showed a roughly 15 cm transient before the interaction
 interval. Initialization, drift, relocalization and task/payload qualification
 remain open; the three Mocap trials do not establish those properties.
+
+## Controlled root-error comparison
+
+`dimos.evals.suites.g1_tracker_root_errors` isolates checkpoint sensitivity from
+Point-LIO and the live coordinator's rejection guards. It uses the same pinned
+large-box motion and apartment/Dex plant as the dense comparison. The first
+100 frames are identical within each seed/policy/input comparison. At frame 100
+the cases introduce a 50 mm position bias, a 50 mm drift over 1 s with consistent
+velocity error, a 0.1 rad heading bias, a 300 mm/0.1 rad world-frame reset, or a 1 s
+dropout. Three seeds and the existing dense-fidelity thresholds are predefined.
+
+```bash
+dimos evals run dimos.evals.suites.g1_tracker_root_errors --agent dimos.evals.agents.g1_tracker --set policy=holosoma_global_superodom --set reference_mode=three_point --set joint_target_limits=preserve_pd
+```
+
+Run the same suite with `reference_mode=dense` to distinguish dense and sparse
+responses. For `policy=holosoma_global_mocap`, add `--tags root_with_pose`:
+that checkpoint has no trained pose-validity input and rejects dropout cases.
+The normal report groups each error condition separately, including failures;
+its manifests retain model/plant/motion hashes and the exact perturbation.
+Mem2 traces include the reported root pose/velocity, validity, capture-frame
+indices, actual physics state, targets, gains and errors. Metrics also separate
+baseline, perturbed and restored phases and record rejected effort commands.
+
+Dropout disables the native root-position/velocity channels, keeps current
+orientation, and uses the last available position for sparse FK. That position
+is an explicitly labelled belief, not hidden simulator-truth translation.
+Upstream's pose-validity flag does **not** disable sparse wrist/torso residuals;
+the native contract regression checks that those residuals persist across
+root loss and restoration. Thus support for the flag alone does not establish
+safe sparse fallback or world-target accuracy. The live task continues to
+reject localization expiry and discontinuity; these experiments do not enable
+automatic fallback or relocalization recovery.
+
+Passing the existing 0.25 m root/0.15 m wrist average fidelity gates is not tote
+placement accuracy. This suite does not establish absolute localization,
+camera/worker latency, payload/contact safety, Desktop or physical AVP behavior.

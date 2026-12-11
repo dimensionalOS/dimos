@@ -34,7 +34,7 @@ from holosoma_inference.tracking.reference import forward_difference_joint_veloc
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 import requests
 from scipy.spatial.transform import Rotation
 
@@ -232,12 +232,35 @@ class TrackingArrival:
             raise ValueError("Arrival window must include reference completion and settling")
 
 
+class RootErrorConfig(BaseModel):
+    """Controlled sensor errors, not an estimator or a runtime fallback contract.
+
+    All conditions share an unmodified prefix. Bias/drift remain after onset;
+    dropout lasts duration_frames and then restores current measurements.
+    Relocalization transforms the estimated world about the onset root while
+    references remain fixed. Heading bias changes only reported orientation.
+    """
+
+    kind: Literal["none", "bias", "drift", "heading", "dropout", "relocalization"] = "none"
+    start_frame: int = Field(default=100, gt=0)
+    duration_frames: int = Field(default=50, gt=0)
+    translation_m: tuple[float, float, float] = (0.05, 0.0, 0.0)
+    heading_rad: float = Field(default=0.1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def finite_translation(self) -> "RootErrorConfig":
+        if not np.isfinite(self.translation_m).all():
+            raise ValueError("Root error translation must be finite")
+        return self
+
+
 class TrackingConfig(EnvironmentConfig):
     plant_policy: Literal["holosoma_local", "humanoid_gpt"] = "holosoma_local"
     contact_rate_hz: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     seed: int = Field(default=0, ge=0)
     initial_joint_noise_rad: float = Field(default=0.003, ge=0)
     root_delay_frames: int = Field(default=0, ge=0, le=2)
+    root_error: RootErrorConfig = Field(default_factory=RootErrorConfig)
     frames: int = Field(default=325, gt=0)
     motion: Path = MOTION_PATH
     motion_sha256: str = Field(default=MOTION_SHA256, pattern=r"^[0-9a-f]{64}$")
@@ -251,6 +274,11 @@ class TrackingConfig(EnvironmentConfig):
 
     @model_validator(mode="after")
     def arrival_deadline(self) -> "TrackingConfig":
+        if self.root_error.kind != "none":
+            if self.root_delay_frames or self.arrival is not None:
+                raise ValueError("Root error cases exclude delay and arrival protocols")
+            if self.root_error.start_frame + self.root_error.duration_frames >= self.frames:
+                raise ValueError("Root error protocol requires a post-event observation interval")
         if self.arrival is not None:
             deadline = self.arrival.start_frame + math.ceil(50 * self.arrival.limits.timeout)
             if deadline >= self.frames:
@@ -333,7 +361,10 @@ class TrackingEnvironment(Environment):
             "scene": "kitchen_living",
             "composition": "unitree-g1-sonic-wbc",
             "plant": "model15" if self.config.plant_policy == "holosoma_local" else "hgpt_5010",
-            "root_measurement_source": "simulator_truth",
+            "root_measurement_source": "simulator_truth"
+            if self.config.root_error.kind == "none"
+            else "controlled_error_on_simulator_truth; not estimated localization",
+            "root_error_scope": "native checkpoint response without coordinator guards; dropout holds last position for sparse FK, keeps current orientation, and marks root invalid; no runtime fallback qualification",
             "scene_sha256": plant.scene_sha256,
             "plant_sha256": sha256(model_path),
             "motion_sha256": sha256(motion.path),

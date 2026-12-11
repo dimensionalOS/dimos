@@ -35,10 +35,12 @@ from dimos.evals.agents.g1_tracker import (
     State,
     TrackerSubject,
     command_transfer,
+    perturb_root,
     read_state,
 )
 from dimos.evals.environments.g1_tracking import (
     DenseMotion,
+    RootErrorConfig,
     TrackingArrival,
     TrackingConfig,
     TrackingEnvironment,
@@ -46,6 +48,108 @@ from dimos.evals.environments.g1_tracking import (
 )
 from dimos.evals.environments.lib.arrival import ArrivalLimits
 from dimos.memory.store.sqlite import SqliteStore
+
+
+@pytest.fixture
+def root_history():
+    return [
+        State(
+            np.zeros(29),
+            np.zeros(29),
+            Rotation.from_euler("z", 0.3).as_quat(scalar_first=True),
+            np.zeros(3),
+            np.array([1.0 + frame * 0.02, 2, 0.8]),
+            np.array([1.0, 0, 0]),
+        )
+        for frame in range(8)
+    ]
+
+
+@pytest.mark.parametrize("kind", ["bias", "drift", "heading", "dropout", "relocalization"])
+def test_root_errors_preserve_identical_prefix_and_physical_state(root_history, kind):
+    config = RootErrorConfig(kind=kind, start_frame=2, duration_frames=3)
+    sample, phase = perturb_root(root_history, 1, config)
+    assert sample is root_history[1] and phase == "baseline"
+    physical = root_history[2].position.copy()
+    perturb_root(root_history, 2, config)
+    np.testing.assert_array_equal(root_history[2].position, physical)
+
+
+def test_translation_drift_carries_consistent_velocity_and_then_fixed_bias(root_history):
+    config = RootErrorConfig(
+        kind="drift", start_frame=2, duration_frames=2, translation_m=(0.04, 0, 0)
+    )
+    for frame, bias, speed, phase in [
+        (2, 0.02, 2.0, "drifting"),
+        (3, 0.04, 2.0, "biased"),
+        (4, 0.04, 1.0, "biased"),
+    ]:
+        sample, observed_phase = perturb_root(root_history, frame, config)
+        np.testing.assert_allclose(sample.position - root_history[frame].position, [bias, 0, 0])
+        np.testing.assert_allclose(sample.velocity, [speed, 0, 0])
+        assert observed_phase == phase
+
+
+def test_root_dropout_does_not_leak_truth_translation_into_sparse_fk(root_history):
+    config = RootErrorConfig(kind="dropout", start_frame=2, duration_frames=3)
+    for frame in (2, 4):
+        sample, phase = perturb_root(root_history, frame, config)
+        assert not sample.root_valid and phase == "dropout"
+        np.testing.assert_array_equal(sample.position, root_history[1].position)
+        np.testing.assert_array_equal(sample.quat, root_history[frame].quat)
+        np.testing.assert_array_equal(sample.velocity, np.zeros(3))
+    sample, phase = perturb_root(root_history, 5, config)
+    assert sample is root_history[5] and phase == "restored" and sample.root_valid
+
+
+def test_relocalization_rotates_pose_and_world_velocity_about_onset(root_history):
+    config = RootErrorConfig(
+        kind="relocalization", start_frame=2, heading_rad=np.pi / 2, translation_m=(0.3, 0, 0)
+    )
+    sample, _ = perturb_root(root_history, 3, config)
+    np.testing.assert_allclose(sample.position, [1.32, 2.04, 0.8])
+    np.testing.assert_allclose(sample.velocity, [0, 1, 0], atol=1e-12)
+    assert Rotation.from_quat(sample.quat, scalar_first=True).as_euler("xyz")[2] == pytest.approx(
+        0.3 + np.pi / 2
+    )
+
+
+@pytest.mark.parametrize("kind", ["bias", "heading"])
+def test_root_bias_affects_only_the_declared_channel(root_history, kind):
+    config = RootErrorConfig(kind=kind, start_frame=2)
+    sample, _ = perturb_root(root_history, 3, config)
+    np.testing.assert_array_equal(sample.velocity, root_history[3].velocity)
+    np.testing.assert_allclose(
+        sample.position - root_history[3].position, [0.05, 0, 0] if kind == "bias" else [0, 0, 0]
+    )
+    yaw = Rotation.from_quat(sample.quat, scalar_first=True).as_euler("xyz")[2]
+    assert yaw == pytest.approx(0.4 if kind == "heading" else 0.3)
+
+
+@pytest.mark.parametrize(
+    "policy,kind,message",
+    [("sonic", "bias", "Global checkpoint"), ("holosoma_global_mocap", "dropout", "pose validity")],
+)
+def test_root_error_cases_reject_unsupported_policy_before_physics(policy, kind, message):
+    environment = TrackingEnvironment(root_error=RootErrorConfig(kind=kind))
+    try:
+        with pytest.raises(ValueError, match=message):
+            TrackerSubject(policy=policy).preflight(environment)
+    finally:
+        environment.stop()
+
+
+@pytest.mark.parametrize(
+    "settings,message",
+    [
+        ({"root_delay_frames": 1}, "exclude delay"),
+        ({"frames": 150}, "post-event"),
+        ({"root_error": {"kind": "bias", "translation_m": [np.nan, 0, 0]}}, "finite"),
+    ],
+)
+def test_ambiguous_or_unobservable_root_protocol_is_rejected(settings, message):
+    with pytest.raises(ValueError, match=message):
+        TrackingConfig(**{"root_error": RootErrorConfig(kind="bias"), **settings})
 
 
 @pytest.mark.parametrize(

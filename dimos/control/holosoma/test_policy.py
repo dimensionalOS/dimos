@@ -241,6 +241,32 @@ def test_global_pose_loss_contract(tracker, reference):
         np.testing.assert_array_equal(observation[-3:], [1.0, 0.0, 0.0])
 
 
+@pytest.mark.parametrize("tracker", ["global_superodom"], indirect=True)
+def test_sparse_pose_loss_keeps_wrist_residuals_while_masking_root_channels(tracker, reference):
+    state = inputs(tracker)
+    keypoints = KeypointPoses(
+        np.tile(state["root"].position, (6, 1)), np.tile([1.0, 0, 0, 0], (6, 1))
+    )
+    targets = np.tile(keypoints.positions, (5, 1, 1))
+    targets[:, 4, 0] += 0.1
+    sparse = SparseReference("three_point", targets, np.tile(keypoints.orientations, (5, 1, 1)))
+    tracker.set_reference(reference, 0, sparse=sparse)
+    tracker.step(**state, keypoints=keypoints, elapsed_seconds=0.0)
+    before = np.asarray(tracker.native.last_observation).copy()
+    tracker.step(**{**state, "root": None}, keypoints=keypoints, elapsed_seconds=0.02)
+    lost = np.asarray(tracker.native.last_observation).copy()
+    assert lost[-1] == 0
+    np.testing.assert_array_equal(lost[861:864], np.zeros(3))
+    np.testing.assert_array_equal(lost[1154:1169], np.zeros(15))
+    np.testing.assert_array_equal(lost[1199:1501], before[1199:1501])
+    # Native residuals use float32 world positions before subtraction.
+    np.testing.assert_allclose(lost[1199:1469].reshape(5, 6, 9)[:, 4, 0], 0.1, atol=2e-7)
+    tracker.step(**state, keypoints=keypoints, elapsed_seconds=0.04)
+    restored = np.asarray(tracker.native.last_observation)
+    assert restored[-1] == 1
+    np.testing.assert_array_equal(restored[1154:1501], before[1154:1501])
+
+
 def test_sparse_targets_reach_native_in_world_frame_and_dense_mode_can_resume(tracker, reference):
     state = inputs(tracker)
     body_rotation = Rotation.from_euler("z", np.pi / 2)

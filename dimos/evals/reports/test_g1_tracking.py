@@ -92,7 +92,8 @@ def comparison_row():
 
 
 @pytest.mark.parametrize(
-    "difference", ["motion", "plant", "heading", "grippers", "handover", "arrival", "walk"]
+    "difference",
+    ["motion", "plant", "heading", "grippers", "handover", "arrival", "walk", "root_error"],
 )
 def test_changed_reference_or_physics_conditions_cannot_share_a_score(
     tmp_path, comparison_row, difference
@@ -106,6 +107,7 @@ def test_changed_reference_or_physics_conditions_cannot_share_a_score(
         "grippers": {"config": {"seed": 0, "heading_rad": 0.0, "gripper_opening": 1.0}},
         "handover": {"handover": {"frame": 150, "destination": {"policy": "sonic"}}},
         "walk": {"walk_transition": {"frame": 100, "posture": "abrupt_counterfactual"}},
+        "root_error": {"config": {"root_error": {"kind": "dropout", "start_frame": 100}}},
         "arrival": {
             "config": {
                 "seed": 0,
