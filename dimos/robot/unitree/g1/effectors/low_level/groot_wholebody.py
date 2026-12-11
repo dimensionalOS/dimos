@@ -38,14 +38,16 @@ if TYPE_CHECKING:
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.control.connection.connection_module import ConnectionConfig, ConnectionModule
-from dimos.control.contract.convert import joint_state_to_values
+from dimos.control.contract.convert import joint_state_to_values, motor_command_to_values
 from dimos.control.contract.keys import Interface
+from dimos.control.contract.limits import PD_INTERFACES
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
@@ -152,6 +154,7 @@ class G1WholeBodyConnection(ConnectionModule):
     config: G1WholeBodyConnectionConfig
 
     position_command: In[JointState]
+    motor_command: In[MotorCommandArray]
     joint_state: Out[JointState]
     imu: Out[Imu]
     g1_fault: Out[String]
@@ -177,6 +180,7 @@ class G1WholeBodyConnection(ConnectionModule):
         self._command_thread: Thread | None = None
         self._last_feedback_tick: int | None = None
         self._targets: tuple[float, ...] | None = None
+        self._pd_values: tuple[tuple[float, float, float, float], ...] | None = None
         self._command_frames_sent = 0
         self._command_received_at = float("-inf")
         self._fault_reason: str | None = None
@@ -195,6 +199,9 @@ class G1WholeBodyConnection(ConnectionModule):
                 )
             )
         )
+
+    async def handle_motor_command(self, command: MotorCommandArray) -> None:
+        self.command(motor_command_to_values(command, G1_JOINT_NAMES))
 
     def connect(self) -> None:
         if self._fault_reason is not None:
@@ -460,6 +467,22 @@ class G1WholeBodyConnection(ConnectionModule):
         keys = [f"{name}/position" for name in G1_JOINT_NAMES]
         if not all(key in values for key in keys):
             raise ValueError("G1 requires a complete 29-joint position command")
+        uses_pd = any(
+            Interface.KP in interfaces for interfaces in self.config.joint_commands.values()
+        )
+        if uses_pd and not all(
+            f"{name}/{field}" in values for name in G1_JOINT_NAMES for field in PD_INTERFACES
+        ):
+            raise ValueError("G1 motor_command requires all 29 complete PD targets")
+        pd_values = tuple(
+            (
+                values.get(f"{name}/velocity", 0.0),
+                values.get(f"{name}/kp", self.config.kp[i]),
+                values.get(f"{name}/kd", self.config.kd[i]),
+                values.get(f"{name}/effort", 0.0),
+            )
+            for i, name in enumerate(G1_JOINT_NAMES)
+        )
         with self._dds_lock:
             if self._fault_reason is not None:
                 raise G1ControlError(self._fault_reason)
@@ -471,6 +494,7 @@ class G1WholeBodyConnection(ConnectionModule):
             if self._low_cmd is None or self._publisher is None or self._crc is None:
                 raise RuntimeError("G1 DDS is not connected")
             self._targets = tuple(values[key] for key in keys)
+            self._pd_values = pd_values
             self._command_received_at = time.monotonic()
             self._send_targets_locked(self._command_received_at)
 
@@ -482,8 +506,14 @@ class G1WholeBodyConnection(ConnectionModule):
         scale = self._soft_start_scale(now)
         for i, target in enumerate(self._targets):
             motor = self._low_cmd.motor_cmd[i]
-            motor.q, motor.dq = target, 0.0
-            motor.kp, motor.kd, motor.tau = self.config.kp[i] * scale, self.config.kd[i], 0.0
+            pd = (
+                self._pd_values[i]
+                if self._pd_values is not None
+                else (0.0, self.config.kp[i], self.config.kd[i], 0.0)
+            )
+            velocity, kp, kd, effort = pd
+            motor.q, motor.dq = target, velocity
+            motor.kp, motor.kd, motor.tau = kp * scale, kd, effort * scale
         self._low_cmd.crc = self._crc.Crc(self._low_cmd)
         self._publisher.Write(self._low_cmd)
         self._command_frames_sent += 1

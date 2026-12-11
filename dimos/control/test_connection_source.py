@@ -27,7 +27,7 @@ from dimos.control._control_test_helpers import fake_arm_model
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
-from dimos.control.contract.limits import movable_joints
+from dimos.control.contract.limits import PD_INTERFACES, movable_joints
 from dimos.control.task import ControlMode
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -427,7 +427,7 @@ def test_dropped_holds_are_taken_again_from_the_next_whole_reading() -> None:
 def test_a_robot_it_cannot_drive_is_refused() -> None:
     with pytest.raises(ValueError, match="reports nothing"):
         arm(readings=())
-    with pytest.raises(ValueError, match="arm_motor_command needs stiffness"):
+    with pytest.raises(ValueError, match="told nothing|all five PD interfaces"):
         arm(commands=("motor_command",))
     with pytest.raises(ValueError, match="cannot be held"):
         arm(commands=("position_command",), readings=("odom",))
@@ -487,3 +487,28 @@ def test_joint_feedback_recovery_reanchors_holds_with_a_live_imu(
     source.on_message("imu", Imu(frame_id="imu"))
     assert source.ready_for_control()
     assert source.command({})[f"{J1}/position"] == 0.8
+
+
+def test_motor_commands_keep_positions_and_gains_atomic():
+    declaration = ConnectionConfig(
+        source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
+    )
+    source = ConnectionSource(declaration, ["motor_command"], ["joint_state"], 1.0)
+    values = {
+        f"{joint}/{field}": value
+        for joint in (J1, J2)
+        for field, value in zip(PD_INTERFACES, (0.25, 0.1, 0.2, 20.0, 2.0), strict=True)
+    }
+    (message,) = source.command_messages(values, 5.0)
+    assert message.port == "motor_command"
+    assert message.message.q == [0.25, 0.25]
+    assert message.message.kp == [20.0, 20.0]
+    assert message.message.kd == [2.0, 2.0]
+    assert message.message.dq == [0.1, 0.1]
+    assert message.message.tau == [0.2, 0.2]
+    del values[f"{J2}/kd"]
+    with pytest.raises(ValueError):
+        source.command_messages(values, 6.0)
+    values[f"{J2}/kd"] = -1.0
+    with pytest.raises(ValueError, match="below"):
+        source.command_messages(values, 7.0)

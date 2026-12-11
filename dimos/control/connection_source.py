@@ -39,9 +39,11 @@ from dimos.control.contract.convert import (
     imu_to_values,
     joint_state_from_values,
     joint_state_to_values,
+    motor_command_from_values,
 )
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
-from dimos.control.contract.limits import Limits, limits as limits_of
+from dimos.control.contract.limits import PD_INTERFACES, Limits, limits as limits_of
+from dimos.control.contract.validate import Rejected, validate_command
 from dimos.control.task import ControlMode, JointStateSnapshot
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -140,7 +142,7 @@ class ConnectionSource:
 
     Raises:
         ValueError: If the coordinator cannot drive it: no reading port, a
-            motor port, joints that can neither take a velocity nor be held
+            motor port without complete PD interfaces, joints that can neither take a velocity nor be held
             at a position they report, or joint ports without a model.
     """
 
@@ -156,10 +158,10 @@ class ConnectionSource:
         robot = config.source
         if commands and not readings:
             raise ValueError(f"{robot!r} reports nothing; it needs a reading port")
-        if MOTOR_COMMAND in commands:
+        self._motor_port = MOTOR_COMMAND in commands
+        if self._motor_port and len(commands) != 1:
             raise ValueError(
-                f"{robot!r}: {robot}_{MOTOR_COMMAND} needs stiffness and damping, "
-                "which the coordinator cannot send"
+                "motor_command cannot share a source with separate joint command ports"
             )
         table = limits_of(config)
         self._robot = robot
@@ -175,12 +177,17 @@ class ConnectionSource:
             if port in commands
         }
 
+        if self._motor_port:
+            self._joint_ports = {interface: MOTOR_COMMAND for interface in PD_INTERFACES}
+
         keys: dict[str, dict[str, str]] = {}
         for raw_key in table:
             key = Key(raw_key)
             keys.setdefault(key.joint, {})[key.interface] = key
         self._joints = []
         for name, command_keys in keys.items():
+            if self._motor_port and set(command_keys) != set(PD_INTERFACES):
+                raise ValueError(f"{name}: motor_command requires all five PD interfaces")
             for interface in command_keys:
                 if interface not in self._joint_ports:
                     raise ValueError(f"{name}: declared {interface} has no command transport")
@@ -282,7 +289,7 @@ class ConnectionSource:
     @property
     def command_ports(self) -> list[str]:
         """The kinds of port commands go out on, e.g. ["position_command"]."""
-        return list(self._joint_ports.values())
+        return list(dict.fromkeys(self._joint_ports.values()))
 
     @property
     def reading_ports(self) -> list[str]:
@@ -480,6 +487,16 @@ class ConnectionSource:
             values: A command from ``command``.
             ts: When it was made, in Unix seconds.
         """
+        if self._motor_port:
+            checked = validate_command(values, self._limits)
+            if isinstance(checked, Rejected):
+                raise ValueError(checked.detail)
+            # Missing gains must fail rather than reuse a previous policy's gains.
+            return [
+                PortMessage(
+                    MOTOR_COMMAND, motor_command_from_values(checked.values, self.joint_names, ts)
+                )
+            ]
         messages: list[PortMessage] = []
         for interface, port in self._joint_ports.items():
             joints = [

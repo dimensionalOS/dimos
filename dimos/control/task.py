@@ -185,10 +185,20 @@ class JointCommandOutput:
     efforts: list[float] | None = None
     mode: ControlMode = ControlMode.POSITION
     post_arbitration: PostArbitrationAction | None = None
+    stiffness: list[float] | None = None
+    damping: list[float] | None = None
 
     def __post_init__(self) -> None:
         """Validate that lengths match and at least one value field is set."""
         n = len(self.joint_names)
+        if (self.stiffness is None) != (self.damping is None):
+            raise ValueError("Motor commands require stiffness and damping together")
+        if self.stiffness is not None:
+            if self.mode not in (ControlMode.POSITION, ControlMode.SERVO_POSITION):
+                raise ValueError("Gains require a position target")
+            for gains in (self.stiffness, self.damping):
+                if gains is None or len(gains) != n:
+                    raise ValueError("Gains must match joint_names")
 
         if self.positions is not None and len(self.positions) != n:
             raise ValueError(f"positions length {len(self.positions)} != joint_names length {n}")
@@ -196,6 +206,17 @@ class JointCommandOutput:
             raise ValueError(f"velocities length {len(self.velocities)} != joint_names length {n}")
         if self.efforts is not None and len(self.efforts) != n:
             raise ValueError(f"efforts length {len(self.efforts)} != joint_names length {n}")
+
+    def motor_values(self, index: int) -> dict[str, float]:
+        """Additional PD values from this joint's winning command, if supplied."""
+        if self.stiffness is None or self.damping is None:
+            return {}
+        return {
+            "kp": self.stiffness[index],
+            "kd": self.damping[index],
+            "velocity": self.velocities[index] if self.velocities is not None else 0.0,
+            "effort": self.efforts[index] if self.efforts is not None else 0.0,
+        }
 
     def get_values(self) -> list[float] | None:
         """Get the active values based on mode."""

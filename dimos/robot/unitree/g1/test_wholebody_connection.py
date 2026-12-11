@@ -24,6 +24,7 @@ import pytest
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
+from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.task import ControlMode
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
@@ -235,6 +236,7 @@ def test_canonical_port_deadman_damping_and_final_firmware_stop(connection, monk
     monkeypatch.setattr(connection, "connect", lambda: None)
     commands = LocalTransport()
     connection.set_transport("position_command", commands)
+    connection.set_transport("motor_command", LocalTransport())
     connection.start()
     connection._low_state = SimpleNamespace()
     connection._state_received_at = time.monotonic()
@@ -340,3 +342,25 @@ def test_repeated_firmware_tick_does_not_refresh_feedback_age(connection):
         assert connection._state_received_at == float("-inf")
     finally:
         connection._subscriber = None
+
+
+def test_pd_position_velocity_gains_and_torque_are_sent_atomically(connection):
+    connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    publisher = _wire(connection, soft_start_seconds=0.0)
+    command = {
+        f"{name}/{key}": value
+        for name in G1_JOINT_NAMES
+        for key, value in {
+            "position": 0.1,
+            "velocity": 0.2,
+            "kp": 30.0,
+            "kd": 1.5,
+            "effort": 0.4,
+        }.items()
+    }
+    connection.write(command)
+    assert publisher.frames[-1] == [(0.1, 0.2, 30.0, 1.5, 0.4)] * 29
+    del command[f"{G1_JOINT_NAMES[0]}/kp"]
+    with pytest.raises(ValueError):
+        connection.write(command)
+    assert publisher.frames[-1] == [(0.1, 0.2, 30.0, 1.5, 0.4)] * 29

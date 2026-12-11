@@ -234,7 +234,17 @@ class TickLoop:
                     except Exception:
                         logger.exception("Post-arbitration publication failed", task=task.name)
 
-        self._write_all_connections(joint_commands)
+        motor_values = {}
+        for task, _, output in commands:
+            if output is None:
+                continue
+            for index, joint in enumerate(output.joint_names):
+                if (
+                    joint not in motor_values
+                    and joint_commands.get(joint, (None, None, None))[2] == task.name
+                ):
+                    motor_values[joint] = output.motor_values(index)
+        self._write_all_connections(joint_commands, motor_values)
 
         if self._publish_callback:
             self._publish_joint_state(joint_states)
@@ -414,6 +424,7 @@ class TickLoop:
     def _write_all_connections(
         self,
         joint_commands: dict[str, tuple[float, ControlMode, str]],
+        motor_values: dict[str, dict[str, float]] | None = None,
     ) -> None:
         """Send every robot behind a connection module its complete command.
 
@@ -442,7 +453,11 @@ class TickLoop:
                     if joint in winners and winners[joint][1] in _POSITION_MODES
                 )
                 try:
-                    publish(name, source.command(winners))
+                    values = source.command(winners)
+                    for joint in winners:
+                        for interface, value in (motor_values or {}).get(joint, {}).items():
+                            values[f"{joint}/{interface}"] = value
+                    publish(name, values)
                 except Exception as e:
                     logger.error(f"Failed to send a command to {name}: {e}")
         self._publish_joint_commands(positions)

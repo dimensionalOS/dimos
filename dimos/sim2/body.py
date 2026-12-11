@@ -36,6 +36,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.sim import (
@@ -109,6 +110,7 @@ class SimBody(HardwareModule):
     dedicated_worker: ClassVar[bool] = True
     world: SimulatedWorldSpec
     position_command: In[JointState]
+    motor_command: In[MotorCommandArray]
     joint_state: Out[JointState]
     imu: Out[Imu]
     odom: Out[Odometry]
@@ -251,6 +253,31 @@ class SimBody(HardwareModule):
                     effort=zeros,
                     kp=tuple(kp for kp, _ in gains),
                     kd=tuple(kd for _, kd in gains),
+                ),
+            )
+        )
+
+    async def handle_motor_command(self, command: MotorCommandArray) -> None:
+        """Apply one atomic PD command, ordered by this body's declared joints."""
+        if self._world.entity(self.namespace) is None:
+            return
+        names = self.config.joint_names
+        arrays = (command.q, command.dq, command.kp, command.kd, command.tau)
+        if any(len(values) != len(names) or not np.isfinite(values).all() for values in arrays):
+            raise ValueError("Motor commands must contain finite values for every body joint")
+        if any(value < 0 for value in (*command.kp, *command.kd)):
+            raise ValueError("Motor stiffness and damping must be nonnegative")
+        self.world_actions.publish(
+            world_action(
+                self._world,
+                JointCommand(
+                    self.namespace,
+                    tuple(self.usd_joint(name) for name in names),
+                    position=tuple(command.q),
+                    velocity=tuple(command.dq),
+                    effort=tuple(command.tau),
+                    kp=tuple(command.kp),
+                    kd=tuple(command.kd),
                 ),
             )
         )
