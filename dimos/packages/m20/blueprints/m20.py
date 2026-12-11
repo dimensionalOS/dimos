@@ -41,7 +41,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
@@ -109,6 +109,7 @@ def m20_nav_stack(
     odom_frame: str = "",
     base_frame: str = constants.BASE_FRAME,
     world_frame: str = WORLD_FRAME,
+    planner_map: Literal["local", "global"] = "local",
 ) -> MetaBlueprint:
     """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
 
@@ -146,7 +147,15 @@ def m20_nav_stack(
             worker_threads=2,
         ).remappings(
             [
-                (MLSPlannerNative, "global_map", "_global_map_unused"),
+                # the planner takes the local map's regions over a premap's, or with none the whole live map
+                *(
+                    [(MLSPlannerNative, "global_map", "_global_map_unused")]
+                    if planner_map == "local"
+                    else [
+                        (MLSPlannerNative, "local_map", "_local_map_unused"),
+                        (MLSPlannerNative, "region_bounds", "_region_bounds_unused"),
+                    ]
+                ),
                 (MLSPlannerNative, "path", "planner_path"),
             ]
         ),
@@ -483,6 +492,8 @@ _m20_sim = autoconnect(
         lidar="deskewed_cloud",
         # the Airy twins already cast only the points the ray tracer would keep, so it thins no further
         pre_trace_subsample=1,
+        # no premap to seed the planner's graph, so it plans on the whole live map
+        planner_map="global",
         # the scene's root holds every spawn point, as world holds the robot's map
         world_frame=_SCENE_FRAME,
         odom_frame=f"{_SPAWN.name}/{MAP_FRAME}",

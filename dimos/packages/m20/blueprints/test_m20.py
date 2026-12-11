@@ -331,8 +331,8 @@ def _remappings(
 
 
 def test_sim_composes_the_navigation_the_robot_runs() -> None:
-    # the sim's SimSlam feeds deskewed_cloud, as dimSLAM does on the robot
-    stack = m20_nav_stack(lidar="deskewed_cloud").solidify()
+    # the sim's SimSlam feeds deskewed_cloud, as dimSLAM does on the robot; with no premap its planner takes the whole map
+    stack = m20_nav_stack(lidar="deskewed_cloud", planner_map="global").solidify()
     nav = _atoms(stack)
     sim = _atoms(_SIM)
     assert nav.keys() <= sim.keys()
