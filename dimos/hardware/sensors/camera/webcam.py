@@ -33,6 +33,8 @@ logger = setup_logger()
 
 def _parse_camera_device(value: Any) -> Any:
     if isinstance(value, str):
+        if not value.strip():
+            raise ValueError("camera_index requires a device index or a non-empty device path")
         try:
             return int(value)
         except ValueError:
