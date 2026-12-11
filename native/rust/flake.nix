@@ -51,7 +51,7 @@
 
         # The USD test fixtures (data/.lfs/dimos_module_usd_fixtures.tar.gz), fetched by their LFS object id: this flake sees nothing outside native/rust.
         usdFixtures = let
-          object = { oid = "0ed7b0e1aa3a0d37f5f3379b3279dafc721be4da1367186a9746d4ee987079d8"; size = 21575; };
+          object = { oid = "5a4f3c4899aee4874d952bb3de0974556cf3e3fda0a7d22114a6dcef07a58d8d"; size = 23908; };
           archive = pkgs.runCommand "dimos_module_usd_fixtures.tar.gz" {
             nativeBuildInputs = [ pkgs.curl pkgs.jq ];
             SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
