@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
-from threading import Event, RLock
+from threading import Event, RLock, Thread
 import time
 from typing import Any, Protocol, TypeVar, cast
 
@@ -243,7 +243,7 @@ class WorldMirror:
     def _pull(self) -> None:
         """Take the world as it is now, for a mirror whose first frame went out before it was listening."""
         assert self._snapshot is not None
-        snapshot = self._snapshot()
+        snapshot = once_built(self._snapshot)
         with self.lock:
             if self.frame or not snapshot["frame"]:
                 return
@@ -477,6 +477,18 @@ def read_actions(message: WorldAction, world: WorldWriter) -> list[Action]:
 logger = setup_logger()
 
 
+T = TypeVar("T")
+
+
+def once_built(ask: Callable[[], T]) -> T:
+    """``ask`` the world, again each time the call times out: it answers once it is built, which a big scene on a busy machine takes longer than one call waits."""
+    while True:
+        try:
+            return ask()
+        except TimeoutError:
+            logger.info("sim2: the world is still being built; asking again")
+
+
 class HardwareSpec(Spec, Protocol):
     """A running HardwareModule, as the world finds the hardware of a blueprint (hosted ones included)."""
 
@@ -521,6 +533,7 @@ class SimWorld(Module):
         self._built = Event()
         self._composed = Event()
         self._world_usd = ""
+        self._failure: Exception | None = None
 
     async def main(self) -> AsyncIterator[None]:
         self.world_actions.subscribe(self._on_actions)
@@ -532,24 +545,44 @@ class SimWorld(Module):
     def on_system_modules(self, modules: list[Any]) -> None:
         simulated = [robot.simulated_robot() for robot in meeting(SimulatedRobotSpec, modules)]
         validate(simulated)
-        world = compose_world(meeting(HardwareSpec, modules))
-        # Sensors build their views from the composed world alone, so they start on it while the backend builds.
-        self._world_usd = world.usd
-        self._composed.set()
-        self._backend = self._build(world, simulated)
-        # The first frame exists before anyone can ask for a snapshot, so a snapshot always has one.
-        self._first_frame = self._backend.frame()
-        self._built.set()
+        hardware = meeting(HardwareSpec, modules)
+        # Built on its own thread: a big scene takes minutes, longer than the coordinator waits on this hook.
+        Thread(
+            target=self._compose_and_build,
+            args=(hardware, simulated),
+            name="sim2_build",
+            daemon=True,
+        ).start()
+
+    def _compose_and_build(self, hardware: list[Any], simulated: list[SimulatedRobot]) -> None:
+        try:
+            world = compose_world(hardware)
+            # Sensors build their views from the composed world alone, so they start on it while the backend builds.
+            self._world_usd = world.usd
+            self._composed.set()
+            self._backend = self._build(world, simulated)
+            # The first frame exists before anyone can ask for a snapshot, so a snapshot always has one.
+            self._first_frame = self._backend.frame()
+        except Exception as error:
+            logger.exception("sim2: building the world failed")
+            self._failure = error
+        finally:
+            self._composed.set()
+            self._built.set()
 
     @rpc
     def get_world_usd(self) -> str:
         """The one USD of the whole world: the scene with every hardware's USD at its mount."""
         self._composed.wait()
+        if self._failure is not None:
+            raise self._failure
         return self._world_usd
 
     @rpc
     def snapshot(self) -> dict[str, Any]:
         self._built.wait()
+        if self._failure is not None:
+            raise self._failure
         assert self._backend is not None
         return self._backend.snapshot()
 
@@ -751,4 +784,4 @@ class SimSensor(HardwareModule):
         """The composed world, as a layer file a view can open."""
         from dimos.sim2.scene import layer_file
 
-        return layer_file(self.world.get_world_usd(), "world")
+        return layer_file(once_built(self.world.get_world_usd), "world")

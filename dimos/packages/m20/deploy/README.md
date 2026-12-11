@@ -26,7 +26,7 @@ sudo ip route add 10.21.31.0/24 via 10.21.41.1
 dimos run m20
 ```
 
-`--choice M20Mode=sim` runs the same navigation on the simulated M20 instead (no robot needed). The real mode runs
+`--choice M20Mode=sim` runs the same navigation on the simulated M20 in office 555 instead (no robot needed): the sim twin of each hardware module on sim2's MuJoCo. The real mode runs
 only our Rust stack (no DrDDS, rl_deploy or yesense_node); its modules are in
 `dimos/packages/m20/blueprints/m20.py`.
 
