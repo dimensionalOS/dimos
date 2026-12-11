@@ -238,6 +238,8 @@ dimos stop                                # Shut down
 >
 > Connect a coding agent (Claude Code, Codex, Cursor, …): [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md)
 
+<!-- mcp-name: io.github.dimensionalOS/dimos -->
+
 # dimTELE: Remote Teleop
 
 **dimTELE** is hosted teleoperation for DimOS robots: operate them remotely from any browser or Quest headset over WebRTC. The robot dials out to a hosted broker, so you don't need to open any inbound ports on the robot's network. It works behind a home router, on Wi-Fi, wired LAN, or cellular.
