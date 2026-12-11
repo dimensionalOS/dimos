@@ -5,6 +5,7 @@
 #   ROBODOJO_IMAGE   RoboDojo's image, with eclipse-zenoh and msgpack added
 #   ROBODOJO_DIR     the RoboDojo checkout on this machine, with its Assets
 #   ROBODOJO_CACHE   optional: a folder that keeps Isaac Sim's caches between runs
+#   ROBODOJO_CONTAINER_RUNTIME   optional: podman (default docker)
 #   VK_ICD_FILENAMES, VK_DRIVER_FILES   optional: the Vulkan driver file in the container,
 #                    where the image's own choice does not exist on this machine
 #
@@ -25,11 +26,17 @@ if [[ -n "${ROBODOJO_CACHE:-}" ]]; then
     -v "${ROBODOJO_CACHE}/nvidia-omniverse:/root/.nvidia-omniverse"
   )
 fi
+# docker, or podman where there is no Docker daemon: they name the GPUs differently.
+runtime="${ROBODOJO_CONTAINER_RUNTIME:-docker}"
+gpus=(--gpus all)
+if [[ "${runtime}" == podman ]]; then
+  gpus=(--device nvidia.com/gpu=all)
+fi
 # The eval stops this script with a signal. The docker client does not always pass it on
 # in time, and the container would run on: stop it by name.
 name="robodojo-$$"
-trap 'docker stop -t 10 "${name}" >/dev/null 2>&1' INT TERM
-docker run --rm --init --gpus all --network host --ipc host --name "${name}" \
+trap '"${runtime}" stop -t 10 "${name}" >/dev/null 2>&1' INT TERM
+"${runtime}" run --rm --init "${gpus[@]}" --network host --ipc host --name "${name}" \
   -e ROBODOJO_ENDPOINT -e ROBODOJO_PREFIX -e ROBODOJO_DIMOS_CAMERAS \
   -e VK_ICD_FILENAMES -e VK_DRIVER_FILES \
   -v "$(readlink -f "${ROBODOJO_DIR}/Assets"):${in}/Assets:ro" \
