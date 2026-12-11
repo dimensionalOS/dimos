@@ -309,24 +309,19 @@ def test_body_write_needs_no_odometry_and_halt_holds_measured_arms(rig):
         assert list(r.joint_targets()[topic].position) == pytest.approx(q)
 
 
-@pytest.mark.parametrize("name", ["coordinator", "manipulation"])
-def test_physical_assembly_parses_body_resources_without_hardware(name, monkeypatch):
-    import importlib
-
+@pytest.mark.parametrize("mode", ["basic", "manipulation"])
+def test_physical_assembly_parses_body_resources_without_hardware(mode, monkeypatch):
     from dimos.control.connection_source import ConnectionSource
     from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig
     from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+    from dimos.robot.galaxea.r1pro.blueprints.r1pro import r1pro
 
     def no_hardware(*args, **kwargs):
         raise AssertionError("configuration parsing must not initialize hardware")
 
     monkeypatch.setattr(R1ProConnection, "connect", no_hardware)
     monkeypatch.setattr(R1ProConnection, "build", no_hardware)
-    category = "basic" if name == "coordinator" else "manipulation"
-    module = importlib.import_module(
-        f"dimos.robot.galaxea.r1pro.blueprints.{category}.r1pro_{name}"
-    )
-    blueprint = getattr(module, f"r1pro_{name}").solidify()
+    blueprint = r1pro.solidify(choices={"R1ProMode": mode})
     parsed = BlueprintConfigParser(blueprint).parse([], environ={})
     atom = next(a for a in blueprint.blueprints if issubclass(a.module, ControlCoordinator))
     config = ControlCoordinatorConfig(**parsed.module_kwargs(atom.name))
