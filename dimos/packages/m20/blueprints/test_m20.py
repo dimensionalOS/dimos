@@ -25,7 +25,10 @@ from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autocon
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
-from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
+from dimos.hardware.sensors.camera.rockchip_h264.module import (
+    RockchipH264Cameras,
+    RockchipH264CamerasConfig,
+)
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
 from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
@@ -55,6 +58,7 @@ from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
 from dimos.packages.m20.sim.walker import M20Walker
 from dimos.packages.m20.usd import M20_MOUNTS
 from dimos.sim2.airy import AirySim
+from dimos.sim2.rockchip_h264_cameras import RockchipH264CamerasSim
 from dimos.sim2.sim_slam import SimSlam
 from dimos.sim2.yesense import YesenseImuSim
 from dimos.spec.utils import Spec
@@ -343,6 +347,7 @@ def test_each_real_hardware_module_has_its_twin_in_the_sim() -> None:
         Airy: [AirySim, AirySim],
         YesenseImu: [YesenseImuSim],
         M20CtrlMcu: [M20CtrlMcuSim],
+        RockchipH264Cameras: [RockchipH264CamerasSim],
     }
     real = [a.module for a in _REAL.active_blueprints]
     sim = [a.module for a in _SIM.active_blueprints]

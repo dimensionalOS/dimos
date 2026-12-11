@@ -8,9 +8,20 @@
 def Xform "yesense"
 {
     def Xform "imu_link" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
         displayName = "imu_link"
     )
     {
+        float physics:mass = 0.01
+
+        def Cube "housing" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1
+            token visibility = "invisible"
+            float3 xformOp:scale = (0.02, 0.02, 0.01)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
     }
 }

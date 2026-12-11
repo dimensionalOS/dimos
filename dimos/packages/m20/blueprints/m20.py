@@ -89,6 +89,7 @@ from dimos.packages.m20.sim.walker import M20Walker
 from dimos.packages.m20.usd import M20_MOUNTS, airy_frame
 from dimos.sim2.airy import AirySim
 from dimos.sim2.mujoco.sim import MujocoSim
+from dimos.sim2.rockchip_h264_cameras import RockchipH264CamerasSim
 from dimos.sim2.sim import on_mount, sim
 from dimos.sim2.sim_slam import SimSlam
 from dimos.sim2.yesense import YesenseImuSim
@@ -418,7 +419,10 @@ _SPAWN = Office555.mounts.main
 def _airy_sim(mount: Mount) -> Blueprint:
     """One Airy's twin onto the shared `lidar` and `lidar_imu`, as _airy puts the real one."""
     return on_mount(
-        AirySim.blueprint(attached_to=mount.name).remappings([(AirySim, "imu", "lidar_imu")]),
+        # its IMU may be a sweep late, as the robot's scan-matched tf is (a busy sim machine runs a few ms behind)
+        AirySim.blueprint(
+            attached_to=mount.name, imu_stamp_tolerance=constants.AIRY_SWEEP_S
+        ).remappings([(AirySim, "imu", "lidar_imu")]),
         mount,
         shared={"lidar", "lidar_imu"},
     )
@@ -440,6 +444,14 @@ _m20_sim = autoconnect(
                 YesenseImuSim.blueprint(attached_to=M20_MOUNTS.imu.name),
                 M20_MOUNTS.imu,
                 shared={"imu", "imu_rpy"},
+            ),
+            # the camera pair's twin at a sim's pace: two rendered 1080p30 streams would starve the physics of a laptop
+            on_mount(
+                RockchipH264CamerasSim.blueprint(
+                    attached_to=M20_MOUNTS.cameras.name, width=640, height=360, fps=10
+                ),
+                M20_MOUNTS.cameras,
+                shared={"front_camera", "rear_camera", "front_camera_info", "rear_camera_info"},
             ),
             M20CtrlMcuSim.blueprint(),
         ).remappings(
