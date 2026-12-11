@@ -144,6 +144,26 @@ impl Shared {
         key
     }
 
+    fn stats(&self) -> Stats {
+        let keys = self.keys.lock().unwrap();
+        Stats {
+            bytes_in_flight: self.bytes_in_flight.load(Ordering::Relaxed),
+            newest_written_ns: self.newest_written_ns.load(Ordering::Relaxed),
+            received_bytes: self.received_bytes.load(Ordering::Relaxed),
+            written_bytes: self.written_bytes.load(Ordering::Relaxed),
+            keys: keys
+                .values()
+                .map(|key| {
+                    let counts = KeyStats {
+                        written: key.written.load(Ordering::Relaxed),
+                        dropped: key.dropped.load(Ordering::Relaxed),
+                    };
+                    (key.name.clone(), counts)
+                })
+                .collect(),
+        }
+    }
+
     /// Count `bytes` as in flight if the budget has room for them.
     fn admit(&self, bytes: usize) -> bool {
         self.bytes_in_flight
@@ -273,29 +293,15 @@ impl Recorder {
     }
 
     pub fn stats(&self) -> Stats {
-        let keys = self.shared.keys.lock().unwrap();
-        Stats {
-            bytes_in_flight: self.shared.bytes_in_flight.load(Ordering::Relaxed),
-            newest_written_ns: self.shared.newest_written_ns.load(Ordering::Relaxed),
-            received_bytes: self.shared.received_bytes.load(Ordering::Relaxed),
-            written_bytes: self.shared.written_bytes.load(Ordering::Relaxed),
-            keys: keys
-                .values()
-                .map(|key| {
-                    let counts = KeyStats {
-                        written: key.written.load(Ordering::Relaxed),
-                        dropped: key.dropped.load(Ordering::Relaxed),
-                    };
-                    (key.name.clone(), counts)
-                })
-                .collect(),
-        }
+        self.shared.stats()
     }
 
     /// Write everything queued, then the file's index, and wait until the disk has the file.
-    pub fn finish(self) -> Result<(), Error> {
+    /// Returns the counts with everything queued written.
+    pub fn finish(self) -> Result<Stats, Error> {
         drop(self.samples);
-        self.writer.join().expect("the writer thread panicked")
+        self.writer.join().expect("the writer thread panicked")?;
+        Ok(self.shared.stats())
     }
 }
 
@@ -631,7 +637,11 @@ mod tests {
         assert_eq!(stats.keys[scan], counts(0, 2));
 
         drop(release);
-        recorder.finish().unwrap();
+        // The counts finish returns include what was still queued.
+        let finished = recorder.finish().unwrap();
+        assert_eq!(finished.bytes_in_flight, 0);
+        assert_eq!(finished.keys[odom], counts(2, 1));
+        assert_eq!(finished.keys[scan], counts(1, 2));
     }
 
     #[cfg(target_os = "linux")]

@@ -197,12 +197,10 @@ async fn run(
         .unwrap()
         .take()
         .expect("the recording is finished once");
-    let stats = recorder.stats();
-    recorder.finish()?;
+    let stats = recorder.finish()?;
     info!(
         written = stats.keys.values().map(|key| key.written).sum::<u64>(),
         dropped = stats.keys.values().map(|key| key.dropped).sum::<u64>(),
-        in_flight_mb = megabytes(stats.bytes_in_flight as u64),
         file_mb = megabytes(file_bytes(&config.output)),
         "{FINISHED_MESSAGE}"
     );
