@@ -191,16 +191,12 @@ fn a_turn_starts_behind_its_spot_by_less_than_the_gait_can_walk() {
 
 #[test]
 fn a_path_that_starts_with_a_turn_turns_from_a_start_beside_its_spot() {
-    let mut p: Vec<[f64; 3]> = (0..=30)
-        .map(|k| [0.0, 0.0, 1.5 * k as f64 / 30.0])
+    let (turn, steps) = (1.5_f64, 30);
+    let (s, c) = turn.sin_cos();
+    let mut p: Vec<[f64; 3]> = (0..=steps)
+        .map(|k| [0.0, 0.0, turn * k as f64 / steps as f64])
         .collect();
-    p.extend((1..=10).map(|k| {
-        [
-            0.1 * k as f64 * 1.5f64.cos(),
-            0.1 * k as f64 * 1.5f64.sin(),
-            1.5,
-        ]
-    }));
+    p.extend((1..=10).map(|k| [0.1 * k as f64 * c, 0.1 * k as f64 * s, turn]));
     let (_, _, wz) = update((0.0, SHORT_OF_SPOT, 0.0), &p, None, None, &cfg());
     assert!(wz > 0.3, "wz={wz}");
 }

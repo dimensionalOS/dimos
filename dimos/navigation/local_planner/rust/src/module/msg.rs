@@ -164,13 +164,12 @@ pub fn build_cloud(points: &[[f32; 3]], frame_id: &str, ts: f64) -> PointCloud2 
     }
 }
 
-/// The plan as `(x, y, yaw)` rows: the python `controller.path_xy_yaw`.
+/// The plan as `(x, y, yaw)` rows. A pose with no heading takes the heading before it, 0 at the start.
 pub fn path_states(path: &Path) -> Vec<State> {
     let mut yaw = 0.0;
     path.poses
         .iter()
         .map(|p| {
-            // a pose with no heading keeps the one before it
             if has_heading(&p.pose.orientation) {
                 yaw = yaw_of(&p.pose.orientation);
             }
@@ -265,11 +264,12 @@ mod tests {
 
     #[test]
     fn a_path_end_without_a_heading_keeps_the_heading_before_it() {
-        let states = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.7]];
+        let states = vec![[0.0, 0.0, 0.4], [1.0, 0.0, 0.7]];
         let mut path = build_path(&states, &[], 5.0, "odom", 0.0);
         drop_end_heading(&mut path);
         assert_eq!(heading_of(&path), None);
-        assert_eq!(path_states(&path)[1], [1.0, 0.0, 0.0]);
+        let yaw = path_states(&path)[1][2];
+        assert!((yaw - 0.4).abs() < 1e-12, "yaw={yaw}");
     }
 
     #[test]
