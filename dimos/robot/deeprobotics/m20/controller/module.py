@@ -220,6 +220,8 @@ class M20ControllerConfig(NativeModuleConfig):
     policy_dir: str = ""
     # the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: str = str(Path(__file__).parents[1] / "assets")
+    # the USD's links on tf every this many joint states (~1000 a second, so 20 is ~50 Hz); every tf listener decodes them
+    links_tf_every_states: int = Field(default=20, ge=1)
     # policy: seconds without a new command before velocity is zeroed (0 keeps the TOML's safety.command_timeout_s)
     command_timeout_s: float = Field(default=0.0, ge=0.0)
     # policy: the gait code rl_control is entered on (rl_deploy's accepted entry gaits; 0x1001 basic flat)
@@ -303,7 +305,7 @@ class M20ControllerApi(CompositeResource):
     hardware_file_response: Out[File]
     # render_file_request's replies, named as asked
     file_info: Out[File]
-    # each link of the USD on its parent link at every joint state (base_link -> fl_hipx -> ... -> fl_wheel)
+    # each link of the USD on its parent link, every links_tf_every_states joint states (base_link -> fl_hipx -> ... -> fl_wheel)
     tf: Out[TFMessage]
     # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
     led_status: Out[UInt8MultiArray]

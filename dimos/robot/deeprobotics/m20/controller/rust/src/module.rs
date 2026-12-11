@@ -86,6 +86,9 @@ pub struct Config {
     policy_dir: String,
     /// the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: String,
+    /// The USD's links on tf for every this many joint states (a count, not a timer); joint_state keeps every state.
+    #[validate(range(min = 1))]
+    links_tf_every_states: u32,
     /// policy: seconds without a command before velocity is zeroed (overrides safety.command_timeout_s; 0 keeps the TOML's).
     #[validate(range(min = 0.0))]
     command_timeout_s: f64,
@@ -305,14 +308,21 @@ fn forward<T: Clone + Send + Sync + 'static>(
     });
 }
 
-/// Each joint state the channel holds as the USD's links on tf, as often as the output keeps up (newest wins).
+/// Every `every`th joint state the channel holds as the USD's links on tf (newest wins when the output falls behind).
 fn forward_links(
     links: crate::links::Links,
     mut latest: watch::Receiver<Option<JointState>>,
     output: Output<TFMessage>,
+    every: u32,
 ) {
     tokio::spawn(async move {
+        let mut seen: u32 = 0;
         while latest.changed().await.is_ok() {
+            seen = seen.wrapping_add(1);
+            if seen % every != 0 {
+                latest.borrow_and_update();
+                continue;
+            }
             let state = latest.borrow_and_update().clone();
             let Some(state) = state else { continue };
             match links.tf(&state) {
@@ -412,7 +422,12 @@ impl M20Controller {
             0.0,
         );
         match crate::links::Links::from_usd(&String::from_utf8_lossy(&usd.data)) {
-            Ok(links) => forward_links(links, joint_state.subscribe(), self.tf.clone()),
+            Ok(links) => forward_links(
+                links,
+                joint_state.subscribe(),
+                self.tf.clone(),
+                config.links_tf_every_states,
+            ),
             Err(error) => {
                 warn!(%error, hardware_dir = %config.hardware_dir, "no links on tf: cannot read the USD")
             }
@@ -1512,7 +1527,7 @@ mod tests {
             "frame_id": "base_link",
             "blackbox_dir": "", "blackbox_keep_files": 1, "blackbox_file_mb": 1.0, "blackbox_hz": 10.0,
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
-            "controller_config": "", "policy_dir": "", "hardware_dir": "",
+            "controller_config": "", "policy_dir": "", "hardware_dir": "", "links_tf_every_states": 20,
             "command_timeout_s": command_timeout_s, "gait": 0x3002, "charge_manager_toml": "",
             "status_log_height_step_m": 0.01, "cmd_vel_limits": [2.0, 1.0, 2.0], "command_ready_hz": 10.0,
         });
