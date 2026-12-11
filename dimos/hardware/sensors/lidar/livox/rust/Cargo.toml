@@ -13,8 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
-dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "ff1504fef6c8cb5b1f3fa5bd9ea67957f23df887" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "ff1504fef6c8cb5b1f3fa5bd9ea67957f23df887" }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
 nix = { version = "0.29", features = ["net"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
