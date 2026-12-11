@@ -57,7 +57,7 @@ pub trait Sink {
     fn reading(&mut self, reading: &Reading) -> bool;
 }
 
-/// The drive_joint angle (0 open, `closed_rad` closed) of a gripper at `pulses`.
+/// The gripper joint's angle (0 open, `closed_rad` closed) of a gripper at `pulses`.
 pub fn gripper_rad(pulses: i32, closed_rad: f64) -> f64 {
     closed_rad * (1.0 - pulses as f64 / GRIPPER_OPEN_PULSES)
 }

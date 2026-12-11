@@ -16,8 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from dimos.hardware.hardware_module import hardware_frame_ids
-from dimos.robot.xarm.module import XArm6, XArm6Config, XArm7, XArm7Config
+from dimos.robot.xarm.module import XArm6, XArm6Config, XArm7, XArm7Config, arm_and_gripper_joints
 
 _RUST_CONFIG = (
     Path(__file__).parents[3] / "packages" / "xarm" / "crates" / "xarm" / "src" / "config.rs"
@@ -45,9 +44,10 @@ def test_launch_config_is_the_rust_config(
     assert set(wire) == _rust_fields()
 
 
-@pytest.mark.parametrize("config", [XArm6Config, XArm7Config])
-def test_joint_names_sit_beside_link_base(config: type[XArm6Config | XArm7Config]) -> None:
-    # The Rust module names joint1 "<link_base's frame id minus link_base>joint1", so link_base must end in it.
-    loaded = config(ip="192.168.1.185")
-    frames = hardware_frame_ids(loaded.usd, loaded.tf_frames_local, "arm")
-    assert frames["link_base"] == "arm/link_base"
+@pytest.mark.parametrize(("config", "dof"), [(XArm6Config, 6), (XArm7Config, 7)])
+def test_arm_and_gripper_joints_come_from_the_usd(
+    config: type[XArm6Config | XArm7Config], dof: int
+) -> None:
+    arm, gripper = arm_and_gripper_joints(config(ip="192.168.1.185").usd)
+    assert [j.name for j in arm] == [f"joint{i}" for i in range(1, dof + 1)]
+    assert gripper.name == "drive_joint"

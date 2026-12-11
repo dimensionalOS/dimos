@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An xArm on the graph (each driver stamps its own with [xarm_module!]): joint targets in on `position_command`, joint speeds on `velocity_command`, a true on `clear_errors` lets a stopped arm move again; `joint_state` out at `read_hz`, the gripper's drive_joint in a message of its own. Joints are named beside link_base's frame id, e.g. "arm/joint1" under the namespace "arm".
+//! An xArm on the graph (each driver stamps its own with [xarm_module!]): joint targets in on `position_command`, joint speeds on `velocity_command`, a true on `clear_errors` lets a stopped arm move again; `joint_state` out at `read_hz`, the gripper in a message of its own. Joint names are the config's arm_joints and gripper_joint, e.g. "arm/joint1" under the namespace "arm".
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -26,13 +26,9 @@ use crate::config::Config;
 use crate::driver::{Command, Driver, Reading, Sink};
 use crate::lcm_msgs::sensor_msgs::JointState;
 use crate::lcm_msgs::std_msgs::{Bool, Header, Time};
-use dimos_module::{Frames, Output, Tf};
+use dimos_module::{Output, Tf};
 
 use crate::estimate::{Estimate, TfAngles};
-
-/// The USD frame every joint name is put beside.
-const BASE_ROLE: &str = "link_base";
-const GRIPPER_JOINT: &str = "drive_joint";
 
 /// This arm's joint names on the graph, in the arm's order, and the gripper's.
 #[derive(Debug, Clone)]
@@ -42,14 +38,17 @@ pub struct Joints {
 }
 
 impl Joints {
-    /// `dof` arm joints and the gripper, beside `base_frame` (link_base's frame id).
-    pub fn new(base_frame: &str, dof: usize) -> Joints {
-        let prefix = base_frame.strip_suffix(BASE_ROLE).unwrap_or_else(|| {
-            panic!("the {BASE_ROLE} role's frame {base_frame:?} does not end in {BASE_ROLE}")
-        });
+    /// The arm's and the gripper's joint names from `config`, which must name `dof` arm joints.
+    pub fn new(config: &Config, dof: usize) -> Joints {
+        assert_eq!(
+            config.arm_joints.len(),
+            dof,
+            "an xArm{dof} drives {dof} arm joints, but its config names {:?}",
+            config.arm_joints
+        );
         Joints {
-            arm: (1..=dof).map(|i| format!("{prefix}joint{i}")).collect(),
-            gripper: format!("{prefix}{GRIPPER_JOINT}"),
+            arm: config.arm_joints.clone(),
+            gripper: config.gripper_joint.clone(),
         }
     }
 
@@ -109,12 +108,11 @@ impl State {
     pub async fn start(
         &mut self,
         config: &Config,
-        frames: &Frames,
         tf: &Tf,
         dof: usize,
         joint_state: Output<JointState>,
     ) {
-        let joints = Joints::new(&frames[BASE_ROLE], dof);
+        let joints = Joints::new(config, dof);
         let connecting = config.clone();
         let tf = tf.clone();
         let driver = tokio::task::spawn_blocking(move || {
@@ -255,10 +253,6 @@ macro_rules! xarm_module {
             #[config]
             config: $crate::config::Config,
 
-            // Its USD's frame ids by role; the joint names sit beside link_base's.
-            #[frames]
-            frames: dimos_module::Frames,
-
             // Where another module says the joints are on tf, which joint targets go by with joints_from_tf.
             #[tf]
             tf: dimos_module::Tf,
@@ -269,7 +263,7 @@ macro_rules! xarm_module {
         impl $name {
             async fn start(&mut self) {
                 self.state
-                    .start(&self.config, &self.frames, &self.tf, $dof, self.joint_state.clone())
+                    .start(&self.config, &self.tf, $dof, self.joint_state.clone())
                     .await;
             }
 
@@ -297,15 +291,10 @@ mod tests {
     use super::*;
 
     fn joints() -> Joints {
-        Joints::new("arm/link_base", 6)
-    }
-
-    #[test]
-    fn joint_names_sit_beside_link_base() {
-        let joints = joints();
-        assert_eq!(joints.arm[0], "arm/joint1");
-        assert_eq!(joints.arm[5], "arm/joint6");
-        assert_eq!(joints.gripper, "arm/drive_joint");
+        Joints {
+            arm: (1..=6).map(|i| format!("arm/joint{i}")).collect(),
+            gripper: "arm/drive_joint".into(),
+        }
     }
 
     #[test]

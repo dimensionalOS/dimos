@@ -205,6 +205,8 @@ fn config() -> Config {
         "gripper_closed_rad": 0.85,
         "joints_from_tf": false,
         "tf_joints": [],
+        "arm_joints": ["arm/joint1", "arm/joint2", "arm/joint3", "arm/joint4", "arm/joint5", "arm/joint6"],
+        "gripper_joint": "arm/drive_joint",
         "read_hz": 200.0,
         "gripper_read_hz": 100.0,
         "stale_after_readings": u32::MAX,

@@ -43,11 +43,15 @@ pub struct Config {
     /// Joint targets are refused once this many readings in a row are missed.
     #[validate(range(min = 1))]
     pub stale_after_readings: u32,
+    /// The arm joints' names on the graph, base to tip: the USD's moving joints besides the gripper's.
+    pub arm_joints: Vec<String>,
+    /// The gripper joint's name on the graph: the moving joint the gripper's other joints follow.
+    pub gripper_joint: String,
     /// Steer by the joint angles on tf (another module's estimate) instead of the encoders.
     pub joints_from_tf: bool,
     /// Each arm joint's tf edge and placement, in the arm's order, to read where the joints are back from tf.
     pub tf_joints: Vec<TfJoint>,
-    /// The gripper's drive_joint angle when closed (rad), from the USD's joint limit.
+    /// The gripper joint's angle when closed (rad), from the USD's joint limit.
     #[validate(range(exclusive_min = 0.0))]
     pub gripper_closed_rad: f64,
     /// How far a joint target may be from where the joint is, in seconds at max_joint_speed.
