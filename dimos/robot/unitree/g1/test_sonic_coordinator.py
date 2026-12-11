@@ -274,7 +274,16 @@ def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(mon
         assert parsed.module_configs[name]["transform"] is None
 
 
-@pytest.mark.parametrize("policy", ["sonic", "humanoid_gpt"])
+@pytest.mark.parametrize(
+    "policy",
+    [
+        "sonic",
+        "humanoid_gpt",
+        "holosoma_local",
+        "holosoma_global_mocap",
+        "holosoma_global_superodom",
+    ],
+)
 @pytest.mark.parametrize(
     "scene, scene_module, world_frame",
     [("office_555", "Office555", "office_555"), ("kitchen_living", "KitchenLiving", "apartment")],
@@ -299,6 +308,18 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
     control = next(atom for atom in bp.active_blueprints if atom.name == "main/ControlCoordinator")
     assert control.kwargs["connections"][0].imu_frame == "main/base_link"
     assert bp.remapping_map[(control.name, "twist_command")] == "cmd_vel"
+    if policy.startswith("holosoma_"):
+        assert control.module.__name__ == "G1MotorCoordinator"
+        task = control.kwargs["tasks"][0]
+        assert task.type == "g1_holosoma"
+        assert task.params["variant"] == policy.removeprefix("holosoma_")
+        assert task.params["pelvis_frame"] == "main/base_link"
+        assert bp.remapping_map[(control.name, "g1_odom")] == "odom"
+        body = next(
+            atom for atom in bp.active_blueprints if atom.module.__name__ == "G1Dex1BodySim"
+        )
+        assert body.kwargs["plant"] == "model15"
+        assert body.kwargs["kp"] is None  # model owns gains in every motor message
     cameras = tuple(atom for atom in bp.active_blueprints if atom.module is SimCamera)
     assert len(cameras) == 3
     assert all(atom.kwargs["shared_renderer"] for atom in cameras)

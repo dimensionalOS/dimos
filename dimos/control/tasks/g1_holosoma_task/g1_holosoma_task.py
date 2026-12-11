@@ -1,0 +1,484 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Dense Holosoma tracking on the coordinator clock, with no transport ownership.
+
+Sparse teleoperation and locomotion reference generation are deliberately not
+advertised until qualified. Their input routes report a visible rejection.
+"""
+
+from collections.abc import Mapping
+from pathlib import Path
+import threading
+import time
+from typing import Annotated, Any, Literal
+
+from holosoma_inference.tracking.reference import ReferenceMotion
+import numpy as np
+from pydantic import Field
+from scipy.spatial.transform import Rotation
+
+from dimos.control.connection_source import ConnectionSource
+from dimos.control.coordinator import TaskConfig
+from dimos.control.holosoma.models import MODEL_DIR, Variant, model_path, setup_models
+from dimos.control.holosoma.policy import (
+    CONTROL_RATE,
+    JOINT_NAMES,
+    RootState,
+    Tracker,
+    finite,
+    quaternion,
+)
+from dimos.control.task import (
+    BaseControlTask,
+    ControlMode,
+    CoordinatorState,
+    JointCommandOutput,
+    ResourceClaim,
+)
+from dimos.core.introspection.module.info import ChoicesFrom
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.protocol.service.spec import BaseConfig
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_safety import (
+    JOINT_VELOCITY_LIMIT,
+    G1ControlError,
+    check_joint_velocities,
+)
+from dimos.teleop.webxr.controller_types import Buttons
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+
+class HolosomaConfig(BaseConfig):
+    model_directory: Path = MODEL_DIR
+    motion_directory: Path = MODEL_DIR / "motions"
+    variant: Variant = "local"
+    simulation: bool = False
+    source: str = "g1"
+    root_source: Literal["simulator_truth"] = "simulator_truth"
+    root_frame: str = ""
+    pelvis_frame: str = ""
+    root_timeout: float = Field(default=0.15, gt=0.0)
+    tick_rate: float = Field(default=CONTROL_RATE, gt=0.0)
+    auto_arm: bool = False
+    auto_dry_run: bool = True
+    default_ramp_seconds: float = Field(default=3.0, ge=0.0)
+    clip_entry_tolerance: float = Field(default=0.15, gt=0.0)
+
+
+class G1HolosomaTask(BaseControlTask):
+    def __init__(
+        self, name: str, config: HolosomaConfig, connection: ConnectionSource, priority: int = 50
+    ) -> None:
+        if config.tick_rate != CONTROL_RATE:
+            raise ValueError("Released Holosoma trackers require 50 Hz")
+        self._name = name
+        self.config = config
+        self.connection = connection
+        self.priority = priority
+        self.lock = threading.RLock()
+        self.active = False
+        self.phase = "stopped"
+        self.mode = "hold"
+        self.fault_reason: str | None = None
+        self.reason: str | None = None
+        self.root_reason: str | None = None
+        self.dry_run = config.auto_dry_run
+        self.tracker: Tracker | None = None
+        self.reference: ReferenceMotion | None = None
+        self.frame = 0
+        self.last_reference_frame = 0
+        self.clip_name: str | None = None
+        self.state_seen = False
+        self.current_q = np.zeros(29)
+        self.hold_q = self.current_q.copy()
+        self.ramp_start = self.current_q.copy()
+        self.ramp_seconds = config.default_ramp_seconds
+        self.ramp_at: float | None = None
+        self.started_at: float | None = None
+        self.last_tick: float | None = None
+        self.odom: Odometry | None = None
+        self.odom_at = -float("inf")
+        self.inference_ms = 0.0
+        self.fault_diagnostics: dict[str, Any] | None = None
+        self.last_targets: list[float] | None = None
+        bounds = [connection.position_limit(name) for name in G1_JOINT_NAMES]
+        self.lower = np.array([b.lo if b.lo is not None else -np.inf for b in bounds])
+        self.upper = np.array([b.hi if b.hi is not None else np.inf for b in bounds])
+
+    @property
+    def control_rate_hz(self) -> float:
+        return self.config.tick_rate
+
+    def start(self) -> bool:
+        with self.lock:
+            if self.fault_reason:
+                raise G1ControlError(self.fault_reason)
+            if self.active:
+                return False
+            if not self.config.simulation:
+                raise G1ControlError(
+                    "Holosoma hardware deployment is not qualified; use simulation"
+                )
+            setup_models(self.config.model_directory, variants=[self.config.variant], check=True)
+            self.tracker = Tracker(
+                model_path(self.config.variant, self.config.model_directory), self.config.variant
+            )
+            order = [self.tracker.contract.dof_names.index(name) for name in JOINT_NAMES]
+            self.default_q = np.asarray(self.tracker.contract.default_joint_pos)[order]
+            self.kp = np.asarray(self.tracker.native.joint_kp)
+            self.kd = np.asarray(self.tracker.native.joint_kd)
+            self.phase = "initializing" if self.config.auto_arm else "unarmed"
+            self.active = True
+            return True
+
+    def stop(self) -> None:
+        with self.lock:
+            if self.active:
+                self.latch_fault("Whole-body task stopped")
+            self.active = False
+            self.tracker = None
+
+    def is_active(self) -> bool:
+        return self.active
+
+    def claim(self) -> ResourceClaim:
+        return ResourceClaim(
+            joints=frozenset(G1_JOINT_NAMES),
+            priority=self.priority,
+            mode=ControlMode.SERVO_POSITION,
+        )
+
+    def can_command(self) -> bool:
+        with self.lock:
+            return self.active and self.state_seen and self.fault_reason is None
+
+    def latch_fault(self, reason: str) -> None:
+        with self.lock:
+            self.fault_reason = self.fault_reason or reason
+            self.phase = "fault"
+
+    def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
+        self.latch_fault(f"Whole-body control preempted by {by_task}")
+
+    def set_estop(self, estopped: bool) -> None:
+        if estopped:
+            self.latch_fault("Operator stop; restart stack")
+        elif self.fault_reason:
+            raise G1ControlError(self.fault_reason)
+
+    def arm(self, ramp_seconds: float | None = None) -> bool:
+        with self.lock:
+            if not self.active or self.fault_reason or not self.state_seen:
+                return False
+            duration = self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
+            if not np.isfinite(duration) or duration < 0:
+                raise ValueError("Ramp duration must be finite and nonnegative")
+            self.ramp_seconds = duration
+            self.ramp_at = self.started_at = None
+            self.reference = None
+            self.frame = 0
+            self.last_reference_frame = 0
+            self.clip_name = None
+            self.mode = "hold"
+            self.phase = "initializing"
+            assert self.tracker is not None
+            self.tracker.reset()
+            return True
+
+    def activate(self, ramp_seconds: float | None = None) -> bool:
+        with self.lock:
+            if not self.connection.ready_for_control() or not self.arm(ramp_seconds):
+                return False
+            self.dry_run = False
+            return True
+
+    def disarm(self) -> bool:
+        with self.lock:
+            if self.fault_reason:
+                return False
+            self.phase = "unarmed"
+            self.hold_q = self.current_q.copy()
+            self.stop_motion()
+            return True
+
+    def set_dry_run(self, enabled: bool) -> None:
+        with self.lock:
+            if self.fault_reason:
+                raise G1ControlError(self.fault_reason)
+            if self.phase != "unarmed" and enabled != self.dry_run:
+                raise G1ControlError(
+                    "Change dry run while disarmed; Activate starts a new tracking episode"
+                )
+            self.dry_run = enabled
+            self.hold_q = self.current_q.copy()
+
+    def stop_motion(self) -> None:
+        """Freeze reference progress without changing alignment or clearing policy history."""
+        with self.lock:
+            if self.reference is not None:
+                ref, frame = self.reference, self.last_reference_frame
+                self.reference = ReferenceMotion(
+                    joint_pos=ref.joint_pos(frame)[None].copy(),
+                    joint_vel=np.zeros((1, 29)),
+                    anchor_quat_w=ref.anchor_quat_w(frame)[None].copy(),
+                    fps=CONTROL_RATE,
+                    anchor_pos_w=ref.anchor_pos_w(frame)[None].copy()
+                    if self.config.variant != "local"
+                    else None,
+                )
+                self.frame = 0
+                self.last_reference_frame = 0
+            self.mode = "hold"
+            self.reason = "Holding the last dense reference"
+
+    def on_odometry(self, msg: Odometry, t_now: float) -> None:
+        with self.lock:
+            if self.config.root_frame and msg.frame_id != self.config.root_frame:
+                self.root_reason = (
+                    f"Wrong root frame: {msg.frame_id!r}; expected {self.config.root_frame!r}"
+                )
+                return
+            if self.config.pelvis_frame and msg.child_frame_id != self.config.pelvis_frame:
+                self.root_reason = f"Root pose must describe pelvis {self.config.pelvis_frame!r}"
+                return
+            if not np.isfinite(msg.ts) or (self.odom is not None and msg.ts <= self.odom.ts):
+                return
+            self.odom, self.odom_at = msg, t_now
+            self.root_reason = None
+
+    def on_twist_command(self, command: Twist, t_now: float) -> None:
+        if command.linear.x or command.linear.y or command.angular.z:
+            with self.lock:
+                self.reason = "Holosoma dense-reference qualification: live walking reference generation is not available yet"
+
+    def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
+        if (
+            buttons.left_primary
+            and buttons.right_primary
+            and buttons.left_secondary
+            and buttons.right_secondary
+        ):
+            self.latch_fault("Controller emergency stop; restart stack")
+        elif (
+            buttons.left_thumbstick
+            or buttons.right_thumbstick
+            or (buttons.left_primary and buttons.right_primary)
+        ):
+            with self.lock:
+                self.reason = "Holosoma dense-reference qualification: controller/body reference generation is not available yet"
+
+    def list_motion_clips(self) -> list[str]:
+        """List configured dense references without activating or changing the task."""
+        return sorted(p.stem for p in self.config.motion_directory.glob("*.npz"))
+
+    def play_motion_clip(self, name: Annotated[str, ChoicesFrom("list_motion_clips")]) -> bool:
+        with self.lock:
+            if self.phase != "control" or self.dry_run or self.fault_reason or self.tracker is None:
+                self.reason = "Activate live control before playing a motion"
+                return False
+            if name not in self.list_motion_clips():
+                raise ValueError("Choose a listed motion")
+            reference = self.tracker.load_reference(self.config.motion_directory / f"{name}.npz")
+            difference = float(np.max(np.abs(reference.joint_pos(0) - self.current_q)))
+            if difference > self.config.clip_entry_tolerance:
+                self.reason = f"Motion start differs by {difference:.3f} rad; entry limit {self.config.clip_entry_tolerance:.3f}. Align the initial pose in the evaluator."
+                return False
+            self.reference = reference
+            self.frame = 0
+            self.last_reference_frame = 0
+            self.clip_name = name
+            self.mode = "clip"
+            self.reason = None
+            self.started_at = None
+            self.tracker.reset()
+            return True
+
+    def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
+        with self.lock:
+            if not self.active or self.fault_reason or self.tracker is None:
+                return None
+            try:
+                if not self.connection.ready_for_control():
+                    if self.state_seen:
+                        raise G1ControlError("G1 feedback expired")
+                    return None
+                self.current_q = finite(
+                    np.array([state.joints.joint_positions[n] for n in G1_JOINT_NAMES]),
+                    (29,),
+                    "joint positions",
+                )
+                dq = np.array([state.joints.joint_velocities[n] for n in G1_JOINT_NAMES])
+                check_joint_velocities(dq.tolist(), JOINT_VELOCITY_LIMIT)
+                imu = state.sensors.readings[f"{self.config.source}/imu"]
+                quat = quaternion(
+                    np.array([imu[k] for k in ("qw", "qx", "qy", "qz")]), "IMU orientation"
+                )
+                gyro = finite(
+                    np.array([imu[k] for k in ("gx", "gy", "gz")]), (3,), "body angular velocity"
+                )
+                root = None
+                if self.config.variant != "local":
+                    if (
+                        self.odom is None
+                        or not 0 <= state.t_now - self.odom_at < self.config.root_timeout
+                    ):
+                        if self.state_seen:
+                            raise G1ControlError(
+                                "Global root pose expired; fallback has not been qualified"
+                            )
+                        self.root_reason = "Waiting for simulator-truth pelvis odometry"
+                        return None
+                    odom = self.odom
+                    quat = quaternion(
+                        np.array(
+                            [
+                                odom.orientation.w,
+                                odom.orientation.x,
+                                odom.orientation.y,
+                                odom.orientation.z,
+                            ]
+                        ),
+                        "root orientation",
+                    )
+                    rotation = Rotation.from_quat(quat, scalar_first=True)
+                    root = RootState(
+                        finite(np.array([odom.x, odom.y, odom.z]), (3,), "root position"),
+                        finite(
+                            rotation.apply([odom.vx, odom.vy, odom.vz]), (3,), "world root velocity"
+                        ),
+                    )
+                self.state_seen = True
+                self.last_tick = state.t_now
+                target = self.current_q.copy()
+                velocities = efforts = np.zeros(29)
+                kp, kd = self.kp, self.kd
+                if self.phase == "unarmed":
+                    self.hold_q = target.copy()
+                elif self.phase == "initializing":
+                    if self.ramp_at is None:
+                        self.ramp_at = state.t_now
+                        self.ramp_start = self.current_q.copy()
+                    u = (
+                        1.0
+                        if self.ramp_seconds == 0
+                        else min(1.0, max(0.0, (state.t_now - self.ramp_at) / self.ramp_seconds))
+                    )
+                    alpha = u**3 * (10 + u * (-15 + 6 * u))
+                    target = self.ramp_start + alpha * (self.default_q - self.ramp_start)
+                    self.hold_q = target.copy()
+                    if u == 1:
+                        self.phase = "control"
+                        self.reference = ReferenceMotion(
+                            joint_pos=self.default_q[None].copy(),
+                            joint_vel=np.zeros((1, 29)),
+                            anchor_quat_w=quat[None].copy(),
+                            fps=CONTROL_RATE,
+                            anchor_pos_w=root.position[None].copy() if root is not None else None,
+                        )
+                elif not self.dry_run:
+                    assert self.reference is not None
+                    if self.started_at is None:
+                        self.started_at = state.t_now
+                    started = time.perf_counter()
+                    self.tracker.set_reference(self.reference, self.frame)
+                    self.last_reference_frame = self.frame
+                    command = self.tracker.step(
+                        self.current_q,
+                        dq,
+                        quat,
+                        gyro,
+                        elapsed_seconds=state.t_now - self.started_at,
+                        root=root,
+                    )
+                    self.inference_ms = (time.perf_counter() - started) * 1000
+                    target, velocities, efforts, kp, kd = (
+                        command.q,
+                        command.dq,
+                        command.tau,
+                        command.kp,
+                        command.kd,
+                    )
+                    if self.mode == "clip":
+                        self.frame = min(self.frame + 1, self.reference.terminal_frame)
+                        if self.frame == self.reference.terminal_frame:
+                            self.mode = "hold"
+                if not self.connection.ready_for_control():
+                    raise G1ControlError("G1 feedback expired during inference")
+                target = np.clip(self.hold_q if self.dry_run else target, self.lower, self.upper)
+                self.last_targets = finite(target, (29,), "motor target").tolist()
+                return JointCommandOutput(
+                    joint_names=list(G1_JOINT_NAMES),
+                    positions=self.last_targets,
+                    velocities=velocities.tolist(),
+                    efforts=efforts.tolist(),
+                    stiffness=kp.tolist(),
+                    damping=kd.tolist(),
+                    mode=ControlMode.SERVO_POSITION,
+                )
+            except Exception as error:
+                self.fault_diagnostics = {
+                    "variant": self.config.variant,
+                    "reference_mode": self.mode,
+                    "frame": self.frame,
+                    "tick_dt_ms": state.dt * 1000,
+                    "inference_ms": self.inference_ms,
+                    "feedback_age_ms": {
+                        port: age * 1000 for port, age in self.connection.reading_ages().items()
+                    },
+                    "root_age_ms": (state.t_now - self.odom_at) * 1000
+                    if self.odom is not None
+                    else None,
+                    "last_targets": self.last_targets,
+                }
+                logger.exception("Holosoma control fault", **self.fault_diagnostics)
+                self.latch_fault(str(error))
+                return None
+
+    def status(self) -> dict[str, Any]:
+        with self.lock:
+            return {
+                "control_state": self.phase,
+                "armed": self.phase == "control",
+                "arming": self.phase == "initializing",
+                "reference_mode": self.mode,
+                "dry_run": self.dry_run,
+                "fault_reason": self.fault_reason,
+                "reason": self.root_reason or self.reason,
+                "tracker": f"holosoma_{self.config.variant}",
+                "inference_ms": self.inference_ms,
+                "clip": self.clip_name,
+                "frame": self.frame,
+                "fault_diagnostics": self.fault_diagnostics,
+                "root_source": self.config.root_source if self.config.variant != "local" else None,
+                "root_frame": self.odom.frame_id if self.odom is not None else None,
+                "root_receipt_age_ms": (time.perf_counter() - self.odom_at) * 1000
+                if self.odom is not None
+                else None,
+                "capabilities": {
+                    "dense_reference": True,
+                    "three_point": False,
+                    "body_tracking": False,
+                    "walk_while_tracking": False,
+                    "root_pose_fallback": False,
+                },
+            }
+
+
+def create_task(cfg: TaskConfig, connections: Mapping[str, ConnectionSource]) -> G1HolosomaTask:
+    config = HolosomaConfig(**cfg.params)
+    return G1HolosomaTask(cfg.name, config, connections[config.source], cfg.priority)

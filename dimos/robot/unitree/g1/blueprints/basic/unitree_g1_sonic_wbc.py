@@ -52,6 +52,7 @@ from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.memory.module import Recorder, RecorderConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -62,7 +63,7 @@ from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
 from dimos.robot.unitree.g1.body import G1Body
-from dimos.robot.unitree.g1.body_sim import G1_ODOM_TF
+from dimos.robot.unitree.g1.body_sim import G1_ODOM_FRAME, G1_ODOM_TF
 from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
@@ -99,6 +100,7 @@ class G1SonicRecorder(Recorder):
     left_wrist_image: In[Image]
     right_wrist_image: In[Image]
     joint_state: In[JointState]
+    odom: In[Odometry]
     position_command: In[JointState]
     motor_command: In[MotorCommandArray]
     left_cartesian_command: In[PoseStamped]
@@ -173,9 +175,11 @@ def _robot(
     mounted = spawn.name if spawn is not None else None
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
     humanoid_gpt = policy == "humanoid_gpt"
-    coordinator = G1MotorCoordinator if humanoid_gpt else G1PositionCoordinator
+    holosoma = policy.startswith("holosoma_")
+    motor_control = humanoid_gpt or holosoma
+    coordinator = G1MotorCoordinator if motor_control else G1PositionCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
-    if humanoid_gpt:
+    if motor_control:
         declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     hands = []
     for side in ("left", "right"):
@@ -256,6 +260,7 @@ def _robot(
                 "left_wrist_image",
                 "right_wrist_image",
                 "joint_state",
+                "odom",
                 "position_command",
                 "motor_command",
                 "left_cartesian_command",
@@ -276,8 +281,9 @@ def _robot(
     robot = autoconnect(
         body.blueprint(
             attached_to=mounted,
-            kp=tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
-            kd=tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
+            kp=None if holosoma else tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
+            kd=None if holosoma else tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
+            **({"plant": "model15"} if simulation and holosoma else {}),
             **({"joint_commands": declaration.joint_commands} if not simulation else {}),
             **({"network_interface": "eth0", "feedback_rate_hz": 100.0} if not simulation else {}),
         ),
@@ -295,11 +301,25 @@ def _robot(
             tasks=[
                 TaskConfig(
                     name=policy,
-                    type="g1_humanoid_gpt" if humanoid_gpt else "g1_sonic_wbc",
+                    type="g1_holosoma"
+                    if holosoma
+                    else "g1_humanoid_gpt"
+                    if humanoid_gpt
+                    else "g1_sonic_wbc",
                     joint_names=list(G1_JOINT_NAMES),
                     priority=50,
                     auto_start=True,
                     params={
+                        "simulation": simulation,
+                        "variant": policy.removeprefix("holosoma_"),
+                        "auto_arm": simulation,
+                        "auto_dry_run": not simulation,
+                        "default_ramp_seconds": 0.0 if simulation else 3.0,
+                        "root_frame": f"{mounted}/{G1_ODOM_FRAME}",
+                        "pelvis_frame": imu_frame,
+                    }
+                    if holosoma
+                    else {
                         "simulation": simulation,
                         "provider": "CPUExecutionProvider"
                         if simulation
@@ -327,8 +347,8 @@ def _robot(
         [
             (
                 coordinator,
-                "g1_motor_command" if humanoid_gpt else "g1_position_command",
-                "motor_command" if humanoid_gpt else "position_command",
+                "g1_motor_command" if motor_control else "g1_position_command",
+                "motor_command" if motor_control else "position_command",
             ),
             (coordinator, "g1_joint_state", "joint_state"),
             (coordinator, "g1_imu", "imu"),
@@ -337,6 +357,7 @@ def _robot(
             (HumanoidWebXRTeleopModule, "left_controller_output", "left_cartesian_command"),
             (HumanoidWebXRTeleopModule, "right_controller_output", "right_cartesian_command"),
         ]
+        + ([(coordinator, "g1_odom", "odom")] if holosoma else [])
     )
     if simulation:
         assert spawn is not None
@@ -390,7 +411,17 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
             name="policy",
             choices={
                 policy: _robot(simulation=simulation, policy=policy, scene=scene)
-                for policy in ("sonic", "humanoid_gpt")
+                for policy in (
+                    (
+                        "sonic",
+                        "humanoid_gpt",
+                        "holosoma_local",
+                        "holosoma_global_mocap",
+                        "holosoma_global_superodom",
+                    )
+                    if simulation
+                    else ("sonic", "humanoid_gpt")
+                )
             },
             default="sonic",
         )

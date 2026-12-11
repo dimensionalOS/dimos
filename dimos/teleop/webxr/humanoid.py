@@ -28,7 +28,13 @@ from dimos.teleop.webxr.extensions import VideoArmTeleopConfig, VideoArmTeleopMo
 
 
 class HumanoidWebXRConfig(VideoArmTeleopConfig):
-    policy: Literal["sonic", "humanoid_gpt"] = "sonic"
+    policy: Literal[
+        "sonic",
+        "humanoid_gpt",
+        "holosoma_local",
+        "holosoma_global_mocap",
+        "holosoma_global_superodom",
+    ] = "sonic"
     body_tracking_mode: BodyTrackingMode = "optional"
     input_timeout_s: float = 1.0
 
@@ -44,6 +50,12 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
     @rpc
     def get_teleop_help(self) -> str:
         """Return the controller instructions for this input backend."""
+        if self.config.policy.startswith("holosoma_"):
+            return (
+                "Holosoma is currently available for dense-reference simulation qualification. "
+                "Controller/body tracking and live driving are not available yet. "
+                "Grip + trigger operates each gripper; A records; all four face buttons latch STOP."
+            )
         if self.config.policy == "humanoid_gpt":
             return (
                 "L3: enter/leave continuous three-point tracking. R3: enter/leave walk mode. "

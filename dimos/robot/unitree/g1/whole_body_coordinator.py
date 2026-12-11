@@ -20,6 +20,7 @@ from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.control.task import ControlTask
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
@@ -45,6 +46,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     head_pose: In[PoseStamped]
     g1_joint_state: In[JointState]
     g1_imu: In[Imu]
+    g1_odom: In[Odometry]
     g1_fault: In[String]
     body_tracking: In[BodyTrackingSnapshot]
     teleop_buttons: In[Buttons]
