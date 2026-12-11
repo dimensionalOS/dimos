@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The dock detector on a front-Airy pcap, one JSON line per sweep (for dock_compare.py): `dock_pcap -- CAPTURE.pcap`
+//! The dock detector on a front-Airy pcap, one JSON line per sweep: `dock_pcap -- CAPTURE.pcap`
 
 use m20_controller::dock::detector::{Detection, Detector};
 use robosense_airy::{Decoder, DecoderConfig};

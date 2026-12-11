@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Shadow (dry-run) mode: the controller beside rl_deploy from passive inputs only, mirroring m20_policy_sim.replay.
+//! Shadow (dry-run) mode: the controller beside rl_deploy from passive inputs only.
 
 pub mod config;
 pub mod engine;

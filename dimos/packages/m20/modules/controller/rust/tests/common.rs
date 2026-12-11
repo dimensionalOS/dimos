@@ -50,7 +50,7 @@ pub fn policy_dir() -> Option<PathBuf> {
         Some(dir)
     } else {
         eprintln!(
-            "skipping: no policies in {} (see extract_policies.py)",
+            "skipping: no policies in {} (see spec/SPEC.md)",
             dir.display()
         );
         None

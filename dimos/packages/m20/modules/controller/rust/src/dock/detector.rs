@@ -378,7 +378,7 @@ mod tests {
         Mount::from_xyz_rpy([0.32028, 0.0, -0.013], [0.0, -PI / 2.0, PI])
     }
 
-    /// The real dock's posts: 0.374 m apart centre to centre, 25 mm radius (world.py charge_dock).
+    /// The real dock's posts: 0.374 m apart centre to centre, 25 mm radius.
     const SPACING: f64 = 0.374;
     const RADIUS: f64 = 0.025;
 
