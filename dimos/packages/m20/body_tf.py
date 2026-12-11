@@ -45,7 +45,7 @@ class M20BodyTf(TfModule):
         top, body = (
             usd_frame_pose(usd.usd, frame, usd.asset_root) for frame in (usd.top_frame, M20_BODY)
         )
-        return np.linalg.inv(np.linalg.inv(top) @ body)
+        return np.asarray(np.linalg.inv(np.linalg.inv(top) @ body), dtype=np.float64)
 
     async def handle_odometry(self, odometry: Odometry) -> None:
         self.tfbuffer.publish(

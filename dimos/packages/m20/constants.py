@@ -74,3 +74,5 @@ VOXEL_SIZE_M = 0.08
 WALL_CLEARANCE_M = 0.07
 PLANNER_VIZ_HZ = 2.0
 PLANNER_VIZ_SWEEP_CELLS = 1
+# the M20's ray tracer keeps every 5th lidar point before it traces (its live sweeps are dense enough)
+PRE_TRACE_SUBSAMPLE = 5

@@ -32,7 +32,7 @@ from dimos.packages.m20.constants import CMD_VEL_TIMEOUT_S
 from dimos.packages.m20.sim.body import M20BodySimConfig
 from dimos.packages.m20.sim.policy import LEG_JOINTS, M20Policy
 from dimos.packages.m20.usd import M20_BODY, M20_MOUNTS, m20_usd
-from dimos.robot.unitree.g1.walker import wall_ticks
+from dimos.sim2.sim import wall_ticks
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
 

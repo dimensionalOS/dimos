@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.core.stream import Out
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.robot.assets.model import UsdModel
@@ -46,6 +47,9 @@ CAMERAS_USD = (
 )
 
 
+_REAL = RockchipH264CamerasConfig.model_fields
+
+
 class RockchipH264CamerasSimConfig(SimSensorConfig):
     usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERAS_USD))
     # Each camera's optical frame (z forward, x right, y down), which its stream and camera_info are in.
@@ -53,14 +57,14 @@ class RockchipH264CamerasSimConfig(SimSensorConfig):
         "front_optical": "rockchip_h264_cameras/cameras_link/front_optical",
         "rear_optical": "rockchip_h264_cameras/cameras_link/rear_optical",
     }
-    # The real module's stream settings, by the same names.
-    width: int = Field(default=1280, ge=1)
-    height: int = Field(default=720, ge=1)
-    fps: int = Field(default=30, ge=1, le=120)
-    bitrate_bps: int = Field(default=4_000_000, ge=100_000, le=50_000_000)
-    gop: int = Field(default=30, ge=1, le=600)
-    focal_length_px: float = Field(default=607.0, gt=0.0)
-    focal_length_width_px: int = Field(default=1280, ge=1)
+    # The real module's stream settings, by the same names and defaults.
+    width: int = _REAL["width"].default
+    height: int = _REAL["height"].default
+    fps: int = _REAL["fps"].default
+    bitrate_bps: int = _REAL["bitrate_bps"].default
+    gop: int = _REAL["gop"].default
+    focal_length_px: float = _REAL["focal_length_px"].default
+    focal_length_width_px: int = _REAL["focal_length_width_px"].default
     # Each camera's frames are drawn on this many views at once, so one draws while another is encoded.
     views: int = 2
     render: RenderQuality = RenderQuality()

@@ -74,6 +74,7 @@ from dimos.packages.m20.constants import (
     NOS_SLAM_CPUS,
     PLANNER_VIZ_HZ,
     PLANNER_VIZ_SWEEP_CELLS,
+    PRE_TRACE_SUBSAMPLE,
     VOXEL_SIZE_M,
     WALL_CLEARANCE_M,
     WORLD_FRAME,
@@ -95,9 +96,6 @@ from dimos.sim2.sim_slam import SimSlam
 from dimos.sim2.yesense import YesenseImuSim
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.visualization.vis_module import vis_module
-
-# The ray tracer keeps every 5th lidar point before it traces.
-PRE_TRACE_SUBSAMPLE = 5
 
 
 def m20_nav_stack(

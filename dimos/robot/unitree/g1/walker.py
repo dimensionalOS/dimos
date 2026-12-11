@@ -41,6 +41,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.sim2.sim import wall_ticks
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 
@@ -184,22 +185,3 @@ class G1Walker(Module):
         self.position_command.publish(
             JointState(ts=now, name=g1_joints, position=[*legs.tolist(), *self._arms.tolist()])
         )
-
-
-async def wall_ticks(rate_hz: float) -> AsyncIterator[float]:
-    """Wall times ``rate_hz`` apart, each on its due time; one more than a period late skips what it missed."""
-    period = 1.0 / rate_hz
-    due = time.time()
-    while True:
-        # Yielding at least once, so a step that is behind never starves the module's input handlers.
-        await asyncio.sleep(0)
-        # In short sleeps: macOS lets a background process's sleep overrun by several times its length.
-        while (remaining := due - time.time()) > 0:
-            await asyncio.sleep(min(max(remaining / 8, 0.0005), 0.5))
-        ticked = time.time()
-        yield ticked
-        due += period
-        late = time.time() - due
-        if late >= 0:
-            # On to the next tick of its schedule, skipping the ones it missed.
-            due += math.ceil(late / period) * period

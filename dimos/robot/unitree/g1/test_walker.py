@@ -24,8 +24,9 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.unitree.g1 import walker
-from dimos.robot.unitree.g1.walker import G1Walker, GrootPolicy, wall_ticks
+from dimos.robot.unitree.g1.walker import G1Walker, GrootPolicy
+from dimos.sim2 import sim
+from dimos.sim2.sim import wall_ticks
 from dimos.utils.data import LfsPath
 
 ROBOT = "office/g1"
@@ -101,8 +102,8 @@ def test_wall_ticks_keep_their_rate_skip_what_a_late_one_missed_and_let_other_ta
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = _Clock()
-    monkeypatch.setattr(walker, "time", clock)
-    monkeypatch.setattr(walker, "asyncio", clock)
+    monkeypatch.setattr(sim, "time", clock)
+    monkeypatch.setattr(sim, "asyncio", clock)
     rate, count = 100.0, 30
     ticked: list[float] = []
 

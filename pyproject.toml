@@ -584,6 +584,8 @@ default-groups = ["tests"]
 exclude-newer = "7 days"
 exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
 constraint-dependencies = [
+    # mujoco-usd pins usd-core 25.11 where it installs; Python 3.14 has no 25.11 wheel, so it needs the release that has one.
+    "usd-core>=26.5; python_version >= '3.14'",
     # TODO(PY311): drop this fork. onnxruntime(-gpu) 1.24 dropped cp310
     # wheels, so 3.10 environments resolve 1.23.x (matching what a 3.10
     # user installing fresh would receive).
@@ -799,6 +801,11 @@ warn_unused_ignores = false
 untyped_calls_exclude = ["zenoh"]
 explicit_package_bases = true
 exclude = "^dimos/models/Detic(/|$)|^dimos/msgs/raw/|.*/test_.|.*/conftest.py*"
+
+[[tool.mypy.overrides]]
+# sim2's renderer uses MuJoCo 4's API (color spaces, skybox textures, light arrays); lint type-checks on Python 3.10, where only MuJoCo 3's stubs install.
+module = ["dimos.sim2.mujoco.look", "dimos.sim2.mujoco.lights", "dimos.sim2.mujoco.view"]
+disable_error_code = ["attr-defined", "no-any-return", "type-var"]
 
 [[tool.mypy.overrides]]
 module = [

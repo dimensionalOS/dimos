@@ -57,3 +57,5 @@ prune .vscode
 
 global-exclude test_*.py
 global-exclude conftest.py
+# Each distribution of its own under dimos/packages, which uv's workspace finds by its pyproject.
+include dimos/packages/*/pyproject.toml

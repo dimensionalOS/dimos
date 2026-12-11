@@ -344,6 +344,25 @@ async def _sleep_until(due: float) -> None:
         await asyncio.sleep(min(max(remaining / 8, 0.0005), 0.5))
 
 
+async def wall_ticks(rate_hz: float) -> AsyncIterator[float]:
+    """Wall times ``rate_hz`` apart, each on its due time; one more than a period late skips what it missed."""
+    period = 1.0 / rate_hz
+    due = time.time()
+    while True:
+        # Yielding at least once, so a step that is behind never starves the module's input handlers.
+        await asyncio.sleep(0)
+        # In short sleeps: macOS lets a background process's sleep overrun by several times its length.
+        while (remaining := due - time.time()) > 0:
+            await asyncio.sleep(min(max(remaining / 8, 0.0005), 0.5))
+        ticked = time.time()
+        yield ticked
+        due += period
+        late = time.time() - due
+        if late >= 0:
+            # On to the next tick of its schedule, skipping the ones it missed.
+            due += math.ceil(late / period) * period
+
+
 # The robots in a world.
 
 # The key a world announces a robot's ``odom_frame`` under, on the robot's entity.
