@@ -35,16 +35,15 @@ from experimental.gateway.composition import composition, to_yaml
 
 # the dimos-react release whose resolver this checks; DIMOS_REACT_DIR=<a checkout> checks that one instead
 DIMOS_REACT_TAG = "v0.3.23"
-# the yaml package range Desktop's app declares (dimos-react has no YAML reader); DIMOS_YAML_VERSION=<version> checks another
-YAML_VERSION = os.environ.get("DIMOS_YAML_VERSION", "^2.9.1")
 
+# composition_yaml read as YAML 1.2, as any 1.2 reader would, by the latest release of a common one
 RUNNER = """
-import { parse } from "npm:yaml@YAML_VERSION"
+import { parse } from "npm:yaml"
 import { resolveBlueprint } from "RESOLVER"
 const cases = JSON.parse(await new Response(Deno.stdin.readable).text())
 console.log(JSON.stringify(cases.map((each) => {
     try {
-        const { modules } = resolveBlueprint(parse(each.composition_yaml, { maxAliasCount: -1 }), each.picks)
+        const { modules } = resolveBlueprint(parse(each.composition_yaml, { version: "1.2", maxAliasCount: -1 }), each.picks)
         return modules.map(({ name, module, streams, ...rest }) => ({ name, class: rest.class, module, streams }))
     } catch (error) {
         return { refused: String(error?.message ?? error) }
@@ -65,11 +64,7 @@ def resolved_in_typescript(cases: list[dict[str, Any]], tmp_path: Path) -> list[
     if deno is None:
         pytest.skip("deno runs dimos-react's resolver; it isn't installed")
     script = tmp_path / "resolve.ts"
-    script.write_text(
-        RUNNER.replace("YAML_VERSION", YAML_VERSION).replace(
-            "RESOLVER", dimos_react("src/graph/resolve.ts")
-        )
-    )
+    script.write_text(RUNNER.replace("RESOLVER", dimos_react("src/graph/resolve.ts")))
     done = subprocess.run(
         [
             deno,
