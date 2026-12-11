@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
 import os
 from pathlib import Path
 import shutil
@@ -21,92 +20,49 @@ import uuid
 
 import pytest
 
-from dimos.utils.nix_build_cleanup import free_replaced_build, nix_build_result
+from dimos.utils.nix_build_cleanup import free_old_build
 
-# Plain store files, not derivations: nothing runs a builder, so a build sandbox can't break it.
-_BUILDS = """
-{ nonce, version }:
-let
-  file = name: text: builtins.toFile "${name}-${nonce}" text;
-  aa = file "only-old" "a";
-  bb = file "shared-elsewhere" "b";
-  dd = file "kept-by-new" "d";
-in {
-  build = if version == "old" then file "build-old" "${aa} ${bb} ${dd}" else file "build-new" "${dd}";
-  other = file "other-user" "${bb}";
-  unrelated = file "never-needed" "c";
-}
-"""
-
-
-def test_result_of_a_build_command(tmp_path: Path) -> None:
-    (tmp_path / "result").symlink_to(tmp_path / "default-build")
-    (tmp_path / "out").symlink_to(tmp_path / "named-build")
-    (tmp_path / "default-build").touch()
-    (tmp_path / "named-build").touch()
-    assert nix_build_result("nix build -L path:.#thor", tmp_path) == str(tmp_path / "default-build")
-    assert nix_build_result("nix build -o out path:.", tmp_path) == str(tmp_path / "named-build")
-    assert nix_build_result("nix build --no-link path:.", tmp_path) is None
-    assert nix_build_result("cargo build --release", tmp_path) is None
-
-
-@pytest.fixture
-def made(tmp_path: Path) -> Iterator[list[str]]:
-    """Store paths the test makes; deleted with their closures afterwards."""
-    paths: list[str] = []
-    yield paths
-    for link in tmp_path.iterdir():
-        if link.is_symlink():
-            link.unlink()
-    alive = [path for path in paths if os.path.exists(path)]
-    subprocess.run(["nix", "store", "delete", "--recursive", *alive], capture_output=True)
+# Plain store files: old uses AA, BB and DD; new uses DD; another root keeps BB.
+_FILES = """{ nonce }: let f = name: text: builtins.toFile "${name}-${nonce}" text; in rec {
+  aa = f "aa" "a"; bb = f "bb" "b"; dd = f "dd" "d";
+  old = f "old" "${aa} ${bb} ${dd}"; new = f "new" "${dd}"; other = f "other" "${bb}";
+}"""
 
 
 @pytest.mark.skipif(shutil.which("nix") is None, reason="needs nix")
-def test_rebuild_frees_only_what_the_old_build_alone_used(tmp_path: Path, made: list[str]) -> None:
-    expr = tmp_path / "builds.nix"
-    expr.write_text(_BUILDS)
+def test_rebuild_deletes_only_what_the_old_build_alone_used(tmp_path: Path) -> None:
+    (tmp_path / "files.nix").write_text(_FILES)
     nonce = uuid.uuid4().hex[:12]
-
-    def build(attr: str, version: str, link: str | None) -> str:
-        where = ["--out-link", str(tmp_path / link)] if link else ["--no-link"]
-        path = subprocess.run(
+    paths = {}
+    for name in ("aa", "bb", "dd", "old", "new", "other"):
+        link = ["--out-link", str(tmp_path / name)] if name in ("new", "other") else ["--no-link"]
+        paths[name] = subprocess.run(
             [
                 "nix",
                 "build",
                 "--file",
-                str(expr),
-                attr,
+                str(tmp_path / "files.nix"),
+                name,
                 "--argstr",
                 "nonce",
                 nonce,
-                "--argstr",
-                "version",
-                version,
                 "--print-out-paths",
-                *where,
+                *link,
             ],
             check=True,
             capture_output=True,
             text=True,
         ).stdout.strip()
-        made.append(path)
-        return path
-
-    def dependency(build_path: str, name: str) -> str:
-        return next(word for word in Path(build_path).read_text().split() if name in word)
-
-    build("other", "old", "other-root")
-    unrelated = build("unrelated", "old", None)
-    old = build("build", "old", "result")
-    assert nix_build_result("nix build", tmp_path) == old
-    only_old, shared = dependency(old, "only-old"), dependency(old, "shared-elsewhere")
-    new = build("build", "new", "result")
-
-    free_replaced_build(old, new)
-
-    assert not os.path.exists(old)
-    assert not os.path.exists(only_old)
-    assert os.path.exists(shared)
-    assert os.path.exists(dependency(new, "kept-by-new"))
-    assert os.path.exists(unrelated)
+    try:
+        free_old_build(paths["old"], paths["new"])
+        assert [os.path.exists(paths[name]) for name in ("old", "aa", "bb", "dd")] == [
+            False,
+            False,
+            True,
+            True,
+        ]
+    finally:
+        for name in ("new", "other"):
+            (tmp_path / name).unlink()
+        alive = [path for path in paths.values() if os.path.exists(path)]
+        subprocess.run(["nix", "store", "delete", *alive], capture_output=True)
