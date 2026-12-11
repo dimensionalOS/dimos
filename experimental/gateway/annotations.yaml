@@ -1122,6 +1122,16 @@ robots:
           description: Move an A-750 arm with this computer's keyboard.
           recommended_config:
           - {module: a750connection, field: device_path, label: Serial port, placeholder: /dev/ttyACM0, required: true}
+    dual_x5:
+      name: Dual ARX X5 (RoboDojo)
+      description: 'Two ARX X5 arms, simulated by the RoboDojo benchmark in Isaac Sim: no hardware.'
+      type: arm
+      manufacturer: ARX
+      dirs: [dimos/robot/manipulators/arx_x5, dimos/simulation/robodojo]
+      blueprints:
+        dual-x5-robodojo-sim:
+          title: Dual X5 in RoboDojo
+          description: Plan, grasp and place with two ARX X5 arms in a RoboDojo task, from its head RGB-D camera. Needs RoboDojo's eval running with the dimos policy.
     coordinators:
       name: Coordinators and mocks
       description: Arm combinations, mobile bases and mock hardware behind dimos's ControlCoordinator.
