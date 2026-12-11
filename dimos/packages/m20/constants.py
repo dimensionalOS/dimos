@@ -56,7 +56,7 @@ REAR_LIDAR_IP = "10.21.33.202"
 FRONT_LIDAR_PORTS = (6691, 7781, 6681)
 REAR_LIDAR_PORTS = (6692, 7782, 6682)
 
-# The body IMU's turn in base_link, which yesense_node undoes (+90 deg about x); its position is m20.usda's imu_site.
+# The body IMU's turn in base_link, which yesense_node undoes (+90 deg about x); its position is m20.usda's imu mount.
 IMU_MOUNT_RPY_RAD = (math.pi / 2, 0.0, 0.0)
 # the M20 Yesense's output frame length (yesense_node's data_proc length)
 YESENSE_FRAME_BYTES = 0x31

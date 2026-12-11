@@ -366,7 +366,7 @@ _m20_real = autoconnect(
         read_syscall=0x1CB,
         # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
         frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
-        # samples rotated into base_link's axes, as yesense_node does: imu_site holds it unturned
+        # samples rotated into base_link's axes, as yesense_node does: the imu mount holds it unturned
         mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
     ).hosted(tags=AOS),
     # AOS's two cameras at full 1080p30 (their USD places them); bitrate is the 720p 4 Mb/s times the pixel ratio

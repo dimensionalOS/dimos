@@ -1892,6 +1892,12 @@ def Xform "M20" (
         def Xform "cameras"
         {
         }
+
+        def Xform "imu"
+        {
+            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.0632, -0.0268, -0.0435, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
     }
 
     def Scope "Actuators"

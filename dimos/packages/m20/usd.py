@@ -29,7 +29,7 @@ M20_MOUNTS = Mounts(
     f"{M20_BODY}/front_camera",
     f"{M20_BODY}/rear_camera",
     f"{M20_BODY}/cameras",
-    imu=f"{M20_BODY}/imu_site",
+    imu=f"{M20_BODY}/imu",
 )
 
 

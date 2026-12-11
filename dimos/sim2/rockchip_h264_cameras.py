@@ -50,8 +50,8 @@ class RockchipH264CamerasSimConfig(SimSensorConfig):
     usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERAS_USD))
     # Each camera's optical frame (z forward, x right, y down), which its stream and camera_info are in.
     tf_frames_local: dict[str, str] = {
-        "front_optical": "rockchip_h264_cameras/cameras_link/front_camera_link/optical",
-        "rear_optical": "rockchip_h264_cameras/cameras_link/rear_camera_link/optical",
+        "front_optical": "rockchip_h264_cameras/cameras_link/front_optical",
+        "rear_optical": "rockchip_h264_cameras/cameras_link/rear_optical",
     }
     # The real module's stream settings, by the same names.
     width: int = Field(default=1280, ge=1)

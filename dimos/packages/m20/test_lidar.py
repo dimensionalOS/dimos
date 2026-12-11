@@ -148,7 +148,7 @@ def test_mounts() -> None:
         assert math.isclose(np.linalg.det(rotation), 1.0, abs_tol=1e-6)
 
 
-def test_the_imu_site_holds_the_yesense_unturned_where_the_vendor_puts_it() -> None:
+def test_the_imu_mount_holds_the_yesense_unturned_where_the_vendor_puts_it() -> None:
     pose = _in_base(M20_MOUNTS.imu.frame)
     # samples are rotated into base_link's axes (body_axes), so the frame they are stamped in is unturned
     assert np.allclose(pose[:3, :3], np.eye(3), atol=1e-6)
@@ -158,8 +158,12 @@ def test_the_imu_site_holds_the_yesense_unturned_where_the_vendor_puts_it() -> N
 def test_the_camera_pairs_usd_puts_each_camera_on_its_m20_mount() -> None:
     cameras = RockchipH264CamerasConfig().usd
     assert np.allclose(_in_base(M20_MOUNTS.cameras.frame), np.eye(4), atol=1e-6)
+    # each optical frame (z forward, x right, y down) turned from its camera's x-forward frame
+    camera_from_optical = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])
     for side in ("front", "rear"):
-        link = usd_frame_pose(
-            cameras.usd, f"{cameras.top_frame}/{side}_camera_link", cameras.asset_root
+        optical = usd_frame_pose(
+            cameras.usd, f"{cameras.top_frame}/cameras_link/{side}_optical", cameras.asset_root
         )
-        assert np.allclose(link, _in_base(getattr(M20_MOUNTS, f"{side}_camera").frame), atol=1e-6)
+        camera = _in_base(getattr(M20_MOUNTS, f"{side}_camera").frame)
+        assert np.allclose(optical[:3, 3], camera[:3, 3], atol=1e-6)
+        assert np.allclose(optical[:3, :3], camera[:3, :3] @ camera_from_optical, atol=1e-6)

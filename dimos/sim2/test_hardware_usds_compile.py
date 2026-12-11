@@ -41,3 +41,15 @@ def test_a_hardware_usd_is_one_body_its_mount_holds(usd: str) -> None:
     spec = mujoco.MjSpec.from_file(str(_REPO / usd))
     roots = [body.name for body in spec.worldbody.bodies]
     assert len(roots) == 1, f"{usd} has the root bodies {roots}"
+
+
+def test_no_m20_mount_is_a_mujoco_site() -> None:
+    # A body mounted under a site prim is dropped, so each mount is a plain frame.
+    from dimos.packages.m20.usd import M20_MOUNTS, M20_USD_PATH
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    stage = load_pxr().Usd.Stage.Open(str(M20_USD_PATH))
+    for name, frame in M20_MOUNTS.roles().items():
+        prim = stage.GetPrimAtPath(f"/{frame}")
+        assert prim.IsValid(), name
+        assert "MjcSiteAPI" not in prim.GetAppliedSchemas(), f"the {name} mount is a MuJoCo site"
