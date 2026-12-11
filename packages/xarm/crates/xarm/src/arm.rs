@@ -44,7 +44,7 @@ const GRIPPER_TARGET: u16 = 0x0700;
 const GRIPPER_POSITION: u16 = 0x0702;
 
 /// The controller always carries seven joints; a six-joint arm's seventh is 0.
-const JOINT_SLOTS: usize = 7;
+pub(crate) const JOINT_SLOTS: usize = 7;
 
 /// The controller's modes and states this driver uses.
 pub const MODE_SERVO: u8 = 1;

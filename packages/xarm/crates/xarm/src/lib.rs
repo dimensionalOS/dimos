@@ -28,3 +28,4 @@ pub mod driver;
 pub mod estimate;
 pub mod module;
 pub mod protocol;
+pub mod report;

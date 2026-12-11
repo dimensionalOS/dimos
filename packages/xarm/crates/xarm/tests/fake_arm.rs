@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The driver against a fake xArm controller that answers each register the way the SDK expects.
+//! The driver against a fake xArm controller that answers each register the way the SDK expects, fed the reports the arm would push.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -21,8 +21,9 @@ use std::sync::{Arc, Mutex};
 
 use xarm::arm::Arm;
 use xarm::config::Config;
-use xarm::driver::{gripper_rad, Command, Driver, Reading, Sink};
+use xarm::driver::{gripper_rad, Command, Driver, Event, Reading, Sink};
 use xarm::protocol::{self, reg};
+use xarm::report::{RealReport, RichReport};
 
 #[derive(Debug, Default)]
 struct FakeArm {
@@ -207,9 +208,8 @@ fn config() -> Config {
         "tf_joints": [],
         "arm_joints": ["arm/joint1", "arm/joint2", "arm/joint3", "arm/joint4", "arm/joint5", "arm/joint6"],
         "gripper_joint": "arm/drive_joint",
-        "read_hz": 200.0,
-        "gripper_read_hz": 100.0,
-        "stale_after_readings": u32::MAX,
+        "gripper_read_every": 2,
+        "stale_after_s": NEVER_S,
         "jump_limit_s": 0.1,
         "max_joint_speed": 3.0,
         "velocity_hold_s": 0.2,
@@ -233,27 +233,65 @@ fn fake(axis: u32) -> Arc<Mutex<FakeArm>> {
     }))
 }
 
-/// Keeps the first `wanted` readings, then stops the run.
+/// The real-time report `arm` would push now.
+fn real_report(arm: &Arc<Mutex<FakeArm>>) -> Event {
+    Event::Real(RealReport {
+        angles: arm.lock().unwrap().positions.to_vec(),
+        torques: vec![0.0; 7],
+    })
+}
+
+/// Keeps the first `wanted` readings, pushing the next report after each, then stops the run.
 struct Collect {
     readings: Vec<Reading>,
     wanted: usize,
+    arm: Arc<Mutex<FakeArm>>,
+    events: mpsc::Sender<Event>,
 }
 
 impl Sink for Collect {
     fn reading(&mut self, reading: &Reading) -> bool {
         self.readings.push(reading.clone());
-        self.readings.len() < self.wanted
+        let more = self.readings.len() < self.wanted;
+        if more {
+            self.events.send(real_report(&self.arm)).unwrap();
+        }
+        more
     }
 }
 
-fn read(driver: &mut Driver, wanted: usize) -> Vec<Reading> {
-    let (_commands, received) = mpsc::channel();
+/// Run until `wanted` readings came out, after the `first` events (then one real-time report).
+fn read_after(
+    driver: &mut Driver,
+    arm: &Arc<Mutex<FakeArm>>,
+    first: Vec<Event>,
+    wanted: usize,
+) -> Vec<Reading> {
+    let (events, received) = mpsc::channel();
+    for event in first {
+        events.send(event).unwrap();
+    }
+    events.send(real_report(arm)).unwrap();
     let mut sink = Collect {
         readings: Vec::new(),
         wanted,
+        arm: arm.clone(),
+        events,
     };
     driver.run(&received, &mut sink);
     sink.readings
+}
+
+fn read(driver: &mut Driver, arm: &Arc<Mutex<FakeArm>>, wanted: usize) -> Vec<Reading> {
+    read_after(driver, arm, Vec::new(), wanted)
+}
+
+fn rich_report(error: u8, speeds: Vec<f64>) -> Event {
+    Event::Rich(RichReport {
+        error,
+        warning: 0,
+        speeds,
+    })
 }
 
 #[test]
@@ -278,7 +316,7 @@ fn readings_carry_this_arms_joints_and_the_gripper() {
     arm.lock().unwrap().positions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
     arm.lock().unwrap().gripper_pulses = 425;
     let (mut driver, _controller) = connect(&arm, 7).unwrap();
-    let readings = read(&mut driver, 4);
+    let readings = read(&mut driver, &arm, 4);
     assert_eq!(readings.len(), 4);
     let positions: Vec<f32> = readings[0]
         .joints
@@ -288,8 +326,32 @@ fn readings_carry_this_arms_joints_and_the_gripper() {
         .collect();
     assert_eq!(positions, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
     assert_eq!(readings[0].gripper, Some(gripper_rad(425, 0.85)));
-    // gripper_read_hz is half of read_hz.
+    // The gripper is read every second report.
     assert_eq!(readings[1].gripper, None);
+    assert!(readings[2].gripper.is_some());
+    // No speeds until a rich report arrives.
+    assert!(readings[0].joints.velocity.is_empty());
+}
+
+#[test]
+fn readings_carry_the_latest_rich_reports_speeds() {
+    let arm = fake(6);
+    let (mut driver, _controller) = connect(&arm, 6).unwrap();
+    let speeds = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.0];
+    let readings = read_after(&mut driver, &arm, vec![rich_report(0, speeds)], 2);
+    assert_eq!(
+        readings[0].joints.velocity,
+        vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    );
+    assert_eq!(readings[1].joints.velocity, readings[0].joints.velocity);
+}
+
+#[test]
+fn a_lost_report_stream_ends_the_run() {
+    let arm = fake(6);
+    let (mut driver, _controller) = connect(&arm, 6).unwrap();
+    let readings = read_after(&mut driver, &arm, vec![Event::Lost("gone".into())], 5);
+    assert!(readings.is_empty());
 }
 
 #[test]
@@ -308,7 +370,7 @@ fn position_targets_move_the_arm_and_a_jump_is_refused() {
         assert!((arm.servo_targets[0][0] - 0.2).abs() < 1e-6);
         assert_eq!(arm.gripper_pulses, 0);
     }
-    read(&mut driver, 1);
+    read(&mut driver, &arm, 1);
     let err = driver
         .command(Command::Position {
             arm: vec![Some(1.0), None, None, None, None, None],
@@ -341,7 +403,7 @@ fn an_error_stops_commands_until_clear_errors() {
     let arm = fake(6);
     let (mut driver, _controller) = connect(&arm, 6).unwrap();
     arm.lock().unwrap().error = 22;
-    read(&mut driver, 1);
+    read_after(&mut driver, &arm, vec![rich_report(22, vec![0.0; 7])], 1);
     let target = Command::Position {
         arm: vec![Some(0.1), None, None, None, None, None],
         gripper: None,
@@ -353,7 +415,7 @@ fn an_error_stops_commands_until_clear_errors() {
     assert!(arm.lock().unwrap().servo_targets.is_empty());
 
     driver.command(Command::ClearErrors).unwrap();
-    read(&mut driver, 1);
+    read_after(&mut driver, &arm, vec![rich_report(0, vec![0.0; 7])], 1);
     driver.command(target).unwrap();
     assert_eq!(arm.lock().unwrap().servo_targets.len(), 1);
 }

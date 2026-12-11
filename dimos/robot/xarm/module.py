@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""UFACTORY's xArm 6 and xArm 7, each with the xArm Gripper, as hardware modules driven by a Rust process over the arm's own TCP protocol. Joint targets (rad) come in on ``position_command`` and joint speeds (rad/s) on ``velocity_command``; the gripper is the USD joint its fingers follow (0 rad open, closed at its upper limit). ``joint_state`` goes out at ``read_hz``, the gripper in a message of its own. Joints are named by their USD names under the namespace, e.g. ``arm/joint1`` under ``arm``. Once the arm reports an error, or is stopped from outside dimos (xArm Studio, its stop button), it takes no command until a true arrives on ``clear_errors``."""
+"""UFACTORY's xArm 6 and xArm 7, each with the xArm Gripper, as hardware modules driven by a Rust process over the arm's own TCP protocol. Joint targets (rad) come in on ``position_command`` and joint speeds (rad/s) on ``velocity_command``; the gripper is the USD joint its fingers follow (0 rad open, closed at its upper limit). ``joint_state`` goes out with each real-time report the arm pushes, the gripper in a message of its own. Joints are named by their USD names under the namespace, e.g. ``arm/joint1`` under ``arm``. Once the arm reports an error, or is stopped from outside dimos (xArm Studio, its stop button), it takes no command until a true arrives on ``clear_errors``."""
 
 from __future__ import annotations
 
@@ -53,12 +53,10 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     reply_timeout_s: float = 2.0
     # Turning the motors on answers slower: the SDK waits 5 s for it.
     enable_timeout_s: float = 5.0
-    # How often the joints are read and joint_state goes out; lower it to load a slow link less.
-    read_hz: float = 100.0
-    # How often the gripper is read; each read costs one request on the arm's link.
-    gripper_read_hz: float = 10.0
-    # Joint targets are refused once this many readings in a row are missed.
-    stale_after_readings: int = 10
+    # The gripper is read once per this many real-time reports the arm pushes; each read costs one request on the arm's link.
+    gripper_read_every: int = 10
+    # Joint targets are refused once the arm's newest real-time report (or joint edge on tf) is older than this; raise it on a lossy link.
+    stale_after_s: float = 0.1
     # The gripper joint's angle when closed (rad); None reads it from the USD's joint limit.
     gripper_closed_rad: float | None = None
     # How far a joint target may be from where the joint is, in seconds at max_joint_speed.

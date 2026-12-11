@@ -34,15 +34,12 @@ pub struct Config {
     /// How long to wait for the motors to turn on.
     #[validate(range(exclusive_min = 0.0))]
     pub enable_timeout_s: f64,
-    /// How often the joints are read and joint_state goes out.
-    #[validate(range(exclusive_min = 0.0))]
-    pub read_hz: f64,
-    /// How often the gripper is read (at most read_hz).
-    #[validate(range(exclusive_min = 0.0))]
-    pub gripper_read_hz: f64,
-    /// Joint targets are refused once this many readings in a row are missed.
+    /// The gripper is read once per this many real-time reports.
     #[validate(range(min = 1))]
-    pub stale_after_readings: u32,
+    pub gripper_read_every: u32,
+    /// Joint targets are refused once the newest real-time report (or joint edge on tf) is older than this.
+    #[validate(range(exclusive_min = 0.0))]
+    pub stale_after_s: f64,
     /// The arm joints' names on the graph, base to tip: the USD's moving joints besides the gripper's.
     pub arm_joints: Vec<String>,
     /// The gripper joint's name on the graph: the moving joint the gripper's other joints follow.
@@ -72,10 +69,5 @@ impl Config {
             reply: Duration::from_secs_f64(self.reply_timeout_s),
             enable: Duration::from_secs_f64(self.enable_timeout_s),
         }
-    }
-
-    /// How old a reading (or a joint's newest tf edge) may be before it goes stale.
-    pub fn stale_after_s(&self) -> f64 {
-        f64::from(self.stale_after_readings) / self.read_hz
     }
 }
