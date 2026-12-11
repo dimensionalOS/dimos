@@ -85,7 +85,7 @@ from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.rerun import m20_sim_rerun_config
 from dimos.packages.m20.sim.body import M20BodySim
 from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
-from dimos.packages.m20.sim.walker import M20Walker
+from dimos.packages.m20.sim.walker import M20Walker, M20WalkerConfig
 from dimos.packages.m20.usd import M20_MOUNTS, airy_frame
 from dimos.sim2.airy import AirySim
 from dimos.sim2.mujoco.sim import MujocoSim
@@ -105,6 +105,7 @@ def m20_nav_stack(
     emit_every: int = 1,
     odom_frame: str = "",
     base_frame: str = constants.BASE_FRAME,
+    world_frame: str = WORLD_FRAME,
 ) -> MetaBlueprint:
     """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
 
@@ -123,13 +124,13 @@ def m20_nav_stack(
             region_percentile=50.0,
             # world->map and the lidar mounts come at most a sweep or two apart: two sweeps of slack, or mid-gap clouds were skipped
             tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
-            world_frame=WORLD_FRAME,
+            world_frame=world_frame,
             # world -> map moves only with corrections, published now and then: match only map down to each scan's stamp
             odom_frame=odom_frame,
             worker_threads=3,
         ).remappings([(RayTracingVoxelMap, "lidar", lidar)]),
         MLSPlannerNative.blueprint(
-            world_frame=WORLD_FRAME,
+            world_frame=world_frame,
             voxel_size=VOXEL_SIZE_M,
             robot_height=embodiment.height,
             start_z_offset_m=embodiment.base_height,
@@ -147,7 +148,7 @@ def m20_nav_stack(
             ]
         ),
         LocalPlannerNative.blueprint(
-            embodiment=embodiment, world_frame=WORLD_FRAME, base_frame=base_frame
+            embodiment=embodiment, world_frame=world_frame, base_frame=base_frame
         ),
         TrajectoryFollowerNative.blueprint(embodiment=embodiment, base_frame=base_frame),
         MovementManager.blueprint(),
@@ -414,14 +415,18 @@ _m20_real = autoconnect(
 
 # The sim twins of the real modules above, each on the same M20 mount, under the scene mount the M20 spawns on.
 _SPAWN = Office555.mounts.main
+# Office 555's root prim: the tf root its spawn points hang from.
+_SCENE_FRAME = "office_555"
 
 
 def _airy_sim(mount: Mount) -> Blueprint:
     """One Airy's twin onto the shared `lidar` and `lidar_imu`, as _airy puts the real one."""
     return on_mount(
-        # its IMU may be a sweep late, as the robot's scan-matched tf is (a busy sim machine runs a few ms behind)
+        # a cloud may be as late as the ray tracer still matches one, and its IMU a sweep (a busy sim machine runs behind)
         AirySim.blueprint(
-            attached_to=mount.name, imu_stamp_tolerance=constants.AIRY_SWEEP_S
+            attached_to=mount.name,
+            stamp_tolerance=2 * constants.AIRY_SWEEP_S,
+            imu_stamp_tolerance=constants.AIRY_SWEEP_S,
         ).remappings([(AirySim, "imu", "lidar_imu")]),
         mount,
         shared={"lidar", "lidar_imu"},
@@ -441,7 +446,11 @@ _m20_sim = autoconnect(
             _airy_sim(M20_MOUNTS.front_lidar),
             _airy_sim(M20_MOUNTS.rear_lidar),
             on_mount(
-                YesenseImuSim.blueprint(attached_to=M20_MOUNTS.imu.name),
+                # a reading within one policy step is as fresh as the walker uses
+                YesenseImuSim.blueprint(
+                    attached_to=M20_MOUNTS.imu.name,
+                    stamp_tolerance=1 / M20WalkerConfig.model_fields["rate_hz"].default,
+                ),
                 M20_MOUNTS.imu,
                 shared={"imu", "imu_rpy"},
             ),
@@ -467,6 +476,8 @@ _m20_sim = autoconnect(
     ),
     m20_nav_stack(
         lidar="deskewed_cloud",
+        # the scene's root holds every spawn point, as world holds the robot's map
+        world_frame=_SCENE_FRAME,
         odom_frame=f"{_SPAWN.name}/{MAP_FRAME}",
         base_frame=f"{_SPAWN.name}/{constants.BASE_FRAME}",
     ),

@@ -123,7 +123,7 @@ class RockchipH264CamerasSim(ViewSensor):
         async for _ in self._world.ticks(config.fps):
             break
         view = await asyncio.to_thread(
-            self.open_view, SensorMount(role, optical, optical, fovy), config.render
+            self.open_view, SensorMount("camera", optical, optical, fovy), config.render
         )
         drawers = [view.twin() for _ in range(config.views)]
         encoder = self._encoder()
