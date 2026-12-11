@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dimos_module::nalgebra::{Matrix4, Quaternion, UnitQuaternion, Vector3};
+use dimos_module::nalgebra::{Matrix4, Quaternion, Unit, UnitQuaternion, Vector3};
 use dimos_usd::assets::{normpath, rename_assets, resolve_asset};
 use dimos_usd::layers::{self, FRAMES_API, FRAME_REL};
 use openusd::sdf::{self, Data};
@@ -273,6 +273,7 @@ impl HardwareUsd {
                 child,
                 translation,
                 rotation,
+                moving: None,
             });
         }
         Ok((fixed, moving))
@@ -286,6 +287,65 @@ impl HardwareUsd {
     /// The report of `problems` a failed skeleton check raises with.
     pub fn skeleton_report(&self, problems: &[String]) -> String {
         skeleton::report(self, problems)
+    }
+}
+
+/// A hardware's moving joints between frame ids, posed from joint positions.
+#[derive(Clone, Debug)]
+pub struct JointPoser {
+    joints: Vec<PosedJoint>,
+}
+
+#[derive(Clone, Debug)]
+struct PosedJoint {
+    name: String,
+    parent: String,
+    child: String,
+    translation: Vector3<f64>,
+    rotation: UnitQuaternion<f64>,
+    axis: Unit<Vector3<f64>>,
+    prismatic: bool,
+    /// (leader, gearing, offset): it sits where position + gearing * leader + offset = 0.
+    mimic: Option<(String, f64, f64)>,
+}
+
+impl JointPoser {
+    /// The edges of the joints `names` gives positions for (rad or m), and of the joints that follow them.
+    pub fn pose(&self, names: &[String], positions: &[f64]) -> Vec<TfEdge> {
+        let position_of = |name: &str| {
+            names
+                .iter()
+                .position(|n| n == name)
+                .and_then(|i| positions.get(i).copied())
+        };
+        let mut edges = Vec::new();
+        for joint in &self.joints {
+            let position = match &joint.mimic {
+                Some((leader, gearing, offset)) => {
+                    position_of(leader).map(|q| -(gearing * q + offset))
+                }
+                None => position_of(&joint.name),
+            };
+            let Some(position) = position else { continue };
+            let (translation, rotation) = if joint.prismatic {
+                (
+                    joint.translation + joint.rotation * (joint.axis.into_inner() * position),
+                    joint.rotation,
+                )
+            } else {
+                (
+                    joint.translation,
+                    joint.rotation * UnitQuaternion::from_axis_angle(&joint.axis, position),
+                )
+            };
+            edges.push(tf_edge(
+                joint.parent.clone(),
+                joint.child.clone(),
+                &translation,
+                &rotation,
+            ));
+        }
+        edges
     }
 }
 
@@ -376,6 +436,44 @@ impl Hardware {
             edges.push(mount);
         }
         Ok(edges)
+    }
+
+    /// The moving joints `owned` names (by prim name) and those that mimic them, between frame ids, named as joint_state names them: the joint prim's name under the namespace.
+    pub fn joint_poser(&self, owned: &[String]) -> Result<JointPoser> {
+        let frames = self.frame_ids()?;
+        let id = |frame: &str| {
+            frames
+                .get(frame)
+                .cloned()
+                .ok_or_else(|| error(format!("{frame:?} has no frame id")))
+        };
+        let named = |name: &str| {
+            if self.namespace.is_empty() {
+                name.to_string()
+            } else {
+                format!("{}/{name}", self.namespace)
+            }
+        };
+        let (_, moving) = self.tf_usd().joints()?;
+        let mut joints = Vec::new();
+        for joint in moving {
+            let Some(how) = joint.moving else { continue };
+            let leader = how.mimic.as_ref().map_or(&how.name, |m| &m.leader);
+            if !owned.contains(&how.name) && !owned.contains(leader) {
+                continue;
+            }
+            joints.push(PosedJoint {
+                name: named(&how.name),
+                parent: id(&joint.parent)?,
+                child: id(&joint.child)?,
+                translation: joint.translation,
+                rotation: joint.rotation,
+                axis: how.axis,
+                prismatic: how.prismatic,
+                mimic: how.mimic.map(|m| (named(&m.leader), m.gearing, m.offset)),
+            });
+        }
+        Ok(JointPoser { joints })
     }
 
     /// The mount edge, namespace -> top frame, where the top prim's own transform puts it; None when not attached.
@@ -645,5 +743,70 @@ mod tests {
                 "{axis:?}: {got_rotation:?}"
             );
         }
+    }
+
+    // A base, an arm link turning about z, and a finger following the arm joint backwards (gearing 1: finger = -arm).
+    const TWO_JOINTS: &str = r#"#usda 1.0
+(
+    defaultPrim = "bot"
+)
+
+def Xform "bot"
+{
+    def Xform "base" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "finger" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def PhysicsRevoluteJoint "arm_joint"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </bot/base>
+        rel physics:body1 = </bot/link>
+        point3f physics:localPos0 = (0, 0, 1)
+    }
+    def PhysicsRevoluteJoint "finger_joint" (prepend apiSchemas = ["PhysxMimicJointAPI:rotX"])
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </bot/link>
+        rel physics:body1 = </bot/finger>
+        point3f physics:localPos0 = (0.5, 0, 0)
+        rel physxMimicJoint:rotX:referenceJoint = </bot/arm_joint>
+        float physxMimicJoint:rotX:gearing = 1
+        float physxMimicJoint:rotX:offset = 0
+    }
+}
+"#;
+
+    #[test]
+    fn joints_pose_from_their_positions_and_followers_follow() {
+        let hardware = super::Hardware {
+            usd: super::HardwareUsd::from_layer(TWO_JOINTS, None).unwrap(),
+            usd_hashes: Default::default(),
+            tf_frames_local: vec![],
+            mounts: vec![],
+            namespace: "arm".into(),
+            attached_to: None,
+        };
+        let poser = hardware.joint_poser(&["arm_joint".to_string()]).unwrap();
+        // Naming no joint poses none, even from a reading of all of them.
+        assert!(hardware
+            .joint_poser(&[])
+            .unwrap()
+            .pose(&["arm/arm_joint".to_string()], &[1.0])
+            .is_empty());
+        let edges = poser.pose(
+            &["arm/arm_joint".to_string()],
+            &[std::f64::consts::FRAC_PI_2],
+        );
+        assert_eq!(edges.len(), 2);
+        let arm = edges.iter().find(|e| e.child == "arm/bot/link").unwrap();
+        assert_eq!(arm.parent, "arm/bot/base");
+        assert!((arm.translation[2] - 1.0).abs() < 1e-9);
+        // A quarter turn about z: x, y, z, w = 0, 0, sin(pi/4), cos(pi/4).
+        assert!((arm.rotation[2] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        let finger = edges.iter().find(|e| e.child == "arm/bot/finger").unwrap();
+        // The follower turns the other way about x by the same angle.
+        assert!((finger.rotation[0] + std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        // A reading naming neither joint poses nothing.
+        assert!(poser.pose(&["arm/other".to_string()], &[1.0]).is_empty());
     }
 }

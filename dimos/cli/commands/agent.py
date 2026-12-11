@@ -101,6 +101,7 @@ _forwarded(
 _forwarded("stop", "Stop the gateway.")
 _forwarded("status", "Show whether the gateway runs.")
 _forwarded("conversations", "List the conversations, newest first.")
+_forwarded("profile-inputs", "Print the directories needed to stage a saved profile in an eval.")
 _forwarded("version", "Print the agent's version and build.")
 
 

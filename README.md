@@ -19,6 +19,7 @@
 <big><big>
 
 [Docs](https://docs.dimensional.org) •
+[Research](https://research.dimensional.org/) •
 [Hardware](#hardware) •
 [Installation](#installation) •
 [Agent CLI & MCP](#agent-cli-and-mcp) •
@@ -234,6 +235,8 @@ dimos stop                                # Shut down
 ```
 
 > Full CLI reference: [docs/usage/cli.md](docs/usage/cli.md)
+>
+> Connect a coding agent (Claude Code, Codex, Cursor, …): [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md)
 
 # dimTELE: Remote Teleop
 

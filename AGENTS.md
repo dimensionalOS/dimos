@@ -63,6 +63,8 @@ For a tool with parameters, use repeated `--arg key=value` or pass one JSON obje
 
 The MCP server runs at `http://localhost:9990/mcp` (`McpServerConfig.port`).
 
+To connect a coding agent (Claude Code, Codex, Cursor, …) to it, see [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md).
+
 ### Adding McpServer to a blueprint
 
 To expose a module's skills, compose it with `McpServer`. This example defines a calculator server.
