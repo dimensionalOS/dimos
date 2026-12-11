@@ -96,3 +96,34 @@ renderer with display lighting; some materials differ from the live Filament cam
 Report baseline and root-delay runs separately to keep the conditions clear.
 Keep failed trials and infrastructure errors. Three nearby initial states on one
 motion are a narrow comparison, not a population reliability estimate.
+
+## Physical placement acceptance
+
+`dimos.evals.environments.lib.placement` supplies a MuJoCo observation helper and
+a normal `EvalCase.grade` function for released placement. It is not a new runner
+or a controller. The existing `scorers.stacked_on` remains a final-pose proxy;
+its score alone does not establish support, release or stability.
+
+Construct `PlacementObserver` with the exact object/support body names and all
+robot subtree roots. After advancing isolated physics and refreshing forward
+dynamics, append `observer.sample(data)` to a mem2 stream named `placement`, using
+`PlacementSample` and the `pickle` codec. Record through the task's final frame,
+alongside full physics state and commands. The sampler uses link-origin velocity,
+the object's pose in its support frame, contact force opposing gravity, and
+contact with every descendant of the specified robot roots. Active collision-margin
+contacts also prevent claiming release, even before geometric overlap.
+
+Use `settled_placement(limits)` as a grader, or `placement_failure(samples, limits)`
+for a visible rejection reason. Configure tolerances before the experiment. The
+authored tote fixture uses a target rise of 0.188 m, per-axis position tolerance
+0.002 m, orientation tolerance 0.03 rad, maximum speeds 0.01 m/s and 0.05 rad/s,
+minimum support force 0.1 N, a continuous 0.5 s settling interval, and maximum
+sample gap 0.04 s. Select the relative target quaternion explicitly for 180-degree
+stacking. These are fixture acceptance settings, not measured hardware limits.
+
+The grader rejects incomplete intervals, nonmonotonic clocks, observation gaps,
+nonfinite data, residual robot contact, missing support force and excess motion
+or pose error. An already-authored stack can pass this endpoint criterion without
+any robot action. A tote-task success grade must additionally establish grasp,
+lift, transport and release from the same episode. Dense-reference benchmarks
+do not yet establish those task stages or physical-headset operation.
