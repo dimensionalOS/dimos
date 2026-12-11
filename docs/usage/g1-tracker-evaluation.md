@@ -396,6 +396,15 @@ than their intersection. Without tags both scenarios run. No physics rerun is ne
 the existing results. This subject rejects Local, SONIC and HGPT: their input
 contracts do not support this same sparse world-reference comparison.
 
+The default `reference_mode=three_point` supplies both wrists and the prescribed
+torso. Use `--set reference_mode=two_point` for a controlled comparison with the
+native wrist-only visibility mask. It changes no goals, trajectories, gains,
+arrival tolerances or contact cutoffs. The overhead case still grades torso
+arrival even though the two-point policy does not receive that target. Manifests,
+per-frame traces and metrics identify the actual mode; the suite's `three_point`
+tag describes its default. This comparison does not enable a new live control
+mode or establish that unconstrained torso motion improves tracking.
+
 The environment shares the existing apartment/Model15/Dex composition helper
 with the dense suite. It starts no workers, network transports or camera rendering.
 The subject uses the native tracker, trained gains/history, encoder FK and shipped

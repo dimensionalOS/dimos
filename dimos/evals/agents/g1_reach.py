@@ -22,7 +22,7 @@ to the native reference, with a fixed physical goal and cumulative offset cap.
 It is a separately labelled reference strategy, not an automatic runtime fix.
 """
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import time
@@ -69,6 +69,7 @@ from dimos.sim2.sim import JointCommand
 class ReachSubjectConfig(SubjectConfig):
     variant: Literal["global_mocap", "global_superodom"] = "global_superodom"
     refinement: Literal["none", "bounded_position"] = "none"
+    reference_mode: Literal["three_point", "two_point"] = "three_point"
 
 
 def hold_open_grippers(model: mujoco.MjModel, data: mujoco.MjData) -> list[JointCommand]:
@@ -131,7 +132,8 @@ class ReachSubject(EvalSubject):
         manifest = json.loads(env.artifacts["manifest"].read_text())
         manifest.update(
             policy=f"holosoma_{self.config.variant}",
-            reference_mode="three_point_finite_world_approach",
+            reference_mode=self.config.reference_mode,
+            reference_strategy="finite_world_approach",
             model_sha256=sha256(path),
             model_path=str(path),
             history="zero_pad",
@@ -222,6 +224,10 @@ class ReachSubject(EvalSubject):
             sparse = (
                 trajectory.window(elapsed, tracker.native.lookahead_offsets) if trajectory else None
             )
+            if sparse is not None:
+                # Only visibility changes. Keep the physical goals, six-body
+                # window and arrival/contact gates identical across modes.
+                sparse = replace(sparse, mode=self.config.reference_mode)
             tracker.set_reference(reference, 0, sparse=sparse)
             started = time.perf_counter()
             command = tracker.step(
@@ -267,6 +273,7 @@ class ReachSubject(EvalSubject):
                 "world_orientations": data.xquat[list(plant.body_ids)].tolist(),
                 "reference_keypoints": sparse.positions[0].tolist() if sparse else None,
                 "reference_orientations": sparse.orientations[0].tolist() if sparse else None,
+                "reference_mode": sparse.mode if sparse else "dense_prepare",
                 "target": target_q.tolist(),
                 "raw_target": command.q.tolist(),
                 "kp": command.kp.tolist(),
@@ -379,6 +386,7 @@ class ReachSubject(EvalSubject):
             "seed": env.settings.seed,
             "scenario": env.settings.scenario,
             "refinement": self.config.refinement,
+            "reference_mode": self.config.reference_mode,
             "corrections": corrections,
             "failure": failure,
             "completed_stages": completed,
