@@ -18,12 +18,12 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.sonic.webxr._test_helpers import body_snapshot
 from dimos.control.sonic.webxr.reference import WebXRReference
-from dimos.control.sonic.webxr.three_point import ThreePointReference
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
+from dimos.teleop.webxr.three_point import ThreePointReference
 
 ROBOT = np.array(
     [[0.3, 0.2, 0.1, 0, 0, 0, 1], [0.3, -0.2, 0.1, 0, 0, 0, 1], [0, 0, 0.4, 0, 0, 0, 1]]

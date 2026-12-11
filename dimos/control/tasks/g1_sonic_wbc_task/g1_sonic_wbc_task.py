@@ -163,6 +163,10 @@ class G1SonicWBCTask(BaseControlTask):
         self._last_policy_started_at: float | None = None
 
     @property
+    def control_rate_hz(self) -> float:
+        return self.config.tick_rate
+
+    @property
     def _policy(self) -> SonicPipeline:
         if self._pipeline is None:
             raise RuntimeError("SONIC has not started")

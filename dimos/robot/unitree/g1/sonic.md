@@ -59,7 +59,7 @@ dimos --transport zenoh shell
 ```
 
 ```python
-c = app.G1SonicCoordinator
+c = app.G1WholeBodyCoordinator
 c.task_invoke("sonic", "status")
 c.task_invoke("sonic", "set_locomotion_mode", {"mode": "SLOW_WALK"})
 c.task_invoke("sonic", "list_motion_clips")
@@ -152,7 +152,7 @@ specific robot. An `active` service alone does not prove clocks were left locked
 After checking startup and feedback, the hardware activation RPCs are:
 
 ```python
-c = app.G1SonicCoordinator
+c = app.G1WholeBodyCoordinator
 c.task_invoke("sonic", "set_dry_run", {"enabled": False})
 c.task_invoke("sonic", "arm")
 ```
@@ -168,7 +168,7 @@ the earlier hardware instability remain open validation issues.
 
 ```text
 MovementManager.cmd_vel: Twist
-    -> G1SonicCoordinator.twist_command
+    -> G1WholeBodyCoordinator.twist_command
     -> G1SonicWBCTask.on_twist_command()
 
 G1 connection.joint_state: JointState + .imu: Imu

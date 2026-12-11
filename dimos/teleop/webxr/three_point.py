@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Controller-only targets for SONIC's wrist/neck mode-1 encoder.
+"""Calibrated head-relative wrist targets for humanoid policy adapters.
 
 NVIDIA's producer uses pelvis-relative wrists and neck from a body skeleton,
 not the viewer pose. With only two grips and a headset, pelvis and torso motion

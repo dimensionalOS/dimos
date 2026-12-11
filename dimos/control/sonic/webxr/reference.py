@@ -21,9 +21,9 @@ from numpy.typing import NDArray
 
 from dimos.control.sonic.sonic_pipeline import POLICY_DT, SonicPipeline
 from dimos.control.sonic.webxr.retargeting import PoseStreamGapError, WebXRSonicPoseStream
-from dimos.control.sonic.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
+from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 
 TRACKING_TIMEOUT = 1.0
 TRANSITION_SECONDS = 1.0

@@ -1,0 +1,11 @@
+{
+  "repository": "GalaxyGeneralRobotics/Humanoid-GPT",
+  "revision": "9f9e7b74ecadb532abbb34b6a779d87191a9bbb6",
+  "files": {
+    "storage/ckpts/pns_wo_priv216_trans.onnx": "82313c76869ca796395abf80ee4288cced424d25087e74e32f9ec739ff59c853",
+    "storage/ckpts/pns_wo_priv264.onnx": "bbaac94ba08d30bd96879e0c5878d60a38180f1cb819a9336cc6b56d49f333f9",
+    "storage/ckpts/G1-Walk/07140632_G1-Walk_v2.0.0_baseline.onnx": "861cd66944297f8380e32a08d461f63114f61b279b879c9a5b032329c7a84217",
+    "storage/test/human_walking_50Hz_29dof.npz": "4ab95256ec8987bea42ae416d949993124ed73ba93763a83b639ff093456e44d"
+  },
+  "license": "Apache-2.0"
+}

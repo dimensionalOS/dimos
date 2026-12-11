@@ -1,0 +1,206 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Exercise the HGPT lifecycle through real coordinator routing and arbitration."""
+
+from types import SimpleNamespace
+from unittest.mock import PropertyMock
+
+import numpy as np
+import pytest
+
+from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.contract.limits import PD_INTERFACES
+from dimos.control.coordinator import TaskConfig
+from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS, TRACK_KP, WALK_KP
+from dimos.control.tick_loop import TickLoop
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
+from dimos.teleop.webxr.controller_types import Buttons
+
+
+@pytest.fixture
+def coordinator(mocker, tmp_path):
+    clock = mocker.patch("time.perf_counter", return_value=10.0)
+    mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
+    mocker.patch.object(TickLoop, "start")
+    mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
+    tracker = mocker.Mock()
+    tracker.get_inputs.return_value = [SimpleNamespace(name="obs", shape=[1, 16, 136])]
+    tracker.run.return_value = [np.zeros((1, 29), dtype=np.float32)]
+    walker = mocker.Mock()
+    walker.run.return_value = [np.zeros((1, 12), dtype=np.float32)]
+    mocker.patch("dimos.control.humanoid_gpt.policy.session", side_effect=[tracker, walker])
+    c = G1MotorCoordinator(
+        tick_rate=50,
+        connections=[
+            G1WholeBodyConnectionConfig(joint_commands={n: PD_INTERFACES for n in G1_JOINT_NAMES})
+        ],
+        tasks=[
+            TaskConfig(
+                name="humanoid_gpt",
+                type="g1_humanoid_gpt",
+                joint_names=G1_JOINT_NAMES,
+                auto_start=True,
+                params={
+                    "model_directory": tmp_path,
+                    "simulation": True,
+                    "auto_arm": True,
+                    "auto_dry_run": False,
+                    "default_ramp_seconds": 0.0,
+                },
+            )
+        ],
+    )
+    for port in [*c.inputs, *c.outputs]:
+        c.set_transport(port, LocalTransport())
+    sent = []
+    unsubscribe = c.g1_motor_command.subscribe(sent.append)
+    try:
+        c.start()
+        c.g1_joint_state.transport.publish(
+            JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+        )
+        c.g1_imu.transport.publish(Imu())
+        c._tick_loop._tick()
+        yield c, sent, clock, tracker, walker
+    finally:
+        unsubscribe()
+        c.stop()
+
+
+def poses(c, capture, delta=0.0):
+    for name, position, port in (
+        ("left", [-0.25, 1.2, -0.3 - delta], c.left_cartesian_command),
+        ("right", [0.25, 1.2, -0.3], c.right_cartesian_command),
+        ("head", [0, 1.6, 0], c.head_pose),
+    ):
+        port.transport.publish(PoseStamped(ts=capture, frame_id=name, position=position))
+    c.teleop_buttons.transport.publish(Buttons())
+
+
+def mode(c, value):
+    return c.task_invoke("humanoid_gpt", "set_mode", kwargs={"mode": value})
+
+
+def test_mode_switch_changes_position_and_gains_in_the_same_motor_message(coordinator):
+    c, sent, _, _, _ = coordinator
+    c._tick_loop._tick()
+    assert sent[-1].kp == pytest.approx(TRACK_KP)
+    assert mode(c, "walk")
+    c._tick_loop._tick()
+    assert sent[-1].kp == pytest.approx(WALK_KP)
+    assert sent[-1].q == pytest.approx(DEFAULT_QPOS[7:])
+    assert mode(c, "hold")
+    c._tick_loop._tick()
+    assert sent[-1].kp == pytest.approx(TRACK_KP)
+
+
+def test_controller_loss_holds_reference_until_explicit_reentry(coordinator):
+    c, _, clock, tracker, _ = coordinator
+    poses(c, 1.0)
+    assert mode(c, "three_point")
+    clock.return_value = 10.02
+    poses(c, 2.0, 0.08)
+    c._tick_loop._tick()
+    reference = tracker.run.call_args.args[1]["obs"][0, -1, 93:122].copy()
+    assert np.linalg.norm(reference) > 0.01
+    clock.return_value = 10.20
+    c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+    )
+    c.g1_imu.transport.publish(Imu())
+    c._tick_loop._tick()
+    assert c.task_invoke("humanoid_gpt", "status")["tracking_paused"]
+    clock.return_value = 10.22
+    poses(c, 3.0, 0.25)
+    c._tick_loop._tick()
+    np.testing.assert_array_equal(tracker.run.call_args.args[1]["obs"][0, -1, 93:122], reference)
+    assert mode(c, "three_point")
+    assert not c.task_invoke("humanoid_gpt", "status")["tracking_paused"]
+
+
+def test_controller_chords_select_modes_and_reject_missing_legs(coordinator):
+    c, _, _, _, _ = coordinator
+    poses(c, 1.0)
+    buttons = Buttons()
+    buttons.left_thumbstick = True
+    c.teleop_buttons.transport.publish(buttons)
+    assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "three_point"
+    c.teleop_buttons.transport.publish(Buttons())
+    buttons = Buttons()
+    buttons.left_primary = True
+    buttons.right_primary = True
+    c.body_tracking.transport.publish(
+        BodyTrackingSnapshot(
+            type="body_tracking_snapshot", capture_time_s=1.0, frame_id="local-floor", joints=None
+        )
+    )
+    c.teleop_buttons.transport.publish(buttons)
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert status["reference_mode"] == "three_point"
+    assert "hips" in status["reason"]
+
+
+def test_estop_latches_and_suppresses_every_motor_command(coordinator):
+    c, sent, _, _, _ = coordinator
+    before = len(sent)
+    buttons = Buttons()
+    buttons.left_primary = buttons.right_primary = buttons.left_secondary = (
+        buttons.right_secondary
+    ) = True
+    c.teleop_buttons.transport.publish(buttons)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    assert not c.task_invoke("humanoid_gpt", "activate")
+    with pytest.raises(RuntimeError, match="restart"):
+        c.set_estop(False)
+
+
+def test_feedback_expiry_during_inference_cannot_publish_or_resume(coordinator):
+    c, sent, clock, tracker, _ = coordinator
+
+    def slow_inference(*args):
+        clock.return_value = 11.0
+        return [np.zeros((1, 29), dtype=np.float32)]
+
+    tracker.run.side_effect = slow_inference
+    before = len(sent)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    assert "feedback expired" in c.task_invoke("humanoid_gpt", "status")["fault_reason"]
+    c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+    )
+    c.g1_imu.transport.publish(Imu())
+    c._tick_loop._tick()
+    assert len(sent) == before
+
+
+def test_switching_out_of_clip_releases_reference_ownership(coordinator, tmp_path):
+    c, _, _, _, _ = coordinator
+    directory = tmp_path / "storage/test"
+    directory.mkdir(parents=True)
+    np.savez(directory / "clip.npz", qpos=np.repeat(DEFAULT_QPOS[None], 10, axis=0))
+    assert c.task_invoke("humanoid_gpt", "play_motion_clip", kwargs={"name": "clip"})
+    poses(c, 1.0)
+    assert mode(c, "three_point")
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert status["reference_mode"] == "three_point"
+    assert status["clip"] is None

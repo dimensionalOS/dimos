@@ -34,7 +34,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
-from dimos.robot.unitree.g1.sonic_coordinator import G1SonicCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1PositionCoordinator
 from dimos.teleop.webxr.controller_types import Buttons
 
 
@@ -49,7 +49,7 @@ def coordinator(mocker, tmp_path):
     pipeline.snapshot.return_value = {}
     mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
     mocker.patch.object(TickLoop, "start")  # tick explicitly, with actual routing and arbitration
-    c = G1SonicCoordinator(
+    c = G1PositionCoordinator(
         tick_rate=50,
         reading_timeout_s=60,
         connections=[G1WholeBodyConnectionConfig()],
@@ -144,12 +144,17 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     ]
     bp = bp.solidify()
     modules = {atom.module.__name__ for atom in bp.active_blueprints}
-    assert {"G1SonicCoordinator", "SonicWebXRTeleopModule", "G1SonicRecorder", backend} <= modules
+    assert {
+        "G1PositionCoordinator",
+        "HumanoidWebXRTeleopModule",
+        "G1SonicRecorder",
+        backend,
+    } <= modules
     assert "G1Walker" not in modules
     assert "MovementManager" not in modules
     assert ("RayTracingVoxelMap" in modules) == bool(simulation)
     assert "G1SonicPolicyModule" not in modules
-    atom = next(atom for atom in bp.active_blueprints if atom.module is G1SonicCoordinator)
+    atom = next(atom for atom in bp.active_blueprints if atom.module is G1PositionCoordinator)
     assert atom.kwargs["tasks"][0].params["cpu_simulation"] is (
         simulation == "mujoco" and platform.system() == "Darwin"
     )

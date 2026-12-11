@@ -1,0 +1,491 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Humanoid-GPT tracking and walking on the standard coordinator clock."""
+
+from collections.abc import Mapping
+from pathlib import Path
+import threading
+import time
+from typing import Annotated, Any, Literal
+
+import numpy as np
+from pydantic import Field
+
+from dimos.control.connection_source import ConnectionSource
+from dimos.control.coordinator import TaskConfig
+from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS, TRACK_KD, TRACK_KP, WALK_KD, WALK_KP
+from dimos.control.humanoid_gpt.models import MODEL_DIR, TRACK_MODELS, WALK_MODEL
+from dimos.control.humanoid_gpt.motion import prepare_clip
+from dimos.control.humanoid_gpt.policy import Provider, Reference, Tracker, Walker, rotation
+from dimos.control.humanoid_gpt.reference import BodyRetargeter, WristRetargeter
+from dimos.control.task import (
+    BaseControlTask,
+    ControlMode,
+    CoordinatorState,
+    JointCommandOutput,
+    ResourceClaim,
+)
+from dimos.core.introspection.module.info import ChoicesFrom
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.protocol.service.spec import BaseConfig
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_safety import (
+    JOINT_VELOCITY_LIMIT,
+    G1ControlError,
+    check_joint_velocities,
+)
+from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
+from dimos.teleop.webxr.controller_types import Buttons
+from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+Mode = Literal["hold", "walk", "three_point", "body", "clip"]
+
+
+class HumanoidGPTConfig(BaseConfig):
+    model_directory: Path = MODEL_DIR
+    tracker: Literal["transformer", "mlp"] = "transformer"
+    provider: Provider = "CPUExecutionProvider"
+    simulation: bool = False
+    source: str = "g1"
+    tick_rate: float = Field(default=50.0, gt=0.0)
+    auto_arm: bool = False
+    auto_dry_run: bool = True
+    default_ramp_seconds: float = Field(default=3.0, ge=0.0)
+    timeout: float = Field(default=0.15, gt=0.0)
+
+
+class G1HumanoidGPTTask(BaseControlTask):
+    def __init__(
+        self, name: str, config: HumanoidGPTConfig, connection: ConnectionSource, priority: int = 50
+    ) -> None:
+        if config.tick_rate != 50.0:
+            raise ValueError("Released Humanoid-GPT policies require 50 Hz")
+        self._name = name
+        self.config = config
+        self.connection = connection
+        self.priority = priority
+        self.lock = threading.RLock()
+        self.active = False
+        self.fault_reason: str | None = None
+        self.phase = "stopped"
+        self.mode: Mode = "hold"
+        self.dry_run = config.auto_dry_run
+        self.tracker: Tracker | None = None
+        self.walker: Walker | None = None
+        self.retargeter: WristRetargeter | None = None
+        self.points = ThreePointReference()
+        self.body_retargeter: BodyRetargeter | None = None
+        self.body: BodyTrackingSnapshot | None = None
+        self.body_at = -float("inf")
+        self.reference_qpos = DEFAULT_QPOS.copy()
+        self.previous_reference: Reference | None = None
+        self.current_q = DEFAULT_QPOS[7:].copy()
+        self.current_quat = DEFAULT_QPOS[3:7].copy()
+        self.state_seen = False
+        self.hold_q = self.current_q.copy()
+        self.ramp_start = self.current_q.copy()
+        self.ramp_at: float | None = None
+        self.ramp_seconds = config.default_ramp_seconds
+        self.command = np.zeros(3, dtype=np.float32)
+        self.command_at = -float("inf")
+        self.buttons_at = -float("inf")
+        self.last_buttons = 0
+        self.reason: str | None = None
+        self.tracking_paused = False
+        self.clip: np.ndarray | None = None
+        self.clip_step = 0
+        self.clip_name: str | None = None
+        self.last_inference_ms = 0.0
+        self.last_targets: list[float] | None = None
+        bounds = [connection.position_limit(name) for name in G1_JOINT_NAMES]
+        self.lower = np.array([b.lo if b.lo is not None else -np.inf for b in bounds])
+        self.upper = np.array([b.hi if b.hi is not None else np.inf for b in bounds])
+
+    @property
+    def control_rate_hz(self) -> float:
+        return self.config.tick_rate
+
+    def start(self) -> bool:
+        with self.lock:
+            if self.fault_reason:
+                raise G1ControlError("Emergency stop is latched; restart the stack")
+            if self.active:
+                return False
+            if not self.config.simulation and self.config.provider == "CPUExecutionProvider":
+                raise ValueError(
+                    "Hardware Humanoid-GPT requires an explicitly selected GPU provider"
+                )
+            self.tracker = Tracker(
+                self.config.model_directory / TRACK_MODELS[self.config.tracker],
+                self.config.provider,
+            )
+            self.walker = Walker(self.config.model_directory / WALK_MODEL, self.config.provider)
+            self.retargeter = WristRetargeter()
+            self.body_retargeter = BodyRetargeter()
+            self.phase = "initializing" if self.config.auto_arm else "unarmed"
+            self.active = True
+            return True
+
+    def stop(self) -> None:
+        with self.lock:
+            if self.active:
+                self.latch_fault("Whole-body task stopped")
+            self.active = False
+            self.tracker = None
+            self.walker = None
+            self.retargeter = None
+
+    def is_active(self) -> bool:
+        with self.lock:
+            return self.active
+
+    def claim(self) -> ResourceClaim:
+        return ResourceClaim(
+            joints=frozenset(G1_JOINT_NAMES),
+            priority=self.priority,
+            mode=ControlMode.SERVO_POSITION,
+        )
+
+    def can_command(self) -> bool:
+        with self.lock:
+            return self.active and self.state_seen and self.fault_reason is None
+
+    def latch_fault(self, reason: str) -> None:
+        with self.lock:
+            self.fault_reason = self.fault_reason or reason
+            self.phase = "fault"
+            self.command[:] = 0
+
+    def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
+        self.latch_fault(f"Whole-body control preempted by {by_task}")
+
+    def set_estop(self, estopped: bool) -> None:
+        with self.lock:
+            if estopped:
+                self.latch_fault("Operator stop; restart stack")
+            elif self.fault_reason:
+                raise G1ControlError("Emergency stop is latched; restart the stack")
+
+    def activate(self, ramp_seconds: float | None = None) -> bool:
+        with self.lock:
+            if not self.active or self.fault_reason or not self.connection.ready_for_control():
+                return False
+            self.dry_run = False
+            return self.arm(ramp_seconds)
+
+    def arm(self, ramp_seconds: float | None = None) -> bool:
+        with self.lock:
+            if self.fault_reason or not self.state_seen:
+                return False
+            duration = self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
+            if not np.isfinite(duration) or duration < 0:
+                raise ValueError("Ramp duration must be finite and nonnegative")
+            self.ramp_seconds = duration
+            self.ramp_at = None
+            self.phase = "initializing"
+            return True
+
+    def set_dry_run(self, enabled: bool) -> None:
+        with self.lock:
+            if self.fault_reason:
+                raise G1ControlError(self.fault_reason)
+            self.dry_run = enabled
+            self.hold_q = self.current_q.copy()
+
+    def disarm(self) -> bool:
+        with self.lock:
+            if self.fault_reason:
+                return False
+            self.mode = "hold"
+            self.phase = "unarmed"
+            self.hold_q = self.current_q.copy()
+            self.command[:] = 0
+            return True
+
+    def stop_motion(self) -> None:
+        """Stop operator reference movement while retaining policy balance."""
+        with self.lock:
+            if self.mode == "walk":
+                self.set_mode("hold")
+            else:
+                self.mode = "hold"
+            self.command[:] = 0
+            self.clip = None
+            self.clip_name = None
+            self.reason = "Holding the last reference; use emergency stop for damping"
+
+    def set_mode(self, mode: Literal["hold", "walk", "three_point", "body"]) -> bool:
+        with self.lock:
+            if self.phase != "control" or self.fault_reason or self.retargeter is None:
+                return False
+            now = time.perf_counter()
+            if mode == "three_point":
+                if now - self.buttons_at > THREE_POINT_TIMEOUT:
+                    self.reason = "Need fresh controller buttons"
+                    return False
+                points = self.retargeter.calibrate(self.current_q)
+                try:
+                    self.points.calibrate(points, now)
+                except ValueError as error:
+                    self.reason = str(error)
+                    return False
+            if mode == "body":
+                if (
+                    self.body is None
+                    or now - self.body_at > self.config.timeout
+                    or self.body_retargeter is None
+                ):
+                    self.reason = "Need fresh full-body tracking"
+                    return False
+                root = self.reference_qpos.copy()
+                root[7:] = self.current_q
+                root[3:7] = self.current_quat
+                try:
+                    self.body_retargeter.calibrate(self.body, root)
+                except ValueError as error:
+                    self.reason = str(error)
+                    return False
+            self.mode = mode
+            self.clip = None
+            self.clip_name = None
+            self.command[:] = 0
+            self.reference_qpos[7:] = self.current_q
+            self.reference_qpos[3:7] = self.current_quat
+            self.reference_qpos[:2] = 0
+            self.previous_reference = None
+            self.tracking_paused = False
+            self.reason = None
+            if self.tracker is not None:
+                self.tracker.reset()
+            if self.walker is not None:
+                self.walker.reset()
+            return True
+
+    def on_twist_command(self, command: Twist, t_now: float) -> None:
+        with self.lock:
+            values = np.array(
+                [command.linear.x, command.linear.y, command.angular.z], dtype=np.float32
+            )
+            if not np.isfinite(values).all():
+                raise ValueError("Velocity command must be finite")
+            self.command = np.clip(values, [-0.5, -0.3, -0.5], [0.5, 0.3, 0.5])
+            self.command_at = t_now
+
+    def on_three_point_pose(self, pose: PoseStamped, t_now: float) -> None:
+        with self.lock:
+            self.points.pose(pose, t_now)
+
+    def on_body_tracking(self, snapshot: BodyTrackingSnapshot, t_now: float) -> None:
+        with self.lock:
+            if self.body is None or snapshot.capture_time_s > self.body.capture_time_s:
+                self.body = snapshot
+                self.body_at = t_now
+
+    def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
+        with self.lock:
+            self.buttons_at = t_now
+            if (
+                buttons.left_primary
+                and buttons.right_primary
+                and buttons.left_secondary
+                and buttons.right_secondary
+            ):
+                self.latch_fault("Controller emergency stop; restart stack")
+            elif buttons.left_primary and buttons.right_primary:
+                chord = (1 << Buttons.BITS["left_primary"]) | (1 << Buttons.BITS["right_primary"])
+                if self.last_buttons & chord != chord:
+                    self.set_mode("hold" if self.mode == "body" else "body")
+            elif buttons.left_thumbstick and not self.last_buttons & (
+                1 << Buttons.BITS["left_thumbstick"]
+            ):
+                self.set_mode("hold" if self.mode == "three_point" else "three_point")
+            elif buttons.right_thumbstick and not self.last_buttons & (
+                1 << Buttons.BITS["right_thumbstick"]
+            ):
+                self.set_mode("hold" if self.mode == "walk" else "walk")
+            self.last_buttons = buttons.data
+
+    def list_motion_clips(self) -> list[str]:
+        return sorted(p.stem for p in (self.config.model_directory / "storage/test").glob("*.npz"))
+
+    def play_motion_clip(self, name: Annotated[str, ChoicesFrom("list_motion_clips")]) -> bool:
+        with self.lock:
+            if name not in self.list_motion_clips() or self.phase != "control" or self.fault_reason:
+                return False
+            with np.load(
+                self.config.model_directory / "storage/test" / f"{name}.npz", allow_pickle=False
+            ) as data:
+                if "fps" in data and float(data["fps"]) != 50.0:
+                    raise ValueError("Motion clips must be sampled at 50 Hz")
+                qpos = np.asarray(data["qpos"], dtype=np.float32)
+            if (
+                qpos.ndim != 2
+                or qpos.shape[1] != 36
+                or not len(qpos)
+                or not np.isfinite(qpos).all()
+            ):
+                raise ValueError("Motion needs finite root and 29-joint poses")
+            self.clip = prepare_clip(qpos, self.current_quat)
+            self.reference_qpos = self.clip[0].copy()
+            self.clip_step = 0
+            self.clip_name = name
+            self.mode = "clip"
+            self.previous_reference = None
+            self.tracking_paused = False
+            self.reason = None
+            if self.tracker is not None:
+                self.tracker.reset()
+            return True
+
+    def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
+        with self.lock:
+            if not self.active or self.fault_reason:
+                return None
+            try:
+                if not self.connection.ready_for_control():
+                    if self.state_seen:
+                        raise G1ControlError("G1 feedback expired")
+                    return None
+                self.current_q = np.array(
+                    [state.joints.joint_positions[n] for n in G1_JOINT_NAMES], dtype=np.float32
+                )
+                dq = np.array(
+                    [state.joints.joint_velocities[n] for n in G1_JOINT_NAMES], dtype=np.float32
+                )
+                check_joint_velocities(dq.tolist(), JOINT_VELOCITY_LIMIT)
+                imu = state.sensors.readings[f"{self.config.source}/imu"]
+                self.current_quat = np.array([imu[k] for k in ("qw", "qx", "qy", "qz")])
+                rotation(self.current_quat)
+                gyro = np.array([imu[k] for k in ("gx", "gy", "gz")], dtype=np.float32)
+                if not np.isfinite(self.current_q).all() or not np.isfinite(gyro).all():
+                    raise G1ControlError("Invalid G1 feedback")
+                self.state_seen = True
+                kp, kd = TRACK_KP, TRACK_KD
+                if self.phase == "unarmed":
+                    target = self.current_q.copy()
+                    self.hold_q = target.copy()
+                elif self.phase == "initializing":
+                    if self.ramp_at is None:
+                        self.ramp_at = state.t_now
+                        self.ramp_start = self.current_q.copy()
+                    alpha = (
+                        1.0
+                        if self.ramp_seconds == 0
+                        else min(1.0, (state.t_now - self.ramp_at) / self.ramp_seconds)
+                    )
+                    target = self.ramp_start + alpha * (DEFAULT_QPOS[7:] - self.ramp_start)
+                    self.hold_q = target.copy()
+                    if alpha == 1:
+                        self.phase = "control"
+                        self.reference_qpos = DEFAULT_QPOS.copy()
+                        self.reference_qpos[3:7] = self.current_quat
+                        self.previous_reference = None
+                else:
+                    started = time.perf_counter()
+                    if self.mode == "walk":
+                        assert self.walker is not None
+                        command = (
+                            self.command
+                            if 0 <= state.t_now - self.command_at < self.config.timeout
+                            else np.zeros(3, dtype=np.float32)
+                        )
+                        target = self.walker.step(
+                            self.current_q, dq, self.current_quat, gyro, command
+                        )
+                        kp, kd = WALK_KP, WALK_KD
+                    else:
+                        assert self.tracker is not None and self.retargeter is not None
+                        previous = self.reference_qpos.copy()
+                        if self.mode == "three_point":
+                            if (
+                                not self.points.fresh(started)
+                                or started - self.buttons_at > THREE_POINT_TIMEOUT
+                            ):
+                                self.tracking_paused = True
+                                self.reason = (
+                                    "Tracking lost; holding the last reference. Re-enter with L3."
+                                )
+                            if not self.tracking_paused:
+                                self.reference_qpos[7:] = self.retargeter.solve(
+                                    *self.points.targets()
+                                )
+                        elif self.mode == "body":
+                            if (
+                                self.body is None
+                                or started - self.body_at > self.config.timeout
+                                or started - self.buttons_at > THREE_POINT_TIMEOUT
+                            ):
+                                self.tracking_paused = True
+                                self.reason = "Body tracking lost; holding the last reference. Re-enter with A+X."
+                            if not self.tracking_paused:
+                                assert self.body_retargeter is not None and self.body is not None
+                                self.reference_qpos = self.body_retargeter.solve(self.body)
+                        elif self.mode == "clip" and self.clip is not None:
+                            self.reference_qpos = self.clip[self.clip_step].copy()
+                            self.clip_step += 1
+                            if self.clip_step == len(self.clip):
+                                self.mode = "hold"
+                        new_ref = Reference.from_qpos(self.reference_qpos, previous)
+                        current = self.previous_reference or new_ref
+                        target = self.tracker.step(
+                            self.current_q, dq, self.current_quat, gyro, current, new_ref
+                        )
+                        self.previous_reference = new_ref
+                    self.last_inference_ms = (time.perf_counter() - started) * 1000
+                if not self.connection.ready_for_control():
+                    raise G1ControlError("G1 feedback expired during inference")
+                if not np.isfinite(target).all():
+                    raise G1ControlError("Nonfinite whole-body command")
+                target = np.clip(self.hold_q if self.dry_run else target, self.lower, self.upper)
+                self.last_targets = target.tolist()
+                return JointCommandOutput(
+                    joint_names=list(G1_JOINT_NAMES),
+                    positions=self.last_targets,
+                    stiffness=kp.tolist(),
+                    damping=kd.tolist(),
+                    mode=ControlMode.SERVO_POSITION,
+                )
+            except Exception as error:
+                logger.exception("Humanoid-GPT control fault")
+                self.latch_fault(str(error))
+                return None
+
+    def status(self) -> dict[str, Any]:
+        with self.lock:
+            return {
+                "control_state": self.phase,
+                "reference_mode": self.mode,
+                "dry_run": self.dry_run,
+                "fault_reason": self.fault_reason,
+                "reason": self.reason,
+                "tracker": self.config.tracker,
+                "inference_ms": self.last_inference_ms,
+                "clip": self.clip_name,
+                "tracking_paused": self.tracking_paused,
+                "three_point": self.points.status(time.perf_counter()),
+                "capabilities": {
+                    "three_point": True,
+                    "body_tracking": True,
+                    "walk_while_tracking": False,
+                },
+            }
+
+
+def create_task(cfg: TaskConfig, connections: Mapping[str, ConnectionSource]) -> G1HumanoidGPTTask:
+    config = HumanoidGPTConfig(**cfg.params)
+    return G1HumanoidGPTTask(cfg.name, config, connections[config.source], cfg.priority)

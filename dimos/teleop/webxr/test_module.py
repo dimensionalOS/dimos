@@ -37,12 +37,12 @@ from dimos.teleop.webxr.controller_types import (
     WebXRControllerState,
 )
 from dimos.teleop.webxr.extensions import ArmTeleopModule, Go2TeleopModule, HandTeleopModule
+from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 from dimos.teleop.webxr.module import WebXRTeleopModule, _ws_send_text
-from dimos.teleop.webxr.sonic import SonicWebXRTeleopModule
 
 
 async def test_sonic_forwards_raw_head_and_controller_poses_for_joint_calibration(mocker):
-    module = SonicWebXRTeleopModule()
+    module = HumanoidWebXRTeleopModule()
     head = mocker.patch.object(module.head_pose, "publish")
     hand = mocker.patch.object(module.left_controller_output, "publish")
     try:
@@ -59,7 +59,7 @@ async def test_sonic_forwards_raw_head_and_controller_poses_for_joint_calibratio
 
 
 def test_sonic_sticks_publish_movement_and_one_stop_then_leave_desktop_uncontested(mocker):
-    module = SonicWebXRTeleopModule()
+    module = HumanoidWebXRTeleopModule()
     publish = mocker.patch.object(module.tele_cmd_vel, "publish")
     buttons = mocker.patch.object(module, "_publish_buttons")
     try:
@@ -89,7 +89,7 @@ def test_sonic_sticks_publish_movement_and_one_stop_then_leave_desktop_uncontest
 
 
 def test_sonic_controller_input_survives_subsecond_gap_then_expires(mocker):
-    module = SonicWebXRTeleopModule()
+    module = HumanoidWebXRTeleopModule()
     publish = mocker.patch.object(module, "_publish_buttons")
     try:
         with module._lock:

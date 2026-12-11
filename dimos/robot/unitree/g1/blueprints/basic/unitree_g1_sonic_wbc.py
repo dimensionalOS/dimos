@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""SONIC with hardware or sim2, WebXR controllers, optional trackers and recording.
+"""G1 whole-body policies with hardware or sim2, WebXR and recording.
+
+Select policy=sonic (default) or policy=humanoid_gpt in this same composition.
 
     dimos run unitree-g1-sonic-wbc --choice backend=mujoco
     dimos run unitree-g1-sonic-wbc --choice backend=real
@@ -30,7 +32,9 @@ from pydantic import Field
 
 from dimos.constants import STATE_DIR
 from dimos.control.connection.connection_module import ConnectionConfig
+from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
+from dimos.control.humanoid_gpt.constants import TRACK_KD, TRACK_KP
 from dimos.control.sonic.sonic_pipeline import SONIC_KD, SONIC_KP
 from dimos.core.coordination.blueprints import ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
@@ -50,6 +54,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
@@ -61,7 +66,7 @@ from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
-from dimos.robot.unitree.g1.sonic_coordinator import G1SonicCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator, G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.livox import LivoxSim
 from dimos.sim2.mujoco.sim import MujocoSim
@@ -70,7 +75,7 @@ from dimos.sim2.sim import on_mount
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
-from dimos.teleop.webxr.sonic import SonicWebXRTeleopModule
+from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
 
 class G1SonicRecorderConfig(RecorderConfig):
@@ -91,6 +96,7 @@ class G1SonicRecorder(Recorder):
     right_wrist_image: In[Image]
     joint_state: In[JointState]
     position_command: In[JointState]
+    motor_command: In[MotorCommandArray]
     left_cartesian_command: In[PoseStamped]
     right_cartesian_command: In[PoseStamped]
     head_pose: In[PoseStamped]
@@ -104,6 +110,8 @@ class G1SonicRecorder(Recorder):
     status: In[String]
 
     def _resolve_ts(self, name: str, msg: Any) -> float:
+        if name == "motor_command":
+            return float(msg.timestamp)
         if name == "status":
             return EpisodeStatus.from_json(msg.data).ts
         return super()._resolve_ts(name, msg)
@@ -152,12 +160,16 @@ def _usb_wrist_cameras() -> MetaBlueprint:
     )
 
 
-def _robot(*, simulation: bool) -> MetaBlueprint:
+def _robot(*, simulation: bool, policy: str = "sonic") -> MetaBlueprint:
     body = G1Dex1BodySim if simulation else G1Body
     hand = Dex1Sim if simulation else Dex1
     mounted = Office555.mounts.main.name if simulation else None
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
+    humanoid_gpt = policy == "humanoid_gpt"
+    coordinator = G1MotorCoordinator if humanoid_gpt else G1PositionCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
+    if humanoid_gpt:
+        declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     hands = []
     for side in ("left", "right"):
         mount = getattr(body.mounts, f"{side}_hand")
@@ -200,8 +212,8 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
     )
     recording = autoconnect(
         EpisodeMonitorModule.blueprint(
-            task="G1 SONIC teleoperation",
-            reserved_button_chords=[["A", "B", "X", "Y"]],
+            task=f"G1 {policy} teleoperation",
+            reserved_button_chords=[["A", "B", "X", "Y"], ["A", "X"]],
         ),
         G1SonicRecorder.blueprint(
             record_tf=True,
@@ -211,6 +223,7 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
                 "right_wrist_image",
                 "joint_state",
                 "position_command",
+                "motor_command",
                 "left_cartesian_command",
                 "right_cartesian_command",
                 "head_pose",
@@ -229,13 +242,14 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
     robot = autoconnect(
         body.blueprint(
             attached_to=mounted,
-            kp=tuple(SONIC_KP),
-            kd=tuple(SONIC_KD),
+            kp=tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
+            kd=tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
+            **({"joint_commands": declaration.joint_commands} if not simulation else {}),
             **({"network_interface": "eth0", "feedback_rate_hz": 100.0} if not simulation else {}),
         ),
         sensors,
         *hands,
-        G1SonicCoordinator.blueprint(
+        coordinator.blueprint(
             instance_name="ControlCoordinator",
             tick_rate=50.0,
             reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
@@ -246,12 +260,22 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
             ],
             tasks=[
                 TaskConfig(
-                    name="sonic",
-                    type="g1_sonic_wbc",
+                    name=policy,
+                    type="g1_humanoid_gpt" if humanoid_gpt else "g1_sonic_wbc",
                     joint_names=list(G1_JOINT_NAMES),
                     priority=50,
                     auto_start=True,
                     params={
+                        "simulation": simulation,
+                        "provider": "CPUExecutionProvider"
+                        if simulation
+                        else "TensorrtExecutionProvider",
+                        "auto_arm": simulation,
+                        "auto_dry_run": not simulation,
+                        "default_ramp_seconds": 0.0 if simulation else 3.0,
+                    }
+                    if humanoid_gpt
+                    else {
                         "simulation": simulation,
                         "cpu_simulation": simulation and platform.system() == "Darwin",
                         "tick_rate": 50.0,
@@ -263,17 +287,21 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
                 )
             ],
         ),
-        SonicWebXRTeleopModule.blueprint(input_timeout_s=0.15),
+        HumanoidWebXRTeleopModule.blueprint(input_timeout_s=0.15, policy=policy),
         ChoiceAtom(name="recording", choices={"on": recording, "off": autoconnect()}, default="on"),
     ).remappings(
         [
-            (G1SonicCoordinator, "g1_position_command", "position_command"),
-            (G1SonicCoordinator, "g1_joint_state", "joint_state"),
-            (G1SonicCoordinator, "g1_imu", "imu"),
-            (G1SonicCoordinator, "twist_command", "cmd_vel"),
-            (SonicWebXRTeleopModule, "tele_cmd_vel", "cmd_vel"),
-            (SonicWebXRTeleopModule, "left_controller_output", "left_cartesian_command"),
-            (SonicWebXRTeleopModule, "right_controller_output", "right_cartesian_command"),
+            (
+                coordinator,
+                "g1_motor_command" if humanoid_gpt else "g1_position_command",
+                "motor_command" if humanoid_gpt else "position_command",
+            ),
+            (coordinator, "g1_joint_state", "joint_state"),
+            (coordinator, "g1_imu", "imu"),
+            (coordinator, "twist_command", "cmd_vel"),
+            (HumanoidWebXRTeleopModule, "tele_cmd_vel", "cmd_vel"),
+            (HumanoidWebXRTeleopModule, "left_controller_output", "left_cartesian_command"),
+            (HumanoidWebXRTeleopModule, "right_controller_output", "right_cartesian_command"),
         ]
     )
     if simulation:
@@ -300,6 +328,9 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
             ("cmd_vel", Twist): _latest("cmd_vel", Twist),
             (f"{prefix}joint_command", JointState): _latest("g1/arm_reference", JointState),
             (f"{prefix}position_command", JointState): _latest("g1/position_command", JointState),
+            (f"{prefix}motor_command", MotorCommandArray): _latest(
+                "g1/motor_command", MotorCommandArray
+            ),
             (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
             (f"{prefix}imu", Imu): _latest("g1/imu", Imu),
             (f"{prefix}body_tracking", BodyTrackingSnapshot): pZenohTransport(
@@ -311,14 +342,28 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
 
 
 def _require_zenoh() -> str | None:
-    return None if global_config.transport == "zenoh" else "G1 SONIC requires --transport zenoh"
+    return (
+        None
+        if global_config.transport == "zenoh"
+        else "G1 whole-body control requires --transport zenoh"
+    )
 
 
 unitree_g1_sonic_wbc = (
     autoconnect(
         ChoiceAtom(
             name="backend",
-            choices={"real": _robot(simulation=False), "mujoco": _robot(simulation=True)},
+            choices={
+                backend: ChoiceAtom(
+                    name="policy",
+                    choices={
+                        policy: _robot(simulation=simulation, policy=policy)
+                        for policy in ("sonic", "humanoid_gpt")
+                    },
+                    default="sonic",
+                )
+                for backend, simulation in (("real", False), ("mujoco", True))
+            },
             default="mujoco" if global_config.simulation else "real",
         ),
         ChoiceAtom(

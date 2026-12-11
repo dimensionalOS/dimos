@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""SONIC controls from any WebXR headset, with optional body tracking."""
+"""Humanoid controls from any WebXR headset, with optional body tracking."""
 
 import math
 import time
-from typing import Any
+from typing import Any, Literal
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
@@ -27,15 +27,16 @@ from dimos.teleop.webxr.controller_types import Hand, WebXRControllerState
 from dimos.teleop.webxr.extensions import VideoArmTeleopConfig, VideoArmTeleopModule
 
 
-class SonicWebXRConfig(VideoArmTeleopConfig):
+class HumanoidWebXRConfig(VideoArmTeleopConfig):
+    policy: Literal["sonic", "humanoid_gpt"] = "sonic"
     body_tracking_mode: BodyTrackingMode = "optional"
     input_timeout_s: float = 1.0
 
 
-class SonicWebXRTeleopModule(VideoArmTeleopModule):
+class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
     """Send body references, controller buttons, gripper commands and locomotion."""
 
-    config: SonicWebXRConfig
+    config: HumanoidWebXRConfig
     tele_cmd_vel: Out[Twist]
     webxr_head: In[PoseStamped]
     head_pose: Out[PoseStamped]
@@ -43,6 +44,14 @@ class SonicWebXRTeleopModule(VideoArmTeleopModule):
     @rpc
     def get_teleop_help(self) -> str:
         """Return the controller instructions for this input backend."""
+        if self.config.policy == "humanoid_gpt":
+            return (
+                "L3: enter/leave continuous three-point tracking. R3: enter/leave walk mode. "
+                "Left stick moves and right stick turns in walk mode. "
+                "Tracking loss holds the last reference; use L3 to recalibrate. "
+                "Grip + trigger operates each gripper; A records; all four face buttons latch STOP. "
+                "A+X enters/leaves full-body tracking when hips, wrists, ankles and torso are available."
+            )
         return (
             "Left stick click: enter/leave three-point tracking (head and both controllers). "
             "Look forward with hands in a comfortable neutral pose when entering; "
@@ -58,7 +67,7 @@ class SonicWebXRTeleopModule(VideoArmTeleopModule):
         self.head_pose.publish(pose)
 
     def _on_pose(self, msg: PoseStamped) -> None:
-        """SONIC calibrates raw WebXR poses together with the headset heading."""
+        """The policy task calibrates raw WebXR poses together with the headset heading."""
         if msg.frame_id == "head":
             self.head_pose.publish(msg)
             return

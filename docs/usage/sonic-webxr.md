@@ -141,7 +141,7 @@ and one-second tracking timeout. Neither
 changes the 100 ms motor-feedback and command safeguards. A SONIC fault remains
 latched; restart the simulation instead of masking it with hold commands.
 
-`G1SonicCoordinator.task_invoke("sonic", "status")` reports policy timing,
+`G1WholeBodyCoordinator.task_invoke("sonic", "status")` reports policy timing,
 feedback ages, fault reason and WebXR reference state. Synthetic input and
 simulation checks do not establish actual headset or physical robot operation.
 
@@ -173,3 +173,5 @@ The controller adapter's head/room-translation correction passed 148 focused
 tests, 28 adapter tests on the G1 runtime, and a short actual-model sim2 check.
 These checks do not establish sustained physical reliability or full-body Pico
 tracking, which was unavailable in the recorded session.
+
+The same G1 meta blueprint also supports `policy=humanoid_gpt`; see [Humanoid-GPT](/docs/usage/humanoid-gpt.md) for its input contract and controls.

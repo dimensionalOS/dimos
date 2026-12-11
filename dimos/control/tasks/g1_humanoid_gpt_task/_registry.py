@@ -1,0 +1,41 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+TASK_FACTORIES = {
+    "g1_humanoid_gpt": "dimos.control.tasks.g1_humanoid_gpt_task.g1_humanoid_gpt_task:create_task"
+}
+TASK_CONSUMES = {
+    "g1_humanoid_gpt": {
+        "left_cartesian_command": ("on_three_point_pose", "broadcast"),
+        "right_cartesian_command": ("on_three_point_pose", "broadcast"),
+        "body_tracking": ("on_body_tracking", "broadcast"),
+        "head_pose": ("on_three_point_pose", "broadcast"),
+        "teleop_buttons": ("on_teleop_buttons", "broadcast"),
+        "twist_command": ("on_twist_command", "broadcast"),
+    }
+}
+TASK_EXPOSES = {
+    "g1_humanoid_gpt": [
+        "start",
+        "activate",
+        "arm",
+        "disarm",
+        "set_dry_run",
+        "stop_motion",
+        "set_mode",
+        "status",
+        "list_motion_clips",
+        "play_motion_clip",
+    ]
+}
