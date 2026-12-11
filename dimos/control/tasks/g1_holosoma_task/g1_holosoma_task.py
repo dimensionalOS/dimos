@@ -635,6 +635,18 @@ class G1HolosomaTask(BaseControlTask):
         return sorted(p.stem for p in self.config.motion_directory.glob("*.npz"))
 
     def play_motion_clip(self, name: Annotated[str, ChoicesFrom("list_motion_clips")]) -> bool:
+        """Start a new aligned episode from a listed motion's initial pose."""
+        return self._play_motion_clip(name, continuation=False)
+
+    def continue_motion_clip(self, name: Annotated[str, ChoicesFrom("list_motion_clips")]) -> bool:
+        """Continue a completed dense hold without resetting history or alignment.
+
+        The next clip must start at the held reference pose with zero velocity.
+        Callers remain responsible for physical arrival and contact conditions.
+        """
+        return self._play_motion_clip(name, continuation=True)
+
+    def _play_motion_clip(self, name: str, *, continuation: bool) -> bool:
         with self.lock:
             if self.phase != "control" or self.dry_run or self.fault_reason or self.tracker is None:
                 self.reason = "Activate live control before playing a motion"
@@ -642,8 +654,41 @@ class G1HolosomaTask(BaseControlTask):
             if name not in self.list_motion_clips():
                 raise ValueError("Choose a listed motion")
             reference = self.tracker.load_reference(self.config.motion_directory / f"{name}.npz")
+            if continuation:
+                previous = self.reference
+                if (
+                    previous is None
+                    or self.mode != "hold"
+                    or self.global_reference is not None
+                    or self.world_trajectory is not None
+                    or self.clip_name is None
+                    or self.last_reference_frame != previous.terminal_frame
+                ):
+                    self.reason = "Continuation requires a completed dense motion hold"
+                    return False
+                end = previous.terminal_frame
+                angle = (
+                    Rotation.from_quat(previous.anchor_quat_w(end), scalar_first=True).inv()
+                    * Rotation.from_quat(reference.anchor_quat_w(0), scalar_first=True)
+                ).magnitude()
+                if (
+                    np.max(np.abs(previous.joint_pos(end) - reference.joint_pos(0))) > 1e-5
+                    or angle > 1e-5
+                    or np.max(np.abs(reference.joint_vel(0))) > 1e-5
+                    or (
+                        self.config.variant != "local"
+                        and np.linalg.norm(previous.anchor_pos_w(end) - reference.anchor_pos_w(0))
+                        > 1e-5
+                    )
+                ):
+                    self.reason = (
+                        "Continuation must match the held joint/anchor pose and start at rest"
+                    )
+                    return False
             difference = float(np.max(np.abs(reference.joint_pos(0) - self.current_q)))
-            if difference > self.config.clip_entry_tolerance:
+            # Continuing the same reference does not introduce a new joint
+            # tracking error. The entry guard applies to newly aligned episodes.
+            if not continuation and difference > self.config.clip_entry_tolerance:
                 self.reason = f"Motion start differs by {difference:.3f} rad; entry limit {self.config.clip_entry_tolerance:.3f}. Align the initial pose in the evaluator."
                 return False
             self.reference = reference
@@ -656,8 +701,9 @@ class G1HolosomaTask(BaseControlTask):
             self.clip_name = name
             self.mode = "clip"
             self.reason = None
-            self.started_at = None
-            self.tracker.reset()
+            if not continuation:
+                self.started_at = None
+                self.tracker.reset()
             return True
 
     def compute(self, state: CoordinatorState) -> JointCommandOutput | None:

@@ -696,6 +696,113 @@ def test_clip_rejects_pose_jump_and_dry_run_requires_explicit_reactivation(coord
 
 
 @pytest.fixture
+def continuation_clips(coordinator, tmp_path):
+    q = coordinator[-1]
+    first = np.tile(q, (3, 1))
+    first[:, 18] += [0.0, 0.01, 0.02]
+    next_pose = np.tile(first[-1], (4, 1))
+    next_pose[2:, 18] += [0.01, 0.02]
+    for name in ("first", "next", "joint_jump", "anchor_turn", "anchor_shift", "moving_start"):
+        poses = first.copy() if name == "first" else next_pose.copy()
+        roots = np.tile([2.0, 3.0, 0.8], (len(poses), 1, 1))
+        rotations = np.tile([1.0, 0, 0, 0], (len(poses), 1, 1))
+        velocity = np.zeros_like(poses)
+        if name == "joint_jump":
+            poses[:, 18] += 0.01
+        elif name == "anchor_turn":
+            rotations[:] = Rotation.from_euler("z", 0.01).as_quat(scalar_first=True)
+        elif name == "anchor_shift":
+            roots[:, :, 0] += 0.01
+        elif name == "moving_start":
+            poses[1, 18] += 0.01
+            velocity[0, 18] = 0.5
+        np.savez(
+            tmp_path / f"{name}.npz",
+            fps=50.0,
+            joint_names=JOINT_NAMES,
+            joint_pos=poses,
+            joint_vel=velocity,
+            body_names=["pelvis"],
+            body_quat_w=rotations,
+            body_pos_w=roots,
+        )
+    return first, next_pose
+
+
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+def test_clip_continuation_preserves_episode_and_advances_next_reference(
+    coordinator, continuation_clips, mocker
+):
+    c, sent, clock, native, q = coordinator
+    assert c.task_invoke("holosoma", "play_motion_clip", {"name": "first"})
+    # Existing steady tracking error must not turn a continuous reference into
+    # a new episode entry. Physical endpoint acceptance belongs to the caller.
+    measured = q.copy()
+    measured[18] -= 0.27
+    reset = mocker.spy(native, "reset")
+    step = mocker.patch.object(
+        native,
+        "step",
+        return_value=MotorTargets(q, np.zeros(29), np.zeros(29), np.ones(29), np.ones(29)),
+    )
+    for frame in range(3):
+        clock.return_value += 0.02
+        feedback(c, measured, stamp=2.0 + frame * 0.02)
+        c._tick_loop._tick()
+    task = c._tasks["holosoma"]
+    episode_start = task.started_at
+    previous_elapsed = step.call_args.kwargs["elapsed_seconds"]
+    previous_count = len(sent)
+    assert c.task_invoke("holosoma", "continue_motion_clip", {"name": "next"})
+    for frame in range(3):
+        clock.return_value += 0.02
+        feedback(c, measured, stamp=3.0 + frame * 0.02)
+        c._tick_loop._tick()
+    reset.assert_not_called()
+    assert task.started_at == episode_start
+    assert step.call_args.kwargs["elapsed_seconds"] > previous_elapsed
+    assert len(sent) == previous_count + 3
+    np.testing.assert_array_equal(
+        task.reference.joint_pos(task.last_reference_frame),
+        continuation_clips[1][2].astype(np.float32),
+    )
+    assert c.task_invoke("holosoma", "status")["clip"] == "next"
+
+
+@pytest.mark.parametrize(
+    "tracker,name",
+    [
+        (variant, name)
+        for variant in ("local", "global_mocap", "global_superodom")
+        for name in ("joint_jump", "anchor_turn", "anchor_shift", "moving_start")
+        if not (variant == "local" and name == "anchor_shift")
+    ],
+    indirect=["tracker"],
+)
+def test_clip_continuation_rejects_discontinuity_without_changing_reference(
+    coordinator, continuation_clips, name, mocker
+):
+    c, _, clock, native, q = coordinator
+    assert c.task_invoke("holosoma", "play_motion_clip", {"name": "first"})
+    assert not c.task_invoke("holosoma", "continue_motion_clip", {"name": "next"})
+    assert "completed dense motion hold" in c.task_invoke("holosoma", "status")["reason"]
+    for frame in range(3):
+        clock.return_value += 0.02
+        feedback(c, q, stamp=2.0 + frame * 0.02)
+        c._tick_loop._tick()
+    task = c._tasks["holosoma"]
+    held_reference = task.reference
+    reset = mocker.spy(native, "reset")
+    assert not c.task_invoke("holosoma", "continue_motion_clip", {"name": name})
+    assert "match the held" in c.task_invoke("holosoma", "status")["reason"]
+    assert task.reference is held_reference
+    assert task.mode == "hold"
+    reset.assert_not_called()
+    c.set_estop(True)
+    assert not c.task_invoke("holosoma", "continue_motion_clip", {"name": "next"})
+
+
+@pytest.fixture
 def webxr(coordinator):
     c, _, _, native, _ = coordinator
     module = HumanoidWebXRTeleopModule(policy=f"holosoma_{native.variant}")

@@ -42,5 +42,6 @@ TASK_EXPOSES = {
         "status",
         "list_motion_clips",
         "play_motion_clip",
+        "continue_motion_clip",
     ]
 }

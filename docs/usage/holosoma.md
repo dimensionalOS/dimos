@@ -192,6 +192,16 @@ freezes the last reference without resetting alignment or history. New clips
 start new aligned episodes, not world-space continuation targets. The evaluator
 must establish compatible initial state for dense-reference comparisons.
 
+`continue_motion_clip` starts a listed segment from a completed dense hold while
+preserving policy history, elapsed time and world alignment. It requires the
+same initial joint/anchor pose (within 1e-5 radians/metres), zero initial joint
+velocity (within 1e-5 rad/s). The measured joint-entry tolerance applies to new
+episodes; continuation preserves the reference already being tracked, including
+any existing steady tracking error.
+Rejection leaves the current reference running. This validates reference
+continuity only; the caller must separately establish physical arrival and
+contact conditions before requesting the next stage.
+
 See [G1 tracker fidelity evaluations](/docs/usage/g1-tracker-evaluation.md) for the normal eval
 CLI, matched-policy cases, controlled root-delay experiment and recorded artifacts.
 
