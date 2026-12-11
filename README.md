@@ -20,6 +20,7 @@
 
 [Docs](https://docs.dimensional.org) •
 [Research](https://research.dimensional.org/) •
+[Demos](https://demos.dimensional.org/archive) •
 [Hardware](#hardware) •
 [Installation](#installation) •
 [Agent CLI & MCP](#agent-cli-and-mcp) •
