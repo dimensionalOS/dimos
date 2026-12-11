@@ -341,7 +341,9 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     assert seen == [[2.0, 3.0], [5.0, 6.0]]
 
 
-def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(module, monkeypatch):
+def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(
+    module, monkeypatch, mocker
+):
     from reactivex import Subject
 
     from dimos.mapping.relocalization import utils
@@ -349,6 +351,8 @@ def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(module
 
     # Each window goes straight to the match on the sending thread, so every attempt the gate lets through runs
     monkeypatch.setattr(utils, "backpressure", lambda source: source)
+    # A stopped clock, so no lidar ever counts as silent
+    mocker.patch.object(relocalization, "time").monotonic.return_value = 0.0
 
     seen = []
 
