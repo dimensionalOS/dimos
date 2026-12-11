@@ -9,7 +9,7 @@ in the filter, and the vendor topics and service that we do not publish.
 Addresses are Ghidra's (image base 0x100000). In `rc_dis.txt` they are 0x100000 lower. Constants were read from the
 binary with rdconst.py.
 
-Our files (root `dimos/robot/deeprobotics/m20/controller/rust/`):
+Our files (root `dimos/packages/m20/modules/controller/rust/`):
 - D = src/dock/detector.rs
 - M = src/dock/detector_module.rs
 - V = src/dock/vendor.rs

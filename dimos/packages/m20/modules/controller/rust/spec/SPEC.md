@@ -1,22 +1,17 @@
 # M20 rl_deploy v1.5.8: controller specification
 
 What the vendor walking controller (`/opt/robot/share/rl_deploy`, binary md5 b16070a4bf2abb52a0ce33e863a4df2e) does,
-decoded from its disassembly and confirmed in MuJoCo. Both re-implementations follow this file and read the same
-config, `dimos/robot/deeprobotics/m20/controller/rust/m20_controller.toml`:
-
-- the Python reference sim (this folder): `python -m dimos.simulation.m20_policy_sim.run_all`
-- the Rust controller: `dimos/robot/deeprobotics/m20/controller/rust` (tested against the sim, never run on the robot)
+decoded from its disassembly and confirmed in MuJoCo. The Rust controller (`dimos/packages/m20/modules/controller/rust`)
+follows this file and reads its config, `m20_controller.toml`.
 
 Tags: [C] read from code or constants, [I] inferred or tuned in the sim, [U] unknown.
 
 ## Getting the policies
 
 The 15 ONNX policies are embedded in rl_deploy as `__policy_<name>_` byte arrays (vendor IP, not committed). Copy the
-binary off the AOS board (read-only), then:
+binary off the AOS board (read-only) and cut them out into `~/.cache/dimos/m20_policies`.
 
-    python -m dimos.simulation.m20_policy_sim.extract_policies rl_deploy ~/.cache/dimos/m20_policies
-
-On the robot both implementations read `/var/opt/robot/data/m20_policies` (m20tool setup unpacks them there);
+On the robot the controller reads `/var/opt/robot/data/m20_policies` (m20tool setup unpacks them there);
 `M20_POLICY_DIR` points them elsewhere. 13 are referenced by the gait table; `policy_m20_38` and
 `policy_m20_rough_6` are embedded but unused.
 
@@ -163,9 +158,7 @@ in front). Until 2026-11-24 the sim used v = base height - 0.1 kept only past ro
 
 ## Per-runner observation, command and action
 
-Generated from m20_controller.toml by `python -m dimos.simulation.m20_policy_sim.spec_tables`.
-
-<!-- GENERATED: spec_tables.py -->
+From m20_controller.toml.
 
 ### basic_flat: `policy_m20_50.onnx` (gaits 0x1001)
 
@@ -556,9 +549,7 @@ Frame (53 values):
 | 33-36 | joint velocity: fl_wheel, fr_wheel, hl_wheel, hr_wheel | rad/s | 0.05 |
 | 37-52 | previous clipped network output (network output order) | - | 1 |
 
-<!-- END GENERATED -->
-
-## Sim results (`run_all`, 1 ms physics, PD at 1 kHz, torques clipped to the MJCF limits)
+## Sim results (MuJoCo, 1 ms physics, PD at 1 kHz, torques clipped to the MJCF limits)
 
 Every walk sequence: lying -> stand-up -> rl_control entry (stand-in) -> the runner's gait -> stand 4 s -> vx 0.5,
 vy 0.3, wz 0.5 (6 s each) -> stop -> lie down. Values are body-frame means over the second half of each segment;
@@ -589,14 +580,13 @@ vy 0.3, wz 0.5 (6 s each) -> stop -> lie down. Values are body-frame means over 
 | standup_rpc: 0x1001 entry, gait 0x3002 at once (stand-in -> navi_flat, no BasicFlat) | pass | 0.47 | 0.49 | | | the same with 0.5 s of BasicFlat before 0x3002 (the vendor captures' dwell) faults at hr_hipy |
 | switch: basic_plat -> basic_backknee (walking) | known fail | | | | | standing switch works |
 
-The Rust controller passes the same lie -> stand-up -> walk 0.5 m/s -> lie-down run in real time against the sim
-(`cargo test --test sim_sequence`), and its 15 runners match the Python ones step for step (`--test golden`).
+The Rust controller passed the same lie -> stand-up -> walk 0.5 m/s -> lie-down run in real time against the sim, and
+its 15 runners matched the Python reference's step for step.
 
-## Checked against the robot (replay.py, 2026-11-20 14:16 moving session)
+## Checked against the robot (2026-11-20 14:16 moving session)
 
-`python -m dimos.simulation.m20_policy_sim.replay SESSION --out DIR [--rust .../examples/replay]` feeds the Python
-pipeline and the Rust controller what rl_deploy saw (1 kHz joint frames, body IMU from DDS, cmd_vel, journal) and
-compares their commands with rl_deploy's. The deterministic states, gains and enable frames match on every tick; the
+Fed what rl_deploy saw (1 kHz joint frames, body IMU from DDS, cmd_vel, journal), the controller's commands were
+compared with rl_deploy's. The deterministic states, gains and enable frames match on every tick; the
 policies match to float precision once their state lines up. Rules this settled [C, robot]:
 - On entering stand_up, lie_down and rl_control rl_deploy sends 3 enable frames (raw zeros, control word 2); the
   state's clock starts at the first of them. Stand-up / lie-down also spline the wheels' position targets to 0
@@ -674,12 +664,12 @@ give every steer to the log's 6 decimals (max 2.7e-6) and all 1559 events (stagi
 974 obstacle stops, retries, undock staging / end) at the same pose; one 4 s limit decision falls within 1 ms of its
 threshold (the log's wall clock cannot place it) and one line was cut off by a restart.
 
-`cargo test --release --test sim_sequence dock` docks the Rust controller in the sim: world.py's `charge_dock` (two
+In the MuJoCo sim the Rust controller docked against a `charge_dock` (two
 retro-reflective posts, intensity 250 against 30 for everything else) seen by ray-cast Airys (96 beams over 0-90 deg,
-0.4 deg azimuth, 1 cm range noise) through the post detector at 10 Hz, and battery packs whose charge MOS comes on
+0.4 deg azimuth, 1 cm range noise) through the post detector at 10 Hz, and battery packs whose charge MOS came on
 when the robot lies with base_link within 3 cm (along the dock's axis) and 2 cm (across) of the docked point (an
-assumption about the pads). From ~2 m out with a lateral offset and a turned dock it reaches the fine point, lies down,
-confirms charging and undocks to where it started; with no charge it retries twice from the staging point and backs
+assumption about the pads). From ~2 m out with a lateral offset and a turned dock it reached the fine point, lay down,
+confirmed charging and undocked to where it started; with no charge it retried twice from the staging point and backed
 off. With FinetuneStand as the vendor drives it (raw-error pose inputs, the body lowered to height 1.0 then 1.1, 1 s
 held, then lie down) the sim lies 2.0-3.1 cm short of the docked point and 3.4-3.8 deg turned (fine point within 1 cm),
 so the 3 cm contact window charges one scene on the first try and the other on its last retry. The vendor charged on
@@ -687,7 +677,7 @@ the first try in 94 of its 100 logged docks (one more after a retry): the suspec
 on the lowered stance) and the assumed pad window, not the sequence.
 
 Checked against a vendor dock (NOS dock_rec 2026-11-21: tcpdump of both Airys' multicast, charge_manager's log),
-`examples/dock_pcap.rs` + `dock_compare.py`. The posts return intensity 200-255 (the floor 100-150), stand ~0.6 m,
+`examples/dock_pcap.rs` against charge_manager's logged poses. The posts return intensity 200-255 (the floor 100-150), stand ~0.6 m,
 0.374 m apart; docked, base_link is 0.735 m out from them (sd 0.2 mm lying). Saturated, they bloom to 0.25 m across
 and trail ghosts up to 0.36 m behind themselves at 2 m (hence the depth band and the median-then-circle centre).
 charge_manager's logged poses are the robot relative to the docked point (x 0 docked; staging "reached" at x 0.99).
@@ -743,8 +733,7 @@ ImuData_ (header, roll / pitch / yaw deg, gyro rad/s, accelerometer m/s^2), 200 
 memory when every reader is on AOS and speaks it (2026-11-24: in no capture); on 2026-11-20 it went over UDP (7441)
 and the replay read it from net.pcap. `m20_imu_record` (cmd_vel/rust, a best-effort reader: no writes, no
 acknowledgements) beside rl_deploy is a reader without shared memory, so yesense also sends it every sample over UDP:
-record.sh starts it when `$dir/m20_imu_record` exists, writing session/imu.txt, and net.pcap has the same samples
-(what replay.py reads).
+record.sh starts it when `$dir/m20_imu_record` exists, writing session/imu.txt, and net.pcap has the same samples.
 
 ### Policy numerics, step for step (`tests/policy_20261120.rs`) [C, robot]
 
@@ -777,7 +766,7 @@ Still differing [U]: the first step after each rl_control entry and gait switch 
 keeps or rebuilds there is not modelled), basic_flat's command ramp after the six_axis stand-in, the sequence runners
 (six_axis_stand, finetune_stand, 10-13% of steps), and the accelerometer's 20-sample moving average.
 
-### Whole sessions, closed loop (`examples/policy_session.rs`) [C, robot]
+### Whole sessions, closed loop [C, robot]
 
 Every policy step of the 11-20 14:16 and 16:36 sessions, each runner fed its own previous output, rl_control entries
 and gait switches as above, the operator's commands with rl_deploy's steer timeout (MonitorSteer zeroes the velocity
@@ -811,14 +800,11 @@ Every function of the vendor binaries, with each branch, topic, service and time
 with the reason, and the differences still to fix ordered by risk:
 [charge_manager](SPEC_charge_manager.md), [reflective_column_node](SPEC_reflective_column.md).
 
-What the replay and sim tests take from vendor data instead of deriving it (replay-only inputs, and what the live
-controller does in their place): [SPEC_replay_inputs.md](SPEC_replay_inputs.md).
-
 ## Building the controller for the robot
 
-    cd dimos/robot/deeprobotics/m20/controller/rust
+    cd dimos/packages/m20/modules/controller/rust
     cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.31   # ~19 MB, glibc 2.31 (Ubuntu 20.04 boards)
-    cargo test                                                         # golden + real-time sim tests (need policies)
+    cargo test                                                         # recorded-fixture tests (some need policies)
 
 Policy inference is `tract` (pure Rust) unless `[inference] onnxruntime` names rl_deploy's ONNX Runtime (its
 numerics, above). tract needs no shared library on the board, runs the same graph on macOS and aarch64, and supports
@@ -859,6 +845,6 @@ the stand-in is lost (M20Connection resends it); a gait switch waits until |vx| 
 - The charge manager's compiled-in numbers: its docked target distance, its staging tolerance and steer gains, and
   reflective_column_node's intensity threshold, post spacing and radius. The Rust controller's docking
   (`rust/src/dock`, `[dock]` in m20_controller.toml) copies every number charge_manager.toml has and sets these for
-  the sim's reflector-post dock (world.py `charge_dock`); they need the real dock measured and vendor dock recordings.
+  the sim's reflector-post dock; they need the real dock measured and vendor dock recordings.
 - On the motor bus: per-joint position offset and direction (the TX/RX positions differ while damping), kp / kd
   scaling (x10 assumed from ECAN2DDS), leg order of `can_ch`, and what the board does when commands stop.

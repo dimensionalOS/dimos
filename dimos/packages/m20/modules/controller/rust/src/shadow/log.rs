@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The shadow log (read by m20_policy_sim.shadow_summary): MAGIC, u32 header length, JSON header, a Record per cycle.
+//! The shadow log: MAGIC, u32 header length, JSON header, a Record per cycle.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};

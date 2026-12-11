@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! rl_deploy v1.5.8's state machine (SPEC.md; mirrors m20_policy_sim/controller.py): passive -> stand_up -> rl_control -> lie_down, joint_damping on request or fault; one `tick` per 1 ms.
+//! rl_deploy v1.5.8's state machine (spec/SPEC.md): passive -> stand_up -> rl_control -> lie_down, joint_damping on request or fault; one `tick` per 1 ms.
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;

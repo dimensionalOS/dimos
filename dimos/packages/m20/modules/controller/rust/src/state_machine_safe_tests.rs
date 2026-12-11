@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The state machine's differences from rl_deploy (ROBUSTNESS.md): safe_switch, finite_commands, lie-down-first damping.
+//! The state machine's differences from rl_deploy: safe_switch, finite_commands, lie-down-first damping.
 
 use super::tests::{config, run, standing_state, HoldPolicy};
 use super::*;

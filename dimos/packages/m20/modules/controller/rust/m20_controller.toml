@@ -1,5 +1,5 @@
-# M20 motor controller configuration: the rl_deploy v1.5.8 pipeline as decoded (see
-# dimos/simulation/m20_policy_sim/SPEC.md). Read by the Rust controller and by the Python reference sim.
+# M20 motor controller configuration: the rl_deploy v1.5.8 pipeline as decoded (see spec/SPEC.md). Read by the Rust
+# controller.
 # Joint order everywhere ("robot order"): fl, fr, hl, hr x (hipx, hipy, knee, wheel); index = leg * 4 + joint.
 # A 4-element per-joint array is tiled over the 4 legs; a 1-element array is broadcast.
 
@@ -225,8 +225,8 @@ params = { mode_byte = 0.0, feet_fixed = 0.0, warm_hold = 0.0 }
 settle_s = 0.0
 settle_params = {}
 
-# ours, not rl_deploy's (ROBUSTNESS.md; remove the table for rl_deploy's switch): the runner switches the sim matrix
-# (tests/robustness.rs) showed upsetting the robot run `bridge` first, the stand policy rl_deploy itself runs before
+# ours, not rl_deploy's (remove the table for rl_deploy's switch): the runner switches a sim matrix showed upsetting
+# the robot run `bridge` first, the stand policy rl_deploy itself runs before
 # NaviCharge; then every runner switch blends the leg targets from the last command over blend_s
 [states.rl_control.safe_switch]
 # (from, to), "*" any: basic_flat's tall stance is outside navi_flat's distribution (SPEC "switch: basic_flat ->
@@ -695,7 +695,7 @@ obs = [
 ]
 action = { layout = "per_leg", clip = 1e9, leg_mode = "absolute", leg_scale = [1.0], wheel_scale = 20.0 }
 
-# embedded in rl_deploy but never referenced; kept for the sim
+# embedded in rl_deploy but never referenced
 [runners.unreferenced_m20_38]
 gaits = []
 policy = "policy_m20_38.onnx"
@@ -742,7 +742,7 @@ action = { layout = "legs_by_type_then_wheels", clip = 100.0, leg_mode = "offset
 # Docking (src/dock): DeepRobotics charge_manager v4.0.30 and reflective_column_node (NOS
 # /opt/robot/share/charge_manager/bin), decompiled. Their config file, charge_manager.toml, is read at startup (src/dock/
 # vendor.rs; module config charge_manager_toml); only what the binaries compile in is here. "bin:" = the binary (function
-# / address), "rl_deploy:" = rl_deploy's /STEER handling (SPEC.md [C], m20_policy_sim/replay.py), "driver:" = NOS
+# / address), "rl_deploy:" = rl_deploy's /STEER handling (SPEC.md [C]), "driver:" = NOS
 # /opt/robot/share/node_driver/config/config.yaml, "recording:" / "sim:" = measured here, not the vendor's.
 [dock.detector]
 # reflective_column_node's numbers, per ProcessPointCloudData step, in the float type it compares in. driver: the front
@@ -799,7 +799,7 @@ max_jump_m = 0.8
 [dock.obstacle]
 # driver: min_distance 0.2 on both Airys (the obstacle check reads the driver's merged /LIDAR/POINTS)
 min_lidar_range_m = 0.2
-# sim (world.py reads it too): ObstacleDetection takes MotionInfo.height (rl_deploy's, not decoded); ours is base_link
+# sim: ObstacleDetection takes MotionInfo.height (rl_deploy's, not decoded); ours is base_link
 # above the wheel axles from the joints plus this
 wheel_radius_m = 0.09
 # ours: the body height crosses to the detector module (NOS) when it moves this far (m), not every 1 kHz tick
@@ -812,7 +812,7 @@ approach_gait = 0x3001
 finetune_gait = 0x3004
 basic_flat_gait = 0x1001
 default_restore_gait = 0x1001
-# sim geometry, not in the vendor binary (it cancels out of charge_manager's x); recording: base_link 0.735 m out from the posts' axes' midpoint docked (186 sweeps lying on the dock, dock_compare.py,
+# sim geometry, not in the vendor binary (it cancels out of charge_manager's x); recording: base_link 0.735 m out from the posts' axes' midpoint docked (186 sweeps lying on the dock,
 # a circle fit's x minus charge_manager's); the detector puts the dock docked_x_m - filter.pose_offset_x nearer than
 # reflective_column_node's post centres, so charge_manager's x is the vendor's
 docked_x_m = 0.735

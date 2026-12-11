@@ -180,7 +180,7 @@ Line numbers are at HEAD c38db167d6. "log" means all_cm.log. "Decompile only" me
 3. **The no-charge retry goes from lying straight to rl_control.** Vendor 0x1814e0, which calls StandUp2WideWalk 0x1f4c90.
    - Vendor: MotionState 1, sleep 2 s, then MotionState 17 + Gait 0x3001; then sleep(2), 5× Steer(-0.8, 0, 0), then the stale (0, 0, 0, -1.1). Log 2026-11-06 05:01:40: new:1, then new:17 / 0x3001 at +3 s.
    - Ours: D:1418-1424 `set_target(RlControl)` writes MotionState 17 + Gait immediately, with no stand and no kicks. Its failure also ends the sequence, where the vendor ignores StandUp2WideWalk's result on this path.
-   - Test: in sim_sequence `dock_without_charge_retries_then_backs_off`, `record_writes()`. After the first no-charge, assert the writes are MotionState(1), then MotionState(17) + Gait(0x3001) about 2000 ms later, then 5× Steer{x:-0.8} and Steer{z:-1.1} about 2000 ms after that.
+   - Test: drive a dock to a no-charge with `record_writes()`. After the first no-charge, assert the writes are MotionState(1), then MotionState(17) + Gait(0x3001) about 2000 ms later, then 5× Steer{x:-0.8} and Steer{z:-1.1} about 2000 ms after that.
 
 4. **Ours folds every vendor error code into "Idle + failed", so the follow-up behaviour is wrong.** Vendor 0x17fdb0 (DoExcepHandlingProcess) and 0x182298 (Start, error state).
    - **Vendor, by code:**

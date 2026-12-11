@@ -49,12 +49,12 @@ S5 walking (any gait, cmd_vel nonzero) · S6 damping / fault · S7 e-stop presse
 | # | operation | from | vendor (evidence) | ours (where) | status | test |
 |---|---|---|---|---|---|---|
 | 1 | stand (blueprint standup()) | M20Connection.standup(): Stand(1) <=12 s, RL(17) <=5 s, wait 0x1001 (bs SetMotionState resets gait + mode 0), usage mode 1 (x3), 0x1001 then terrain gait (0x3003) each confirmed, hold 3 s, command_ready <=15 s; False on failure (connection.py 330-384); StandUp itself = IK 0.12 -> 0.38 m (capture 14:16 rows 27203-30200) | stand_up bit for bit (sm vendor_stand_up); standup() = the same sequence (mod.py standup, pending commit); bs stand -> RL + 0x1001 + mode 0 (basic_server.rs observe) | same (pending commit) | basic_server a_stand_then_enters_rl_control_on_basic_in_regular_mode; ecan_dock_rec_20261124 |
-| 2 | stand before 2 s up | S1 | refused until 2 s after the interface came up (rl IdleState) | passive.min_s_before_stand (sm 552) | same | sim_sequence |
+| 2 | stand before 2 s up | S1 | refused until 2 s after the interface came up (rl IdleState) | passive.min_s_before_stand (sm 552) | same | TODO |
 | 3 | stand | S2 / S3 | charge_manager undock path, not a plain stand: see 30 | the same RPC as 1, no dock awareness | **unknown** | TODO |
 | 4 | stand | S4 / S5 | M20Connection: already RL -> mode 1, 0x1001, terrain gait; bs SetMotionState(1) while in RL times out (no change) | standup() skips the stand when RlControl; bs layer: a Stand while in RL waits 5 s for StandUp, times out | same (pending commit) | a_stand_that_never_comes_times_out |
 | 5 | stand | S6 | JointDamping -> Idle after 2 s or on another target, then stands; under a fault it stays | same, plus blocked target until a different one (sm 541) | same | state_machine tests |
 | 6 | sit / lie down | S4 | LieDown 2 s cubic to IK 0.03, 2 s damping, then zero; refused during a stand-in | sm 836, refused during stand-in (sm 582) | same | ecan_dock_rec_20261124 (lie-down) |
-| 7 | lie down | S5 | bs LieDown = SetMotionState(4) only; rl goes to LieDown at once, velocity ignored | liedown() zeroes cmd_vel first, then lie_down | same (zeroing is extra but harmless) | TODO walking lie-down sim |
+| 7 | lie down | S5 | bs LieDown = SetMotionState(4) only; rl goes to LieDown at once, velocity ignored | liedown() zeroes cmd_vel first, then lie_down | same (zeroing is extra but harmless) | TODO walking lie-down |
 | 8 | lie down | S1 / S6 | Idle stays (no LieDown from Idle) | same (sm 552) | same | state_machine |
 | 9 | damping (motion 2, soft e-stop) | any | JointDamping kd 4 / wheel 1, 2 s, then Idle | same (sm 552) | same | modes.rs |
 | 10 | passive (motion 0) | S4 | **unknown** whether rl RLControl -> Idle directly; ours goes LieDown first | sm 582 (Passive = LieDown from rl_control) | **unknown** | TODO from rl fsm.c |
@@ -63,7 +63,7 @@ S5 walking (any gait, cmd_vel nonzero) · S6 damping / fault · S7 e-stop presse
 | 13 | gait 0x1001 -> 0x3003 / 0x3005 | S4 | direct switch | same | same | standup_rpc_navi_stair |
 | 14 | gait -> 0x3001 navi_charge | S4 | 1.5 s 0xf001 stand-in every switch, kp / kd x1.3 for 29 steps | same (toml stand_in, gain_scale) | same | tests/policy_20261120.rs |
 | 15 | gait -> 0x3004 finetune | S4 | direct; pose inputs from /STEER | same | same | dock_rec_20261124 |
-| 16 | gait -> 0xf001 / 0xf002 six-axis, step | S4 | direct; /STEER axes become pose inputs | same (runner params) | same | golden, sim stand |
+| 16 | gait -> 0xf001 / 0xf002 six-axis, step | S4 | direct; /STEER axes become pose inputs | same (runner params) | same | TODO |
 | 17 | gait -> 0xf003 align body posture | S1 | bs aligningBodyPosture: only from Idle, RLControl + 0xf003, wait acc_z > 9 and height > const, then 0x1001; 7 s timeout -> damping | **not implemented** (rl 0xf003 not re-implemented) | **differs** | TODO |
 | 18 | gait 0x2001-4 extre | S4 | needs authorization code (bs 0xe007) | accepted without one | **differs** | TODO |
 | 19 | any non-0x3xxx gait during a nav task | S5 | refused 0xe008 | no nav tasks in ours | **differs** (no nav task) | n/a until nav tasks |
@@ -73,12 +73,12 @@ S5 walking (any gait, cmd_vel nonzero) · S6 damping / fault · S7 e-stop presse
 | 23 | usage mode 0 / 1 / 2 | any | bs setControlUsageMode: on change; 0 and 2 -> SwitchGait(0x1001); sensors on / off | usage_mode input + basic_server.rs; sensors not switched (dimos runs its own) | same for gait / gating (pending commit); sensors **differ** (deliberate) | basic_server tests |
 | 24 | cmd_vel walk, each gait | S4 | /REAL_STEER m/s / per-gait divisor, clipped; /STEER normalized; 150 ms timeout zeroes | same divisors (toml real_steer_divisor), timeout 0.155 s (rt.rs 228) | same | policy_20261120, golden |
 | 25 | cmd_vel above max | S5 | normalized clipped to +-1 (rl), app Steer clamped (bs sendVel) | axes clipped in runner | same for rl, **differs** for the bs clamp / reverse direction | TODO |
-| 26 | cmd_vel ramp | S5 | limit_cmd_vel per-step slew (basic_flat 0.025 / 0.025 / 0.04, stair 0.04 / 0.04 / 0.08) | same (toml command_slew) | same | golden |
+| 26 | cmd_vel ramp | S5 | limit_cmd_vel per-step slew (basic_flat 0.025 / 0.025 / 0.04, stair 0.04 / 0.04 / 0.08) | same (toml command_slew) | same | TODO |
 | 27 | cmd_vel in the wrong usage mode | S5 | NavCmd / RealSteer / charge steer only in modes 1 / 2 | zeroed outside 1 / 2 (basic_server.rs out) | same (pending commit) | velocity_reaches_the_controller_only_in_modes_one_and_two |
 | 28 | stop (zero cmd_vel) | S5 | policy brakes; a pending gait switch happens once still | same (still-rule) | same (pending commit) | a_gait_switch_waits_until_the_command_is_still |
-| 29 | dock | S4 | cm goToPileAction: records gait + state, NaviCharge, staging / fine point, FinetuneStand, lie, charge check, retries | vendor-exact port (src/dock/vendor.rs), steer goes straight to the controller | same sequence; **differs**: bs forwards cm steer only in modes 1 / 2 | vendor_replay (100 docks / 94 undocks), dock_rec_20261124, sim dock tests |
+| 29 | dock | S4 | cm goToPileAction: records gait + state, NaviCharge, staging / fine point, FinetuneStand, lie, charge check, retries | vendor-exact port (src/dock/vendor.rs), steer goes straight to the controller | same sequence; **differs**: bs forwards cm steer only in modes 1 / 2 | vendor_replay (100 docks / 94 undocks), dock_rec_20261124 |
 | 30 | undock | S2 / S3 | cm exitPileAction: stand, back off, restore the recorded gait; bs charger state 0 -> mode 0 -> SwitchGait(0x1001); M20Connection then _stand() to the terrain gait | docking restores; bs layer: state 0 -> mode 0 -> 0x1001; **no M20Connection _stand() after (parity rank 7)** | **differs** (blueprint level) | charger_states_drive_the_mode_and_the_undock_ends_on_basic |
-| 31 | undock ends in | S2 | 0x1001 basic_flat, regular mode, no automatic nav gait | 0x1001, no auto switch | same | TODO assert in sim |
+| 31 | undock ends in | S2 | 0x1001 basic_flat, regular mode, no automatic nav gait | 0x1001, no auto switch | same | TODO |
 | 32 | cancel dock | S5 (docking) | cm cancel (charge cmd 0) | cancel_dock() (docking.rs 881) | same | docking tests |
 | 33 | stand / walk command during a dock | S5 | any motion / gait command cancels cm's sequence (?) | motion_seq change cancels (docking.rs) | **unknown** (vendor) | TODO from cm |
 | 34 | charge loss while docked | S2 | cm charging loop: no charge -> err 0x1007 / retry; bs mode 0 on state 0 | charging loop port | **unknown** (whole path) | TODO |

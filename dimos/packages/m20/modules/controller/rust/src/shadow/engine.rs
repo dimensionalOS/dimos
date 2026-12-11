@@ -426,7 +426,7 @@ impl Engine {
         Ok(())
     }
 
-    /// One policy step at t from s, as replay.build_plan / run_python do; None before the journal names a gait.
+    /// One policy step at t from s; None before the journal names a gait.
     fn policy_step(&mut self, t: f64, s: &RobotState) -> Result<Option<JointCommand>> {
         let Some((_, gait)) = last_before(&self.gaits, t) else {
             return Ok(None);

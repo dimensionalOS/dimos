@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! m20_controller.toml, shared with the Python reference sim (dimos/simulation/m20_policy_sim).
+//! m20_controller.toml.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -331,7 +331,7 @@ pub struct RlControl {
     pub zero_command: ZeroCommand,
 }
 
-/// Ours (ROBUSTNESS.md "Drift"): the wheels at a zero operator and ramped command.
+/// Ours: the wheels at a zero operator and ramped command.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ZeroCommand {
     /// the 4 wheel velocity targets' mean subtracted (the policies' common-mode bias)
@@ -362,7 +362,7 @@ pub enum WheelHold {
     Common,
 }
 
-/// Ours (ROBUSTNESS.md): bridged switches, a still body before a switch or lie-down, a target blend.
+/// Ours: bridged switches, a still body before a switch or lie-down, a target blend.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SafeSwitch {
     /// (from runner, to runner) switches that run `bridge` first; "*" matches any runner
@@ -984,7 +984,7 @@ impl Config {
             .unwrap_or(&self.states.rl_control.fallback_runner)
     }
 
-    /// This config with every difference of ours from rl_deploy (ROBUSTNESS.md) off: replays of its recordings.
+    /// This config with every difference of ours from rl_deploy off: replays of its recordings.
     pub fn rl_deploy(mut self) -> Config {
         self.states.rl_control.safe_switch = None;
         self.states.rl_control.zero_command = ZeroCommand::default();
