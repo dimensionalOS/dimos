@@ -25,6 +25,7 @@ import traceback
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
+from dimos.core.coordination.process_lifecycle import configure_process_scheduling
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
     DeployModuleRequest,
@@ -391,6 +392,7 @@ class _WorkerState:
 
 
 def _worker_entrypoint(conn: Connection, worker_id: int) -> None:
+    configure_process_scheduling()
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # coordinator handles shutdown
     state = _WorkerState(instances={}, worker_id=worker_id)
 

@@ -226,13 +226,17 @@ def run(
         check_module_dependencies,
         stream_name_types,
     )
-    from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
+    from dimos.core.coordination.process_lifecycle import (
+        DIMOS_RUN_ID_ENV,
+        configure_process_scheduling,
+    )
     from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
     from dimos.memory.tap import check_topics
     from dimos.robot.get_all_blueprints import get_by_name_or_exit, get_module_by_name_or_exit
     from dimos.utils.logging_config import set_run_log_dir, setup_exception_handler
 
     setup_exception_handler()
+    configure_process_scheduling()
 
     try:
         blueprint_names, config_tokens = split_run_arguments(robot_types)
