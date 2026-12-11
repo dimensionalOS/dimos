@@ -201,11 +201,27 @@ ramp or running a second first-frame inference.
 The existing G1 coordinator has an **opt-in simulation qualification path** for
 stationary, unloaded SONIC → HGPT transfer. `standby_tasks` preloads unarmed,
 dry-run candidates before starting the tick. They have no registered task slot,
-input routes, activation fanout or motor output. The internal
-`queue_simulator_handover` takes explicit, timestamped measured simulator contact
-and root evidence; it is deliberately not an RPC. Ordinary live simulation
-streams do not currently publish the needed contact forces, so no Desktop switch
-choice is advertised and this is not yet a live operator feature.
+input routes, activation fanout or motor output. Select `backend=mujoco`,
+`policy=sonic`, `switching=stationary_hgpt` in the same meta-blueprint to enable
+this experimental path on the matched Model15/Dex plant. The default is `off`;
+it does not preload another policy or collect contacts. All three cameras keep
+the shared renderer and the control worker stays dedicated.
+
+MuJoCo samples contact forces and coherent world-root state at 50 Hz on a reusable
+scratch copy, through the existing world-observation metadata channel. Sampling
+does not change solver warmstart or integration state. G1BodySim classifies level
+static-ground foot support, preserves capture timestamps and publishes
+`support_state`; self-contact and movable-object loads cannot count as ground.
+Missing, invalid or unsupported measurements cannot become fabricated support.
+DimSim rejects a request to measure contact forces, which it does not provide.
+
+Use the generic module viewer's `request_policy_switch` RPC and select its finite
+`candidate` choice. The RPC cannot supply contact evidence. It queues a request;
+inspect `policy_handover_status` for commitment or the rejection reason and capture
+age. Joint and support timestamps must share the simulator clock; delivery time
+alone does not refresh old measurements. The internal `queue_simulator_handover`
+still accepts explicit evidence for isolated evaluators. `TrackingEnvironment`
+can opt into the same measured path with `contact_rate_hz=50`.
 
 At the existing hardware-locked publication boundary, the coordinator requires
 fresh source history and evidence, an upright standing pelvis, both feet carrying
@@ -222,7 +238,9 @@ Only after successful publication does the task slot, command card and stream
 routing change together. The original task name/RPC address stays stable. SONIC
 relinquishes ownership without claiming an emergency stop; model/thread teardown
 is deferred to coordinator shutdown. The same shared motor stream continues.
-Operator mutations cancel pending transfers; read-only status/list calls do not.
+Drive/button/joint intent and mutating RPCs cancel pending transfers. Neutral
+heartbeats and unselected tracking observations do not, and active XR/streamed
+tracking is rejected separately. Read-only status/list calls do not cancel.
 Rejected evidence/inference/jump checks leave the source in control, except an
 expired computation is not published as fallback. A publication exception leaves
 the source registered but latches stop because delivery is uncertain; it never
@@ -230,9 +248,11 @@ sends a second command in the same tick or automatically resumes. Runtime reset,
 removal and shutdown invalidate preparation/history and close owned resources.
 `policy_handover_status` reports the last transfer, active policy and reason.
 
-This path still needs live contact/root acquisition, complete operator/lease and
-recording-boundary acceptance, broader trials, and qualification of every other
-directed transition. It must not be enabled for hardware or moving/loaded
+The measured path has exercised real models, body/world streams and the request
+RPC through local transports. This is not browser/headset, network-load or
+recording/lease acceptance. Those checks, broader live trials, recording of active
+policy identity and qualification of every other directed transition remain
+pending. It must not be enabled for hardware or moving/loaded
 transfers on the strength of the stationary experiment.
 
 ## Physical placement acceptance

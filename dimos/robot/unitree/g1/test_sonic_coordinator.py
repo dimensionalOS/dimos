@@ -471,3 +471,32 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
         len({bp.remapping_map.get((atom.name, "camera_info"), "camera_info") for atom in cameras})
         == 3
     )
+
+
+def test_stationary_switch_choice_keeps_one_control_worker_and_all_cameras(monkeypatch, mocker):
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    meta = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
+        "unitree_g1_sonic_wbc"
+    ]
+    bp = meta.solidify(
+        choices={"backend": "mujoco", "policy": "sonic", "switching": "stationary_hgpt"}
+    )
+    controls = [a for a in bp.active_blueprints if a.module is G1MotorCoordinator]
+    assert len(controls) == 1
+    control = controls[0]
+    assert control.module.dedicated_worker
+    assert [t.type for t in control.kwargs["tasks"]] == ["g1_sonic_wbc"]
+    assert [t.type for t in control.kwargs["standby_tasks"]] == ["g1_humanoid_gpt"]
+    assert bp.remapping_map[(control.name, "g1_support_state")] == "main/support_state"
+    body = next(a for a in bp.active_blueprints if a.module.__name__ == "G1Dex1BodySim")
+    assert body.kwargs["plant"] == "model15"
+    assert body.kwargs["contact_rate_hz"] == 50
+    cameras = [a for a in bp.active_blueprints if a.module is SimCamera]
+    assert len(cameras) == 3
+    assert all(a.kwargs["shared_renderer"] for a in cameras)
+    assert len([a for a in bp.active_blueprints if a.module is CameraRenderModule]) == 1
+    ordinary = meta.solidify(choices={"backend": "mujoco", "policy": "sonic"})
+    default_control = next(a for a in ordinary.active_blueprints if a.module is G1MotorCoordinator)
+    assert default_control.kwargs["standby_tasks"] == []

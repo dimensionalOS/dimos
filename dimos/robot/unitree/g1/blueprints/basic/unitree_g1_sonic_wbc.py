@@ -70,6 +70,7 @@ from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.lio import G1Lio
+from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.camera_renderer import CameraRenderModule
@@ -171,8 +172,14 @@ def _usb_wrist_cameras() -> MetaBlueprint:
 
 
 def _robot(
-    *, simulation: bool, policy: str = "sonic", scene: type[SimScene] = Office555
+    *,
+    simulation: bool,
+    policy: str = "sonic",
+    scene: type[SimScene] = Office555,
+    switching: bool = False,
 ) -> MetaBlueprint:
+    if switching and (not simulation or policy != "sonic"):
+        raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
     body = G1Dex1BodySim if simulation else G1Body
     hand = Dex1Sim if simulation else Dex1
     spawn = scene.mounts.main if simulation else None
@@ -246,7 +253,9 @@ def _robot(
     )
     recording = autoconnect(
         EpisodeMonitorModule.blueprint(
-            task=f"G1 {policy} teleoperation",
+            task="G1 SONIC / HGPT simulation comparison"
+            if switching
+            else f"G1 {policy} teleoperation",
             button_map={"toggle": "A", "discard": "Y"},
             reserved_button_chords=[["A", "B", "X", "Y"], ["A", "X"]],
         ),
@@ -284,6 +293,17 @@ def _robot(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
                 reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
+                standby_tasks=[
+                    TaskConfig(
+                        name="humanoid_gpt",
+                        type="g1_humanoid_gpt",
+                        joint_names=list(G1_JOINT_NAMES),
+                        priority=50,
+                        params={"simulation": True, "provider": "CPUExecutionProvider"},
+                    )
+                ]
+                if switching
+                else [],
                 connections=[
                     ConnectionConfig(
                         **declaration.model_dump(include=set(ConnectionConfig.model_fields))
@@ -398,20 +418,26 @@ def _robot(
             attached_to=mounted,
             kp=None if holosoma else tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
             kd=None if holosoma else tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
-            **({"plant": "model15"} if simulation and holosoma else {}),
+            **({"plant": "model15"} if simulation and (holosoma or switching) else {}),
+            **({"contact_rate_hz": 50.0} if switching else {}),
             **({"joint_commands": declaration.joint_commands} if not simulation else {}),
             **({"network_interface": "eth0", "feedback_rate_hz": 100.0} if not simulation else {}),
         ),
         sensors,
         *hands,
         control_stack,
-        HumanoidWebXRTeleopModule.blueprint(input_timeout_s=0.15, policy=policy),
+        HumanoidWebXRTeleopModule.blueprint(
+            input_timeout_s=0.15,
+            policy=policy,
+            policy_switching="stationary_hgpt" if switching else "off",
+        ),
         ChoiceAtom(name="recording", choices={"on": recording, "off": autoconnect()}, default="on"),
     ).remappings(
         [
             (coordinator, "g1_motor_command", "motor_command"),
             (coordinator, "g1_joint_state", "joint_state"),
             (coordinator, "g1_imu", "imu"),
+            (coordinator, "g1_support_state", "support_state"),
             (coordinator, "twist_command", "cmd_vel"),
             (HumanoidWebXRTeleopModule, "tele_cmd_vel", "cmd_vel"),
             (HumanoidWebXRTeleopModule, "left_controller_output", "left_cartesian_command"),
@@ -448,6 +474,9 @@ def _robot(
             ),
             (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
             (f"{prefix}imu", Imu): _latest("g1/imu", Imu),
+            (f"{prefix}support_state", G1SupportState): pZenohTransport(
+                ZenohTopic("dimos/g1/support", queue_capacity=1, qos=QOS_LATEST_WINS)
+            ),
             (f"{prefix}body_tracking", BodyTrackingSnapshot): pZenohTransport(
                 ZenohTopic("dimos/g1/body_tracking", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),
@@ -469,7 +498,20 @@ def _policy(*, simulation: bool, scene: type[SimScene] = Office555) -> MetaBluep
         ChoiceAtom(
             name="policy",
             choices={
-                policy: _robot(simulation=simulation, policy=policy, scene=scene)
+                policy: autoconnect(
+                    ChoiceAtom(
+                        name="switching",
+                        default="off",
+                        choices={
+                            "off": _robot(simulation=True, policy=policy, scene=scene),
+                            "stationary_hgpt": _robot(
+                                simulation=True, policy=policy, scene=scene, switching=True
+                            ),
+                        },
+                    )
+                )
+                if simulation and policy == "sonic"
+                else _robot(simulation=simulation, policy=policy, scene=scene)
                 for policy in (
                     (
                         "sonic",

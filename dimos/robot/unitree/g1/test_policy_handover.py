@@ -28,13 +28,16 @@ from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS, TRACK_KD, TRACK_KP
 from dimos.control.tick_loop import TickLoop
+from dimos.core.introspection.module.info import describe_parameters
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.policy_handover import SimulatorHandoverEvidence
+from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.teleop.webxr.controller_types import Buttons
 
 
 @pytest.fixture
@@ -57,6 +60,7 @@ def rig(mocker, tmp_path):
     walker.run.return_value = [np.zeros((1, 12), dtype=np.float32)]
     mocker.patch("dimos.control.humanoid_gpt.policy.session", side_effect=[tracker, walker])
     c = G1MotorCoordinator(
+        instance_name="main/ControlCoordinator",
         tick_rate=50,
         connections=[
             G1WholeBodyConnectionConfig(joint_commands={n: PD_INTERFACES for n in G1_JOINT_NAMES})
@@ -97,7 +101,10 @@ def rig(mocker, tmp_path):
             clock.return_value += 0.02
             c.g1_joint_state.transport.publish(
                 JointState(
-                    name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29
+                    ts=1000 + clock.return_value,
+                    name=G1_JOINT_NAMES,
+                    position=DEFAULT_QPOS[7:].tolist(),
+                    velocity=[0.0] * 29,
                 )
             )
             c.g1_imu.transport.publish(Imu())
@@ -191,7 +198,7 @@ def test_rejected_evidence_leaves_source_and_its_command_intact(rig, change, rea
 def test_operator_mutation_cancels_pending_transfer(rig, action):
     queue(rig)
     if action == "drive":
-        rig.c.twist_command.transport.publish(Twist())
+        rig.c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
     elif action == "arm":
         rig.c.set_activated(False)
     elif action == "dry_run":
@@ -311,3 +318,82 @@ def test_declared_effort_gate_detects_gain_change_with_identical_target(rig, moc
     assert rig.c.policy_handover_status()["state"] == "rejected"
     assert "requested_torque_jump_fraction" in rig.c.policy_handover_status()["reason"]
     assert rig.c.get_task("control") is rig.source
+
+
+def publish_support(rig, **changes):
+    sample = G1SupportState(
+        ts=1000 + rig.clock.return_value,
+        entity="main",
+        root_height=float(DEFAULT_QPOS[2]),
+        root_speed=0,
+        quaternion_wxyz=(1, 0, 0, 0),
+        left_support_n=150,
+        right_support_n=150,
+        nonfoot_contact_n=0,
+    )
+    sample = sample.model_copy(update=changes)
+    rig.c.g1_support_state.transport.publish(sample)
+    return sample
+
+
+def test_operator_rpc_uses_measured_support_and_survives_neutral_heartbeats(rig):
+    publish_support(rig)
+    before = len(rig.sent)
+    assert (
+        describe_parameters(rig.c.request_policy_switch)[0]["choices_from"] == "list_policy_choices"
+    )
+    assert rig.c.list_policy_choices() == ["hgpt"]
+    assert rig.c.request_policy_switch("hgpt")
+    rig.c.twist_command.transport.publish(Twist())
+    rig.c.teleop_buttons.transport.publish(Buttons())
+    tick(rig)
+    result = rig.c.policy_handover_status()
+    assert result["state"] == "committed", result
+    assert result["support"]["capture_age_ms"] == pytest.approx(20)
+    assert len(rig.sent) == before + 1
+    assert rig.c.list_policy_choices() == []
+    assert rig.c.task_invoke("control", "status")["reference_mode"] == "hold"
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("missing", "No measured simulator support"),
+        ("delayed_capture", "capture"),
+        ("future_capture", "ahead"),
+        ("expired", "stale"),
+        ("repeated_capture", "duplicated"),
+        ("airborne", "Both feet"),
+        ("root_disagreement", "orientations disagree"),
+        ("loaded", "contact load"),
+        ("tracking", "Leave XR pose tracking"),
+        ("wrong_robot", "another simulated robot"),
+    ],
+)
+def test_operator_rpc_rejects_invalid_support_without_changing_owner(rig, mocker, fault, reason):
+    if fault != "missing":
+        changes = {
+            "delayed_capture": {"ts": 1000 + rig.clock.return_value - 0.1},
+            "future_capture": {"ts": 1000 + rig.clock.return_value + 0.1},
+            "airborne": {"root_height": None, "reason": "Both feet need measured upward support"},
+            "root_disagreement": {"quaternion_wxyz": (0, 0, 0, 1)},
+            "loaded": {"nonfoot_contact_n": 5},
+            "wrong_robot": {"entity": "other"},
+        }.get(fault, {})
+        sample = publish_support(rig, **changes)
+        if fault == "repeated_capture":
+            rig.c.g1_support_state.transport.publish(sample)
+        if fault == "expired":
+            rig.clock.return_value += 0.06
+        if fault == "tracking":
+            status = rig.source.status()
+            mocker.patch.object(
+                rig.source, "status", return_value={**status, "reference_source": "webxr"}
+            )
+    rig.c.request_policy_switch("hgpt")
+    tick(rig)
+    result = rig.c.policy_handover_status()
+    assert result["state"] == "rejected", result
+    assert reason in result["reason"]
+    assert rig.c.get_task("control") is rig.source
+    assert not rig.tracker.run.called

@@ -18,15 +18,23 @@
 from types import ModuleType
 from typing import Literal, Self
 
+import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field, model_validator
 
+from dimos.core.stream import Out
 from dimos.hardware.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.plant import model15_usd
+from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.sim2.body import SimBody, SimBodyConfig
+from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.utils.data import get_data
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 # Its root link, the pelvis; named here so building a blueprint needs no USD read.
 G1_BODY = "g1_29dof_rev_1_0/Geometry/pelvis"
@@ -76,4 +84,33 @@ class G1BodySim(SimBody):
     """A G1 body in a simulated world, held at its USD's pose until a joint command comes; no policy keeps it up."""
 
     config: G1BodySimConfig
+    support_state: Out[G1SupportState]
+    _support_stamp: float | None = None
+    _support_error: str | None = None
+
+    def _publish_reading(self, imu_in_body: NDArray[np.float64] | None) -> None:
+        super()._publish_reading(imu_in_body)
+        with self._world.lock:
+            entity = self._world.entity(self.namespace)
+            payload = None if entity is None else entity.cbor.get(CONTACT_STATE)
+            if payload is None:
+                return
+            if isinstance(payload, dict) and payload.get("ts") == self._support_stamp:
+                return
+            try:
+                snapshot = ContactSnapshot.model_validate(payload)
+                if snapshot.entity != self.namespace:
+                    raise ValueError("Support snapshot belongs to another simulated robot")
+                support = G1SupportState.from_contacts(snapshot)
+            except ValueError as error:
+                # Preserve joint/IMU delivery; an absent or stale support stream
+                # rejects handover. Never substitute zero contacts on error.
+                if str(error) != self._support_error:
+                    logger.warning("Discarding invalid G1 contact snapshot: %s", error)
+                    self._support_error = str(error)
+                return
+            self._support_stamp = snapshot.ts
+            self._support_error = None
+        self.support_state.publish(support)
+
     mounts = Mounts(f"{G1_TORSO}/lidar", G1_CAMERA)

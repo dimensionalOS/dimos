@@ -27,6 +27,7 @@ from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
+from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.names import resolve
 from dimos.sim2.sim import JointCommand, SimulatedRobotSpec, compose_usds, meeting
@@ -99,7 +100,7 @@ class G1Plant:
     scene_sha256: str
 
 
-def apartment_plant(resources: ExitStack) -> G1Plant:
+def apartment_plant(resources: ExitStack, *, contact_rate_hz: float = 0.0) -> G1Plant:
     """Compose declared hardware, including Dex/camera masses, without workers.
 
     Register each resource immediately, so the environment can also close a
@@ -112,7 +113,10 @@ def apartment_plant(resources: ExitStack) -> G1Plant:
     parts = []
     for atom in blueprint.blueprints:
         if issubclass(atom.module, HardwareModule):
-            part = atom.module(**atom.kwargs)
+            overrides = (
+                {"contact_rate_hz": contact_rate_hz} if issubclass(atom.module, G1BodySim) else {}
+            )
+            part = atom.module(**{**atom.kwargs, **overrides})
             resources.callback(part.stop)
             parts.append(part)
     world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])

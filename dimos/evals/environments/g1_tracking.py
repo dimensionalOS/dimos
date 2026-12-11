@@ -192,6 +192,7 @@ class DenseMotion:
 
 
 class TrackingConfig(EnvironmentConfig):
+    contact_rate_hz: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     seed: int = Field(default=0, ge=0)
     initial_joint_noise_rad: float = Field(default=0.003, ge=0)
     root_delay_frames: int = Field(default=0, ge=0, le=2)
@@ -238,7 +239,7 @@ class TrackingEnvironment(Environment):
             raise ValueError("Dense tracker fidelity does not expose live modules or MCP")
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-dense-", dir=self.config.output_root))
-        plant = apartment_plant(self._resources)
+        plant = apartment_plant(self._resources, contact_rate_hz=self.config.contact_rate_hz)
         backend = plant.backend
         model, data = backend.model, backend.data
         body_ids = plant.body_ids

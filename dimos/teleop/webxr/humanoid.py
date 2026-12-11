@@ -37,6 +37,7 @@ class HumanoidWebXRConfig(VideoArmTeleopConfig):
     ] = "sonic"
     body_tracking_mode: BodyTrackingMode = "optional"
     input_timeout_s: float = 1.0
+    policy_switching: Literal["off", "stationary_hgpt"] = "off"
 
 
 class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
@@ -50,6 +51,16 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
     @rpc
     def get_teleop_help(self) -> str:
         """Return the controller instructions for this input backend."""
+        if self.config.policy_switching == "stationary_hgpt":
+            return (
+                "Simulation switching: read the active policy and transfer result in "
+                "ControlCoordinator.policy_handover_status. Only stationary unloaded SONIC to HGPT "
+                "is available; leave pose tracking and release drive before requesting it. "
+                "L3 enters/leaves three-point tracking. Left stick moves; right stick turns. "
+                "After switching to HGPT, driving leaves pose tracking; R3 selects walking and "
+                "L3 returns to three-point tracking. Walking with tracked hands is not qualified. "
+                "Grip + trigger controls grippers; A records; all four face buttons latch STOP."
+            )
         if self.config.policy.startswith("holosoma_global_"):
             return (
                 "Global simulation: L3 enters/leaves three-point tracking; look forward to calibrate. "

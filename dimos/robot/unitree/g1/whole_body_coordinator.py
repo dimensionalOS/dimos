@@ -18,14 +18,19 @@ from contextlib import suppress
 from dataclasses import dataclass, field, replace
 import threading
 import time
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import Annotated, Any, ClassVar, Protocol, runtime_checkable
+
+from reactivex.disposable import Disposable
 
 from dimos.control.contract.limits import limits
 from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
+from dimos.control.holosoma.root_pose import CaptureClock
 from dimos.control.task import ControlTask, CoordinatorState
 from dimos.core.core import rpc
+from dimos.core.introspection.module.info import ChoicesFrom
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -40,6 +45,7 @@ from dimos.robot.unitree.g1.policy_handover import (
     StationaryHandoverCandidate,
     screen_command,
 )
+from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 
@@ -71,7 +77,7 @@ class _StandbyPolicy:
 @dataclass(frozen=True)
 class _HandoverRequest:
     candidate: str
-    evidence: SimulatorHandoverEvidence
+    evidence: SimulatorHandoverEvidence | None
     source: WholeBodyPolicyTask
 
 
@@ -86,6 +92,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     g1_joint_state: In[JointState]
     g1_imu: In[Imu]
     g1_odom: In[Odometry]
+    g1_support_state: In[G1SupportState]
     g1_fault: In[String]
     body_tracking: In[BodyTrackingSnapshot]
     teleop_buttons: In[Buttons]
@@ -104,6 +111,75 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         self._handover_status: dict[str, Any] = {"state": "idle", "reason": None}
         self._active_policy_type: str | None = None
         self._effort_bounds: tuple[float, ...] = ()
+        self._support: G1SupportState | None = None
+        self._support_received = 0.0
+        self._support_clock = CaptureClock()
+        self._support_reason: str | None = (
+            "No measured simulator support; enable contact_rate_hz on the body"
+        )
+
+    def _connect_robots(self) -> None:
+        super()._connect_robots()
+        if self.config.standby_tasks:
+            self.register_disposable(
+                Disposable(self.g1_support_state.subscribe(self._observe_support))
+            )
+            self.register_disposable(
+                Disposable(self.g1_joint_state.subscribe(self._observe_capture))
+            )
+
+    def _observe_capture(self, message: JointState) -> None:
+        with self._intent_lock:
+            self._support_clock.observe(message.ts, time.perf_counter())
+
+    def _observe_support(self, message: G1SupportState) -> None:
+        with self._intent_lock:
+            if self.namespace and message.entity != self.namespace:
+                self._support_reason = "Support belongs to another simulated robot"
+                return
+            if self._support is not None and message.ts <= self._support.ts:
+                self._support_reason = "Support capture is duplicated or moved backwards"
+                return
+            self._support = message
+            self._support_received = time.perf_counter()
+            self._support_reason = message.reason
+
+    def _measured_evidence(self, state: CoordinatorState) -> SimulatorHandoverEvidence:
+        """Use measured contact/root capture age, never just delivery time."""
+        support = self._support
+        now = time.perf_counter()
+        if support is None:
+            raise ValueError(self._support_reason or "No measured simulator support")
+        if support.reason or support.root_height is None or self._support_reason:
+            raise ValueError(
+                self._support_reason or support.reason or "Standing height unavailable"
+            )
+        age = self._support_clock.age(support.ts, now)
+        if age is None or not 0 <= age <= MAX_EVIDENCE_AGE:
+            raise ValueError("Support/root capture is missing, stale or ahead of joint feedback")
+        if not 0 <= now - self._support_received <= MAX_EVIDENCE_AGE:
+            raise ValueError("Support/root delivery expired")
+        imu = state.sensors.readings["g1/imu"]
+        quaternion = tuple(imu[k] for k in ("qw", "qx", "qy", "qz"))
+        dot = abs(sum(a * b for a, b in zip(quaternion, support.quaternion_wxyz, strict=True)))
+        if dot < 0.99875:  # <=0.1rad orientation disagreement across capture instants.
+            raise ValueError("Measured support root and policy IMU orientations disagree")
+        reference = (
+            0.0,
+            0.0,
+            support.root_height,
+            *quaternion,
+            *(state.joints.joint_positions[n] for n in G1_JOINT_NAMES),
+        )
+        return SimulatorHandoverEvidence(
+            captured_at=now - age,
+            reference_qpos=reference,
+            root_height=support.root_height,
+            root_speed=support.root_speed,
+            left_support_n=support.left_support_n,
+            right_support_n=support.right_support_n,
+            nonfoot_contact_n=support.nonfoot_contact_n,
+        )
 
     def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
         task = super()._create_task_from_config(cfg)
@@ -182,13 +258,30 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                         task.stop()
             raise
 
-    def queue_simulator_handover(self, candidate: str, evidence: SimulatorHandoverEvidence) -> None:
-        """Queue measured simulator evidence for the next motor publication.
+    @rpc
+    def list_policy_choices(self) -> list[str]:
+        """Return preloaded destinations for the supported source policy."""
+        with self._intent_lock:
+            return list(self._standby) if self._active_policy_type == "g1_sonic_wbc" else []
 
-        Internal evaluator API, deliberately not an RPC: live support sensing
-        and operator boundary qualification are not yet available. No caller can
-        bypass the command/history/stop checks by selecting an ordinary RPC.
+    @rpc
+    def request_policy_switch(
+        self, candidate: Annotated[str, ChoicesFrom("list_policy_choices")]
+    ) -> bool:
+        """Request a stationary unloaded simulation transfer; inspect policy_handover_status.
+
+        The next publication validates measured support, root, history and the
+        complete destination command. Rejections leave the current owner active.
+        No hardware or loaded/moving transfer is qualified by this interface.
         """
+        self._queue_handover(candidate, None)
+        return True
+
+    def queue_simulator_handover(self, candidate: str, evidence: SimulatorHandoverEvidence) -> None:
+        """Internal isolated-evaluator API; operator RPCs cannot supply contact evidence."""
+        self._queue_handover(candidate, evidence)
+
+    def _queue_handover(self, candidate: str, evidence: SimulatorHandoverEvidence | None) -> None:
         with self._intent_lock, self._task_lock:
             if self._pending_handover is not None:
                 raise ValueError("A handover is already pending")
@@ -211,18 +304,44 @@ class G1WholeBodyCoordinator(ControlCoordinator):
 
     @rpc
     def policy_handover_status(self) -> dict[str, Any]:
-        """Report experimental transfer state; no live switch choice is advertised."""
+        """Report transfer state and the measured support capture age."""
         with self._intent_lock:
+            age = (
+                self._support_clock.age(self._support.ts, time.perf_counter())
+                if self._support
+                else None
+            )
             return {
                 **self._handover_status,
                 "active_policy": self._active_policy_type,
                 "standby": list(self._standby),
-                "scope": "stationary unloaded simulation qualification; no live contact source",
+                "support": {
+                    "capture_time_s": self._support.ts if self._support else None,
+                    "capture_age_ms": age * 1000 if age is not None else None,
+                    "reason": self._support_reason,
+                    "measurement_source": "simulator_truth",
+                },
+                "scope": "stationary unloaded simulation; only preloaded SONIC to HGPT",
             }
 
     def _dispatch(self, stream: str, msg: Any) -> None:
         with self._intent_lock:
-            self._cancel_handover(f"Operator input on {stream}")
+            # Neutral heartbeats and unselected tracking observations must not
+            # make the finite-choice RPC impossible to use from a connected XR
+            # session. Actual drive/buttons/joint intent still cancels it.
+            neutral = (
+                (isinstance(msg, Twist) and not any((*msg.linear, *msg.angular)))
+                or (isinstance(msg, Buttons) and msg.data == 0)
+                or stream
+                in {
+                    "head_pose",
+                    "left_cartesian_command",
+                    "right_cartesian_command",
+                    "body_tracking",
+                }
+            )
+            if not neutral:
+                self._cancel_handover(f"Operator input on {stream}")
             super()._dispatch(stream, msg)
 
     @rpc
@@ -264,6 +383,9 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         with self._intent_lock:
             self._cancel_handover("Runtime reset")
             self.control_history.clear("Runtime reset")
+            self._support = None
+            self._support_clock = CaptureClock()
+            self._support_reason = "Runtime reset; awaiting fresh support"
             return super().reset_runtime_state(reactivate)
 
     def _try_handover(self, robot: str, values: dict[str, float]) -> bool:
@@ -293,12 +415,19 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                     raise ValueError("Source has no computed state")
                 now = time.perf_counter()
                 frame = PublishedControlFrame.capture(state, values, now)
-                request.evidence.validate(frame, now)
+                evidence = request.evidence or self._measured_evidence(state)
+                evidence.validate(frame, now)
                 status = source.status()
+                if status.get("reference_source") in ("webxr", "stream"):
+                    raise ValueError(
+                        "Leave XR pose tracking or streamed motion before a stationary policy switch"
+                    )
+                if status.get("speed", 0) != 0:
+                    raise ValueError("Release drive input before a stationary policy switch")
                 if status.get("control_state") != "control" or status.get("dry_run"):
                     raise ValueError("Source must be armed and controlling")
                 primed = candidate.prepare_stationary_handover(
-                    self.control_history, list(request.evidence.reference_qpos), state.t_now
+                    self.control_history, list(evidence.reference_qpos), state.t_now
                 )
                 output = candidate.preview_stationary_handover(state)
                 incoming = {
@@ -319,7 +448,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 self._connections[robot].command_messages(incoming, time.time())
                 now = time.perf_counter()
                 candidate_frame = PublishedControlFrame.capture(state, incoming, now)
-                request.evidence.validate(candidate_frame, now)
+                evidence.validate(candidate_frame, now)
                 previous = self.control_history.recent(1, now)[-1]
                 metrics = screen_command(previous, candidate_frame, self._effort_bounds)
                 if not source.can_command() or self._estopped:
