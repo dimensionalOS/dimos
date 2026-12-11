@@ -24,6 +24,7 @@ import pytest
 
 # linux-aarch64 has no usd-core wheel, and every scene here is a USD layer.
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd")
 
 from dimos.sim2.mujoco.look import (
     agx,

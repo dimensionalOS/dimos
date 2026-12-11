@@ -158,6 +158,7 @@ def test_a_textured_material_shows_its_own_color_whatever_the_display_color(
     renders: None, tmp_path: Path
 ):
     pytest.importorskip("pxr")
+    pytest.importorskip("mujoco._usd")
     # OpenCV writes BGR, so this is the sRGB color (51, 153, 102).
     cv2.imwrite(str(tmp_path / "green.png"), np.full((4, 4, 3), (102, 153, 51), np.uint8))
     painted = "</world/painted"

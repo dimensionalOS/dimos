@@ -20,6 +20,9 @@ import uuid
 
 import pytest
 
+# Its hardware fixtures are described in USD.
+pytest.importorskip("pxr")
+
 from dimos.core.transport_factory import make_transport
 from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.hardware.test_hardware_files import _FOREARM, _HULL, _robot
