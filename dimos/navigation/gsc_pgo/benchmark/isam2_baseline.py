@@ -139,7 +139,7 @@ def main() -> None:
     commit_ts = [lat["commit"][1] for lat in a["closure_latency"]]
     assert len(odometry) == len(kf) and len(closures) == len(commit_ts)
     width = args.kernel_width or float(
-        np.sqrt(chi2.ppf(config.get("closure_gnc_inlier_probability", 0.95), POSE_DOF))
+        np.sqrt(chi2.ppf(config["closure_gnc_inlier_probability"], POSE_DOF))
     )
     kernel = (
         gtsam.noiseModel.mEstimator.Huber
