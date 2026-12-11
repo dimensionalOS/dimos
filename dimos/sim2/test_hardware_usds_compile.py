@@ -67,3 +67,15 @@ def test_a_lidar_s_frame_carries_no_geometry(usd: str) -> None:
     model = mujoco.MjSpec.from_file(str(_REPO / usd)).compile()
     (frame,) = [b for b in range(model.nbody) if model.body(b).name.endswith("/lidar_link")]
     assert model.body_geomnum[frame] == 0
+
+
+def test_the_m20_collides_only_with_its_collision_shapes() -> None:
+    # Its visual meshes colliding too (faceted wheels on the floor) turned it in place at zero command.
+    model = mujoco.MjSpec.from_file(str(_REPO / HARDWARE_USDS[0])).compile()
+    colliding_meshes = [
+        model.geom(g).name
+        for g in range(model.ngeom)
+        if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
+        and (model.geom_contype[g] or model.geom_conaffinity[g])
+    ]
+    assert colliding_meshes == []

@@ -132,6 +132,7 @@ def Xform "M20" (
             {
                 custom rel material:binding = </M20/Materials/default_material>
                 uniform int mjc:group = 2
+                bool physics:collisionEnabled = 0
                 uniform token mjc:inertia = "legacy"
                 float physics:density = 1000
                 uniform token subdivisionScheme = "none"
@@ -232,6 +233,7 @@ def Xform "M20" (
                 {
                     custom rel material:binding = </M20/Materials/default_material>
                     uniform int mjc:group = 2
+                    bool physics:collisionEnabled = 0
                     uniform token mjc:inertia = "legacy"
                     float physics:density = 1000
                     uniform token subdivisionScheme = "none"
@@ -324,6 +326,7 @@ def Xform "M20" (
                     {
                         custom rel material:binding = </M20/Materials/default_material>
                         uniform int mjc:group = 2
+                        bool physics:collisionEnabled = 0
                         uniform token mjc:inertia = "legacy"
                         float physics:density = 1000
                         uniform token subdivisionScheme = "none"
@@ -438,6 +441,7 @@ def Xform "M20" (
                         {
                             custom rel material:binding = </M20/Materials/default_material>
                             uniform int mjc:group = 2
+                            bool physics:collisionEnabled = 0
                             uniform token mjc:inertia = "legacy"
                             float physics:density = 1000
                             uniform token subdivisionScheme = "none"
@@ -552,6 +556,7 @@ def Xform "M20" (
                             {
                                 custom rel material:binding = </M20/Materials/default_material>
                                 uniform int mjc:group = 2
+                                bool physics:collisionEnabled = 0
                                 uniform token mjc:inertia = "legacy"
                                 float physics:density = 1000
                                 uniform token subdivisionScheme = "none"
@@ -646,6 +651,7 @@ def Xform "M20" (
                 {
                     custom rel material:binding = </M20/Materials/default_material>
                     uniform int mjc:group = 2
+                    bool physics:collisionEnabled = 0
                     uniform token mjc:inertia = "legacy"
                     float physics:density = 1000
                     uniform token subdivisionScheme = "none"
@@ -738,6 +744,7 @@ def Xform "M20" (
                     {
                         custom rel material:binding = </M20/Materials/default_material>
                         uniform int mjc:group = 2
+                        bool physics:collisionEnabled = 0
                         uniform token mjc:inertia = "legacy"
                         float physics:density = 1000
                         uniform token subdivisionScheme = "none"
@@ -852,6 +859,7 @@ def Xform "M20" (
                         {
                             custom rel material:binding = </M20/Materials/default_material>
                             uniform int mjc:group = 2
+                            bool physics:collisionEnabled = 0
                             uniform token mjc:inertia = "legacy"
                             float physics:density = 1000
                             uniform token subdivisionScheme = "none"
@@ -966,6 +974,7 @@ def Xform "M20" (
                             {
                                 custom rel material:binding = </M20/Materials/default_material>
                                 uniform int mjc:group = 2
+                                bool physics:collisionEnabled = 0
                                 uniform token mjc:inertia = "legacy"
                                 float physics:density = 1000
                                 uniform token subdivisionScheme = "none"
@@ -1060,6 +1069,7 @@ def Xform "M20" (
                 {
                     custom rel material:binding = </M20/Materials/default_material>
                     uniform int mjc:group = 2
+                    bool physics:collisionEnabled = 0
                     uniform token mjc:inertia = "legacy"
                     float physics:density = 1000
                     uniform token subdivisionScheme = "none"
@@ -1152,6 +1162,7 @@ def Xform "M20" (
                     {
                         custom rel material:binding = </M20/Materials/default_material>
                         uniform int mjc:group = 2
+                        bool physics:collisionEnabled = 0
                         uniform token mjc:inertia = "legacy"
                         float physics:density = 1000
                         uniform token subdivisionScheme = "none"
@@ -1266,6 +1277,7 @@ def Xform "M20" (
                         {
                             custom rel material:binding = </M20/Materials/default_material>
                             uniform int mjc:group = 2
+                            bool physics:collisionEnabled = 0
                             uniform token mjc:inertia = "legacy"
                             float physics:density = 1000
                             uniform token subdivisionScheme = "none"
@@ -1380,6 +1392,7 @@ def Xform "M20" (
                             {
                                 custom rel material:binding = </M20/Materials/default_material>
                                 uniform int mjc:group = 2
+                                bool physics:collisionEnabled = 0
                                 uniform token mjc:inertia = "legacy"
                                 float physics:density = 1000
                                 uniform token subdivisionScheme = "none"
@@ -1474,6 +1487,7 @@ def Xform "M20" (
                 {
                     custom rel material:binding = </M20/Materials/default_material>
                     uniform int mjc:group = 2
+                    bool physics:collisionEnabled = 0
                     uniform token mjc:inertia = "legacy"
                     float physics:density = 1000
                     uniform token subdivisionScheme = "none"
@@ -1566,6 +1580,7 @@ def Xform "M20" (
                     {
                         custom rel material:binding = </M20/Materials/default_material>
                         uniform int mjc:group = 2
+                        bool physics:collisionEnabled = 0
                         uniform token mjc:inertia = "legacy"
                         float physics:density = 1000
                         uniform token subdivisionScheme = "none"
@@ -1680,6 +1695,7 @@ def Xform "M20" (
                         {
                             custom rel material:binding = </M20/Materials/default_material>
                             uniform int mjc:group = 2
+                            bool physics:collisionEnabled = 0
                             uniform token mjc:inertia = "legacy"
                             float physics:density = 1000
                             uniform token subdivisionScheme = "none"
@@ -1794,6 +1810,7 @@ def Xform "M20" (
                             {
                                 custom rel material:binding = </M20/Materials/default_material>
                                 uniform int mjc:group = 2
+                                bool physics:collisionEnabled = 0
                                 uniform token mjc:inertia = "legacy"
                                 float physics:density = 1000
                                 uniform token subdivisionScheme = "none"
