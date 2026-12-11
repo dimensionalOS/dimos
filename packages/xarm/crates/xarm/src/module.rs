@@ -187,7 +187,9 @@ impl State {
     /// End the arm's thread, which stops the arm on its way out; the report threads end once it is gone.
     pub async fn stop(&mut self) {
         if let Some(commands) = self.commands.take() {
-            let _ = commands.send(Event::Stop);
+            if commands.send(Event::Stop).is_err() {
+                tracing::debug!("the xArm thread had already ended");
+            }
         }
         if let Some(thread) = self.thread.take() {
             match tokio::task::spawn_blocking(move || thread.join()).await {
@@ -209,7 +211,9 @@ fn forward<T: Send + 'static>(
     std::thread::spawn(move || {
         let ended = report::follow(stream, parse, |report| events.send(wrap(report)).is_ok());
         if let Err(err) = ended {
-            let _ = events.send(Event::Lost(err.to_string()));
+            if events.send(Event::Lost(err.to_string())).is_err() {
+                tracing::debug!(%err, "an xArm report stream ended after the arm's thread");
+            }
         }
     });
 }
