@@ -58,3 +58,8 @@ dimos run teleop-webxr-piper --piperconnection.can-port can0
 simulated Piper in MuJoCo with `dimos --simulation run ...`, with no CAN port, or on a mock Piper
 with `--choice arm=mock` instead of the CAN port. `coordinator-cartesian-ik-mock`
 runs Cartesian IK on a mock Piper.
+
+These blueprints drive the arm with its own position controller and its gripper.
+`PiperConnection` with `mit: true` drives it joint by joint in MIT mode instead,
+gravity compensated, with its calibration file applied, but without the gripper:
+these blueprints turn the gripper on, so they cannot switch to MIT mode.

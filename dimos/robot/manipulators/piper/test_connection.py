@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Tests for ``PiperConnection`` against a fake SDK, with no arm attached.
+"""Tests for ``PiperConnection`` in position mode against a fake SDK, with no arm attached.
 
 The fake stands in for piper_sdk's ``C_PiperInterface_V2`` where the module
 opens it and records what the module sends. Every port gets an in-process
@@ -33,8 +33,11 @@ import pytest
 from dimos.control.contract.limits import limits
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
-from dimos.robot.manipulators.piper import connection
-from dimos.robot.manipulators.piper.connection import PiperConfig, PiperConnection, PiperError
+from dimos.robot.manipulators.piper import arm, sdk as piper_sdk
+from dimos.robot.manipulators.piper.arm import PiperPositionArm
+from dimos.robot.manipulators.piper.config import PIPER_MIT
+from dimos.robot.manipulators.piper.connection import PiperConfig, PiperConnection
+from dimos.robot.manipulators.piper.sdk import PiperError
 from dimos.utils.testing.waiting import wait_until
 
 PORT = "can9"
@@ -214,13 +217,13 @@ class Rig:
 def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Rig]]:
     """Build a ``PiperConnection`` with its gripper on a fake SDK, start it,
     and stop every one at the end of the test."""
-    monkeypatch.setattr(connection, "_RESET_SETTLE_S", 0.0)
-    monkeypatch.setattr(connection, "_MOTORS_SETTLE_S", 0.0)
+    monkeypatch.setattr(piper_sdk, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(arm, "_POSITION_SETTLE_S", 0.0)
     made: list[Rig] = []
 
     def build(sdk: FakePiper | None = None) -> Rig:
         fake = sdk or FakePiper()
-        monkeypatch.setattr(connection, "_open_sdk", lambda port: fake)
+        monkeypatch.setattr(piper_sdk, "open_sdk", lambda port: fake)
         module = PiperConnection(
             can_port=PORT,
             gripper=True,
@@ -245,21 +248,32 @@ def test_start_resets_the_arm_turns_its_motors_on_and_sends_it_home(
     assert [name for name, _, _ in r.sdk.calls] == [
         "MotionCtrl_1",
         "EnablePiper",
-        "EnablePiper",
+        "MotionCtrl_2",
+        "JointCtrl",
         "MotionCtrl_2",
         "JointCtrl",
         "GripperCtrl",
         "GripperCtrl",
-        "JointCtrl",
         "MotionCtrl_2",
         "JointCtrl",
         "MotionCtrl_2",
     ]
     assert r.sdk.sent("MotionCtrl_1") == [(0x02, 0, 0)]
-    # Held where it is (again once it takes commands), then sent home (all joints at 0) at
-    # 30 %, then back to half speed.
+    # Held where it is at half speed (again once it takes commands), then sent home (all
+    # joints at 0) at 30 %, then back to half speed.
     assert r.sdk.sent("JointCtrl") == [(10_000, 0, 0, 0, 0, 0)] * 2 + [(0, 0, 0, 0, 0, 0)]
-    assert [args[2] for args in r.sdk.sent("MotionCtrl_2")] == [50, 30, 50]
+    assert [args[2] for args in r.sdk.sent("MotionCtrl_2")] == [50, 50, 30, 50]
+
+
+def test_an_arm_taking_commands_already_is_still_put_in_joint_mode_at_its_speed(
+    rig: Callable[..., Rig],
+) -> None:
+    sdk = FakePiper()
+    sdk.ctrl_mode, sdk.motors_on = CAN_CONTROL, True
+    r = rig(sdk)
+
+    assert r.sdk.sent("MotionCtrl_1") == []
+    assert r.sdk.sent("MotionCtrl_2")[0] == (CAN_CONTROL, 0x01, 50, 0x00)
     # Off with its errors cleared, then on, at the 30 mm it is at.
     assert [args[0::2] for args in r.sdk.sent("GripperCtrl")] == [(30_000, 0x02), (30_000, 0x01)]
     assert r.module.status().last_error is None
@@ -272,7 +286,7 @@ def test_joint_targets_go_out_in_thousandths_of_a_degree(rig: Callable[..., Rig]
     assert r.sdk.sent("JointCtrl")[-1] == (11_459, 0, 0, 0, 0, -5_730)
 
 
-def test_joint_state_names_each_joint_with_its_position_speed_and_torque(
+def test_joint_state_names_each_joint_with_its_position_speed_and_torque_then_the_gripper(
     rig: Callable[..., Rig],
 ) -> None:
     r = rig()
@@ -281,14 +295,15 @@ def test_joint_state_names_each_joint_with_its_position_speed_and_torque(
     r.sdk.efforts = [2_000, 0, 0, 0, 0, 0]
 
     def moved() -> list[JointState]:
-        return [m for m in r.readings() if len(m.name) == 6 and m.position[0] > 1.0]
+        return [m for m in r.readings() if m.position[0] > 1.0]
 
     wait_until(lambda: bool(moved()), timeout=2.0)
     msg = moved()[0]
-    assert msg.name == [f"arm/joint{i}" for i in range(1, 7)]
-    assert msg.position == pytest.approx([1.5708, -0.7854, 0, 0, 0, 0], abs=1e-4)
-    assert msg.velocity == pytest.approx([1.5, 0, 0, 0, 0, -0.25])
-    assert msg.effort == pytest.approx([2.0, 0, 0, 0, 0, 0])
+    assert msg.name == [*(f"arm/joint{i}" for i in range(1, 7)), "arm/gripper"]
+    # The gripper's gap in metres; it reports no speed or torque.
+    assert msg.position == pytest.approx([1.5708, -0.7854, 0, 0, 0, 0, 0.03], abs=1e-4)
+    assert msg.velocity == pytest.approx([1.5, 0, 0, 0, 0, -0.25, 0])
+    assert msg.effort == pytest.approx([2.0, 0, 0, 0, 0, 0, 0])
 
 
 def test_the_gripper_goes_out_as_its_gap_with_every_command(rig: Callable[..., Rig]) -> None:
@@ -308,14 +323,6 @@ def test_the_gripper_goes_out_as_its_gap_with_every_command(rig: Callable[..., R
     assert len(r.sdk.sent("JointCtrl")) == sent
 
 
-def test_the_gripper_is_read_in_metres_in_a_message_of_its_own(rig: Callable[..., Rig]) -> None:
-    r = rig()
-    wait_until(lambda: any(m.name == ["arm/gripper"] for m in r.readings()), timeout=2.0)
-    gripper = next(m for m in r.readings() if m.name == ["arm/gripper"])
-    assert gripper.position == pytest.approx([0.03])
-    assert gripper.velocity == gripper.effort == []
-
-
 def test_a_target_past_the_jump_guard_is_refused_and_nothing_reaches_the_sdk(
     rig: Callable[..., Rig],
 ) -> None:
@@ -324,7 +331,7 @@ def test_a_target_past_the_jump_guard_is_refused_and_nothing_reaches_the_sdk(
     # 3 rad/s for 0.1 s allows 0.3 rad from where joint 3 is (0).
     r.move(joint3=0.4, gripper=0.05)
     assert r.sdk.calls == before
-    assert "arm/joint3 told 0.400 rad" in r.last_error()
+    assert "joint3 told 0.400 rad" in r.last_error()
     r.move(joint3=0.3)
     assert r.sdk.sent("JointCtrl")[-1] == (0, 0, 17_189, 0, 0, 0)
 
@@ -341,6 +348,9 @@ def test_an_arm_stopped_outside_dimos_takes_no_command_until_its_errors_are_clea
     sent = len(r.sdk.sent("JointCtrl"))
     r.move(joint1=0.1)
     assert len(r.sdk.sent("JointCtrl")) == sent
+    # The arm still reports: its joint states go on while it has the fault.
+    count = len(r.readings())
+    wait_until(lambda: len(r.readings()) > count, timeout=2.0, interval=0.01)
 
     r.module.clear_errors()
     resets = len(r.sdk.sent("MotionCtrl_1"))
@@ -363,25 +373,49 @@ def test_teach_mode_stops_every_command(rig: Callable[..., Rig]) -> None:
     assert len(r.sdk.sent("JointCtrl")) == sent
 
 
-def test_a_silent_arm_is_not_reported_and_takes_no_joint_target(
-    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+def test_a_silent_arm_is_a_fault_that_takes_no_joint_target_and_is_left_holding(
+    rig: Callable[..., Rig],
 ) -> None:
     r = rig()
     wait_until(lambda: bool(r.readings()), timeout=2.0)
     r.sdk.silent = True
-    # Two status reads later, a reading started before the arm fell silent is done.
-    reads = r.sdk.status_reads
-    wait_until(lambda: r.sdk.status_reads >= reads + 2, timeout=2.0)
+    wait_until(lambda: "has sent no" in r.last_error(), timeout=2.0)
     count = len(r.readings())
-    real = time.monotonic
-    monkeypatch.setattr(time, "monotonic", lambda: real() + 1.0)
-    reads = r.sdk.status_reads
-    wait_until(lambda: r.sdk.status_reads >= reads + 2, timeout=2.0)
-    assert len(r.readings()) == count
     sent = len(r.sdk.sent("JointCtrl"))
-    with pytest.raises(PiperError, match="the joints were last read .* s ago"):
+    with pytest.raises(RuntimeError, match="feedback failed"):
         r.module.write({"arm/joint1/position": 0.1})
     assert len(r.sdk.sent("JointCtrl")) == sent
+    assert len(r.readings()) == count
+    # The arm's own controller keeps holding its last target: no emergency stop.
+    assert (0x01, 0, 0) not in r.sdk.sent("MotionCtrl_1")
+
+
+def test_a_joint_target_needs_a_reading_at_most_a_tenth_of_a_second_old(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(piper_sdk, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(arm, "_POSITION_SETTLE_S", 0.0)
+    sdk = FakePiper()
+    driver = PiperPositionArm(
+        PORT,
+        reach=[1.0] * 6,
+        speed_percent=50,
+        home=None,
+        gripper=False,
+        sdk_factory=lambda port: sdk,
+    )
+    driver.connect()
+    try:
+        driver.enable()
+        # Enabling reads the joints: a target right away needs no other reading.
+        driver.command({"joint1": 0.1})
+        assert sdk.sent("JointCtrl")[-1][0] == 5_730
+        real = time.monotonic
+        monkeypatch.setattr(time, "monotonic", lambda: real() + 1.0)
+        with pytest.raises(PiperError, match="the joints were last read .* s ago"):
+            driver.command({"joint1": 0.2})
+    finally:
+        driver.disable()
 
 
 def test_stopping_sends_the_arm_home_then_puts_it_in_its_emergency_stop(
@@ -400,23 +434,50 @@ def test_stopping_sends_the_arm_home_then_puts_it_in_its_emergency_stop(
 def test_a_failed_start_puts_the_arm_in_its_emergency_stop(
     rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def stuck(self: PiperConnection, home: list[float], timeout_s: float = 0.0) -> None:
+    tried: list[float] = []
+
+    def stuck(self: PiperPositionArm, home: list[float], timeout_s: float = 0.0) -> None:
+        tried.append(timeout_s)
         raise PiperError("the arm did not reach home")
 
-    monkeypatch.setattr(PiperConnection, "_go_home", stuck)
+    monkeypatch.setattr(PiperPositionArm, "_go_home", stuck)
     sdk = FakePiper()
     with pytest.raises(PiperError):
         rig(sdk)
     assert sdk.calls[-2:] == [("MotionCtrl_1", (0x01, 0, 0), {}), ("DisconnectPort", (), {})]
+    # Not sent toward home a second time on the way out.
+    assert len(tried) == 1
+
+
+def test_clearing_errors_clears_and_turns_on_the_gripper_again(rig: Callable[..., Rig]) -> None:
+    r = rig()
+    wait_until(lambda: bool(r.readings()), timeout=2.0)
+    r.sdk.ctrl_mode, r.sdk.motors_on = STANDBY, False
+    wait_until(lambda: "stopped outside DimOS" in r.last_error(), timeout=2.0)
+    before = len(r.sdk.sent("GripperCtrl"))
+
+    r.module.clear_errors()
+
+    # Off with its errors cleared, then on.
+    assert [args[2] for args in r.sdk.sent("GripperCtrl")[before:]] == [0x02, 0x01]
+
+
+def test_a_position_mode_piper_serves_its_module_config(rig: Callable[..., Rig]) -> None:
+    config = rig().module.get_config()
+    assert config["can_port"] == PORT
+    assert config["mit"] is False
 
 
 def test_a_home_outside_the_limits_is_refused_before_the_arm_is_touched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sdk = FakePiper()
-    monkeypatch.setattr(connection, "_open_sdk", lambda port: sdk)
+    monkeypatch.setattr(piper_sdk, "open_sdk", lambda port: sdk)
     module = PiperConnection(
-        can_port=PORT, home=(10.0, 0.0, 0.0, 0.0, 0.0, 0.0), model=piper_like_model(tmp_path)
+        can_port=PORT,
+        gripper=True,
+        home=(10.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        model=piper_like_model(tmp_path),
     )
     Rig(module, sdk)
     try:
@@ -444,3 +505,22 @@ def test_the_piper_urdf_drives_six_joints_and_the_gripper_but_not_its_fingers() 
         "arm/gripper/position",
     ]
     assert table["arm/gripper/position"].hi == pytest.approx(0.07)
+
+
+def test_options_of_the_other_mode_are_refused() -> None:
+    with pytest.raises(ValueError, match="gripper: position mode only"):
+        PiperConfig(can_port=PORT, mit=True, gripper=True)
+    with pytest.raises(ValueError, match="home, speed_percent: position mode only"):
+        PiperConfig(can_port=PORT, mit=True, speed_percent=20, home=None)
+    with pytest.raises(ValueError, match="config_writes needs MIT mode"):
+        PiperConfig(can_port=PORT, config_writes=True)
+    with pytest.raises(ValueError, match="a calibration file needs MIT mode"):
+        PiperConfig(can_port=PORT, calibration="/tmp/x.json")
+
+
+def test_each_mode_has_its_own_model_and_commands_the_arm_joints() -> None:
+    mit = PiperConfig(can_port=PORT, mit=True)
+    assert mit.model is PIPER_MIT.model
+    assert list(mit.joint_commands) == [f"joint{i}" for i in range(1, 7)]
+    gripper = PiperConfig(can_port=PORT, gripper=True)
+    assert list(gripper.joint_commands) == [*(f"joint{i}" for i in range(1, 7)), "gripper"]
