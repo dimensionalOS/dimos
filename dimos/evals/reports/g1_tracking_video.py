@@ -65,7 +65,8 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                 mujoco.mj_forward(model, data)
                 renderer.update_scene(data, camera=camera)
                 # Pink markers are requested wrist positions in the recorded world frame.
-                reference = row["reference_keypoints"]
+                walking = row.get("reference_mode") == "walk"
+                reference = None if walking else row["reference_keypoints"]
                 for position in reference[4:6] if reference is not None else ():
                     geom = renderer.scene.geoms[renderer.scene.ngeom]
                     mujoco.mjv_initGeom(
@@ -80,7 +81,7 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                 pixels = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
                 cv2.putText(
                     pixels,
-                    f"{manifest['policy']} / {manifest.get('reference_mode', 'dense')} "
+                    f"{manifest['policy']} / {row.get('reference_mode', manifest.get('reference_mode', 'dense'))} "
                     f"t={row['sim_time']:.2f}s",
                     (12, 24),
                     cv2.FONT_HERSHEY_SIMPLEX,
@@ -90,7 +91,9 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                 )
                 cv2.putText(
                     pixels,
-                    "Saved-state replay; pink = wrist targets",
+                    "Saved-state replay; walking velocity reference"
+                    if walking
+                    else "Saved-state replay; pink = wrist targets",
                     (12, 46),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.45,
