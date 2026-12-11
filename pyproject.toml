@@ -536,7 +536,7 @@ lint = [
 tests-self-hosted = [
     {include-group = "tests"},
     "dimos[manipulation,misc,unitree,yolo]",
-    # go2 dds store tests decode mcap (pure-Python).
+    # go2 dds store tests decode mcap (pure-Python) without a live DDS link.
     "mcap>=1.2.0",
     # Needed to compile the in-tree extensions.
     "pybind11>=2.12",
@@ -544,6 +544,13 @@ tests-self-hosted = [
     # Needed for ROS Lyrical's generated message modules
     "empy>=4",
     "lark>=1.1.1",
+]
+# Adds cyclonedds, which builds from sdist against the CycloneDDS C lib. Only the
+# ros-dev container provides that lib (CYCLONEDDS_HOME); the host-run jobs (macOS
+# leg, self-hosted-large-tests) stay on `tests-self-hosted`.
+tests-self-hosted-dds = [
+    {include-group = "tests-self-hosted"},
+    "dimos[unitree-dds]",
 ]
 docs = [
     "mkdocstrings[python]==1.0.7",
