@@ -79,10 +79,11 @@ def render(trajectory_path: Path, output: Path) -> None:
                 pixels = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
                 cv2.putText(
                     pixels,
-                    f"{manifest['policy']}  t={row['sim_time']:.2f}s",
+                    f"{manifest['policy']} / {manifest.get('reference_mode', 'dense')} "
+                    f"t={row['sim_time']:.2f}s",
                     (12, 24),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55,
+                    0.45,
                     (255, 255, 255),
                     1,
                 )
@@ -106,6 +107,7 @@ def render(trajectory_path: Path, output: Path) -> None:
                 "frames": count,
                 "fps": 25,
                 "kind": "saved-state review, not live cameras or task success",
+                "reference_mode": manifest.get("reference_mode", "dense"),
                 "renderer": "MuJoCo classic with display-only light normalization; some material textures differ from Filament",
             },
             indent=2,

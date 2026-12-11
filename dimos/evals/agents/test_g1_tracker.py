@@ -25,7 +25,8 @@ if importlib.util.find_spec("holosoma_inference") is None:
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
-from dimos.evals.agents.g1_tracker import State, read_state
+from dimos.evals.agents.g1_tracker import State, TrackerSubject, read_state
+from dimos.evals.environments.g1_tracking import TrackingEnvironment
 
 
 def test_root_velocity_is_at_pelvis_origin_and_gyro_uses_link_axes():
@@ -71,3 +72,13 @@ def test_coordinator_odometry_uses_child_frame_twist_not_native_world_velocity()
         atol=1e-14,
     )
     assert (message.ts, message.frame_id, message.child_frame_id) == (12.0, "episode", "pelvis")
+
+
+@pytest.mark.parametrize("policy", ["sonic", "humanoid_gpt", "holosoma_local"])
+def test_sparse_comparison_rejects_unsupported_policy_before_environment_start(policy):
+    environment = TrackingEnvironment()
+    try:
+        with pytest.raises(ValueError, match="require a Holosoma Global subject"):
+            TrackerSubject(policy=policy, reference_mode="three_point").preflight(environment)
+    finally:
+        environment.stop()

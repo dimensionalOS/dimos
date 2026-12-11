@@ -41,3 +41,30 @@ def test_infrastructure_failure_remains_a_failed_trial(tmp_path):
         json.loads((tmp_path / "report/results.json").read_text())[0]["error"]
         == "model checksum mismatch"
     )
+
+
+def test_dense_and_sparse_runs_are_not_pooled_into_one_policy_score(tmp_path):
+    rows = [
+        {
+            "suite": "matched",
+            "policy": "holosoma_global_mocap",
+            "reference_mode": mode,
+            "case": "seed0",
+            "passed": passed,
+            "error": "",
+            "manifest": {"config": {"root_delay_frames": 0}},
+            "metrics": {
+                "root_rmse_m": 0.02,
+                "wrist_rmse_m": 0.03,
+                "peak_joint_velocity_rad_s": 1.0,
+            },
+        }
+        for mode, passed in [("dense", True), ("three_point", False)]
+    ]
+
+    write_report(rows, tmp_path / "report")
+
+    text = (tmp_path / "report/README.md").read_text()
+    assert "holosoma_global_mocap / dense / 0 frames | 1/1" in text
+    assert "holosoma_global_mocap / three_point / 0 frames | 0/1" in text
+    assert "1/2" not in text

@@ -26,7 +26,7 @@ if importlib.util.find_spec("holosoma_inference") is None:
 pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
-from dimos.control.holosoma.policy import JOINT_NAMES
+from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.evals.environments import g1_tracking as tracking
 from dimos.evals.types import Outcome
@@ -74,6 +74,27 @@ def test_changed_reference_bytes_are_rejected(motion):
     path.write_bytes(b"not the pinned reference")
     with pytest.raises(ValueError, match="checksum"):
         tracking.DenseMotion.load(path, np.zeros(3))
+
+
+def test_sparse_window_preserves_native_body_order_and_holds_terminal_targets(tmp_path):
+    positions = np.arange(3 * 6 * 3, dtype=float).reshape(3, 6, 3)
+    rotations = Rotation.from_euler("z", np.arange(18)[:, None] * 0.1).as_quat(scalar_first=True)
+    motion = tracking.DenseMotion(
+        path=tmp_path / "unused.npz",
+        joints=np.zeros((3, 29)),
+        velocities=np.zeros((3, 29)),
+        positions=positions[:, ::-1].copy(),
+        orientations=rotations.reshape(3, 6, 4)[:, ::-1].copy(),
+        body_names=KEYPOINT_NAMES[::-1],
+    )
+
+    window = motion.three_point(1, [0, 1, 10])
+
+    assert window.mode == "three_point"
+    np.testing.assert_array_equal(window.positions, positions[[1, 2, 2]])
+    np.testing.assert_array_equal(window.orientations, rotations.reshape(3, 6, 4)[[1, 2, 2]])
+    window.positions[:] = 0
+    np.testing.assert_array_equal(motion.positions, positions[:, ::-1])
 
 
 @pytest.fixture

@@ -28,6 +28,7 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma import models as holosoma_models
+from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.policy import (
     JOINT_NAMES,
     KEYPOINT_NAMES,
@@ -59,10 +60,20 @@ from dimos.sim2.sim import JointCommand
 PolicyName = Literal[
     "sonic", "humanoid_gpt", "holosoma_local", "holosoma_global_mocap", "holosoma_global_superodom"
 ]
+ReferenceMode = Literal["dense", "three_point"]
 
 
 class TrackerSubjectConfig(SubjectConfig):
     policy: PolicyName = "holosoma_local"
+    reference_mode: ReferenceMode = "dense"
+
+
+def validate_reference_mode(policy: PolicyName, mode: ReferenceMode) -> None:
+    if mode == "three_point" and policy not in (
+        "holosoma_global_mocap",
+        "holosoma_global_superodom",
+    ):
+        raise ValueError("Matched three-point references require a Holosoma Global subject")
 
 
 @dataclass(frozen=True)
@@ -125,7 +136,10 @@ class Policy:
     manifest: dict[str, Any]
 
 
-def load_policy(name: PolicyName, env: TrackingRun) -> Policy:
+def load_policy(
+    name: PolicyName, env: TrackingRun, *, reference_mode: ReferenceMode = "dense"
+) -> Policy:
+    validate_reference_mode(name, reference_mode)
     motion = env.motion
     zeros = np.zeros(29)
     if name.startswith("holosoma_"):
@@ -142,9 +156,15 @@ def load_policy(name: PolicyName, env: TrackingRun) -> Policy:
             fps=50.0,
             anchor_pos_w=motion.positions[:, anchor].copy() if variant != "local" else None,
         )
+        kinematics = KeypointKinematics() if reference_mode == "three_point" else None
 
         def holosoma_step(frame: int, state: State, root: State) -> MotorTargets:
-            tracker.set_reference(reference, frame)
+            sparse = (
+                motion.three_point(frame, tracker.native.lookahead_offsets)
+                if kinematics is not None
+                else None
+            )
+            tracker.set_reference(reference, frame, sparse=sparse)
             return tracker.step(
                 state.q,
                 state.dq,
@@ -152,6 +172,9 @@ def load_policy(name: PolicyName, env: TrackingRun) -> Policy:
                 state.gyro,
                 elapsed_seconds=frame * 0.02,
                 root=RootState(root.position, root.velocity) if variant != "local" else None,
+                keypoints=kinematics.world(state.q, root.position, root.quat)
+                if kinematics is not None
+                else None,
             )
 
         return Policy(
@@ -162,6 +185,7 @@ def load_policy(name: PolicyName, env: TrackingRun) -> Policy:
                 "models": {str(path): sha256(path)},
                 "history": "repeat_first_valid_obs" if variant == "local" else "zero_pad",
                 "reference_velocity": tracker.contract.reference_joint_velocity,
+                "reference_mode": reference_mode,
             },
         )
     if name == "humanoid_gpt":
@@ -250,6 +274,7 @@ class TrackerSubject(EvalSubject):
     config: TrackerSubjectConfig
 
     def preflight(self, environment: Environment) -> None:
+        validate_reference_mode(self.config.policy, self.config.reference_mode)
         if not isinstance(environment, TrackingEnvironment):
             raise TypeError("TrackerSubject requires the isolated tracking environment")
         if environment.config.root_delay_frames and self.config.policy not in (
@@ -267,10 +292,15 @@ class TrackerSubject(EvalSubject):
         steps = round(0.02 / model.opt.timestep)
         if not np.isclose(steps * model.opt.timestep, 0.02):
             raise ValueError("Physics timestep must divide the policy interval")
-        policy = load_policy(self.config.policy, env)
+        policy = load_policy(self.config.policy, env, reference_mode=self.config.reference_mode)
         try:
             manifest = json.loads(env.artifacts["manifest"].read_text())
             manifest.update(policy.manifest)
+            manifest["reference_mode"] = self.config.reference_mode
+            manifest["track"] = (
+                f"matched robot-motion fidelity with {self.config.reference_mode} input; "
+                "not live controls/cameras or tote success"
+            )
             env.artifacts["manifest"].write_text(json.dumps(manifest, indent=2) + "\n")
             trace = env.store.stream("tracking", dict, codec="pickle")
             rows, history = [], []
@@ -364,6 +394,7 @@ class TrackerSubject(EvalSubject):
                 raise RuntimeError("No evaluated frames")
             metrics = {
                 "policy": self.config.policy,
+                "reference_mode": self.config.reference_mode,
                 "failure": failure,
                 "frames": len(rows),
                 "required_frames": env.settings.frames,

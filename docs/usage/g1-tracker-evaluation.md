@@ -40,6 +40,21 @@ Both Global configurations receive simulator-truth root state. Selecting the
 SuperOdom checkpoint does not run an estimated localization source in this suite.
 The public upstream motion is not asserted to be held out from policy training.
 
+For a controlled dense-versus-sparse comparison of either Holosoma Global model,
+repeat this same suite with `--set reference_mode=three_point`. The subject reduces
+the pinned robot motion to wrist/torso targets with the native visibility mask
+and lookahead. Measured keypoints use encoder FK and the same sampled root pose
+as inference, including root-delay cases. Dense remains the default; SONIC, HGPT
+and Local reject this comparison mode before physics starts. This does not add a
+teleoperation mode to those policies or treat the recorded torso as headset data.
+
+The original coarse gates remain unchanged, including joint error to the full
+motion. Inspect all metrics: three targets do not uniquely specify every joint.
+Reports group dense and three-point trials separately, so a change of input
+information cannot silently alter a policy's aggregate score. This experiment
+isolates sparse tracking on the same recorded motion; it does not prove that
+hand-authored world trajectories are feasible or qualify a tote grasp.
+
 Each policy retains its own trained gains/history. HGPT consumes matched dense
 poses without its clip low-pass filter; SONIC uses joint-based encoder mode 0;
 Holosoma uses its dense reference interface. Reference headings and XY origins are
@@ -167,3 +182,26 @@ completion **does not claim physical arrival or manipulation success**. Qualify
 contact, grasp, lift and placement from the physical observations above. The
 world-reference path is simulation-only with the rest of the Holosoma integration;
 it does not establish hardware or browser/headset acceptance.
+
+## Stage arrival acceptance
+
+`dimos.evals.environments.lib.arrival` provides an in-process physical arrival
+gate for staged evaluations. Configure `ArrivalObserver` with the exact body
+names and fixed world endpoint poses in WXYZ order. After forward dynamics,
+feed its samples to `ArrivalGate.update`, along with whether the policy's finite
+reference has finished. Advance the task only on `arrived`; end the case on
+`failed`. Record the samples and gate results in mem2 beside state and commands.
+
+`ArrivalLimits` requires explicit position, angle, linear/angular speed, dwell,
+and timeout settings. Each new stage owns a new gate and a fixed deadline.
+Both wrists must satisfy all bounds throughout the dwell; crossing the target
+at speed does not qualify. Observation gaps restart the dwell, invalid clocks
+or measurements fail the stage, and timeout remains latched. Reference timeline
+completion alone cannot trigger closing or lifting. Arrival establishes neither
+contact nor grasp; those require their own physical evidence before proceeding.
+
+The initial isolated tote reach diagnostic declares 0.015 m position error,
+0.1 rad orientation error, speeds below 0.03 m/s and 0.1 rad/s, and a continuous
+0.2 s dwell. Its 6 s reference has an 8 s total arrival deadline and a maximum
+0.04 s observation gap. These are exploratory task settings recorded before the
+gated run, not validated hardware tolerances or a relaxation of placement limits.

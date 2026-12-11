@@ -36,6 +36,7 @@ def read_runs(paths: Sequence[Path]) -> list[dict[str, Any]]:
                 "suite": run["source"]["value"],
                 "case": result["case_id"],
                 "policy": run["agent"]["kwargs"]["policy"],
+                "reference_mode": run["agent"]["kwargs"].get("reference_mode", "dense"),
                 "passed": result["passed"],
                 "error": result["error"],
                 "metrics": {},
@@ -57,9 +58,10 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
     groups = defaultdict(list)
     for row in rows:
         delay = row["manifest"].get("config", {}).get("root_delay_frames", "unknown")
-        groups[(row["suite"], row["policy"], delay)].append(row)
+        mode = row.get("reference_mode", "dense")
+        groups[(row["suite"], row["policy"], mode, delay)].append(row)
     lines = [
-        "# Matched dense G1 reference comparison",
+        "# Matched G1 motion-reference comparison",
         "",
         "Offline physics; no live camera, operator, tote-contact or real-time acceptance. "
         "All policies use the same Model15/Dex apartment plant, reference and seeds, "
@@ -71,13 +73,13 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
         "The JSON retains every trial, error, threshold, model/plant hash and artifact path. "
         "Pass/fail is copied from the original evaluator, never recomputed to fit results.",
         "",
-        "| Suite / policy / root delay | Passed | Joint RMSE (rad) | Root RMSE (m) | "
+        "| Suite / policy / input / root delay | Passed | Joint RMSE (rad) | Root RMSE (m) | "
         "World wrist RMSE (m) | Pelvis-relative wrist RMSE (m) | Peak joint speed (rad/s) |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     labels, roots, wrists, errors = [], [], [], []
-    for (suite, policy, delay), cases in sorted(groups.items()):
-        label = f"{suite.rsplit('.', 1)[-1]} / {policy} / {delay} frames"
+    for (suite, policy, mode, delay), cases in sorted(groups.items()):
+        label = f"{suite.rsplit('.', 1)[-1]} / {policy} / {mode} / {delay} frames"
         metrics = [case["metrics"] for case in cases if case["metrics"]]
         passed = sum(case["passed"] for case in cases)
         values = []
@@ -89,7 +91,7 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
         for case in cases:
             if case["error"]:
                 errors.append(f"Infrastructure error in `{case['case']}`: {case['error']}")
-        labels.append(f"{policy}\n{suite.rsplit('.', 1)[-1]}, delay={delay}")
+        labels.append(f"{policy}, {mode}\n{suite.rsplit('.', 1)[-1]}, delay={delay}")
         roots.append(float(np.mean([m["root_rmse_m"] for m in metrics])) if metrics else np.nan)
         wrists.append(float(np.mean([m["wrist_rmse_m"] for m in metrics])) if metrics else np.nan)
     (output / "README.md").write_text("\n".join([*lines, "", *errors]) + "\n")

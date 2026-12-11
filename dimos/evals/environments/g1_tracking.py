@@ -36,7 +36,7 @@ import requests
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import CACHE_DIR, STATE_DIR
-from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
+from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES, SparseReference
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.types import Outcome, RunningEnvironment
@@ -140,6 +140,23 @@ class DenseMotion:
                 self.positions[frame, pelvis], self.orientations[frame, pelvis], self.joints[frame]
             ],
             dtype=np.float64,
+        )
+
+    def three_point(self, frame: int, offsets: Sequence[int]) -> SparseReference:
+        """The same reference, reduced to native wrist/torso visibility.
+
+        Preserve native lookahead order and hold the final pose past the motion
+        end. Pelvis/feet arrays are present but masked by the native mode.
+        These targets come from the recorded robot motion, not invented XR data.
+        """
+        if frame < 0 or len(offsets) == 0 or any(offset < 0 for offset in offsets):
+            raise ValueError("Sparse motion requires nonnegative frames and a lookahead")
+        indices = np.minimum(frame + np.asarray(offsets), len(self.joints) - 1)
+        bodies = [self.body_names.index(name) for name in KEYPOINT_NAMES]
+        return SparseReference(
+            "three_point",
+            self.positions[indices][:, bodies].copy(),
+            self.orientations[indices][:, bodies].copy(),
         )
 
 
