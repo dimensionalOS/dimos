@@ -42,6 +42,26 @@ X5_JOINT_SPEED_RAD_S = 2.0
 # Midway between the open fingers, RoboDojo's ``gripper_bias`` out from link6 along its x:
 # z along the approach, y the direction the fingers close along.
 X5_GRASP_FRAME_OFFSET_M = 0.145
+# The gripper for GraspGenX, in its convention (approach along +z, jaws closing along x),
+# with the origin on link6. Measured off RoboDojo's finger meshes (link7, link8): the gap
+# between the open fingers, 0.0888 m wide and 0.030 m thick, from link6's front face
+# (0.084 m) to the fingertips (0.1576 m). Each finger travels 0.044 m, so half open is
+# 0.0448 m. Not yet checked with the model on a RoboDojo scene.
+X5_GRIPPER_SWEEP_VOLUME = {
+    "extents_open": (0.0888, 0.030, 0.0736),
+    "offset_open": (0.0, 0.0, 0.1208),
+    "extents_half_open": (0.0448, 0.030, 0.0736),
+    "offset_half_open": (0.0, 0.0, 0.1208),
+    "fingertip_depth": 0.1576,
+}
+# GraspGenX's frame -> ``grasp_frame``: out along the approach, plus the quarter turn that
+# takes GraspGenX's x, the closing axis, onto grasp_frame's y.
+X5_GRASP_FRAME_TO_TCP = (
+    (0.0, 1.0, 0.0, 0.0),
+    (-1.0, 0.0, 0.0, 0.0),
+    (0.0, 0.0, 1.0, X5_GRASP_FRAME_OFFSET_M),
+    (0.0, 0.0, 0.0, 1.0),
+)
 
 DUAL_X5_SIDES = ("left", "right")
 # RoboDojo's env_cfg/robot/dual_x5.yml: each arm's root in its world, both turned a quarter

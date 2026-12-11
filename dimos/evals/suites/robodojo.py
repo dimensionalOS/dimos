@@ -51,12 +51,10 @@ TASKS = Path(__file__).with_name("robodojo_tasks.json")
 BLUEPRINT = ["dual-x5-robodojo-sim"]
 PROMPT = (
     "Do the task in the `task` file. You control two ARX X5 arms, left and right, each with "
-    "a parallel gripper, and a fixed RGB-D camera above the table. Find objects with the "
-    "localize module, get grasps for an object's point cloud from the grasp module, and move "
-    "the arms and grippers through the manipulation module. The benchmark ends the episode "
-    "after a fixed number of control steps, 25 for each second the arms move; the time you "
-    "spend thinking does not count. Use only the camera and these modules. Do not read "
-    "RoboDojo's files or results, the recordings (memory.db), or any files under data/."
+    "a parallel gripper, and a fixed RGB-D camera above the table. The benchmark ends the "
+    "episode after a fixed number of control steps, 25 for each second the arms move; the "
+    "time you spend thinking does not count. Do not read RoboDojo's files or results, the "
+    "recordings (memory.db), or any files under data/."
 )
 AGENT_S = 1200.0
 STARTUP_S = 600.0

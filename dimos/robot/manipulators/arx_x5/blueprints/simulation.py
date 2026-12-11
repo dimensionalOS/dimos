@@ -31,6 +31,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.core.module import ModuleBase
 from dimos.core.stream import In, Out
+from dimos.manipulation.grasping.grasp_gen_x.module import GraspGenXModule
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
@@ -40,6 +41,8 @@ from dimos.robot.manipulators.arx_x5.config import (
     DUAL_X5_ARM_JOINTS,
     DUAL_X5_GRIPPER_TASKS,
     DUAL_X5_SIDES,
+    X5_GRASP_FRAME_TO_TCP,
+    X5_GRIPPER_SWEEP_VOLUME,
     dual_x5_coordinator_connection,
     dual_x5_model_config,
 )
@@ -111,6 +114,10 @@ dual_x5_robodojo_sim = autoconnect(
     ),
     # Grasps from an object's point cloud, e.g. ManipulationLocalize.get_pointcloud.
     HeuristicGraspModule.blueprint(),
+    # The same, from a learned model: grasps from any direction, for either arm's gripper.
+    GraspGenXModule.blueprint(
+        gripper=X5_GRIPPER_SWEEP_VOLUME, grasp_frame_to_tcp=X5_GRASP_FRAME_TO_TCP
+    ),
     RoboDojoSimModule.blueprint(),
     # RoboDojo's head camera is fixed, so every sighting comes from one view.
     ManipulationLocalize.blueprint(world_frame="world", params=LocalizeParams(min_views=1)),

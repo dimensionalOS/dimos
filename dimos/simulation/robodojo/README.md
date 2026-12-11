@@ -113,7 +113,8 @@ The agent never gets the results file.
   layouts per task.
 - Three tasks add a third arm that RoboDojo drives itself (`make_kong`, `play_tic_tac_toe`,
   `imitate_sorting_sequence`); dimos does not model it.
-- No learned grasps yet: `HeuristicGraspModule` only.
+- Learned grasps (`GraspGenXModule`) are in the blueprint, with the gripper measured off
+  RoboDojo's finger meshes. Not yet run on a RoboDojo scene.
 
 ## Run a case
 
