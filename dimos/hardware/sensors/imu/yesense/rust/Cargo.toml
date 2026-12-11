@@ -17,15 +17,13 @@ path = "src/bin/yesense_imu.rs"
 path = "dimos_yesense_imu::module::YesenseImu"
 python = "dimos.hardware.sensors.imu.yesense.module:YesenseImu"
 
-[package.metadata.dimos.module.yesense_imu.inputs]
-tf = "tf2_msgs.TFMessage"
-
 [package.metadata.dimos.module.yesense_imu.outputs]
 imu = "sensor_msgs.Imu"
 imu_rpy = "geometry_msgs.Vector3"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3fbaff32c5dfe4f9eba1a892fccf4b849677d95" }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 yesense-imu = "0.2.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

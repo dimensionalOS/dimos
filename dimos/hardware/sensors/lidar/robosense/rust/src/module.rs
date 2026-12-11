@@ -15,8 +15,7 @@
 //! RoboSense Airy native module: one raw PointCloud2 per sweep (x, y, z, intensity, offset_time, ring) and its IMU.
 
 use crate::watchdog::{self, HttpReboot, Policy, PowerCycle};
-use dimos_module::nalgebra::{Isometry3, Translation3, UnitQuaternion};
-use dimos_module::{native_config, Builder, Module, Output, Tf, Transform};
+use dimos_module::{native_config, Builder, Frames, Module, ModuleTrait, Output};
 use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
 use lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
 use lcm_msgs::std_msgs::{Header, Time};
@@ -58,14 +57,7 @@ pub struct Config {
     difop_port: u16,
     imu_port: u16,
     enable_imu: bool,
-    frame_id: String,
-    imu_frame_id: String,
     imu_in_lidar_frame: bool,
-    /// The frame the lidar is mounted on; null publishes no mount transform.
-    mount_parent_frame_id: Nullable<String>,
-    /// The lidar's position and roll, pitch, yaw in the mount parent.
-    mount_xyz: [f64; 3],
-    mount_rpy: [f64; 3],
     #[validate(range(min = 0.0))]
     min_distance: f32,
     #[validate(range(min = 0.0))]
@@ -104,12 +96,12 @@ pub struct Config {
     /// After the last reboot: seconds before the first power cycle, doubling each one.
     #[validate(range(min = 0.0))]
     power_cycle_backoff_s: f64,
-    /// Power cycles ("<frame_id> cycle" on lidar_command) per outage once the reboots are spent; 0 = none.
+    /// Power cycles ("<lidar frame id> cycle" on lidar_command) per outage once the reboots are spent; 0 = none.
     power_cycle_max_attempts: u32,
 }
 
 impl Config {
-    fn sensor_config(&self) -> Result<SensorConfig, String> {
+    fn sensor_config(&self, frame_id: &str) -> Result<SensorConfig, String> {
         let address = |name: &str, value: &str| {
             value
                 .parse::<Ipv4Addr>()
@@ -132,7 +124,7 @@ impl Config {
             msop_port: self.msop_port,
             difop_port: self.difop_port,
             imu_port: self.enable_imu.then_some(self.imu_port),
-            frame_id: self.frame_id.clone(),
+            frame_id: frame_id.to_string(),
             decoder: DecoderConfig {
                 min_distance: self.min_distance,
                 max_distance: self.max_distance,
@@ -181,9 +173,10 @@ impl PowerCycle for PublishPowerCycle {
 pub struct Airy {
     lidar: Output<PointCloud2>,
     imu: Output<Imu>,
-    /// "<frame_id> cycle" when the no-scan watchdog wants the lidar's power cycled.
+    /// "<lidar frame id> cycle" when the no-scan watchdog wants the lidar's power cycled.
     lidar_command: Output<lcm_msgs::std_msgs::String>,
-    tf: Tf,
+    /// Its USD's frame ids by role: lidar_link and imu_link.
+    frames: Frames,
     config: Config,
     stopper: Option<StopHandle>,
     ended: std::sync::Arc<tokio::sync::Notify>,
@@ -198,12 +191,17 @@ const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
 impl Module for Airy {
     type Config = Config;
 
+    const TRAITS: &'static [ModuleTrait] = &[
+        dimos_module::tf::TF_MODULE,
+        dimos_hardware_loader::HARDWARE_MODULE,
+    ];
+
     fn build(builder: &mut Builder, config: Config) -> Self {
         Airy {
             lidar: builder.output("lidar", PointCloud2::encode),
             imu: builder.output("imu", Imu::encode),
             lidar_command: builder.output("lidar_command", lcm_msgs::std_msgs::String::encode),
-            tf: builder.tf(),
+            frames: builder.frames(),
             config,
             stopper: None,
             ended: Default::default(),
@@ -228,9 +226,11 @@ impl Module for Airy {
 impl Airy {
     async fn start(&mut self) {
         pin_to(&self.config.cpus);
+        let lidar_frame = self.frames["lidar_link"].to_string();
+        let imu_frame = self.frames["imu_link"].to_string();
         let sensor_config = self
             .config
-            .sensor_config()
+            .sensor_config(&lidar_frame)
             .unwrap_or_else(|err| fatal(&err));
         let mut sensor = Sensor::open(sensor_config)
             .unwrap_or_else(|err| fatal(&format!("failed to open the Airy's sockets: {err}")));
@@ -240,55 +240,27 @@ impl Airy {
                 .unwrap_or_else(|err| fatal(&format!("no stop handle for the Airy: {err}"))),
         );
         tracing::info!(group = ?self.config.group.0, host_ip = ?self.config.host_ip.0, lidar_ip = ?self.config.lidar_ip.0, msop = self.config.msop_port,
-            frame_id = %self.config.frame_id, "airy listening");
+            frame_id = %lidar_frame, "airy listening");
         self.start_watchdog(sensor.stats_handle());
         let handle = Handle::current();
         let imu_rx = sensor.take_imu();
-        // set once a sweep has carried the mount; until then the IMU samples carry it
-        let swept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
-            let (imu, tf, config, swept, handle) = (
-                self.imu.clone(),
-                self.tf.clone(),
-                self.config.clone(),
-                swept.clone(),
-                handle.clone(),
-            );
+            let (imu, handle) = (self.imu.clone(), handle.clone());
             self.threads.push(std::thread::spawn(move || {
                 for sample in imu_rx.iter() {
-                    // a lidar sending IMU but no sweeps (laser fault) still needs its mount, or its IMU can't be placed
-                    if let Some(mount) =
-                        imu_mount(&config, swept.load(Ordering::Relaxed), sample.timestamp)
-                    {
-                        if let Err(error) = handle.block_on(tf.publish(&[mount])) {
-                            tracing::warn!(%error, "cannot publish the mount transform");
-                        }
-                    }
                     if let Err(error) =
-                        handle.block_on(imu.publish(&imu_message(&config.imu_frame_id, &sample)))
+                        handle.block_on(imu.publish(&imu_message(&imu_frame, &sample)))
                     {
                         tracing::warn!(%error, "cannot publish the IMU sample");
                     }
                 }
             }));
         }
-        let (lidar, tf, config, ended) = (
-            self.lidar.clone(),
-            self.tf.clone(),
-            self.config.clone(),
-            self.ended.clone(),
-        );
+        let (lidar, ended) = (self.lidar.clone(), self.ended.clone());
         self.threads.push(std::thread::spawn(move || {
             let stats = sensor.stats_handle();
             for framed in sensor.scans().iter() {
-                // the mount goes out stamped like each scan, so a lookup at the scan's stamp finds it
-                if let Some(mount) = mount_transform(&config, framed.scan.timestamp) {
-                    if let Err(error) = handle.block_on(tf.publish(&[mount])) {
-                        tracing::warn!(%error, "cannot publish the mount transform");
-                    }
-                    swept.store(true, Ordering::Relaxed);
-                }
-                let msg = cloud_message(&config.frame_id, &framed.scan);
+                let msg = cloud_message(&lidar_frame, &framed.scan);
                 if let Err(error) = handle.block_on(lidar.publish(&msg)) {
                     tracing::warn!(%error, "cannot publish the scan");
                 }
@@ -337,10 +309,11 @@ impl Airy {
         });
         let (tx, rx) = std::sync::mpsc::channel();
         self.watchdog_stop = Some(tx);
-        let label = format!("{} {lidar_ip}", c.frame_id);
+        let lidar_frame = &self.frames["lidar_link"];
+        let label = format!("{lidar_frame} {lidar_ip}");
         let power_cycle = Box::new(PublishPowerCycle {
             output: self.lidar_command.clone(),
-            frame_id: c.frame_id.clone(),
+            frame_id: lidar_frame.to_string(),
             handle: Handle::current(),
         });
         self.threads.push(std::thread::spawn(move || {
@@ -373,30 +346,6 @@ impl Airy {
 fn fatal(message: &str) -> ! {
     tracing::error!("{message}");
     std::process::exit(1)
-}
-
-/// mount_parent_frame_id -> frame_id at `seconds`, or None without a mount parent.
-fn mount_transform(config: &Config, seconds: f64) -> Option<Transform> {
-    let parent = config.mount_parent_frame_id.0.clone()?;
-    let ([x, y, z], [roll, pitch, yaw]) = (config.mount_xyz, config.mount_rpy);
-    let pose = Isometry3::from_parts(
-        Translation3::new(x, y, z),
-        UnitQuaternion::from_euler_angles(roll, pitch, yaw),
-    );
-    Some(Transform::new(
-        parent,
-        config.frame_id.clone(),
-        seconds,
-        pose,
-    ))
-}
-
-/// The mount at an IMU sample's stamp, while no sweep has carried it yet and the IMU is in the lidar's frame.
-fn imu_mount(config: &Config, swept: bool, seconds: f64) -> Option<Transform> {
-    if swept || config.imu_frame_id != config.frame_id {
-        return None;
-    }
-    mount_transform(config, seconds)
 }
 
 fn stamp(seconds: f64) -> Time {
@@ -614,16 +563,14 @@ mod tests {
     fn config_needs_every_key() {
         let json = serde_json::json!({
             "group": "224.10.10.201", "host_ip": null, "lidar_ip": null, "msop_port": 6691, "difop_port": 7781,
-            "imu_port": 6681, "enable_imu": true, "frame_id": "front_lidar",
-            "imu_frame_id": "front_lidar", "imu_in_lidar_frame": true, "min_distance": 0.2, "max_distance": 60.0,
+            "imu_port": 6681, "enable_imu": true, "imu_in_lidar_frame": true, "min_distance": 0.2, "max_distance": 60.0,
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
-            "mount_parent_frame_id": null, "mount_xyz": [0.0, 0.0, 0.0], "mount_rpy": [0.0, 0.0, 0.0],
             "no_scan_reboot_s": 10.0, "no_scan_checks": 20, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3,
             "power_cycle_backoff_s": 60.0, "power_cycle_max_attempts": 2
         });
         let config: Config = serde_json::from_value(json.clone()).unwrap();
-        let sensor = config.sensor_config().unwrap();
+        let sensor = config.sensor_config("front_lidar/lidar_link").unwrap();
         assert_eq!(sensor.group, Some("224.10.10.201".parse().unwrap()));
         assert_eq!(sensor.interface, Ipv4Addr::UNSPECIFIED);
         assert_eq!(sensor.imu_port, Some(6681));
@@ -632,76 +579,12 @@ mod tests {
         bad_group["group"] = serde_json::json!("224.10.10");
         let bad_group: Config = serde_json::from_value(bad_group).unwrap();
         // an unparsable address used to panic inside setup; now it is an error naming the field
-        assert!(bad_group.sensor_config().unwrap_err().contains("group"));
+        assert!(bad_group
+            .sensor_config("front_lidar/lidar_link")
+            .unwrap_err()
+            .contains("group"));
         let mut missing = json;
         missing.as_object_mut().unwrap().remove("host_ip");
         assert!(serde_json::from_value::<Config>(missing).is_err());
-    }
-
-    #[test]
-    fn mount_goes_from_its_parent_at_the_scan_stamp() {
-        let mut config: Config = serde_json::from_value(serde_json::json!({
-            "group": null, "host_ip": null, "lidar_ip": null, "msop_port": 6691, "difop_port": 7781,
-            "imu_port": 6681, "enable_imu": true, "frame_id": "front_lidar",
-            "imu_frame_id": "front_lidar", "imu_in_lidar_frame": true, "min_distance": 0.0, "max_distance": 0.0,
-            "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
-            "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
-            "mount_parent_frame_id": "base_link", "mount_xyz": [0.32028, 0.0, -0.013],
-            "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI],
-            "no_scan_reboot_s": 0.0, "no_scan_checks": 20, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
-            "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
-        }))
-        .unwrap();
-        let mount = mount_transform(&config, 12.5).unwrap();
-        assert_eq!(
-            (mount.parent.as_str(), mount.child.as_str(), mount.ts),
-            ("base_link", "front_lidar", 12.5)
-        );
-        assert!((mount.translation().x - 0.32028).abs() < 1e-12);
-        // the same quaternion as the Python Quaternion.from_euler of this roll, pitch, yaw
-        let q = mount.rotation();
-        let sign = q.w.signum();
-        let got = [q.i * sign, q.j * sign, q.k * sign, q.w * sign];
-        let want = [
-            std::f64::consts::FRAC_1_SQRT_2,
-            -4.329780281177466e-17,
-            std::f64::consts::FRAC_1_SQRT_2,
-            4.329780281177467e-17,
-        ];
-        for (g, w) in got.iter().zip(want) {
-            assert!((g - w).abs() < 1e-9, "{got:?}");
-        }
-        config.mount_parent_frame_id = Nullable(None);
-        assert!(mount_transform(&config, 12.5).is_none());
-    }
-
-    #[test]
-    fn imu_carries_the_mount_until_a_sweep_does() {
-        let mut config: Config = serde_json::from_value(serde_json::json!({
-            "group": null, "host_ip": null, "lidar_ip": null, "msop_port": 6692, "difop_port": 7782,
-            "imu_port": 6682, "enable_imu": true, "frame_id": "rear_lidar",
-            "imu_frame_id": "rear_lidar", "imu_in_lidar_frame": true, "min_distance": 0.0, "max_distance": 0.0,
-            "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
-            "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
-            "mount_parent_frame_id": "base_link", "mount_xyz": [-0.32028, 0.0, -0.013], "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, 0.0],
-            "no_scan_reboot_s": 0.0, "no_scan_checks": 20, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
-            "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
-        }))
-        .unwrap();
-        // no sweep yet (a laser fault sends IMU and no sweeps): the sample carries the mount at its stamp
-        let mount = imu_mount(&config, false, 3.25).unwrap();
-        assert_eq!(
-            (mount.parent.as_str(), mount.child.as_str(), mount.ts),
-            ("base_link", "rear_lidar", 3.25)
-        );
-        assert!((mount.translation().x + 0.32028).abs() < 1e-12);
-        // once sweeps carry it, IMU samples add nothing
-        assert!(imu_mount(&config, true, 3.25).is_none());
-        // an IMU in a frame of its own: the lidar's mount doesn't place it
-        config.imu_frame_id = "rear_imu".into();
-        assert!(imu_mount(&config, false, 3.25).is_none());
-        config.imu_frame_id = "rear_lidar".into();
-        config.mount_parent_frame_id = Nullable(None);
-        assert!(imu_mount(&config, false, 3.25).is_none());
     }
 }
