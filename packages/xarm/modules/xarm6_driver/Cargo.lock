@@ -3547,7 +3547,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "xarm"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=d819d177e061c64c3633bcd322d4b2d3fd3df722#d819d177e061c64c3633bcd322d4b2d3fd3df722"
+source = "git+https://github.com/dimensionalOS/dimos?rev=6e267e5fdfc83d04bb51e0c272bc2e479b46fffb#6e267e5fdfc83d04bb51e0c272bc2e479b46fffb"
 dependencies = [
  "dimos-hardware-loader",
  "dimos-module",
