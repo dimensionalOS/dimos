@@ -85,7 +85,7 @@ from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.rerun import m20_sim_rerun_config
 from dimos.packages.m20.sim.body import M20BodySim
 from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
-from dimos.packages.m20.sim.walker import M20Walker, M20WalkerConfig
+from dimos.packages.m20.sim.walker import M20Walker
 from dimos.packages.m20.usd import M20_MOUNTS, airy_frame
 from dimos.sim2.airy import AirySim
 from dimos.sim2.mujoco.sim import MujocoSim
@@ -96,11 +96,14 @@ from dimos.sim2.yesense import YesenseImuSim
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.visualization.vis_module import vis_module
 
+# The ray tracer keeps every 5th lidar point before it traces.
+PRE_TRACE_SUBSAMPLE = 5
+
 
 def m20_nav_stack(
     embodiment: Embodiment = M20,
     lidar: str = "slam_body_points",
-    pre_trace_subsample: int = 5,
+    pre_trace_subsample: int = PRE_TRACE_SUBSAMPLE,
     ray_subsample: int = 5,
     emit_every: int = 1,
     odom_frame: str = "",
@@ -422,9 +425,10 @@ _SCENE_FRAME = "office_555"
 def _airy_sim(mount: Mount) -> Blueprint:
     """One Airy's twin onto the shared `lidar` and `lidar_imu`, as _airy puts the real one."""
     return on_mount(
-        # a cloud may be as late as the ray tracer still matches one, and its IMU a sweep (a busy sim machine runs behind)
+        # casts only the points the ray tracer keeps; a cloud as late as it still matches, its IMU a sweep
         AirySim.blueprint(
             attached_to=mount.name,
+            keep_every=PRE_TRACE_SUBSAMPLE,
             stamp_tolerance=2 * constants.AIRY_SWEEP_S,
             imu_stamp_tolerance=constants.AIRY_SWEEP_S,
         ).remappings([(AirySim, "imu", "lidar_imu")]),
@@ -446,10 +450,9 @@ _m20_sim = autoconnect(
             _airy_sim(M20_MOUNTS.front_lidar),
             _airy_sim(M20_MOUNTS.rear_lidar),
             on_mount(
-                # a reading within one policy step is as fresh as the walker uses
+                # on the world clock with the joint states the walker balances on: a lagging world drops none
                 YesenseImuSim.blueprint(
-                    attached_to=M20_MOUNTS.imu.name,
-                    stamp_tolerance=1 / M20WalkerConfig.model_fields["rate_hz"].default,
+                    attached_to=M20_MOUNTS.imu.name, stamp_tolerance=2 * constants.AIRY_SWEEP_S
                 ),
                 M20_MOUNTS.imu,
                 shared={"imu", "imu_rpy"},

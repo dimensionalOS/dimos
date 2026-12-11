@@ -44,6 +44,8 @@ class LivoxSimConfig(SimSensorConfig):
     # stamp_tolerance for its IMU; None is one IMU sample period.
     imu_stamp_tolerance: float | None = None
     geom_groups: tuple[int, ...] = (0, 3)
+    # Every keep_every-th point of the pattern is cast, for a consumer that would thin the cloud as much anyway.
+    keep_every: int = 1
     seed: int = 0
 
 
@@ -95,7 +97,11 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
             stamp = view.time
             position, orientation = view.pose(site)
             points = await asyncio.to_thread(
-                sensor.cast, position, rotation_matrix(orientation), points_per_scan
+                sensor.cast,
+                position,
+                rotation_matrix(orientation),
+                points_per_scan,
+                self.config.keep_every,
             )
             period, tolerance = 1 / self.config.rate_hz, self.config.stamp_tolerance
             if not self.on_time("lidar", stamp, period, tolerance):
