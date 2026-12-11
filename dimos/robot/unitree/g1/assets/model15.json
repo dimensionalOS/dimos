@@ -1,0 +1,298 @@
+{
+  "source": "https://github.com/amazon-far/holosoma/blob/caf7fe462e21672b9ef68ed53682c7ec291a2236/src/holosoma_tracker/holosoma_tracker/robots/g1_model15.yaml",
+  "source_sha256": "3571b96057af24152c15b8d5c0d74523574e8f8a685757fee28c4c1674df88f7",
+  "name": "g1-29dof-model15",
+  "joint_friction": 0.0,
+  "joints": [
+    {
+      "name": "left_hip_pitch_joint",
+      "range": [
+        -2.5307,
+        2.8798
+      ],
+      "armature": 0.025101925,
+      "effort_limit": 139.0,
+      "velocity_limit": 20.0
+    },
+    {
+      "name": "left_hip_roll_joint",
+      "range": [
+        -0.5236,
+        2.9671
+      ],
+      "armature": 0.025101925,
+      "effort_limit": 139.0,
+      "velocity_limit": 20.0
+    },
+    {
+      "name": "left_hip_yaw_joint",
+      "range": [
+        -2.7576,
+        2.7576
+      ],
+      "armature": 0.01017752,
+      "effort_limit": 88.0,
+      "velocity_limit": 32.0
+    },
+    {
+      "name": "left_knee_joint",
+      "range": [
+        -0.087267,
+        2.8798
+      ],
+      "armature": 0.025101925,
+      "effort_limit": 139.0,
+      "velocity_limit": 20.0
+    },
+    {
+      "name": "left_ankle_pitch_joint",
+      "range": [
+        -0.87267,
+        0.5236
+      ],
+      "armature": 0.00721945,
+      "effort_limit": 35.0,
+      "velocity_limit": 30.0
+    },
+    {
+      "name": "left_ankle_roll_joint",
+      "range": [
+        -0.2618,
+        0.2618
+      ],
+      "armature": 0.00721945,
+      "effort_limit": 35.0,
+      "velocity_limit": 30.0
+    },
+    {
+      "name": "right_hip_pitch_joint",
+      "range": [
+        -2.5307,
+        2.8798
+      ],
+      "armature": 0.025101925,
+      "effort_limit": 139.0,
+      "velocity_limit": 20.0
+    },
+    {
+      "name": "right_hip_roll_joint",
+      "range": [
+        -2.9671,
+        0.5236
+      ],
+      "armature": 0.025101925,
+      "effort_limit": 139.0,
+      "velocity_limit": 20.0
+    },
+    {
+      "name": "right_hip_yaw_joint",
+      "range": [
+        -2.7576,
+        2.7576
+      ],
+      "armature": 0.01017752,
+      "effort_limit": 88.0,
+      "velocity_limit": 32.0
+    },
+    {
+      "name": "right_knee_joint",
+      "range": [
+        -0.087267,
+        2.8798
+      ],
+      "armature": 0.025101925,
+      "effort_limit": 139.0,
+      "velocity_limit": 20.0
+    },
+    {
+      "name": "right_ankle_pitch_joint",
+      "range": [
+        -0.87267,
+        0.5236
+      ],
+      "armature": 0.00721945,
+      "effort_limit": 35.0,
+      "velocity_limit": 30.0
+    },
+    {
+      "name": "right_ankle_roll_joint",
+      "range": [
+        -0.2618,
+        0.2618
+      ],
+      "armature": 0.00721945,
+      "effort_limit": 35.0,
+      "velocity_limit": 30.0
+    },
+    {
+      "name": "waist_yaw_joint",
+      "range": [
+        -2.618,
+        2.618
+      ],
+      "armature": 0.01017752,
+      "effort_limit": 88.0,
+      "velocity_limit": 32.0
+    },
+    {
+      "name": "waist_roll_joint",
+      "range": [
+        -0.52,
+        0.52
+      ],
+      "armature": 0.00721945,
+      "effort_limit": 35.0,
+      "velocity_limit": 30.0
+    },
+    {
+      "name": "waist_pitch_joint",
+      "range": [
+        -0.52,
+        0.52
+      ],
+      "armature": 0.00721945,
+      "effort_limit": 35.0,
+      "velocity_limit": 30.0
+    },
+    {
+      "name": "left_shoulder_pitch_joint",
+      "range": [
+        -3.0892,
+        2.6704
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "left_shoulder_roll_joint",
+      "range": [
+        -1.5882,
+        2.2515
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "left_shoulder_yaw_joint",
+      "range": [
+        -2.618,
+        2.618
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "left_elbow_joint",
+      "range": [
+        -1.0472,
+        2.0944
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "left_wrist_roll_joint",
+      "range": [
+        -1.972222054,
+        1.972222054
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "left_wrist_pitch_joint",
+      "range": [
+        -1.61443,
+        1.61443
+      ],
+      "armature": 0.0021812,
+      "effort_limit": 10.0,
+      "velocity_limit": 27.0
+    },
+    {
+      "name": "left_wrist_yaw_joint",
+      "range": [
+        -1.61443,
+        1.61443
+      ],
+      "armature": 0.0021812,
+      "effort_limit": 10.0,
+      "velocity_limit": 27.0
+    },
+    {
+      "name": "right_shoulder_pitch_joint",
+      "range": [
+        -3.0892,
+        2.6704
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "right_shoulder_roll_joint",
+      "range": [
+        -2.2515,
+        1.5882
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "right_shoulder_yaw_joint",
+      "range": [
+        -2.618,
+        2.618
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "right_elbow_joint",
+      "range": [
+        -1.0472,
+        2.0944
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "right_wrist_roll_joint",
+      "range": [
+        -1.972222054,
+        1.972222054
+      ],
+      "armature": 0.003609725,
+      "effort_limit": 25.0,
+      "velocity_limit": 37.0
+    },
+    {
+      "name": "right_wrist_pitch_joint",
+      "range": [
+        -1.61443,
+        1.61443
+      ],
+      "armature": 0.0021812,
+      "effort_limit": 10.0,
+      "velocity_limit": 27.0
+    },
+    {
+      "name": "right_wrist_yaw_joint",
+      "range": [
+        -1.61443,
+        1.61443
+      ],
+      "armature": 0.0021812,
+      "effort_limit": 10.0,
+      "velocity_limit": 27.0
+    }
+  ]
+}

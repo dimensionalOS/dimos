@@ -16,13 +16,15 @@
 """A simulated G1 body: its 29 joints driven by joint commands, its joint states and pelvis IMU read off the world, and mounts for a lidar and a camera."""
 
 from types import ModuleType
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from dimos.hardware.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.plant import model15_usd
 from dimos.sim2.body import SimBody, SimBodyConfig
 from dimos.utils.data import get_data
 
@@ -50,6 +52,7 @@ def _groot_task() -> ModuleType:
 
 
 class G1BodySimConfig(SimBodyConfig):
+    plant: Literal["standard", "model15"] = "standard"
     # The G1: its Mid-360 (upside down) and D435 mounts (each x forward) and its pelvis IMU are Isaac Sim site prims of its USD.
     usd: UsdModel = Field(
         default_factory=lambda: UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
@@ -61,6 +64,12 @@ class G1BodySimConfig(SimBodyConfig):
     imu_site: str | None = G1_IMU
     tf_frames_local: dict[str, str] = {"base_link": G1_BODY}
     odom_frame: str = G1_ODOM_FRAME
+
+    @model_validator(mode="after")
+    def apply_plant(self) -> Self:
+        if self.plant == "model15":
+            self.usd = model15_usd(self.usd)
+        return self
 
 
 class G1BodySim(SimBody):
