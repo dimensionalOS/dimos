@@ -23,9 +23,10 @@ pins the corrected upstream release hashes at
 the original release tag. The checkpoint license is not specified by upstream,
 so these weights are downloaded from upstream and are not redistributed here.
 
-The package dependency temporarily pins a focused
-[upstream packaging fix](https://github.com/amazon-far/holosoma/pull/347).
-It makes `evdev` Linux-only, uses pinned native dependencies for wheel builds
+The package dependency temporarily pins the
+[upstream packaging fix](https://github.com/amazon-far/holosoma/pull/347) and the
+[native Global sparse-input extension](https://github.com/amazon-far/holosoma/pull/348).
+The packaging fix makes `evdev` Linux-only, uses pinned native dependencies for wheel builds
 and prevents recursive copies from the build machine's system library tree.
 It does not replace the inference implementation. Remove the fork dependency
 when an upstream release includes these fixes. Linux wheel/robot qualification
@@ -67,8 +68,46 @@ Their wrist gains also differ: Global Mocap uses about 16.78 Nm/rad for wrist
 pitch/yaw versus Local's 8.61; SuperOdom uses 8.6 with higher damping. The
 adapter preserves each checkpoint's values rather than substituting the shared
 Model 15 configuration.
-Sparse inputs and simultaneous walking/hand reference generation remain work
-items; the implemented adapter currently accepts dense references only.
+The library adapter also accepts explicit Global sparse references. The running
+coordinator task still exposes dense references only: live sparse input and
+simultaneous walking/hand control must pass the operator-path qualification
+before being advertised.
+
+For native sparse inference, pass `SparseReference` to `Tracker.set_reference`
+and `KeypointPoses` to `Tracker.step`. Targets have shape `(5, 6, 3)` for positions
+and `(5, 6, 4)` for WXYZ orientations. Actual robot keypoints have shape `(6, 3)`
+and `(6, 4)`. Both use the same world frame, with body order pelvis, torso,
+right ankle, left ankle, left wrist, right wrist. `KeypointKinematics` composes
+the existing G1 encoder FK with the same root pose used by inference; it does
+not solve IK. Its body poses are checked against the compiled Dex plant.
+
+The native engine constructs each visible target relative to the corresponding
+current robot body, not the pelvis. Three-point means torso and wrists;
+five-point also includes ankles. A headset is not measured torso tracking.
+The host must explicitly provide and label any prescribed or estimated torso
+target. Sparse world targets bypass dense reference reanchoring, so their
+world displacement is preserved. History continues across streaming windows.
+
+The released Global graphs contain sparse branches, despite their contract
+stamping the three inputs as zero/constant blocks and their evaluation CLI
+exposing only dense tracking. The native extension recognizes the exact released
+layout; it preserves dense zeros and selector `[1, 0]`, and writes trained
+visibility masks and selector `[1, 1]` only for requested sparse modes. It
+rejects invalid modes, dimensions, non-finite poses and non-unit quaternions.
+Local's reserved blocks have no observed effect in graph probes, and Local
+rejects sparse inputs.
+
+Released-model sparse parity over 32 frames per Global/mode combination gave
+maximum observation error `6e-8` and target error below `1.5e-6` rad. In a bounded
+three-point reference experiment, both Global variants completed a 5 cm wrist
+reach, 0.4 m commanded translation, 0.5 rad commanded turn and drive release
+on both upstream and DimOS Model15 plants. All four cases stayed above 0.75 m
+pelvis height and below 8.4 rad/s peak joint speed. These are synthetic reference
+diagnostics with no payload, not Desktop/AVP, tote or real-time acceptance.
+Two-point references crossed the 0.45 m height cutoff early in a separate
+recorded-motion test on both Global variants; two-point operator control is
+not qualified. Three-/five-point operation on that single motion does not
+establish general stability.
 
 
 Run a dense-reference qualification configuration through the same blueprint:

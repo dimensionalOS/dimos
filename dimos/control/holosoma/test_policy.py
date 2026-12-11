@@ -26,7 +26,13 @@ onnx = pytest.importorskip("onnx")
 
 from holosoma_inference.tracking.reference import ReferenceMotion
 
-from dimos.control.holosoma.policy import JOINT_NAMES, RootState, Tracker
+from dimos.control.holosoma.policy import (
+    JOINT_NAMES,
+    KeypointPoses,
+    RootState,
+    SparseReference,
+    Tracker,
+)
 
 
 @pytest.fixture(params=["local", "global_mocap", "global_superodom"])
@@ -231,3 +237,59 @@ def test_global_pose_loss_contract(tracker, reference):
         np.testing.assert_array_equal(observation[1154:1169], np.zeros(15))
     else:
         np.testing.assert_array_equal(observation[-3:], [1.0, 0.0, 0.0])
+
+
+def test_sparse_targets_reach_native_in_world_frame_and_dense_mode_can_resume(tracker, reference):
+    state = inputs(tracker)
+    body_rotation = Rotation.from_euler("z", np.pi / 2)
+    keypoints = KeypointPoses(
+        positions=np.tile(state["root"].position, (6, 1)),
+        orientations=np.tile(body_rotation.as_quat(scalar_first=True), (6, 1)),
+    )
+    targets = np.tile(keypoints.positions, (5, 1, 1))
+    targets[:, 4, 0] += 0.1
+    sparse = SparseReference("three_point", targets, np.tile(keypoints.orientations, (5, 1, 1)))
+    if tracker.variant == "local":
+        with pytest.raises(ValueError, match="does not support sparse"):
+            tracker.set_reference(reference, 0, sparse=sparse)
+        return
+    tracker.set_reference(reference, 0, sparse=sparse)
+    with pytest.raises(ValueError, match="actual world robot keypoint"):
+        tracker.step(**state, elapsed_seconds=0.0)
+    command = tracker.step(**state, keypoints=keypoints, elapsed_seconds=0.0)
+    observation = np.asarray(tracker.native.last_observation)
+    residuals = observation[1199:1469].reshape(5, 6, 9)
+    np.testing.assert_allclose(residuals[:, 4, :3], np.tile([0, -0.1, 0], (5, 1)), atol=1e-6)
+    np.testing.assert_array_equal(residuals[:, [0, 2, 3]], 0)
+    np.testing.assert_array_equal(
+        observation[1469:1499].reshape(5, 6), np.tile([0, 1, 0, 0, 1, 1], (5, 1))
+    )
+    assert np.isfinite(command.q).all()
+    tracker.set_reference(reference, 1)
+    tracker.step(**state, elapsed_seconds=0.02)
+    np.testing.assert_array_equal(tracker.native.last_observation[1199:1499], np.zeros(300))
+    np.testing.assert_array_equal(tracker.native.last_observation[1499:1501], [1, 0])
+
+
+def test_sparse_rejects_bad_target_and_robot_quaternions(tracker, reference):
+    if tracker.variant == "local":
+        return  # Local rejection is exercised above; it has no sparse input contract.
+    positions = np.zeros((5, 6, 3))
+    orientations = np.tile([1.0, 0, 0, 0], (5, 6, 1))
+    with pytest.raises(ValueError, match="unit WXYZ"):
+        tracker.set_reference(
+            reference, 0, sparse=SparseReference("three_point", positions, orientations * 2)
+        )
+    with pytest.raises(ValueError, match="shape"):
+        tracker.set_reference(
+            reference, 0, sparse=SparseReference("three_point", positions[:-1], orientations)
+        )
+    tracker.set_reference(
+        reference, 0, sparse=SparseReference("three_point", positions, orientations)
+    )
+    with pytest.raises(ValueError, match="unit WXYZ"):
+        tracker.step(
+            **inputs(tracker),
+            elapsed_seconds=0.0,
+            keypoints=KeypointPoses(positions[0], orientations[0] * 0),
+        )

@@ -35,8 +35,17 @@ from dimos.control.holosoma.models import Variant
 
 FloatArray = NDArray[np.float64]
 Backend = Literal["cpu", "cuda", "tensorrt"]
+SparseMode = Literal["two_point", "three_point", "five_point"]
 CONTROL_RATE = 50.0
 JOINT_NAMES = tuple(f"{split_joint_name(name)[1]}_joint" for name in make_humanoid_joints("g1"))
+KEYPOINT_NAMES = (
+    "pelvis",
+    "torso_link",
+    "right_ankle_roll_link",
+    "left_ankle_roll_link",
+    "left_wrist_yaw_link",
+    "right_wrist_yaw_link",
+)
 
 
 def finite(values: NDArray[Any], shape: tuple[int, ...], name: str) -> FloatArray:
@@ -59,6 +68,38 @@ class RootState:
 
     position: FloatArray
     velocity: FloatArray
+
+
+@dataclass(frozen=True)
+class KeypointPoses:
+    """Six world body poses in KEYPOINT_NAMES order; orientations are WXYZ."""
+
+    positions: FloatArray
+    orientations: FloatArray
+
+
+@dataclass(frozen=True)
+class SparseReference:
+    """Already world-aligned targets, shaped (lookahead slots, six bodies, 3 or 4).
+
+    Visibility is fixed by the trained mode. A three-point torso target must be
+    supplied explicitly; this adapter never substitutes a headset for a torso.
+    Input freshness and transition suitability belong to the owning task.
+    """
+
+    mode: SparseMode
+    positions: FloatArray
+    orientations: FloatArray
+
+
+def keypoint_arrays(
+    positions: FloatArray, orientations: FloatArray, shape: tuple[int, ...], name: str
+) -> tuple[FloatArray, FloatArray]:
+    pos = finite(positions, (*shape, 3), f"{name} positions")
+    quat = finite(orientations, (*shape, 4), f"{name} orientations")
+    if np.any(np.abs(np.linalg.norm(quat, axis=-1) - 1.0) > 1e-3):
+        raise ValueError(f"{name} orientations must be unit WXYZ quaternions")
+    return pos, quat
 
 
 @dataclass(frozen=True)
@@ -89,6 +130,7 @@ class Tracker:
         self.variant = variant
         self.native.set_control_interval(1.0 / CONTROL_RATE)
         self._reference_set = False
+        self._sparse_mode: SparseMode | None = None
         self._elapsed: float | None = None
 
     def load_reference(self, path: Path) -> ReferenceMotion:
@@ -101,7 +143,9 @@ class Tracker:
             anchor_position=self.native.uses_root_position,
         )
 
-    def set_reference(self, reference: ReferenceMotion, frame: int) -> None:
+    def set_reference(
+        self, reference: ReferenceMotion, frame: int, *, sparse: SparseReference | None = None
+    ) -> None:
         """Supply the trained lookahead without clearing episode history/alignment.
 
         ReferenceMotion must be in JOINT_NAMES order. Independent clips require
@@ -111,6 +155,15 @@ class Tracker:
             raise ValueError("Holosoma references require 50 Hz and a nonnegative frame")
         frames = [frame + offset for offset in self.native.lookahead_offsets]
         window = inference.ReferenceWindow()
+        if sparse is not None:
+            if sparse.mode not in self.native.sparse_modes:
+                raise ValueError(f"{self.variant} does not support sparse mode {sparse.mode}")
+            pos, quat = keypoint_arrays(
+                sparse.positions, sparse.orientations, (len(frames), 6), "sparse reference"
+            )
+            window.tracking_mode = sparse.mode
+            window.keypoint_pos_w = pos.reshape(-1, 3)
+            window.keypoint_quat_wxyz = quat.reshape(-1, 4)
         window.q = np.concatenate(
             [finite(reference.joint_pos(f), (29,), "reference q") for f in frames]
         )
@@ -129,6 +182,7 @@ class Tracker:
             current.pos = finite(reference.anchor_pos_w(frame), (3,), "current reference root")
         window.current = current
         self.native.set_reference(window)
+        self._sparse_mode = sparse.mode if sparse else None
         self._reference_set = True
 
     def reset(self) -> None:
@@ -145,6 +199,7 @@ class Tracker:
         *,
         elapsed_seconds: float,
         root: RootState | None = None,
+        keypoints: KeypointPoses | None = None,
     ) -> MotorTargets:
         if not self._reference_set:
             raise ValueError("Set a Holosoma reference before stepping")
@@ -159,6 +214,14 @@ class Tracker:
         state.dof_vel = finite(dq, (29,), "joint velocities")
         state.base_quat_wxyz = quaternion(quat_wxyz, "pelvis orientation")
         state.base_ang_vel = finite(gyro_body, (3,), "body angular velocity")
+        if self._sparse_mode:
+            if keypoints is None:
+                raise ValueError("Sparse tracking requires actual world robot keypoint poses")
+            positions, orientations = keypoint_arrays(
+                keypoints.positions, keypoints.orientations, (6,), "robot keypoints"
+            )
+            state.keypoint_pos_w = positions
+            state.keypoint_quat_wxyz = orientations
         if root is not None:
             state.base_pos = finite(root.position, (3,), "world pelvis position")
             state.base_lin_vel = finite(root.velocity, (3,), "world pelvis velocity")

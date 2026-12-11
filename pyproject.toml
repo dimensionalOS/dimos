@@ -319,7 +319,7 @@ control = [
 holosoma = [
     "dimos[control]",
     # Temporary upstream packaging fix: portable native wheels and Linux-only evdev.
-    "holosoma-inference @ git+https://github.com/Nabla7/holosoma@f737ce3aa41da5f99eb8da68c84d061a87d931ad#subdirectory=src/holosoma_inference",
+    "holosoma-inference @ git+https://github.com/Nabla7/holosoma@d23af9b89225f1d99ab758ba571a638b12dc6ae7#subdirectory=src/holosoma_inference",
 ]
 
 # Motion planning and its interactive visualization, without perception or agents.

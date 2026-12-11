@@ -2532,7 +2532,7 @@ requires-dist = [
     { name = "googlemaps", marker = "extra == 'misc'", specifier = ">=4.10.0" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
     { name = "h5py", marker = "extra == 'learning'" },
-    { name = "holosoma-inference", marker = "extra == 'holosoma'", git = "https://github.com/Nabla7/holosoma?subdirectory=src%2Fholosoma_inference&rev=f737ce3aa41da5f99eb8da68c84d061a87d931ad" },
+    { name = "holosoma-inference", marker = "extra == 'holosoma'", git = "https://github.com/Nabla7/holosoma?subdirectory=src%2Fholosoma_inference&rev=d23af9b89225f1d99ab758ba571a638b12dc6ae7" },
     { name = "httpx", marker = "extra == 'agents'", specifier = ">=0.28" },
     { name = "huggingface-hub", marker = "extra == 'control'", specifier = ">=0.30,<1" },
     { name = "huggingface-hub", marker = "extra == 'perception'", specifier = ">=0.36" },
@@ -3766,7 +3766,7 @@ wheels = [
 [[package]]
 name = "holosoma-inference"
 version = "0.1.4"
-source = { git = "https://github.com/Nabla7/holosoma?subdirectory=src%2Fholosoma_inference&rev=f737ce3aa41da5f99eb8da68c84d061a87d931ad#f737ce3aa41da5f99eb8da68c84d061a87d931ad" }
+source = { git = "https://github.com/Nabla7/holosoma?subdirectory=src%2Fholosoma_inference&rev=d23af9b89225f1d99ab758ba571a638b12dc6ae7#d23af9b89225f1d99ab758ba571a638b12dc6ae7" }
 dependencies = [
     { name = "defusedxml" },
     { name = "evdev", version = "1.9.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and sys_platform == 'linux'" },
