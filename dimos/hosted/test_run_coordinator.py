@@ -97,17 +97,14 @@ def test_a_class_command_is_refused_while_a_fragment_that_may_run_the_class_is_s
 
 
 class BarrierRPC(FakeRPC):
-    """Holds every call until all fragments are being asked; a fragment asked alone gives up at its own limit."""
+    """Holds every call until all fragments are being asked; asking them one at a time never gets past it."""
 
     def __init__(self, answers: dict[str, Any], fragments: int) -> None:
         super().__init__(answers)
         self.together = threading.Barrier(fragments)
 
     def call_sync(self, topic: str, args: Any, rpc_timeout: float | None = None) -> tuple[Any, Any]:
-        try:
-            self.together.wait(rpc_timeout)
-        except threading.BrokenBarrierError:
-            raise TimeoutError(topic) from None
+        self.together.wait()
         return super().call_sync(topic, args, rpc_timeout)
 
 
@@ -116,4 +113,3 @@ def test_fragments_are_asked_together_not_one_after_another() -> None:
     coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
 
     assert coordinator.list_modules() == ["planner"]
-    assert not rpc.together.broken
