@@ -1218,23 +1218,46 @@ def test_unload_module_sends_the_remaining_modules(dynamic_coordinator) -> None:
     assert recorder.module_lists()[-1] == ["SystemModulesRecorder"]
 
 
-def test_build_sends_the_other_hosts_modules_to_on_system_modules() -> None:
-    """A hosted fragment's modules see the run's modules on other Hosts too, by name and address."""
-    blueprint = SystemModulesRecorder.blueprint()
-    config = BlueprintConfigParser(blueprint).parse(
-        environ={}, overrides={"g": {"n_workers": 1, "viewer": "none"}}
-    )
+class SystemModulesCaller(Module):
+    """Calls get_name on every module on_system_modules hands it that has one."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._names: dict[str, str] = {}
+
+    @rpc
+    def on_system_modules(self, modules: list[RPCClient]) -> None:
+        self._names = {m.instance_name: m.get_name() for m in modules if "get_name" in m.rpcs}
+
+    @rpc
+    def names(self) -> dict[str, str]:
+        return self._names
+
+
+def test_a_module_on_another_host_is_in_on_system_modules_and_answers_rpcs() -> None:
+    """A hosted fragment's modules get the run's modules on other Hosts as if they were local."""
     rpc_name = "runs/run-1/hosts/host-a/modules/modulea"
-
-    coordinator = ModuleCoordinator.build(
-        blueprint, config, remote_modules={"ModuleA": (frozenset(ModuleA.rpcs), rpc_name)}
+    overrides = {"g": {"n_workers": 1, "transport": "zenoh", "viewer": "none"}}
+    provider_blueprint = ModuleA.blueprint(rpc_name=rpc_name)
+    provider = ModuleCoordinator.build(
+        provider_blueprint,
+        BlueprintConfigParser(provider_blueprint).parse(environ={}, overrides=overrides),
+        module_rpc_namespace="runs/run-1/hosts/host-a/modules",
     )
-
+    consumer_blueprint = SystemModulesCaller.blueprint()
     try:
-        recorder = coordinator.get_instance(SystemModulesRecorder)
-        assert recorder.module_lists() == [["ModuleA", "SystemModulesRecorder"]]
+        consumer = ModuleCoordinator.build(
+            consumer_blueprint,
+            BlueprintConfigParser(consumer_blueprint).parse(environ={}, overrides=overrides),
+            remote_modules={"ModuleA": (frozenset(ModuleA.rpcs), rpc_name)},
+        )
+        try:
+            caller = consumer.get_instance(SystemModulesCaller)
+            assert caller.names() == {"ModuleA": "A, Module A"}
+        finally:
+            consumer.stop()
     finally:
-        coordinator.stop()
+        provider.stop()
 
 
 def test_restart_sends_the_module_list_once_the_module_is_back(dynamic_coordinator) -> None:
