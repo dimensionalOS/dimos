@@ -256,17 +256,17 @@ def test_the_controller_walks_on_cmd_vel_and_never_sends_gains() -> None:
     assert controller.kwargs["command_timeout_s"] == 0.4
 
 
-def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:
-    """Each Airy publishes its own cloud per sweep: the ray tracer emits a local map per cloud (none waits for the next), and the relocalizer waits for both."""
+def test_a_local_map_per_cloud_and_relocalization_on_the_latest_scans() -> None:
+    """The ray tracer emits a local map per cloud; the relocalizer matches the latest 7 scans, at most once a second, never a map kept since the start."""
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
-    m20_atoms = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
     assert atoms["raytracingvoxelmap"].kwargs["emit_every"] == 1
-    lidar_frames = {
-        atoms[name].kwargs["frame_id"] for name in ("front_lidar/airy", "rear_lidar/airy")
-    }
-    assert set(atoms["premapmodule"].kwargs["attempt_after_frames"]) == lidar_frames
-    assert atoms["premapmodule"].kwargs["attempt_every_sweeps"] == 10
-    assert m20_atoms["premapmodule"].kwargs["attempt_after_frames"] == []
+    premap = atoms["premapmodule"]
+    config = typing.get_type_hints(premap.module)["config"](
+        **{key: value for key, value in premap.kwargs.items() if key != "instance_name"}
+    )
+    assert not config.lidar_live_map
+    assert (config.relocalize.min_frames, config.relocalize.max_frames) == (7, 7)
+    assert config.match_interval_s == 1.0
 
 
 def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
