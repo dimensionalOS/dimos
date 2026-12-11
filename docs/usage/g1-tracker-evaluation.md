@@ -87,6 +87,26 @@ another motor write; the failed sample and reason remain in mem2 and metrics.
 manifest so missing arrival results cannot silently pass. This opt-in contract
 does not score a grasp, load, or placement, and it does not change policy inputs.
 
+The packaged approach/lift replay exercises this contract:
+
+```bash
+dimos evals run dimos.evals.suites.g1_tote_motion \
+  --agent dimos.evals.agents.g1_tracker --set policy=holosoma_global_mocap \
+  --set joint_target_limits=preserve_pd --set arm_contact_limit_n=1.0
+```
+
+Use the other policy choices above for matched dense input, or add
+`--set reference_mode=three_point` for either Global checkpoint. The checksummed
+`g1_tote_walk_lift` data archive contains the 926-frame motion and preregistered
+protocol. It joins a measured preparation/walk to a constrained whole-body hand
+lift without resetting at the join. Seeds 0/1/2 share the 15 mm, 0.1 rad,
+0.03 m/s, 0.1 rad/s and 0.2 s dwell requirements for both wrists and torso.
+The lift has four seconds of motion and a six-second total deadline. It ends
+before reaching the handles or closing the grippers. Its reference reaches a
+right-shoulder joint limit; geometric feasibility does not establish tracking
+suitability. This is a diagnostic motion developed with Holosoma, not an
+independent held-out benchmark or a qualified manipulation command.
+
 Each policy retains its own trained gains/history. HGPT consumes matched dense
 poses without its clip low-pass filter; SONIC uses joint-based encoder mode 0;
 Holosoma uses its dense reference interface. Reference headings and XY origins are
