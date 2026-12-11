@@ -545,7 +545,7 @@ dependencies = [
 [[package]]
 name = "dimos-hardware-loader"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=8e06a90d770bc04d52c4ca927e49dbd59e19b3c6#8e06a90d770bc04d52c4ca927e49dbd59e19b3c6"
+source = "git+https://github.com/dimensionalOS/dimos?rev=1981d9b242852b6ba3abdcf4924ba09ecab69dc2#1981d9b242852b6ba3abdcf4924ba09ecab69dc2"
 dependencies = [
  "dimos-module",
  "dimos-usd",
@@ -561,7 +561,7 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=8e06a90d770bc04d52c4ca927e49dbd59e19b3c6#8e06a90d770bc04d52c4ca927e49dbd59e19b3c6"
+source = "git+https://github.com/dimensionalOS/dimos?rev=1981d9b242852b6ba3abdcf4924ba09ecab69dc2#1981d9b242852b6ba3abdcf4924ba09ecab69dc2"
 dependencies = [
  "async-channel",
  "byteorder",
@@ -583,7 +583,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=8e06a90d770bc04d52c4ca927e49dbd59e19b3c6#8e06a90d770bc04d52c4ca927e49dbd59e19b3c6"
+source = "git+https://github.com/dimensionalOS/dimos?rev=1981d9b242852b6ba3abdcf4924ba09ecab69dc2#1981d9b242852b6ba3abdcf4924ba09ecab69dc2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -593,7 +593,7 @@ dependencies = [
 [[package]]
 name = "dimos-usd"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=8e06a90d770bc04d52c4ca927e49dbd59e19b3c6#8e06a90d770bc04d52c4ca927e49dbd59e19b3c6"
+source = "git+https://github.com/dimensionalOS/dimos?rev=1981d9b242852b6ba3abdcf4924ba09ecab69dc2#1981d9b242852b6ba3abdcf4924ba09ecab69dc2"
 dependencies = [
  "openusd",
 ]
