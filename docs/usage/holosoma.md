@@ -223,6 +223,13 @@ simulation qualification configuration; it is not an independently initialized
 world-localization source or a hardware deployment option. Truth remains the
 default. The recorder retains both truth and estimated odometry for comparison.
 
+Global sends no preparation or policy commands until the first valid root is
+available. In sim2 the first motor command releases the floating base: sending
+the nominal joint pose while waiting for localization does not provide active
+balance. A startup experiment with that ordering fell before localization was
+ready, so it was rejected. Keep this initialization gate; qualifying the
+estimator during the ensuing stance change remains necessary.
+
 For estimated control, validity includes capture age relative to the encoder
 clock as well as receiver age. A freshly delivered old packet cannot renew the
 capture deadline. Backward/future stamps, corrupt poses and discontinuities

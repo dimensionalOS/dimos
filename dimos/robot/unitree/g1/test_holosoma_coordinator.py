@@ -88,6 +88,8 @@ def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
 
 @pytest.fixture
 def coordinator(tracker, mocker, tmp_path, request):
+    overrides = dict(getattr(request, "param", {}))
+    initial_root = overrides.pop("initial_root", True)
     clock = mocker.patch("time.perf_counter", return_value=10.0)
     mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
     mocker.patch.object(TickLoop, "start")
@@ -115,7 +117,7 @@ def coordinator(tracker, mocker, tmp_path, request):
                     "motion_directory": tmp_path,
                     "root_frame": "episode",
                     "pelvis_frame": "pelvis",
-                    **getattr(request, "param", {}),
+                    **overrides,
                 },
             )
         ],
@@ -128,12 +130,51 @@ def coordinator(tracker, mocker, tmp_path, request):
     q = np.asarray(tracker.contract.default_joint_pos)[order]
     try:
         c.start()
-        feedback(c, q)
+        feedback(c, q, root=initial_root)
         c._tick_loop._tick()
         yield c, sent, clock, tracker, q
     finally:
         unsubscribe()
         c.stop()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator",
+    [
+        {"initial_root": False},
+        {
+            "initial_root": False,
+            "root_source": "pointlio",
+            "root_alignment_source": "simulator_truth_once",
+        },
+    ],
+    indirect=True,
+)
+def test_global_waits_for_root_before_releasing_simulation_startup(coordinator, mocker):
+    c, sent, clock, tracker, q = coordinator
+    step = mocker.spy(tracker, "step")
+    for i in range(1, 16):
+        clock.return_value = 10 + i * 0.02
+        feedback(c, q, stamp=1 + i * 0.02, root=False)
+        c._tick_loop._tick()
+    status = c.task_invoke("holosoma", "status")
+    assert sent == []  # Even a preparation command releases the simulated floating base.
+    assert not status["armed"]
+    assert status["fault_reason"] is None
+    assert "Waiting for valid" in status["reason"]
+    step.assert_not_called()
+
+    feedback(c, q, stamp=1.3)
+    c._tick_loop._tick()
+    assert sent[-1].q == pytest.approx(q)
+    assert c.task_invoke("holosoma", "status")["armed"]
+    step.assert_not_called()
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.32)
+    c._tick_loop._tick()
+    step.assert_called_once()
+    np.testing.assert_allclose(step.call_args.kwargs["root"].position, [2, 3, 0.8])
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
