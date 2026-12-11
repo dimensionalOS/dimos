@@ -105,7 +105,7 @@ def Xform "M20" (
             color3f[] primvars:displayColor = [(1, 0, 0)]
             uniform token purpose = "guide"
             double radius = 0.005
-            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.0632, -0.0268, 0.0435, 1) )
+            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.0632, -0.0268, -0.0435, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }
 
@@ -1887,6 +1887,10 @@ def Xform "M20" (
             quatf xformOp:orient = (0, 0, 0, 1)
             double3 xformOp:translate = (-0.37646, 0, 0.03738)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Xform "cameras"
+        {
         }
     }
 
