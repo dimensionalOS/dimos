@@ -144,25 +144,20 @@ def m20_relocalization(
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
 ) -> Blueprint:
-    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
+    """Continuous relocalization against the premap, matching the preset's window of the latest scans on `lidar` (each placed by tf at its stamp)."""
     return PremapModule.blueprint(
         world_frame=WORLD_FRAME,
         map_frame="premap",
-        # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
+        # 0.65: on the preset's window a right match scored 0.73-0.84 docked and a median 0.70 on a walk; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
-        # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
+        # body scans placed in map (odometry), so a world -> map jump leaves the window of scans as it was
         live_cloud="lidar",
-        # match the kept live map of the scans, not the preset's window of them
-        lidar_live_map=True,
+        # the preset's window of the latest scans: a live map kept forever grew to 76k voxels docked and refused right matches
+        lidar_live_map=False,
         relocalize_once=False,
         new_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
         match_interval_s=0.0,
-        # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
-        min_local_points=2_000,
-        # coarse enough that a robot that roams the office keeps ~10k points, not ~500k (a global search in seconds, not minutes)
-        live_voxel_m=0.2,
-        match_radius_m=15.0,
         # dimSLAM poses come about once a sweep: two sweeps of slack, so a cloud that lands before its own pose still finds the last one
         scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
         # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores

@@ -341,6 +341,59 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     assert seen == [[2.0, 3.0], [5.0, 6.0]]
 
 
+def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(
+    module, monkeypatch, mocker
+):
+    from reactivex import Subject
+
+    from dimos.mapping.relocalization import utils
+    from dimos.mapping.relocalization.cloud_relocalizer import MID360
+
+    # Each window goes straight to the match on the sending thread, so every attempt the gate lets through runs
+    monkeypatch.setattr(utils, "backpressure", lambda source: source)
+    # A stopped clock, so no lidar ever counts as silent
+    mocker.patch.object(relocalization, "time").monotonic.return_value = 0.0
+
+    seen = []
+
+    class FakeRelocalizer:
+        def __init__(self, *_):
+            pass
+
+        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
+            seen.append(sorted(np.asarray(cloud.points)[:, 0].round(2).tolist()))
+            return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
+
+    monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
+    m = module(
+        map_frame="premap",
+        relocalize_once=False,
+        live_cloud="lidar",
+        match_interval_s=0.0,
+        attempt_after_frames=["front", "rear"],
+        attempt_every_sweeps=3,
+        relocalize=MID360.model_copy(update={"min_frames": 1, "max_frames": 2}),
+    )
+    m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
+    m._tf = SimpleNamespace(
+        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+    )
+    scans = Subject()
+    m.lidar = SimpleNamespace(observable=lambda: scans)
+    m.local_map = SimpleNamespace(observable=Subject)
+    m.premap = local_map([[0, 0, 0]])
+    m._start_matching()
+
+    x = 0
+    for _ in range(7):
+        for frame in ("front", "rear"):
+            x += 1
+            points = np.asarray([[x, 0, 0]], dtype=np.float32)
+            scans.on_next(PointCloud2.from_numpy(points, frame_id=frame, timestamp=float(x)))
+    # sweeps 3 and 6 of 7 each match once, on the window of the scans that just completed the sweep
+    assert seen == [[5.0, 6.0], [11.0, 12.0]]
+
+
 def test_from_matrix_inverse_matches_linalg_inv():
     T = np.eye(4)
     T[:3, :3] = Rotation.from_euler("xyz", [0.1, -0.2, 1.3]).as_matrix()
