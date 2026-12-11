@@ -163,9 +163,18 @@ def pytest_sessionstart(session):
     _arm_crash_dumps()
 
 
-def pytest_ignore_collect(collection_path: pathlib.Path) -> bool | None:
-    # Nested Python projects own their dependencies and test invocation.
-    if collection_path.is_dir() and (collection_path / "pyproject.toml").is_file():
+def pytest_ignore_collect(collection_path: pathlib.Path, config: pytest.Config) -> bool | None:
+    # Nested Python projects own their dependencies and test invocation. The workspace
+    # members, packages/<name>/python/, are not nested projects: their tests run from the root.
+    is_member = (
+        collection_path.name == "python"
+        and collection_path.parent.parent == config.rootpath / "packages"
+    )
+    if (
+        collection_path.is_dir()
+        and (collection_path / "pyproject.toml").is_file()
+        and not is_member
+    ):
         return True
     return None
 

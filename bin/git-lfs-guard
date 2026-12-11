@@ -6,7 +6,7 @@
 # pull/fetch/checkout/smudge that would download more than
 # DIMOS_LFS_GUARD_LIMIT_BYTES (default 1 MiB) so tests can't pull big LFS
 # data on the standard runner. Tests that legitimately need the data should
-# be marked self_hosted (see dimos/conftest.py).
+# be marked self_hosted (see conftest.py).
 #
 # Env vars:
 #   DIMOS_LFS_GUARD_REAL          path to real git-lfs (default /usr/bin/git-lfs.orig)
