@@ -18,9 +18,13 @@
 import platform
 import resource
 
+import pytest
+
+from dimos.core.global_config import global_config
 from dimos.protocol.service.system_configurator import zenoh as zenoh_mod
 from dimos.protocol.service.system_configurator.zenoh import MemlockConfiguratorLinux
 from dimos.protocol.service.system_configurator.zenoh_config import zenoh_configurators
+from dimos.protocol.service.zenoh_memlock import REQUIRED_MEMLOCK_BYTES, required_memlock_bytes
 
 REQUIRED = 64 * 1024 * 1024
 USER = "testuser"
@@ -137,3 +141,33 @@ def test_drop_in_below_requirement_still_prompts(monkeypatch):
 def test_unparseable_drop_in_still_prompts(monkeypatch):
     configurator = _configurator(monkeypatch, soft=8 * 1024 * 1024, persisted="garbage\n")
     assert configurator.check() is False
+
+
+def test_memlock_budget_includes_the_coordinator_workers_and_native_pools() -> None:
+    mib = 1024 * 1024
+    assert required_memlock_bytes(0) == 256 * mib
+    assert required_memlock_bytes(16) == 17 * 18 * mib
+    assert required_memlock_bytes(4, n_native=3) == (5 * 18 + 3 * 58) * mib
+
+
+def test_shm_off_skips_the_host_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(global_config, "zenoh_shm", False)
+    assert zenoh_configurators() == []
+
+
+def test_default_configurator_rejects_64mb_and_scales_for_large_worker_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(global_config, "n_workers", 4)
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (64 * 1024 * 1024, 64 * 1024 * 1024))
+    monkeypatch.setattr(zenoh_mod, "LIMITS_FILE", _StubPath(None))
+    monkeypatch.setattr(MemlockConfiguratorLinux, "_user", property(lambda self: USER))
+
+    default_cfg = MemlockConfiguratorLinux()
+    assert default_cfg.required_bytes == REQUIRED_MEMLOCK_BYTES
+    assert default_cfg.check() is False
+
+    monkeypatch.setattr(global_config, "n_workers", 16)
+    large_cfg = MemlockConfiguratorLinux()
+    assert large_cfg.required_bytes == required_memlock_bytes(16)
+    assert large_cfg.required_bytes > REQUIRED_MEMLOCK_BYTES

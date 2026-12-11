@@ -23,17 +23,13 @@ import resource
 import subprocess
 import tempfile
 
+from dimos.core.global_config import global_config
 from dimos.protocol.service.system_configurator.base import SystemConfigurator
+from dimos.protocol.service.zenoh_memlock import REQUIRED_MEMLOCK_BYTES as REQUIRED_MEMLOCK_BYTES
 from dimos.utils import prompt
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-# Zenoh allocates a 16 MiB SHM pool per session (transport/shared_memory/
-# transport_optimization/pool_size) and locks it. systemd's compiled-in
-# DefaultLimitMEMLOCK is 8 MiB, so the mlock fails with ENOMEM and the session
-# silently drops to the non-SHM path. 64 MiB leaves room for several sessions.
-REQUIRED_MEMLOCK_BYTES = 64 * 1024 * 1024
 
 # pam_limits reads this at login, so it never helps the run that writes it --
 # fix() raises the live process for that. Scoped to the invoking user rather
@@ -45,12 +41,12 @@ LIMITS_FILE = Path("/etc/security/limits.d/99-dimos-memlock.conf")
 class MemlockConfiguratorLinux(SystemConfigurator):
     """Raise RLIMIT_MEMLOCK so zenoh can lock its shared-memory pool."""
 
-    # Zenoh falls back to its normal transport when the pool can't be locked, so
-    # a declined fix costs throughput on same-host traffic, never correctness.
     critical = False
 
-    def __init__(self, required_bytes: int = REQUIRED_MEMLOCK_BYTES) -> None:
-        self.required_bytes = required_bytes
+    def __init__(self, required_bytes: int | None = None) -> None:
+        self.required_bytes = (
+            global_config.zenoh_memlock_bytes if required_bytes is None else required_bytes
+        )
         self.soft, self.hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
 
     @property
@@ -112,8 +108,7 @@ class MemlockConfiguratorLinux(SystemConfigurator):
         have = self.soft // 1024 // 1024
         return (
             f"Zenoh shared memory: locked-memory limit is {have}MB, below the {need}MB "
-            "its SHM pool needs. Without it zenoh logs 'Unable to create POSIX shm "
-            "segment: OS error 12' and falls back to a slower same-host transport.\n"
+            "budget for the local sessions. DimOS uses socket transport until the limit is raised.\n"
             f"- This run: sudo {' '.join(self._prlimit_cmd)}\n"
             f"- Future logins: write {LIMITS_FILE} for user {self._user} "
             "(needs a re-login to take effect)"

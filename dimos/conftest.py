@@ -250,8 +250,10 @@ def _global_config_guard():
     from dimos.core.global_config import global_config
 
     snapshot = global_config.model_dump()
+    deployment_memlock = global_config._deployment_memlock_bytes
     yield
     global_config.update(**snapshot)
+    global_config.set_deployment_memlock(deployment_memlock)
 
 
 # Undo global_config mutations when the scope that made them ends. Without

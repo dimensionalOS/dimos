@@ -52,6 +52,7 @@ only-include = []
 "../../dimos/web/relay_bridge/topic_protocol.py" = "dimos/web/relay_bridge/topic_protocol.py"
 "../../dimos/web/relay_bridge/topic_transport.py" = "dimos/web/relay_bridge/topic_transport.py"
 "../../dimos/protocol/service/zenoh_wire.py" = "dimos/protocol/service/zenoh_wire.py"
+"../../dimos/protocol/service/zenoh_memlock.py" = "dimos/protocol/service/zenoh_memlock.py"
 "../../dimos/web/relay_bridge/topic_mailbox.py" = "dimos/web/relay_bridge/topic_mailbox.py"
 "../../dimos/web/relay_bridge/topic_catalog.py" = "dimos/web/relay_bridge/topic_catalog.py"
 "../../dimos/web/relay_bridge/topic_metadata.py" = "dimos/web/relay_bridge/topic_metadata.py"

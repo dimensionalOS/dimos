@@ -24,6 +24,8 @@ from typing import Any
 
 import zenoh
 
+from dimos.protocol.service.zenoh_memlock import memlock_shortfall
+
 LOOPBACK_INTERFACE = "lo0" if platform.system() == "Darwin" else "lo"
 ALL_INTERFACES = "auto"
 LOOPBACK_LISTEN = "tcp/127.0.0.1:0"
@@ -51,4 +53,8 @@ def make_zenoh_config(settings: Mapping[str, Any]) -> zenoh.Config:
         if not value and name in _DEFAULTED_WHEN_EMPTY:
             continue
         config.insert_json5(ZENOH_KEYS[name], json.dumps(value))
+    # Standalone peers such as the relay may have no coordinator, or inherit a
+    # lower limit than the process that wrote their settings.
+    if settings.get("shm", True) and memlock_shortfall() is not None:
+        config.insert_json5(ZENOH_KEYS["shm"], "false")
     return config
