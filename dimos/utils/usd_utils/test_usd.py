@@ -170,6 +170,20 @@ def Xform "rig" {{
 """
 
 
+def test_a_joint_excluded_from_articulation_closes_a_loop_and_is_no_edge() -> None:
+    # The elbow holds the arm off the base; a second joint from the mast closes the loop.
+    closer = """
+    def PhysicsFixedJoint "closer" {
+        bool physics:excludeFromArticulation = 1
+        rel physics:body0 = </rig/base/Geometry/mast>
+        rel physics:body1 = </rig/arm>
+    }
+"""
+    rig = _rig("PhysicsFixedJoint").replace('def Xform "arm"', closer + '    def Xform "arm"', 1)
+    parents = [joint.parent_link for joint in usd_joints(rig) if joint.child_link == "rig/arm"]
+    assert parents == ["rig/base"]
+
+
 def _arm_pose(joints: Any, angle: float) -> Any:
     by_child = {joint.child_link: joint for joint in joints}
     pose, link = np.eye(4), "rig/arm"

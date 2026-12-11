@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, get_args
 
 from dimos.manipulation.planning.kinematics.config import (
@@ -26,13 +25,15 @@ from dimos.manipulation.planning.kinematics.config import (
     PinkKinematicsConfig,
     kinematics_config_from_name,
 )
-from dimos.manipulation.planning.planners.config import ManipulationPlannerConfig
+from dimos.manipulation.planning.planners.config import (
+    ManipulationPlannerConfig,
+    RRTConnectPlannerConfig,
+)
 from dimos.manipulation.planning.planners.roboplan_config import RoboPlanPlannerConfig
 from dimos.manipulation.planning.spec.protocols import (
     PlannerSpec,
     TrajectoryParametrizerSpec,
 )
-from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.manipulation.planning.trajectory_generator.config import (
     RoboPlanTOPPRAParametrizationConfig,
     SimpleTrapezoidParametrizationConfig,
@@ -44,30 +45,17 @@ from dimos.manipulation.visualization.config import (
 )
 
 if TYPE_CHECKING:
-    from dimos.manipulation.planning.monitor.world_monitor import WorldMonitor
+    from dimos.manipulation.planning.backends.motion_backend import MotionBackend
     from dimos.manipulation.planning.spec.protocols import (
         KinematicsSpec,
         WorldSpec,
     )
 
 
-@dataclass(frozen=True)
-class PlanningSpecs:
-    """Concrete planning specs created from configuration."""
-
-    world_monitor: WorldMonitor
-    kinematics: KinematicsSpec
-    planner: PlannerSpec
-    trajectory_parametrizer: TrajectoryParametrizerSpec
-
-
 WorldBackend: TypeAlias = Literal["drake", "roboplan"]
-PlannerBackend: TypeAlias = Literal["rrt_connect", "roboplan"]
 KinematicsName: TypeAlias = Literal["jacobian", "drake_optimization", "pink"]
 
 SUPPORTED_WORLD_BACKENDS = get_args(WorldBackend)
-SUPPORTED_PLANNERS = get_args(PlannerBackend)
-SUPPORTED_KINEMATICS = get_args(KinematicsName)
 
 _ROBOPLAN_PLANNER_REQUIRES_ROBOPLAN_WORLD = (
     'planner.backend="roboplan" requires world_backend="roboplan"'
@@ -76,43 +64,65 @@ _ROBOPLAN_PLANNER_REQUIRES_ROBOPLAN_WORLD = (
 DEFAULT_KINEMATICS_NAME: KinematicsName = "pink"
 
 
-def validate_backend_combination(
-    *,
-    world_backend: str = "roboplan",
-    planner_backend: str = "roboplan",
-    kinematics_name: str = DEFAULT_KINEMATICS_NAME,
-    trajectory_parametrization_backend: str | None = None,
-) -> None:
-    """Validate manipulation backend choices before constructing the stack."""
-    if trajectory_parametrization_backend is None:
-        trajectory_parametrization_backend = (
-            "roboplan_toppra" if world_backend == "roboplan" else "simple_trapezoid"
-        )
-    if world_backend not in SUPPORTED_WORLD_BACKENDS:
-        raise ValueError(
-            f"Unknown backend: {world_backend}. Available: {list(SUPPORTED_WORLD_BACKENDS)}"
-        )
-    if planner_backend not in SUPPORTED_PLANNERS:
-        raise ValueError(
-            f"Unknown planner backend: {planner_backend}. Available: {list(SUPPORTED_PLANNERS)}"
-        )
-    if kinematics_name not in SUPPORTED_KINEMATICS:
-        raise ValueError(
-            f"Unknown kinematics solver: {kinematics_name}. Available: {list(SUPPORTED_KINEMATICS)}"
-        )
-    if trajectory_parametrization_backend not in ("simple_trapezoid", "roboplan_toppra"):
-        raise ValueError(
-            f"Unknown trajectory parametrization backend: {trajectory_parametrization_backend}"
-        )
+def create_motion_backend(
+    world_backend: WorldBackend,
+    world_frame: str,
+    planner: ManipulationPlannerConfig,
+    kinematics: ManipulationKinematicsConfig,
+    trajectory_parametrization: TrajectoryParametrizationConfig | None,
+    planning_timeout: float,
+) -> MotionBackend:
+    """Build the motion backend for the chosen world; raise if it cannot use these settings.
 
-    if planner_backend == "roboplan" and world_backend != "roboplan":
-        raise ValueError(_ROBOPLAN_PLANNER_REQUIRES_ROBOPLAN_WORLD)
-    if kinematics_name == "drake_optimization" and world_backend != "drake":
-        raise ValueError('kinematics_name="drake_optimization" requires world_backend="drake"')
-    if trajectory_parametrization_backend == "roboplan_toppra" and world_backend != "roboplan":
-        raise ValueError(
-            'trajectory_parametrization.backend="roboplan_toppra" requires world_backend="roboplan"'
+    Args:
+        world_backend: "roboplan" or "drake".
+        world_frame: Frame that link poses carry and pose targets must be in.
+        planner: Joint planner settings. RoboPlan plans only with "roboplan",
+            Drake only with "rrt_connect".
+        kinematics: IK solver settings. RoboPlan solves IK only with "pink".
+        trajectory_parametrization: How plans are timed. None uses the world's
+            default; Drake times only with "simple_trapezoid".
+        planning_timeout: Longest a joint-space plan may search, in seconds.
+    """
+    # The backends import this module, and importing one loads RoboPlan or Drake.
+    if world_backend == "roboplan":
+        from dimos.manipulation.planning.backends.roboplan import RoboPlanBackend
+
+        if not isinstance(planner, RoboPlanPlannerConfig):
+            raise ValueError(
+                f'world_backend="roboplan" plans only with planner.backend="roboplan", '
+                f'not "{planner.backend}"'
+            )
+        if not isinstance(kinematics, PinkKinematicsConfig):
+            raise ValueError(
+                f'world_backend="roboplan" solves IK only with kinematics.backend="pink", '
+                f'not "{kinematics.backend}"'
+            )
+        return RoboPlanBackend(
+            world_frame, planner, kinematics, trajectory_parametrization, planning_timeout
         )
+    if world_backend == "drake":
+        from dimos.manipulation.planning.backends.drake import DrakeBackend
+
+        if not isinstance(planner, RRTConnectPlannerConfig):
+            raise ValueError(
+                f'world_backend="drake" plans only with planner.backend="rrt_connect", '
+                f'not "{planner.backend}"'
+            )
+        if trajectory_parametrization is not None and not isinstance(
+            trajectory_parametrization, SimpleTrapezoidParametrizationConfig
+        ):
+            raise ValueError(
+                'world_backend="drake" times plans only with '
+                'trajectory_parametrization.backend="simple_trapezoid", '
+                f'not "{trajectory_parametrization.backend}"'
+            )
+        return DrakeBackend(
+            world_frame, planner, kinematics, trajectory_parametrization, planning_timeout
+        )
+    raise ValueError(
+        f"Unknown backend: {world_backend}. Available: {list(SUPPORTED_WORLD_BACKENDS)}"
+    )
 
 
 def create_trajectory_parametrizer(
@@ -211,64 +221,3 @@ def create_planner(
         return RoboPlanPlanner(world, config)
 
     raise TypeError(f"Unsupported planner config: {type(config).__name__}")
-
-
-def create_planning_specs(
-    world: WorldSpec,
-    world_backend: str = "roboplan",
-    planner: ManipulationPlannerConfig | None = None,
-    kinematics: ManipulationKinematicsConfig | None = None,
-    trajectory_parametrization: TrajectoryParametrizationConfig | None = None,
-) -> PlanningSpecs:
-    """Create planning specs around an already-created world."""
-    from dimos.manipulation.planning.monitor.world_monitor import WorldMonitor
-
-    if kinematics is None:
-        kinematics = kinematics_config_from_name(DEFAULT_KINEMATICS_NAME)
-    if planner is None:
-        planner = RoboPlanPlannerConfig()
-    if trajectory_parametrization is None:
-        trajectory_parametrization = (
-            RoboPlanTOPPRAParametrizationConfig()
-            if world_backend == "roboplan"
-            else SimpleTrapezoidParametrizationConfig()
-        )
-
-    validate_backend_combination(
-        world_backend=world_backend,
-        planner_backend=planner.backend,
-        kinematics_name=kinematics.backend,
-        trajectory_parametrization_backend=trajectory_parametrization.backend,
-    )
-
-    return PlanningSpecs(
-        world_monitor=WorldMonitor(world=world),
-        kinematics=create_kinematics(config=kinematics),
-        planner=create_planner(config=planner, world=world, world_backend=world_backend),
-        trajectory_parametrizer=create_trajectory_parametrizer(
-            trajectory_parametrization,
-            world_backend=world_backend,
-        ),
-    )
-
-
-def create_planning_stack(
-    robot_config: Any,
-    world_backend: str = "roboplan",
-    visualization: ManipulationVisualizationConfig | None = None,
-    planner: ManipulationPlannerConfig | None = None,
-    kinematics: ManipulationKinematicsConfig | None = None,
-) -> tuple[WorldSpec, KinematicsSpec, PlannerSpec]:
-    """Create and finalize a complete single-model planning stack."""
-    world = create_world(backend=world_backend, visualization=visualization)
-    planning_specs = create_planning_specs(
-        world=world,
-        world_backend=world_backend,
-        planner=planner,
-        kinematics=kinematics,
-    )
-
-    world.load_model(prepare_robot_model(robot_config))
-    world.finalize()
-
-    return world, planning_specs.kinematics, planning_specs.planner

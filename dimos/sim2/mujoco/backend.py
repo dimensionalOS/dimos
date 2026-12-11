@@ -18,10 +18,10 @@ from threading import Lock
 import time
 from typing import TYPE_CHECKING, Any
 
-from dimos_lcm.world_msgs import WorldObservations
 import mujoco
 import numpy as np
 
+from dimos.msgs.raw.world_msgs import WorldObservations
 from dimos.sim2.mujoco.drives import usd_with_mjc_servos
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.mujoco.world import compile_world

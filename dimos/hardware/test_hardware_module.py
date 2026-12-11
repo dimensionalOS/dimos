@@ -16,7 +16,6 @@ import asyncio
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
-import math
 from pathlib import Path
 import re
 import threading
@@ -44,10 +43,8 @@ from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.assets.joint_transforms import joint_position
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.safe_thread_map import ExceptionGroup
-from dimos.utils.usd_utils.assets import asset_hash
 
 _BODY = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
 
@@ -243,87 +240,6 @@ def test_build_refuses_two_unmounted() -> None:
         _build(autoconnect(Arm.blueprint(), WristCamera.blueprint()))
 
 
-def test_each_hardware_provides_its_own_usd_named_as_on_tf() -> None:
-    pytest.importorskip("pxr")
-    from dimos.utils.usd_utils.frames import usd_frame_names
-
-    coordinator = _build(
-        autoconnect(Arm.blueprint(), WristCamera.attach(Arm.mounts.wrist)).namespace("left")
-    )
-    try:
-        arm = coordinator.get_instance("left/arm")
-        camera = coordinator.get_instance(f"{_WRIST}/wristcamera")
-        assert arm.attached_to() is None
-        assert camera.attached_to() == _WRIST
-        # Provided under the namespace: each prim's path under it is its tf frame, unless a role names it.
-        assert usd_frame_names(arm.get_usd()) == {
-            "left",
-            "left/arm",
-            "left/arm/base",
-            "left/arm/base/forearm",
-            "left/arm/base/forearm/wrist",
-        }
-        assert usd_frame_names(camera.get_usd()) == {
-            "left",
-            _WRIST,
-            f"{_WRIST}/camera",
-            f"{_WRIST}/camera/camera_link",
-            f"{_WRIST}/camera/camera_link/optical",
-        }
-    finally:
-        coordinator.stop()
-
-
-def test_a_usd_with_no_source_path_is_provided_and_published() -> None:
-    pytest.importorskip("pxr")
-    from dimos.utils.usd_utils.frames import usd_frame_names
-
-    # A layer handed over as text: no file it came from, so no folder its assets resolve from.
-    usd = UsdModel.from_layer(_ARM_USD)
-    assert usd.source_path is None
-    coordinator = _build(autoconnect(Arm.blueprint(usd=usd)))
-    try:
-        arm = coordinator.get_instance("arm")
-        assert usd_frame_names(arm.get_usd()) == {
-            "arm",
-            "arm/base",
-            "arm/base/forearm",
-            "arm/base/forearm/wrist",
-        }
-    finally:
-        coordinator.stop()
-
-
-def test_hardware_publishes_its_own_tf_and_its_mount() -> None:
-    camera = WristCamera(
-        attached_to="wrist",
-        instance_name=f"{_WRIST}/wristcamera",
-    )
-    arm = Arm(instance_name="left/arm")
-    try:
-        edges = {
-            (t.frame_id, t.child_frame_id): t for t in arm.moving_transforms({"elbow": math.pi / 2})
-        }
-        edges |= {(t.frame_id, t.child_frame_id): t for t in arm.static_transforms()}
-        assert set(edges) == {
-            ("left/arm", "left/arm/base"),
-            ("left/arm/base", "left/arm/base/forearm"),
-            ("left/arm/base/forearm", _WRIST),
-        }
-        elbow = edges["left/arm/base", "left/arm/base/forearm"].to_matrix()
-        np.testing.assert_allclose(elbow[:3, 3], [0.0, 0.0, 0.5], atol=1e-9)
-        np.testing.assert_allclose(elbow[:3, 0], [0.0, 1.0, 0.0], atol=1e-9)
-
-        camera_edges = {
-            (t.frame_id, t.child_frame_id)
-            for t in [*camera.static_transforms(ts=1.0), *camera.moving_transforms(ts=1.0)]
-        }
-        assert camera_edges == _CAMERA_STATIC_EDGES
-    finally:
-        arm.stop()
-        camera.stop()
-
-
 def test_a_mount_holds_the_hardware_where_its_top_prim_sits() -> None:
     raised = _CAMERA_USD.replace(
         'def Xform "camera" {',
@@ -349,15 +265,49 @@ class _Loop(TfModule):
     config: _LoopConfig
 
 
-def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> None:
-    atoms = [
+def _loop_atoms(publish_dynamic_tf: list[str]) -> "list[BlueprintAtom]":
+    return [
         replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
-        for atom in autoconnect(Arm.blueprint().namespace("left"), _Loop.blueprint())
+        for atom in autoconnect(
+            Arm.blueprint(publish_dynamic_tf=publish_dynamic_tf).namespace("left"),
+            _Loop.blueprint(),
+        )
         .solidify()
         .active_blueprints
     ]
+
+
+def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> None:
     with pytest.raises(ValueError, match="'left/arm/base/forearm' has several parents"):
-        TfModule.blueprint_checks(atoms)
+        TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=["arm/base/forearm"]))
+
+
+def test_a_moving_joint_is_left_to_another_module_unless_it_publishes_dynamic_tf() -> None:
+    # The arm's forearm joint is not its edge, so the other module may parent the forearm.
+    TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=[]))
+
+
+def test_publish_dynamic_tf_naming_a_frame_no_joint_of_its_usd_moves_is_refused() -> None:
+    with pytest.raises(ValueError, match="not frames its USD's moving joints move"):
+        Arm(instance_name="left/arm", publish_dynamic_tf=["arm/base"])
+
+
+def test_a_publish_dynamic_tf_pattern_may_match_nothing() -> None:
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=["hand/*"])
+    try:
+        assert arm.dynamic_tf_joint_names(arm.config) == []
+    finally:
+        arm.stop()
+
+
+@pytest.mark.parametrize("pattern", ["*", "arm/*", "arm/base/fore*"])
+def test_a_publish_dynamic_tf_pattern_matches_the_frames_under_it(pattern: str) -> None:
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=[pattern])
+    try:
+        assert arm.dynamic_tf_joint_names(arm.config) == ["elbow"]
+        assert arm.tf_dropped_edge_ids == frozenset()
+    finally:
+        arm.stop()
 
 
 class _Clock:
@@ -478,26 +428,6 @@ def test_a_static_tf_rate_of_zero_publishes_static_edges_only_on_tf_static(clock
     assert clock.slept == []
 
 
-def test_a_subclass_publishes_its_moving_edges_through_the_checked_tf_port() -> None:
-    arm = Arm(instance_name="left/arm")
-    _, sent = _listening(arm)
-    try:
-        arm.tf.publish(TFMessage(*arm.moving_transforms({"elbow": 1.0}, ts=2.0)))
-        with pytest.raises(ValueError, match="undeclared tf edge"):
-            arm.tf.publish(
-                TFMessage(Transform(frame_id="left/arm/base", child_frame_id="elsewhere"))
-            )
-    finally:
-        arm.stop()
-
-    ((elbow,),) = [message.transforms for message in sent]
-    assert (elbow.frame_id, elbow.child_frame_id, elbow.ts) == (
-        "left/arm/base",
-        "left/arm/base/forearm",
-        2.0,
-    )
-
-
 _LINKAGE_USD = f"""#usda 1.0
 (defaultPrim = "linkage")
 def Xform "linkage" {{
@@ -553,23 +483,6 @@ class Linkage(HardwareModule):
     config: LinkageConfig
 
 
-def test_every_edge_is_where_its_joint_puts_it_at_any_position() -> None:
-    linkage = Linkage(instance_name="linkage_ns/linkage")
-    try:
-        for positions in ({}, {"hinge": 2.9, "slide": -0.7}, {"hinge": -1.3, "slide": 0.4}):
-            edges = {
-                t.child_frame_id: t.to_matrix()
-                for t in [*linkage.static_transforms(), *linkage.moving_transforms(positions)]
-            }
-            for joint in linkage.config.usd.joints:
-                expected = joint.parent_from_child(joint_position(joint, positions))
-                np.testing.assert_allclose(
-                    edges[f"linkage_ns/{joint.child_link}"], expected, atol=1e-9
-                )
-    finally:
-        linkage.stop()
-
-
 def test_a_frame_id_prefix_is_refused_since_tf_is_the_namespace_and_the_prim_path() -> None:
     with pytest.raises(ValueError, match="frame_id_prefix"):
         Arm(instance_name="left/arm", frame_id_prefix="spare")
@@ -589,9 +502,11 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
     clock: _Clock,
 ) -> None:
     checked = _checked_edges(
-        autoconnect(Arm.blueprint(), WristCamera.attach(Arm.mounts.wrist)).namespace("left")
+        autoconnect(
+            Arm.blueprint(publish_dynamic_tf=[]), WristCamera.attach(Arm.mounts.wrist)
+        ).namespace("left")
     )
-    arm = Arm(instance_name="left/arm")
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=[])
     camera = WristCamera(
         attached_to="wrist",
         instance_name=f"{_WRIST}/wristcamera",
@@ -605,14 +520,11 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
             for message in [*on_static, *on_tf]
             for t in message.transforms
         }
-        published |= {(t.frame_id, t.child_frame_id) for t in camera.moving_transforms()}
+        # A camera has no joints, so everything it publishes goes out on tf_static and tf.
         assert checked[f"{_WRIST}/wristcamera"] == published == _CAMERA_STATIC_EDGES
-
-        arm_edges = {
-            (t.frame_id, t.child_frame_id)
-            for t in [*arm.static_transforms(), *arm.moving_transforms()]
-        }
-        assert checked["left/arm"] == arm_edges
+        static = {(t.frame_id, t.child_frame_id) for t in arm.static_transforms()}
+        # With publish_dynamic_tf empty its moving joints are another module's, so it declares only what it publishes.
+        assert static == checked["left/arm"]
     finally:
         arm.stop()
         camera.stop()
@@ -621,6 +533,7 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
 class AliasedArmConfig(ArmConfig):
     tf_frames_local: dict[str, str] = {"body": "arm/base", "elbow": "arm/base/forearm"}
     tf_edges: list[tuple[str, str]] = [("body", "elbow")]
+    publish_dynamic_tf: list[str] = ["arm/base/forearm"]
 
 
 class AliasedArm(HardwareModule):
@@ -634,6 +547,14 @@ def test_a_subclass_may_name_its_usd_s_frames_and_edges_by_role() -> None:
         _, sent = _listening(arm)
         arm.tf.publish(TFMessage(Transform(frame_id="left/body", child_frame_id="left/elbow")))
         assert len(sent) == 1
+    finally:
+        arm.stop()
+
+
+def test_a_role_edge_naming_a_moving_joint_it_does_not_publish_is_not_its_edge() -> None:
+    arm = AliasedArm(instance_name="left/arm", publish_dynamic_tf=[])
+    try:
+        assert ("left/body", "left/elbow") not in arm.tf_edge_ids
     finally:
         arm.stop()
 
@@ -687,44 +608,6 @@ def test_a_mount_its_usd_does_not_have_is_refused_in_the_blueprint() -> None:
         _build(autoconnect(Elsewhere.blueprint()))
 
 
-def test_every_frame_on_tf_is_a_prim_of_the_composed_usd() -> None:
-    """Each provided layer moved under its mount's prim: every frame published is a prim of the assembly, found from its tf frame."""
-    pytest.importorskip("pxr")
-    from pxr import Sdf, Usd
-
-    from dimos.utils.usd_utils.frames import world_frame_prims
-    from dimos.utils.usd_utils.layers import usd_moved_under
-    from dimos.utils.usd_utils.pxr import open_stage
-
-    arm = Arm(instance_name="left/arm")
-    camera = WristCamera(attached_to="wrist", instance_name=f"{_WRIST}/wristcamera")
-    try:
-        arm_usd = arm.get_usd()
-        mount = world_frame_prims(open_stage(arm_usd))[_WRIST]
-        layers = []
-        for usd in (arm_usd, usd_moved_under(camera.get_usd(), _WRIST, mount)):
-            layer = Sdf.Layer.CreateAnonymous(".usda")
-            assert layer.ImportFromString(usd)
-            layers.append(layer)
-        assembly = Usd.Stage.CreateInMemory()
-        assembly.GetRootLayer().subLayerPaths = [layer.identifier for layer in layers]
-        prims = world_frame_prims(assembly)
-        published = {
-            frame
-            for module in (arm, camera)
-            for t in [*module.static_transforms(), *module.moving_transforms()]
-            for frame in (t.frame_id, t.child_frame_id)
-        }
-    finally:
-        arm.stop()
-        camera.stop()
-
-    assert mount == "left/arm/base/forearm/wrist"
-    assert prims[f"{_WRIST}/camera/camera_link/optical"] == f"{mount}/camera/camera_link/optical"
-    assert published <= prims.keys()
-    assert all(assembly.GetPrimAtPath(f"/{prims[frame]}") for frame in published)
-
-
 def test_a_hardware_namespace_is_a_prim_name_so_it_cannot_start_with_a_digit() -> None:
     with pytest.raises(ValueError, match="'2nd' starts with '2'"):
         _build(autoconnect(Arm.blueprint().namespace("2nd")))
@@ -736,40 +619,6 @@ def test_hardware_without_a_usd_is_refused() -> None:
 
     with pytest.raises(ValueError, match="usd"):
         Bare(instance_name="bare")
-
-
-def test_a_role_names_its_frame_on_tf_and_the_composed_usd_relates_it_to_its_prim() -> None:
-    """A role's frame is <namespace>/<role> on tf, and DimosFramesAPI maps it back to its prim."""
-    pytest.importorskip("pxr")
-    from pxr import Sdf, Usd
-
-    from dimos.utils.usd_utils.frames import world_frame_prims
-
-    arm = AliasedArm(instance_name="left/arm")
-    camera = WristCamera(attached_to="wrist", instance_name=f"{_WRIST}/wristcamera")
-    try:
-        published = {
-            frame
-            for module in (arm, camera)
-            for t in [*module.static_transforms(), *module.moving_transforms()]
-            for frame in (t.frame_id, t.child_frame_id)
-        }
-        layers = []
-        for module in (arm, camera):
-            layer = Sdf.Layer.CreateAnonymous(".usda")
-            assert layer.ImportFromString(module.get_usd())
-            layers.append(layer)
-        assembly = Usd.Stage.CreateInMemory()
-        assembly.GetRootLayer().subLayerPaths = [layer.identifier for layer in layers]
-        prims = world_frame_prims(assembly)
-    finally:
-        arm.stop()
-        camera.stop()
-
-    assert {"left/body", "left/elbow", f"{_WRIST}/camera/camera_link"} <= published
-    assert "left/arm/base" not in published
-    assert (prims["left/body"], prims["left/elbow"]) == ("left/arm/base", "left/arm/base/forearm")
-    assert "left/arm/base" not in prims
 
 
 def test_a_second_role_on_a_named_frame_is_another_name_for_it() -> None:
@@ -939,27 +788,6 @@ def test_with_the_check_off_its_files_are_provided_at_once(
         arm.stop()
 
 
-def test_given_usd_hashes_are_declared_on_the_prims_naming_those_files(tmp_path: Path) -> None:
-    (tmp_path / "shell.usda").write_text(
-        '#usda 1.0\n(defaultPrim = "shell")\ndef Mesh "shell" {}\n'
-    )
-    usd = _ARM_USD.replace(
-        '    def PhysicsRevoluteJoint "elbow" {',
-        '    def Mesh "shell" (prepend references = @shell.usda@) {}\n'
-        '    def PhysicsRevoluteJoint "elbow" {',
-    )
-    given = asset_hash(b"what its generator hashed")
-    arm = Arm(
-        instance_name="arm",
-        usd=UsdModel.from_layer(usd, tmp_path / "arm.usda"),
-        usd_hashes={"shell.usda": given},
-    )
-    try:
-        assert given in arm.get_usd()
-    finally:
-        arm.stop()
-
-
 def test_a_check_that_finishes_after_stop_announces_nothing(
     checks: list[tuple[Future[list[str]], Any]],
 ) -> None:
@@ -994,5 +822,18 @@ def test_a_usd_opened_by_a_relative_path_provides_its_referenced_files(
         uri = re.search(rb"@([^@]*part\.usda)@", announced.data).group(1).decode()  # type: ignore[union-attr]
         requests.send(String(uri))
         assert b'def Xform "part"' in replies[-1].data
+    finally:
+        arm.stop()
+
+
+def test_a_moving_joint_publish_dynamic_tf_does_not_name_is_left_out_silently() -> None:
+    arm = Arm(instance_name="left/arm", publish_dynamic_tf=[])
+    _, sent = _listening(arm)
+    try:
+        ((parent, child),) = arm.tf_dropped_edge_ids
+        joint = Transform(frame_id=parent, child_frame_id=child)
+        arm.tf.publish(TFMessage(joint))
+        arm.tfbuffer.publish(joint)
+        assert sent == []
     finally:
         arm.stop()

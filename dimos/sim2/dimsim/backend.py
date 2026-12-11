@@ -24,11 +24,11 @@ from threading import Lock
 import time
 from typing import TYPE_CHECKING, Any
 
-from dimos_lcm.world_msgs import WorldObservations
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.msgs.raw.world_msgs import WorldObservations
 from dimos.sim2.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.sim2.mujoco.names import resolve
 from dimos.sim2.sim import (

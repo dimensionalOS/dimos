@@ -20,16 +20,18 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cache, cached_property
+import re
 import threading
 import time
-from typing import TYPE_CHECKING, Any, ClassVar, cast, get_type_hints
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, get_type_hints
 
 from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
+from dimos.core.native_module import NativeModule
 from dimos.core.stream import In, Out
-from dimos.core.tf_module import TfModule, TfModuleConfig
+from dimos.core.tf_module import TfModule, TfModuleConfig, _DeclaredEdgesIO, mixed_in
 from dimos.hardware.hardware_files import HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -37,13 +39,15 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.protocol.tf.tf import TF
 from dimos.protocol.tf.utils import check_frame_path
-from dimos.robot.assets.model import TfEdge, UsdModel
+from dimos.robot.assets.model import JointDescription, TfEdge, UsdModel
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.skeleton import enforce_usd_is_skeleton
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
+    from dimos.msgs.sensor_msgs.JointState import JointState
 
 logger = setup_logger()
 
@@ -103,10 +107,13 @@ class HardwareModuleConfig(TfModuleConfig):
     attached_to: str | None = None
     # The edges that never move go out once on tf_static at start, then on tf this often (0: never on tf), for whatever joins later; lower it to save bandwidth, raise it so a late listener waits less.
     static_tf_rate_hz: float = 10.0
+    # The moving frames (USD prim paths, "*" matching any run, so "hand/*" is all under hand) whose joints it owns on tf, with the joints that mimic them, posing them from its own joint_state when it has one; publishes of its other moving joints are left out for another module to own; [] owns none.
+    publish_dynamic_tf: list[str] = ["*"]
 
     @model_validator(mode="after")
     def _check_roles(self) -> "HardwareModuleConfig":
         check_declared_tf_against_usd(vars(self))
+        check_dynamic_tf_joints(self.usd, self.publish_dynamic_tf)
         check_attached_namespace(self.attached_to, (self.instance_name or "").rpartition("/")[0])
         # The parent's validator is a plain function at runtime; mypy sees pydantic's decorator proxy.
         cast("Callable[[TfModuleConfig], TfModuleConfig]", TfModuleConfig._check_roles)(self)
@@ -197,6 +204,46 @@ def check_declared_tf_against_usd(
             )
 
 
+def _moving_joints(usd: UsdModel) -> list[JointDescription]:
+    return [j for j in usd.joints if j.type not in ("fixed", "floating", "planar")]
+
+
+def check_dynamic_tf_joints(usd: UsdModel, patterns: list[str]) -> None:
+    """Refuse a publish_dynamic_tf entry without "*" that is not a frame one of its USD's moving joints moves."""
+    moving = {j.child_link for j in _moving_joints(usd)}
+    unknown = sorted(p for p in patterns if "*" not in p and p not in moving)
+    if unknown:
+        raise ValueError(
+            f"publish_dynamic_tf names {unknown}, which are not frames its USD's moving joints "
+            f"move (its moving frames: {sorted(moving)})"
+        )
+
+
+def dynamic_tf_joints(usd: UsdModel, patterns: list[str]) -> list[str]:
+    """The moving joints whose frame a publish_dynamic_tf entry matches."""
+    # "*" matches any run of characters, "/" included.
+    regexes = [re.compile(".*".join(re.escape(part) for part in p.split("*"))) for p in patterns]
+    return [
+        j.name
+        for j in _moving_joints(usd)
+        if any(regex.fullmatch(j.child_link) for regex in regexes)
+    ]
+
+
+def dynamic_tf_edges(
+    usd: UsdModel, names: list[str]
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Its moving joints' edges as (owned, not owned): owned are the joints named and those that mimic them."""
+    owned, others = set(), set()
+    for j in _moving_joints(usd):
+        edge = (j.parent_link, j.child_link)
+        if j.name in names or (j.mimic is not None and j.mimic[0] in names):
+            owned.add(edge)
+        else:
+            others.add(edge)
+    return owned, others
+
+
 def hardware_usd(
     usd: UsdModel, local: Mapping[str, str], mounts: "Mounts | None" = None
 ) -> UsdModel:
@@ -251,6 +298,8 @@ class HardwareModule(TfModule):
     config: HardwareModuleConfig
     # Frames of this hardware's USD that other hardware can mount onto.
     mounts: ClassVar[Mounts] = Mounts()
+    # A native process gets these in its launch line's hardware section, not its config.
+    native_launch_fields: ClassVar[frozenset[str]] = frozenset(HardwareModuleConfig.model_fields)
     # The uri of a file this hardware provides.
     hardware_file_request: In[String]
     # The whole file (empty for one it does not provide), and root.usda whole, announced once it can answer.
@@ -261,6 +310,19 @@ class HardwareModule(TfModule):
     _hardware_files_ready: threading.Event
     # Set on stop, so a skeleton check that finishes later announces nothing.
     _hardware_files_stopped: threading.Event
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.tf = _KeptEdgesIO(TFMessage, "tf", self)
+
+    def _create_tfbuffer(self, port: Any) -> TF:
+        return _KeptEdgesTF(
+            port,
+            dropped=self.tf_dropped_edge_ids,
+            edges=self.tf_edge_ids,
+            frames=self.tf_frames.values(),
+            module_name=self.config.instance_name or type(self).__name__,
+        )
 
     @classmethod
     def attach(cls, mount: Mount, **kwargs: Any) -> "Blueprint":
@@ -296,15 +358,38 @@ class HardwareModule(TfModule):
         """What tf and tf_static may carry, as frame ids: exactly what the blueprint's tf check is told."""
         return frozenset(self.hardware_edge_ids(self.config, self.tf_frames, self.namespace))
 
+    @cached_property
+    def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
+        """Its moving joints publish_dynamic_tf does not name: publishing them is silently skipped."""
+        frames = self.tf_frames
+        _, others = dynamic_tf_edges(self.tf_usd, self.dynamic_tf_joint_names(self.config))
+        return frozenset((frames[parent], frames[child]) for parent, child in others)
+
+    @classmethod
+    def dynamic_tf_joint_names(cls, config: HardwareModuleConfig) -> list[str]:
+        """The moving joints it owns on tf: those publish_dynamic_tf matches."""
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        return dynamic_tf_joints(usd, config.publish_dynamic_tf)
+
+    @property
+    def _posed_joint_names(self) -> list[str]:
+        """The moving joints it poses from its own joint_state: the ones it owns, none without a joint_state."""
+        if "joint_state" not in {**self.inputs, **self.outputs}:
+            return []
+        return self.dynamic_tf_joint_names(self.config)
+
     @classmethod
     def hardware_edge_ids(
         cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
     ) -> set[tuple[str, str]]:
         """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids; a subclass that publishes fewer narrows them here."""
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        # The moving joints it does not publish belong to whatever does, not to it.
+        _, others = dynamic_tf_edges(usd, cls.dynamic_tf_joint_names(config))
+        # Compared as frame ids, so a declared role edge naming an unpublished joint is dropped too.
         edges = {
-            (frames[parent], frames[child]) for parent, child in (*config.tf_edges, *usd.tf_edges)
-        }
+            (frames[parent], frames[child]) for parent, child in {*config.tf_edges, *usd.tf_edges}
+        } - {(frames[parent], frames[child]) for parent, child in others}
         if config.attached_to is not None:
             edges.add((namespace, frames[config.usd.top_frame]))
         return edges
@@ -329,8 +414,67 @@ class HardwareModule(TfModule):
     @rpc
     def start(self) -> None:
         super().start()
+        # A native process serves its files and publishes its static and moving tf itself.
+        if isinstance(self, NativeModule):
+            return
         self.provide_hardware_files()
         self.publish_static_tf()
+        if self._posed_joint_names:
+            self.publish_dynamic_tf()
+
+    def publish_dynamic_tf(self) -> None:
+        """Pose the moving joints publish_dynamic_tf matches (and their mimics) from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when it has a joint_state and matches any."""
+        joint_state = cast(
+            "In[JointState] | Out[JointState]", {**self.inputs, **self.outputs}["joint_state"]
+        )
+        prefix = f"{self.namespace}/" if self.namespace else ""
+        usd = self.tf_usd
+        owned, _ = dynamic_tf_edges(usd, self.dynamic_tf_joint_names(self.config))
+        moving = [j for j in _moving_joints(usd) if (j.parent_link, j.child_link) in owned]
+
+        def publish(reading: "JointState") -> None:
+            positions = {
+                name.removeprefix(prefix): position
+                for name, position in zip(reading.name, reading.position, strict=False)
+            }
+            # Only the joints this reading names, and the ones that follow them: a reading of the gripper alone leaves the arm be; a follower moves only with its leader.
+            named = {
+                (j.parent_link, j.child_link)
+                for j in moving
+                if (j.name if j.mimic is None else j.mimic[0]) in positions
+            }
+            moved = [e for e in usd.moving_transforms(positions) if (e.parent, e.child) in named]
+            if moved:
+                self.tfbuffer.publish(*self._usd_edges_as_namespaced_transforms(moved, reading.ts))
+
+        self.register_disposable(Disposable(joint_state.subscribe(publish)))
+
+    def native_launch_section(self) -> dict[str, Any]:
+        """A native process's hardware section (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``): what it reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
+        config = self.config
+        return {
+            # The tf section as TfModule sends it, plus the edges its Rust tf leaves out.
+            "tf": {
+                **TfModule.native_launch_section(self)["tf"],
+                "dropped_edges": sorted(self.tf_dropped_edge_ids),
+            },
+            "hardware": {
+                "usd": config.usd.usd,
+                "asset_root": None
+                if config.usd.asset_root is None
+                else str(config.usd.asset_root.absolute()),
+                "usd_hashes": config.usd_hashes,
+                "check_usd_skeleton": config.check_usd_skeleton,
+                "static_tf_rate_hz": config.static_tf_rate_hz,
+                "namespace": self.namespace,
+                "attached_to": config.attached_to,
+                # In declaration order: the first role or mount naming a frame is its name on tf.
+                "tf_frames_local": list(config.tf_frames_local.items()),
+                "mounts": list(self.mounts.roles().items()),
+                # The moving joints publish_dynamic_tf matches, so the process never matches patterns itself.
+                "dynamic_tf_joints": self._posed_joint_names,
+            },
+        }
 
     def publish_static_tf(self) -> None:
         """Publish the edges that never move once on tf_static, then on tf at static_tf_rate_hz; start() does this."""
@@ -395,16 +539,6 @@ class HardwareModule(TfModule):
         if files is not None:
             self.hardware_file_response.publish(files.announcement())
 
-    @rpc
-    def get_usd(self) -> str:
-        """This hardware's USD as provided as root.usda: prims under the namespace, files relative to it."""
-        return self._hardware_files.usd
-
-    @rpc
-    def attached_to(self) -> str | None:
-        """The tf frame this hardware is mounted on, or None if nothing holds it."""
-        return self.namespace if self.config.attached_to is not None else None
-
     @cached_property
     def _base_usd(self) -> UsdModel:
         """Its USD as provided and checked: with usd_hashes declared on their prims, if any are given."""
@@ -466,14 +600,6 @@ class HardwareModule(TfModule):
             for edge in self._static_edges
         ]
 
-    def moving_transforms(
-        self, positions: Mapping[str, float] | None = None, ts: float | None = None
-    ) -> list[Transform]:
-        """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
-        return self._usd_edges_as_namespaced_transforms(
-            self.tf_usd.moving_transforms(positions), ts
-        )
-
     def _usd_edges_as_namespaced_transforms(
         self, edges: "list[TfEdge]", ts: float | None
     ) -> list[Transform]:
@@ -506,6 +632,39 @@ class HardwareModule(TfModule):
                 )
             )
         return transforms
+
+
+_NativeClass = TypeVar("_NativeClass", bound=type[NativeModule])
+
+
+class _KeptEdgesIO(_DeclaredEdgesIO):
+    """A HardwareModule's ``tf`` port: the moving joints publish_dynamic_tf does not name are left out, silently."""
+
+    owner: "HardwareModule"
+
+    def publish(self, msg: TFMessage) -> None:
+        dropped = self.owner.tf_dropped_edge_ids
+        kept = [t for t in msg.transforms if (t.frame_id, t.child_frame_id) not in dropped]
+        if kept:
+            super().publish(msg if len(kept) == len(msg.transforms) else TFMessage(*kept))
+
+
+class _KeptEdgesTF(TF):
+    """A HardwareModule's ``tfbuffer``: it leaves out the same edges as its ``tf`` port."""
+
+    def __init__(self, *args: Any, dropped: frozenset[tuple[str, str]], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._dropped = dropped
+
+    def publish(self, *transforms: Transform) -> None:
+        kept = [t for t in transforms if (t.frame_id, t.child_frame_id) not in self._dropped]
+        if kept:
+            super().publish(*kept)
+
+
+def native_hardware_module(cls: _NativeClass) -> _NativeClass:
+    """Make a NativeModule a HardwareModule: its process reads its USD, serves its files and publishes its static tf (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``)."""
+    return mixed_in(cls, HardwareModule, HardwareModuleConfig)
 
 
 def _check_mount_tree(hardware: "list[BlueprintAtom]") -> None:

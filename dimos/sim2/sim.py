@@ -24,15 +24,6 @@ import time
 from typing import Any, Protocol, TypeVar, cast
 
 import cbor2
-from dimos_lcm.world_msgs import (
-    BodyState,
-    CborKeyValue,
-    CborKeyValueCommand as CborKeyValueCommandMessage,
-    JointCommand as JointCommandMessage,
-    JointState,
-    WorldAction,
-    WorldObservations,
-)
 import numpy as np
 from numpy.typing import NDArray
 
@@ -46,6 +37,15 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
+from dimos.msgs.raw.world_msgs import (
+    BodyState,
+    CborKeyValue,
+    CborKeyValueCommand as CborKeyValueCommandMessage,
+    JointCommand as JointCommandMessage,
+    JointState,
+    WorldAction,
+    WorldObservations,
+)
 from dimos.robot.assets.model import UsdModel
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger

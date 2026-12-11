@@ -18,8 +18,9 @@ import sys
 import time
 from types import SimpleNamespace
 
-from dimos_lcm.world_msgs import WorldObservations
 import pytest
+
+from dimos.msgs.raw.world_msgs import WorldObservations
 
 # Before importing the sim, whose spawn points register a USD schema on import.
 pytest.importorskip("pxr")

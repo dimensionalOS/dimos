@@ -21,7 +21,6 @@ import math
 import time
 from typing import Any, cast
 
-from dimos_lcm.world_msgs import WorldAction
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field
@@ -35,6 +34,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.world_msgs import WorldAction
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
