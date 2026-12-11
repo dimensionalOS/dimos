@@ -68,6 +68,7 @@ from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
 from dimos.utils.data import get_project_root
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.nix_build_cleanup import free_old_build, nix_result
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -785,6 +786,7 @@ class NativeModule(Module):
             executable=str(exe),
             build_command=self.config.build_command,
         )
+        old_build = nix_result(self.config.build_command, self._cwd)
         build_start = time.perf_counter()
         proc = subprocess.Popen(
             self.config.build_command,
@@ -811,6 +813,8 @@ class NativeModule(Module):
             raise FileNotFoundError(
                 f"[{self._module_label}] Build command succeeded but executable still not found: {exe}"
             )
+
+        free_old_build(old_build, nix_result(self.config.build_command, self._cwd))
 
         logger.info(
             "Build command completed",
