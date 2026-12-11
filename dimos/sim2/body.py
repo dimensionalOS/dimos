@@ -33,7 +33,8 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.raw.world_msgs import WorldAction, WorldObservations
+from dimos.msgs.raw.world_msgs.WorldAction import WorldAction
+from dimos.msgs.raw.world_msgs.WorldObservations import WorldObservations
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.mujoco.drives import usd_drives
@@ -246,7 +247,8 @@ class SimBody(HardwareModule):
                     self.namespace,
                     tuple(self.usd_joint(name) for name in command.name),
                     position=tuple(command.position),
-                    velocity=zeros,
+                    # A joint given a velocity (a wheel) is driven toward it through its kd.
+                    velocity=tuple(command.velocity) if command.velocity else zeros,
                     effort=zeros,
                     kp=tuple(kp for kp, _ in gains),
                     kd=tuple(kd for _, kd in gains),

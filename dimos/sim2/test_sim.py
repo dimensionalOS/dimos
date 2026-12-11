@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dimos.msgs.raw.world_msgs import WorldObservations
+from dimos.msgs.raw.world_msgs.WorldObservations import WorldObservations
 
 # Before importing the sim, whose spawn points register a USD schema on import.
 pytest.importorskip("pxr")

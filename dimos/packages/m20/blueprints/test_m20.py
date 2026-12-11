@@ -14,9 +14,8 @@
 
 
 """``m20`` builds without hardware in each mode: real (no vendor bridge, the drivers placed on AOS and NOS, and the
-navigation and relocalization m20 ran on the vendor's sensors), sim (the same navigation) and sim-bench."""
+navigation and relocalization m20 ran on the vendor's sensors), and sim (the same navigation on the sim twins)."""
 
-from dataclasses import replace
 import math
 import typing
 
@@ -27,9 +26,11 @@ from dimos.core.coordination.module_coordinator import stream_name_types, verify
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
-from dimos.hardware.sensors.imu.yesense.module import YesenseImuConfig
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
+from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
+from dimos.mapping.dim_slam.dim_slam import DimSlam
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -46,10 +47,15 @@ from dimos.packages.m20.blueprints.m20 import (
     m20_relocalization,
 )
 from dimos.packages.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
-from dimos.packages.m20.embodiment import M20
 from dimos.packages.m20.modules.controller.module import M20Controller
+from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.rerun import m20_nav_overrides, m20_nav_static
-from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
+from dimos.packages.m20.sim.body import M20BodySim
+from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
+from dimos.packages.m20.sim.walker import M20Walker
+from dimos.sim2.airy import AirySim
+from dimos.sim2.sim_slam import SimSlam
+from dimos.sim2.yesense import YesenseImuSim
 from dimos.spec.utils import Spec
 from dimos.visualization.rerun.bridge import RerunBridgeModule
 
@@ -308,9 +314,7 @@ def test_the_serial_body_imu_gets_the_m20s_uart_and_mount() -> None:
     assert (config.read_syscall, config.frame_sync_bytes) == (0x1CB, 0x31)
 
 
-# The robot's connection gates nav velocity, the sim world takes it directly.
 _SIM = m20.solidify(choices={"M20Mode": "sim"})
-_SIM_BENCH = m20.solidify(choices={"M20Mode": "sim-bench"})
 _REAL = m20.solidify(choices={"M20Mode": "real"})
 
 
@@ -325,31 +329,32 @@ def _remappings(
 
 
 def test_sim_composes_the_navigation_the_robot_runs() -> None:
-    sim, sim_stack, robot_stack = (
-        _atoms(_SIM),
-        _atoms(m20_nav_stack(SIM_M20).solidify()),
-        _atoms(m20_nav_stack().solidify()),
-    )
-    assert sim_stack.keys() == robot_stack.keys()
-    for name in robot_stack:
-        assert (sim[name].module, sim[name].kwargs) == (
-            sim_stack[name].module,
-            sim_stack[name].kwargs,
-        )
+    nav = _atoms(m20_nav_stack().solidify())
+    sim = _atoms(_SIM)
+    assert nav.keys() <= sim.keys()
+    for name in nav:
+        assert sim[name].module is nav[name].module
         assert _remappings(_SIM, name) == _remappings(m20_nav_stack().solidify(), name)
 
 
-def test_the_sim_plans_only_steps_its_policy_climbs() -> None:
-    assert SIM_M20.steppable == STEP_LIMIT
-    assert replace(SIM_M20, steppable=M20.steppable) == M20
-
-
-def test_the_world_feeds_the_streams_the_vendor_lio_and_the_urdf_manager_read() -> None:
-    assert _remappings(_SIM, "simm20world") == {
-        ("simm20world", "lidar"): "slam_body_points",
-        ("simm20world", "odometry"): "slam_odom",
-        ("simm20world", "joint_state"): "coordinator_joint_state",
+def test_each_real_hardware_module_has_its_twin_in_the_sim() -> None:
+    twins = {
+        M20Controller: [M20BodySim, M20Walker],
+        Airy: [AirySim, AirySim],
+        YesenseImu: [YesenseImuSim],
+        M20CtrlMcu: [M20CtrlMcuSim],
     }
+    real = [a.module for a in _REAL.active_blueprints]
+    sim = [a.module for a in _SIM.active_blueprints]
+    for hardware, twin in twins.items():
+        assert real.count(hardware) * len(twin) // len(set(twin)) == sum(map(sim.count, set(twin)))
+        assert hardware not in sim
+
+
+def test_sim_slam_feeds_what_dim_slam_feeds() -> None:
+    (slam,) = (a for a in _SIM.active_blueprints if a.module is SimSlam)
+    assert _SIM.remapping_map[(slam.name, "odometry")] == "slam_odom"
+    assert DimSlam not in [a.module for a in _SIM.active_blueprints]
 
 
 @pytest.mark.parametrize("blueprint", [_REAL, _SIM], ids=["real", "sim"])
@@ -385,21 +390,10 @@ def test_viewer_gets_the_navigation_config() -> None:
     assert m20_nav_static().keys() <= bridge.kwargs["static"].keys()
 
 
-@pytest.mark.parametrize("blueprint", [_SIM, _SIM_BENCH], ids=["sim", "sim-bench"])
-def test_one_worker_per_module_with_gossip_off(blueprint: Blueprint) -> None:
-    overrides = blueprint.global_config_overrides
-    assert overrides["n_workers"] == len(blueprint.active_blueprints)
-    assert overrides["zenoh_gossip"] is False
-
-
 def test_real_is_the_default_mode() -> None:
     assert [a.name for a in m20.solidify().active_blueprints] == [
         a.name for a in _REAL.active_blueprints
     ]
-
-
-def test_sim_bench_is_sim_with_an_episode_driver() -> None:
-    assert _atoms(_SIM_BENCH).keys() == _atoms(_SIM).keys() | {"episodedriver"}
 
 
 def _patrol_file_checked_against(blueprint: Blueprint) -> tuple[str, ...]:
