@@ -21,6 +21,8 @@ total opening in metres drives the two vendor +/-50 mm fingers at +/- one half.
 The added opening links are invisible measurement frames, not physical bodies.
 """
 
+from pathlib import Path
+
 from dimos.constants import CACHE_DIR
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -52,32 +54,47 @@ _TRACKING_SPEED = 2.0
 _LEADER_FILTER_CUTOFF_HZ = 10.0
 # Host of the PC the leader arms and Joy-Cons are plugged into.
 _OPERATOR_HOST = "dimensional-0476"
+# DimOS cache folder on that PC.
+_OPERATOR_CACHE = Path("/home/mustafa/.cache/dimos")
 
-_vendor = CACHE_DIR / "r1pro-hardware/mobiman"
-_model = RobotModel.from_file(
-    _vendor / "urdf/R1_PRO/urdf/r1_pro.urdf",
-    package_paths={"mobiman": _vendor},
-).with_renamed_joints({name.removeprefix("r1pro/"): name for name in UPPER})
-for _side in ("left", "right"):
-    _opening = f"r1pro/{_side}_gripper"
-    _model = _model.with_added_joints(
-        JointDescription(
-            name=_opening,
-            type="prismatic",
-            parent_link=f"{_side}_gripper_link",
-            child_link=f"{_side}_gripper_opening",
-            lower=0.0,
-            upper=0.1,
-            velocity=0.5,
-            effort=100.0,
+
+def _robot_model(cache: Path) -> RobotModel:
+    """The R1 Pro's URDF with one gripper opening joint per side.
+
+    Args:
+        cache: DimOS cache folder of the machine that will read the model. The
+            vendor files are under r1pro-hardware/mobiman in it; a folder of
+            another machine fails there with "Robot model not found".
+    """
+    vendor = cache / "r1pro-hardware/mobiman"
+    model = RobotModel.from_file(
+        vendor / "urdf/R1_PRO/urdf/r1_pro.urdf",
+        package_paths={"mobiman": vendor},
+    ).with_renamed_joints({name.removeprefix("r1pro/"): name for name in UPPER})
+    for side in ("left", "right"):
+        opening = f"r1pro/{side}_gripper"
+        model = model.with_added_joints(
+            JointDescription(
+                name=opening,
+                type="prismatic",
+                parent_link=f"{side}_gripper_link",
+                child_link=f"{side}_gripper_opening",
+                lower=0.0,
+                upper=0.1,
+                velocity=0.5,
+                effort=100.0,
+            )
         )
-    )
-    for _index, _multiplier in ((1, 0.5), (2, -0.5)):
-        _model = _model.with_mimic_joint(
-            f"{_side}_gripper_finger_joint{_index}",
-            _opening,
-            _multiplier,
-        )
+        for index, multiplier in ((1, 0.5), (2, -0.5)):
+            model = model.with_mimic_joint(
+                f"{side}_gripper_finger_joint{index}",
+                opening,
+                multiplier,
+            )
+    return model
+
+
+_model = _robot_model(CACHE_DIR)
 
 _vision = (
     autoconnect(
@@ -135,7 +152,13 @@ def make_joylo_desktop(
         _operator_blueprint(filter_cutoff_hz=_LEADER_FILTER_CUTOFF_HZ),
         *([_external_camera()] if recording else []),
     )
-    usd = UsdManager.blueprint(model=_model, unchanged_tf_hz=15)
+    # The viewer reads the URDF from the cache of the machine it runs on.
+    if headset_only:
+        usd = UsdManager.blueprint(model=_model, unchanged_tf_hz=15).hosted(local=True)
+    else:
+        usd = UsdManager.blueprint(model=_robot_model(_OPERATOR_CACHE), unchanged_tf_hz=15).hosted(
+            host=_OPERATOR_HOST
+        )
     return autoconnect(
         autoconnect(
             # When requested, the recorder starts first and shuts down last.
@@ -158,7 +181,7 @@ def make_joylo_desktop(
             _vision,
         ).hosted(tags={"r1pro": True}),
         *([] if headset_only else [operator.hosted(host=_OPERATOR_HOST)]),
-        usd.hosted(local=True) if headset_only else usd.hosted(host=_OPERATOR_HOST),
+        usd,
     ).global_config(viewer="none", transport="zenoh", n_workers=11)
 
 
