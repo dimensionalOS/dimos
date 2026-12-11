@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "airy"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "airy"
+{
+    def Xform "lidar_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        displayName = "lidar_link"
+    )
+    {
+        def Cube "visual_0"
+        {
+            color3f[] primvars:displayColor = [(0.2, 0.2, 0.22)]
+            double size = 1
+            float3 xformOp:scale = (0.06, 0.06, 0.063)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+
+        def Cube "collision_1" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1
+            token visibility = "invisible"
+            float3 xformOp:scale = (0.06, 0.06, 0.063)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+    }
+}

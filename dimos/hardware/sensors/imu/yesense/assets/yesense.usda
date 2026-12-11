@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "yesense"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "yesense"
+{
+    def Xform "imu_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        displayName = "imu_link"
+    )
+    {
+    }
+}
