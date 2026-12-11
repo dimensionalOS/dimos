@@ -134,7 +134,9 @@ class M20Walker(Module):
         targets = policy.act(command, gyro, gravity, readings[:, 0], readings[:, 1])
         # The legs go to their targets; the wheels' targets are velocities, with their positions left free.
         position = np.where(np.arange(len(targets)) < LEG_JOINTS, targets, readings[:, 0])
-        velocity = np.where(np.arange(len(targets)) < LEG_JOINTS, 0.0, targets)
+        # With no command the wheels hold still, or the policy's wheel targets creep it about a centimeter a second.
+        wheels = targets if command.any() else np.zeros_like(targets)
+        velocity = np.where(np.arange(len(targets)) < LEG_JOINTS, 0.0, wheels)
         self.position_command.publish(
             JointState(
                 ts=now, name=list(names), position=position.tolist(), velocity=velocity.tolist()
