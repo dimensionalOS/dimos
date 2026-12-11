@@ -61,8 +61,8 @@ from dimos.evals.environments.g1_reach import (
 )
 from dimos.evals.environments.g1_tracking import DENSE_LIMITS, sha256
 from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
+from dimos.evals.environments.lib.g1_plant import arm_contacts, hold_grippers
 from dimos.evals.types import RunningEnvironment, Trajectory
-from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.sim2.sim import JointCommand
 
 
@@ -71,58 +71,13 @@ class ReachSubjectConfig(SubjectConfig):
     refinement: Literal["none", "bounded_position"] = "none"
 
 
-def arm_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> list[dict[str, Any]]:
-    """Current solved contacts involving an arm, including torso and fixtures."""
-    result = []
-    for index, contact in enumerate(data.contact):
-        bodies = [model.body(int(body)).name for body in model.geom_bodyid[contact.geom]]
-        if not any(
-            name.startswith("main/")
-            and any(part in name for part in ("shoulder", "elbow", "wrist", "hand/"))
-            for name in bodies
-        ):
-            continue
-        wrench = np.zeros(6)
-        mujoco.mj_contactForce(model, data, index, wrench)
-        result.append(
-            {
-                "bodies": bodies,
-                "distance": float(contact.dist),
-                "normal_force_n": float(wrench[0]),
-                "position": contact.pos.tolist(),
-            }
-        )
-    return result
-
-
 def hold_open_grippers(model: mujoco.MjModel, data: mujoco.MjData) -> list[JointCommand]:
     """Constant-opening physics fixture with the declared Dex transmission/gains.
 
     Set the initial fingers to their held target; no opening/closing movement is
     tested here. Dynamic gripper validation must use Dex1Sim.write separately.
     """
-    commands = []
-    for side in ("left", "right"):
-        config = Dex1Config(side=side)
-        calibration = config.calibration
-        position = calibration.finger_position(calibration.opening_position(GRIPPER_OPENING))
-        namespace = f"main/{side}_hand"
-        joints = ("finger_1_joint", "finger_2_joint")
-        for joint in joints:
-            data.qpos[model.jnt_qposadr[model.joint(f"{namespace}/{joint}").id]] = position
-        scale = 2 * calibration.meters_per_radian**2
-        commands.append(
-            JointCommand(
-                namespace,
-                joints,
-                position=(position,) * 2,
-                velocity=(0.0, 0.0),
-                effort=(0.0, 0.0),
-                kp=(config.kp / scale,) * 2,
-                kd=(config.kd / scale,) * 2,
-            )
-        )
-    return commands
+    return list(hold_grippers(model, data, GRIPPER_OPENING))
 
 
 class ReachSubject(EvalSubject):

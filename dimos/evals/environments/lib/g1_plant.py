@@ -17,16 +17,77 @@
 from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
+from typing import Any
 
+import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
+from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.names import resolve
-from dimos.sim2.sim import SimulatedRobotSpec, compose_usds, meeting
+from dimos.sim2.sim import JointCommand, SimulatedRobotSpec, compose_usds, meeting
+
+
+def arm_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> list[dict[str, Any]]:
+    """Current solved contacts involving an arm, including torso and fixtures."""
+    result = []
+    for index, contact in enumerate(data.contact):
+        bodies = [model.body(int(body)).name for body in model.geom_bodyid[contact.geom]]
+        if not any(
+            name.startswith("main/")
+            and any(part in name for part in ("shoulder", "elbow", "wrist", "hand/"))
+            for name in bodies
+        ):
+            continue
+        wrench = np.zeros(6)
+        mujoco.mj_contactForce(model, data, index, wrench)
+        result.append(
+            {
+                "bodies": bodies,
+                "distance": float(contact.dist),
+                "normal_force_n": float(wrench[0]),
+                "position": contact.pos.tolist(),
+            }
+        )
+    return result
+
+
+def hold_grippers(
+    model: mujoco.MjModel, data: mujoco.MjData, opening: float
+) -> tuple[JointCommand, ...]:
+    """Constant-opening physics fixture using declared Dex calibration/gains.
+
+    Initializes the fingers at the held target. This does not test the driver's
+    open/close motion or operator buttons; those need separate acceptance.
+    """
+    if not np.isfinite(opening) or not 0 <= opening <= 1:
+        raise ValueError("Gripper fixture opening must be finite and in [0, 1]")
+    commands = []
+    for side in ("left", "right"):
+        config = Dex1Config(side=side)
+        calibration = config.calibration
+        position = calibration.finger_position(calibration.opening_position(opening))
+        namespace = f"main/{side}_hand"
+        joints = ("finger_1_joint", "finger_2_joint")
+        for joint in joints:
+            data.qpos[model.jnt_qposadr[model.joint(f"{namespace}/{joint}").id]] = position
+        scale = 2 * calibration.meters_per_radian**2
+        commands.append(
+            JointCommand(
+                namespace,
+                joints,
+                position=(position,) * 2,
+                velocity=(0.0, 0.0),
+                effort=(0.0, 0.0),
+                kp=(config.kp / scale,) * 2,
+                kd=(config.kd / scale,) * 2,
+            )
+        )
+    return tuple(commands)
 
 
 @dataclass(frozen=True)

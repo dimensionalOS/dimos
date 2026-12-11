@@ -25,7 +25,9 @@ import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
+import shutil
 import tempfile
+from typing import Any
 
 from holosoma_inference.tracking.reference import forward_difference_joint_velocity
 import mujoco
@@ -39,10 +41,11 @@ from dimos.constants import CACHE_DIR, STATE_DIR
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES, SparseReference
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
-from dimos.evals.environments.lib.g1_plant import apartment_plant
+from dimos.evals.environments.lib.g1_plant import apartment_plant, hold_grippers
 from dimos.evals.types import Outcome, RunningEnvironment
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.sim2.mujoco.backend import MujocoBackend
+from dimos.sim2.sim import JointCommand
 
 MOTION_REVISION = "caf7fe462e21672b9ef68ed53682c7ec291a2236"
 MOTION_NAME = "sub3_largebox_003_mj.npz"
@@ -99,15 +102,33 @@ class DenseMotion:
     body_names: tuple[str, ...]
 
     @classmethod
-    def load(cls, path: Path, spawn: NDArray[np.float64]) -> "DenseMotion":
-        if sha256(path) != MOTION_SHA256:
+    def load(
+        cls,
+        path: Path,
+        spawn: NDArray[np.float64],
+        *,
+        expected_sha256: str | None = None,
+        heading_rad: float = 0.0,
+    ) -> "DenseMotion":
+        if sha256(path) != (expected_sha256 or MOTION_SHA256):
             raise ValueError(f"Reference checksum mismatch: {path}")
+        if spawn.shape != (3,) or not np.isfinite(spawn).all() or not np.isfinite(heading_rad):
+            raise ValueError("Reference spawn and heading must be finite")
         with np.load(path, allow_pickle=False) as data:
             if float(data["fps"].item()) != 50:
                 raise ValueError("The matched tracker reference must be 50 Hz")
             names = list(map(str, data["joint_names"]))
+            if len(names) != 29 or len(set(names)) != 29 or set(names) != set(JOINT_NAMES):
+                raise ValueError("Reference requires the 29 distinct G1 joint names")
             order = [names.index(name) for name in JOINT_NAMES]
-            joints = np.asarray(data["joint_pos"][:, 7:][:, order], dtype=np.float64)
+            recorded_joints = np.asarray(data["joint_pos"], dtype=np.float64)
+            if (
+                recorded_joints.ndim != 2
+                or recorded_joints.shape[1] != 36
+                or not len(recorded_joints)
+            ):
+                raise ValueError("Reference joint_pos must contain root pose plus 29 joints")
+            joints = recorded_joints[:, 7:][:, order]
             velocities = forward_difference_joint_velocity(joints.astype(np.float32), 50).astype(
                 np.float64
             )
@@ -115,10 +136,22 @@ class DenseMotion:
             positions = np.asarray(data["body_pos_w"], dtype=np.float64)
             orientations = np.asarray(data["body_quat_w"], dtype=np.float64)
             body_names = tuple(map(str, data["body_names"]))
+        frames, bodies = len(joints), len(body_names)
+        if (
+            len(set(body_names)) != bodies
+            or "pelvis" not in body_names
+            or positions.shape != (frames, bodies, 3)
+            or orientations.shape != (frames, bodies, 4)
+        ):
+            raise ValueError("Reference body names and pose arrays must have matching shapes")
+        if not all(
+            np.isfinite(values).all() for values in (joints, positions, orientations)
+        ) or not np.allclose(np.linalg.norm(orientations, axis=-1), 1.0, atol=1e-5, rtol=0):
+            raise ValueError("Reference poses must be finite with unit WXYZ quaternions")
         pelvis = body_names.index("pelvis")
         initial = positions[0, pelvis]
         matrix = Rotation.from_quat(orientations[0, pelvis], scalar_first=True).as_matrix()
-        correction = Rotation.from_euler("z", -np.arctan2(matrix[1, 0], matrix[0, 0]))
+        correction = Rotation.from_euler("z", heading_rad - np.arctan2(matrix[1, 0], matrix[0, 0]))
         offset = np.array([initial[0], initial[1], 0.0])
         positions = correction.apply((positions - offset).reshape(-1, 3)).reshape(positions.shape)
         positions += [spawn[0], spawn[1], 0.0]  # apartment floor is z=0
@@ -161,8 +194,13 @@ class TrackingConfig(EnvironmentConfig):
     seed: int = Field(default=0, ge=0)
     initial_joint_noise_rad: float = Field(default=0.003, ge=0)
     root_delay_frames: int = Field(default=0, ge=0, le=2)
-    frames: int = Field(default=325, gt=0, le=325)
+    frames: int = Field(default=325, gt=0)
     motion: Path = MOTION_PATH
+    motion_sha256: str = Field(default=MOTION_SHA256, pattern=r"^[0-9a-f]{64}$")
+    motion_provenance: dict[str, Any] = Field(default_factory=dict)
+    spawn_xy: tuple[float, float] | None = None
+    heading_rad: float = Field(default=0.0, allow_inf_nan=False)
+    gripper_opening: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
     output_root: Path = STATE_DIR / "evals" / "tracker-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
 
@@ -178,6 +216,7 @@ class TrackingRun(RunningEnvironment):
     joint_q: NDArray[np.int32]
     joint_v: NDArray[np.int32]
     body_ids: tuple[int, ...]
+    gripper_commands: tuple[JointCommand, ...] = ()
 
 
 class TrackingEnvironment(Environment):
@@ -188,9 +227,9 @@ class TrackingEnvironment(Environment):
             raise ValueError("Dense fidelity runs in isolated physics; no live modules are started")
         if not self.config.motion.is_file():
             raise FileNotFoundError(
-                f"Download {MOTION_URL} to {self.config.motion}; expected SHA256 {MOTION_SHA256}"
+                f"Missing reference {self.config.motion}; expected SHA256 {self.config.motion_sha256}"
             )
-        if sha256(self.config.motion) != MOTION_SHA256:
+        if sha256(self.config.motion) != self.config.motion_sha256:
             raise ValueError("The comparison motion is not the pinned reference")
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> TrackingRun:
@@ -203,7 +242,19 @@ class TrackingEnvironment(Environment):
         model, data = backend.model, backend.data
         body_ids = plant.body_ids
         root = body_ids[0]
-        motion = DenseMotion.load(self.config.motion, data.xpos[root].copy())
+        spawn = data.xpos[root].copy()
+        if self.config.spawn_xy is not None:
+            spawn[:2] = self.config.spawn_xy
+        motion_path = directory / "motion.npz"
+        shutil.copyfile(self.config.motion, motion_path)
+        motion = DenseMotion.load(
+            motion_path,
+            spawn,
+            expected_sha256=self.config.motion_sha256,
+            heading_rad=self.config.heading_rad,
+        )
+        if self.config.frames > len(motion.joints):
+            raise ValueError("Evaluation frames exceed the declared reference length")
         joint_q, joint_v = plant.joint_q, plant.joint_v
         root_adr = model.jnt_qposadr[model.body_jntadr[root]]
         data.qpos[root_adr : root_adr + 7] = motion.qpos(0)[:7]
@@ -212,6 +263,11 @@ class TrackingEnvironment(Environment):
         )
         data.qpos[joint_q] = motion.joints[0] + noise
         data.qvel[:] = 0
+        grippers = (
+            hold_grippers(model, data, self.config.gripper_opening)
+            if self.config.gripper_opening is not None
+            else ()
+        )
         mujoco.mj_forward(model, data)
         model_path = directory / "plant.mjb"
         mujoco.mj_saveModel(model, str(model_path))
@@ -224,7 +280,12 @@ class TrackingEnvironment(Environment):
             "scene_sha256": plant.scene_sha256,
             "plant_sha256": sha256(model_path),
             "motion_sha256": sha256(motion.path),
-            "motion_url": MOTION_URL,
+            "motion_url": MOTION_URL if self.config.motion_sha256 == MOTION_SHA256 else None,
+            "motion_path": str(motion.path),
+            "motion_provenance": self.config.motion_provenance,
+            "gripper_control": "constant physical fixture using declared Dex calibration/gains; not driver or button acceptance"
+            if grippers
+            else "composed plant initial fingers",
             "native_install": json.loads(
                 importlib.metadata.distribution("holosoma-inference").read_text("direct_url.json")
                 or "null"
@@ -267,6 +328,7 @@ class TrackingEnvironment(Environment):
             joint_q=joint_q,
             joint_v=joint_v,
             body_ids=body_ids,
+            gripper_commands=grippers,
         )
 
 

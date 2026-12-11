@@ -55,6 +55,24 @@ information cannot silently alter a policy's aggregate score. This experiment
 isolates sparse tracking on the same recorded motion; it does not prove that
 hand-authored world trajectories are feasible or qualify a tote grasp.
 
+A custom `EvalCase` can use `TrackingEnvironment(motion=..., motion_sha256=...,
+frames=...)` for a declared recording. Supply `motion_provenance` with the source,
+construction and grading protocol; use `spawn_xy` and `heading_rad` for explicit
+world placement. The NPZ must contain 50 Hz data, 29 distinct G1 joint names,
+`joint_pos` with root pose plus 29 joints, matching named `body_pos_w` and
+`body_quat_w` arrays, and finite unit WXYZ quaternions. Each policy must have its
+required reference bodies available. No joint fitting or reference generation
+is performed by this loader. Frames cannot exceed the recording length.
+
+Every episode copies the exact checksummed motion into its artifact directory.
+Optional `gripper_opening` holds a declared constant opening through physical
+Dex gains; leaving it unset preserves the original plant's initial fingers.
+Contact forces are recorded beside tracking errors. These fixtures do not test
+gripper buttons or grasping. A measured motion can be replayed as a fidelity
+reference without asserting that it reaches the original intended task targets.
+Declare an appropriate grader on the case: `grade_dense` still uses the coarse
+imitation gates below, not physical arrival or manipulation tolerances.
+
 Each policy retains its own trained gains/history. HGPT consumes matched dense
 poses without its clip low-pass filter; SONIC uses joint-based encoder mode 0;
 Holosoma uses its dense reference interface. Reference headings and XY origins are
@@ -103,7 +121,13 @@ python -m dimos.evals.reports.g1_tracking /path/to/run-one /path/to/run-two \
   --output /path/to/comparison
 ```
 
-The output contains the trial-level JSON, a Markdown table and an SVG figure.
+The output contains the trial-level JSON, a Markdown table, an SVG figure and
+`conditions.json`. Trials with different reference/model/plant hashes, placement,
+gripper fixture, frame count, timing or declared protocol remain separate;
+matching seeds can aggregate. Condition IDs include model/history, so different
+policies need not have identical IDs even under matched reference and physics.
+Missing provenance remains explicitly unavailable; the report does not certify
+that arbitrary input runs form a controlled comparison.
 Render a case's saved full state without rerunning inference:
 
 ```bash
@@ -208,18 +232,22 @@ gated run, not validated hardware tolerances or a relaxation of placement limits
 
 ## Reproducible tote approach
 
-The normal `g1_tote_approach` suite applies those arrival gates to two prescribed
-stages: above the tote handle, then outside it. Both stages must pass in order.
-It stops before insertion or gripper closure; passing it does not qualify a grasp.
+The normal `g1_tote_approach` suite includes two separately tagged scenarios.
+`near_handle` visits above then outside the tote handle. `opposed_overhead` raises
+the hands, approaches opposite handles from above, then lowers toward them with
+an explicitly prescribed torso translation/lean. Every stage must pass in order.
+Both stop before gripper closure; passing either does not qualify a grasp.
 
 ```bash
 dimos evals run dimos.evals.suites.g1_tote_approach \
-  --agent dimos.evals.agents.g1_reach --set variant=global_superodom
+  --agent dimos.evals.agents.g1_reach --set variant=global_superodom --tags near_handle
 ```
 
 Repeat with `variant=global_mocap`. Seeds 0, 1 and 2 use the same 0.003 rad initial
-joint perturbations as the fidelity comparison. Select a subset with the normal
-tag filter, for example `--tags seed_1,seed_2`; no physics rerun is needed to read
+joint perturbations as the fidelity comparison. Select the overhead scenario with
+`--tags opposed_overhead`, optionally `--limit 1` for its first seed. Tag filters
+are OR, so combining a scenario tag with a seed tag includes both sets rather
+than their intersection. Without tags both scenarios run. No physics rerun is needed to read
 the existing results. This subject rejects Local, SONIC and HGPT: their input
 contracts do not support this same sparse world-reference comparison.
 
@@ -233,12 +261,26 @@ normal coordinator path needs its own separate validation.
 Preparation lasts one simulated second using a dense standing reference. The
 tote pose is then sampled from simulator truth and frozen. Wrist endpoints are
 object-relative; their mirrored orientations keep the wrist cameras outward.
-The torso target is the measured robot torso pose at that instant and remains
-prescribed. The first movement takes 6 s with an 8 s arrival deadline; the second
+In `near_handle`, the torso target is the measured robot torso pose at that instant
+and remains prescribed. The first movement takes 6 s with an 8 s arrival deadline; the second
 takes 2 s with a 4 s deadline. Both require 15 mm / 0.1 rad endpoint accuracy,
 speeds at most 0.03 m/s / 0.1 rad/s and 0.2 s continuous dwell, with no observation
 gap over 0.04 s. Arm contact above 1 N aborts. These limits are declared in the
 suite before scoring, along with the existing fall/joint-speed cutoffs.
+
+`opposed_overhead` uses its own declared tote reset and object-relative waypoints;
+all three stages require torso arrival as well as both wrists. Its reference
+durations are 6, 6 and 2 s. The same pose/speed/contact limits apply. Geometrically
+reachable endpoints alone do not certify interpolated clearance or learned-policy
+tracking. Read each artifact's frozen targets and scenario before comparing scores.
+
+The optional `--set refinement=bounded_position` uses measured wrist
+position error to adjust the reference within declared gain, cumulative offset,
+attempt and speed bounds. Physical goals and arrival tolerances remain fixed.
+It rejects refinement while wrist orientation is outside tolerance because a
+position-only correction cannot establish the required pose. Every attempt and
+rejection is recorded; the policy retains motor/gain/history ownership. This is
+an isolated task-reference experiment, not a change to live teleoperation.
 
 The fingers are initialized and held at 60% opening as a constant physical
 fixture, using declared Dex calibration and gains. This does not test the Dex

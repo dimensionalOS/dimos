@@ -17,6 +17,7 @@
 import argparse
 from collections import defaultdict
 from collections.abc import Sequence
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -29,14 +30,18 @@ def read_runs(paths: Sequence[Path]) -> list[dict[str, Any]]:
     rows = []
     for path in paths:
         run = json.loads((path / "manifest.json").read_text())
+        source = run["source"]
+        agent = run.get("agent") or {}
+        arguments = agent.get("kwargs", agent) or {}
         for line in (path / "results.jsonl").read_text().splitlines():
             result = json.loads(line)
             row = {
                 "run": str(path.resolve()),
-                "suite": run["source"]["value"],
+                "suite": source.get("value", source.get("path", "unavailable")),
+                "source": source,
                 "case": result["case_id"],
-                "policy": run["agent"]["kwargs"]["policy"],
-                "reference_mode": run["agent"]["kwargs"].get("reference_mode", "dense"),
+                "policy": arguments.get("policy", "unavailable"),
+                "reference_mode": arguments.get("reference_mode", "dense"),
                 "passed": result["passed"],
                 "error": result["error"],
                 "metrics": {},
@@ -47,39 +52,80 @@ def read_runs(paths: Sequence[Path]) -> list[dict[str, Any]]:
                 files = trajectory["steps"][-1]["extra"]
                 row["metrics"] = json.loads(Path(files["response"]).read_text())
                 row["manifest"] = json.loads(Path(files["request"]).read_text())
+                row["policy"] = row["manifest"].get("policy", row["policy"])
+                row["reference_mode"] = row["manifest"].get("reference_mode", row["reference_mode"])
                 row["artifacts"] = str(Path(files["request"]).parent)
             rows.append(row)
     return rows
+
+
+def comparison_conditions(row: dict[str, Any]) -> dict[str, Any]:
+    """Keep different motions, plants and protocols out of a pooled seed score."""
+    manifest = row["manifest"]
+    conditions = {
+        key: manifest.get(key)
+        for key in (
+            "motion_sha256",
+            "plant_sha256",
+            "scene_sha256",
+            "root_measurement_source",
+            "physics_dt",
+            "policy_dt",
+            "limits",
+            "versions",
+            "native_install",
+            "history",
+            "reference_velocity",
+            "motion_provenance",
+        )
+    }
+    conditions["config"] = {
+        key: value
+        for key, value in manifest.get("config", {}).items()
+        if key not in {"seed", "motion", "output_root", "agent_artifacts", "motion_provenance"}
+    }
+    conditions["model_sha256"] = sorted(manifest.get("models", {}).values())
+    conditions["source_sha256"] = row.get("source", {}).get("sha256")
+    return conditions
 
 
 def write_report(rows: list[dict[str, Any]], output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     (output / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
     groups = defaultdict(list)
+    conditions = {}
     for row in rows:
         delay = row["manifest"].get("config", {}).get("root_delay_frames", "unknown")
         mode = row.get("reference_mode", "dense")
-        groups[(row["suite"], row["policy"], mode, delay)].append(row)
+        protocol = comparison_conditions(row)
+        encoded = json.dumps(protocol, sort_keys=True)
+        condition_id = hashlib.sha256(encoded.encode()).hexdigest()
+        conditions[condition_id] = protocol
+        groups[(row["suite"], row["policy"], mode, str(delay), condition_id)].append(row)
+    (output / "conditions.json").write_text(json.dumps(conditions, indent=2) + "\n")
     lines = [
         "# Matched G1 motion-reference comparison",
         "",
         "Offline physics; no live camera, operator, tote-contact or real-time acceptance. "
-        "All policies use the same Model15/Dex apartment plant, reference and seeds, "
-        "with their own trained gains/history. Both Global models receive simulator-truth "
-        "root state; the SuperOdom model name does not mean an estimated localizer ran. "
+        "Check conditions.json for each row's motion, plant, configuration and model hashes. "
+        "Different conditions are not pooled. A checkpoint's name does not establish "
+        "the root measurement source; that is recorded in its manifest. "
         "This is not a general stability ranking or a verified held-out motion set.",
         "",
         "Errors below are means of per-trial RMSE; speed is the worst trial peak. "
         "The JSON retains every trial, error, threshold, model/plant hash and artifact path. "
-        "Pass/fail is copied from the original evaluator, never recomputed to fit results.",
+        "Pass/fail is copied from the original evaluator, never recomputed to fit results. "
+        "A condition ID includes model/history, so different policies can have different IDs "
+        "even with matched physics and reference. Null fields mean unavailable provenance.",
         "",
-        "| Suite / policy / input / root delay | Passed | Joint RMSE (rad) | Root RMSE (m) | "
+        "| Conditions | Suite / policy / input / root delay | Passed | Joint RMSE (rad) | Root RMSE (m) | "
         "World wrist RMSE (m) | Pelvis-relative wrist RMSE (m) | Peak joint speed (rad/s) |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     labels, roots, wrists, errors = [], [], [], []
-    for (suite, policy, mode, delay), cases in sorted(groups.items()):
-        label = f"{suite.rsplit('.', 1)[-1]} / {policy} / {mode} / {delay} frames"
+    for (suite, policy, mode, delay, condition_id), cases in sorted(groups.items()):
+        suite_label = Path(suite).stem if "/" in suite else suite.rsplit(".", 1)[-1]
+        label = f"{suite_label} / {policy} / {mode} / {delay} frames"
         metrics = [case["metrics"] for case in cases if case["metrics"]]
         passed = sum(case["passed"] for case in cases)
         values = []
@@ -87,11 +133,14 @@ def write_report(rows: list[dict[str, Any]], output: Path) -> None:
             present = [m[key] for m in metrics if key in m]
             values.append(f"{np.mean(present):.4f}" if present else "unavailable")
         peak = max((m["peak_joint_velocity_rad_s"] for m in metrics), default=float("nan"))
-        lines.append(f"| {label} | {passed}/{len(cases)} | {' | '.join(values)} | {peak:.3f} |")
+        lines.append(
+            f"| {condition_id[:12]} | {label} | {passed}/{len(cases)} | "
+            f"{' | '.join(values)} | {peak:.3f} |"
+        )
         for case in cases:
             if case["error"]:
                 errors.append(f"Infrastructure error in `{case['case']}`: {case['error']}")
-        labels.append(f"{policy}, {mode}\n{suite.rsplit('.', 1)[-1]}, delay={delay}")
+        labels.append(f"{policy}, {mode}\n{suite_label}, delay={delay}\n{condition_id[:12]}")
         roots.append(float(np.mean([m["root_rmse_m"] for m in metrics])) if metrics else np.nan)
         wrists.append(float(np.mean([m["wrist_rmse_m"] for m in metrics])) if metrics else np.nan)
     (output / "README.md").write_text("\n".join([*lines, "", *errors]) + "\n")

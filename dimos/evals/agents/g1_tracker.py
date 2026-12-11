@@ -51,6 +51,7 @@ from dimos.evals.environments.g1_tracking import (
     TrackingRun,
     sha256,
 )
+from dimos.evals.environments.lib.g1_plant import arm_contacts
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -331,6 +332,7 @@ class TrackerSubject(EvalSubject):
                 desired_relative_wrists = (
                     desired_rotations[0].inv().apply(desired[[4, 5]] - desired[0])
                 )
+                contacts = arm_contacts(model, data)
                 row = {
                     "frame": frame,
                     "sim_time": float(data.time),
@@ -350,6 +352,10 @@ class TrackerSubject(EvalSubject):
                     "world_orientations": data.xquat[list(env.body_ids)].tolist(),
                     "reference_keypoints": desired.tolist(),
                     "target": command.q.tolist(),
+                    "contacts": contacts,
+                    "arm_contact_force_n": max(
+                        (item["normal_force_n"] for item in contacts), default=0.0
+                    ),
                     "kp": command.kp.tolist(),
                     "kd": command.kd.tolist(),
                     "inference_ms": inference_ms,
@@ -387,7 +393,8 @@ class TrackerSubject(EvalSubject):
                             effort=tuple(command.tau),
                             kp=tuple(command.kp),
                             kd=tuple(command.kd),
-                        )
+                        ),
+                        *env.gripper_commands,
                     ],
                 )
             if not rows:
@@ -401,6 +408,7 @@ class TrackerSubject(EvalSubject):
                 "min_pelvis_height_m": min(r["pose"][2] for r in rows),
                 "peak_joint_velocity_rad_s": max(max(map(abs, r["dq"])) for r in rows),
                 "max_action_jump_rad": max(r["action_jump_rad"] for r in rows),
+                "peak_arm_contact_force_n": max(r["arm_contact_force_n"] for r in rows),
                 "inference_ms_p95": float(np.percentile([r["inference_ms"] for r in rows], 95)),
                 "inference_ms_p99": float(np.percentile([r["inference_ms"] for r in rows], 99)),
                 "joint_rmse_rad": float(np.sqrt(np.mean([r["joint_error_sq"] for r in rows]))),

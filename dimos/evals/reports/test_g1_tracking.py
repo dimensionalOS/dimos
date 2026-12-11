@@ -14,7 +14,10 @@
 
 """Reports preserve failed and errored trials rather than dropping them."""
 
+from copy import deepcopy
 import json
+
+import pytest
 
 from dimos.evals.reports.g1_tracking import read_runs, write_report
 
@@ -68,3 +71,78 @@ def test_dense_and_sparse_runs_are_not_pooled_into_one_policy_score(tmp_path):
     assert "holosoma_global_mocap / dense / 0 frames | 1/1" in text
     assert "holosoma_global_mocap / three_point / 0 frames | 0/1" in text
     assert "1/2" not in text
+
+
+@pytest.fixture
+def comparison_row():
+    return {
+        "suite": "matched",
+        "policy": "holosoma_global_mocap",
+        "reference_mode": "dense",
+        "case": "seed0",
+        "passed": True,
+        "error": "",
+        "manifest": {
+            "motion_sha256": "a" * 64,
+            "plant_sha256": "b" * 64,
+            "config": {"seed": 0, "heading_rad": 0.0, "gripper_opening": 0.6},
+        },
+        "metrics": {"root_rmse_m": 0.02, "wrist_rmse_m": 0.03, "peak_joint_velocity_rad_s": 1.0},
+    }
+
+
+@pytest.mark.parametrize("difference", ["motion", "plant", "heading", "grippers"])
+def test_changed_reference_or_physics_conditions_cannot_share_a_score(
+    tmp_path, comparison_row, difference
+):
+    other = deepcopy(comparison_row)
+    other["passed"] = False
+    replacements = {
+        "motion": {"motion_sha256": "c" * 64},
+        "plant": {"plant_sha256": "d" * 64},
+        "heading": {"config": {"seed": 0, "heading_rad": 3.14, "gripper_opening": 0.6}},
+        "grippers": {"config": {"seed": 0, "heading_rad": 0.0, "gripper_opening": 1.0}},
+    }
+    other["manifest"].update(replacements[difference])
+
+    write_report([comparison_row, other], tmp_path / "report")
+
+    text = (tmp_path / "report/README.md").read_text()
+    assert "1/1" in text and "0/1" in text
+    assert "1/2" not in text
+    assert len(json.loads((tmp_path / "report/conditions.json").read_text())) == 2
+
+
+def test_matching_conditions_pool_seeds_without_pooling_failures_away(tmp_path, comparison_row):
+    other = deepcopy(comparison_row)
+    other["case"] = "seed1"
+    other["manifest"]["config"]["seed"] = 1
+    other["passed"] = False
+
+    write_report([comparison_row, other], tmp_path / "report")
+
+    assert "1/2" in (tmp_path / "report/README.md").read_text()
+    assert len(json.loads((tmp_path / "report/conditions.json").read_text())) == 1
+
+
+def test_direct_runner_file_provenance_preserves_an_errored_case(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "manifest.json").write_text(
+        json.dumps(
+            {
+                "source": {"kind": "file", "path": "/cases/recorded.py", "sha256": "a" * 64},
+                "agent": {"policy": "holosoma_local", "reference_mode": "dense"},
+            }
+        )
+    )
+    (run / "results.jsonl").write_text(
+        json.dumps({"case_id": "seed0", "passed": False, "error": "invalid reference"}) + "\n"
+    )
+
+    rows = read_runs([run])
+
+    assert rows[0]["suite"] == "/cases/recorded.py"
+    assert rows[0]["policy"] == "holosoma_local"
+    assert rows[0]["source"]["sha256"] == "a" * 64
+    assert rows[0]["error"] == "invalid reference"

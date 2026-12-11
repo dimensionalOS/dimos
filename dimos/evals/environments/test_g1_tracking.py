@@ -168,3 +168,52 @@ def test_failed_composition_releases_constructed_hardware_resources(tmp_path, mo
         environment.stop()
     stopped.assert_called_once()
     assert stopped.call_args.args[0]._loop_thread is None
+
+
+def test_explicit_reference_hash_and_heading_preserve_the_recorded_world_frame(motion):
+    path, joints = motion
+    loaded = tracking.DenseMotion.load(
+        path,
+        np.array([5.0, 6.0, 0.79]),
+        expected_sha256=tracking.sha256(path),
+        heading_rad=np.pi / 2,
+    )
+    np.testing.assert_array_equal(loaded.joints, joints)
+    np.testing.assert_allclose(loaded.positions[:, 0], [[5, 6, 0.8], [5, 6.1, 0.8], [5, 6.2, 0.8]])
+    np.testing.assert_allclose(
+        Rotation.from_quat(loaded.orientations[0, 0], scalar_first=True).as_rotvec(),
+        [0, 0, np.pi / 2],
+    )
+    with pytest.raises(ValueError, match="checksum"):
+        tracking.DenseMotion.load(path, np.zeros(3), expected_sha256="0" * 64)
+
+
+@pytest.mark.parametrize(
+    "bad", ["duplicate_joint", "joint_width", "body_frames", "zero_quaternion", "nan_position"]
+)
+def test_declared_custom_reference_still_requires_valid_pose_data(motion, bad):
+    path, _ = motion
+    with np.load(path, allow_pickle=False) as source:
+        values = {name: source[name].copy() for name in source.files}
+    if bad == "duplicate_joint":
+        values["joint_names"][0] = values["joint_names"][1]
+    elif bad == "joint_width":
+        values["joint_pos"] = values["joint_pos"][:, :-1]
+    elif bad == "body_frames":
+        values["body_pos_w"] = values["body_pos_w"][:-1]
+    elif bad == "zero_quaternion":
+        values["body_quat_w"][0, 0] = 0
+    else:
+        values["body_pos_w"][0, 0, 0] = np.nan
+    np.savez(path, **values)
+
+    with pytest.raises(ValueError, match="Reference"):
+        tracking.DenseMotion.load(path, np.zeros(3), expected_sha256=tracking.sha256(path))
+
+
+def test_nonfinite_reference_placement_is_rejected(motion):
+    path, _ = motion
+    with pytest.raises(ValueError, match="finite"):
+        tracking.DenseMotion.load(path, np.array([np.nan, 0.0, 0.0]))
+    with pytest.raises(ValueError, match="finite"):
+        tracking.DenseMotion.load(path, np.zeros(3), heading_rad=np.nan)
