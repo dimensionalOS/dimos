@@ -62,8 +62,11 @@ class PointLioConfig(NativeModuleConfig):
     executable: str = "result/bin/pointlio_native"
     build_command: str | None = "nix build -L path:."
 
-    # Odometry is published as frame_id (fixed) -> sensor_frame_id (moving sensor),
-    # and also broadcast on TF. The point cloud is stamped with sensor_frame_id
+    # Odometry is frame_id (fixed) -> sensor_frame_id (the lidar's IMU origin,
+    # not its optical scan origin). The deskewed cloud uses the same IMU frame;
+    # extrinsic_t/r carry raw lidar points into it. Twist is IMU-local.
+    # This frame is also broadcast on TF: use a distinct name if a truth or
+    # another estimator already parents the physical sensor in the TF tree.
     sensor_frame_id: str = "mid360_link"
 
     # Point-LIO internal processing rates (Hz)

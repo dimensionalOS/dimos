@@ -360,6 +360,14 @@ fn odometry_message(cfg: &Config, o: &pointlio_core::Odom) -> Odometry {
         y: a[1],
         z: a[2],
     };
+    // The filter's position/linear velocity are in its fixed world frame;
+    // angular velocity is IMU-local. nav_msgs/Odometry requires both twist
+    // vectors in child_frame_id (the IMU frame, as are body_cloud and pose).
+    let rotation = UnitQuaternion::from_quaternion(Quaternion::new(
+        o.quat[3], o.quat[0], o.quat[1], o.quat[2],
+    ));
+    let local_velocity =
+        rotation.inverse_transform_vector(&dimos_module::nalgebra::Vector3::from(o.vel));
     Odometry {
         header: header(&cfg.world_frame(), o.ts),
         child_frame_id: cfg.sensor_frame(),
@@ -381,7 +389,7 @@ fn odometry_message(cfg: &Config, o: &pointlio_core::Odom) -> Odometry {
         },
         twist: TwistWithCovariance {
             twist: Twist {
-                linear: v(o.vel),
+                linear: v(local_velocity.into()),
                 angular: v(o.omg),
             },
             covariance: [0.0; 36],
@@ -527,6 +535,30 @@ mod tests {
         let mut legacy = c.clone();
         legacy.fields[3] = field("intensity", 12, PointField::FLOAT32);
         assert!(livox_points(&legacy).is_err());
+    }
+
+    #[test]
+    fn odometry_twist_is_in_the_reported_imu_frame() {
+        let cfg: Config = serde_json::from_str(SAMPLE).unwrap();
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let o = pointlio_core::Odom {
+            ts: 12.5,
+            pos: [3.0, 4.0, 5.0],
+            quat: [0.0, 0.0, half, half], // IMU +x points along world +y.
+            vel: [0.0, 2.0, 0.5],
+            omg: [0.1, 0.2, 0.3],
+        };
+        let msg = odometry_message(&cfg, &o);
+        assert!((msg.twist.twist.linear.x - 2.0).abs() < 1e-12);
+        assert!(msg.twist.twist.linear.y.abs() < 1e-12);
+        assert_eq!(msg.twist.twist.linear.z, 0.5);
+        assert_eq!(msg.twist.twist.angular.x, 0.1);
+        assert_eq!(msg.twist.twist.angular.y, 0.2);
+        assert_eq!(msg.twist.twist.angular.z, 0.3);
+        assert_eq!(msg.pose.pose.position.x, 3.0);
+        assert_eq!(msg.header.stamp.sec, 12);
+        assert_eq!(msg.header.stamp.nsec, 500_000_000);
+        assert_eq!(msg.child_frame_id, "mid360_link");
     }
 
     #[test]
