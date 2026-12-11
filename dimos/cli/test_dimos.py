@@ -43,6 +43,7 @@ from dimos.core.run_registry import RecorderEntry, RunEntry
 from dimos.core.stream import Out
 from dimos.core.transport import LCMTransport
 import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
+from dimos.hosted.machine import HostRecord
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot import external_blueprints as external
@@ -723,15 +724,29 @@ def test_run_leaves_hosted_dependency_checks_to_the_host(
     assert "blueprint" not in stubbed_run
 
 
+@pytest.mark.parametrize(
+    ("local", "recorded_from"),
+    [
+        (None, "tcp/10.0.0.2:7447"),
+        # The board's own Host, not the router --zenoh-connect names.
+        (
+            HostRecord("gos-id", "gos", 1, ("tcp/127.0.0.1:7448",), "tcp/127.0.0.1:7448"),
+            "tcp/127.0.0.1:7448",
+        ),
+    ],
+)
 def test_hosted_run_announces_host_discovery_before_waiting(
-    stubbed_run: dict[str, Any], mocker: MockerFixture
+    stubbed_run: dict[str, Any],
+    mocker: MockerFixture,
+    local: HostRecord | None,
+    recorded_from: str,
 ) -> None:
     mocker.patch.object(
         get_all_blueprints,
         "get_by_name_or_exit",
         return_value=RunModuleA.blueprint().hosted(host="robot-host"),
     )
-    mocker.patch("dimos.hosted.machine.local_host", return_value=None)
+    mocker.patch("dimos.hosted.machine.local_host", return_value=local)
     mocker.patch("dimos.hosted.client.root_rpc")
     mocker.patch("signal.signal")
     echo = mocker.spy(lifecycle.typer, "echo")
@@ -749,7 +764,7 @@ def test_hosted_run_announces_host_discovery_before_waiting(
 
     recording = ["--record", "mcap", "--record-engine", "rust"]
     result = CliRunner().invoke(
-        main, ["--zenoh-connect", "tcp/127.0.0.1:7447", *recording, "run", "alpha"]
+        main, ["--zenoh-connect", "tcp/10.0.0.2:7447", *recording, "run", "alpha"]
     )
 
     assert result.exit_code == 1, result.output
@@ -759,7 +774,7 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     reached = start.call_args.args[0].zenoh
     assert reached.key_prefix == "dimos-domains/test-alpha/"
     assert reached.session["mode"] == "client"
-    assert reached.session["connect"] == ["tcp/127.0.0.1:7447"]
+    assert reached.session["connect"] == [recorded_from]
 
 
 @pytest.mark.parametrize(
