@@ -14,7 +14,6 @@
 
 """Write the USD fixtures and Python's answers for them (<case>/golden.json), which tests/usd_hardware.rs holds the Rust port to: python dump_usd_hardware_golden.py data/dimos_module_usd_fixtures/usd_hardware, then bin/lfs_push (after deleting data/.lfs/dimos_module_usd_fixtures.tar.gz) and copy the new pointer's oid and size into native/rust/flake.nix."""
 
-from collections.abc import Iterable
 import json
 from pathlib import Path
 import shutil
@@ -35,12 +34,6 @@ from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.skeleton import skeleton_report, usd_skeleton_problems
 
 OUT = Path(sys.argv[1]).absolute()
-
-
-def rounded(values: Iterable[float]) -> list[float]:
-    """9 decimals: the last bit of a normalized quaternion differs across platforms, and the Rust check allows 1e-6."""
-    return [round(value, 9) + 0.0 for value in values]
-
 
 _BODY = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
 
@@ -485,7 +478,7 @@ def answers(case: dict, root: Path) -> dict:
     out["tf_frames"] = sorted(named.tf_frames)
     out["tf_edges"] = [list(edge) for edge in named.tf_edges]
     out["static_transforms"] = [
-        [edge.parent, edge.child, rounded(edge.translation), rounded(edge.rotation)]
+        [edge.parent, edge.child, list(edge.translation), list(edge.rotation)]
         for edge in named.static_transforms()
     ]
     frames = hardware_frame_ids(usd, local, namespace, mounts)
@@ -501,8 +494,8 @@ def answers(case: dict, root: Path) -> dict:
         out["mount_edge"] = [
             mount.frame_id,
             mount.child_frame_id,
-            rounded([mount.translation.x, mount.translation.y, mount.translation.z]),
-            rounded([mount.rotation.x, mount.rotation.y, mount.rotation.z, mount.rotation.w]),
+            [mount.translation.x, mount.translation.y, mount.translation.z],
+            [mount.rotation.x, mount.rotation.y, mount.rotation.z, mount.rotation.w],
         ]
     else:
         out["mount_edge"] = None
