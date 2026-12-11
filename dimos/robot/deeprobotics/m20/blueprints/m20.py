@@ -152,8 +152,8 @@ def m20_relocalization(
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
         live_cloud="lidar",
-        # match the kept live map of the scans, not the preset's window of them
-        lidar_live_map=True,
+        # the preset's window of the latest scans: a live map kept forever grew to 76k voxels docked and refused right matches
+        lidar_live_map=False,
         relocalize_once=False,
         new_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
