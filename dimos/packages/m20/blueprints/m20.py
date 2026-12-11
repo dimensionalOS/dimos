@@ -18,9 +18,9 @@
 ``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
 voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
 (``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
-locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out). ``sim`` drives the simulated walking
-M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against
-it (``dimos nav-bench`` runs it).
+locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out). ``sim`` puts the sim twin of
+each hardware module in office 555 on sim2's MuJoCo, the M20 walked by its policy, with the same navigation stack to a
+clicked goal.
 
 AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the walking policy
 that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
@@ -43,6 +43,7 @@ from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
+from dimos.hardware.hardware_module import Mount
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hardware.sensors.lidar.robosense.module import Airy
@@ -58,7 +59,6 @@ from dimos.mapping.dim_slam.dim_slam import (
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
 from dimos.mapping.relocalization.module import PremapModule
-from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.navigation.local_planner.native import LocalPlannerNative
@@ -76,13 +76,20 @@ from dimos.packages.m20.constants import (
     WORLD_FRAME,
 )
 from dimos.packages.m20.embodiment import M20
-from dimos.packages.m20.model import M20_MODEL
 from dimos.packages.m20.modules.controller.dock_detector import M20DockDetector
 from dimos.packages.m20.modules.controller.module import M20Controller
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.rerun import m20_sim_rerun_config
-from dimos.robot.urdf_manager import UrdfManager
-from dimos.simulation.m20_sim.world import SIM_M20, SimM20World
+from dimos.packages.m20.sim.body import M20BodySim
+from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
+from dimos.packages.m20.sim.walker import M20Walker
+from dimos.packages.m20.usd import M20_MOUNTS
+from dimos.sim2.airy import AirySim
+from dimos.sim2.mujoco.sim import MujocoSim
+from dimos.sim2.sim import on_mount, sim
+from dimos.sim2.sim_slam import SimSlam
+from dimos.sim2.yesense import YesenseImuSim
+from dimos.simulation.scenes.office_555.room import Office555
 from dimos.visualization.vis_module import vis_module
 
 
@@ -93,6 +100,7 @@ def m20_nav_stack(
     ray_subsample: int = 5,
     emit_every: int = 1,
     odom_frame: str = "",
+    base_frame: str = constants.BASE_FRAME,
 ) -> MetaBlueprint:
     """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
 
@@ -124,6 +132,7 @@ def m20_nav_stack(
             wall_clearance_m=WALL_CLEARANCE_M,
             wall_buffer_m=0.85,
             step_threshold_m=embodiment.steppable,
+            base_frame=base_frame,
             viz_publish_hz=PLANNER_VIZ_HZ,
             viz_sweep_cells=PLANNER_VIZ_SWEEP_CELLS,
             worker_threads=2,
@@ -133,8 +142,10 @@ def m20_nav_stack(
                 (MLSPlannerNative, "path", "planner_path"),
             ]
         ),
-        LocalPlannerNative.blueprint(embodiment=embodiment, world_frame=WORLD_FRAME),
-        TrajectoryFollowerNative.blueprint(embodiment=embodiment),
+        LocalPlannerNative.blueprint(
+            embodiment=embodiment, world_frame=WORLD_FRAME, base_frame=base_frame
+        ),
+        TrajectoryFollowerNative.blueprint(embodiment=embodiment, base_frame=base_frame),
         MovementManager.blueprint(),
     )
 
@@ -384,30 +395,59 @@ _m20_real = autoconnect(
 )
 
 
+# The sim twins of the real modules above, each on the same M20 mount, under the scene mount the M20 spawns on.
+_SPAWN = Office555.mounts.main
+
+
+def _airy_sim(mount: Mount) -> Blueprint:
+    """One Airy's twin onto the shared `lidar` and `lidar_imu`, as _airy puts the real one."""
+    return on_mount(
+        AirySim.blueprint(attached_to=mount.name).remappings([(AirySim, "imu", "lidar_imu")]),
+        mount,
+        shared={"lidar", "lidar_imu"},
+    )
+
+
 _m20_sim = autoconnect(
     vis_module(viewer_backend=global_config.viewer, rerun_config=m20_sim_rerun_config()),
-    SimM20World.blueprint().remappings(
-        [
-            (SimM20World, "lidar", "slam_body_points"),
-            (SimM20World, "odometry", "slam_odom"),
-            # the sim's measured joint angles pose the same URDF the real robot shows
-            (SimM20World, "joint_state", "coordinator_joint_state"),
-        ]
+    sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
+    Office555.blueprint(),
+    on_mount(
+        autoconnect(
+            M20BodySim.blueprint(attached_to=_SPAWN.name, odom_frame=MAP_FRAME),
+            M20Walker.blueprint(),
+            # dimSLAM's outputs, from the body's true pose
+            SimSlam.blueprint().remappings([(SimSlam, "odometry", "slam_odom")]),
+            _airy_sim(M20_MOUNTS.front_lidar),
+            _airy_sim(M20_MOUNTS.rear_lidar),
+            on_mount(
+                YesenseImuSim.blueprint(attached_to=M20_MOUNTS.imu.name),
+                M20_MOUNTS.imu,
+                shared={"imu", "imu_rpy"},
+            ),
+            M20CtrlMcuSim.blueprint(),
+        ).remappings(
+            [
+                (M20BodySim, "joint_state", "coordinator_joint_state"),
+                # with no IMU site it reads none: the Yesense twin is its IMU
+                (M20BodySim, "imu", "_body_imu"),
+                (M20Walker, "joint_state", "coordinator_joint_state"),
+            ]
+        ),
+        _SPAWN,
+        shared={"cmd_vel", "slam_odom", "deskewed_cloud", "coordinator_joint_state", "lidar"},
     ),
-    # the sim steps the vendor MJCF, so its viewers get the URDF made from it (the real robot's controller serves the USD)
-    UrdfManager.blueprint(model=M20_MODEL),
-    m20_nav_stack(SIM_M20),
-    # gossip off: with it on, zenoh's pending-connection bug keeps native modules spawned together from linking
-).global_config(zenoh_gossip=False, n_workers=9)
-
-_m20_sim_bench = autoconnect(
-    _m20_sim, SimM20World.blueprint(wait_for_scene=True), EpisodeDriver.blueprint()
-).global_config(n_workers=10)
+    m20_nav_stack(
+        lidar="deskewed_cloud",
+        odom_frame=f"{_SPAWN.name}/{MAP_FRAME}",
+        base_frame=f"{_SPAWN.name}/{constants.BASE_FRAME}",
+    ),
+).global_config(n_workers=9)
 
 m20 = autoconnect(
     ChoiceAtom(
         name="M20Mode",
         default="real",
-        choices={"real": _m20_real, "sim": _m20_sim, "sim-bench": _m20_sim_bench},
+        choices={"real": _m20_real, "sim": _m20_sim},
     )
 )

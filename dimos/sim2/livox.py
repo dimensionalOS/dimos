@@ -17,7 +17,7 @@
 import asyncio
 from collections.abc import Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -29,7 +29,7 @@ from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.mujoco.sensor_world import WorldView, rotation_matrix
 from dimos.sim2.sim import SimSensorConfig
 from dimos.sim2.view_sensor import ViewSensor, imu_message
-from dimos.simulation.sensors.lidar import SimLidar
+from dimos.simulation.sensors.lidar import Raycaster, SimLidar
 from dimos.simulation.sensors.mid360.lidar import sim_mid360
 from dimos.simulation.sensors.mid360.pattern import POINT_RATE
 from dimos.spec import perception
@@ -56,6 +56,12 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
     # The one view the lidar and IMU loops read, opened by whichever ticks first.
     _opening: "asyncio.Future[WorldView] | None" = None
 
+    # Points a second, and the lidar casting them from a raycaster: the Mid-360's, which a lidar like it swaps.
+    point_rate: ClassVar[float] = POINT_RATE
+
+    def make_lidar(self, raycaster: Raycaster) -> SimLidar:
+        return sim_mid360(raycaster, self.config.seed)
+
     @property
     def imu_frame_id(self) -> str:
         return self.tf_frames[f"{self.config.usd.root_link}/imu_link"]
@@ -76,13 +82,11 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
         site = self.frame_id
         view: WorldView | None = None
         sensor: SimLidar | None = None
-        points_per_scan = int(POINT_RATE / self.config.rate_hz)
+        points_per_scan = int(self.point_rate / self.config.rate_hz)
         async for _ in self._world.ticks(self.config.rate_hz):
             if view is None:
                 view, waited = await self._view()
-                sensor = sim_mid360(
-                    view.raycaster(self.config.geom_groups, mounted_at=site), self.config.seed
-                )
+                sensor = self.make_lidar(view.raycaster(self.config.geom_groups, mounted_at=site))
                 if waited:
                     # Opening took this tick, so the next tick is the first read on time.
                     continue

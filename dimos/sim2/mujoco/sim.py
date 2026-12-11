@@ -22,7 +22,7 @@ from typing import Any, ClassVar
 
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
-from dimos.msgs.raw.world_msgs import WorldObservations
+from dimos.msgs.raw.world_msgs.WorldObservations import WorldObservations
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.sim import Action, JointCommand, SimulatedRobot, SimWorld, merged

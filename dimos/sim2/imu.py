@@ -38,6 +38,9 @@ class SimImu(ViewSensor):
     config: SimImuConfig
     imu: Out[Imu]
 
+    def publish_reading(self, imu: Imu) -> None:
+        self.imu.publish(imu)
+
     def loops(self) -> list[Coroutine[Any, Any, None]]:
         return [self._read()]
 
@@ -53,5 +56,5 @@ class SimImu(ViewSensor):
             stamp = view.time
             if not self.on_time("imu", stamp, 1 / self.config.rate_hz, self.config.stamp_tolerance):
                 continue
-            self.imu.publish(imu_message(view, site))
+            self.publish_reading(imu_message(view, site))
             self.publish_moving_tf(stamp)

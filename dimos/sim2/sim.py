@@ -37,15 +37,15 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
-from dimos.msgs.raw.world_msgs import (
-    BodyState,
-    CborKeyValue,
+from dimos.msgs.raw.world_msgs.BodyState import BodyState
+from dimos.msgs.raw.world_msgs.CborKeyValue import CborKeyValue
+from dimos.msgs.raw.world_msgs.CborKeyValueCommand import (
     CborKeyValueCommand as CborKeyValueCommandMessage,
-    JointCommand as JointCommandMessage,
-    JointState,
-    WorldAction,
-    WorldObservations,
 )
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand as JointCommandMessage
+from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.WorldAction import WorldAction
+from dimos.msgs.raw.world_msgs.WorldObservations import WorldObservations
 from dimos.robot.assets.model import UsdModel
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger
