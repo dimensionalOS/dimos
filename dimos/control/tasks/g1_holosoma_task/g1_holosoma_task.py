@@ -26,6 +26,7 @@ from pydantic import Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.control.connection_source import ConnectionSource
+from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import TaskConfig
 from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.models import MODEL_DIR, Variant, model_path, setup_models
@@ -65,6 +66,7 @@ from dimos.robot.unitree.g1.control_safety import (
     G1ControlError,
     check_joint_velocities,
 )
+from dimos.robot.unitree.g1.policy_commands import bounded_pd_position
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
@@ -162,9 +164,15 @@ class G1HolosomaTask(BaseControlTask):
         self.inference_ms = 0.0
         self.fault_diagnostics: dict[str, Any] | None = None
         self.last_targets: list[float] | None = None
+        self.pd_reparameterization: dict[str, Any] | None = None
         bounds = [connection.position_limit(name) for name in G1_JOINT_NAMES]
         self.lower = np.array([b.lo if b.lo is not None else -np.inf for b in bounds])
         self.upper = np.array([b.hi if b.hi is not None else np.inf for b in bounds])
+        efforts = [connection.command_limit(name, Interface.EFFORT) for name in G1_JOINT_NAMES]
+        if any(b.lo is None or b.hi is None for b in efforts):
+            raise ValueError("G1 learned PD commands require bounded feed-forward effort")
+        self.effort_bounds = np.array([[b.lo, b.hi] for b in efforts], dtype=np.float64)
+        self.position_bounds = np.column_stack((self.lower, self.upper))
 
     @property
     def control_rate_hz(self) -> float:
@@ -712,6 +720,8 @@ class G1HolosomaTask(BaseControlTask):
                 self.current_root, self.current_quat = root, quat.copy()
                 self.last_tick = state.t_now
                 target = self.current_q.copy()
+                policy_output = False
+                self.pd_reparameterization = None
                 velocities = efforts = np.zeros(29)
                 kp, kd = self.kp, self.kd
                 if self.phase == "unarmed":
@@ -807,13 +817,28 @@ class G1HolosomaTask(BaseControlTask):
                         command.kp,
                         command.kd,
                     )
+                    policy_output = True
                     if self.mode == "clip":
                         self.frame = min(self.frame + 1, self.reference.terminal_frame)
                         if self.frame == self.reference.terminal_frame:
                             self.mode = "hold"
                 if not self.connection.ready_for_control():
                     raise G1ControlError("G1 feedback expired during inference")
-                target = np.clip(self.hold_q if self.dry_run else target, self.lower, self.upper)
+                if policy_output:
+                    native_target, native_effort = target, efforts
+                    target, efforts = bounded_pd_position(
+                        target, kp, efforts, self.position_bounds, self.effort_bounds
+                    )
+                    self.pd_reparameterization = {
+                        "joints": [
+                            G1_JOINT_NAMES[i] for i in np.flatnonzero(target != native_target)
+                        ],
+                        "max_added_feedforward_nm": float(np.max(np.abs(efforts - native_effort))),
+                    }
+                else:
+                    target = np.clip(
+                        self.hold_q if self.dry_run else target, self.lower, self.upper
+                    )
                 self.last_targets = finite(target, (29,), "motor target").tolist()
                 self.last_control_state = state
                 return JointCommandOutput(
@@ -890,6 +915,7 @@ class G1HolosomaTask(BaseControlTask):
                 "reason": self.fault_reason or self.root_reason or self.reason,
                 "tracker": f"holosoma_{self.config.variant}",
                 "inference_ms": self.inference_ms,
+                "pd_reparameterization": self.pd_reparameterization,
                 "clip": self.clip_name,
                 "frame": self.frame,
                 "tracking_paused": self.tracking_paused,

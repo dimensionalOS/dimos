@@ -512,3 +512,23 @@ def test_motor_commands_keep_positions_and_gains_atomic():
     values[f"{J2}/kd"] = -1.0
     with pytest.raises(ValueError, match="below"):
         source.command_messages(values, 7.0)
+
+
+def test_command_limit_introspection_matches_motor_encoder_before_feedback():
+    declaration = ConnectionConfig(
+        source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
+    )
+    source = ConnectionSource(declaration, ["motor_command"], ["joint_state"], 1.0)
+    effort_limit = source.command_limit(J1, Interface.EFFORT)
+    assert (effort_limit.lo, effort_limit.hi) == (-50.0, 50.0)
+    assert source.command_limit(J1, Interface.POSITION) == source.position_limit(J1)
+    values = {f"{joint}/{field}": 0.0 for joint in (J1, J2) for field in PD_INTERFACES}
+    values[f"{J1}/effort"] = 50.0
+    assert source.command_messages(values, 1.0)[0].message.tau == [50.0, 0.0]
+    values[f"{J1}/effort"] = 50.01
+    with pytest.raises(ValueError, match="above"):
+        source.command_messages(values, 1.0)
+    with pytest.raises(ValueError, match="no declared effort command"):
+        source.command_limit("other/joint1", Interface.EFFORT)
+    with pytest.raises(ValueError, match="no declared effort command"):
+        arm().command_limit(J1, Interface.EFFORT)

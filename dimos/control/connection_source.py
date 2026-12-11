@@ -281,9 +281,17 @@ class ConnectionSource:
         Raises ValueError if the joint does not accept position commands.
         The returned limit is immutable and independent of feedback freshness.
         """
-        key = f"{joint_name}/{Interface.POSITION}"
+        return self.command_limit(joint_name, Interface.POSITION)
+
+    def command_limit(self, joint_name: str, interface: Interface) -> Limits:
+        """The immutable bounds enforced for one declared joint command field.
+
+        Raises ValueError for undeclared joints or interfaces. Reading limits
+        neither requires feedback nor changes the connection's command state.
+        """
+        key = f"{joint_name}/{interface}"
         if key not in self._limits:
-            raise ValueError(f"{joint_name!r} has no declared position command")
+            raise ValueError(f"{joint_name!r} has no declared {interface} command")
         return self._limits[key]
 
     @property

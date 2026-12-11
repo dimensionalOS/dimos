@@ -28,7 +28,7 @@ pytest.importorskip("onnx")
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
-from dimos.control.holosoma.policy import JOINT_NAMES
+from dimos.control.holosoma.policy import JOINT_NAMES, MotorTargets
 from dimos.control.holosoma.test_policy import tracker as tracker
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import HolosomaConfig
 from dimos.control.tick_loop import TickLoop
@@ -147,6 +147,74 @@ def test_holosoma_history_matches_the_complete_published_motor_command(coordinat
     assert frame.target == tuple(sent[-1].q)
     assert frame.kp == tuple(sent[-1].kp)
     assert frame.kd == tuple(sent[-1].kd)
+
+
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+def test_policy_pd_setpoint_conversion_preserves_published_torque_and_history(coordinator, mocker):
+    c, sent, clock, tracker, q = coordinator
+    task = c._tasks["holosoma"]
+    index = JOINT_NAMES.index("waist_pitch_joint")
+    raw = q.copy()
+    raw[index] = task.lower[index] - 0.2
+    command = MotorTargets(raw, np.zeros(29), np.full(29, 0.1), np.full(29, 10.0), np.full(29, 0.5))
+    mocker.patch.object(tracker, "step", return_value=command)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02)
+    c._tick_loop._tick()
+
+    published = sent[-1]
+    assert published.q[index] == pytest.approx(task.lower[index])
+    assert published.tau[index] == pytest.approx(-1.9)
+    np.testing.assert_allclose(
+        np.array(published.kp) * (np.array(published.q) - q) + published.tau,
+        command.kp * (command.q - q) + command.tau,
+        atol=1e-14,
+    )
+    status = c.task_invoke("holosoma", "status")
+    assert status["fault_reason"] is None
+    assert status["pd_reparameterization"]["joints"] == [G1_JOINT_NAMES[index]]
+    assert status["pd_reparameterization"]["max_added_feedforward_nm"] == pytest.approx(2.0)
+    history = c.control_history.recent(1, clock.return_value)[0]
+    assert history.target == tuple(published.q)
+    assert history.feedforward == tuple(published.tau)
+
+
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+def test_unrepresentable_pd_effort_latches_fault_before_any_motor_write(coordinator, mocker):
+    c, sent, clock, tracker, q = coordinator
+    raw = q.copy()
+    raw[JOINT_NAMES.index("waist_pitch_joint")] = -100.0
+    step = mocker.patch.object(
+        tracker,
+        "step",
+        return_value=MotorTargets(raw, np.zeros(29), np.zeros(29), np.full(29, 40.0), np.ones(29)),
+    )
+    before = len(sent)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    status = c.task_invoke("holosoma", "status")
+    assert "feed-forward effort exceeds" in status["fault_reason"]
+    assert status["control_state"] == "fault"
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.04)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    step.assert_called_once()
+
+
+@pytest.mark.parametrize("coordinator", [{"auto_dry_run": True}], indirect=True)
+def test_dry_run_keeps_hold_without_converting_or_executing_policy(coordinator, mocker):
+    c, sent, clock, tracker, q = coordinator
+    step = mocker.spy(tracker, "step")
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02)
+    c._tick_loop._tick()
+    step.assert_not_called()
+    np.testing.assert_allclose(sent[-1].q, q)
+    np.testing.assert_array_equal(sent[-1].tau, np.zeros(29))
+    assert c.task_invoke("holosoma", "status")["pd_reparameterization"] is None
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
@@ -323,7 +391,13 @@ def test_root_guard_accepts_gyro_corroborated_rotation_with_changing_angular_vel
 )
 def test_estimated_orientation_uses_gyro_without_renewing_localization(coordinator, mocker):
     c, sent, clock, native, q = coordinator
-    step = mocker.spy(native, "step")
+    # This test checks the observation and its expiry, independently of the
+    # toy ONNX fixture's unbounded response to the deliberate gyro pulse.
+    step = mocker.patch.object(
+        native,
+        "step",
+        return_value=MotorTargets(q.copy(), np.zeros(29), np.zeros(29), np.ones(29), np.ones(29)),
+    )
     # No new odometry. IMU world orientation deliberately disagrees with the
     # localizer: only integrated body gyro may advance the estimated heading.
     for stamp in (1.005, 1.01):

@@ -161,7 +161,18 @@ USD attribute precedence and actual joint-clamped torque. Full upstream plant
 parity is **not** claimed: upstream's eight coupled ankle-limit tendons are absent
 from the current USD model, and contact/attachment differences still need evaluation.
 
-The task uses each checkpoint's own gains in motor commands. By default Global
+The task uses each checkpoint's own gains in motor commands. Learned position
+setpoints outside a declared joint range are represented by a bounded setpoint
+and equivalent feed-forward effort: `tau += kp * (q_raw - q_bounded)`. This
+preserves the requested PD torque without changing gains or physical limits.
+Effort bounds come from the same connection contract that validates outgoing
+commands; an unrepresentable result latches a fault before publication. Status
+reports adjusted joints and maximum added effort under `pd_reparameterization`.
+Startup ramps and dry-run holds retain their existing behavior. Coordinator
+regressions cover all three Holosoma variants, published history and rejection;
+this does not establish hardware or headset acceptance.
+
+By default Global
 inputs come from simulator-truth pelvis odometry in the configured episode/odom
 frame; its child-frame linear velocity is rotated into that frame. The pelvis
 IMU supplies body angular velocity. Frame names and monotonically increasing
