@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 import math
 from pathlib import Path
 import re
@@ -40,13 +41,17 @@ logger = setup_logger()
 RECORDING_SUFFIXES = (".db", ".mcap")
 
 
-def window(scans: Observable[PointCloud2], cfg: RelocalizeConfig) -> Observable[PointCloud2]:
-    """The last ``max_frames`` scans merged, on a worker that takes only the latest window whenever it is free."""
+def window(
+    scans: Observable[PointCloud2],
+    cfg: RelocalizeConfig,
+    due: Callable[[], bool] = lambda: True,
+) -> Observable[PointCloud2]:
+    """The last ``max_frames`` scans merged, on a worker that takes only the latest window whenever it is free; *due*, asked after each scan, holds a window back while it says False."""
     held: deque[PointCloud2] = deque(maxlen=cfg.max_frames)
     return backpressure(
         scans.pipe(
             ops.do_action(held.append),
-            ops.filter(lambda _: len(held) >= cfg.min_frames),
+            ops.filter(lambda _: len(held) >= cfg.min_frames and due()),
             # A snapshot, so the merge on the worker never sees the deque change under it
             ops.map(lambda _: tuple(held)),
         )

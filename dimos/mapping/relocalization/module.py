@@ -114,7 +114,7 @@ class Config(ModuleConfig):
     live_voxel_m: float = 0.1
     # ... match kept live points within this xy distance (m) of the robot; 0 matches them all
     match_radius_m: float = 30.0
-    # ... lidar_live_map: attempt once each of these frames added a scan (one attempt per rig sweep); empty: every scan
+    # relocalize_once off, lidar: attempt once each of these frames added a scan (one attempt per rig sweep); empty: every scan
     attempt_after_frames: list[str] = []
     # ... and only on every Nth such sweep (a count, not a timer); 1 attempts on every one
     attempt_every_sweeps: int = Field(default=1, ge=1)
@@ -136,7 +136,7 @@ class PremapModule(Module):
     With ``relocalize_once`` off and ``live_cloud="local_map"`` it matches its own map of
     local_map's live (non-premap) voxels, so the premap never confirms itself, and with
     ``live_cloud="lidar"`` the preset's window of scans (or, with ``lidar_live_map``, its own map of
-    the scans, attempted once per sweep of ``attempt_after_frames``). The first fix
+    the scans), attempted once per sweep of ``attempt_after_frames``. The first fix
     searches the whole premap and places it in the ray tracer; every later one refines the
     current fix by ICP and only moves ``world -> map``. world_frame must be the frame the
     ray tracer maps in.
@@ -240,7 +240,10 @@ class PremapModule(Module):
             placed = scans.pipe(
                 ops.map(self._place_scan), ops.filter(lambda scan: scan is not None)
             )
-            return window(cast("Observable[PointCloud2]", placed), self.config.relocalize)
+            # Every placed scan joins the window, but a match starts only on the sweeps the attempt gate lets through
+            return window(
+                cast("Observable[PointCloud2]", placed), self.config.relocalize, self._attempt_due
+            )
         if self.config.live_cloud == "lidar":
             # Each scan is placed by the tf at its stamp as it lands; those placed during a fold go in the next one
             self.register_disposable(
@@ -276,6 +279,8 @@ class PremapModule(Module):
         if to_live is None:
             return None
         points = moved(scan.points_f32().reshape(-1, 3), to_live)
+        with self._lock:
+            self._scan_seen(scan.frame_id)
         return PointCloud2.from_numpy(points, frame_id=self._live_frame, timestamp=scan.ts)
 
     def _on_scan(self, scan: PointCloud2) -> bool:
@@ -286,30 +291,41 @@ class PremapModule(Module):
         points = moved(scan.points_f32().reshape(-1, 3), to_live)
         with self._lock:
             self._scans.append(points)
-            self._frames_since_attempt.add(scan.frame_id)
-            self._frame_seen_s[scan.frame_id] = time.monotonic()
+            self._scan_seen(scan.frame_id)
         self._center = (float(to_live.translation.x), float(to_live.translation.y))
         return True
+
+    def _scan_seen(self, frame_id: str) -> None:
+        """Note that *frame_id* added a scan, for the attempt gate; call with the lock held."""
+        self._frames_since_attempt.add(frame_id)
+        self._frame_seen_s[frame_id] = time.monotonic()
+
+    def _sweep_complete(self) -> bool:
+        """Whether an attempt is due: every attempt_after_frames frame (or a silent one) added a scan, on the Nth such sweep; call with the lock held."""
+        now = time.monotonic()
+        silent = {
+            frame
+            for frame in self.config.attempt_after_frames
+            if now - self._frame_seen_s.get(frame, self._started_s)
+            > self.config.silent_frame_after_s
+        }
+        if not set(self.config.attempt_after_frames) <= (self._frames_since_attempt | silent):
+            return False
+        self._frames_since_attempt = set()
+        self._sweeps_since_attempt += 1
+        if self._sweeps_since_attempt < self.config.attempt_every_sweeps:
+            return False
+        self._sweeps_since_attempt = 0
+        return True
+
+    def _attempt_due(self) -> bool:
+        with self._lock:
+            return self._sweep_complete()
 
     def _keep_scans(self) -> None:
         with self._lock:
             scans, self._scans = self._scans, []
-            now = time.monotonic()
-            silent = {
-                frame
-                for frame in self.config.attempt_after_frames
-                if now - self._frame_seen_s.get(frame, self._started_s)
-                > self.config.silent_frame_after_s
-            }
-            complete = set(self.config.attempt_after_frames) <= (
-                self._frames_since_attempt | silent
-            )
-            if complete:
-                self._frames_since_attempt = set()
-                self._sweeps_since_attempt += 1
-                complete = self._sweeps_since_attempt >= self.config.attempt_every_sweeps
-                if complete:
-                    self._sweeps_since_attempt = 0
+            complete = self._sweep_complete()
         if scans:
             self.live.add(np.concatenate(scans))
             if complete:
