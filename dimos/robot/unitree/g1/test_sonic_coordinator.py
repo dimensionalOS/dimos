@@ -21,8 +21,9 @@ from unittest.mock import PropertyMock
 import pytest
 
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
-from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS
+from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS, SONIC_KD, SONIC_KP
 from dimos.control.tick_loop import TickLoop
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.global_config import global_config
@@ -34,11 +35,12 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.lio import G1Lio
-from dimos.robot.unitree.g1.whole_body_coordinator import G1PositionCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator, G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.sim2.livox import LivoxSim
@@ -127,8 +129,8 @@ def test_pointlio_control_consumes_estimate_while_recording_truth_separately(
     assert control.module.dedicated_worker
 
 
-@pytest.fixture
-def coordinator(mocker, tmp_path):
+@pytest.fixture(params=["position", "motor"])
+def coordinator(mocker, tmp_path, request):
     model = tmp_path / "model.onnx"
     model.touch()
     pipeline = mocker.patch(
@@ -138,10 +140,16 @@ def coordinator(mocker, tmp_path):
     pipeline.snapshot.return_value = {}
     mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
     mocker.patch.object(TickLoop, "start")  # tick explicitly, with actual routing and arbitration
-    c = G1PositionCoordinator(
+    declaration = G1WholeBodyConnectionConfig()
+    motor = request.param == "motor"
+    if motor:
+        declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    coordinator_type = G1MotorCoordinator if motor else G1PositionCoordinator
+    command_port = "g1_motor_command" if motor else "g1_position_command"
+    c = coordinator_type(
         tick_rate=50,
         reading_timeout_s=60,
-        connections=[G1WholeBodyConnectionConfig()],
+        connections=[declaration],
         tasks=[
             TaskConfig(
                 name="sonic",
@@ -162,7 +170,7 @@ def coordinator(mocker, tmp_path):
         ],
     )
     for port in (
-        "g1_position_command",
+        command_port,
         "g1_joint_state",
         "g1_imu",
         "g1_fault",
@@ -175,7 +183,7 @@ def coordinator(mocker, tmp_path):
     ):
         c.set_transport(port, LocalTransport())
     sent = []
-    unsubscribe = c.g1_position_command.subscribe(sent.append)
+    unsubscribe = getattr(c, command_port).subscribe(sent.append)
     try:
         c.start()
         c.g1_joint_state.transport.publish(
@@ -195,7 +203,10 @@ def test_coordinator_routes_sonic_named_targets_and_never_holds_after_fault(coor
     c._tick_loop._tick()
     c._tick_loop._tick()
     assert len(sent) == 2
-    assert dict(zip(sent[-1].name, sent[-1].position, strict=True)) == pytest.approx(
+    command = sent[-1]
+    names = G1_JOINT_NAMES if isinstance(command, MotorCommandArray) else command.name
+    positions = command.q if isinstance(command, MotorCommandArray) else command.position
+    assert dict(zip(names, positions, strict=True)) == pytest.approx(
         dict(zip(G1_JOINT_NAMES, DEFAULT_ANGLES_DDS, strict=True))
     )
     pipeline.step.side_effect = RuntimeError("decoder failed")
@@ -218,6 +229,30 @@ def test_coordinator_estop_cannot_be_cleared_to_resume_sonic(coordinator):
         c.set_estop(False)
 
 
+@pytest.mark.parametrize("coordinator", ["motor"], indirect=True)
+def test_sonic_motor_route_carries_trained_gains_through_control_dry_run_and_disarm(coordinator):
+    c, pipeline, sent = coordinator
+    c._tick_loop._tick()
+    c._tick_loop._tick()
+    c.set_dry_run(True)
+    pipeline.step.return_value = DEFAULT_ANGLES_DDS.copy() + 0.1
+    c._tick_loop._tick()
+    c.set_activated(False)
+    c._tick_loop._tick()
+
+    assert len(sent) == 4
+    for command in sent:
+        assert isinstance(command, MotorCommandArray)
+        assert command.q == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
+        assert command.kp == list(SONIC_KP)
+        assert command.kd == list(SONIC_KD)
+        assert command.dq == command.tau == [0.0] * 29
+    status = c.task_invoke("sonic", "status")
+    assert status["control_state"] == "unarmed"
+    assert status["command_interface"] == "motor"
+    assert status["gain_owner"] == "policy"
+
+
 @pytest.mark.parametrize("simulation, backend", [("", "G1Body"), ("mujoco", "G1Dex1BodySim")])
 def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     monkeypatch, mocker, simulation, backend
@@ -234,7 +269,7 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     bp = bp.solidify()
     modules = {atom.module.__name__ for atom in bp.active_blueprints}
     assert {
-        "G1PositionCoordinator",
+        "G1MotorCoordinator",
         "HumanoidWebXRTeleopModule",
         "G1SonicRecorder",
         backend,
@@ -243,7 +278,7 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     assert "MovementManager" not in modules
     assert ("RayTracingVoxelMap" in modules) == bool(simulation)
     assert "G1SonicPolicyModule" not in modules
-    atom = next(atom for atom in bp.active_blueprints if atom.module is G1PositionCoordinator)
+    atom = next(atom for atom in bp.active_blueprints if atom.module is G1MotorCoordinator)
     assert atom.kwargs["tasks"][0].params["cpu_simulation"] is (
         simulation == "mujoco" and platform.system() == "Darwin"
     )
@@ -254,7 +289,11 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
         bp.transport_map[(f"{prefix}joint_command", JointState)].channel
         == "dimos/g1/arm_reference/sensor_msgs.JointState"
     )
-    assert bp.transport_map[(f"{prefix}position_command", JointState)].topic.queue_capacity == 1
+    assert bp.transport_map[(f"{prefix}motor_command", MotorCommandArray)].topic.queue_capacity == 1
+    assert bp.remapping_map[(atom.name, "g1_motor_command")] == f"{prefix}motor_command"
+    assert atom.kwargs["connections"][0].joint_commands == {
+        name: PD_INTERFACES for name in G1_JOINT_NAMES
+    }
     assert bp.transport_map[("cmd_vel", Twist)].topic.queue_capacity == 1
 
 

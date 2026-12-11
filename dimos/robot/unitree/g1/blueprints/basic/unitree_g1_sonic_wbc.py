@@ -70,7 +70,7 @@ from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.lio import G1Lio
-from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator, G1PositionCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.sim2.livox import LivoxSim
@@ -180,11 +180,9 @@ def _robot(
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
-    motor_control = humanoid_gpt or holosoma
-    coordinator = G1MotorCoordinator if motor_control else G1PositionCoordinator
+    coordinator = G1MotorCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
-    if motor_control:
-        declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     hands = []
     for side in ("left", "right"):
         mount = getattr(body.mounts, f"{side}_hand")
@@ -411,11 +409,7 @@ def _robot(
         ChoiceAtom(name="recording", choices={"on": recording, "off": autoconnect()}, default="on"),
     ).remappings(
         [
-            (
-                coordinator,
-                "g1_motor_command" if motor_control else "g1_position_command",
-                "motor_command" if motor_control else "position_command",
-            ),
+            (coordinator, "g1_motor_command", "motor_command"),
             (coordinator, "g1_joint_state", "joint_state"),
             (coordinator, "g1_imu", "imu"),
             (coordinator, "twist_command", "cmd_vel"),

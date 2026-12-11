@@ -31,12 +31,15 @@ from pydantic import Field
 
 from dimos.control.components import make_humanoid_joints
 from dimos.control.connection_source import ConnectionSource
+from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.sonic.models import sonic_model_directory
 from dimos.control.sonic.sonic_pipeline import (
     DEFAULT_ANGLES_DDS,
     LOCOMOTION_MODES,
     NUM_JOINTS,
+    SONIC_KD,
+    SONIC_KP,
     SonicPipeline,
 )
 from dimos.control.sonic.streamed_motion import StreamedMotion
@@ -135,6 +138,10 @@ class G1SonicWBCTask(BaseControlTask):
         self._cmd_lock = threading.Lock()
         self._joint_names_list = list(self.config.joint_names)
         bounds = [connection.position_limit(name) for name in self._joint_names_list]
+        declared = connection.joint_command_interfaces
+        self._motor_commands = all(
+            set(PD_INTERFACES) <= declared[name] for name in self._joint_names_list
+        )
         self._position_lower = np.asarray([b.lo if b.lo is not None else -np.inf for b in bounds])
         self._position_upper = np.asarray([b.hi if b.hi is not None else np.inf for b in bounds])
         self._default_29 = DEFAULT_ANGLES_DDS.copy()
@@ -307,6 +314,11 @@ class G1SonicWBCTask(BaseControlTask):
                     joint_names=self._joint_names_list,
                     positions=targets,
                     mode=ControlMode.SERVO_POSITION,
+                    # The policy owns its trained gains when the connection
+                    # declares atomic PD commands. Position-only connections
+                    # retain their existing hardware gain ownership.
+                    stiffness=list(SONIC_KP) if self._motor_commands else None,
+                    damping=list(SONIC_KD) if self._motor_commands else None,
                 )
             except Exception as error:
                 logger.exception("SONIC control fault")
@@ -739,6 +751,8 @@ class G1SonicWBCTask(BaseControlTask):
                 "fault_reason": self.fault_reason,
                 "simulation": self.config.simulation,
                 "model": self.config.encoder_onnx.parent.name,
+                "command_interface": "motor" if self._motor_commands else "position",
+                "gain_owner": "policy" if self._motor_commands else "connection",
                 "feedback_timeout_ms": self._connection.reading_timeout_s * 1000.0,
             }
             ages = self._connection.reading_ages()

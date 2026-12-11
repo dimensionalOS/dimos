@@ -25,12 +25,14 @@ pytest.importorskip("mujoco")
 # Its USD names its Git LFS meshes, over the hosted runner's pull cap.
 pytestmark = pytest.mark.self_hosted
 
+from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS, SONIC_KD, SONIC_KP
 from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
     G1_GROOT_KD,
     G1_GROOT_KP,
 )
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.sim2.mujoco.backend import MujocoBackend
@@ -53,8 +55,10 @@ MOUNT_YAW = 0.7
 
 
 @pytest.fixture
-def g1() -> Any:
-    body = G1BodySim(attached_to="g1", instance_name=f"{MOUNT}/G1BodySim")
+def g1(request) -> Any:
+    body = G1BodySim(
+        attached_to="g1", instance_name=f"{MOUNT}/G1BodySim", **getattr(request, "param", {})
+    )
     yield body
     body.stop()
 
@@ -164,6 +168,36 @@ def test_a_position_command_drives_its_joints_with_groot_s_gains_once_the_world_
                 kd=(G1_GROOT_KD[knee],),
             )
         ]
+    ]
+
+
+@pytest.mark.parametrize("g1", [{"kp": tuple(SONIC_KP), "kd": tuple(SONIC_KD)}], indirect=True)
+def test_sonic_motor_and_position_routes_produce_identical_physics_commands(g1, mocker):
+    sent = []
+    mocker.patch.object(g1.world_actions, "publish", side_effect=sent.append)
+    writer = WorldWriter()
+    writer.start_ns = 0
+    writer.add(MOUNT, model="g1.usda")
+    for name in G1_JOINT_NAMES:
+        writer.add(f"{MOUNT}/{g1.usd_joint(name)}")
+    g1._world.apply(writer.end_frame(1.0))
+    positions = DEFAULT_ANGLES_DDS.tolist()
+
+    asyncio.run(g1.handle_position_command(JointState(name=G1_JOINT_NAMES, position=positions)))
+    asyncio.run(g1.handle_motor_command(MotorCommandArray(q=positions, kp=SONIC_KP, kd=SONIC_KD)))
+
+    assert len(sent) == 2
+    assert read_actions(sent[0], writer) == read_actions(sent[1], writer)
+    assert read_actions(sent[1], writer) == [
+        JointCommand(
+            MOUNT,
+            tuple(g1.usd_joint(name) for name in G1_JOINT_NAMES),
+            position=tuple(positions),
+            velocity=(0.0,) * 29,
+            effort=(0.0,) * 29,
+            kp=tuple(SONIC_KP),
+            kd=tuple(SONIC_KD),
+        )
     ]
 
 

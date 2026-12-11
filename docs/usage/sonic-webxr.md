@@ -29,6 +29,14 @@ optional navigation modules enabled.
 `--choice navigation=on` adds navigation to the same stack.
 The earlier headset-specific launch names have been removed.
 
+Every policy choice uses the existing `G1MotorCoordinator` and an atomic
+`motor_command` containing all 29 position, velocity, effort, stiffness and damping
+values. SONIC supplies its existing trained gains; body startup gains and plant
+selection remain configured as before. Its status reports `command_interface`
+and `gain_owner`. This gives the policies a common output contract; runtime
+policy handover still requires lifecycle, state/history and transition validation.
+Policy selection is currently a launch-time choice.
+
 ## Spatial Desktop
 
 Select the checkout containing this work in Desktop and open Spatial Desktop.
@@ -76,7 +84,7 @@ robot input. The default keeps body tracking optional for controller-only use.
 | Left stick | Forward/back and lateral velocity. |
 | Right stick | Turning; heading adjustment during body tracking. |
 | Release face buttons, then A+X | Enter/leave body tracking when a complete, fresh body window exists. |
-| Tap B / Y | On release: start or save an episode / discard it. The stop chord suppresses these actions. Spatial Desktop also exposes these controls. |
+| Tap A / Y | Start or save an episode / discard it. The mode and stop chords suppress recording toggles. Spatial Desktop also exposes these controls. |
 | A+B+X+Y | Latched damping stop; restart required. |
 
 Controllers and body tracking are input capabilities of one running task.

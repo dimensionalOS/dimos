@@ -36,8 +36,9 @@ The choices come from `Annotated[..., ChoicesFrom("read_only_provider")]` and
 | Deactivate | `task_invoke("sonic", "disarm")` stops balancing and holds the measured pose. This is not a safe standing mode for an unsupported humanoid. |
 | Damping stop | `set_estop(estopped=True)` for both real and simulated connections. Latched until restart. This is software damping, not a power disconnect. |
 
-In Control → DRIVE, select `MovementManager.tele_cmd_vel`. Spatial Desktop's
-ARMED switch enables UI input; it does not activate the SONIC task.
+Control → DRIVE publishes to the blueprint's `cmd_vel` input. The default stack
+does not include `MovementManager`; it is added by `navigation=on`. Spatial
+Desktop's ARMED switch enables UI input; it does not activate the SONIC task.
 Inspect task status before driving. There is no SONIC-specific status gate in
 Spatial Desktop's generic drive controls.
 Motor watchdogs remain in the robot stack; the browser is not a safety controller.
