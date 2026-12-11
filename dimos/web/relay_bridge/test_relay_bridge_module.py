@@ -214,7 +214,7 @@ def test_encode_paths_and_max_hz_gate(bridge) -> None:
     assert module.encoded["color_image"] == 1
     assert wait_until(lambda: client.writers["color_image"].offers)
     jpeg, meta = client.writers["color_image"].offers[0]
-    assert jpeg[:2] == b"\xff\xd8"  # JPEG magic: TurboJPEG really encoded
+    assert jpeg[:2] == b"\xff\xd8"  # JPEG magic: libjpeg-turbo really encoded
     assert meta == {"w": 12, "h": 8}
 
     # maxHz gate: the first publish warmed the encode path (lazy imports cost

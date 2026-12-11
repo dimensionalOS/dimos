@@ -2,7 +2,7 @@
 
 Needs the installed image and the desktop session of [6.1](06_installation.md#61-install-on-a-fresh-machine). All checks here use the Go2 simulation without the viewer, which starts in about 30 seconds.
 
-Checks 5.2 to 5.5 run the agentic blueprint with its three modules that need an API key or a browser turned off: `--disable agent --disable web-input --disable speak-skill`. The MCP server and the skills stay. The agent itself is tested in [chapter 11](11_online.md).
+Checks 5.2 to 5.5 run the agentic blueprint with its two modules that need an API key turned off: `--disable agent --disable speak-skill`. The MCP server and the skills stay. The agent itself is tested in [chapter 11](11_online.md).
 
 Terminal programs (`dimos spy`, `dimos top`) have no terminal in a `# vm` block. The checks run them under `script`, which gives them one, stop them with `timeout`, and read what they drew. `timeout` then reports exit code 124. That is expected.
 
@@ -116,7 +116,7 @@ The skills are reachable through the MCP server on port 9990, and a skill moves 
 ```bash
 # vm
 cd ~/work
-dimos --viewer none --simulation run unitree-go2-agentic --disable agent --disable web-input --disable speak-skill --daemon > start.log 2>&1; echo "start exit=$?"
+dimos --viewer none --simulation run unitree-go2-agentic --disable agent --disable speak-skill --daemon > start.log 2>&1; echo "start exit=$?"
 dimos mcp list-tools > tools.json 2>&1; echo "list-tools exit=$?"
 dimos bundle-exec python3 -c 'import json; t = sorted(x["name"] for x in json.load(open("tools.json"))); print(len(t), "move_to" in t, "observe" in t)'
 dimos mcp status > mcp-status.json 2>&1; echo "status exit=$?"
@@ -165,7 +165,7 @@ From release check 5.3, in simulation and without the image window. Time: about 
 ```bash
 # vm
 cd ~/work
-dimos --viewer none --simulation run unitree-go2-agentic --disable agent --disable web-input --disable speak-skill --daemon > start.log 2>&1; echo "start exit=$?"
+dimos --viewer none --simulation run unitree-go2-agentic --disable agent --disable speak-skill --daemon > start.log 2>&1; echo "start exit=$?"
 sleep 30
 dimos bundle-exec python3 - 2> /dev/null <<'PY'
 from dimos import Dimos
@@ -252,7 +252,7 @@ From release check 5.5, in simulation. Time: about 2 minutes.
 ```bash
 # vm
 cd ~/work
-dimos --viewer none --simulation run unitree-go2-agentic --disable agent --disable web-input --disable speak-skill --mcpserver.port 9992 --daemon > start.log 2>&1; echo "start exit=$?"
+dimos --viewer none --simulation run unitree-go2-agentic --disable agent --disable speak-skill --mcpserver.port 9992 --daemon > start.log 2>&1; echo "start exit=$?"
 ss -ltn | grep -E ':(9990|9992) ' | awk '{print $4}'
 dimos mcp modules > modules.json 2>&1; echo "modules exit=$?"
 dimos bundle-exec python3 -c 'import json; m = json.load(open("modules.json"))["modules"]; print("SpeakSkill" in m, "McpServer" in m, "ObserveSkill" in m)'

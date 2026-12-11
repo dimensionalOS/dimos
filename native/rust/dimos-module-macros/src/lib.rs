@@ -17,7 +17,28 @@ use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{parse_macro_input, Data, DeriveInput, Field, Fields, Ident, Path, Type};
 
-#[proc_macro_derive(Module, attributes(input, output, io, config, tf, module))]
+mod messages;
+
+/// `messages!(geometry_msgs::PoseStamped, ...)`: `pub mod lcm_msgs` with one `pub mod <pkg>` per package with those types and all they include, generated from dimos/messages; call it once per crate.
+#[proc_macro]
+pub fn messages(input: TokenStream) -> TokenStream {
+    match messages::expand(input.into(), false) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
+/// dimos-module's own `messages!`: generates its types instead of re-exporting them.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __dimos_module_messages(input: TokenStream) -> TokenStream {
+    match messages::expand(input.into(), true) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
+#[proc_macro_derive(Module, attributes(input, output, io, config, tf, frames, rpc, module))]
 pub fn derive_module(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match expand(input) {
@@ -73,6 +94,142 @@ pub fn native_config(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #maybe_err
     }
     .into()
+}
+
+/// Serves every method of the impl block as an rpc; see "RPCs served by a Rust module" in docs/usage/native_modules.md.
+#[proc_macro_attribute]
+pub fn rpc_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let block = parse_macro_input!(item as syn::ItemImpl);
+    match expand_rpc_methods(&block) {
+        Ok(ts) => quote!(#block #ts).into(),
+        Err(e) => {
+            let e = e.to_compile_error();
+            quote!(#block #e).into()
+        }
+    }
+}
+
+fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
+    if block.trait_.is_some() || !block.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &block.self_ty,
+            "#[rpc_methods] goes on a plain, non-generic `impl Module { ... }` block",
+        ));
+    }
+    let mut names = Vec::new();
+    let mut arms = Vec::new();
+    let mut takes_args = false;
+    let mut hooks = Vec::new();
+    for item in &block.items {
+        let syn::ImplItem::Fn(method) = item else {
+            continue;
+        };
+        let sig = &method.sig;
+        // `start` and `stop` are the hooks the module's own start and stop rpcs run.
+        if sig.ident == "start" || sig.ident == "stop" {
+            hooks.push(lifecycle_hook(sig)?);
+            continue;
+        }
+        if !sig.generics.params.is_empty() {
+            return Err(syn::Error::new_spanned(
+                &sig.generics,
+                "an rpc method cannot be generic",
+            ));
+        }
+        if !matches!(sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if matches!(r.kind, syn::ReceiverKind::Reference(..)))
+        {
+            return Err(syn::Error::new_spanned(
+                sig,
+                "an rpc method takes `&self` or `&mut self`",
+            ));
+        }
+        let mut params = Vec::new();
+        for (index, arg) in sig.inputs.iter().skip(1).enumerate() {
+            let syn::FnArg::Typed(arg) = arg else {
+                unreachable!("only the first argument can be a receiver")
+            };
+            let syn::Pat::Ident(pat) = arg.pat.as_ref() else {
+                return Err(syn::Error::new_spanned(
+                    &arg.pat,
+                    "an rpc parameter must be a plain name: python can pass it by that name",
+                ));
+            };
+            let binding = format_ident!("__arg{}", index);
+            let param_name = pat.ident.to_string();
+            let ty = &arg.ty;
+            params.push((binding, param_name, ty));
+        }
+        let ident = &sig.ident;
+        let name = ident.to_string();
+        let count = params.len();
+        takes_args |= count > 0;
+        let takes = params.iter().enumerate().map(|(index, (binding, param_name, ty))| {
+            quote!(let #binding: #ty = args.take(#index, #param_name)?;)
+        });
+        let bindings = params.iter().map(|(binding, _, _)| binding);
+        let call = if sig.asyncness.is_some() {
+            quote!(self.#ident(#(#bindings),*).await)
+        } else {
+            quote!(self.#ident(#(#bindings),*))
+        };
+        arms.push(quote! {
+            #name => {
+                #(#takes)*
+                args.finish(#count)?;
+                ::dimos_module::rpc::RpcError::reply(#call)
+            }
+        });
+        names.push(name);
+    }
+    let self_ty = &block.self_ty;
+    let args = if takes_args {
+        quote!(mut args)
+    } else {
+        quote!(args)
+    };
+    Ok(quote! {
+        impl ::dimos_module::rpc::RpcMethods for #self_ty {
+            const NAMES: &'static [&'static str] = &[#(#names),*];
+
+            #(#hooks)*
+
+            async fn call_rpc(
+                &mut self,
+                method: &str,
+                body: ::std::vec::Vec<u8>,
+            ) -> ::dimos_module::rpc::RpcReply {
+                let #args = ::dimos_module::rpc::RpcArgs::decode(&body)?;
+                match method {
+                    #(#arms)*
+                    other => ::core::result::Result::Err(::dimos_module::rpc::RpcError::type_error(
+                        ::std::format!("no rpc method '{other}'"),
+                    )),
+                }
+            }
+        }
+    })
+}
+
+/// The `RpcMethods` override that runs a `start` or `stop` method of the block.
+fn lifecycle_hook(sig: &syn::Signature) -> syn::Result<TokenStream2> {
+    let ident = &sig.ident;
+    let takes_mut_self = matches!(
+        sig.inputs.first(),
+        Some(syn::FnArg::Receiver(r)) if matches!(r.kind, syn::ReceiverKind::Reference(_, _, Some(_)))
+    );
+    if sig.asyncness.is_none() || sig.inputs.len() != 1 || !takes_mut_self {
+        return Err(syn::Error::new_spanned(
+            sig,
+            format!(
+                "`{ident}` is a lifecycle hook: `async fn {ident}(&mut self) -> Result<(), E>`"
+            ),
+        ));
+    }
+    Ok(quote! {
+        async fn #ident(&mut self) -> ::core::result::Result<(), ::std::string::String> {
+            Self::#ident(self).await.map_err(|e| e.to_string())
+        }
+    })
 }
 
 fn check_native_config(input: &DeriveInput) -> syn::Result<()> {
@@ -175,7 +332,7 @@ fn is_option(ty: &Type) -> bool {
 }
 
 const ONE_ATTR_ONLY: &str = "field has multiple module attributes; only one of #[input], \
-                             #[output], #[io], #[config], #[tf] is allowed";
+                             #[output], #[io], #[config], #[tf], #[rpc] is allowed";
 
 enum FieldKind {
     Input {
@@ -191,7 +348,12 @@ enum FieldKind {
         handler: Ident,
     },
     Config,
-    Tf,
+    Tf {
+        /// `#[tf(handler = ...)]`: the method each incoming tf message goes to.
+        handler: Option<Ident>,
+    },
+    Frames,
+    Rpc,
     State,
 }
 
@@ -225,6 +387,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
     let mut setup_method: Option<Ident> = None;
     let mut handle_method: Option<Ident> = None;
     let mut teardown_method: Option<Ident> = None;
+    let mut traits: Vec<syn::Path> = Vec::new();
     for attr in &input.attrs {
         if attr.path().is_ident("module") {
             attr.parse_nested_meta(|meta| {
@@ -234,10 +397,20 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                     handle_method = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("teardown") {
                     teardown_method = Some(meta.value()?.parse()?);
+                } else if meta.path.is_ident("traits") {
+                    // Each entry is a path to the `ModuleTrait` its own crate defines, e.g. `dimos_module::tf::TF_MODULE`.
+                    meta.parse_nested_meta(|inner| {
+                        let listed = |path: &syn::Path| quote!(#path).to_string();
+                        if traits.iter().any(|t| listed(t) == listed(&inner.path)) {
+                            return Err(inner.error("this module trait is listed twice"));
+                        }
+                        traits.push(inner.path.clone());
+                        Ok(())
+                    })?;
                 } else {
                     return Err(meta.error(
                         "unrecognized #[module] argument; expected `setup = ...`, \
-                         `handle = ...` or `teardown = ...`",
+                         `handle = ...`, `teardown = ...` or `traits(...)`",
                     ));
                 }
                 Ok(())
@@ -247,6 +420,8 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let mut classified: Vec<ClassifiedField> = Vec::new();
     let mut config_seen: Option<&Ident> = None;
+    let mut rpc_field: Option<&Ident> = None;
+    let mut tf_handler_seen: Option<&Ident> = None;
 
     for field in fields {
         let name = field.ident.as_ref().expect("named field has an identifier");
@@ -261,6 +436,27 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                 ));
             }
             config_seen = Some(name);
+        }
+        if matches!(kind, FieldKind::Rpc) {
+            if let Some(prev) = rpc_field {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    format!("multiple #[rpc] fields (previous: `{prev}`); at most one is allowed"),
+                ));
+            }
+            rpc_field = Some(name);
+        }
+        // Tf ports share one receiver, so two handlers would split the messages.
+        if matches!(kind, FieldKind::Tf { handler: Some(_) }) {
+            if let Some(prev) = tf_handler_seen {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    format!(
+                        "multiple #[tf(handler = ...)] fields (previous: `{prev}`); at most one is allowed"
+                    ),
+                ));
+            }
+            tf_handler_seen = Some(name);
         }
         classified.push(ClassifiedField {
             name,
@@ -294,7 +490,12 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                 quote!(#name: builder.io(#name_str, #decode, #encode))
             }
             FieldKind::Config => quote!(#name: config),
-            FieldKind::Tf => quote!(#name: builder.tf()),
+            FieldKind::Tf { handler } => match handler {
+                Some(_) => quote!(#name: builder.tf_with_handler()),
+                None => quote!(#name: builder.tf()),
+            },
+            FieldKind::Frames => quote!(#name: builder.frames()),
+            FieldKind::Rpc => quote!(#name: builder.rpc_inbox()),
             FieldKind::State => quote!(#name: ::core::default::Default::default()),
         }
     });
@@ -306,19 +507,20 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             FieldKind::Input { handler, .. } | FieldKind::Io { handler, .. } => {
                 Some((f.name, handler))
             }
+            FieldKind::Tf { handler } => handler.as_ref().map(|h| (f.name, h)),
             _ => None,
         })
         .collect();
 
     let handle_body = if let Some(method) = &handle_method {
-        if !handled_fields.is_empty() {
+        if !handled_fields.is_empty() || rpc_field.is_some() {
             return Err(syn::Error::new_spanned(
                 &input,
-                "`handle = ...` cannot be combined with input handler ports",
+                "`handle = ...` cannot be combined with input handler ports or an #[rpc] field",
             ));
         }
         quote!(self.#method().await)
-    } else if handled_fields.is_empty() {
+    } else if handled_fields.is_empty() && rpc_field.is_none() {
         quote!(::std::future::pending::<()>().await)
     } else {
         let handle_arms = handled_fields.iter().map(|(name, handler)| {
@@ -328,15 +530,40 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                 }
             )
         });
+        // Calls run between messages, on the same &mut self as the handlers.
+        let rpc_arm = rpc_field.map(|name| {
+            quote!(
+                ::core::option::Option::Some(call) = self.#name.recv() => {
+                    call.answer(self).await
+                },
+            )
+        });
         quote! {
             loop {
                 ::tokio::select! {
                     #(#handle_arms,)*
+                    #rpc_arm
                     else => break,
                 }
             }
         }
     };
+
+    let rpc_names_impl = rpc_field.map(|_| {
+        quote! {
+            fn rpc_names() -> &'static [&'static str] {
+                <Self as ::dimos_module::rpc::RpcMethods>::NAMES
+            }
+
+            async fn start(&mut self) -> ::core::result::Result<(), ::std::string::String> {
+                <Self as ::dimos_module::rpc::RpcMethods>::start(self).await
+            }
+
+            async fn stop(&mut self) -> ::core::result::Result<(), ::std::string::String> {
+                <Self as ::dimos_module::rpc::RpcMethods>::stop(self).await
+            }
+        }
+    });
 
     let setup_impl = setup_method.map(|m| {
         quote! {
@@ -358,6 +585,8 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl ::dimos_module::Module for #struct_name {
             type Config = #config_type;
 
+            const TRAITS: &'static [::dimos_module::ModuleTrait] = &[#(#traits),*];
+
             fn build(
                 builder: &mut ::dimos_module::Builder,
                 #config_param: <Self as ::dimos_module::Module>::Config,
@@ -374,7 +603,10 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             }
 
             #teardown_impl
+
+            #rpc_names_impl
         }
+
     })
 }
 
@@ -464,7 +696,31 @@ fn classify_field(field: &Field, name: &Ident) -> syn::Result<FieldKind> {
             if found.is_some() {
                 return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
             }
-            found = Some(FieldKind::Tf);
+            let mut handler: Option<Ident> = None;
+            // A bare `#[tf]` has no arguments to walk.
+            if !matches!(attr.meta, syn::Meta::Path(_)) {
+                attr.parse_nested_meta(|meta| {
+                    if meta.path.is_ident("handler") {
+                        handler = Some(meta.value()?.parse()?);
+                    } else {
+                        return Err(
+                            meta.error("unrecognized #[tf] argument; expected `handler = ...`")
+                        );
+                    }
+                    Ok(())
+                })?;
+            }
+            found = Some(FieldKind::Tf { handler });
+        } else if path.is_ident("frames") {
+            if found.is_some() {
+                return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
+            }
+            found = Some(FieldKind::Frames);
+        } else if path.is_ident("rpc") {
+            if found.is_some() {
+                return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
+            }
+            found = Some(FieldKind::Rpc);
         }
     }
 

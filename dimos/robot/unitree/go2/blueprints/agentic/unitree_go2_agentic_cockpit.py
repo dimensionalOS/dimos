@@ -17,41 +17,34 @@ left, costmap+pose over keyboard teleop in the middle, the agent chat right
 (the humancli
 conversation on Agent's human_input/agent/agent_idle streams, with the
 composer's push-to-talk mic feeding VoiceInput -> the shared Whisper
-pipeline), plus a full-page camera view on its own tab. The cockpit
-replaces the legacy :5555 WebInput page, so that module is disabled here
-rather than started alongside.
+pipeline), plus a full-page camera view on its own tab.
 
 Separate file on purpose: cockpit() needs the [web] extra at import time,
 and `unitree-go2-agentic` itself must stay importable without it.
 """
 
 from dimos.agents.voice_input import VoiceInput
-from dimos.agents.web_human_input import WebInput
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_agentic import unitree_go2_agentic
 from dimos.web.cockpit import Chat, Col, Map2D, Map3D, Row, Stats, Teleop, Video, cockpit
 
-unitree_go2_agentic_cockpit = (
-    autoconnect(
-        unitree_go2_agentic,
-        cockpit(
-            layout=Row(
-                Col(
-                    Video("color_image", title="Front camera"),
-                    Map3D(path="path", click="clicked_point", title="Map 3D"),
-                ),
-                Col(
-                    Map2D(path="path", click="clicked_point", stop="stop_movement", title="Map"),
-                    Teleop(title="Keyboard teleop"),
-                    shares=[3, 1],
-                ),
-                Chat(title="Agent chat"),
-                shares=[2, 1, 1],
+unitree_go2_agentic_cockpit = autoconnect(
+    unitree_go2_agentic,
+    cockpit(
+        layout=Row(
+            Col(
+                Video("color_image", title="Front camera"),
+                Map3D(path="path", click="clicked_point", title="Map 3D"),
             ),
-            pages=[Video("color_image", title="Front camera"), Stats()],
+            Col(
+                Map2D(path="path", click="clicked_point", stop="stop_movement", title="Map"),
+                Teleop(title="Keyboard teleop"),
+                shares=[3, 1],
+            ),
+            Chat(title="Agent chat"),
+            shares=[2, 1, 1],
         ),
-        VoiceInput.blueprint(),
-    )
-    .disabled_modules(WebInput)
-    .global_config(n_workers=9, robot_model="unitree_go2")
-)
+        pages=[Video("color_image", title="Front camera"), Stats()],
+    ),
+    VoiceInput.blueprint(),
+).global_config(n_workers=9, robot_model="unitree_go2")

@@ -129,6 +129,8 @@ const MIME: Record<string, string> = {
   ".woff": "font/woff",
 };
 
+const WEB_BUILD_HINT = "From the checkout root, run `(cd web && deno task -r build)`.";
+
 // Deliberate policy: any origin may read the discovery endpoint and import
 // served JavaScript modules (public data, public code), so a local page
 // (e.g. a Vite dev server) can bootstrap against a loopback relay and a
@@ -403,8 +405,7 @@ export async function startRelay(options: RelayOptions = {}): Promise<RelayHandl
       // so serveFrom only returns 200 or null here.
       const found = sdkRoot === null ? null : await serveFrom(sdkRoot, "sdk.js");
       const res = found ?? new Response(
-        "sdk bundle not built (dimos run --local-relay builds it; " +
-          "or run `deno task build` in web/sdk)",
+        `sdk bundle not built. ${WEB_BUILD_HINT}`,
         { status: 404 },
       );
       // Also on the 404: a cross-origin page must be able to read the hint.
@@ -415,8 +416,7 @@ export async function startRelay(options: RelayOptions = {}): Promise<RelayHandl
     }
     if (staticRoot === null) {
       return new Response(
-        "cockpit dist not built (dimos run --local-relay builds it; " +
-          "or run `deno task build` in web/cockpit)",
+        `cockpit dist not built. ${WEB_BUILD_HINT}`,
         { status: 404 },
       );
     }

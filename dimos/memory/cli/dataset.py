@@ -46,30 +46,25 @@ def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bo
     """
     s = str(path)
     if s.endswith(".mcap"):
-        from mcap.reader import make_reader
+        from dimos.memory.store.mcap import McapStore, read_summary
 
-        from dimos.memory.store.mcap import McapStore
-
-        with open(s, "rb") as recording:
-            reader = make_reader(recording)
-            summary = reader.get_summary()
-            channels = list(summary.channels.values()) if summary else []
-            legacy_topics = {
-                channel.topic
-                for channel in channels
-                if (
-                    channel.message_encoding == "cdr"
-                    and (
-                        channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
-                        or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
-                    )
+        summary, _ = read_summary(s)
+        legacy_topics = {
+            channel.topic
+            for channel in summary.channels.values()
+            if (
+                channel.message_encoding == "cdr"
+                and (
+                    channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
+                    or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
                 )
-                or (
-                    channel.message_encoding == "json"
-                    and channel.topic in {"telemetry", "control_log"}
-                    and "dimos.payload_type" not in channel.metadata
-                )
-            }
+            )
+            or (
+                channel.message_encoding == "json"
+                and channel.topic in {"telemetry", "control_log"}
+                and "dimos.payload_type" not in channel.metadata
+            )
+        }
         if legacy_topics:
             # Inject only legacy channels: a mixed file's native channels must
             # still select their own codec from encoding/type metadata.
