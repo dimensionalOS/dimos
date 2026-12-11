@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 import pytest
 
-from dimos.simulation.m20_sim.body import COMMAND_RESPONSES, CONTROL_DT, LeggedM20, m20_spec
+from dimos.simulation.m20_sim.body import CONTROL_DT, LeggedM20, m20_spec
 from dimos.simulation.m20_sim.policy import M20Policy
 
 pytestmark = pytest.mark.self_hosted
@@ -92,12 +92,3 @@ def test_drives_forward_slower_than_commanded(make_robot: Callable[[], LeggedM20
 def test_a_positive_yaw_command_turns_left(make_robot: Callable[[], LeggedM20]) -> None:
     end = _drive(make_robot(), 4.0, (0.0, 0.0, 0.5))
     assert 3.0 < end[3] < 5.0
-
-
-def test_the_team_sim_response_drops_small_commands(make_robot: Callable[[], LeggedM20]) -> None:
-    still = _drive(make_robot(), 4.0, (0.0, 0.0, 0.0))
-    robot = make_robot()
-    robot.response = COMMAND_RESPONSES["team_sim"]
-    assert _drive(robot, 4.0, (0.014, 0.124, -0.017)) == pytest.approx(still)
-    measured = COMMAND_RESPONSES["m20_measured"](np.array([0.3, 0.2, 0.4]))
-    assert measured == pytest.approx([0.3, 0.02, 0.2])

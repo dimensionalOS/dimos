@@ -234,8 +234,6 @@ class Score:
     detour: float | None = None
     fell_s: float | None = None
     missing: list[str] = field(default_factory=list)
-    goal_yaw: float | None = None
-    final_error_yaw: float | None = None
 
 
 def score(
@@ -247,11 +245,9 @@ def score(
     feature: tuple[float, float] | None = None,
     verdict: str | None = None,
     scene: Scene | None = None,
-    goal_yaw: float | None = None,
 ) -> Score:
     """Score the episode in the recording that drives to the goal.
 
-    With a goal heading, also how far the body's final heading is from it.
     With a feature, also the closest the body's center came to it.
     With the driver's verdict, a recording that shows no outcome takes it.
     With the scene, also the body's margin to a wall or clutter, at its smallest and at the end.
@@ -282,10 +278,6 @@ def score(
     final = _at(recording.pose, t1)
     error_xy = float(np.hypot(*(final[:2] - goal[:2])))
     error_z = float(abs(final[2] - shape.base_height - goal[2]))
-    error_yaw = None
-    if goal_yaw is not None:
-        turn = _yaw_at(recording.pose, t1) - goal_yaw
-        error_yaw = float(abs((turn + np.pi) % (2 * np.pi) - np.pi))
     paths = _path_metrics(recording.planner_paths, rules, t0, t1)
     shown = _outcome(recording, rules, t0, t1, arrival, error_xy, error_z, collisions, fell, paths)
     if shown is None and timeout is not None and t1 - t0 >= timeout - TIMEOUT_SLACK_S:
@@ -356,8 +348,6 @@ def score(
         detour=traveled / route_length if route_length else None,
         fell_s=fell_s,
         missing=missing,
-        goal_yaw=goal_yaw,
-        final_error_yaw=error_yaw,
     )
 
 
@@ -476,17 +466,10 @@ def _slice(pose: Poses, t0: float, t1: float) -> Poses:
     return Poses(pose.t[keep], pose.xyz[keep], pose.rpy[keep])
 
 
-def _index_at(pose: Poses, t: float) -> int:
-    return int(np.searchsorted(pose.t, t, side="right")) - 1 if t >= pose.t[0] else 0
-
-
 def _at(pose: Poses, t: float) -> NDArray[np.float64]:
-    point: NDArray[np.float64] = pose.xyz[_index_at(pose, t)]
+    index = int(np.searchsorted(pose.t, t, side="right")) - 1 if t >= pose.t[0] else 0
+    point: NDArray[np.float64] = pose.xyz[index]
     return point
-
-
-def _yaw_at(pose: Poses, t: float) -> float:
-    return float(pose.rpy[_index_at(pose, t), 2])
 
 
 @dataclass(frozen=True)

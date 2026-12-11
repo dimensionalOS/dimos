@@ -79,12 +79,6 @@ SIDE_WALL_M = 1.5
 PAST_M = (2.3, 3.0)
 APPROACH_M = 1.5
 UNDER_SLAB_RAD = math.pi / 6
-TURN_GOAL_M = (1.5, 4.0)
-TURN_BEARING_RAD = (math.pi / 4, math.pi)
-WALL_START_M = (0.65, 0.85)
-DOOR_ASIDE_M = (1.0, 3.0)
-DOOR_GOAL_WALL_M = 0.7
-ARRIVE_FACING_M = 2.5
 
 
 @dataclass(frozen=True)
@@ -145,8 +139,6 @@ class Case(Candidate):
     level: Level | None = None
     feature: tuple[float, float] | None = None
     premap_objects: bool = True
-    # the heading to face at the goal, None for a position goal
-    goal_yaw: float | None = None
 
 
 @dataclass
@@ -488,7 +480,6 @@ class Placed:
     start: Pose
     goal: Point
     feature: tuple[float, float] | None = None
-    goal_yaw: float | None = None
 
 
 Placement = Callable[[GroundTruth, float, np.random.Generator], Placed]
@@ -562,154 +553,6 @@ DOORWAY = Probe(
     past_the_door,
     description="A doorway between two rooms, with the door getting narrower.",
     scene_param="door_width",
-)
-
-
-def _drawn(rng: np.random.Generator, span: tuple[float, float]) -> float:
-    return span[0] + (span[1] - span[0]) * float(rng.random())
-
-
-def _inside(scene: Scene, x: float, y: float) -> bool:
-    """Whether the point is well clear of the walls of a one-room scene."""
-    width, length = scene.params["width"], scene.params["length"]
-    return (
-        START_CLEARANCE <= x <= width - START_CLEARANCE
-        and START_CLEARANCE <= y <= length - START_CLEARANCE
-    )
-
-
-def _turned_goal(scene: Scene, x: float, y: float, yaw: float, rng: np.random.Generator) -> Point:
-    """A goal drawn beside or behind a pose, at a drawn distance and bearing from its heading."""
-    reach = _drawn(rng, TURN_GOAL_M)
-    bearing = _drawn(rng, TURN_BEARING_RAD) * (1 if rng.random() < 0.5 else -1)
-    return x + reach * math.cos(yaw + bearing), y + reach * math.sin(yaw + bearing), scene.start[2]
-
-
-def _sideways(x: float, y: float, yaw: float, shift: float) -> Pose:
-    return x - shift * math.sin(yaw), y + shift * math.cos(yaw), yaw
-
-
-def turn_at_start(gt: GroundTruth, shift: float, rng: np.random.Generator) -> Placed:
-    """A drawn start in open floor moved sideways by the level, and a goal drawn beside or behind it."""
-    scene = gt.scene
-    for _ in range(PLACEMENT_TRIES):
-        x = _drawn(rng, (START_CLEARANCE, scene.params["width"] - START_CLEARANCE))
-        y = _drawn(rng, (START_CLEARANCE, scene.params["length"] - START_CLEARANCE))
-        yaw = _yaw(rng)
-        goal = _turned_goal(scene, x, y, yaw, rng)
-        if _inside(scene, *goal[:2]):
-            return Placed(_sideways(x, y, yaw, shift), goal)
-    raise ValueError(f"{scene.name} has no start with a goal beside or behind it")
-
-
-def turn_by_wall(gt: GroundTruth, shift: float, rng: np.random.Generator) -> Placed:
-    """As turn_at_start, with the start drawn close to one of the walls."""
-    scene = gt.scene
-    width, length = scene.params["width"], scene.params["length"]
-    for _ in range(PLACEMENT_TRIES):
-        off = _drawn(rng, WALL_START_M)
-        side = int(rng.integers(4))
-        along = _drawn(rng, (START_CLEARANCE, (width if side < 2 else length) - START_CLEARANCE))
-        x, y = (
-            (along, off),
-            (along, length - off),
-            (off, along),
-            (width - off, along),
-        )[side]
-        yaw = _yaw(rng)
-        goal = _turned_goal(scene, x, y, yaw, rng)
-        if _inside(scene, *goal[:2]):
-            return Placed(_sideways(x, y, yaw, shift), goal)
-    raise ValueError(f"{scene.name} has no start by a wall with a goal beside or behind it")
-
-
-def turn_past_door(gt: GroundTruth, off_wall: float, rng: np.random.Generator) -> Placed:
-    """A drawn start short of the door, and a goal in the far room this far from the door's wall.
-
-    The goal sits to one side of the door, so the route turns sharply once through it.
-    """
-    (door,) = gt.scene.doors
-    length = gt.scene.params["length"]
-    start = _start_before(gt.scene, door.at - APPROACH_M, rng)
-    middle = door.start + door.width / 2
-    aside = _drawn(rng, DOOR_ASIDE_M)
-    sides = (1.0, -1.0) if rng.random() < 0.5 else (-1.0, 1.0)
-    for side in sides:
-        room = (length - DOOR_GOAL_WALL_M - middle) if side > 0 else (middle - DOOR_GOAL_WALL_M)
-        if room >= DOOR_ASIDE_M[0]:
-            y = middle + side * min(aside, room)
-            x = door.at + WALL_THICKNESS + off_wall
-            return Placed(start, (x, y, gt.scene.start[2]), (door.at, middle))
-    raise ValueError(f"{gt.scene.name} has no room beside its door")
-
-
-def _open_goal(
-    gt: GroundTruth, reach: float, rng: np.random.Generator
-) -> tuple[Pose, Point, float]:
-    """A drawn start and a goal this far from it in open floor, and the direction from one to the other."""
-    scene = gt.scene
-    for _ in range(PLACEMENT_TRIES):
-        x = _drawn(rng, (START_CLEARANCE, scene.params["width"] - START_CLEARANCE))
-        y = _drawn(rng, (START_CLEARANCE, scene.params["length"] - START_CLEARANCE))
-        toward = _yaw(rng)
-        gx, gy = x + reach * math.cos(toward), y + reach * math.sin(toward)
-        if _inside(scene, gx, gy):
-            return (x, y, _yaw(rng)), (gx, gy, scene.start[2]), toward
-    raise ValueError(f"{scene.name} has no goal {reach} m from a start in open floor")
-
-
-def arrive(gt: GroundTruth, reach: float, rng: np.random.Generator) -> Placed:
-    """A goal in open floor this far from a drawn start."""
-    start, goal, _ = _open_goal(gt, reach, rng)
-    return Placed(start, goal)
-
-
-def arrive_facing(gt: GroundTruth, turn: float, rng: np.random.Generator) -> Placed:
-    """A goal in open floor with a heading turned this far from the line that reaches it."""
-    start, goal, toward = _open_goal(gt, ARRIVE_FACING_M, rng)
-    return Placed(start, goal, goal_yaw=math.remainder(toward + turn, 2 * math.pi))
-
-
-TURN_AT_START = Probe(
-    "turn_at_start",
-    "room",
-    "start_shift",
-    tuple(i / 100 for i in range(12)),
-    turn_at_start,
-    description="A goal beside or behind the start, with the start moved sideways a centimeter at each level.",
-)
-TURN_BY_WALL = Probe(
-    "turn_by_wall",
-    "room",
-    "start_shift",
-    TURN_AT_START.levels,
-    turn_by_wall,
-    description="As turn_at_start, with the start close to a wall.",
-)
-TURN_PAST_DOOR = Probe(
-    "turn_past_door",
-    "doorway",
-    "goal_off_wall",
-    (0.5, 0.6, 0.7, 0.85, 1.0, 1.3),
-    turn_past_door,
-    description="Through a door to a goal beside it, closer to the door's wall at each level.",
-)
-ARRIVE = Probe(
-    "arrive",
-    "room",
-    "goal_distance",
-    (1.5, 2.5, 3.5),
-    arrive,
-    description="A position goal in open floor, farther from the start at each level.",
-)
-ARRIVE_FACING = Probe(
-    "arrive_facing",
-    "room",
-    "goal_turn",
-    (0.0, math.pi / 6, math.pi / 3, math.pi / 2, 3 * math.pi / 4, math.pi),
-    arrive_facing,
-    description="A goal with a heading in open floor, turned further from the approach at each level.",
-    unit="rad",
 )
 
 
@@ -1033,11 +876,6 @@ PROBES = {
     probe.name: probe
     for probe in (
         GOAL_CLEARANCE,
-        TURN_AT_START,
-        TURN_BY_WALL,
-        TURN_PAST_DOOR,
-        ARRIVE,
-        ARRIVE_FACING,
         DOORWAY,
         LEG_WIDTH,
         BLOCK_HEIGHT,
@@ -1075,7 +913,7 @@ def freeze_probe(probe: Probe, sampling_seed: int = 0, rules: Rules = Rules()) -
             cases.append(
                 Case(
                     **vars(candidate),
-                    id=_case_id(candidate, placed.goal_yaw),
+                    id=_case_id(candidate),
                     split="dev",
                     difficulty=gt.difficulty(route),
                     route_length=route.length,
@@ -1083,15 +921,13 @@ def freeze_probe(probe: Probe, sampling_seed: int = 0, rules: Rules = Rules()) -
                     level=Level(probe.variable, value, control=value == probe.control),
                     feature=placed.feature,
                     premap_objects=probe.premap_objects,
-                    goal_yaw=placed.goal_yaw,
                 )
             )
     return Manifest(suite=probe.name, rules=rules, sampling_seed=sampling_seed, cases=cases)
 
 
-def _case_id(candidate: Candidate, goal_yaw: float | None = None) -> str:
-    fields = vars(candidate) if goal_yaw is None else {**vars(candidate), "goal_yaw": goal_yaw}
-    record = json.dumps(fields, sort_keys=True)
+def _case_id(candidate: Candidate) -> str:
+    record = json.dumps(vars(candidate), sort_keys=True)
     digest = hashlib.sha256(record.encode()).hexdigest()[:6]
     return f"{candidate.tag}-s{candidate.seed}-{digest}"
 

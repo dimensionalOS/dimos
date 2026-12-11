@@ -22,7 +22,5 @@ from dimos.robot.deeprobotics.m20.blueprints.m20_sim_nav import m20_sim_nav
 from dimos.simulation.m20_sim.world import SimM20World
 
 m20_sim_nav_episode = autoconnect(
-    m20_sim_nav,
-    SimM20World.blueprint(wait_for_scene=True),
-    EpisodeDriver.blueprint().remappings([(EpisodeDriver, "goal_pose", "goal")]),
+    m20_sim_nav, SimM20World.blueprint(wait_for_scene=True), EpisodeDriver.blueprint()
 ).global_config(n_workers=10)

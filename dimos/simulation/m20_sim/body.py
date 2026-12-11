@@ -17,9 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 import mujoco
 import numpy as np
@@ -42,39 +40,6 @@ CONTROL_DT = 0.02
 # the vendor MJCF's collision geom group
 COLLISION_GROUP = 1
 
-# per axis, (bound, gain) bands in rising order: a command below a band's bound is scaled by its gain
-Bands = tuple[tuple[float, float], ...]
-
-
-@dataclass(frozen=True)
-class CommandResponse:
-    """How the vendor controller answers small (vx, vy, wz) commands before its gait sees them."""
-
-    forward: Bands = ()
-    sideways: Bands = ()
-    turn: Bands = ()
-
-    def __call__(self, command: NDArray[np.float64]) -> NDArray[np.float64]:
-        out = np.array(command, dtype=np.float64)
-        for axis, bands in enumerate((self.forward, self.sideways, self.turn)):
-            gain = next((g for bound, g in bands if abs(out[axis]) < bound), 1.0)
-            out[axis] *= gain
-        return out
-
-
-CommandProfile = Literal["exact", "team_sim", "m20_measured"]
-COMMAND_RESPONSES: dict[CommandProfile, CommandResponse] = {
-    "exact": CommandResponse(),
-    # another team's sim of the M20, read from its per-tick trace: each axis is dropped below these
-    "team_sim": CommandResponse(
-        forward=((0.15, 0.0),), sideways=((0.30, 0.0),), turn=((0.40, 0.0),)
-    ),
-    # the real M20, measured from its patrol recording of 2026-11-20 (vendor LIO pose against cmd_vel)
-    "m20_measured": CommandResponse(
-        forward=((0.15, 0.0),), sideways=((0.5, 0.1),), turn=((0.3, 0.0), (0.5, 0.5))
-    ),
-}
-
 
 def m20_spec() -> mujoco.MjSpec:
     """An editable spec of the vendor M20 MJCF (the model M20_MODEL is derived from), its demo floor and light removed."""
@@ -95,17 +60,10 @@ class LeggedM20:
 
     dt = CONTROL_DT
 
-    def __init__(
-        self,
-        model: mujoco.MjModel,
-        data: mujoco.MjData,
-        policy: M20Policy,
-        response: CommandResponse = CommandResponse(),
-    ) -> None:
+    def __init__(self, model: mujoco.MjModel, data: mujoco.MjData, policy: M20Policy) -> None:
         self.model = model
         self.data = data
         self.policy = policy
-        self.response = response
         self.trunk = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_link")
         wheel_bodies = [
             mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"{leg}_wheel") for leg in LEGS
@@ -143,8 +101,8 @@ class LeggedM20:
     def tick(
         self, command: NDArray[np.float64], on_substep: Callable[[], None] | None = None
     ) -> None:
-        """Advance one policy tick toward a velocity command, as the vendor controller answers it."""
-        self._target = self.policy.act(self._observe(), self.response(command))
+        """Advance one policy tick toward a velocity command."""
+        self._target = self.policy.act(self._observe(), command)
         position = np.where(np.arange(len(self._target)) < LEG_JOINTS, self._target, 0.0)
         velocity = self._target - position
         kp, kd = self.policy.kp, self.policy.kd
