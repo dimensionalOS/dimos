@@ -16,6 +16,9 @@ from pathlib import Path
 
 import pytest
 
+# Its arms are described in USD, read as their configs are built.
+pytest.importorskip("pxr")
+
 from dimos.robot.xarm.module import XArm6, XArm6Config, XArm7, XArm7Config, arm_and_gripper_joints
 
 _RUST_CONFIG = (
