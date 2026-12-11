@@ -36,7 +36,7 @@ fi
 # in time, and the container would run on: stop it by name.
 name="robodojo-$$"
 trap '"${runtime}" stop -t 10 "${name}" >/dev/null 2>&1' INT TERM
-"${runtime}" run --rm --init "${gpus[@]}" --network host --ipc host --name "${name}" \
+"${runtime}" run --rm --init "${gpus[@]}" --network host --shm-size 8g --name "${name}" \
   -e ROBODOJO_ENDPOINT -e ROBODOJO_PREFIX -e ROBODOJO_DIMOS_CAMERAS \
   -e VK_ICD_FILENAMES -e VK_DRIVER_FILES \
   -v "$(readlink -f "${ROBODOJO_DIR}/Assets"):${in}/Assets:ro" \
