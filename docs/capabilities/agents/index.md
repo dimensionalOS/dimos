@@ -137,7 +137,8 @@ Run `dimos run demo-mcp-stress-test` in one terminal and use the CLI from a seco
 
 ```bash
 dimos mcp list-tools                                # List available skills
-dimos mcp call ping                                 # Call the example module's skill
+dimos mcp call ping                                 # Call a skill with no arguments
+dimos mcp call echo --arg message=hello             # Pass arguments as --arg key=value
 dimos mcp status                                    # Server status
 ```
 
