@@ -62,6 +62,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTRATION_KIN
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.nix_build_cleanup import built_path, free_replaced_build, nix_build_out_link
 from dimos.core.transport_factory import make_transport, session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
@@ -785,6 +786,8 @@ class NativeModule(Module):
             executable=str(exe),
             build_command=self.config.build_command,
         )
+        out_link = nix_build_out_link(self.config.build_command, self._cwd)
+        old_build = built_path(out_link)
         build_start = time.perf_counter()
         proc = subprocess.Popen(
             self.config.build_command,
@@ -811,6 +814,8 @@ class NativeModule(Module):
             raise FileNotFoundError(
                 f"[{self._module_label}] Build command succeeded but executable still not found: {exe}"
             )
+
+        free_replaced_build(old_build, built_path(out_link))
 
         logger.info(
             "Build command completed",
