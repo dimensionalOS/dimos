@@ -21,12 +21,12 @@ from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_vis import unitree_g1_vis
 from dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_nav_simple import _unitree_g1_nav_simple
 from dimos.robot.unitree.g1.config import G1
-from dimos.robot.unitree.g1.effectors.high_level.dds_sdk import G1HighLevelDdsSdk
+from dimos.robot.unitree.g1.connection import G1Connection
 
 _unitree_g1_onboard = autoconnect(
     mid360_for_pointlio(host_ip=G1.lidar_host_ip, lidar_ip=G1.lidar_ip),
     PointLio.blueprint(),
-    G1HighLevelDdsSdk.blueprint(),
+    G1Connection.blueprint(),
     unitree_g1_vis,
 ).global_config(n_workers=12, robot_model="unitree_g1")
 
