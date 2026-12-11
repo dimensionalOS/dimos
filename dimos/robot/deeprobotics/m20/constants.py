@@ -38,6 +38,10 @@ MAP_FRAME = "map"
 # The frame the ray tracer, planners and premap work in: relocalization places the premap in it
 # once and then moves world -> map (identity until a fix moves it)
 WORLD_FRAME = "world"
+# The loaded premap's frame, placed in world by relocalization
+PREMAP_FRAME = "premap"
+# GSC relocalization's loop-closure frame between world and map (world -> gsc_map -> map)
+GSC_MAP_FRAME = "gsc_map"
 
 # Lidar mounts in base_link from the vendor URDF, each Airy looking straight out
 # its end of the body with its spin axis level.
