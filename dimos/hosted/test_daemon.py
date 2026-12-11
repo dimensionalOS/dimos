@@ -30,6 +30,7 @@ from dimos.hosted.daemon import HostDaemon, _run_fragment, _terminate
 from dimos.hosted.fragment import (
     HostFragment,
     PythonFragmentPayload,
+    RemoteModule,
     RemoteModuleReference,
 )
 from dimos.protocol.service.zenohservice import LOOPBACK_INTERFACE
@@ -338,6 +339,7 @@ def test_run_fragment_runs_the_payload_through_run_coordinator(
         == f"runs/{fragment.run_id}/hosts/host-1/modules"
     )
     assert run.call_args.kwargs["remote_module_refs"] == {}
+    assert run.call_args.kwargs["remote_modules"] == {}
     run.call_args.kwargs["on_ready"](None)
     ready.send.assert_called_once_with((True, None))
     ready.close.assert_called_once_with()
@@ -385,6 +387,11 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
                     rpc_name=rpc_name,
                 ),
             ),
+            remote_modules=(
+                RemoteModule(
+                    name="remoteprovider", rpcs=frozenset(RemoteProvider.rpcs), rpc_name=rpc_name
+                ),
+            ),
         ),
     )
     run = mocker.patch("dimos.hosted.daemon.run_coordinator")
@@ -392,6 +399,9 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
 
     _run_fragment(fragment, tmp_path, mocker.MagicMock())
 
+    assert run.call_args.kwargs["remote_modules"] == {
+        "remoteprovider": (frozenset(RemoteProvider.rpcs), rpc_name),
+    }
     assert [a.module for a in run.call_args.args[0].blueprints] == [RemoteConsumer]
     assert run.call_args.kwargs["remote_module_refs"] == {
         ("remoteconsumer", "provider"): (frozenset(RemoteProvider.rpcs), rpc_name),

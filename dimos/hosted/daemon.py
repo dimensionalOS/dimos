@@ -430,6 +430,9 @@ def _run_fragment(
             rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
             module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
             remote_module_refs=remote_module_refs,
+            remote_modules={
+                module.name: (module.rpcs, module.rpc_name) for module in payload.remote_modules
+            },
             on_ready=lambda _: ready.send((True, None)),
         )
     except Exception as exc:

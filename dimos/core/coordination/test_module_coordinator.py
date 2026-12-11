@@ -1218,6 +1218,25 @@ def test_unload_module_sends_the_remaining_modules(dynamic_coordinator) -> None:
     assert recorder.module_lists()[-1] == ["SystemModulesRecorder"]
 
 
+def test_build_sends_the_other_hosts_modules_to_on_system_modules() -> None:
+    """A hosted fragment's modules see the run's modules on other Hosts too, by name and address."""
+    blueprint = SystemModulesRecorder.blueprint()
+    config = BlueprintConfigParser(blueprint).parse(
+        environ={}, overrides={"g": {"n_workers": 1, "viewer": "none"}}
+    )
+    rpc_name = "runs/run-1/hosts/host-a/modules/modulea"
+
+    coordinator = ModuleCoordinator.build(
+        blueprint, config, remote_modules={"ModuleA": (frozenset(ModuleA.rpcs), rpc_name)}
+    )
+
+    try:
+        recorder = coordinator.get_instance(SystemModulesRecorder)
+        assert recorder.module_lists() == [["ModuleA", "SystemModulesRecorder"]]
+    finally:
+        coordinator.stop()
+
+
 def test_restart_sends_the_module_list_once_the_module_is_back(dynamic_coordinator) -> None:
     dynamic_coordinator.load_module(SystemModulesRecorder)
     dynamic_coordinator.load_module(ModuleA)

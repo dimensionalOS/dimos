@@ -32,7 +32,12 @@ from dimos.core.coordination.module_coordinator import (
     stream_name_types,
     verify_no_name_conflicts,
 )
-from dimos.hosted.fragment import HostFragment, PythonFragmentPayload, RemoteModuleReference
+from dimos.hosted.fragment import (
+    HostFragment,
+    PythonFragmentPayload,
+    RemoteModule,
+    RemoteModuleReference,
+)
 from dimos.hosted.protocol import HostDescriptor, run_module_rpc_name
 from dimos.hosted.tags import missing
 
@@ -96,6 +101,15 @@ def compile_fragments(
             )
             if assignments[consumer_name] == host_id and assignments[provider_name] != host_id
         )
+        remote_modules = tuple(
+            RemoteModule(
+                name=atom.name,
+                rpcs=frozenset(atom.module.rpcs),
+                rpc_name=run_module_rpc_name(run_id, assignments[atom.name], atom.name),
+            )
+            for atom in atoms
+            if assignments[atom.name] != host_id
+        )
         local_blueprint = _local_blueprint(blueprint, local_atoms, disabled_atoms)
         local_overrides = {
             section: values
@@ -111,6 +125,7 @@ def compile_fragments(
                 overrides=local_overrides,
                 global_overrides=dict(global_overrides or {}),
                 remote_module_references=remote_references,
+                remote_modules=remote_modules,
             ),
         )
 

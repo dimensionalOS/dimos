@@ -19,7 +19,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out, TransportSpec
 from dimos.core.transport import ZenohTransport
-from dimos.hosted.fragment import RemoteModuleReference
+from dimos.hosted.fragment import RemoteModule, RemoteModuleReference
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor, run_module_rpc_name
 from dimos.msgs.std_msgs.Bool import Bool
@@ -182,6 +182,32 @@ def test_compiler_emits_cross_host_module_reference_and_provider_rpc_name() -> N
             provider_host_id="host-a",
             rpcs=frozenset(ProviderModule.rpcs),
             rpc_name=rpc_name,
+        ),
+    )
+
+
+def test_compiler_lists_the_other_hosts_modules_in_each_fragment() -> None:
+    blueprint = autoconnect(SourceModule.blueprint(), SinkModule.blueprint()).solidify()
+
+    fragments = compile_fragments(
+        blueprint,
+        {"sourcemodule": "host-a", "sinkmodule": "host-b"},
+        run_id="run-1",
+        revision="revision-1",
+    )
+
+    assert fragments["host-a"].load_payload().remote_modules == (
+        RemoteModule(
+            name="sinkmodule",
+            rpcs=frozenset(SinkModule.rpcs),
+            rpc_name=run_module_rpc_name("run-1", "host-b", "sinkmodule"),
+        ),
+    )
+    assert fragments["host-b"].load_payload().remote_modules == (
+        RemoteModule(
+            name="sourcemodule",
+            rpcs=frozenset(SourceModule.rpcs),
+            rpc_name=run_module_rpc_name("run-1", "host-a", "sourcemodule"),
         ),
     )
 

@@ -37,6 +37,15 @@ class RemoteModuleReference:
 
 
 @dataclass(frozen=True, slots=True)
+class RemoteModule:
+    """A module of the run that another Host's fragment deploys, by its rpc names only."""
+
+    name: str
+    rpcs: frozenset[str]
+    rpc_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class PythonFragmentPayload:
     """The local Blueprint and the blueprint root's explicit configuration for it.
 
@@ -49,6 +58,8 @@ class PythonFragmentPayload:
     overrides: Mapping[str, Any] | None = None
     global_overrides: Mapping[str, Any] | None = None
     remote_module_references: tuple[RemoteModuleReference, ...] = ()
+    # The run's modules on other Hosts, so on_system_modules hands this fragment's modules the whole run
+    remote_modules: tuple[RemoteModule, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

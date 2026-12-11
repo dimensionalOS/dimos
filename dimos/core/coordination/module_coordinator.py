@@ -115,6 +115,8 @@ class ModuleCoordinator(Resource):
         self._class_aliases: dict[type[ModuleBase], type[ModuleBase]] = {}
         self._module_transports: dict[str, dict[str, Transport[Any]]] = {}
         self._remote_module_ref_clients: list[RPCClient] = []
+        # A hosted fragment's view of the run's modules on other Hosts, for on_system_modules
+        self._remote_modules: list[RPCClient] = []
         self._started = False
         self._stopped = False
         self._modules_lock = threading.RLock()
@@ -413,9 +415,10 @@ class ModuleCoordinator(Resource):
 
         Both phases run on startup and whenever the deployed module list changes.
         """
-        modules = list(self._deployed_modules.values())
+        local = list(self._deployed_modules.values())
+        modules = [*local, *self._remote_modules]
         for hook in ("on_system_modules", "on_system_modules_ready"):
-            for module in modules:
+            for module in local:
                 # Only an @rpc counts: a plain method would be fetched over the worker
                 # pipe as a bound method, which cannot cross it.
                 if hook in getattr(module, "rpcs", ()):
@@ -467,6 +470,7 @@ class ModuleCoordinator(Resource):
         module_rpc_namespace: str | None = None,
         remote_module_refs: Mapping[tuple[str, str], tuple[type[ModuleBase] | frozenset[str], str]]
         | None = None,
+        remote_modules: Mapping[str, tuple[frozenset[str], str]] | None = None,
     ) -> ModuleCoordinator:
         """Resolve an unresolved composition, then build its concrete blueprint.
 
@@ -475,7 +479,9 @@ class ModuleCoordinator(Resource):
         sources); :meth:`load_blueprint` instead applies only explicitly-set
         fields. Passing ``reserve_rpc_name`` claims the Coordinator address before
         deploying. The default address honors ``serve_coordinator_rpc``. Hosted
-        fragments pass the ``module_rpc_namespace`` assigned at compilation.
+        fragments pass the ``module_rpc_namespace`` assigned at compilation, and
+        ``remote_modules`` (name -> rpc names, rpc address): the run's modules on other Hosts,
+        which on_system_modules lists beside this fragment's own.
         """
         if isinstance(blueprint, MetaBlueprint):
             blueprint = blueprint.solidify()
@@ -505,6 +511,10 @@ class ModuleCoordinator(Resource):
             remote_ref_proxies = coordinator._create_remote_module_ref_clients(
                 remote_module_refs or {}
             )
+            coordinator._remote_modules = [
+                coordinator._remote_client(rpcs, rpc_name, instance_name=name)
+                for name, (rpcs, rpc_name) in (remote_modules or {}).items()
+            ]
             _deploy_all_modules(blueprint, coordinator, global_config, module_kwargs)
             t1 = time.perf_counter()
             coordinator._connect_streams(blueprint, transports)
@@ -543,17 +553,26 @@ class ModuleCoordinator(Resource):
         targets: Mapping[tuple[str, str], tuple[type[ModuleBase] | frozenset[str], str]],
     ) -> dict[tuple[str, str], RPCClient]:
         """A client per target: the provider's class, or just its rpc names to keep it unimported."""
+        return {
+            key: self._remote_client(provider, rpc_name)
+            for key, (provider, rpc_name) in targets.items()
+        }
+
+    def _remote_client(
+        self,
+        provider: type[ModuleBase] | frozenset[str],
+        rpc_name: str,
+        instance_name: str | None = None,
+    ) -> RPCClient:
+        """A client of a module another process serves: its class, or just its rpc names to keep it unimported."""
         from dimos.core.rpc_client import RPCClient
 
-        clients: dict[tuple[str, str], RPCClient] = {}
-        for key, (provider, rpc_name) in targets.items():
-            if isinstance(provider, type):
-                client = RPCClient.remote(provider, remote_name=rpc_name)
-            else:
-                client = RPCClient(None, None, rpc_name, provider)
-            self._remote_module_ref_clients.append(client)
-            clients[key] = client
-        return clients
+        if isinstance(provider, type):
+            client = RPCClient.remote(provider, remote_name=rpc_name)
+        else:
+            client = RPCClient(None, None, rpc_name, provider, instance_name=instance_name)
+        self._remote_module_ref_clients.append(client)
+        return client
 
     def load_blueprint(
         self,

@@ -165,6 +165,7 @@ def run_coordinator(
     module_rpc_namespace: str | None = None,
     remote_module_refs: Mapping[tuple[str, str], tuple[type[ModuleBase] | frozenset[str], str]]
     | None = None,
+    remote_modules: Mapping[str, tuple[frozenset[str], str]] | None = None,
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
 ) -> None:
@@ -184,6 +185,7 @@ def run_coordinator(
         reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
         module_rpc_namespace=module_rpc_namespace,
         remote_module_refs=remote_module_refs,
+        remote_modules=remote_modules,
     )
     try:
         if not coordinator.health_check():
