@@ -75,7 +75,7 @@ fn launch(topics: &[(&str, &str)]) -> serde_json::Value {
             "attached_to": "wrist",
             "tf_frames_local": [["optical_frame", "camera/camera_link/optical"]],
             "mounts": [],
-            "publish_dynamic_tf": [],
+            "dynamic_tf_joints": [],
         },
     })
 }

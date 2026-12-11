@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cache, cached_property
+import re
 import threading
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, get_type_hints
@@ -106,8 +107,8 @@ class HardwareModuleConfig(TfModuleConfig):
     attached_to: str | None = None
     # The edges that never move go out once on tf_static at start, then on tf this often (0: never on tf), for whatever joins later; lower it to save bandwidth, raise it so a late listener waits less.
     static_tf_rate_hz: float = 10.0
-    # The moving joints (by name in its USD) it poses from its own joint_state onto tf, with the joints that mimic them; it owns those edges, and publishes of its other moving joints are left out for another module to own.
-    publish_dynamic_tf: list[str] = []
+    # The moving frames (USD prim paths, "*" matching any run, so "hand/*" is all under hand) whose joints it owns on tf, with the joints that mimic them, posing them from its own joint_state when it has one; publishes of its other moving joints are left out for another module to own; [] owns none.
+    publish_dynamic_tf: list[str] = ["*"]
 
     @model_validator(mode="after")
     def _check_roles(self) -> "HardwareModuleConfig":
@@ -207,21 +208,36 @@ def _moving_joints(usd: UsdModel) -> list[JointDescription]:
     return [j for j in usd.joints if j.type not in ("fixed", "floating", "planar")]
 
 
-def check_dynamic_tf_joints(usd: UsdModel, names: list[str]) -> None:
-    """Refuse a publish_dynamic_tf name that is not one of its USD's moving joints."""
-    moving = {j.name for j in _moving_joints(usd)}
-    unknown = sorted(set(names) - moving)
+def _frame_pattern(pattern: str) -> "re.Pattern[str]":
+    """A publish_dynamic_tf entry as a regex: "*" matches any run of characters, "/" included."""
+    return re.compile(".*".join(re.escape(part) for part in pattern.split("*")))
+
+
+def check_dynamic_tf_joints(usd: UsdModel, patterns: list[str]) -> None:
+    """Refuse a publish_dynamic_tf entry without "*" that is not a frame one of its USD's moving joints moves."""
+    moving = {j.child_link for j in _moving_joints(usd)}
+    unknown = sorted(p for p in patterns if "*" not in p and p not in moving)
     if unknown:
         raise ValueError(
-            f"publish_dynamic_tf names {unknown}, which are not moving joints of its USD "
-            f"(its moving joints: {sorted(moving)})"
+            f"publish_dynamic_tf names {unknown}, which are not frames its USD's moving joints "
+            f"move (its moving frames: {sorted(moving)})"
         )
+
+
+def dynamic_tf_joints(usd: UsdModel, patterns: list[str]) -> list[str]:
+    """The moving joints whose frame a publish_dynamic_tf entry matches."""
+    regexes = [_frame_pattern(p) for p in patterns]
+    return [
+        j.name
+        for j in _moving_joints(usd)
+        if any(regex.fullmatch(j.child_link) for regex in regexes)
+    ]
 
 
 def dynamic_tf_edges(
     usd: UsdModel, names: list[str]
 ) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
-    """Its moving joints' edges as (owned, not owned): owned are the joints publish_dynamic_tf names and those that mimic them."""
+    """Its moving joints' edges as (owned, not owned): owned are the joints named and those that mimic them."""
     owned, others = set(), set()
     for j in _moving_joints(usd):
         edge = (j.parent_link, j.child_link)
@@ -350,8 +366,21 @@ class HardwareModule(TfModule):
     def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
         """Its moving joints publish_dynamic_tf does not name: publishing them is silently skipped."""
         frames = self.tf_frames
-        _, others = dynamic_tf_edges(self.tf_usd, self.config.publish_dynamic_tf)
+        _, others = dynamic_tf_edges(self.tf_usd, self.dynamic_tf_joint_names(self.config))
         return frozenset((frames[parent], frames[child]) for parent, child in others)
+
+    @classmethod
+    def dynamic_tf_joint_names(cls, config: HardwareModuleConfig) -> list[str]:
+        """The moving joints it owns on tf: those publish_dynamic_tf matches."""
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        return dynamic_tf_joints(usd, config.publish_dynamic_tf)
+
+    @property
+    def _posed_joint_names(self) -> list[str]:
+        """The moving joints it poses from its own joint_state: the ones it owns, none without a joint_state."""
+        if "joint_state" not in {**self.inputs, **self.outputs}:
+            return []
+        return self.dynamic_tf_joint_names(self.config)
 
     @classmethod
     def hardware_edge_ids(
@@ -360,7 +389,7 @@ class HardwareModule(TfModule):
         """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids; a subclass that publishes fewer narrows them here."""
         usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
         # The moving joints it does not publish belong to whatever does, not to it.
-        _, others = dynamic_tf_edges(usd, config.publish_dynamic_tf)
+        _, others = dynamic_tf_edges(usd, cls.dynamic_tf_joint_names(config))
         # Compared as frame ids, so a declared role edge naming an unpublished joint is dropped too.
         edges = {
             (frames[parent], frames[child]) for parent, child in {*config.tf_edges, *usd.tf_edges}
@@ -394,19 +423,15 @@ class HardwareModule(TfModule):
             return
         self.provide_hardware_files()
         self.publish_static_tf()
-        if self.config.publish_dynamic_tf:
+        if self._posed_joint_names:
             self.publish_dynamic_tf()
 
     def publish_dynamic_tf(self) -> None:
-        """Pose the moving joints publish_dynamic_tf names (and their mimics) from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when it names any."""
-        joint_state = getattr(self, "joint_state", None)
-        if joint_state is None:
-            raise ValueError(
-                f"{type(self).__name__} sets publish_dynamic_tf but has no joint_state to pose from"
-            )
+        """Pose the moving joints publish_dynamic_tf matches (and their mimics) from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when it has a joint_state and matches any."""
+        joint_state = {**self.inputs, **self.outputs}["joint_state"]
         prefix = f"{self.namespace}/" if self.namespace else ""
         usd = self.tf_usd
-        owned, _ = dynamic_tf_edges(usd, self.config.publish_dynamic_tf)
+        owned, _ = dynamic_tf_edges(usd, self.dynamic_tf_joint_names(self.config))
         moving = [j for j in _moving_joints(usd) if (j.parent_link, j.child_link) in owned]
 
         def publish(reading: "JointState") -> None:
@@ -448,7 +473,8 @@ class HardwareModule(TfModule):
                 # In declaration order: the first role or mount naming a frame is its name on tf.
                 "tf_frames_local": list(config.tf_frames_local.items()),
                 "mounts": list(self.mounts.roles().items()),
-                "publish_dynamic_tf": config.publish_dynamic_tf,
+                # The moving joints publish_dynamic_tf matches, so the process never matches patterns itself.
+                "dynamic_tf_joints": self._posed_joint_names,
             },
         }
 
