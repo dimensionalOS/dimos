@@ -498,7 +498,7 @@ robots:
           title: R1 Pro
           description: "The R1 Pro's ROS connection behind a ControlCoordinator, its cameras and Point-LIO; drive its base from the viewer. --choice R1ProMode=nav adds a ray-traced 3D map and the MLS planner (click where it should go); manipulation is upper-body planning (experimental); planar-preview is whole-body planning on mock hardware (no robot needed)."
           starter: 11
-          choices:
+          choices: &choices_R1ProMode
             R1ProMode:
               label: Mode
               description: What runs on top of the R1 Pro's connection, cameras and Point-LIO.
