@@ -52,6 +52,7 @@ from dimos.robot.unitree.go2.connection import GO2Connection
 from dimos.robot.unitree.go2.fleet_connection import Go2FleetConnection
 import dimos.utils.cache as cache_utils
 import dimos.utils.logging_config as logging_config
+from dimos.utils.testing.install import link_dimos
 
 
 class RunConfigA(ModuleConfig):
@@ -104,7 +105,6 @@ def test_normalize_argv(argv: list[str], expected: list[str]) -> None:
 def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool) -> None:
     install = tmp_path / "install"
     install.mkdir()
-    (install / "dimos").symlink_to(Path(__file__).resolve().parents[1])
     if checkout:
         (install / ".git").mkdir()
         (install / ".env").write_text("DIMOS_TEST_BOTH=next-to-the-code\n")
@@ -125,7 +125,7 @@ def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool)
         cwd=work,
         # Built here, so a failure does not print the whole environment as a local.
         env={k: v for k, v in os.environ.items() if k != "PYTEST_VERSION"}
-        | {"PYTHONPATH": str(install), "DIMOS_TEST_EXPORTED": "environment"},
+        | {"PYTHONPATH": link_dimos(install), "DIMOS_TEST_EXPORTED": "environment"},
         capture_output=True,
         text=True,
         check=True,

@@ -18,7 +18,6 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 import json
-from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -30,6 +29,7 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.msgs.raw.sensor_msgs.Image import Image
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge import topic_video
@@ -55,9 +55,7 @@ from dimos.web.relay_bridge.topic_video import (
 PROFILE = "video.h264.v1"
 VECTOR = next(
     v
-    for v in json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    for v in json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     if v["name"] == "color_rgb_boxed"
 )
 OFFER_SDP = (

@@ -19,10 +19,14 @@ messages and import fine here, so the wire format is testable without habitat in
 """
 
 import ast
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import numpy as np
 
+import dimos.msgs
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
@@ -238,6 +242,30 @@ def test_server_is_standalone():
         if name.split(".")[0] == "dimos" and not name.startswith("dimos.msgs.raw.")
     )
     assert not dimos_imports, f"server.py must not import dimos, got {dimos_imports}"
+
+
+def test_server_imports_the_messages_from_the_folders_it_is_given(tmp_path: Path) -> None:
+    """In Habitat's own Python there is no dimos package, so the server builds one."""
+    raw = next(
+        Path(folder) / "raw" for folder in dimos.msgs.__path__ if Path(folder, "raw").is_dir()
+    )
+    msgs = tmp_path / "msgs"
+    msgs.mkdir()
+    (msgs / "raw").symlink_to(raw)
+    code = (
+        "import runpy, sys\n"
+        "runpy.run_path(sys.argv[1])\n"
+        "print(sys.modules['dimos.msgs.raw.geometry_msgs.Pose'].__file__)"
+    )
+
+    result = subprocess.check_output(
+        [sys.executable, "-c", code, str(SERVER_PY)],
+        cwd=tmp_path,
+        env=os.environ | {"DIMOS_MSGS_PATH": str(msgs)},
+        text=True,
+    )
+
+    assert result.strip() == str(msgs / "raw/geometry_msgs/Pose.py")
 
 
 def test_server_is_py39_compatible() -> None:

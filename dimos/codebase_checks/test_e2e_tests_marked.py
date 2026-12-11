@@ -21,17 +21,18 @@ file there would run on every PR instead.
 
 import re
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.codebase_checks.sources import python_files
 
-E2E_TESTS_DIR = DIMOS_PROJECT_ROOT / "dimos" / "e2e_tests"
 E2E_MARKER = re.compile(r"pytest\.mark\.(web_browser|self_hosted_large)\b")
 
 
 def test_e2e_test_modules_are_marked() -> None:
+    modules = [
+        (path, name) for path, name in python_files() if name.match("dimos/e2e_tests/test_*.py")
+    ]
+    assert modules, "found no test module under dimos/e2e_tests; the check is broken"
     unmarked = [
-        str(path.relative_to(DIMOS_PROJECT_ROOT))
-        for path in sorted(E2E_TESTS_DIR.glob("test_*.py"))
-        if not E2E_MARKER.search(path.read_text(encoding="utf-8"))
+        str(name) for path, name in modules if not E2E_MARKER.search(path.read_text("utf-8"))
     ]
     assert not unmarked, (
         f"e2e test modules without a web_browser or self_hosted_large marker: {unmarked}. "

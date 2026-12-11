@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { webRoot } from "#dimos/agents/web-aliases.ts";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { FileRenderer } from "#dimos/agents/shared/render/render.ts";
@@ -10,7 +12,7 @@ import { promisify } from "node:util";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 
-const python = join(import.meta.dirname, "../../../../.venv/bin/python");
+const python = fileURLToPath(new URL("../.venv/bin/python", webRoot));
 
 test("point presentation validates geometry without mutating the source", async () => {
   const json = {

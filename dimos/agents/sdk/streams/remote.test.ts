@@ -1,3 +1,4 @@
+import { webRoot } from "#dimos/agents/web-aliases.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -24,8 +25,7 @@ import { RemoteFrames, toFrame } from "#dimos/agents/sdk/streams/remote.ts";
 const CHANNEL = Value.Parse(Type.Unsafe<Channel>(Type.String({ minLength: 1 })), "preview");
 const AT = epochMs(1234);
 const decoders = createDecoderRegistry();
-const PYTHON =
-  process.env.DIMOS_RELAY_TEST_PYTHON ?? fileURLToPath(new URL("../../../../.venv/bin/python", import.meta.url));
+const PYTHON = process.env.DIMOS_RELAY_TEST_PYTHON ?? fileURLToPath(new URL("../.venv/bin/python", webRoot));
 
 function previewSpec(encoding = "json.v1", params = {}): ChannelSpec {
   return spec({ ch: "preview", encoding, params });
@@ -155,7 +155,7 @@ async function realRelay(t: TestContext) {
   const child = spawn(PYTHON, [fileURLToPath(new URL("./demo_relay.py", import.meta.url))], {
     env: {
       ...process.env,
-      DIMOS_WEB_DIR: fileURLToPath(new URL("../../../../web", import.meta.url)),
+      DIMOS_WEB_DIR: fileURLToPath(webRoot),
       DIMOS_WEB_DIR_BUILD: "0",
     },
     stdio: ["pipe", "pipe", "inherit"],

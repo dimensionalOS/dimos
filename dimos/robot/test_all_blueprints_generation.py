@@ -21,7 +21,8 @@ import subprocess
 
 import pytest
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.codebase_checks.sources import dimos_dirs
+from dimos.robot import all_blueprints as registry
 from dimos.robot.get_all_blueprints import class_name_to_registry_key
 
 IGNORED_FILES: set[str] = {
@@ -58,8 +59,7 @@ _EXCLUDED_MODULE_NAMES = {
 
 
 def test_all_blueprints_is_current() -> None:
-    root = DIMOS_PROJECT_ROOT / "dimos"
-    all_blueprints, all_modules = _scan_for_blueprints(root)
+    all_blueprints, all_modules = _scan_for_blueprints(dimos_dirs())
 
     common = set(all_blueprints.keys()) & set(all_modules.keys())
     assert not common, (
@@ -69,7 +69,7 @@ def test_all_blueprints_is_current() -> None:
 
     generated_content = _generate_all_blueprints_content(all_blueprints, all_modules)
 
-    file_path = root / "robot" / "all_blueprints.py"
+    file_path = Path(registry.__file__)
 
     if "CI" in os.environ:
         if not file_path.exists():
@@ -117,7 +117,7 @@ def _get_base_class_names(node: ast.ClassDef) -> list[str]:
     return names
 
 
-def _build_module_class_set(root: Path) -> set[str]:
+def _build_module_class_set(paths: list[Path]) -> set[str]:
     """Build the set of all class names that are Module subclasses.
 
     Uses the same transitive-closure approach as dimos.core.test_modules:
@@ -127,7 +127,7 @@ def _build_module_class_set(root: Path) -> set[str]:
     known: set[str] = {"Module", "ModuleBase"}
     all_classes: list[tuple[str, list[str]]] = []
 
-    for path in sorted(_get_all_python_files(root)):
+    for path in paths:
         try:
             tree = ast.parse(path.read_text("utf-8"), str(path))
         except Exception:
@@ -185,14 +185,20 @@ def test_isolated_python_framework_is_not_a_production_module(
     assert _is_production_module_file(tmp_path / relative_path, tmp_path) is False
 
 
-def _scan_for_blueprints(root: Path) -> tuple[dict[str, str], dict[str, str]]:
+def _scan_for_blueprints(roots: list[Path]) -> tuple[dict[str, str], dict[str, str]]:
+    """Scan the folders that together hold the dimos package."""
     all_blueprints: dict[str, str] = {}
     all_modules: dict[str, str] = {}
 
-    module_classes = _build_module_class_set(root)
+    # Ordered by module name, so the result does not depend on which folder holds a file.
+    files = sorted(
+        (_path_to_module_name(path, root), path, root)
+        for root in roots
+        for path in _get_all_python_files(root)
+    )
+    module_classes = _build_module_class_set([path for _, path, _ in files])
 
-    for file_path in sorted(_get_all_python_files(root)):
-        module_name = _path_to_module_name(file_path, root)
+    for module_name, file_path, root in files:
         blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
 
         for var_name in blueprint_vars:
@@ -359,7 +365,7 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
         "runtime_blueprint = PublicRuntime.blueprint()\n"
     )
 
-    blueprints, modules = _scan_for_blueprints(root)
+    blueprints, modules = _scan_for_blueprints([root])
 
     assert blueprints == {"host-blueprint": "dimos.provider.contract:host_blueprint"}
     assert modules == {"host-contract": "dimos.provider.contract.HostContract"}
