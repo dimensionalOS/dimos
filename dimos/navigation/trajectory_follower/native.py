@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from pydantic import model_validator
+
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -47,6 +49,15 @@ class TrajectoryFollowerNativeConfig(NativeModuleConfig):
     base_frame: str = "base_link"
     # The deadman zeroes the twist once the held path is this old. It must clear the ~1 Hz replan cadence.
     max_path_age_s: float = 2.5
+    # The slowest intended ground speed driven, short of a stop (m/s). Unset, it is the
+    # embodiment's min_speed, the slowest the planner's governor asks for.
+    min_walk_speed: float | None = None
+
+    @model_validator(mode="after")
+    def _min_walk_speed_from_body(self) -> TrajectoryFollowerNativeConfig:
+        if self.min_walk_speed is None:
+            self.min_walk_speed = self.embodiment.min_speed
+        return self
 
 
 class TrajectoryFollowerNative(NativeModule, spec.TrajectoryFollower):

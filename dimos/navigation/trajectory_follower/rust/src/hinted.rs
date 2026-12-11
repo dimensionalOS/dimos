@@ -29,6 +29,9 @@ pub struct HintedParams {
     pub walk_slip: f64,
     /// Below this the slip correction fades to zero, so a stop stays a stop.
     pub slip_ramp: f64,
+    /// The slowest intended ground speed driven. A slower one is raised to it, or is a stop
+    /// within the tracking precision of the target, so the gait never marches in place.
+    pub min_walk_speed: f64,
 }
 
 /// The command for a ground speed of `want`: inverse of `ground ~= gain * cmd - slip`.
@@ -134,6 +137,13 @@ pub fn update(
     if speed > 1e-12 {
         // `want` is the intended ground speed; `cmd` is what the gait must be asked for
         let want = speed.min(vmax);
+        let want = if want >= cfg.min_walk_speed {
+            want
+        } else if bx.hypot(by) <= base.speed_floor_clearance {
+            0.0
+        } else {
+            cfg.min_walk_speed.min(vmax)
+        };
         let cmd = walk_command(want, cfg.walk_gain, cfg.walk_slip, cfg.slip_ramp);
         vx = vx / speed * cmd;
         vy = vy / speed * cmd;

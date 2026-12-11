@@ -119,6 +119,18 @@ fn walk_command_is_identity_at_rest_and_continuous() {
     }
 }
 
+/// Short of the end, a speed under the floor is raised to it; inside the precision it stops.
+#[test]
+fn a_crawl_walks_at_the_floor_or_stops() {
+    let c = cfg();
+    let p = straight();
+    let (vx, vy, _) = update((3.83, 0.0, 0.0), &p, None, None, &c);
+    let g = ground(vx.hypot(vy));
+    assert!((g - c.min_walk_speed).abs() < 1e-9, "ground={g}");
+    let (vx, vy, _) = update((3.87, 0.0, 0.0), &p, None, None, &c);
+    assert_eq!((vx, vy), (0.0, 0.0));
+}
+
 #[test]
 fn fan_rotates_in_place() {
     let (vx, vy, wz) = update((0.0, 0.0, 0.0), &fan(), None, None, &cfg());

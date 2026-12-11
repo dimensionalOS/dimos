@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::geom::angle_diff;
-use crate::hinted::update as hinted_update;
+use crate::hinted::{update as hinted_update, HintedParams};
 use crate::lcm_msgs::std_msgs::Bool;
 use dimos_local_planner::lcm_msgs::geometry_msgs::Twist;
 use dimos_local_planner::lcm_msgs::nav_msgs::Path;
@@ -53,6 +53,9 @@ pub struct Config {
     /// Must clear the replan cadence (one plan per map, gaps to ~1.3 s).
     #[validate(range(exclusive_min = 0.0))]
     pub max_path_age_s: f64,
+    /// The slowest intended ground speed driven, short of a stop (m/s).
+    #[validate(range(min = 0.0))]
+    pub min_walk_speed: f64,
 }
 
 /// A path's end: where to stop, and the heading to stop at when the path carries one.
@@ -286,7 +289,10 @@ impl Worker {
             tokio::time::interval(Duration::from_secs_f64(1.0 / self.config.control_frequency));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-        let hinted = emb::hinted_params(&self.config.embodiment);
+        let hinted = HintedParams {
+            min_walk_speed: self.config.min_walk_speed,
+            ..emb::hinted_params(&self.config.embodiment)
+        };
         let mut latch = GoalLatch::new(self.config.goal_tolerance, self.config.goal_yaw_tolerance);
         let mut stale = Gate::default();
         let mut watch = PoseWatch::new(self.config.max_path_age_s);
