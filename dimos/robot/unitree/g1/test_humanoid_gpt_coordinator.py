@@ -23,7 +23,7 @@ import pytest
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
-from dimos.control.humanoid_gpt.constants import DEFAULT_QPOS, TRACK_KP, WALK_KP
+from dimos.control.humanoid_gpt.constants import ACTION_SCALE, DEFAULT_QPOS, TRACK_KP, WALK_KP
 from dimos.control.tick_loop import TickLoop
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -210,6 +210,10 @@ def test_stale_imu_reports_port_age_without_running_inference(coordinator):
     assert status["fault_diagnostics"]["feedback_age_ms"] == pytest.approx(
         {"joint_state": 20.0, "imu": 210.0}
     )
+    assert status["fault_diagnostics"]["tick_dt_ms"] == pytest.approx(210.0)
+    assert status["fault_diagnostics"]["feedback_timeout_ms"] == 200.0
+    assert status["fault_diagnostics"]["reference_mode"] == "hold"
+    assert status["fault_diagnostics"]["joint_positions"]["g1/right_elbow"] == pytest.approx(1.28)
     tracker.run.assert_not_called()
     assert len(sent) == before
 
@@ -330,3 +334,37 @@ def test_webxr_l3_arm_movement_and_sticks_reach_the_active_policy(coordinator, w
     frame(4.0, l3=1)
     assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "three_point"
     assert sent[-1].kp == pytest.approx(TRACK_KP)
+
+
+def test_drive_from_extended_arm_preserves_target_then_returns_at_bounded_speed(coordinator):
+    c, sent, clock, tracker, _ = coordinator
+    extended = DEFAULT_QPOS[7:].copy()
+    extended[25] = -0.5
+    tracker.run.return_value = [((extended - DEFAULT_QPOS[7:]) / ACTION_SCALE)[None]]
+    c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=extended.tolist(), velocity=[0.0] * 29)
+    )
+    c._tick_loop._tick()
+    previous = np.array(sent[-1].q)
+
+    c.twist_command.transport.publish(Twist(linear=(0.3, 0.0, 0.0)))
+    c._tick_loop._tick()
+    np.testing.assert_allclose(sent[-1].q[12:], previous[12:])
+    np.testing.assert_allclose(sent[-1].kp[12:], TRACK_KP[12:])
+    assert c.task_invoke("humanoid_gpt", "status")["transition"] is not None
+    targets = [sent[-1].q]
+    for _ in range(150):
+        clock.return_value += 0.02
+        c.g1_joint_state.transport.publish(
+            JointState(name=G1_JOINT_NAMES, position=sent[-1].q, velocity=[0.0] * 29)
+        )
+        c.g1_imu.transport.publish(Imu())
+        c._tick_loop._tick()
+        targets.append(sent[-1].q)
+    targets = np.asarray(targets)
+    assert np.max(np.abs(np.diff(targets[:, 12:], axis=0))) <= 1.5 * 0.02 + 1e-6
+    assert np.max(np.abs(np.diff(targets[:, 12:], n=2, axis=0))) <= 6.0 * 0.02**2 + 1e-6
+    np.testing.assert_allclose(targets[:, :12], np.tile(DEFAULT_QPOS[7:19], (len(targets), 1)))
+    np.testing.assert_allclose(targets[-1], DEFAULT_QPOS[7:])
+    assert sent[-1].kp == pytest.approx(WALK_KP)
+    assert c.task_invoke("humanoid_gpt", "status")["transition"] is None

@@ -30,6 +30,7 @@ from dimos.control.humanoid_gpt.models import MODEL_DIR, TRACK_MODELS, WALK_MODE
 from dimos.control.humanoid_gpt.motion import prepare_clip
 from dimos.control.humanoid_gpt.policy import Provider, Reference, Tracker, Walker, rotation
 from dimos.control.humanoid_gpt.reference import BodyRetargeter, WristRetargeter
+from dimos.control.humanoid_gpt.transition import WalkPostureTransition
 from dimos.control.task import (
     BaseControlTask,
     ControlMode,
@@ -114,6 +115,7 @@ class G1HumanoidGPTTask(BaseControlTask):
         self.last_inference_cpu_ms = 0.0
         self.fault_diagnostics: dict[str, Any] | None = None
         self.last_targets: list[float] | None = None
+        self.walk_transition: WalkPostureTransition | None = None
         bounds = [connection.position_limit(name) for name in G1_JOINT_NAMES]
         self.lower = np.array([b.lo if b.lo is not None else -np.inf for b in bounds])
         self.upper = np.array([b.hi if b.hi is not None else np.inf for b in bounds])
@@ -267,6 +269,14 @@ class G1HumanoidGPTTask(BaseControlTask):
                 except ValueError as error:
                     self.reason = str(error)
                     return False
+            if mode == "walk" and self.mode != "walk":
+                self.walk_transition = WalkPostureTransition(
+                    np.asarray(self.last_targets)
+                    if self.last_targets is not None
+                    else self.current_q
+                )
+            elif mode != "walk":
+                self.walk_transition = None
             self.mode = mode
             self.clip = None
             self.clip_name = None
@@ -433,6 +443,10 @@ class G1HumanoidGPTTask(BaseControlTask):
                             self.current_q, dq, self.current_quat, gyro, command
                         )
                         kp, kd = WALK_KP, WALK_KD
+                        if self.walk_transition is not None:
+                            target, kp, kd = self.walk_transition.apply(target, state.t_now)
+                            if self.walk_transition.remaining == 0:
+                                self.walk_transition = None
                     else:
                         assert self.tracker is not None and self.retargeter is not None
                         previous = self.reference_qpos.copy()
@@ -488,11 +502,17 @@ class G1HumanoidGPTTask(BaseControlTask):
                 )
             except Exception as error:
                 self.fault_diagnostics = {
+                    "reference_mode": self.mode,
+                    "tick_dt_ms": state.dt * 1000,
+                    "feedback_timeout_ms": self.connection.reading_timeout_s * 1000,
                     "feedback_age_ms": {
                         port: age * 1000 for port, age in self.connection.reading_ages().items()
                     },
                     "inference_ms": self.last_inference_ms,
                     "inference_cpu_ms": self.last_inference_cpu_ms,
+                    "joint_positions": state.joints.joint_positions.copy(),
+                    "joint_velocities": state.joints.joint_velocities.copy(),
+                    "last_targets": self.last_targets,
                 }
                 logger.exception("Humanoid-GPT control fault", **self.fault_diagnostics)
                 self.latch_fault(str(error))
@@ -507,13 +527,26 @@ class G1HumanoidGPTTask(BaseControlTask):
                 "reference_mode": self.mode,
                 "dry_run": self.dry_run,
                 "fault_reason": self.fault_reason,
-                "reason": self.reason,
+                "reason": self.reason
+                or (
+                    f"Moving upper body to walk posture ({self.walk_transition.remaining:.1f}s)"
+                    if self.mode == "walk" and self.walk_transition is not None
+                    else None
+                ),
                 "tracker": self.config.tracker,
                 "inference_ms": self.last_inference_ms,
                 "inference_cpu_ms": self.last_inference_cpu_ms,
                 "fault_diagnostics": self.fault_diagnostics,
                 "clip": self.clip_name,
                 "tracking_paused": self.tracking_paused,
+                "transition": (
+                    {
+                        "kind": "upper_body_to_walk_posture",
+                        "remaining_seconds": self.walk_transition.remaining,
+                    }
+                    if self.mode == "walk" and self.walk_transition is not None
+                    else None
+                ),
                 "three_point": self.points.status(time.perf_counter()),
                 "capabilities": {
                     "three_point": True,

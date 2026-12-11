@@ -31,6 +31,8 @@ Arming Desktop grants input permission; real hardware still requires ACTIVATE. V
 
 The Control panel shows the active reference mode, paused tracking and refusal reasons, with mode buttons generated from the task metadata. Desktop's task command viewer exposes `set_mode` as finite choices and `play_motion_clip` as the available clip list. Changing mode releases clip ownership. A clip completes by holding its final reference. `stop_motion` holds balance; it is distinct from emergency stop.
 
+Entering walking returns the prescribed waist/arm posture from its last commanded target along a minimum-jerk trajectory, with target-space bounds of 1.5 rad/s and 6 rad/s². Its upper-body gains follow the same transition; the walker's learned 12-joint leg output is unchanged. The existing status reason reports the remaining posture transition time. This is DimOS handover behavior, not an upstream policy feature or simultaneous walking and hand tracking. Robot velocity limits and feedback deadlines remain unchanged.
+
 Missing head/controller/body data holds the last robot reference and latches tracking paused; new packets alone do not resume movement. Explicitly re-enter tracking to recalibrate. Stale robot feedback or an inference exception latches a control fault and suppresses motor publication so the hardware deadman takes over. The real backend starts unarmed and in dry run; operator activation ramps to the upstream nominal pose before policy control.
 
 ## Policy and input contracts
@@ -42,6 +44,10 @@ Upstream live teleoperation consumes full robot poses retargeted with GMR from a
 Walking and pose tracking are separate upstream policies. Simultaneous joystick locomotion and upper-body tracking is not supported by this integration. A Pico browser which supplies no body skeleton cannot enable leg tracking; controllers continue to support three-point mode.
 
 ## Validation and remaining qualification
+
+A matched apartment-physics reproduction extended the right elbow from 1.28 to −0.5 rad during tracking, then selected walking. The original instantaneous posture change reached 37.08 rad/s, exceeding the existing 35 rad/s shutdown threshold. With the bounded posture handover, peak elbow speed was 2.39 rad/s and peak speed across all joints was 6.77 rad/s in that case. Deterministic coordinator tests cover target continuity, rate, final gains, ordinary driving, release, expiry and WebXR routing. These results establish a reproduced transition defect and its correction, not the cause of every historical fall or hardware qualification.
+
+The simulated 5010 plant already clamps summed motor torque at each joint, including 25 Nm at the elbow; raw actuator-force diagnostics are before that clamp. Its six ankle/waist roll-pitch limits are 50 Nm, matching HGPT's 5010 training constants, while the separate checked-in URDF declares 35 Nm there. This model-variant discrepancy remains a physical-robot qualification item. No simulation torque limits were changed. Fault diagnostics include the tick interval, feedback deadline/ages, current joint state and previous motor targets so feedback expiry can be investigated separately from transition overspeed.
 
 Validation includes direct comparisons against the pinned upstream implementations (100 MLP frames, 100 Transformer frames, 200 walking frames), sim2 balance/walk checks, and a 35-second coordinator/physics sequence exercising controller movement, tracking loss/re-entry, walk/track transitions, clip playback/exit and estop. These checks cover synthetic inputs, not an operator's headset session or physical stability.
 
