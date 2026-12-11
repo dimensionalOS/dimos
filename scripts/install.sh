@@ -79,7 +79,8 @@ project_cmd() (
     fi
     cd "$INSTALL_DIR" || exit
     if [[ "$USE_NIX" == "1" ]]; then
-        exec nix develop --command "$@"
+        # The flag covers an existing Nix whose configuration does not enable flakes.
+        exec nix --extra-experimental-features 'nix-command flakes' develop --command "$@"
     else
         exec "$@"
     fi
@@ -768,8 +769,10 @@ do_install_library() {
         local base="https://raw.githubusercontent.com/dimensionalOS/dimos/refs/heads/$GIT_BRANCH"
         run_cmd curl -fsSL "$base/flake.nix" -o "$dir/flake.nix"
         run_cmd curl -fsSL "$base/flake.lock" -o "$dir/flake.lock"
+        # The flake's shell provides the Python version named here.
+        if [[ "$DRY_RUN" != 1 ]]; then echo "$LIBRARY_PYTHON" > "$dir/.python-version"; fi
         if [[ ! -e "$dir/.git" ]]; then run_cmd git -C "$dir" init -q; fi
-        run_cmd git -C "$dir" add flake.nix flake.lock
+        run_cmd git -C "$dir" add flake.nix flake.lock .python-version
         verify_nix_develop
     fi
     if [[ -d "$dir/.venv" && "$DRY_RUN" != 1 ]]; then
@@ -810,7 +813,8 @@ do_install_dev() {
     info "Developer installs use locked PyTorch builds; Linux x86_64 includes CUDA libraries even for CPU use."
     dim "will run: uv sync ${sync_args[*]}"
     if ! prompt_confirm "Install dependencies now?" yes; then INSTALL_DEPS=0; return; fi
-    project_cmd uv sync "${sync_args[@]}"
+    # The flake's shell points uv at the read-only environment Nix built; this one goes in .venv.
+    project_cmd /usr/bin/env UV_PROJECT_ENVIRONMENT=.venv uv sync "${sync_args[@]}"
     ok "developer environment ready in $dir"
 }
 
@@ -994,6 +998,9 @@ print_quickstart() {
     if [[ "$USE_NIX" == "1" ]]; then
         printf "  %s⚠%s open a %snew terminal%s first, then run 'nix develop' before working with DimOS\n" "$YELLOW" "$RESET" "$BOLD" "$RESET"
         printf "  %s⚠%s or run: %sexec bash -l%s  to reload this shell\n\n" "$YELLOW" "$RESET" "$CYAN" "$RESET"
+        if ! nix config show experimental-features 2>/dev/null | grep -q flakes; then
+            printf "  %s⚠%s flakes are off in your Nix: add 'experimental-features = nix-command flakes' to ~/.config/nix/nix.conf before running 'nix develop'\n\n" "$YELLOW" "$RESET"
+        fi
     fi
     printf "  %sdocs:%s       https://github.com/dimensionalOS/dimos\n" "$DIM" "$RESET"
     printf "  %sdiscord:%s    https://discord.gg/dimos\n\n" "$DIM" "$RESET"

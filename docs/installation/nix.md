@@ -9,7 +9,7 @@ nix develop
 source .venv/bin/activate
 ```
 
-The installer offers to install Nix if needed and enables flakes for a new installation. An existing Nix installation must already have flakes enabled. Choose library mode to install the published package instead; the installer downloads the flake files into that project.
+The installer offers to install Nix if needed and enables flakes for a new installation. It also works with an existing Nix installation that has flakes disabled, but running `nix develop` yourself afterwards needs `nix-command` and `flakes` enabled. Choose library mode to install the published package instead; the installer downloads the flake files into that project and writes a `.python-version` file that selects the shell's Python.
 
 Nix is an option for Arch Linux and other distributions whose package managers the installer does not handle. This path is not covered by installation CI. Native Arch dependency installation through pacman is not implemented.
 
@@ -25,20 +25,23 @@ Install Nix and enable `nix-command` and `flakes` first. From a source checkout:
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/dimensionalOS/dimos.git
 cd dimos
 nix develop
-export UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
+export UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=.venv
 uv sync --locked --python "$(command -v python3)" --extra manipulation --extra unitree --extra cpu --group tests --group lint
 source .venv/bin/activate
 uv run --no-sync dimos --help
 ```
 
-For a library environment, download the shell definition instead of cloning:
+For a library environment, download the shell definition instead of cloning. The shell provides the Python version named in `.python-version`; use the one the published package supports:
+
+<!-- TODO: Increase to 3.14 after release, together with LIBRARY_PYTHON in scripts/install.sh. -->
 
 ```sh skip
 mkdir dimos-app && cd dimos-app
 curl -fsSLO https://raw.githubusercontent.com/dimensionalOS/dimos/main/flake.nix
 curl -fsSLO https://raw.githubusercontent.com/dimensionalOS/dimos/main/flake.lock
+echo 3.12 > .python-version
 git init
-git add flake.nix flake.lock
+git add flake.nix flake.lock .python-version
 nix develop
 export UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
 uv venv --python "$(command -v python3)"
