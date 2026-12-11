@@ -57,6 +57,153 @@ def arm_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> list[dict[str, A
     return result
 
 
+def _robot_body_ids(model: mujoco.MjModel) -> set[int]:
+    """Use ancestry: attached sensors need not share the robot's name prefix."""
+    root = model.body("main/pelvis").id
+    bodies = {root}
+    for body in range(root + 1, model.nbody):
+        if int(model.body_parentid[body]) in bodies:
+            bodies.add(body)
+    return bodies
+
+
+def _arm_environment_pairs(model: mujoco.MjModel) -> list[tuple[int, int]]:
+    robot = _robot_body_ids(model)
+    arms: set[int] = set()
+    for body in sorted(robot):
+        if int(model.body_parentid[body]) in arms or any(
+            part in model.body(body).name for part in ("shoulder", "elbow", "wrist", "hand/")
+        ):
+            arms.add(body)
+    arm_geoms = [g for g in range(model.ngeom) if int(model.geom_bodyid[g]) in arms]
+    world_geoms = [g for g in range(model.ngeom) if int(model.geom_bodyid[g]) not in robot]
+    excluded = {(int(s) >> 16, int(s) & 65535) for s in model.exclude_signature}
+    explicit = {
+        tuple(sorted((int(a), int(b))))
+        for a, b in zip(model.pair_geom1, model.pair_geom2, strict=True)
+    }
+    pairs = []
+    for arm in arm_geoms:
+        for world in world_geoms:
+            bodies = tuple(sorted((int(model.geom_bodyid[arm]), int(model.geom_bodyid[world]))))
+            compatible = (model.geom_contype[arm] & model.geom_conaffinity[world]) or (
+                model.geom_contype[world] & model.geom_conaffinity[arm]
+            )
+            if tuple(sorted((arm, world))) in explicit or (compatible and bodies not in excluded):
+                pairs.append((arm, world))
+    if not pairs:
+        raise ValueError("No declared arm/environment collision pairs in this G1 plant")
+    return pairs
+
+
+def swept_arm_clearance(
+    model: mujoco.MjModel,
+    qpos: NDArray[np.float64],
+    shift: NDArray[np.float64],
+    *,
+    clearance: float,
+    spacing: float = 0.002,
+) -> dict[str, Any]:
+    """Screen rigid transport of a stowed upper body against the environment.
+
+    All robot joints stay fixed while its free root translates in world metres.
+    Subtract half the sample spacing from minimum signed geom separation to bound
+    the unsampled intervals. Endpoints alone cannot certify a clear path. This
+    does not validate self-collision, gait, balance or policy tracking errors.
+    Callers choose a clearance reserve and must still enforce physical contacts.
+    The model and input configuration are not modified.
+    """
+    if (
+        qpos.shape != (model.nq,)
+        or shift.shape != (3,)
+        or not np.isfinite(qpos).all()
+        or not np.isfinite(shift).all()
+        or not np.isfinite([clearance, spacing]).all()
+        or min(clearance, spacing) <= 0
+    ):
+        raise ValueError("Sweep requires finite configuration/translation and positive distances")
+    root = model.body("main/pelvis").id
+    joint = model.body_jntadr[root]
+    if joint < 0 or model.jnt_type[joint] != mujoco.mjtJoint.mjJNT_FREE:
+        raise ValueError("Arm sweep requires a free G1 pelvis root")
+    address = model.jnt_qposadr[joint]
+    pairs = _arm_environment_pairs(model)
+    distance = float(np.linalg.norm(shift))
+    intervals = max(1, int(np.ceil(distance / spacing)))
+    actual_spacing = distance / intervals
+    detection = max(0.1, clearance + actual_spacing)
+    data = mujoco.MjData(model)
+    samples: list[dict[str, Any]] = []
+    for fraction in np.linspace(0, 1, intervals + 1):
+        data.qpos[:] = qpos
+        data.qpos[address : address + 3] += fraction * shift
+        mujoco.mj_kinematics(model, data)
+        separation, arm, world = min(
+            # Available at runtime, but absent from the installed MuJoCo stubs.
+            (float(mujoco.mj_geomDistance(model, data, a, b, detection, None)), a, b)  # type: ignore[attr-defined]
+            for a, b in pairs
+        )
+        samples.append(
+            {
+                "distance_along_path_m": float(fraction * distance),
+                "clearance_m": separation,
+                "pair": [model.body(int(model.geom_bodyid[g])).name for g in (arm, world)],
+            }
+        )
+    minimum = min(samples, key=lambda row: row["clearance_m"])
+    lower_bound = minimum["clearance_m"] - actual_spacing / 2
+    return {
+        "scope": "rigid upper-body translation only; not self-collision, gait or tracking acceptance",
+        "translation_m": shift.tolist(),
+        "sample_spacing_m": actual_spacing,
+        "conservative_continuous_clearance_m": lower_bound,
+        "required_clearance_m": clearance,
+        "passed": lower_bound >= clearance,
+        "minimum": minimum,
+        "first_clearance_violation": next(
+            (row for row in samples if row["clearance_m"] < clearance), None
+        ),
+        "first_penetration": next((row for row in samples if row["clearance_m"] < 0), None),
+        "rows": samples,
+    }
+
+
+def sweep_drift_bound(
+    model: mujoco.MjModel,
+    before: NDArray[np.float64],
+    after: NDArray[np.float64],
+    old_shift: NDArray[np.float64],
+    new_shift: NDArray[np.float64],
+) -> float:
+    """Bound the loss of sweep clearance while an asynchronous check runs.
+
+    Account for both robot and environment motion, rotation of every collision
+    geom about its bounding radius, and a changed planned translation. Subtract
+    this bound from the earlier clearance before accepting the current state.
+    """
+    if (
+        before.shape != (model.nq,)
+        or after.shape != (model.nq,)
+        or old_shift.shape != (3,)
+        or new_shift.shape != (3,)
+        or not all(np.isfinite(a).all() for a in (before, after, old_shift, new_shift))
+    ):
+        raise ValueError("Sweep drift requires finite matching configurations and translations")
+    first, last = mujoco.MjData(model), mujoco.MjData(model)
+    first.qpos[:] = before
+    last.qpos[:] = after
+    mujoco.mj_kinematics(model, first)
+    mujoco.mj_kinematics(model, last)
+    cosine = np.clip((np.sum(first.geom_xmat * last.geom_xmat, axis=1) - 1) / 2, -1, 1)
+    displacement = np.linalg.norm(first.geom_xpos - last.geom_xpos, axis=1) + (
+        2 * model.geom_rbound * np.sqrt((1 - cosine) / 2)
+    )
+    pairs = _arm_environment_pairs(model)
+    arm = max(displacement[a] for a, _ in pairs)
+    world = max(displacement[b] for _, b in pairs)
+    return float(arm + world + np.linalg.norm(new_shift - old_shift))
+
+
 def hold_grippers(
     model: mujoco.MjModel, data: mujoco.MjData, opening: float
 ) -> tuple[JointCommand, ...]:

@@ -121,6 +121,21 @@ the cutoff is recorded in the manifest and metrics. The default is `None` becaus
 general motion clips can contain intentional contacts; this opt-in cutoff does
 not replace task-specific arrival, grasp or placement scoring.
 
+For a stowed-hand walking approach, `g1_plant.swept_arm_clearance` checks the
+entire proposed rigid translation against the composed plant's collision
+geometry. Robot ownership follows the pelvis body tree, including attached
+cameras whose names have no robot prefix. Collision masks, explicit pairs and
+body exclusions come from the plant. Subtracting half the actual sample spacing
+from minimum separation gives a conservative bound between samples; two clear
+endpoints do not establish a clear path. Callers must declare the required
+clearance reserve. This check does not validate gait, balance, self-collision or
+tracking error, and does not replace physical contact/arrival gates.
+
+Run this geometry check outside the control tick. When accepting an asynchronous
+result, subtract `g1_plant.sweep_drift_bound` for robot/environment motion and any
+change in the planned translation, and recheck current physical arrival. A
+reference-only pass cannot establish clearance of the measured robot posture.
+
 `joint_target_limits=plant` clamps requested joint positions to the composed
 plant's ranges before motor writes, including handover commands. The default
 `native` preserves the tracker fidelity benchmark's unmodified PD targets.
