@@ -391,6 +391,125 @@ def test_global_uses_odom_orientation_and_rotates_child_frame_velocity(coordinat
     np.testing.assert_allclose(step.call_args.args[2], [np.sqrt(0.5), 0, 0, np.sqrt(0.5)])
 
 
+def world_request(c, *, distance=0.12, duration=2.0):
+    task = c._tasks["holosoma"]
+    actual = task.kinematics.world(task.current_q, task.current_root.position, task.current_quat)
+    poses = np.column_stack((actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]]))
+    poses[:, 0] += distance
+    return dict(
+        left_wrist=poses[0].tolist(),
+        right_wrist=poses[1].tolist(),
+        torso=poses[2].tolist(),
+        frame_id="episode",
+        duration=duration,
+    )
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_world_trajectory_stops_at_executed_reference_and_drive_takes_over(coordinator, mocker):
+    c, sent, clock, native, q = coordinator
+    reset = mocker.spy(native, "reset")
+    reference = mocker.spy(native, "set_reference")
+    kwargs = world_request(c)
+    assert c.task_invoke("holosoma", "list_reference_frames") == ["episode"]
+    assert c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    clock.return_value += 0.5
+    feedback(c, q, stamp=2.0)
+    c._tick_loop._tick()
+    executed = reference.call_args.kwargs["sparse"]
+    expected_x = kwargs["left_wrist"][0] - 0.12 + 0.12 * 0.103515625
+    assert executed.positions[0, 4, 0] == pytest.approx(expected_x)
+    assert len(sent) >= 2
+    state = c.task_invoke("holosoma", "status")
+    assert state["world_trajectory"]["reference_state"] == "advancing"
+    assert state["world_trajectory"]["tracking_errors"]["left_wrist"]["position_m"] > 0.01
+
+    c.task_invoke("holosoma", "stop_motion")
+    clock.return_value += 0.02
+    feedback(c, q, stamp=3.0)
+    c._tick_loop._tick()
+    held = reference.call_args.kwargs["sparse"]
+    np.testing.assert_allclose(held.positions[0], executed.positions[0], atol=1e-14)
+    assert c.task_invoke("holosoma", "status")["reference_mode"] == "hold"
+
+    assert c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    state = c.task_invoke("holosoma", "status")
+    assert state["reference_mode"] == "walk"
+    assert state["world_trajectory"] is None
+    reset.assert_not_called()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "change, reason",
+    [({"frame_id": "object"}, "Resolve world targets"), ({"duration": 0.01}, "speed limits")],
+)
+def test_rejected_world_request_preserves_running_reference(coordinator, change, reason):
+    c, _, _, _, _ = coordinator
+    kwargs = world_request(c)
+    assert c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    original = c._tasks["holosoma"].world_trajectory
+    assert not c.task_invoke("holosoma", "move_to_world_targets", kwargs | change)
+    assert c._tasks["holosoma"].world_trajectory is original
+    assert reason in c.task_invoke("holosoma", "status")["reason"]
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_world_trajectory_time_completion_is_not_reported_as_physical_arrival(coordinator):
+    c, _, clock, _, q = coordinator
+    assert c.task_invoke("holosoma", "move_to_world_targets", world_request(c))
+    clock.return_value += 2.1
+    feedback(c, q, stamp=2.0)
+    c._tick_loop._tick()
+    state = c.task_invoke("holosoma", "status")
+    assert state["world_trajectory"]["reference_state"] == "holding_endpoint"
+    assert state["world_trajectory"]["tracking_errors"]["left_wrist"][
+        "position_m"
+    ] == pytest.approx(0.12)
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_world_trajectory_cannot_bypass_estop(coordinator):
+    c, sent, clock, _, q = coordinator
+    kwargs = world_request(c)
+    assert c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    c.set_estop(True)
+    before = len(sent)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=2.0)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    assert not c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    assert c.task_invoke("holosoma", "status")["control_state"] == "fault"
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_invalid_world_quaternion_does_not_replace_valid_trajectory(coordinator):
+    c, _, _, _, _ = coordinator
+    kwargs = world_request(c)
+    assert c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    original = c._tasks["holosoma"].world_trajectory
+    kwargs["left_wrist"][3:] = [0, 0, 0, 0]
+    with pytest.raises(ValueError, match="unit WXYZ"):
+        c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    assert c._tasks["holosoma"].world_trajectory is original
+
+
+@pytest.mark.parametrize("tracker", ["local"], indirect=True)
+def test_local_does_not_advertise_or_accept_world_targets(coordinator):
+    c, _, _, _, _ = coordinator
+    pose = [0, 0, 0, 1, 0, 0, 0]
+    assert not c.task_invoke(
+        "holosoma",
+        "move_to_world_targets",
+        dict(left_wrist=pose, right_wrist=pose, torso=pose, frame_id="episode", duration=2),
+    )
+    state = c.task_invoke("holosoma", "status")
+    assert not state["capabilities"]["world_targets"]
+    assert "require Global" in state["reason"]
+
+
 def test_global_does_not_accept_repeated_root_stamp_as_fresh(coordinator):
     c, sent, clock, native, q = coordinator
     clock.return_value += 0.2
@@ -554,6 +673,22 @@ def xr_frame(
             assert webxr._dispatch_binary_message(joy.lcm_encode())
         webxr._publish_button_state(webxr._controllers[Hand.LEFT], webxr._controllers[Hand.RIGHT])
     c._tick_loop._tick()
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_serialized_l3_takes_over_world_trajectory_and_recalibrates(coordinator, webxr, mocker):
+    c, sent, _, native, _ = coordinator
+    reset = mocker.spy(native, "reset")
+    assert c.task_invoke("holosoma", "move_to_world_targets", world_request(c))
+
+    xr_frame(coordinator, webxr, l3=1)
+
+    state = c.task_invoke("holosoma", "status")
+    assert state["reference_mode"] == "three_point"
+    assert state["world_trajectory"] is None
+    assert state["three_point"]["calibrated"]
+    assert sent[-1].kp == pytest.approx(native.native.joint_kp)
+    reset.assert_not_called()
 
 
 def test_webxr_l3_wrist_reach_and_drive_keep_sparse_tracking_and_motor_gains(

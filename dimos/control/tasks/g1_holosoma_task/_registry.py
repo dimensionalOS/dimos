@@ -37,6 +37,8 @@ TASK_EXPOSES = {
         "stop_motion",
         "list_modes",
         "set_mode",
+        "list_reference_frames",
+        "move_to_world_targets",
         "status",
         "list_motion_clips",
         "play_motion_clip",

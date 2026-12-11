@@ -24,7 +24,7 @@ if importlib.util.find_spec("holosoma_inference") is None:
     pytest.skip("Requires dimos[holosoma]", allow_module_level=True)
 
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.control.holosoma.reference import GlobalReference
+from dimos.control.holosoma.reference import GlobalReference, WorldTrajectory
 
 
 @pytest.fixture
@@ -75,3 +75,59 @@ def test_stopping_drive_keeps_calibrated_wrists_and_prescribed_torso(reference):
     np.testing.assert_allclose(held.positions, np.repeat(moving.positions, 5, axis=0))
     np.testing.assert_allclose(held.orientations, np.repeat(moving.orientations, 5, axis=0))
     np.testing.assert_array_equal(reference.local_positions[[4, 5, 1]], targets)
+
+
+def test_world_targets_round_trip_without_reanchoring(reference):
+    position, rotation = reference.position.copy(), reference.rotation.as_quat().copy()
+    targets = np.array([[1.7, 3.2, 1.0], [1.7, 2.8, 1.0], [2, 3, 1.1]])
+    quaternions = Rotation.from_euler("zyx", [[0.3, 0.1, 0.2]] * 3).as_quat(scalar_first=True)
+
+    reference.set_world_three_point(targets, quaternions)
+    held = reference.window(np.zeros(3), [0])
+
+    np.testing.assert_allclose(held.positions[0, [4, 5, 1]], targets, atol=1e-14)
+    np.testing.assert_allclose(held.orientations[0, [4, 5, 1]], quaternions, atol=1e-14)
+    np.testing.assert_array_equal(reference.position, position)
+    np.testing.assert_array_equal(reference.rotation.as_quat(), rotation)
+
+
+def test_world_trajectory_smooth_preview_clamps_and_uses_short_rotation(reference):
+    initial = reference.window(np.zeros(3), [0])
+    positions = initial.positions[0, [4, 5, 1]].copy()
+    positions[0, 0] += 0.2
+    quaternions = initial.orientations[0, [4, 5, 1]].copy()
+    quaternions[0] = -(
+        Rotation.from_quat(quaternions[0], scalar_first=True) * Rotation.from_euler("z", 0.4)
+    ).as_quat(scalar_first=True)
+    trajectory = WorldTrajectory(
+        KeypointPoses(initial.positions[0], initial.orientations[0]), positions, quaternions, 2.0
+    )
+
+    # One lookahead slot is 20 ms: 50 slots is the exact halfway pose.
+    window = trajectory.window(0, [0, 25, 50, 100, 150])
+
+    np.testing.assert_allclose(window.positions[0], initial.positions[0])
+    np.testing.assert_allclose(
+        window.positions[1, 4], initial.positions[0, 4] + [0.020703125, 0, 0]
+    )
+    np.testing.assert_allclose(window.positions[2, 4], initial.positions[0, 4] + [0.1, 0, 0])
+    np.testing.assert_allclose(window.positions[3, [4, 5, 1]], positions)
+    np.testing.assert_allclose(window.positions[4], window.positions[3])
+    relative = Rotation.from_quat(
+        initial.orientations[0, 4], scalar_first=True
+    ).inv() * Rotation.from_quat(window.orientations[2, 4], scalar_first=True)
+    np.testing.assert_allclose(relative.as_rotvec(), [0, 0, 0.2], atol=1e-14)
+    assert trajectory.peak_linear_speed == pytest.approx(0.1875)
+    assert trajectory.peak_angular_speed == pytest.approx(0.375)
+
+
+@pytest.mark.parametrize("duration", [0, -1, float("nan"), float("inf")])
+def test_world_trajectory_rejects_nonpositive_or_unbounded_duration(reference, duration):
+    initial = reference.window(np.zeros(3), [0])
+    with pytest.raises(ValueError, match="duration"):
+        WorldTrajectory(
+            KeypointPoses(initial.positions[0], initial.orientations[0]),
+            initial.positions[0, [4, 5, 1]],
+            initial.orientations[0, [4, 5, 1]],
+            duration,
+        )

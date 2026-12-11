@@ -32,12 +32,13 @@ from dimos.control.holosoma.models import MODEL_DIR, Variant, model_path, setup_
 from dimos.control.holosoma.policy import (
     CONTROL_RATE,
     JOINT_NAMES,
+    KeypointPoses,
     RootState,
     Tracker,
     finite,
     quaternion,
 )
-from dimos.control.holosoma.reference import GlobalReference
+from dimos.control.holosoma.reference import GlobalReference, WorldTrajectory
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
     GyroHistory,
@@ -94,6 +95,8 @@ class HolosomaConfig(BaseConfig):
     max_forward_speed: float = Field(default=0.2, gt=0.0)
     max_lateral_speed: float = Field(default=0.2, gt=0.0)
     max_yaw_speed: float = Field(default=0.25, gt=0.0)
+    world_target_linear_speed: float = Field(default=0.25, gt=0.0)
+    world_target_angular_speed: float = Field(default=1.0, gt=0.0)
 
     @model_validator(mode="after")
     def root_contract(self) -> "HolosomaConfig":
@@ -127,6 +130,10 @@ class G1HolosomaTask(BaseControlTask):
         self.reference: ReferenceMotion | None = None
         self.kinematics: KeypointKinematics | None = None
         self.global_reference: GlobalReference | None = None
+        self.world_trajectory: WorldTrajectory | None = None
+        self.trajectory_started_at = 0.0
+        self.trajectory_elapsed = 0.0
+        self.reference_origin = "robot_fk"
         self.points = ThreePointReference()
         self.tracking_paused = False
         self.command = np.zeros(3)
@@ -212,6 +219,7 @@ class G1HolosomaTask(BaseControlTask):
             self.fault_reason = self.fault_reason or reason
             self.phase = "fault"
             self.command[:] = 0
+            self.world_trajectory = None
 
     def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
         self.latch_fault(f"Whole-body control preempted by {by_task}")
@@ -233,6 +241,8 @@ class G1HolosomaTask(BaseControlTask):
             self.ramp_at = self.started_at = None
             self.reference = None
             self.global_reference = None
+            self.world_trajectory = None
+            self.reference_origin = "robot_fk"
             self.points.reset()
             self.tracking_paused = False
             self.command[:] = 0
@@ -290,6 +300,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.frame = 0
                 self.last_reference_frame = 0
             self.mode = "hold"
+            self.world_trajectory = None
             self.command[:] = 0
             self.command_at = -float("inf")
             self.tracking_paused = False
@@ -345,6 +356,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.global_reference = GlobalReference(
                     local, self.current_root.position, self.current_quat
                 )
+                self.reference_origin = "robot_fk"
             elif self.global_reference is None:
                 self.global_reference = GlobalReference(
                     self.kinematics.local(self.current_q),
@@ -354,6 +366,93 @@ class G1HolosomaTask(BaseControlTask):
             # Mode changes preserve native history and the current wrist target.
             # Only explicit three-point calibration establishes a new target frame.
             self.mode = mode
+            self.world_trajectory = None
+            self.clip_name = None
+            self.command[:] = 0
+            self.command_at = -float("inf")
+            self.tracking_paused = False
+            self.reason = None
+            return True
+
+    def list_reference_frames(self) -> list[str]:
+        """The accepted world frame; callers resolve object-relative poses into it."""
+        with self.lock:
+            return [self.odom.frame_id] if self.odom is not None else []
+
+    def move_to_world_targets(
+        self,
+        left_wrist: list[float],
+        right_wrist: list[float],
+        torso: list[float],
+        frame_id: Annotated[str, ChoicesFrom("list_reference_frames")],
+        duration: float,
+    ) -> bool:
+        """Move a finite reference to prescribed [x,y,z,qw,qx,qy,qz] world poses.
+
+        Uses native three-point inference with smooth lookahead, no IK. Resolve
+        object-relative targets through the existing TF source before calling.
+        Duration completion holds the target; status errors, contacts and task
+        observations must establish physical success. This is a finite task
+        command, like a motion clip, not an expiring headset stream. Stop/mode
+        changes or operator driving interrupt it; faults remain latched.
+        """
+        with self.lock:
+            if self.config.variant == "local":
+                self.reason = "Holosoma Local needs dense references; world targets require Global"
+                return False
+            if self.phase != "control" or self.dry_run or self.fault_reason:
+                self.reason = "Activate live control before setting world targets"
+                return False
+            now = time.perf_counter()
+            if (
+                self.current_root is None
+                or self.kinematics is None
+                or self.odom is None
+                or not self.connection.ready_for_control()
+                or self._root_problem(now) is not None
+            ):
+                self.reason = "Need fresh joint feedback and world pelvis pose"
+                return False
+            if frame_id != self.odom.frame_id:
+                self.reason = f"Resolve world targets into {self.odom.frame_id!r}; got {frame_id!r}"
+                return False
+            targets = finite(
+                np.asarray([left_wrist, right_wrist, torso], dtype=np.float64),
+                (3, 7),
+                "world wrist/torso poses",
+            )
+            reference = self.global_reference
+            if reference is None:
+                reference = GlobalReference(
+                    self.kinematics.local(self.current_q),
+                    self.current_root.position,
+                    self.current_quat,
+                )
+            previous = reference.window(np.zeros(3), [0])
+            trajectory = WorldTrajectory(
+                KeypointPoses(previous.positions[0], previous.orientations[0]),
+                targets[:, :3],
+                targets[:, 3:],
+                duration,
+            )
+            if (
+                trajectory.peak_linear_speed > self.config.world_target_linear_speed
+                or trajectory.peak_angular_speed > self.config.world_target_angular_speed
+            ):
+                minimum = duration * max(
+                    trajectory.peak_linear_speed / self.config.world_target_linear_speed,
+                    trajectory.peak_angular_speed / self.config.world_target_angular_speed,
+                )
+                self.reason = f"World trajectory exceeds reference speed limits; duration must be at least {minimum:.3f} s"
+                return False
+            # Commit only after complete validation. Rejected requests leave
+            # the running reference, history and command ownership untouched.
+            self.global_reference = reference
+            self.world_trajectory = trajectory
+            self.trajectory_started_at = now
+            self.trajectory_elapsed = 0.0
+            self.reference_origin = "world_targets"
+            self.mode = "trajectory"
             self.clip_name = None
             self.command[:] = 0
             self.command_at = -float("inf")
@@ -540,6 +639,7 @@ class G1HolosomaTask(BaseControlTask):
                 return False
             self.reference = reference
             self.global_reference = None
+            self.world_trajectory = None
             self.command[:] = 0
             self.tracking_paused = False
             self.frame = 0
@@ -642,7 +742,21 @@ class G1HolosomaTask(BaseControlTask):
                         self.started_at = state.t_now
                     started = time.perf_counter()
                     sparse, keypoints = None, None
-                    if self.global_reference is not None:
+                    if self.world_trajectory is not None:
+                        assert self.global_reference is not None
+                        assert self.kinematics is not None and root is not None
+                        self.trajectory_elapsed = max(0.0, state.t_now - self.trajectory_started_at)
+                        sparse = self.world_trajectory.window(
+                            self.trajectory_elapsed, self.tracker.native.lookahead_offsets
+                        )
+                        # Save the executed reference, not a future endpoint,
+                        # for Stop, operator takeover or trajectory replacement.
+                        self.global_reference.set_world_three_point(
+                            sparse.positions[0, [4, 5, 1]],
+                            sparse.orientations[0, [4, 5, 1]],
+                        )
+                        keypoints = self.kinematics.world(self.current_q, root.position, quat)
+                    elif self.global_reference is not None:
                         assert self.kinematics is not None and root is not None
                         if self.mode == "three_point" and not self.tracking_paused:
                             if (
@@ -736,6 +850,34 @@ class G1HolosomaTask(BaseControlTask):
 
     def status(self) -> dict[str, Any]:
         with self.lock:
+            world_errors = None
+            if (
+                self.world_trajectory is not None
+                and self.global_reference is not None
+                and self.kinematics is not None
+                and self.current_root is not None
+            ):
+                actual = self.kinematics.world(
+                    self.current_q, self.current_root.position, self.current_quat
+                )
+                desired = self.global_reference.window(np.zeros(3), [0])
+                indices = [4, 5, 1]
+                position_errors = np.linalg.norm(
+                    actual.positions[indices] - desired.positions[0, indices], axis=1
+                )
+                orientation_errors = (
+                    Rotation.from_quat(actual.orientations[indices], scalar_first=True).inv()
+                    * Rotation.from_quat(desired.orientations[0, indices], scalar_first=True)
+                ).magnitude()
+                world_errors = {
+                    name: {"position_m": float(p), "orientation_rad": float(r)}
+                    for name, p, r in zip(
+                        ("left_wrist", "right_wrist", "torso"),
+                        position_errors,
+                        orientation_errors,
+                        strict=True,
+                    )
+                }
             return {
                 "control_state": self.phase,
                 "armed": self.phase == "control",
@@ -753,8 +895,23 @@ class G1HolosomaTask(BaseControlTask):
                 "reference_anchor": self.global_reference.position.tolist()
                 if self.global_reference
                 else None,
-                "torso_reference": "prescribed robot FK at calibration, moved by drive input"
+                "torso_reference": (
+                    "prescribed world-frame task target; not measured body tracking"
+                    if self.reference_origin == "world_targets"
+                    else "prescribed robot FK at calibration, moved by drive input"
+                )
                 if self.global_reference
+                else None,
+                "world_trajectory": {
+                    "frame_id": self.odom.frame_id if self.odom else None,
+                    "duration_s": self.world_trajectory.duration,
+                    "elapsed_s": min(self.trajectory_elapsed, self.world_trajectory.duration),
+                    "reference_state": "holding_endpoint"
+                    if self.trajectory_elapsed >= self.world_trajectory.duration
+                    else "advancing",
+                    "tracking_errors": world_errors,
+                }
+                if self.world_trajectory
                 else None,
                 "command_velocity": self.command.tolist(),
                 "command_limits": [
@@ -785,6 +942,7 @@ class G1HolosomaTask(BaseControlTask):
                     "three_point": self.config.variant != "local",
                     "body_tracking": False,
                     "walk_while_tracking": self.config.variant != "local",
+                    "world_targets": self.config.variant != "local",
                     "root_pose_fallback": False,
                 },
             }

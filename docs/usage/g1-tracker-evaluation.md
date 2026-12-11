@@ -45,6 +45,11 @@ poses without its clip low-pass filter; SONIC uses joint-based encoder mode 0;
 Holosoma uses its dense reference interface. Reference headings and XY origins are
 aligned once at the start. Pelvis-origin world velocity and pelvis-frame gyro are
 sampled from MuJoCo `XBODY`; `BODY` would instead use the offset inertial frame.
+For coordinator-based evaluations, use `State.odometry(...)` to encode this state:
+the native tracker takes **world** linear velocity, but the coordinator's Odometry
+input carries **child-frame** twist. The coordinator rotates that linear velocity
+once before inference. Sending native world velocity directly as the message's
+twist rotates it a second time and invalidates a yawed-motion comparison.
 
 Seeds 0, 1 and 2 add 0.003 rad standard-deviation joint-position noise at reset.
 Before scoring, `DENSE_LIMITS` declares: pelvis height at least 0.45 m, peak joint
@@ -127,3 +132,38 @@ or pose error. An already-authored stack can pass this endpoint criterion withou
 any robot action. A tote-task success grade must additionally establish grasp,
 lift, transport and release from the same episode. Dense-reference benchmarks
 do not yet establish those task stages or physical-headset operation.
+
+## Finite Global world references
+
+The existing Holosoma task exposes `move_to_world_targets` through the coordinator's
+normal `task_invoke` interface. It accepts `left_wrist`, `right_wrist` and `torso`
+as seven-element lists `[x, y, z, qw, qx, qy, qz]`, a `frame_id`, and a positive
+`duration` in seconds. `list_reference_frames` supplies the currently accepted
+odometry frame, also exposed as the RPC's finite frame choice. Resolve any
+object-relative targets into that frame with the existing TF source before
+calling; object poses are not inferred by the policy. The torso is an explicitly
+prescribed task target, never a measured headset/body pose.
+
+The task requires activated live control, fresh joint/root state, and a Global
+checkpoint. Local rejects the command. From its last executed sparse reference
+(or measured FK when entering sparse control), it generates a minimum-jerk position
+interpolation and shortest-path orientation interpolation over the native lookahead.
+The existing policy retains actuator ownership, gains and history. Requested peak
+reference speeds are limited by `world_target_linear_speed` (0.25 m/s) and
+`world_target_angular_speed` (1 rad/s); rejection reports the required duration.
+These are reference-rate bounds, not a collision or dynamic-feasibility guarantee.
+
+This is a finite task action, like a motion clip, rather than a headset stream;
+it continues for its requested duration without inventing headset heartbeat data.
+`stop_motion` freezes the last executed reference. Nonzero operator driving takes
+over through the existing walk mode and carries the held targets. Explicit L3
+tracking recalibrates through the existing three-point path. Invalid requests
+leave the current reference intact; root/feedback faults and emergency stop remain
+latched and suppress motor output. No lease, transport or worker arrangement changes.
+
+Status reports `reference_mode=trajectory`, frame, duration, elapsed time,
+`advancing` or `holding_endpoint`, and actual wrist/torso tracking errors. Time
+completion **does not claim physical arrival or manipulation success**. Qualify
+contact, grasp, lift and placement from the physical observations above. The
+world-reference path is simulation-only with the rest of the Holosoma integration;
+it does not establish hardware or browser/headset acceptance.

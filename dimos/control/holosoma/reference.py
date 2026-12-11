@@ -58,6 +58,15 @@ class GlobalReference:
         self.local_positions[[4, 5, 1]] = pos
         self.local_orientations[[4, 5, 1]] = quat
 
+    def set_world_three_point(self, positions: FloatArray, orientations: FloatArray) -> None:
+        """Set prescribed world-frame wrists/torso without changing the root anchor."""
+        pos, quat = keypoint_arrays(positions, orientations, (3,), "world targets")
+        inverse = self.rotation.inv()
+        self.set_three_point(
+            inverse.apply(pos - self.position),
+            (inverse * Rotation.from_quat(quat, scalar_first=True)).as_quat(scalar_first=True),
+        )
+
     def _project(self, command: FloatArray, duration: float) -> tuple[FloatArray, Rotation]:
         command = finite(command, (3,), "planar velocity")
         if not math.isfinite(duration) or duration < 0:
@@ -82,4 +91,63 @@ class GlobalReference:
             position, rotation = self._project(command, offset / CONTROL_RATE)
             positions.append(rotation.apply(self.local_positions) + position)
             orientations.append((rotation * local_rotation).as_quat(scalar_first=True))
+        return SparseReference("three_point", np.asarray(positions), np.asarray(orientations))
+
+
+class WorldTrajectory:
+    """A finite, smooth world-frame wrist/torso reference, not a motion planner.
+
+    Endpoints are prescribed task poses. Other bodies remain masked by the
+    native three-point contract. Time completion means holding the endpoint;
+    it does not imply the robot reached it or that a grasp succeeded.
+    """
+
+    def __init__(
+        self,
+        initial: KeypointPoses,
+        positions: FloatArray,
+        orientations: FloatArray,
+        duration: float,
+    ) -> None:
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError("World trajectory duration must be finite and positive")
+        start, start_quat = keypoint_arrays(
+            initial.positions, initial.orientations, (6,), "initial world poses"
+        )
+        target, target_quat = keypoint_arrays(positions, orientations, (3,), "world targets")
+        self.duration = duration
+        self.positions = start.copy()
+        self.rotation = Rotation.from_quat(start_quat, scalar_first=True)
+        self.delta = np.zeros_like(start)
+        self.delta[[4, 5, 1]] = target - start[[4, 5, 1]]
+        end_quat = start_quat.copy()
+        end_quat[[4, 5, 1]] = target_quat
+        self.rotvec = (
+            self.rotation.inv() * Rotation.from_quat(end_quat, scalar_first=True)
+        ).as_rotvec()
+
+    @property
+    def peak_linear_speed(self) -> float:
+        return float(np.max(np.linalg.norm(self.delta, axis=1))) * 1.875 / self.duration
+
+    @property
+    def peak_angular_speed(self) -> float:
+        return float(np.max(np.linalg.norm(self.rotvec, axis=1))) * 1.875 / self.duration
+
+    def window(self, elapsed: float, offsets: Sequence[int]) -> SparseReference:
+        """Evaluate the native lookahead, clamped to the initial/final pose."""
+        if not math.isfinite(elapsed):
+            raise ValueError("World trajectory time must be finite")
+        positions, orientations = [], []
+        for offset in offsets:
+            if offset < 0:
+                raise ValueError("World trajectory lookahead must be nonnegative")
+            u = min(1.0, max(0.0, (elapsed + offset / CONTROL_RATE) / self.duration))
+            alpha = u**3 * (10 + u * (-15 + 6 * u))
+            positions.append(self.positions + alpha * self.delta)
+            orientations.append(
+                (self.rotation * Rotation.from_rotvec(alpha * self.rotvec)).as_quat(
+                    scalar_first=True
+                )
+            )
         return SparseReference("three_point", np.asarray(positions), np.asarray(orientations))
