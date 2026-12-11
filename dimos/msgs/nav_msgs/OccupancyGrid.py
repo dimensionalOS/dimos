@@ -19,15 +19,13 @@ from functools import lru_cache
 import time
 from typing import TYPE_CHECKING, BinaryIO
 
-from dimos_lcm.nav_msgs import (
-    MapMetaData,
-    OccupancyGrid as LCMOccupancyGrid,
-)
-from dimos_lcm.std_msgs import Time as LCMTime
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
+from dimos.msgs.raw.nav_msgs.MapMetaData import MapMetaData
+from dimos.msgs.raw.nav_msgs.OccupancyGrid import OccupancyGrid as LCMOccupancyGrid
+from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
 from dimos.types.timestamped import Timestamped
 
 

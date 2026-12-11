@@ -17,15 +17,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from dimos_lcm.vision_msgs import (
-    BoundingBox2D,
-    Detection2D as ROSDetection2D,
-    ObjectHypothesis,
-    ObjectHypothesisWithPose,
-    Point2D,
-    Pose2D,
-)
-
+from dimos.msgs.raw.vision_msgs.BoundingBox2D import BoundingBox2D
+from dimos.msgs.raw.vision_msgs.Detection2D import Detection2D as ROSDetection2D
+from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
+from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
+from dimos.msgs.raw.vision_msgs.Point2D import Point2D
+from dimos.msgs.raw.vision_msgs.Pose2D import Pose2D
 from dimos.msgs.std_msgs.Header import Header
 from dimos.perception.detection.type.detection2d.base import Detection2D
 
@@ -75,6 +72,8 @@ class Detection2DPoint(Detection2D):
     def to_ros_detection2d(self) -> ROSDetection2D:
         """Convert point to ROS Detection2D message (as zero-size bbox at point)."""
         return ROSDetection2D(
+            # Without the length the encoder writes no results.
+            results_length=1,
             header=Header(self.ts, "camera_link"),
             bbox=BoundingBox2D(
                 center=Pose2D(
@@ -87,7 +86,8 @@ class Detection2DPoint(Detection2D):
             results=[
                 ObjectHypothesisWithPose(
                     ObjectHypothesis(
-                        class_id=self.class_id,
+                        # A string on the wire. Readers show it as the label.
+                        class_id=self.name,
                         score=self.confidence,
                     )
                 )

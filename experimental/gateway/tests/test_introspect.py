@@ -371,7 +371,11 @@ def test_targets_apply_launch_globals_before_selecting_blueprint(
     monkeypatch.setattr(
         sys,
         "stdin",
-        StringIO(json.dumps({"simulation": "mujoco", "replay": None, "robot_ips": "192.0.2.2"})),
+        StringIO(
+            json.dumps(
+                {"global": {"simulation": "mujoco", "replay": None, "robot_ips": "192.0.2.2"}}
+            )
+        ),
     )
     emit = mocker.patch.object(introspect, "emit")
 

@@ -1,0 +1,41 @@
+#!/bin/bash
+# The dry-run m20_shadow beside rl_deploy on AOS as reboot-temporary units (see usage below; src/shadow/mod.rs)
+set -euo pipefail
+home=/var/opt/robot/data/m20_shadow
+units=/run/systemd/system
+here="$(cd "$(dirname "$0")" && pwd)"
+case "${1:-status}" in
+install)
+    src="${2:?install DIR}"
+    mkdir -p "$home/bin" "$home/log"
+    install -m 755 "$src/m20_shadow" "$home/bin/m20_shadow"
+    install -m 644 "$src/m20_controller.toml" "$src/shadow.toml" "$home/"
+    install -m 755 "$here/guard.sh" "$home/bin/guard.sh"
+    install -m 644 "$here/m20-shadow.service" "$here/m20-shadow-guard.service" "$units/"
+    systemctl daemon-reload
+    echo "installed into $home; start with: $0 start"
+    ;;
+start)
+    systemctl start m20-shadow m20-shadow-guard
+    sleep 2
+    systemctl --no-pager status m20-shadow | head -12
+    ;;
+stop)
+    systemctl stop m20-shadow-guard m20-shadow
+    ;;
+status)
+    systemctl --no-pager status m20-shadow m20-shadow-guard 2>/dev/null | grep -E "●|Active|Main PID" || true
+    journalctl -u m20-shadow -u m20-shadow-guard -n 8 --no-pager -o cat 2>/dev/null || true
+    du -sh "$home/log" 2>/dev/null || true
+    ;;
+uninstall)
+    systemctl stop m20-shadow-guard m20-shadow 2>/dev/null || true
+    rm -f "$units/m20-shadow.service" "$units/m20-shadow-guard.service"
+    systemctl daemon-reload
+    echo "units removed; logs stay in $home/log"
+    ;;
+*)
+    echo "usage: $0 install DIR | start | stop | status | uninstall" >&2
+    exit 2
+    ;;
+esac
