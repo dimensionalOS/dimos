@@ -1104,6 +1104,28 @@ def test_summarize_excludes_errors_from_judgment_scores() -> None:
     assert summary.pass_rate == pytest.approx(0.5)
 
 
+def test_program_execution_event_has_no_model_usage(tmp_path):
+    builder = TrajectoryBuilder("Place the object", name="program")
+    builder.event("Measured supported placement; evidence in environment artifacts", at=1.0)
+    trajectory = builder.build("answer")
+    event = trajectory.steps[-1]
+    assert event.source == "system"
+    assert event.model_name is event.metrics is event.extra is event.tool_calls is None
+    runner = EvalRunner(out_dir=tmp_path)
+    runner._run_dir = tmp_path
+    case = EvalCase(
+        id="program",
+        inputs="place",
+        environment=ImageFile(path=tmp_path / "x"),
+        grade=lambda _: 1.0,
+    )
+    result = runner._result(case, time.monotonic(), trajectory, score=1.0)
+    assert result.passed
+    assert result.model_turns == result.tool_calls == result.request_attempts == 0
+    assert result.cost_usd == result.prompt_tokens == result.completion_tokens == 0
+    assert result.final_answer == ""
+
+
 def _trajectory_with(command: str, result: str) -> Trajectory:
     builder = TrajectoryBuilder("q", name="t", model="m")
     builder.step(
