@@ -19,6 +19,7 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.vision_msgs.Detection2DArray import Detection2DArray
 from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
+from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
 
 
 @pytest.mark.parametrize(("wire_id", "expected"), [("--17", 0), ("camera-A", 0), ("42", 42)])
@@ -126,3 +127,15 @@ def test_detection2d(detection2d) -> None:
     assert ros_bbox.center.position.y == pytest.approx(center_y, abs=0.001)
     assert ros_bbox.size_x == pytest.approx(width, abs=0.001)
     assert ros_bbox.size_y == pytest.approx(height, abs=0.001)
+
+
+@pytest.mark.self_hosted
+def test_sam_box_includes_the_last_mask_pixel() -> None:
+    image = Image(data=np.zeros((8, 10, 3), dtype=np.uint8), format=ImageFormat.RGB)
+    mask = np.zeros((8, 10), dtype=bool)
+    mask[2:, 9] = True
+
+    detection = Detection2DSeg.from_sam2_result(mask, 7, image)
+
+    assert detection.is_valid()
+    assert detection.cropped_image(padding=0).shape == (6, 1, 3)
