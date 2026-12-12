@@ -1,0 +1,209 @@
+# G1 tote learning-loop experiment, 12 December 2026
+
+**Simulation improvement demonstrated; the complete real-to-sim-to-real goal is
+not complete.** The frozen candidate completed grasp, lift, short carry, placement
+and release in all five reserved simulation trials. The original baseline passed
+none. This is an empty-tote transfer beside a table, using simulator-truth object
+and pelvis observations. It does not establish walking carry, stacking, live
+operator integration, perception or real-robot transfer.
+
+The machine-readable evidence is
+[`g1-tote-learning-loop-20261212.json`](/docs/benchmarks/g1-tote-learning-loop-20261212.json).
+Local recordings, the exported skill, video and the portable evidence archive are
+under `outputs/g1-learning-loop-20261212/`. The video `heldout-10.mp4` renders the
+original recorded states; it does not rerun or rescore the physics.
+
+## Measured result
+
+| Candidate | Development seeds 0–2 | Reserved seeds 10–14 | Falls / drops / interventions |
+|---|---:|---:|---:|
+| Frozen original world-target baseline | 0/3 | 0/5 | 0 / 0 / 0 |
+| Candidate 16, tilted transfer with bounded feedback | 3/3 | 5/5 | 0 / 0 / 0 |
+
+The protocol was declared at 13:33 before search: at most 24 candidates, 60
+simulated seconds per trial, three development seeds and five reserved seeds.
+Sixteen candidate slots were used, including the baseline. Exploration used
+development seed 0. The selected candidate was confirmed on all three development
+seeds, frozen, then evaluated on the reserved seeds. A separately frozen baseline
+control session used the same reserved conditions and evaluator hashes. There was
+no candidate tuning after the reserved evaluation.
+
+The physical gates require sustained bilateral opposed-finger contact, at least
+5 cm clearance of the tote's lowest collision point for 0.5 s without table
+support, at least 15 cm horizontal transport while held, and a released placement
+within 3 cm per axis and 0.15 rad, stable for one second. A fall, drop, excessive
+joint speed, missing observations or task timeout fails the trial. Time-based
+program completion alone is not success.
+
+The winner's reserved trials took 42.52–47.72 simulated seconds. Their maximum
+unsupported clearance was 5.9–9.0 cm and supported horizontal transport was
+18.0–23.2 cm. The original baseline never established sustained bilateral grasp.
+All 16 formal trials, five later sensitivity probes and 17 exploratory result
+records are indexed, including the invalid changed-spawn attempt. Separate logs
+retain infrastructure failures and retries. Exploratory driver versions were
+hashed, but not every old source snapshot was retained; formal trials use
+committed source and immutable candidate snapshots.
+
+## What improved
+
+The agent changed the task's reference program, not policy weights or physics.
+The initial geometry assumed the wrong effective finger contact location. Actual
+Dex1 contact surfaces extend roughly 11.9–18.5 cm from the wrist; the tote's
+collision height is 20 cm. The original one-second close plus half-second settle
+also ended before the rate-limited gripper could traverse its full range, which
+takes at least 1.63 s at the configured speed.
+
+Corrected wrist placement and two-second closure established a grasp, but a
+straight upward lift reached the wrist pitch limit. The retained program tilts
+the empty tote by 25 degrees while raising its geometric centre by 17 cm, then
+restores its original orientation for placement. Bounded feedback after settling
+corrects wrist bias at lowering, carrying and placing. Candidate 13 lifted and
+placed but transported only 11.6 cm; candidate 14 carried far enough but missed
+placement. Candidate 15 added placement feedback and became formal candidate 16.
+A scheduling defect that cut short a late correction was fixed and regression
+tested before the formal source freeze.
+
+## Sensitivity, separate from acceptance
+
+The frozen candidate was challenged on development seed 0 without retuning:
+
+| Tote mass | Effective sliding grip friction | Outcome |
+|---:|---:|---|
+| 0.85 kg | 0.5 | Complete workflow |
+| 0.85 kg | 0.2 | Grasp recorded, no sustained lift |
+| 1.275 kg | 1.0 | Complete workflow |
+| 1.7 kg | 1.0 | Complete workflow |
+| 1.275 kg | 0.5 | Only 3.45 cm clearance, failed lift |
+
+These are assumed-property probes, not measured real calibration or additional
+reserved successes. Mass changes scale the same rigid body's inertia; they do
+not validate movable contents. The nominal tote material has sliding friction
+0.38, while the finger material has 1.0. Equal-priority contact in the evaluated
+MuJoCo configuration uses the larger value. Both contact surfaces were therefore
+lowered in the friction probes. Changing only the tote would not test low-friction
+gripping. This is consistent with the default contact mixing rule in the
+[MuJoCo documentation](https://mujoco.readthedocs.io/en/stable/modeling.html#contact-parameters).
+
+The practical implication is that visually reconstructing the room is
+insufficient. Gripper contact surfaces, force limits, tote mass and contact
+friction need independent measurement before claiming transfer readiness.
+
+## Architecture and contribution ownership
+
+The experiment uses the existing sim2 hardware composition, G1 motor coordinator,
+Holosoma Global sparse world-target interface, Dex1 simulated hardware driver,
+EvalRunner and mem2. The new `ToteProgram` only generates bounded wrist/torso
+references and gripper openings. It cannot reset the plant, change weights or
+gains, or change the evaluator. The isolated subject advances the physics clock
+and uses synchronous local transports; this is explicitly separate from the live
+worker and operator-input acceptance path. No runtime core, Zenoh, worker or
+renderer source changed in this goal.
+
+The experiment reused the team's autoresearch `Session`, `CommandEvaluator`,
+budget, candidate snapshots, freeze and skill export APIs from
+[PR #5513](https://github.com/dimensionalOS/dimos/pull/5513), pinned at
+`c1581e189f`. That feature runs in its own Python environment and invokes the G1
+evaluator environment through the JSON command protocol. It is an explicit
+temporary feature dependency, not a copied learning framework.
+
+The following contributions are independently reviewable against `main`:
+
+- [DimOS #5798](https://github.com/dimensionalOS/dimos/pull/5798): command-protocol
+  bridge to existing eval suites; eight focused tests include real subprocess
+  stdout isolation and development/reserved selection.
+- [DimOS #5799](https://github.com/dimensionalOS/dimos/pull/5799): physical grasp,
+  lift, transport and released-placement grading; 41 focused tests, including
+  actual MuJoCo contact observations and mem2 integration, plus targeted mypy.
+  This extraction includes later malformed-threshold validation; the frozen
+  experiment still names its original exact source hashes.
+- [Spatial Desktop #6](https://github.com/Nabla7/dim-spatial-desktop/pull/6):
+  read-only experiment inspection and export in Stats. Four Deno tests, the
+  Stats drawing/interaction regression, type checks, app manifest/start checks
+  and Nix packaging pass. The main-based PR excludes native visionOS changes.
+
+The G1-specific program, scenario and sensitivity suite are on
+`pim/feat/g1-tote-learning-loop`, above the existing tracker integration history.
+That branch remains an integration checkpoint, not a claim that the inherited
+whole stack is ready to merge. Existing unrelated dirty work was preserved.
+
+Holosoma is a declared, pinned dependency on `Nabla7/holosoma` revision
+`d23af9b89225f1d99ab758ba571a638b12dc6ae7`. Its native sparse interface and macOS
+packaging are existing contributions in upstream
+[PR #348](https://github.com/amazon-far/holosoma/pull/348) and
+[PR #347](https://github.com/amazon-far/holosoma/pull/347), respectively. They are
+not yet a merged upstream package. No Holosoma source changed during this goal.
+The released GlobalMocap checkpoint SHA-256 is
+`b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14`.
+
+## Reproduction and asset boundary
+
+Formal evaluations used DimOS revision `0e59ed807c308062881e0b26744eb0abd89682c1`.
+The benchmark records hashes of the evaluator, protocol, reference generator,
+driver, composed scene and compiled model. The exported simulation skill is
+`skills/g1-empty-tote-transfer-sim-v1/` inside the evidence directory. Its candidate
+SHA-256 is `5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2`.
+
+With that revision and its declared dependencies and assets installed, normal
+`dimos evals run` uses suite `dimos.evals.suites.g1_tote`, subject
+`dimos.evals.agents.g1_tote`, and `--set candidate=` pointing to either the
+baseline or tilted-transfer JSON in `dimos/evals/suites/g1_tote_candidates/`.
+The command adapter supports one declared split/index per trial. These published
+seeds can reproduce the result; a new optimization must reserve new conditions.
+
+Current scene loading still depends on the integration checkout's cached
+`kitchen_living_usd` asset. The existing source wheel is version 0.2.0, SHA-256
+`7963271df5646ec5f241556fb23ca1bc1214aed652fbe95010a7c4c7d412dd25`.
+The old loader retains the `LfsPath` name, but no new Git LFS assets were added.
+Scene-source ownership and clean asset retrieval through the team's S3 migration
+remain unfinished. The evidence archive preserves compiled model snapshots and
+recordings; it does not substitute for reproducible source asset publication.
+
+The formal offline evaluations ran without a native-library override. The live
+blueprint still uses the pre-existing `native-diagnostic` directory for
+Point-LIO and voxel-ray-tracing libraries. It contains no Holosoma replacement,
+but that live launch is not a clean-package deployment verification.
+
+## Remaining work for the real-to-sim-to-real goal
+
+**Live execution is an engineering gap, independent of hardware availability.**
+The current finite world-target RPC interrupts on stop, mode change or driving,
+but it does not give a multi-step program one ownership contract over the body
+references and both grippers. A blind client loop could submit the next segment
+after an operator interruption. Extend the existing coordinator/task contracts
+with an execution identity, cancellation state and shared actuator ownership;
+do not hide that gap behind another daemon or robot blueprint. Reuse the current
+typed hardware connections and high-level task patterns. Validate cancellation
+at the Desktop/headset input boundary, including interruption between segments,
+stale observations, recording bindings and the shared emergency stop.
+
+**Observation qualification is also unfinished.** The GlobalMocap model requires
+world pelvis pose and velocity. This run supplied simulator truth. The existing
+Point-LIO Global configuration is explicitly restricted to simulation
+qualification with a truth-based initial alignment. It is not a qualified
+real-world localization path. The tote pose likewise came from simulation;
+camera-based object localization has not been exercised for this skill.
+
+**No current workspace reconstruction or real trial was completed.** No new
+tote-workspace capture was supplied during this run. The saved robot SSH address
+timed out and Tailscale was stopped on the Mac at the read-only access check.
+The historical Shenzhen office reconstruction is reusable prior work, but is
+not evidence of the current task layout. Consequently the real success rate
+and transfer gap are unmeasured, not zero.
+
+For the next capture, preserve calibrated camera frames and timestamps,
+intrinsics, wrist/head extrinsics and distortion, joint states, IMU and the
+localization stream in mem2. Include views around the tote handles and table,
+a measured scale reference, tote and handle dimensions, table height, mass,
+gripper-pad condition and force/position calibration. Video can constrain
+geometry and appearance; it does not identify mass or friction by itself.
+Record each reconstructed property as measured, estimated or unknown with its
+evidence. Compare camera reprojections and collision clearances before running
+the frozen program, then evaluate plausible uncertain-property variations.
+Keep evidence-driven calibration separate from task changes and reserve new
+cases for any subsequent improvement cycle.
+
+The live Global blueprint was left as a separate hold session with all three
+cameras. The tote skill has not been run there. Browser inspection briefly
+started an idle episode through a keyboard-focus mistake; it was stopped and
+saved in `session_g1_sonic_20261212_134422.db`, outside task metrics. No real robot
+commands were sent by this goal.

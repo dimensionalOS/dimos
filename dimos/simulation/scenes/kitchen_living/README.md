@@ -11,10 +11,16 @@ operator-control streams. The office remains the default. The apartment's TF
 root is `apartment`; its `main` floor spawn determines robot attachment and
 the mapping world frame. This is a scene choice, not another robot blueprint.
 
-The ready-to-load USD and textures are distributed through DimOS's normal
-`data/.lfs/kitchen_living_usd.tar.gz` asset mechanism. Runtime needs no sibling
-checkout, wheel installation, Blender, or absolute path into `outputs`.
-The archive preserves the authored `dimos-kitchen-living-scene` 0.2.0 geometry,
+The current integration checkout resolves the ready-to-load USD and textures
+from an existing cached archive named `kitchen_living_usd.tar.gz`. Its loader
+still has the legacy `LfsPath` name. DimOS has moved asset distribution to S3;
+do not add or publish new Git LFS assets. Publication and clean installation of
+this scene through the team's S3 migration remain unverified. A cached local
+run does not establish that a fresh checkout can obtain the asset.
+
+Once the asset is installed, runtime needs no sibling checkout, Blender or
+absolute path into `outputs`. The archive preserves the authored
+`dimos-kitchen-living-scene` 0.2.0 geometry,
 physics and license/asset lock. `prepare.py` externalizes mesh arrays into
 referenced USD files and stamps content hashes, as required by sim2's existing
 hardware-file contract. It compares all composed properties before and after
@@ -25,7 +31,7 @@ records the source wheel hash and conversion checks. The source wheel SHA-256 is
 Rebuild the runtime archive from that pinned source package:
 
 ```bash
-python -m dimos.simulation.scenes.kitchen_living.prepare /path/to/dimos_kitchen_living_scene-0.2.0-py3-none-any.whl data/.lfs/kitchen_living_usd.tar.gz
+python -m dimos.simulation.scenes.kitchen_living.prepare /path/to/dimos_kitchen_living_scene-0.2.0-py3-none-any.whl /tmp/kitchen_living_usd.tar.gz
 ```
 
 The 8 by 6 metre room contains four independent dynamic totes, eight loose

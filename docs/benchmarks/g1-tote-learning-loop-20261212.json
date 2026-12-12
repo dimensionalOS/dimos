@@ -1,0 +1,1506 @@
+{
+  "schema_version": 1,
+  "objective_status": "partial: simulation improvement demonstrated; real reconstruction, observation qualification and transfer not completed",
+  "frozen_dimos_revision": "0e59ed807c308062881e0b26744eb0abd89682c1",
+  "autoresearch_revision": "c1581e189f",
+  "holosoma_revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+  "holosoma_repository": "Nabla7/holosoma; upstream PRs 347 and 348 remain open",
+  "sensitivity_source_revision": "10ea4b9d08",
+  "frozen_evaluator_sources": {
+    "dimos/evals/autoresearch.py": "4010d52470690fa3e41e77006966f503957a64ac12abc34bfae21030d643521d",
+    "dimos/evals/agents/g1_tote.py": "c4409833d51ae9dcedc5ffc133ac0b325914e74003e8ef9406de09ab1802c44a",
+    "dimos/evals/environments/g1_tote.py": "a751dee9d83ddb038e1e6da6f9e97ba00aa7260d67740f226700fb996769a46a",
+    "dimos/evals/environments/lib/tote.py": "f3f6d59f296c6280483d6b9e3a0f6ed8ee93dd250ab7923dca868182679d2882",
+    "dimos/evals/environments/lib/placement.py": "30896e7c4ba74cab9248bdee80f3a9700af689891c74735351b0afa1689dee8d",
+    "dimos/evals/environments/lib/g1_plant.py": "430d9d6ff32f71b8e5fc6b639e767538404cf1e612cbc33e05fb58504fbf6173",
+    "dimos/evals/suites/g1_tote.py": "5f56c842ba46f706ced3e2541f787b8e9e433e50d4ca9fd46fad6d50a515ba1d",
+    "dimos/evals/suites/g1_tote_protocol.json": "c1f8421801366e4c8bc739845dabf3de674ede5783f54110aebc709042510040",
+    "dimos/robot/unitree/g1/tote_program.py": "951f2c798b7127091ab774d363593d88fbbeeae0287ae0606623177cdd68e584",
+    "dimos/control/holosoma/reference.py": "9687daa2891e9899c296094e4c06ad031899fb8545878683eb8d28d2e5706835",
+    "dimos/control/holosoma/policy.py": "5f72f3015a91943a7e27f9645e44e3c72905733d0423d796c941ededaabf3835",
+    "dimos/control/tasks/g1_holosoma_task/g1_holosoma_task.py": "628c6e76c37a90bcdfdc9414d862cdb8abdd829edb34eac182ebd5390bd9c28d",
+    "dimos/hardware/end_effectors/unitree/dex1/sim.py": "c4f61940b7c1e2566846070ab6eec62baf99b492c3ea9952e7c3002a4765100c",
+    "dimos/hardware/end_effectors/unitree/dex1/base.py": "708007fa148b4757894c8aac5a3f394ef5e6b7c1687c393121ae96690af439ba"
+  },
+  "protocol": {
+    "version": 1,
+    "declared_before_search": "2026-12-12T13:33:23+08:00",
+    "task": "Grasp tote_sand, lift clear of support, transport at least 0.15m, place on declared destination or stack, release and remain stable",
+    "controller": "holosoma_global_mocap",
+    "training_seeds": [
+      0,
+      1,
+      2
+    ],
+    "heldout_seeds": [
+      10,
+      11,
+      12,
+      13,
+      14
+    ],
+    "maximum_candidates": 24,
+    "maximum_simulated_seconds_per_trial": 60,
+    "initial_joint_noise_rad": 0.003,
+    "object_xy_noise_m": 0.01,
+    "object_yaw_noise_rad": 0.035,
+    "lift_clearance_m": 0.05,
+    "lift_dwell_s": 0.5,
+    "transport_distance_m": 0.15,
+    "placement_position_tolerance_m": 0.03,
+    "placement_angle_tolerance_rad": 0.15,
+    "placement_linear_speed_m_s": 0.02,
+    "placement_angular_speed_rad_s": 0.1,
+    "release_dwell_s": 1.0,
+    "support_force_max_during_lift_n": 0.5,
+    "gripper_contact_force_max_after_release_n": 0.5,
+    "pelvis_height_min_m": 0.45,
+    "joint_velocity_max_rad_s": 35.0,
+    "acceptance": "At least 4/5 heldout complete workflows, zero falls, no interventions, and improvement over the frozen baseline. Intermediate-stage progress is reported separately and is not full task acceptance.",
+    "allowed_candidate_changes": [
+      "grasp/reference poses",
+      "trajectory waypoints",
+      "timing",
+      "bounded feedback",
+      "task logic",
+      "retry strategy"
+    ],
+    "fixed": [
+      "task criteria",
+      "heldout cases",
+      "physics/collision geometry",
+      "model weights",
+      "trained gains",
+      "actuator limits"
+    ],
+    "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending"
+  },
+  "candidate_slots_used": 16,
+  "selected_candidate": 16,
+  "selected_candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+  "summary": {
+    "baseline_dev": [
+      0,
+      3
+    ],
+    "winner_dev": [
+      3,
+      3
+    ],
+    "baseline_heldout": [
+      0,
+      5
+    ],
+    "winner_heldout": [
+      5,
+      5
+    ],
+    "formal_falls": 0,
+    "formal_drops": 0,
+    "formal_interventions": 0,
+    "post_selection_sensitivity": [
+      3,
+      5
+    ]
+  },
+  "scope": {
+    "object": "empty authored 0.85 kg tote, 0.4 x 0.3 x 0.2 m",
+    "workflow": "short supported transfer beside table, then stable released placement",
+    "not_demonstrated": [
+      "walking carry",
+      "stacking",
+      "contents retention",
+      "live worker execution of the skill",
+      "perception/localization-driven execution",
+      "current real-workspace reconstruction",
+      "real-robot task trials"
+    ],
+    "observations": "simulator truth for initial tote and pelvis, plus simulated joint feedback",
+    "timing": "isolated manual physics clock; not a wall-time or operator interaction qualification",
+    "training": "no policy weight learning; changes are reference geometry, timing and bounded wrist feedback",
+    "exploration_provenance": "configurations, logs, recordings and source digests retained; not all exploratory driver source snapshots were preserved"
+  },
+  "exploratory_trials": [
+    {
+      "result_file": "baseline-world-seed-0.json",
+      "label": "baseline-world",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/baseline.json",
+      "candidate_sha256": "938123417fad3952ae865d6799d813ec4ae9777f719c48e43777903c607e960a",
+      "failure": null,
+      "frames": 1700,
+      "final_phase": "settle",
+      "max_lift_m": 0.0005005327741607335,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-o5ngk431/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-o5ngk431/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-o5ngk431/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-o5ngk431/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-01-seed-0.json",
+      "label": "candidate-01",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-01.json",
+      "candidate_sha256": "760714646549ae72bf9132ca6b5ccf738862a88c97af5d21f31b43b50ee3f5a5",
+      "failure": null,
+      "frames": 1700,
+      "final_phase": "settle",
+      "max_lift_m": 0.0414324325820673,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1v9q3ez1/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1v9q3ez1/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1v9q3ez1/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1v9q3ez1/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-02-seed-0.json",
+      "label": "candidate-02",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-02.json",
+      "candidate_sha256": "b1a57bcb8c2f222188b39cd2046fc859019ceaf6e75cf73c7ba62a34a8a3ee4a",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "frames": 816,
+      "final_phase": "reach",
+      "max_lift_m": 1.609823385706477e-14,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-pt6vp87a/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-pt6vp87a/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-pt6vp87a/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-pt6vp87a/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-03-seed-0.json",
+      "label": "candidate-03",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-03.json",
+      "candidate_sha256": "b64087262887ea0506f6f2cfa1d14ae72bfa72bf01c603d2f40e9ff8b8b4a498",
+      "failure": null,
+      "frames": 1700,
+      "final_phase": "settle",
+      "max_lift_m": 0.00966118625276391,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-xizxkp4y/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-xizxkp4y/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-xizxkp4y/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-xizxkp4y/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-04-seed-0.json",
+      "label": "candidate-04",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-04.json",
+      "candidate_sha256": "973f64169c2b650eed0ca48bab10bba53efdbc877f9781f51d7517aeeaf733e2",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "frames": 1141,
+      "final_phase": "lift",
+      "max_lift_m": 0.0163174228090619,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-v3_9o6x0/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-v3_9o6x0/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-v3_9o6x0/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-v3_9o6x0/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-05-seed-0.json",
+      "label": "candidate-05",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-05.json",
+      "candidate_sha256": "5705a944da1677d3b92915a5a5eaa82cf659f4fe8979eb37e2eb96bef754d1d0",
+      "failure": null,
+      "frames": 1800,
+      "final_phase": "settle",
+      "max_lift_m": 0.004172380605108494,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-hrcw__gx/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-hrcw__gx/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-hrcw__gx/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-hrcw__gx/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-06-seed-0.json",
+      "label": "candidate-06",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-06.json",
+      "candidate_sha256": "11c548479d0b62d92ccbbe007de3e6d090a3e2f7a95db71c3b1e2279babc51fa",
+      "failure": "World trajectory exceeds reference speed limits; duration must be at least 5.617 s",
+      "frames": 50,
+      "final_phase": "prepare",
+      "max_lift_m": 0,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1ejfu_o4/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1ejfu_o4/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1ejfu_o4/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-1ejfu_o4/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-07-seed-0.json",
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 8.274492202531292e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "label": "candidate-07",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-07.json",
+      "candidate_sha256": "220e5e1f06e259a7edc631b7cccb28f1a0185e84de05f261c9598c54f4860dfc",
+      "failure": null,
+      "frames": 1800,
+      "final_phase": "settle",
+      "max_lift_m": 2.1538326677728037e-14,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-8cc1t326/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-8cc1t326/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-8cc1t326/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-8cc1t326/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-08-seed-0.json",
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 8.275602425555917e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "label": "candidate-08",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-08.json",
+      "candidate_sha256": "20afb2c02d95524dd93564db2164fa9c879d0738105411c232c7f06a8ee30ca1",
+      "failure": null,
+      "frames": 1900,
+      "final_phase": "settle",
+      "max_lift_m": 1.2483439274180164e-05,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-sx_d3d89/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-sx_d3d89/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-sx_d3d89/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-sx_d3d89/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-10-seed-0.json",
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": true,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.0001860126959962738,
+        "maximum_supported_transport": 0.0
+      },
+      "label": "candidate-10",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-10.json",
+      "candidate_sha256": "84a462d0cda47b22a2cb6d8be9fa7a998eadadf7bd98dfc2ba8d891328533606",
+      "failure": null,
+      "frames": 1900,
+      "final_phase": "settle",
+      "max_lift_m": 0.04706282418683516,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-7pm3p3_l/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-7pm3p3_l/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-7pm3p3_l/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-7pm3p3_l/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-11-seed-0.json",
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.026011001697370473,
+        "maximum_supported_transport": 0.0
+      },
+      "label": "candidate-11",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-11.json",
+      "candidate_sha256": "2e0a975c49a3fa866ce0486f3068e97bfd1080376a9e0bdb8e5d79239b716f16",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "frames": 1241,
+      "final_phase": "lift",
+      "max_lift_m": 0.06186945240667796,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-72bt_7pv/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-72bt_7pv/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-72bt_7pv/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-72bt_7pv/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-12-seed-0.json",
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 8.274492202531292e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "label": "candidate-12",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-12.json",
+      "candidate_sha256": "44af6dc5306a2a2c91831e7aab6406f90f81391d7ba8e84db2ebe241e9b96acd",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "frames": 791,
+      "final_phase": "lower",
+      "max_lift_m": 1.609823385706477e-14,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-rt5d3tgs/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-rt5d3tgs/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-rt5d3tgs/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-rt5d3tgs/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-13-seed-0.json",
+      "physical_result": {
+        "success": false,
+        "reason": "no supported transport to the required distance",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": true,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.05851022389299121,
+        "maximum_supported_transport": 0.11563024506817418
+      },
+      "label": "candidate-13",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-13.json",
+      "candidate_sha256": "c3bed97cb5c5d54e07ac5b48dc50b105d51bb4732bc3025e4eaa33507946f9d1",
+      "failure": null,
+      "frames": 1900,
+      "final_phase": "settle",
+      "max_lift_m": 0.10328419396587873,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-r2u80wwm/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-r2u80wwm/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-r2u80wwm/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-r2u80wwm/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-14-seed-0.json",
+      "physical_result": {
+        "success": false,
+        "reason": "object outside placement tolerance",
+        "grasp": true,
+        "lift": true,
+        "transport": true,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.07793115175620535,
+        "maximum_supported_transport": 0.23532021714299198
+      },
+      "label": "candidate-14",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-14.json",
+      "candidate_sha256": "e01fc037b229b6ba4ca64d0d1a13d0941004582d22091bb6dafb13b8697746be",
+      "failure": null,
+      "frames": 1950,
+      "final_phase": "settle",
+      "max_lift_m": 0.12755928400992245,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-lwjqdwhb/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-lwjqdwhb/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-lwjqdwhb/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-lwjqdwhb/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-15-seed-0.json",
+      "physical_result": {
+        "success": true,
+        "reason": "completed grasp, lift, transport and released placement",
+        "grasp": true,
+        "lift": true,
+        "transport": true,
+        "released_placement": true,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.07793115175620535,
+        "maximum_supported_transport": 0.23532021714299198
+      },
+      "label": "candidate-15",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-15.json",
+      "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+      "failure": null,
+      "frames": 2100,
+      "final_phase": "settle",
+      "max_lift_m": 0.12755928400992245,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-ecehrzu4/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-ecehrzu4/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-ecehrzu4/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-ecehrzu4/metrics.json"
+      }
+    },
+    {
+      "result_file": "candidate-15-timing-fixed-seed-0.json",
+      "physical_result": {
+        "success": true,
+        "reason": "completed grasp, lift, transport and released placement",
+        "grasp": true,
+        "lift": true,
+        "transport": true,
+        "released_placement": true,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.07858389486892714,
+        "maximum_supported_transport": 0.23574103844042812
+      },
+      "label": "candidate-15-timing-fixed",
+      "seed": 0,
+      "candidate": "outputs/g1-learning-loop-20261212/candidate-15.json",
+      "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+      "failure": null,
+      "frames": 2191,
+      "final_phase": "settle",
+      "max_lift_m": 0.12835078123069932,
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-trsjkpig/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-trsjkpig/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-trsjkpig/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-trsjkpig/metrics.json"
+      }
+    },
+    {
+      "label": "candidate-09",
+      "seed": 0,
+      "failure": "Invalid changed spawn collided/oversped; root-velocity assertion aborted the driver before a result file. Excluded from fair comparisons, retained as an unsuccessful exploration.",
+      "result_file": null,
+      "log": "candidate-09.log",
+      "artifacts": {
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-yuyq85n1/manifest.json",
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-yuyq85n1/recording.db",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-yuyq85n1/plant.mjb"
+      }
+    }
+  ],
+  "logs": [
+    {
+      "path": "baseline-current.log",
+      "bytes": 76633,
+      "sha256": "5c2671d3474f1a68f6712e5f15a68cde28fde4844c040c13dbc850bd1a338644"
+    },
+    {
+      "path": "baseline-heldout.log",
+      "bytes": 11446,
+      "sha256": "85d66fe445acbbb3e12b1362f22b0c37fbc86b8e8696e28f5f88983b5ead142b"
+    },
+    {
+      "path": "baseline-world-retry.log",
+      "bytes": 80318,
+      "sha256": "e8bc60926ca85e20cf35dca4e9e478e8fd1b3a3c7db75bf938c65b1f853de406"
+    },
+    {
+      "path": "baseline-world.log",
+      "bytes": 71805,
+      "sha256": "44ebe18d1defdee7cf86b7508604a283a3346b248864f6de3e7d9ade3dff9e2d"
+    },
+    {
+      "path": "candidate-01.log",
+      "bytes": 80334,
+      "sha256": "4bf042da1c532b2c775bb69cd65b966f4c19c893c96a03ec5287e0f5ca43d1bb"
+    },
+    {
+      "path": "candidate-02.log",
+      "bytes": 75953,
+      "sha256": "3557419bebffd3e06b040a36c81c4639dfb8042f40bf21e5969375325e356bbc"
+    },
+    {
+      "path": "candidate-03-retry.log",
+      "bytes": 80335,
+      "sha256": "42177e8dcd14e68a562ea305fa5bfa657155587c6ceace568eea16239c863f18"
+    },
+    {
+      "path": "candidate-03.log",
+      "bytes": 1079,
+      "sha256": "5dfe5013ca15ad51d9e6d0f58e21386ed79428b7e57453a64620fed8a81f0c4f"
+    },
+    {
+      "path": "candidate-04.log",
+      "bytes": 77524,
+      "sha256": "0e268101c17d09972f3d940e7343616edb0a5a9f32e5b81ecf39051cdfd63480"
+    },
+    {
+      "path": "candidate-05.log",
+      "bytes": 80871,
+      "sha256": "061544be7aecb07ea475d8c5525736dcd0e1a2df786f63e1381ec4307f96a924"
+    },
+    {
+      "path": "candidate-06.log",
+      "bytes": 71773,
+      "sha256": "ddc0c005e41c45c3f9fdd2bea0b6a7a3bc4afb996691bae4c8922e32841714a2"
+    },
+    {
+      "path": "candidate-07-retry.log",
+      "bytes": 81195,
+      "sha256": "db4b69e38293c44e08f2bb239d04d18f6e7025d21f288750d481154e8a6007b8"
+    },
+    {
+      "path": "candidate-07.log",
+      "bytes": 72054,
+      "sha256": "314c14f017ce33c24eabf258718c3c3e900728ece16454b02569a84a1b3c8f60"
+    },
+    {
+      "path": "candidate-08.log",
+      "bytes": 81672,
+      "sha256": "0f91d16b628510f82b8adf5521cb85bc5b7d35065af9651c2f5cf2977ad3f81c"
+    },
+    {
+      "path": "candidate-09.log",
+      "bytes": 73175,
+      "sha256": "35e64d16af5423bb30d708fb6fc1ba978829856708d6f10f771e9ab8c6de98b3"
+    },
+    {
+      "path": "candidate-10.log",
+      "bytes": 81713,
+      "sha256": "1e5dffa2517e4bade0fba96d8a22e64b91a1d440163e73e8229e928b98ea8438"
+    },
+    {
+      "path": "candidate-11.log",
+      "bytes": 78326,
+      "sha256": "624a357db8d4a813159a8b65a6ac347b896cc7aeba71e0d3ec0a158a69ef383a"
+    },
+    {
+      "path": "candidate-12.log",
+      "bytes": 75953,
+      "sha256": "f15168a945b2ce611a54c3d5e978c7057c4e6d6288d414421c309fab9ff15f93"
+    },
+    {
+      "path": "candidate-13.log",
+      "bytes": 81744,
+      "sha256": "da4346e244117f87edd2c9a316b06893e8bfbdaa7cb8b8d9e81d80ce72b280cc"
+    },
+    {
+      "path": "candidate-14.log",
+      "bytes": 81977,
+      "sha256": "9fcc200da464e820e2a46d0ab17747cf1b063ae0f6917d1fd43c5fe5bfb1b143"
+    },
+    {
+      "path": "candidate-15-timing-fixed.log",
+      "bytes": 83336,
+      "sha256": "2ef6099d077931b9ef048ec4de18cb6862e09d022af29eb0c93fb3415fefbfb5"
+    },
+    {
+      "path": "candidate-15.log",
+      "bytes": 82790,
+      "sha256": "f834bfeb2935a2b628e79f8bf26b33db856e8280095c2abdc0ac7fa66880c9b8"
+    },
+    {
+      "path": "formal-qualification.log",
+      "bytes": 72833,
+      "sha256": "925eb013ba1062ff6dd6bea686a948deee92071f4de7ede2372db03f3752f26c"
+    },
+    {
+      "path": "pose-feasibility.log",
+      "bytes": 1908,
+      "sha256": "365861ff0e7e220d43a0890d713a30266c203ab0748b2887d8f776f2d2397433"
+    },
+    {
+      "path": "pose-grid-retry.log",
+      "bytes": 17049,
+      "sha256": "9caad37c37915fa8b958cc8fd3d5e56e5b97ddd9b562e261998327052860f3d3"
+    },
+    {
+      "path": "pose-grid.log",
+      "bytes": 966,
+      "sha256": "dbb64e2917ec82065ef9b0c559b06218d75ca941b31f0148635ea86c9053318d"
+    },
+    {
+      "path": "render-evidence.log",
+      "bytes": 8854,
+      "sha256": "de48dfa3b786053bc4a8dfbc003472fa021162928d7617571fbba5dd8835edd9"
+    },
+    {
+      "path": "review-04-retry.log",
+      "bytes": 13057,
+      "sha256": "dd5a198f9de9d88e26896c5ea3717d9cfc0b1e416d361ed409c52c88c9c080dd"
+    },
+    {
+      "path": "review-04.log",
+      "bytes": 424,
+      "sha256": "ca59718923bc3b170fd830706a47f93868efd88b66356a388ba3e77a04befc90"
+    },
+    {
+      "path": "sensitivity.log",
+      "bytes": 165401,
+      "sha256": "778ee30972249a7fc59b5b491dbf47d750276df2f7a6740b5314d27d8516e817"
+    },
+    {
+      "path": "session-baseline.log",
+      "bytes": 6750,
+      "sha256": "938ba5bfc905ea3150183b531f0facdaee136920f85adf9cd469da9cd5dcc6aa"
+    },
+    {
+      "path": "session-candidate16.log",
+      "bytes": 6836,
+      "sha256": "fb1eff3cbf34422b1102ecc4df782b019a36b12b777f21db2892a2351576b457"
+    },
+    {
+      "path": "session-heldout.log",
+      "bytes": 18271,
+      "sha256": "b019d84a9183640cc82344e8c4528fb12c97aa3d81ba80e9cf71d7270a99803b"
+    }
+  ],
+  "review": {
+    "eval_bridge_pr": "https://github.com/dimensionalOS/dimos/pull/5798",
+    "physical_grading_pr": "https://github.com/dimensionalOS/dimos/pull/5799",
+    "spatial_pr": "https://github.com/Nabla7/dim-spatial-desktop/pull/6",
+    "integration_branch": "pim/feat/g1-tote-learning-loop",
+    "scene_asset_publication": "pending official S3 distribution verification; no new Git LFS assets"
+  },
+  "plant_and_versions": {
+    "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+    "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+    "controller_sha256": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+    "versions": {
+      "dimos": "0.0.16",
+      "mujoco": "4.0.1",
+      "holosoma-inference": "0.1.4",
+      "numpy": "2.3.5",
+      "scipy": "1.17.0"
+    }
+  },
+  "formal_trials": [
+    {
+      "group": "baseline",
+      "split": "dev",
+      "index": 0,
+      "case_id": "tote_dev_seed_0",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 24.06722087506205,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.00010415376056449599,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 0,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0z_14tni/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0z_14tni/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0z_14tni/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0z_14tni/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "baseline",
+      "split": "dev",
+      "index": 1,
+      "case_id": "tote_dev_seed_1",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 23.726503249956295,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.0003124024807212855,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 1,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ycrynhfc/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ycrynhfc/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ycrynhfc/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ycrynhfc/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "baseline",
+      "split": "dev",
+      "index": 2,
+      "case_id": "tote_dev_seed_2",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 23.48157187504694,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 3.044349265746149e-05,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 2,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-5aa63zh7/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-5aa63zh7/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-5aa63zh7/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-5aa63zh7/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "dev",
+      "index": 0,
+      "case_id": "tote_dev_seed_0",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 27.823880624957383,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.07723510895462327,
+          "maximum_supported_transport": 0.23147638376437663
+        },
+        "seed": 0,
+        "frames": 2191,
+        "simulated_seconds": 43.82000000000759,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-j7q4i21v/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-j7q4i21v/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-j7q4i21v/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-j7q4i21v/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "dev",
+      "index": 1,
+      "case_id": "tote_dev_seed_1",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 30.042369332863018,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.09386162799327813,
+          "maximum_supported_transport": 0.19440615253628557
+        },
+        "seed": 1,
+        "frames": 2389,
+        "simulated_seconds": 47.78000000001243,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-apy4wg1_/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-apy4wg1_/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-apy4wg1_/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-apy4wg1_/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "dev",
+      "index": 2,
+      "case_id": "tote_dev_seed_2",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 26.749095582868904,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.05872360681579469,
+          "maximum_supported_transport": 0.17447150957995883
+        },
+        "seed": 2,
+        "frames": 2126,
+        "simulated_seconds": 42.520000000006,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0qegjeg1/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0qegjeg1/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0qegjeg1/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0qegjeg1/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "heldout",
+      "index": 0,
+      "case_id": "tote_heldout_seed_10",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 27.93945816694759,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.08306823473403457,
+          "maximum_supported_transport": 0.23153406606756105
+        },
+        "seed": 10,
+        "frames": 2256,
+        "simulated_seconds": 45.12000000000918,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-fo9k6jek/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-fo9k6jek/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-fo9k6jek/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-fo9k6jek/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "heldout",
+      "index": 1,
+      "case_id": "tote_heldout_seed_11",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 28.915421166922897,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.08910735279721771,
+          "maximum_supported_transport": 0.21614304467208217
+        },
+        "seed": 11,
+        "frames": 2386,
+        "simulated_seconds": 47.720000000012355,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f8k6jixy/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f8k6jixy/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f8k6jixy/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f8k6jixy/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "heldout",
+      "index": 2,
+      "case_id": "tote_heldout_seed_12",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 28.424210249911994,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.08986229800072365,
+          "maximum_supported_transport": 0.21914525691631917
+        },
+        "seed": 12,
+        "frames": 2321,
+        "simulated_seconds": 46.420000000010766,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-albwbi31/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-albwbi31/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-albwbi31/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-albwbi31/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "heldout",
+      "index": 3,
+      "case_id": "tote_heldout_seed_13",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 28.699108249973506,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.08911320008956625,
+          "maximum_supported_transport": 0.2230090583010346
+        },
+        "seed": 13,
+        "frames": 2321,
+        "simulated_seconds": 46.420000000010766,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-2g47hmff/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-2g47hmff/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-2g47hmff/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-2g47hmff/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "frozen_winner",
+      "split": "heldout",
+      "index": 4,
+      "case_id": "tote_heldout_seed_14",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 26.58932187501341,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.058974341703447064,
+          "maximum_supported_transport": 0.17998930468043522
+        },
+        "seed": 14,
+        "frames": 2126,
+        "simulated_seconds": 42.520000000006,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-dcztmwna/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-dcztmwna/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-dcztmwna/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-dcztmwna/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "baseline",
+      "split": "heldout",
+      "index": 0,
+      "case_id": "tote_heldout_seed_10",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 24.094840792007744,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.00014932315537941054,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 10,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-tw_dj6qe/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-tw_dj6qe/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-tw_dj6qe/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-tw_dj6qe/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "baseline",
+      "split": "heldout",
+      "index": 1,
+      "case_id": "tote_heldout_seed_11",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 24.030705665936694,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 1.0545865836819601e-05,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 11,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-9sxqaqu9/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-9sxqaqu9/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-9sxqaqu9/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-9sxqaqu9/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "baseline",
+      "split": "heldout",
+      "index": 2,
+      "case_id": "tote_heldout_seed_12",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 23.454564291983843,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 6.0402314509988564e-05,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 12,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hfrasda7/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hfrasda7/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hfrasda7/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hfrasda7/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "baseline",
+      "split": "heldout",
+      "index": 3,
+      "case_id": "tote_heldout_seed_13",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 23.467130000004545,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 2.8443747605355618e-05,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 13,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-e9zfjbgb/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-e9zfjbgb/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-e9zfjbgb/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-e9zfjbgb/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "baseline",
+      "split": "heldout",
+      "index": 4,
+      "case_id": "tote_heldout_seed_14",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 23.524467000039294,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 3.8101052650230116e-05,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 14,
+        "frames": 1700,
+        "simulated_seconds": 33.99999999999559,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "f8b098750a557e4dd199c5433caa2eb38d37359de8ae633f0cb348a3021eeaf5",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-xzd5g_yq/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-xzd5g_yq/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-xzd5g_yq/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-xzd5g_yq/metrics.json"
+        }
+      }
+    }
+  ],
+  "sensitivity_trials": [
+    {
+      "group": "sensitivity",
+      "split": "post_selection",
+      "index": null,
+      "case_id": "tote_sensitivity_mass_1.0_friction_0.5",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 37.76907129166648,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.0764358652675764,
+          "maximum_supported_transport": 0.2334464114151768
+        },
+        "seed": 0,
+        "frames": 2191,
+        "simulated_seconds": 43.82000000000759,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-q9lnloga/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-q9lnloga/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-q9lnloga/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-q9lnloga/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "sensitivity",
+      "split": "post_selection",
+      "index": null,
+      "case_id": "tote_sensitivity_mass_1.0_friction_0.2",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 33.06937804212794,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained unsupported clearance",
+          "grasp": true,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.00016279957546394552,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 0,
+        "frames": 2061,
+        "simulated_seconds": 41.22000000000441,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hghtimkw/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hghtimkw/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hghtimkw/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-hghtimkw/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "sensitivity",
+      "split": "post_selection",
+      "index": null,
+      "case_id": "tote_sensitivity_mass_1.5_friction_1.0",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 36.8504723329097,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.08551358471665427,
+          "maximum_supported_transport": 0.22833869579261565
+        },
+        "seed": 0,
+        "frames": 2326,
+        "simulated_seconds": 46.52000000001089,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-r02y0lft/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-r02y0lft/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-r02y0lft/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-r02y0lft/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "sensitivity",
+      "split": "post_selection",
+      "index": null,
+      "case_id": "tote_sensitivity_mass_2.0_friction_1.0",
+      "score": 1.0,
+      "passed": true,
+      "error": "",
+      "wall_seconds": 35.830317166633904,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": true,
+          "reason": "completed grasp, lift, transport and released placement",
+          "grasp": true,
+          "lift": true,
+          "transport": true,
+          "released_placement": true,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.08192799609276646,
+          "maximum_supported_transport": 0.16901284794388916
+        },
+        "seed": 0,
+        "frames": 2321,
+        "simulated_seconds": 46.420000000010766,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-p2eg_1wg/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-p2eg_1wg/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-p2eg_1wg/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-p2eg_1wg/metrics.json"
+        }
+      }
+    },
+    {
+      "group": "sensitivity",
+      "split": "post_selection",
+      "index": null,
+      "case_id": "tote_sensitivity_mass_1.5_friction_0.5",
+      "score": 0.0,
+      "passed": false,
+      "error": "",
+      "wall_seconds": 28.229919958859682,
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained unsupported clearance",
+          "grasp": true,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.03448252186644063,
+          "maximum_supported_transport": 0.0
+        },
+        "seed": 0,
+        "frames": 2061,
+        "simulated_seconds": 41.22000000000441,
+        "human_interventions": 0,
+        "final_phase": "done",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "artifacts": {
+          "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-16rcvp41/recording.db",
+          "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-16rcvp41/manifest.json",
+          "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-16rcvp41/plant.mjb",
+          "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-16rcvp41/metrics.json"
+        }
+      }
+    }
+  ],
+  "complete_evidence": "outputs/g1-learning-loop-20261212/evidence.json and the portable archive retain full manifests and sensitivity property arrays"
+}
