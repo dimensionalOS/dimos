@@ -1,32 +1,790 @@
 {
-  "failure": "Cumulative world-reference correction bound exceeded",
-  "program_completed": false,
-  "physical_result": {
-    "success": false,
-    "reason": "object lost robot support while airborne",
-    "grasp": true,
-    "lift": true,
-    "transport": false,
-    "released_placement": false,
-    "falls": 0,
-    "drops": 1,
-    "maximum_clearance": 0.09176198758475074,
-    "maximum_supported_transport": 0.623764385398764
-  },
-  "seed": 20,
-  "frames": 4976,
-  "simulated_seconds": 99.49999999994951,
-  "human_interventions": 0,
-  "final_phase": "carry",
-  "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
-  "scope": "failed counter-transfer feasibility probe; not formal acceptance",
-  "source_revision": "b09c66ac46ed03eacca12537ddebe7472db4b0f0",
-  "driver_sha256": "4c7677b869b2a9bad396d0947829d063cb818b969d366a3678a1304285b7cc1a",
+  "schema_version": 2,
+  "scope": "existing apartment kitchen counter, isolated simulation with truth observations",
+  "qualification": "failed; experimental artifact only",
+  "declared_protocol": "dimos/evals/suites/g1_tote_counter_protocol.json",
+  "candidate_budget": 12,
+  "candidates_submitted": 12,
+  "selected_candidate": 9,
+  "frozen_before_reserved_results": true,
+  "frozen_evaluation_revision": "14a19244ae",
+  "runtime_revision": "7a04c8cb571d25cb2735d61674f3df5d3f544529",
+  "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
   "destination_world": [
     -0.91,
     2.56,
     0.9125
   ],
-  "real_phase": "deferred_by_user_until_office_visit",
-  "old_5_of_5_result": "short-transfer subskill only"
+  "baseline": {
+    "dev": "0/3",
+    "heldout": "0/5"
+  },
+  "selected": {
+    "dev": "1/3",
+    "heldout": "0/5",
+    "heldout_falls": 0,
+    "heldout_drops": 1,
+    "heldout_pickup_failures": 4
+  },
+  "successful_development": {
+    "seed": 20,
+    "maximum_supported_transport_m": 2.5730978872061168,
+    "simulated_seconds": 114.5,
+    "drops": 0,
+    "falls": 0,
+    "video": "outputs/g1-counter-transfer-20261212/video-dev20/counter-transfer.mp4"
+  },
+  "live": {
+    "first": "pickup correction bound at16.45s latched a policy fault",
+    "after_recovery_fix": "same pickup rejection at16.48s cancelled task; policy held upright, no fault",
+    "contact_grade": null,
+    "input_boundary": "one gateway RPC; physical desktop/headset not revalidated"
+  },
+  "real_phase": "explicitly deferred by user until office visit",
+  "unchanged": [
+    "policy weights",
+    "trained gains",
+    "physics",
+    "collision geometry",
+    "evaluator thresholds",
+    "control workers",
+    "renderer sharing",
+    "core transports"
+  ],
+  "limitations": [
+    "No improvement in complete-task success on reserved cases",
+    "Grasp remains sensitive to initial pose and rim clearance",
+    "Loaded carry improved on one reserved case, release failed",
+    "Truth object pose and localization",
+    "Existing diagnostic native override remains temporary",
+    "Scene normal asset packaging unresolved",
+    "Inherited tracker branch requires focused upstream separation"
+  ],
+  "trials": [
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "dev",
+      "seed": 20,
+      "score": 1.0,
+      "physical_result": {
+        "success": true,
+        "reason": "completed grasp, lift, transport and released placement",
+        "grasp": true,
+        "lift": true,
+        "transport": true,
+        "released_placement": true,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.31208671115199904,
+        "maximum_supported_transport": 2.5730978872061168
+      },
+      "program_failure": null,
+      "simulated_seconds": 114.49999999991455,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-nr35ujh8/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-nr35ujh8/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-nr35ujh8/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-nr35ujh8/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/dev-00"
+    },
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "dev",
+      "seed": 21,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 6.59472476627343e-14,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0jgh3vva/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0jgh3vva/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0jgh3vva/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-0jgh3vva/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/dev-01"
+    },
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "dev",
+      "seed": 22,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 3.851363672424668e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_bs_s0s8/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_bs_s0s8/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_bs_s0s8/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_bs_s0s8/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/dev-02"
+    },
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "heldout",
+      "seed": 30,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": true,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.31409461788943593,
+        "maximum_supported_transport": 2.574136900146892
+      },
+      "program_failure": null,
+      "simulated_seconds": 114.49999999991455,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cl3w887c/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cl3w887c/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cl3w887c/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cl3w887c/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/heldout-00"
+    },
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "heldout",
+      "seed": 31,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 7.460698725481052e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ylcvsmc7/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ylcvsmc7/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ylcvsmc7/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ylcvsmc7/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/heldout-01"
+    },
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "heldout",
+      "seed": 32,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 1.5124568264468508e-12,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-28h11t24/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-28h11t24/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-28h11t24/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-28h11t24/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/heldout-02"
+    },
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "heldout",
+      "seed": 33,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.649614027130156e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f6m7xoqa/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f6m7xoqa/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f6m7xoqa/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-f6m7xoqa/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/heldout-03"
+    },
+    {
+      "session": "session",
+      "candidate": 9,
+      "split": "heldout",
+      "seed": 34,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 5.829781102306697e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-c31_23nv/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-c31_23nv/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-c31_23nv/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-c31_23nv/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/09/trials/heldout-04"
+    },
+    {
+      "session": "session",
+      "candidate": 10,
+      "split": "dev",
+      "seed": 20,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no supported transport to the required distance",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.07652691106374021,
+        "maximum_supported_transport": 0.7796981239168459
+      },
+      "program_failure": null,
+      "simulated_seconds": 114.49999999991455,
+      "candidate_sha256": "7dea72211a0bf2d0fe1e9752d417670d9fa3b64cdec8abd6f57a89324393dffa",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-mkvk740q/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-mkvk740q/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-mkvk740q/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-mkvk740q/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/10/trials/dev-00"
+    },
+    {
+      "session": "session",
+      "candidate": 10,
+      "split": "dev",
+      "seed": 21,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.08048081236412641,
+        "maximum_supported_transport": 1.3617097468927108
+      },
+      "program_failure": null,
+      "simulated_seconds": 115.79999999991152,
+      "candidate_sha256": "7dea72211a0bf2d0fe1e9752d417670d9fa3b64cdec8abd6f57a89324393dffa",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-m3m8zx1l/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-m3m8zx1l/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-m3m8zx1l/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-m3m8zx1l/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/10/trials/dev-01"
+    },
+    {
+      "session": "session",
+      "candidate": 10,
+      "split": "dev",
+      "seed": 22,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no supported transport to the required distance",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.07569322149922075,
+        "maximum_supported_transport": 1.3611097106653796
+      },
+      "program_failure": null,
+      "simulated_seconds": 115.79999999991152,
+      "candidate_sha256": "7dea72211a0bf2d0fe1e9752d417670d9fa3b64cdec8abd6f57a89324393dffa",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ied2629f/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ied2629f/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ied2629f/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ied2629f/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/10/trials/dev-02"
+    },
+    {
+      "session": "session",
+      "candidate": 11,
+      "split": "dev",
+      "seed": 20,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.64184246595778e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 14.940000000001659,
+      "candidate_sha256": "60eafa097d2b7578b8200a47c11a3e599ed483d311cf0d1b22dc34392daf813c",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-v7i4ulmj/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-v7i4ulmj/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-v7i4ulmj/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-v7i4ulmj/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/11/trials/dev-00"
+    },
+    {
+      "session": "session",
+      "candidate": 11,
+      "split": "dev",
+      "seed": 21,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 6.59472476627343e-14,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "60eafa097d2b7578b8200a47c11a3e599ed483d311cf0d1b22dc34392daf813c",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-pddq_lju/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-pddq_lju/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-pddq_lju/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-pddq_lju/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/11/trials/dev-01"
+    },
+    {
+      "session": "session",
+      "candidate": 11,
+      "split": "dev",
+      "seed": 22,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 3.851363672424668e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 17.400000000001235,
+      "candidate_sha256": "60eafa097d2b7578b8200a47c11a3e599ed483d311cf0d1b22dc34392daf813c",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cvwk3xxv/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cvwk3xxv/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cvwk3xxv/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-cvwk3xxv/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/11/trials/dev-02"
+    },
+    {
+      "session": "session",
+      "candidate": 12,
+      "split": "dev",
+      "seed": 20,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.24539673794569283,
+        "maximum_supported_transport": 1.5422654936068443
+      },
+      "program_failure": null,
+      "simulated_seconds": 135.65999999991965,
+      "candidate_sha256": "b962cf1205569044d7de8031fa8dc5633faa90e38544852c77b383b612836819",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-w7mpgm9y/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-w7mpgm9y/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-w7mpgm9y/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-w7mpgm9y/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/12/trials/dev-00"
+    },
+    {
+      "session": "session",
+      "candidate": 12,
+      "split": "dev",
+      "seed": 21,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.16346657166647138,
+        "maximum_supported_transport": 1.549143627744932
+      },
+      "program_failure": null,
+      "simulated_seconds": 135.65999999991965,
+      "candidate_sha256": "b962cf1205569044d7de8031fa8dc5633faa90e38544852c77b383b612836819",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1a9e3vjj/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1a9e3vjj/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1a9e3vjj/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1a9e3vjj/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/12/trials/dev-01"
+    },
+    {
+      "session": "session",
+      "candidate": 12,
+      "split": "dev",
+      "seed": 22,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.15374528643062835,
+        "maximum_supported_transport": 1.5422004958485673
+      },
+      "program_failure": null,
+      "simulated_seconds": 135.65999999991965,
+      "candidate_sha256": "b962cf1205569044d7de8031fa8dc5633faa90e38544852c77b383b612836819",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-bl52t2c1/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-bl52t2c1/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-bl52t2c1/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-bl52t2c1/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/session/candidates/12/trials/dev-02"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "dev",
+      "seed": 20,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.09176198758475074,
+        "maximum_supported_transport": 0.623764385398764
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 99.49999999994951,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-991svpn3/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-991svpn3/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-991svpn3/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-991svpn3/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/dev-00"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "dev",
+      "seed": 21,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.09804250698577288,
+        "maximum_supported_transport": 0.6499166745169999
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 100.37999999994746,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-emum5tat/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-emum5tat/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-emum5tat/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-emum5tat/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/dev-01"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "dev",
+      "seed": 22,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no supported transport to the required distance",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.09085398248915943,
+        "maximum_supported_transport": 0.39506376521780656
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 103.11999999994107,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-wv1jgv5u/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-wv1jgv5u/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-wv1jgv5u/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-wv1jgv5u/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/dev-02-_n6d4n77"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "heldout",
+      "seed": 30,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.09669704389050837,
+        "maximum_supported_transport": 0.6114844012032971
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 105.55999999993539,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-4baxo23y/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-4baxo23y/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-4baxo23y/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-4baxo23y/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/heldout-00"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "heldout",
+      "seed": 31,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.09293224122233046,
+        "maximum_supported_transport": 0.6059326005309051
+      },
+      "program_failure": null,
+      "simulated_seconds": 120.81999999989982,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_j8fnkh7/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_j8fnkh7/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_j8fnkh7/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-_j8fnkh7/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/heldout-01"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "heldout",
+      "seed": 32,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.09549403729765094,
+        "maximum_supported_transport": 0.6164301528263176
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 106.07999999993417,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1rnfwhth/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1rnfwhth/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1rnfwhth/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-1rnfwhth/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/heldout-02"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "heldout",
+      "seed": 33,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.09201302492298824,
+        "maximum_supported_transport": 0.503234777909965
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 114.2199999999152,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ly5m3902/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ly5m3902/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ly5m3902/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-ly5m3902/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/heldout-03"
+    },
+    {
+      "session": "baseline-control",
+      "candidate": 1,
+      "split": "heldout",
+      "seed": 34,
+      "score": 0.0,
+      "physical_result": {
+        "success": false,
+        "reason": "no supported transport to the required distance",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.0927178780554172,
+        "maximum_supported_transport": 0.5659098499262853
+      },
+      "program_failure": "Cumulative world-reference correction bound exceeded",
+      "simulated_seconds": 105.57999999993534,
+      "candidate_sha256": "cca50a837ca66b9c695497068268fb1fd6c71873becc0e818d579789ecdbaae5",
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-626xme0i/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-626xme0i/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-626xme0i/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tote-artifacts/g1-tote-626xme0i/metrics.json"
+      },
+      "trial_directory": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/g1-counter-transfer-20261212/baseline-control/candidates/01/trials/heldout-04"
+    }
+  ]
 }

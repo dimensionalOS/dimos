@@ -1,5 +1,27 @@
 # G1 tote learning-loop experiment, 12 December 2026
 
+## Current result after the one-hour counter-transfer extension
+
+**One complete development transfer was demonstrated; reliable counter transfer remains unqualified.** The tote was carried 2.57 m to the existing kitchen counter and released stably in 114.5 simulated seconds. The recorded-state video is `outputs/g1-counter-transfer-20261212/video-dev20/counter-transfer.mp4`. This was repeated on development seed 20; it is not a reserved-case success.
+
+| Counter task | Development | Reserved | Reserved falls / drops |
+|---|---:|---:|---:|
+| Original frozen baseline | 0/3 | 0/5 | 0 / 4 |
+| Selected candidate 9 | 1/3 | 0/5 | 0 / 1 |
+
+Four selected-candidate reserved starts failed before sustained grasp; one carried 2.574 m but lost support before valid placement. The required 4/5 gate was not met. The 12-candidate budget is exhausted, with no tuning after selection and reserved evaluation. All 25 formal trials and 10 exploratory/repeat recordings are retained. The baseline reserved evaluation ran blind while development finished; its results were inspected only after candidate 9 was frozen. Full metrics are in [`g1-counter-transfer-20261212.json`](/docs/benchmarks/g1-counter-transfer-20261212.json).
+
+The experiment changed bounded task references, grasp geometry, timing and loaded placement, not model weights, gains, physics, furniture or grader thresholds. Contact inspection of development seed 21 found a finger on the tote rim. The remaining pickup sensitivity needs explicit contact acquisition and recovery; an unloaded wrist-position target does not establish a grasp. The successful carry is useful evidence of feasibility, not evidence that the whole task generalizes.
+
+The counter route extends the existing ToteProgram and Holosoma task, with explicit apartment-to-observation frame conversion and a 150 s limit. There is no new blueprint or controller. The live stack failed pickup at the correction guard. A separate recovery fix now cancels an infeasible task reference without latching a policy fault, retaining normal hold and gripper ownership. The same live rejection was reproduced after that fix with no fault and an upright robot. Focused recovery/coordinator tests passed 143 cases; targeted mypy and commit checks passed. The preceding counter integration passed 218 focused tests.
+
+The frozen evaluator revision is `14a19244ae`; the recovery runtime revision is `7a04c8cb57`. The official framework export is explicitly experimental and kept outside active installed skills. The existing Stats experiment exposes the failed qualification. Both live attempts were recorded through EpisodeMonitor, but neither completed the transfer. Desktop/headset input was not revalidated. The final live stack was restarted upright in hold, with no fault and all three cameras publishing from one shared renderer scene.
+
+Real capture and deployment remain explicitly deferred until the office visit. Truth observations, temporary native-library overrides and unfinished scene-asset packaging still limit transfer and shipping readiness. The inherited tracker branch is a checkpoint, not a merge-ready main PR. Detailed evidence, experiment notes and the separate counter archive are under `outputs/g1-counter-transfer-20261212/`.
+
+The following sections preserve the earlier short-transfer experiment and initial failed counter probe as historical evidence. Their 5/5 short-transfer result does not qualify the counter task.
+
+
 ## Acceptance correction, 12 December 2026, 16:28 CST
 
 The user explicitly deferred real-workspace capture and real-robot deployment until the office visit. Those are later phases, not blockers to today's simulation work. The user rejected the 16 cm same-table transfer video as insufficient: acceptance requires carrying the tote to an existing separate countertop or table, placing it, and releasing it. The historical 5/5 result is a grasp-and-placement subskill baseline only; it does not satisfy this task.
