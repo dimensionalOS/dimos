@@ -312,6 +312,8 @@
           ### Python packages: what uv.lock doesn't record (forPython: the packages it's for)
           # the aarch64 wheel links libgfortran and libidn2
           { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib pkgs.libidn2 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
+          # the x86_64 wheel links libidn2 and libusb-1.0
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.libidn2 pkgs.libusb1 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64; }
           # the x86_64 wheel ships an optional TBB threading layer
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
