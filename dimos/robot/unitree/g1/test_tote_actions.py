@@ -170,6 +170,17 @@ def test_release_verdict_is_latched_before_the_next_observation(gap: bool) -> No
     ctx = actions.context(4.18, np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0]), None)
     assert ctx.current is not None
     assert ctx.current.state == ("failed" if gap else "succeeded")
+    if not gap:
+        assert ctx.state == "set_down"
+        pick = next(o for o in ctx.offers if o.verb == "pick")
+        align = next(o for o in ctx.offers if o.verb == "approach")
+        assert ctx.state not in pick.requires and ctx.state in align.requires
+        assert align.produces in pick.requires
+        assert all(
+            o.produces == ctx.state
+            for o in ctx.offers
+            if o.verb == "place" and o.target != "counter"
+        )
 
 
 def standing(x: float = 0.0) -> KeypointPoses:

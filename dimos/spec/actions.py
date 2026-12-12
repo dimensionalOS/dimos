@@ -42,8 +42,8 @@ class ActionOffer(Action):
     reason: str | None = None
     # Declared pre/postconditions are for authoring. Execution always rechecks
     # the actual state, including evidence not represented by these labels.
-    requires: str
-    produces: str
+    requires: tuple[Identifier, ...] = Field(min_length=1)
+    produces: Identifier
 
 
 class ActionResult(BaseModel):
@@ -78,8 +78,8 @@ class ActionContext(BaseModel):
             if (action.verb, action.target) == (offer.verb, offer.target):
                 if offer.reason:
                     raise ValueError(offer.reason)
-                if self.state != offer.requires:
-                    raise ValueError(f"{offer.label} requires {offer.requires}")
+                if self.state not in offer.requires:
+                    raise ValueError(f"{offer.label} requires {' or '.join(offer.requires)}")
                 return offer
         raise ValueError("This action and target are unavailable")
 

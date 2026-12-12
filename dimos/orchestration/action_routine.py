@@ -61,9 +61,9 @@ class Routine(BaseModel):
             offer = offers.get((step.verb, step.target))
             if offer is None:
                 raise ValueError(f"Step {i} is unavailable for {step.target}")
-            if result and result[-1].produces != offer.requires:
+            if result and result[-1].produces not in offer.requires:
                 raise ValueError(
-                    f"Step {i} requires {offer.requires}, after step {i - 1} the state is {result[-1].produces}"
+                    f"Step {i} requires {' or '.join(offer.requires)}, after step {i - 1} the state is {result[-1].produces}"
                 )
             result.append(offer)
         return tuple(result)

@@ -318,7 +318,7 @@ class ToteActions:
         self.pickup: KeypointPoses | None = None
         self.entry: KeypointPoses | None = None
         self.station: Station | None = None
-        self.needs_stow = False
+
         self.destination = TASK_COUNTER
         self.destination_quat = COUNTER_QUAT
         self._released_since: float | None = None
@@ -437,8 +437,6 @@ class ToteActions:
                 robot, rotation, obj, releasing=releasing
             )
             pickup_reason = approach_reason or station.alignment(robot, rotation)
-            if self.needs_stow:
-                pickup_reason = pickup_reason or "Step back and lower both hands first"
             back_reason = retreat.admission(robot, rotation, obj, releasing=releasing)
             if not obj.released_at(TASK_COUNTER, COUNTER_QUAT, hands_clear=not releasing):
                 back_reason = back_reason or "Need a stable, released tote at the counter"
@@ -464,7 +462,7 @@ class ToteActions:
             label: str,
             name: str,
             anchor: FloatArray,
-            requires: str,
+            requires: tuple[str, ...],
             produces: str,
             blocked: str | None = None,
         ) -> ActionOffer:
@@ -479,7 +477,9 @@ class ToteActions:
                 produces=produces,
                 reason=reason
                 or (
-                    f"Requires {requires.replace('_', ' ')}" if self.state != requires else blocked
+                    f"Requires {' or '.join(requires).replace('_', ' ')}"
+                    if self.state not in requires
+                    else blocked
                 ),
             )
 
@@ -498,8 +498,8 @@ class ToteActions:
                 "Place left" if key == "table_left" else "Place at centre",
                 "Pickup table",
                 goal,
-                "lifted",
-                "ready",
+                ("lifted",),
+                "set_down",
                 "Already at this mark" if np.linalg.norm(source[:2] - goal[:2]) < 0.045 else None,
             )
             for key, goal in self._marks().items()
@@ -513,7 +513,7 @@ class ToteActions:
                     "Release and reset" if releasing else "Reset stance",
                     "Pickup table",
                     station.root,
-                    "interrupted",
+                    ("interrupted",),
                     "ready",
                     approach_reason,
                 ),
@@ -523,20 +523,22 @@ class ToteActions:
                     "Release and retreat" if releasing else "Back away",
                     "Kitchen counter",
                     retreat.root,
-                    "interrupted",
+                    ("interrupted",),
                     "delivered",
                     back_reason,
                 ),
             )
         offers = (
-            offer("pick", TOTE, "Pick up", "Sand tote", position, "ready", "lifted", pickup_reason),
+            offer(
+                "pick", TOTE, "Pick up", "Sand tote", position, ("ready",), "lifted", pickup_reason
+            ),
             offer(
                 "carry",
                 "counter",
                 "Carry to counter",
                 "Kitchen counter",
                 TASK_COUNTER,
-                "lifted",
+                ("lifted",),
                 "at_counter",
                 carry_reason,
             ),
@@ -546,17 +548,17 @@ class ToteActions:
                 "Place here",
                 "Kitchen counter",
                 TASK_COUNTER,
-                "at_counter",
+                ("at_counter",),
                 "placed",
             ),
-            offer("place", "source", "Put back", "Pickup table", source, "lifted", "ready"),
+            offer("place", "source", "Put back", "Pickup table", source, ("lifted",), "set_down"),
             offer(
                 "approach",
                 "table",
-                "Step back" if self.needs_stow else "Walk to table",
+                "Line up at table",
                 "Pickup stance",
                 station.root,
-                "ready",
+                ("ready", "set_down"),
                 "ready",
                 approach_reason,
             ),
@@ -566,7 +568,7 @@ class ToteActions:
                 "Step back",
                 "Kitchen counter",
                 retreat.root,
-                "placed",
+                ("placed",),
                 "delivered",
                 back_reason,
             ),
@@ -726,7 +728,6 @@ class ToteActions:
                 if blocked:
                     self.finish("failed", blocked, "interrupted")
                 else:
-                    self.needs_stow = False
                     self.finish(
                         "succeeded",
                         "Stance and hand clearance verified",
@@ -740,11 +741,10 @@ class ToteActions:
                     "interrupted",
                 )
             else:
-                self.needs_stow = True
                 self.finish(
                     "succeeded",
                     "Stable support measured after release",
-                    "placed" if current.action.target == "counter" else "ready",
+                    "placed" if current.action.target == "counter" else "set_down",
                 )
         elif current.phase != run.program.phase:
             self.current = current.model_copy(update={"phase": run.program.phase})

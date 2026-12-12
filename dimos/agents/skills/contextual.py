@@ -118,7 +118,7 @@ class ContextualSkills(Orchestrator):
     def _menu(self, context: ActionContext) -> dict[str, Any]:
         with self._guard:
             return {
-                "version": 1,
+                "version": 2,
                 "context": context.model_dump(mode="json"),
                 "run": self._job.summary() if self._job else None,
                 "routines": [
@@ -268,7 +268,7 @@ class ContextualSkills(Orchestrator):
                         except Exception as cancel_error:
                             job.detail += f". Cancellation unconfirmed: {cancel_error}"
                         self._add(ReturnItem(pending[0], raised=True))
-                menu: dict[str, Any] = {"version": 1, "error": str(error)}
+                menu: dict[str, Any] = {"version": 2, "error": str(error)}
             else:
                 if job and pending:
                     self._outcome(job, pending, context)
