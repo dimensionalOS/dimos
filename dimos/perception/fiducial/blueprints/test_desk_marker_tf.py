@@ -17,6 +17,7 @@ from pathlib import Path
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.hardware.sensors.camera.module import WebcamModule
 from dimos.hardware.sensors.camera.webcam import WebcamConfig
+from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.perception.fiducial.blueprints.desk_marker_tf import (
     DESK_CAMERA_FRAME_ID,
     DESK_MARKER_ARUCO_DICTIONARY,
@@ -46,7 +47,7 @@ def test_desk_marker_tf_blueprint_declares_static_tf_module() -> None:
     assert blueprint.blueprints[3].module is MarkerTfModule
     assert blueprint.blueprints[3].kwargs["marker_namespace_prefix"] == DESK_MARKER_NAMESPACE_PREFIX
     assert (
-        blueprint.transport_map[("detections", MarkerDetectionStreamModule)].topic.topic
+        blueprint.transport_map[("detections", Detection3DArray)].topic.topic
         == "/marker_detection/detections"
     )
 
