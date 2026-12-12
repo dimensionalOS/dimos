@@ -14,17 +14,14 @@
 
 """Conversion functions between dimos messages and ROS messages.
 
-This module provides conversion functions between dimos message types and ROS messages.
-It handles three categories of types:
-
-1. Complex types (different internal representation) - use LCM roundtrip
-2. Simple types (field structures match) - use direct field copy
-3. No dimos.msgs equivalent - return the generated LCM type
+Copy generated messages and their compatible subclasses directly. For wrappers
+with different fields, use their codecs to convert to or from the generated layout.
 """
 
 from __future__ import annotations
 
 import importlib
+import inspect
 import re
 from typing import TYPE_CHECKING, Any, cast
 
@@ -34,16 +31,6 @@ if TYPE_CHECKING:
     from dimos.msgs.protocol import DimosMsg
     from dimos.protocol.pubsub.impl.rospubsub import ROSMessage
 
-
-# Complex types that need LCM roundtrip (explicit list)
-# These types have different internal representations in dimos vs ROS/LCM
-COMPLEX_TYPES: set[str] = {
-    "sensor_msgs.PointCloud2",
-    "sensor_msgs.Image",
-    "sensor_msgs.CompressedImage",
-    "sensor_msgs.CameraInfo",
-    "geometry_msgs.PoseStamped",
-}
 
 # Cache for dynamic imports of dimos types
 _dimos_type_cache: dict[str, type[DimosMsg] | None] = {}
@@ -103,7 +90,13 @@ def derive_lcm_type(dimos_type: type[DimosMsg]) -> type[Any]:
     if len(parts) != 2:
         raise ValueError(f"Invalid msg_name format: {msg_name}, expected 'package.MessageName'")
 
-    lcm_type = lcm_msg_type(msg_name)
+    try:
+        lcm_type = lcm_msg_type(msg_name)
+    except ModuleNotFoundError as exc:
+        # External ROS message types may have no generated dimOS counterpart.
+        if exc.name not in (f"dimos.msgs.raw.{parts[0]}", f"dimos.msgs.raw.{msg_name}"):
+            raise
+        return dimos_type
     _lcm_type_cache[msg_name] = lcm_type
     return lcm_type
 
@@ -155,7 +148,10 @@ def _copy_ros_to_lcm_recursive(ros_msg: Any, lcm_msg: Any) -> None:
 
         # Handle nested messages
         if hasattr(ros_value, "get_fields_and_field_types"):
+            # Generated constructors share nested defaults across sequence elements.
+            lcm_value = type(lcm_value)()
             _copy_ros_to_lcm_recursive(ros_value, lcm_value)
+            setattr(lcm_msg, lcm_field_name, lcm_value)
         # Handle arrays of messages
         elif isinstance(ros_value, (list, tuple)) and len(ros_value) > 0:
             if hasattr(ros_value[0], "get_fields_and_field_types"):
@@ -178,7 +174,9 @@ def _copy_ros_to_lcm_recursive(ros_msg: Any, lcm_msg: Any) -> None:
         # Handle bytes/data fields
         elif isinstance(ros_value, (bytes, bytearray)):
             setattr(lcm_msg, lcm_field_name, bytes(ros_value))
-        # Handle array.array (ROS uses this for data fields)
+        # ROS arrays must match the generated field: bytes for payloads, numbers for values.
+        elif hasattr(ros_value, "tolist") and not isinstance(lcm_value, bytes):
+            setattr(lcm_msg, lcm_field_name, ros_value.tolist())
         elif hasattr(ros_value, "tobytes"):
             setattr(lcm_msg, lcm_field_name, ros_value.tobytes())
         else:
@@ -318,18 +316,9 @@ def dimos_to_ros(msg: DimosMsg, ros_type: type[ROSMessage]) -> ROSMessage:
     Returns:
         ROS message instance
     """
-    msg_name = type(msg).msg_name
-
-    if msg_name in COMPLEX_TYPES:
-        # Complex: dimos → encode → decode LCM → copy to ROS
-        lcm_type = derive_lcm_type(type(msg))
-        lcm_bytes = msg.lcm_encode()
-        lcm_msg = lcm_type.lcm_decode(lcm_bytes)
-        ros_msg = ros_type()
-        _copy_lcm_to_ros_recursive(lcm_msg, ros_msg)
-        return ros_msg
-
-    # Simple: recursive field copy (handles nested messages)
+    lcm_type = derive_lcm_type(type(msg))
+    if not isinstance(msg, lcm_type):
+        msg = lcm_type.lcm_decode(msg.lcm_encode())
     ros_msg = ros_type()
     _copy_lcm_to_ros_recursive(msg, ros_msg)
     return ros_msg
@@ -349,16 +338,15 @@ def ros_to_dimos(msg: Any, dimos_type: type[DimosMsg]) -> DimosMsg:
     Returns:
         Dimos message instance
     """
-    msg_name = dimos_type.msg_name
+    lcm_type = derive_lcm_type(dimos_type)
+    # A subclass can still need its decoder to wrap nested messages (e.g. PoseArray).
+    if issubclass(dimos_type, lcm_type) and inspect.getattr_static(
+        dimos_type, "lcm_decode", None
+    ) is inspect.getattr_static(lcm_type, "lcm_decode", None):
+        dimos_msg = dimos_type()
+        _copy_ros_to_lcm_recursive(msg, dimos_msg)
+        return dimos_msg
 
-    if msg_name in COMPLEX_TYPES:
-        # Complex: ROS → LCM → encode → decode → dimos
-        lcm_type = derive_lcm_type(dimos_type)
-        lcm_msg = lcm_type()
-        _copy_ros_to_lcm_recursive(msg, lcm_msg)
-        return dimos_type.lcm_decode(lcm_msg.lcm_encode())
-
-    # Simple type: recursive field copy (handles nested messages)
-    dimos_msg = dimos_type()
-    _copy_ros_to_lcm_recursive(msg, dimos_msg)
-    return dimos_msg
+    lcm_msg = lcm_type()
+    _copy_ros_to_lcm_recursive(msg, lcm_msg)
+    return dimos_type.lcm_decode(lcm_msg.lcm_encode())
