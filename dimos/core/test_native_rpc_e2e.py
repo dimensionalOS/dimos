@@ -27,6 +27,7 @@ import pytest
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import global_config
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
+from dimos.core.rpc_client import RPCClient
 from dimos.core.transport_factory import rpc_backend
 
 pytestmark = pytest.mark.native_e2e
@@ -66,7 +67,7 @@ class Counter(NativeModule):
     def add(self, amount: float) -> float: ...
 
     @native_rpc
-    def describe(self, label: str, digits: int) -> str: ...
+    def describe(self, label: str, digits: int = 2) -> str: ...
 
     @native_rpc
     def fail(self, message: str) -> None: ...
@@ -155,6 +156,12 @@ def test_calls_reach_the_rust_module_and_keep_its_state(counter: Counter) -> Non
     assert counter.add(2) == 2.0
     assert counter.add(amount=0.5) == 2.5
     assert counter.describe("count", digits=1) == "count=2.5"
+
+
+@pytest.mark.parametrize("proxy", [False, True])
+def test_native_rpc_uses_stub_defaults(counter: Counter, proxy: bool) -> None:
+    caller = RPCClient.remote(Counter, "counter", rpc=counter.rpc) if proxy else counter
+    assert caller.describe(label="count") == "count=0.00"
 
 
 def test_a_handler_error_raises_on_the_caller(counter: Counter) -> None:
