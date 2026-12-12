@@ -173,6 +173,25 @@ def test_worker_lifecycle_callback_does_not_deadlock_external_stop(
     assert results == [expected]
 
 
+@pytest.mark.parametrize("tracker_module", [ObjectTracking], indirect=True)
+def test_failed_tracking_does_not_start_worker(
+    tracker_module: ObjectTracking, mocker: MockerFixture
+) -> None:
+    start = mocker.patch.object(tracker_module, "_start_tracking_thread")
+    factory = mocker.patch("cv2.legacy.TrackerCSRT_create")
+    factory.return_value.init.return_value = False
+
+    assert tracker_module.track([24, 24, 24, 64]) == {"status": "invalid_bbox"}
+    assert tracker_module.track([104, 104, 140, 140]) == {"status": "invalid_bbox"}
+    assert tracker_module.track([24, 24, 64, 64]) == {"status": "init_failed"}
+    assert tracker_module.tracker is None
+    assert not tracker_module.tracking_initialized
+
+    tracker_module._latest_rgb_frame = None
+    assert tracker_module.track([24, 24, 64, 64]) == {"status": "no_frame"}
+    start.assert_not_called()
+
+
 def test_stop_without_worker_is_repeatable(
     tracker_module: ObjectTracker2D | ObjectTracking,
 ) -> None:
