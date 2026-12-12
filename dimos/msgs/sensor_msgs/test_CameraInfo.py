@@ -137,6 +137,17 @@ def test_lcm_encode_decode() -> None:
     )
     print(f"✓ Timestamp preserved: {decoded.ts}")
 
+    restamped = decoded.with_ts(42.25)
+    assert restamped.ts == 42.25
+    assert abs(decoded.ts - original.ts) < 1e-6
+    assert restamped.roi_x_offset == original.roi_x_offset
+    assert restamped.roi_y_offset == original.roi_y_offset
+    assert restamped.roi_width == original.roi_width
+    assert restamped.roi_height == original.roi_height
+    assert restamped.roi_do_rectify == original.roi_do_rectify
+    restamped.K[0] = 100.0
+    assert decoded.K[0] == 500.0
+
     print("✓ LCM encode/decode test passed - all properties preserved!")
 
 
