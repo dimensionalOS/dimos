@@ -1060,3 +1060,22 @@ def test_local_webxr_drive_and_wrists_use_dense_reference_without_history_reset(
     c.set_estop(True)
     c._tick_loop._tick()
     assert len(sent) == before
+
+
+@pytest.mark.parametrize("tracker", ["local"], indirect=True)
+@pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
+def test_local_drive_from_hold_needs_no_headset_and_expires_visibly(coordinator, learned_planner):
+    c, sent, clock, native, q = coordinator
+    c.twist_command.transport.publish(Twist(linear=[0.2, 0, 0]))
+    c._tick_loop._tick()
+    assert c.task_invoke("holosoma", "status")["reference_mode"] == "walk"
+    assert learned_planner.generate.call_args.kwargs["mode"] == 1
+    assert sent[-1].kp == pytest.approx(native.native.joint_kp)
+    clock.return_value += 0.16
+    feedback(c, q, stamp=clock.return_value)
+    c._tick_loop._tick()
+    status = c.task_invoke("holosoma", "status")
+    assert learned_planner.generate.call_args.kwargs["mode"] == 0
+    assert status["command_velocity"] == [0, 0, 0]
+    assert "expired" in status["reason"]
+    assert status["fault_reason"] is None

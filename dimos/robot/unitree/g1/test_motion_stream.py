@@ -113,6 +113,18 @@ def test_moving_reference_cannot_silently_repeat_an_exhausted_pose(stream):
         reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.02)
 
 
+def test_straight_drive_refreshes_reference_at_the_dense_cohort_cadence(stream):
+    reference, jobs = stream
+    reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.0)
+    jobs[0][0].set_result(prediction())
+    for frame in range(1, 20):
+        reference.step(np.array([0.2, 0, 0]), horizon=8, now=10 + frame * 0.02)
+    assert len(jobs) == 1
+    reference.step(np.array([0.2, 0, 0]), horizon=8, now=10.4)
+    assert len(jobs) == 2
+    assert jobs[1][2]["mode"] == 1
+
+
 def test_lookahead_does_not_advance_current_wrist_history_and_stop_keeps_goals(stream):
     reference, _ = stream
     solver = reference.wrists

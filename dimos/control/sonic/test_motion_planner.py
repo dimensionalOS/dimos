@@ -25,6 +25,11 @@ from dimos.control.sonic.motion_planner import SonicMotionPlanner, planner_input
 from dimos.robot.unitree.g1.control_safety import G1ControlError
 
 
+@pytest.fixture(autouse=True)
+def asset_verification(mocker):
+    return mocker.patch.object(motion_planner, "verify")
+
+
 @pytest.fixture
 def context():
     poses = np.zeros((4, 36), dtype=np.float32)
@@ -66,7 +71,9 @@ def test_inputs_snapshot_context_and_keep_seed_without_world_realignment(context
     np.testing.assert_array_equal(inputs["random_seed"], [7])
 
 
-def test_reference_source_loads_only_planner_and_returns_its_dense_poses(mocker, context):
+def test_reference_source_loads_only_planner_and_returns_its_dense_poses(
+    mocker, context, asset_verification
+):
     create = mocker.patch.object(motion_planner, "create_sonic_session")
     create.return_value.run.return_value = [context[None], np.array([4])]
     planner = SonicMotionPlanner(Path("planner.onnx"), cpu_simulation=True)
@@ -78,7 +85,18 @@ def test_reference_source_loads_only_planner_and_returns_its_dense_poses(mocker,
     create.assert_called_once_with(
         "planner", Path("planner.onnx"), allow_cpu_shape_ops=True, cpu_simulation=True
     )
+    asset_verification.assert_called_once_with(
+        Path("planner.onnx"), motion_planner.MODEL_FILES["planner_sonic.onnx"]
+    )
     np.testing.assert_allclose(result, np.repeat(context[:1], 6, axis=0), atol=1e-7)
+
+
+def test_wrong_planner_checkpoint_is_rejected_before_session_creation(mocker, asset_verification):
+    create = mocker.patch.object(motion_planner, "create_sonic_session")
+    asset_verification.side_effect = ValueError("SONIC SHA-256 mismatch")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        SonicMotionPlanner(Path("planner.onnx"), cpu_simulation=True)
+    create.assert_not_called()
 
 
 @pytest.mark.parametrize("corruption", ["nonfinite", "quaternion", "count", "shape"])

@@ -137,10 +137,13 @@ def setup_models(
     *,
     check: bool = False,
     motions: bool = True,
+    planner_only: bool = False,
 ) -> list[Path]:
     """Fetch missing/corrupt assets, or verify the installation without network IO."""
     paths = []
     for name, expected in MODEL_FILES.items():
+        if planner_only and name != "planner_sonic.onnx":
+            continue
         path = destination / name
         if not _verified(path, expected, check):
             hf_hub_download(
@@ -152,7 +155,7 @@ def setup_models(
             )
             verify(path, expected)
         paths.append(path)
-    if motions:
+    if motions and not planner_only:
         for name, expected in MOTION_FILES.items():
             path = destination / "motions" / name
             if not _verified(path, expected, check):
@@ -168,8 +171,18 @@ def main() -> None:
         "--check", action="store_true", help="Verify existing files without downloads"
     )
     parser.add_argument("--skip-motions", action="store_true")
+    parser.add_argument(
+        "--planner-only",
+        action="store_true",
+        help="Install only the shared locomotion reference planner",
+    )
     args = parser.parse_args()
-    paths = setup_models(args.destination, check=args.check, motions=not args.skip_motions)
+    paths = setup_models(
+        args.destination,
+        check=args.check,
+        motions=not args.skip_motions,
+        planner_only=args.planner_only,
+    )
     print(f"Verified {len(paths)} SONIC assets in {args.destination}")
 
 

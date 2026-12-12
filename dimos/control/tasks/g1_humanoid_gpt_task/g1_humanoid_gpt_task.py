@@ -662,6 +662,10 @@ class G1HumanoidGPTTask(BaseControlTask):
                             else np.zeros(3)
                         )
                         window = self.learned.step(drive, horizon=1, now=state.t_now)
+                        if not drive.any() and self.command.any():
+                            self.command[:] = 0
+                            if not self.tracking_paused:
+                                self.reason = "Drive input expired; stopping learned locomotion"
                         current = Reference.from_qpos(window[0], self.reference_qpos)
                         next_reference = Reference.from_qpos(window[1], window[0])
                         target = self.tracker.step(

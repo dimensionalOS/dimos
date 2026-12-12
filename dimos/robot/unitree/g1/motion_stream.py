@@ -206,7 +206,9 @@ class LearnedMotionStream:
         self.heading += command[2] * 0.02
         self._receive(now)
         remaining = self.plan_start + len(self.plan) - 1 - self.frame
-        interval = 5 if command[2] else 50
+        # Match the dense-reference cohort's 0.4 s rolling horizon. SONIC's
+        # separate latent encoder uses a longer default planner interval.
+        interval = 5 if command[2] else 20
         if self.needs_plan or (
             command.any()
             and (self.frame - self.requested_at >= interval or remaining < horizon + 20)
@@ -234,7 +236,7 @@ class LearnedMotionStream:
             "planning": self.future is not None,
             "planning_age_ms": (now - self.job_time) * 1000 if self.future is not None else None,
             "last_plan_latency_ms": self.planner_ms,
-            "remaining_frames": self.plan_start + len(self.plan) - self.frame
+            "remaining_frames": max(0, self.plan_start + len(self.plan) - self.frame)
             if self.plan is not None
             else 0,
             "wrist_position_error_m": self.wrists.position_error_m.tolist()

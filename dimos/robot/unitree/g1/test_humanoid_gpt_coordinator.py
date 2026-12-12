@@ -105,6 +105,27 @@ def mode(c, value):
     return c.task_invoke("humanoid_gpt", "set_mode", kwargs={"mode": value})
 
 
+@pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
+def test_learned_drive_from_hold_needs_no_headset_and_expires_visibly(coordinator, learned_planner):
+    c, sent, clock, _, walker = coordinator
+    c.twist_command.transport.publish(Twist(linear=[0.2, 0, 0]))
+    c._tick_loop._tick()
+    assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "walk"
+    assert learned_planner.generate.call_args.kwargs["mode"] == 1
+    assert sent[-1].kp == pytest.approx(TRACK_KP)
+    clock.return_value += 0.16
+    c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+    )
+    c.g1_imu.transport.publish(Imu())
+    c._tick_loop._tick()
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert learned_planner.generate.call_args.kwargs["mode"] == 0
+    assert "expired" in status["reason"]
+    assert status["fault_reason"] is None
+    walker.run.assert_not_called()
+
+
 def test_mode_switch_changes_position_and_gains_in_the_same_motor_message(coordinator):
     c, sent, _, _, _ = coordinator
     c._tick_loop._tick()

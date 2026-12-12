@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.control.sonic.models import MODEL_FILES, verify
 from dimos.control.sonic.sonic_onnx_runtime import (
     create_sonic_session,
     prepare_sonic_onnx_runtime,
@@ -124,6 +125,7 @@ class SonicMotionPlanner:
     """Load only the pinned locomotion planner; no encoder/decoder is created."""
 
     def __init__(self, path: Path, *, cpu_simulation: bool = False) -> None:
+        verify(path, MODEL_FILES["planner_sonic.onnx"])
         if not cpu_simulation:
             prepare_sonic_onnx_runtime()
         self.session = create_sonic_session(

@@ -328,6 +328,7 @@ def _robot(
                         params={
                             "simulation": simulation,
                             "variant": policy.removeprefix("holosoma_"),
+                            "learned_reference": simulation and policy == "holosoma_local",
                             "auto_arm": simulation,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,
@@ -344,6 +345,7 @@ def _robot(
                             "provider": "CPUExecutionProvider"
                             if simulation
                             else "TensorrtExecutionProvider",
+                            "learned_reference": simulation,
                             "auto_arm": simulation,
                             "auto_dry_run": not simulation,
                             "default_ramp_seconds": 0.0 if simulation else 3.0,

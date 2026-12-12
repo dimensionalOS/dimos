@@ -329,6 +329,9 @@ def test_policy_choices_preserve_drive_and_recording_controls(monkeypatch, mocke
     )
     assert bp.remapping_map[(control.name, "twist_command")] == "cmd_vel"
     assert bp.remapping_map[(headset.name, "tele_cmd_vel")] == "cmd_vel"
+    assert control.kwargs["tasks"][0].params.get("learned_reference", False) == (
+        backend == "mujoco" and policy == "humanoid_gpt"
+    )
     prefix = "main/" if backend == "mujoco" else ""
     for port, message in (("joint_state", JointState), ("imu", Imu)):
         deployed = decode(encode(bp.transport_map[(f"{prefix}{port}", message)]))
@@ -434,6 +437,9 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
     control = next(atom for atom in bp.active_blueprints if atom.name == "main/ControlCoordinator")
     assert control.kwargs["connections"][0].imu_frame == "main/base_link"
     assert bp.remapping_map[(control.name, "twist_command")] == "cmd_vel"
+    assert control.kwargs["tasks"][0].params.get("learned_reference", False) == (
+        policy in ("holosoma_local", "humanoid_gpt")
+    )
     if policy.startswith("holosoma_"):
         assert control.module.__name__ == "G1MotorCoordinator"
         task = control.kwargs["tasks"][0]

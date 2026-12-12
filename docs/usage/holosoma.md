@@ -4,8 +4,9 @@ Holosoma runs in the existing G1 coordinator on Apple Silicon. The existing
 meta-blueprint has three simulation choices:
 `holosoma_local`, `holosoma_global_mocap` and `holosoma_global_superodom`. These
 are qualification configurations. Global supports native three-point wrist/torso
-references and simultaneous planar driving; Local currently requires dense
-references. Grippers, recording and the shared stop retain the existing wiring.
+references and simultaneous planar driving; Local uses the shared learned
+locomotion planner with continuous waist/arm wrist constraints to generate its
+required dense references. Grippers, recording and the shared stop retain the existing wiring.
 Hardware deployment and actual Desktop/physical-headset acceptance remain pending.
 
 Install the optional library and explicitly download checkpoints:
@@ -14,6 +15,8 @@ Install the optional library and explicitly download checkpoints:
 uv sync --extra holosoma
 dimos-holosoma-models
 dimos-holosoma-models --check
+dimos-sonic-models --planner-only
+dimos-sonic-models --planner-only --check
 ```
 
 `--variant local`, `--variant global_mocap` and `--variant global_superodom`
@@ -71,6 +74,43 @@ Model 15 configuration.
 The library adapter also accepts explicit Global sparse references. The running
 Global task connects these to the same controller poses, buttons and drive stream
 used by the other policies. No separate actuator owner or IK solver is introduced.
+
+## Local controller behavior
+
+In simulation, the existing `holosoma_local` and `humanoid_gpt` choices enable
+learned dense reference generation. Activate normally, then press L3 with fresh
+head/controller poses to calibrate. Stick or Desktop driving retains the wrist
+targets. Releasing drive requests an idle motion; it does not freeze mid-stride
+or switch to a different walking policy. Input loss retains wrist goals while
+stopping locomotion; L3 explicitly recalibrates to resume. Hold also requests an
+idle motion. The existing common emergency stop remains separate.
+
+The pinned SONIC planner supplies root/leg motion, while continuous waist/arm
+constraints follow calibrated pelvis-relative wrists with a soft learned torso
+prior. Head rotation is not a torso measurement. Each tracker retains its own
+history, gains and inference contract. Local has no world-pose feedback; its
+planner coordinates must not be interpreted as measured localization. Status
+`reference_generation` identifies this source and shows planner age, horizon and
+reference-solver residuals; those residuals are not physical tracking errors.
+
+The planner runs asynchronously, with straight-drive updates every 0.4 seconds
+and turning updates every 0.1 seconds. Current/future wrist solves have separate
+continuity state. The coordinator keeps its dedicated worker and 50 Hz motor
+tick. Hardware and the narrow preloaded policy-switching configuration retain
+their earlier paths; this change does not qualify additional runtime handovers.
+
+Run the installed synthetic-input physics comparison through normal evals:
+
+```bash
+dimos evals run dimos.evals.suites.g1_operator --agent dimos.evals.agents.g1_operator --set policy=holosoma_local --tags holosoma_local
+dimos evals run dimos.evals.suites.g1_operator --agent dimos.evals.agents.g1_operator --set policy=humanoid_gpt --tags humanoid_gpt
+```
+
+Each covers walking, turning and head rotation, three initial perturbations,
+physical wrist tracking, input expiry/recovery, Hold and estop. The eval uses the
+released models and normal coordinator with serialized synthetic WebXR input and
+isolated apartment/Dex physics. It is not browser/AVP, camera-performance or
+loaded-carry acceptance. The full operator and tote workflow remains pending.
 
 ## Global controller behavior
 

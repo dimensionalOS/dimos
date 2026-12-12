@@ -35,7 +35,8 @@ class MotionWristRetargeter:
     """Retarget both pelvis-relative wrists while preserving the planned gait.
 
     Construct during task preparation. Call once per generated 50 Hz reference
-    frame, outside the actuator tick. Velocity limits apply to the delivered
+    frame. The runtime budgets current/lookahead solves within its control tick;
+    asynchronous neural planning is separate. Velocity limits apply to the delivered
     upper-body reference, including motion of the learned torso. ``reset`` clears
     continuity only at an explicit reference initialization, never on a clutch.
     """

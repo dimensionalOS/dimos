@@ -902,6 +902,10 @@ class G1HolosomaTask(BaseControlTask):
                             horizon=max(self.tracker.native.lookahead_offsets),
                             now=state.t_now,
                         )
+                        if not drive.any() and self.command.any():
+                            self.command[:] = 0
+                            if not self.tracking_paused:
+                                self.reason = "Drive input expired; stopping learned locomotion"
                         velocity = np.zeros_like(window[:, 7:])
                         velocity[:-1] = np.diff(window[:, 7:], axis=0) * CONTROL_RATE
                         self.reference = ReferenceMotion(
