@@ -105,3 +105,11 @@ def test_jpeg_bytes_do_not_depend_on_the_pixel_layout(img: Image) -> None:
     rgba = Image(data=np.zeros((4, 6, 4), dtype=np.uint8), format=ImageFormat.RGBA)
     with pytest.warns(UserWarning):
         assert rgba.to_jpeg_bytes()[:2] == b"\xff\xd8"  # converts through to_rgb()
+
+
+def test_crop_clips_the_requested_rectangle() -> None:
+    data = np.arange(48, dtype=np.uint8).reshape(6, 8)
+    image = Image(data=data, format=ImageFormat.GRAY)
+
+    np.testing.assert_array_equal(image.crop(-2, -1, 5, 3).data, data[:2, :3])
+    assert image.crop(-5, -4, 2, 2).data.size == 0
