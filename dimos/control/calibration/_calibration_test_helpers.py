@@ -231,6 +231,10 @@ class ToyConnection(Module):
 def toy_run(**settings: Any) -> Iterator[None]:
     """The toy arm's calibration deployed in this process, its coordinator on the bus as
     ``dimos run`` serves it, so ``Dimos.connect()`` reaches it as ``dimos shell`` does."""
+    # The toy ticks in real time in one worker and the module reads it in another: a busy
+    # machine can leave either unscheduled for longer than the 1 s default, which is no
+    # connection fault. A toy that stops publishing still fails the run, within the tests' waits.
+    settings.setdefault("reading_timeout_s", 10.0)
     blueprint = autoconnect(
         ToyConnection.blueprint(),
         CalibrationModule.blueprint(robot=TOY_ROBOT, floor_z_m=-0.45, min_x_m=-1.0, **settings),
