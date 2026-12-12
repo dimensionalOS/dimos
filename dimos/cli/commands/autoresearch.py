@@ -117,6 +117,7 @@ def results(session_dir: Path, candidate: int) -> None:
                 artifact=str(session.artifact(candidate)),
                 hypothesis=session.hypothesis(candidate),
                 trials=[r.model_dump(mode="json") for r in session.results(candidate)],
+                attempts=[a.model_dump(mode="json") for a in session.attempts(candidate)],
             ),
             indent=2,
         )
@@ -133,10 +134,28 @@ def status(session_dir: Path) -> None:
                 session=session.info().model_dump(mode="json"),
                 leaderboard=[s.model_dump() for s in session.leaderboard()],
                 notes=[str(path) for path in session.library()],
+                unresolved_attempts=[
+                    {"candidate": c, **a.model_dump(mode="json")}
+                    for c in session.candidates()
+                    for a in session.attempts(c)
+                    if a.status in ("running", "failed")
+                ],
             ),
             indent=2,
         )
     )
+
+
+@autoresearch_app.command()
+def recover(
+    session_dir: Path,
+    candidate: int,
+    attempt_directory: Path,
+    evidence: Annotated[str, typer.Option(help="Verified executor stop and reset evidence")],
+) -> None:
+    """Record recovery already performed by the executor/operator; never starts motion."""
+    Session(session_dir).confirm_recovery(candidate, attempt_directory, evidence)
+    results(session_dir, candidate)
 
 
 @autoresearch_app.command()

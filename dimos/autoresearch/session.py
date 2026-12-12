@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 from statistics import fmean
 import tempfile
+import time
 from typing import Literal
 
 from filelock import FileLock, Timeout
@@ -78,6 +79,18 @@ class TrialRecord(Evaluation):
     directory: Path | None = None
     split: Split
     index: int
+
+
+class Attempt(BaseModel):
+    """Durable execution receipt; an exception is not evidence that motion stopped."""
+
+    trial: Trial
+    status: Literal["running", "completed", "failed", "recovered"]
+    started_at: FiniteFloat
+    wall_seconds: FiniteFloat | None = None
+    session_cpu_seconds: FiniteFloat | None = None
+    error: str | None = None
+    recovery_note: str | None = None
 
 
 class CandidateScore(BaseModel):
@@ -167,6 +180,34 @@ class Session:
         records = read_trials(self.candidate_dir(candidate))
         return [TrialRecord.model_validate(record) for record in records]
 
+    def attempts(self, candidate: int) -> list[Attempt]:
+        """Inspect every attempted evaluation, including crashes without a score."""
+        return [
+            Attempt.model_validate_json(path.read_text())
+            for path in sorted((self.candidate_dir(candidate) / "trials").glob("*/attempt.json"))
+        ]
+
+    def confirm_recovery(self, candidate: int, directory: Path, note: str) -> None:
+        """Record confirmed stop/reset evidence before retrying an interrupted action.
+
+        This records the caller's reconciliation; it does not stop or reset a
+        robot. The owning executor/operator must establish those facts first.
+        Evidence and the original error are retained. The next attempt receives
+        a new directory and cannot overwrite the failed attempt.
+        """
+        if not note.strip():
+            raise ValueError("Recovery requires stop/reset evidence")
+        with self._exclusive_run():
+            attempt = next(
+                (a for a in self.attempts(candidate) if a.trial.directory == directory.resolve()),
+                None,
+            )
+            if attempt is None or attempt.status not in ("running", "failed"):
+                raise ValueError("Choose an unresolved attempt in this candidate")
+            attempt.status = "recovered"
+            attempt.recovery_note = note
+            write_text(directory / "attempt.json", attempt.model_dump_json(indent=2))
+
     def leaderboard(self) -> list[CandidateScore]:
         board = []
         for candidate in self.candidates():
@@ -231,11 +272,23 @@ class Session:
     ) -> None:
         """Measure pending trials, checkpoint each result, and score a completed held-out split.
 
-        Evaluator exceptions leave the current index pending. A fresh attempt gets its own
-        output directory so evidence from an interrupted trial cannot contaminate the retry.
+        Evaluator exceptions leave the index pending but block further execution
+        until confirm_recovery records stop/reset evidence. An abrupt process
+        exit leaves a running receipt and is blocked on reopening as well.
+        A recovered retry gets a fresh directory; evidence is never overwritten.
         """
         with self._exclusive_run():
             pending = self.pending(candidate, split)
+            unresolved = [
+                a.trial.directory
+                for c in self.candidates()
+                for a in self.attempts(c)
+                if a.status in ("running", "failed")
+            ]
+            if unresolved:
+                raise RuntimeError(
+                    f"Unresolved evaluation attempts: {unresolved}; confirm_recovery with stop/reset evidence before executing again"
+                )
             info = self.info()
             base = self.candidate_dir(candidate)
             if split == "dev":
@@ -260,7 +313,22 @@ class Session:
                         split=split,
                         index=index,
                     )
-                    measurement = evaluator(trial)
+                    attempt = Attempt(trial=trial, status="running", started_at=time.time())
+                    receipt = directory / "attempt.json"
+                    write_text(receipt, attempt.model_dump_json(indent=2))
+                    started, cpu_started = time.monotonic(), time.process_time()
+                    try:
+                        measurement = evaluator(trial)
+                    except BaseException as exc:
+                        attempt.status = "failed"
+                        attempt.error = f"{type(exc).__name__}: {exc}"
+                        raise
+                    finally:
+                        attempt.wall_seconds = time.monotonic() - started
+                        # Parent/session CPU only; evaluator subprocess/GPU cost
+                        # belongs in Evaluation.evidence, never inferred here.
+                        attempt.session_cpu_seconds = time.process_time() - cpu_started
+                        write_text(receipt, attempt.model_dump_json(indent=2))
                     records.append(
                         TrialRecord(
                             directory=directory,
@@ -273,6 +341,8 @@ class Session:
                         base / "results.json",
                         json.dumps([r.model_dump(mode="json") for r in records], indent=2),
                     )
+                    attempt.status = "completed"
+                    write_text(receipt, attempt.model_dump_json(indent=2))
                 if split == "heldout":
                     self._set_phase("scored", fmean(r.score for r in records if r.split == split))
             finally:

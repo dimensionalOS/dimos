@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -89,6 +92,18 @@ def test_resume_interrupted_heldout_without_reusing_evidence_or_rescoring(sessio
         return Evaluation(score=0, note="measured")
 
     other.freeze(candidate)
+    with pytest.raises(RuntimeError, match="Unresolved evaluation"):
+        other.evaluate(candidate, "heldout", resumed)
+    assert indexes == []
+    failed = [a for a in other.attempts(candidate) if a.status == "failed"]
+    assert len(failed) == 1
+    assert failed[0].error == "RuntimeError: evaluator unavailable"
+    assert failed[0].wall_seconds >= 0
+    other.confirm_recovery(
+        candidate,
+        failed[0].trial.directory,
+        "Isolated evaluator exited; no hardware resources were acquired",
+    )
     other.evaluate(candidate, "heldout", resumed)
     other.evaluate(candidate, "heldout", resumed)
     assert indexes == [1, 2]
@@ -148,3 +163,49 @@ def test_portable_bundle_uses_existing_freeze_and_trial_lifecycle(session, tmp_p
     Session(session.dir).evaluate(candidate, "heldout", evaluate)
     assert session.info().heldout_score == 1
     assert len(session.results(candidate)) == 5
+
+
+def test_uncertain_stop_blocks_other_candidates_and_retains_failure(session):
+    first = session.submit("first", b"", "baseline")
+    second = session.submit("second", b"", "alternative")
+
+    def interrupted(trial):
+        (trial.directory / "partial-evidence.txt").write_text("last observation")
+        raise KeyboardInterrupt("stop was not confirmed")
+
+    with pytest.raises(KeyboardInterrupt):
+        session.evaluate(first, "dev", interrupted)
+    attempt = session.attempts(first)[0]
+    with pytest.raises(RuntimeError, match="Unresolved evaluation"):
+        Session(session.dir).evaluate(second, "dev", lambda _: Evaluation(score=1))
+    with pytest.raises(ValueError, match="stop/reset evidence"):
+        session.confirm_recovery(first, attempt.trial.directory, " ")
+    with pytest.raises(ValueError, match="Choose an unresolved"):
+        session.confirm_recovery(second, attempt.trial.directory, "wrong candidate")
+    assert (attempt.trial.directory / "partial-evidence.txt").read_text() == "last observation"
+    session.confirm_recovery(
+        first, attempt.trial.directory, "Executor stopped; simulated reset verified"
+    )
+    session.evaluate(second, "dev", lambda _: Evaluation(score=1))
+    recovered = session.attempts(first)[0]
+    assert recovered.status == "recovered"
+    assert recovered.error == "KeyboardInterrupt: stop was not confirmed"
+
+
+def test_abrupt_exit_leaves_a_receipt_that_blocks_replay(session):
+    candidate = session.submit("candidate", b"", "baseline")
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os,sys; from pathlib import Path; from dimos.autoresearch.session import Session; Session(Path(sys.argv[1])).evaluate(1, 'dev', lambda _: os._exit(17))",
+            str(session.dir),
+        ],
+        env=dict(os.environ),
+        check=False,
+    )
+    assert completed.returncode == 17
+    attempt = Session(session.dir).attempts(candidate)[0]
+    assert attempt.status == "running"
+    with pytest.raises(RuntimeError, match="Unresolved evaluation"):
+        Session(session.dir).evaluate(candidate, "dev", lambda _: Evaluation(score=1))
