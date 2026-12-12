@@ -22,6 +22,7 @@ from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory
 from dimos.robot.unitree.g1.tote_actions import ApartmentFrame, Measurement, ToteActions
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT, ToteExecution
+from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.spec.actions import Action
@@ -168,3 +169,104 @@ def test_release_verdict_is_latched_before_the_next_observation(gap: bool) -> No
     ctx = actions.context(4.18, np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0]), None)
     assert ctx.current is not None
     assert ctx.current.state == ("failed" if gap else "succeeded")
+
+
+def standing(x: float = 0.0) -> KeypointPoses:
+    positions = np.array(
+        [
+            [0, 0, 0.77],
+            [0, 0, 0.81],
+            [-0.01, -0.13, 0.035],
+            [-0.01, 0.13, 0.035],
+            [0.12, 0.21, 0.75],
+            [0.12, -0.21, 0.75],
+        ]
+    )
+    positions[:, 0] += x
+    return KeypointPoses(positions, np.tile([1.0, 0, 0, 0], (6, 1)))
+
+
+@pytest.mark.parametrize("measured_x,expected", [(0.01, "succeeded"), (-0.32, "failed")])
+def test_walk_to_mark_rechecks_measured_pose_and_empty_hands(
+    measured_x: float, expected: str
+) -> None:
+    actions = ToteActions()
+    actions.observe(scene(), 1, 100)
+    start = standing(-0.32)
+    ctx = actions.context(1, start.positions[0], start.orientations[0], None)
+    action = Action(verb="approach", target="table")
+    assert ctx.resolve(action, ctx.revision).reason is None
+    with pytest.raises(ValueError, match="approach"):
+        ctx.resolve(Action(verb="pick", target="tote_sand"), ctx.revision)
+    neutral = standing()
+    neutral.positions[:, 2] -= 0.77
+    program = actions.prepare_move(action, start, neutral, 1, 0.25, 1)
+    assert program.stages[-1].duration >= 0.32 * 1.875 / 0.25
+    run = ToteExecution(program, "odom", 1, actions.digest)
+    actions.start(action, run)
+    run.state = "completed"
+    actions.refresh(standing(measured_x))
+    assert actions.current is not None and actions.current.state == expected
+    # Successful or failed, the old click cannot be repeated.
+    with pytest.raises(ValueError, match="expired"):
+        actions.context(1, start.positions[0], start.orientations[0], None).resolve(
+            action, ctx.revision
+        )
+
+
+def test_recovery_releases_only_under_support_and_waits_for_clearance() -> None:
+    actions = ToteActions()
+    actions.state = "interrupted"
+    action = Action(verb="recover", target="table")
+    start = standing()
+    neutral = standing()
+    neutral.positions[:, 2] -= 0.77
+    actions.observe(scene(grip=9, support=3), 1, 100)
+    ctx = actions.context(1, start.positions[0], start.orientations[0], None)
+    with pytest.raises(ValueError, match="release"):
+        ctx.resolve(action, ctx.revision)
+    actions.observe(scene(101, grip=9), 2, 101)
+    ctx = actions.context(2, start.positions[0], start.orientations[0], None)
+    assert ctx.resolve(action, ctx.revision).label == "Release and reset"
+    program = actions.prepare_move(action, start, neutral, 2, 0.25, 1)
+    assert program.stages[0].name == "open_grip"
+    wrists = KeypointPoses(start.positions[4:6], start.orientations[4:6])
+    program.step(
+        2, wrists, settled=True, observation=Measurement.read(scene(grip=9), 2).observation
+    )
+    assert (
+        program.step(
+            4, wrists, settled=True, observation=Measurement.read(scene(grip=9), 4).observation
+        )
+        is None
+    )
+    assert program.phase == "open_grip" and program.wait_reason
+    assert (
+        program.step(
+            4.02, wrists, settled=True, observation=Measurement.read(scene(), 4.02).observation
+        )
+        is not None
+    )
+
+
+def test_second_table_mark_shares_reach_with_torso_and_measures_target() -> None:
+    actions = ToteActions()
+    actions.candidate = actions.candidate.model_copy(update={"pickup_steps": PickupSteps()})
+    actions.observe(scene(), 1, 100)
+    program = actions.prepare(standing(), 1)
+    run = ToteExecution(program, "odom", 1, actions.digest)
+    actions.start(Action(verb="pick", target="tote_sand"), run)
+    program.index = 5
+    program.waiting = True
+    actions.refresh()
+    actions.start(Action(verb="place", target="table_left"), run)
+    place = next(s for s in program.stages if s.name == "place")
+    lift = program.stages[5]
+    assert place.object_goal is not None
+    assert place.object_goal.positions[0, 1] == pytest.approx(-0.065)
+    np.testing.assert_allclose(
+        place.target.positions[2] - lift.target.positions[2],
+        0.5 * (actions.destination - TASK_OBJECT),
+        atol=0.001,
+    )
+    np.testing.assert_allclose(place.target.positions[:2, 1] - lift.target.positions[:2, 1], -0.145)

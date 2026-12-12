@@ -27,7 +27,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
-from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
 from dimos.robot.unitree.g1.tote_execution import (
     TASK_COUNTER,
     TASK_OBJECT,
@@ -35,9 +35,11 @@ from dimos.robot.unitree.g1.tote_execution import (
     ToteExecution,
 )
 from dimos.robot.unitree.g1.tote_program import (
+    StageName,
     ToteCandidate,
     ToteObservation,
     ToteProgram,
+    ToteStage,
     tote_stages,
 )
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
@@ -148,6 +150,7 @@ class Measurement:
                 finger_forces=(min(l1, l2), min(r1, r2)),
                 support_force=support,
                 clearance=float(low - TASK_OBJECT[2]),
+                robot_force=robot,
             ),
             robot,
             float(np.linalg.norm(sample.velocity[:3])),
@@ -155,7 +158,9 @@ class Measurement:
             ApartmentFrame.from_object(message),
         )
 
-    def released_at(self, goal: FloatArray, orientation: FloatArray) -> bool:
+    def released_at(
+        self, goal: FloatArray, orientation: FloatArray, *, hands_clear: bool = True
+    ) -> bool:
         obs = self.observation
         assert obs.object_orientation is not None
         rotation = Rotation.from_quat(obs.object_orientation, scalar_first=True)
@@ -165,13 +170,118 @@ class Measurement:
             < 0.15
             and self.speed <= 0.02
             and self.spin <= 0.1
-            and self.robot_force <= 0.5
+            and (not hands_clear or self.robot_force <= 0.5)
             and obs.support_force >= 1.0
         )
 
 
 def _point(vector: FloatArray) -> Position:
     return float(vector[0]), float(vector[1]), float(vector[2])
+
+
+# Only the clear outer strip on the sorting table has been checked for this
+# tote, wrist reach and posture. The long loaded walk still starts at centre.
+TABLE_LEFT = TASK_OBJECT + np.array([0.0, -0.145, 0.0])
+TABLE_MARKS = {"table_left": TABLE_LEFT, "table_center": TASK_OBJECT}
+FREE_MOVES = frozenset({"approach", "step_back", "recover"})
+COUNTER_STAND = TASK_COUNTER + np.array([0.0, -0.70, TASK_ROOT[2] - TASK_COUNTER[2]])
+
+
+@dataclass(frozen=True)
+class Station:
+    """A bounded empty-handed move in the apartment's clear aisle."""
+
+    root: FloatArray
+    heading: float
+    counter: bool = False
+
+    @classmethod
+    def table(cls, position: FloatArray) -> "Station":
+        # Re-align with observed lateral displacement. Do not follow a tote
+        # that was dropped outside the supported pickup strip.
+        return cls(np.array([TASK_ROOT[0], float(position[1]), TASK_ROOT[2]]), np.pi)
+
+    def errors(self, root: FloatArray, quat: FloatArray) -> tuple[float, float]:
+        yaw = Rotation.from_quat(quat, scalar_first=True).as_euler("xyz")[2]
+        return float(np.linalg.norm(root[:2] - self.root[:2])), abs(
+            float(np.arctan2(np.sin(yaw - self.heading), np.cos(yaw - self.heading)))
+        )
+
+    def alignment(self, root: FloatArray, quat: FloatArray) -> str | None:
+        distance, angle = self.errors(root, quat)
+        if distance > 0.06 or abs(root[2] - self.root[2]) > 0.10 or angle > 0.12:
+            return f"Outside approach by {distance * 100:.0f} cm, heading error {np.degrees(angle):.0f}°"
+        return None
+
+    def admission(
+        self, root: FloatArray, quat: FloatArray, evidence: Measurement, *, releasing: bool = False
+    ) -> str | None:
+        if releasing and evidence.observation.support_force < 6:
+            return "Cannot release until the tote is resting on the support"
+        if (not releasing and evidence.robot_force > 0.5) or evidence.observation.support_force < 1:
+            return "Step requires clear hands and a supported tote"
+        if evidence.spin > 0.1 or evidence.speed > 0.02:
+            return "Wait for the tote to settle"
+        _, angle = self.errors(root, quat)
+        x, y, z = root
+        vertical = Rotation.from_quat(quat, scalar_first=True).as_matrix()[2, 2]
+        if abs(z - self.root[2]) > 0.10 or vertical < 0.94:
+            return "An upright stance is required"
+        if self.counter:
+            if abs(x - self.root[0]) > 0.22 or not 1.65 <= y <= 2.25 or angle > 0.5:
+                return "Face the counter within the clear aisle"
+        elif not -0.08 <= x <= 1.05 or abs(y - self.root[1]) > 0.52 or angle > 1.15:
+            return "Drive to the approach aisle in front of the pickup table"
+        return None
+
+    def move(
+        self,
+        start: KeypointPoses,
+        neutral: KeypointPoses,
+        linear_limit: float,
+        angular_limit: float,
+    ) -> tuple[ToteStage, ...]:
+        """Retreat clear of the rim before lowering the hands alongside the body."""
+        rotation = Rotation.from_euler("z", self.heading)
+        indices = [4, 5, 1]
+        folded = KeypointPoses(
+            rotation.apply(neutral.positions[indices]) + self.root,
+            (
+                rotation * Rotation.from_quat(neutral.orientations[indices], scalar_first=True)
+            ).as_quat(scalar_first=True),
+        )
+        stages: list[ToteStage] = []
+        positions, quats = start.positions.copy(), start.orientations.copy()
+
+        def add(name: StageName, target: KeypointPoses) -> None:
+            segment = WorldTrajectory(
+                KeypointPoses(positions, quats), target.positions, target.orientations, 1.0
+            )
+            seconds = max(
+                1.3,
+                segment.peak_linear_speed / min(0.22, linear_limit * 0.95),
+                segment.peak_angular_speed / min(0.85, angular_limit * 0.95),
+            )
+            stages.append(ToteStage(name, target, seconds, 1))
+            positions[indices] = target.positions
+            quats[indices] = target.orientations
+
+        # A horizontal return from the rim at grasp height would hook a pad.
+        world_to_body = rotation.inv()
+        forward = world_to_body.apply(positions[4:6] - self.root)[:, 0]
+        if float(np.max(forward)) > 0.24:
+            raised = positions[indices].copy()
+            raised[:2, 2] = np.maximum(
+                raised[:2, 2], (TASK_COUNTER[2] if self.counter else TASK_OBJECT[2]) + 0.385
+            )
+            if np.max(raised[:2, 2] - positions[4:6, 2]) > 0.005:
+                add("withdraw", KeypointPoses(raised, quats[indices]))
+            ready = folded.positions.copy()
+            ready[:2, 2] = raised[:2, 2]
+            ready[:2] += rotation.apply([0.105, 0, 0])
+            add("withdraw", KeypointPoses(ready, folded.orientations))
+        add("align", folded)
+        return tuple(stages)
 
 
 class ToteActions:
@@ -196,6 +306,8 @@ class ToteActions:
         self.state = "ready"
         self.pickup: KeypointPoses | None = None
         self.entry: KeypointPoses | None = None
+        self.station: Station | None = None
+        self.needs_stow = False
         self.destination = TASK_COUNTER
         self.destination_quat = COUNTER_QUAT
         self._released_since: float | None = None
@@ -246,22 +358,19 @@ class ToteActions:
             raise ValueError("Tote measurements have expired")
         return self.latest
 
-    def _pickup_reason(
-        self, root: FloatArray, quat: FloatArray, evidence: Measurement
-    ) -> str | None:
+    @staticmethod
+    def _table_reason(evidence: Measurement) -> str | None:
         obs = evidence.observation
         assert obs.object_orientation is not None
+        x, y, z = obs.object_position
         if (
-            np.max(np.abs(TASK_OBJECT - obs.object_position)) > 0.03
-            or Rotation.from_quat(obs.object_orientation, scalar_first=True).magnitude() > 0.05
+            max(abs(x - TASK_OBJECT[0]), abs(z - TASK_OBJECT[2])) > 0.03
+            or not TABLE_LEFT[1] - 0.03 <= y <= TASK_OBJECT[1] + 0.03
+            or Rotation.from_quat(obs.object_orientation, scalar_first=True).magnitude() > 0.10
         ):
             return "The tote is outside the evaluated pickup region"
         if obs.support_force < 1 or evidence.speed > 0.02 or evidence.spin > 0.1:
             return "Wait for the tote to settle on the table"
-        yaw = float(Rotation.from_quat(quat, scalar_first=True).as_euler("xyz")[2])
-        distance = np.linalg.norm(root[:2] - TASK_ROOT[:2])
-        if distance > 0.06 or abs(root[2] - TASK_ROOT[2]) > 0.10 or abs(abs(yaw) - np.pi) > 0.12:
-            return f"Face the tote at the marked approach, {distance:.2f} m away"
         return None
 
     def context(
@@ -275,7 +384,10 @@ class ToteActions:
             reason = reason or str(error)
         position = TASK_OBJECT.copy()
         robot = None
-        pickup_reason = None
+        pickup_reason = approach_reason = back_reason = None
+        station = Station.table(position)
+        retreat = Station(COUNTER_STAND, np.pi / 2, True)
+        releasing = bool(obj and obj.robot_force > 0.5 and self.state == "interrupted")
         detail = "Waiting for the sand tote"
         if obj:
             obs = obj.observation
@@ -284,7 +396,17 @@ class ToteActions:
             rotation = (obj.frame.rotation * Rotation.from_quat(quat, scalar_first=True)).as_quat(
                 scalar_first=True
             )
-            pickup_reason = self._pickup_reason(robot, rotation, obj)
+            station = Station.table(position)
+            table_reason = self._table_reason(obj)
+            approach_reason = table_reason or station.admission(
+                robot, rotation, obj, releasing=releasing
+            )
+            pickup_reason = approach_reason or station.alignment(robot, rotation)
+            if self.needs_stow:
+                pickup_reason = pickup_reason or "Step back and lower both hands first"
+            back_reason = retreat.admission(robot, rotation, obj, releasing=releasing)
+            if not obj.released_at(TASK_COUNTER, COUNTER_QUAT, hands_clear=not releasing):
+                back_reason = back_reason or "Need a stable, released tote at the counter"
             left, right = obs.finger_forces
             detail = f"Grip L {left:.1f} N · R {right:.1f} N · Support {obs.support_force:.1f} N"
         reading = reason or detail
@@ -326,6 +448,51 @@ class ToteActions:
                 ),
             )
 
+        source = (
+            self.pickup.positions[0]
+            if self.pickup is not None and self.state in ("lifted", "at_counter")
+            else position
+        )
+        carry_reason = None
+        if abs(source[1] - TASK_OBJECT[1]) > 0.035:
+            carry_reason = "Return the tote to table centre before the long carry"
+        table_offers = tuple(
+            offer(
+                "place",
+                key,
+                "Place left" if key == "table_left" else "Place at centre",
+                "Pickup table",
+                goal,
+                "lifted",
+                "ready",
+                "Already at this mark" if np.linalg.norm(source[:2] - goal[:2]) < 0.045 else None,
+            )
+            for key, goal in TABLE_MARKS.items()
+        )
+        recovery: tuple[ActionOffer, ...] = ()
+        if self.state == "interrupted":
+            recovery = (
+                offer(
+                    "recover",
+                    "table",
+                    "Release and reset" if releasing else "Reset stance",
+                    "Pickup table",
+                    station.root,
+                    "interrupted",
+                    "ready",
+                    approach_reason,
+                ),
+                offer(
+                    "recover",
+                    "counter",
+                    "Release and retreat" if releasing else "Back away",
+                    "Kitchen counter",
+                    retreat.root,
+                    "interrupted",
+                    "delivered",
+                    back_reason,
+                ),
+            )
         return ActionContext(
             revision=self.revision,
             frame_id="apartment",
@@ -346,6 +513,7 @@ class ToteActions:
                     TASK_COUNTER,
                     "lifted",
                     "at_counter",
+                    carry_reason,
                 ),
                 offer(
                     "place",
@@ -356,10 +524,62 @@ class ToteActions:
                     "at_counter",
                     "placed",
                 ),
+                offer("place", "source", "Put back", "Pickup table", source, "lifted", "ready"),
                 offer(
-                    "place", "source", "Put back", "Pickup table", TASK_OBJECT, "lifted", "ready"
+                    "approach",
+                    "table",
+                    "Step back" if self.needs_stow else "Walk to table",
+                    "Pickup stance",
+                    station.root,
+                    "ready",
+                    "ready",
+                    approach_reason,
                 ),
+                offer(
+                    "step_back",
+                    "counter",
+                    "Step back",
+                    "Kitchen counter",
+                    retreat.root,
+                    "placed",
+                    "delivered",
+                    back_reason,
+                ),
+                *table_offers,
+                *recovery,
             ),
+        )
+
+    def prepare_move(
+        self,
+        action: Action,
+        previous: KeypointPoses,
+        neutral: KeypointPoses,
+        now: float,
+        linear: float,
+        angular: float,
+    ) -> ToteProgram:
+        measurement = self.fresh(now)
+        position = measurement.observation.object_position
+        station = (
+            Station.table(np.asarray(position))
+            if action.target == "table"
+            else Station(COUNTER_STAND, np.pi / 2, True)
+        )
+        self.station = station
+        start = measurement.frame.world(previous)
+        stages = station.move(start, neutral, linear, angular)
+        if action.verb == "recover" and measurement.robot_force > 0.5:
+            if measurement.observation.support_force < 6:
+                raise ValueError("A suspended tote cannot be released")
+            previous_target = KeypointPoses(
+                start.positions[[4, 5, 1]], start.orientations[[4, 5, 1]]
+            )
+            stages = (ToteStage("open_grip", previous_target, 1.0, 1.0), *stages)
+        return ToteProgram(
+            self.candidate,
+            stages,
+            object_position=position,
         )
 
     def prepare(self, actual: KeypointPoses, now: float) -> ToteProgram:
@@ -384,7 +604,7 @@ class ToteActions:
         return program
 
     def start(self, action: Action, execution: ToteExecution) -> ActionResult:
-        if action.verb == "pick":
+        if action.verb == "pick" or action.verb in FREE_MOVES:
             self.execution = execution
         elif (
             execution is not self.execution
@@ -394,9 +614,9 @@ class ToteActions:
             raise ValueError("No matching verified load is waiting")
         elif action.verb == "carry":
             execution.program.resume(stop_after="carry")
-        elif action.target == "source":
+        elif action.target == "source" or action.target in TABLE_MARKS:
             assert self.entry is not None and self.pickup is not None
-            self.destination = self.pickup.positions[0]
+            self.destination = TABLE_MARKS.get(action.target, self.pickup.positions[0])
             self.destination_quat = self.pickup.orientations[0]
             self._table_return(execution.program)
         else:
@@ -418,13 +638,17 @@ class ToteActions:
         # release. Do not replay pickup or install a second control task.
         candidate = self.candidate.model_copy(update={"walk": None})
         stages = tote_stages(
-            candidate, self.entry, self.pickup, self.destination - self.pickup.positions[0]
+            candidate,
+            self.entry,
+            self.pickup,
+            self.destination - self.pickup.positions[0],
+            destination_orientation=self.destination_quat,
         )
         program.candidate = candidate
         program.stages = stages
         program.resume()
 
-    def refresh(self) -> None:
+    def refresh(self, actual: KeypointPoses | None = None) -> None:
         """Latch the physical outcome on the control tick, independent of status readers."""
         run, current = self.execution, self.current
         if run is None or current is None:
@@ -441,6 +665,32 @@ class ToteActions:
             else:
                 self.finish("succeeded", "Tote held over the counter", "at_counter")
         elif run.state == "completed":
+            if current.action.verb in FREE_MOVES:
+                assert self.station is not None
+                if actual is None or self.latest is None:
+                    self.finish("failed", "Missing measured stance", "interrupted")
+                    return
+                pose = self.latest.frame.world(actual)
+                root, quat = pose.positions[0], pose.orientations[0]
+                blocked = self.station.admission(root, quat, self.latest) or self.station.alignment(
+                    root, quat
+                )
+                goal = run.program.stages[-1].target
+                hand_error = np.max(
+                    np.linalg.norm(pose.positions[4:6] - goal.positions[:2], axis=1)
+                )
+                if hand_error > 0.11:
+                    blocked = blocked or f"Hands {hand_error * 100:.0f} cm from rest"
+                if blocked:
+                    self.finish("failed", blocked, "interrupted")
+                else:
+                    self.needs_stow = False
+                    self.finish(
+                        "succeeded",
+                        "Stance and hand clearance verified",
+                        "delivered" if self.station.counter else "ready",
+                    )
+                return
             if self._released_since is None or self.last_capture - self._released_since < 1.0:
                 self.finish(
                     "failed",
@@ -448,6 +698,7 @@ class ToteActions:
                     "interrupted",
                 )
             else:
+                self.needs_stow = True
                 self.finish(
                     "succeeded",
                     "Stable support measured after release",

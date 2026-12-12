@@ -45,6 +45,7 @@ from dimos.control.holosoma.reference import (
     FivePointTrajectory,
     GlobalReference,
     WorldTrajectory,
+    tracking_errors,
 )
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
@@ -78,7 +79,7 @@ from dimos.robot.unitree.g1.control_safety import (
 )
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
-from dimos.robot.unitree.g1.tote_actions import ApartmentFrame, ToteActions
+from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ApartmentFrame, ToteActions
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import (
     COUNTER_DURATION,
@@ -657,7 +658,7 @@ class G1HolosomaTask(BaseControlTask):
                 or self.tracker is None
                 or "five_point" not in self.tracker.native.sparse_modes
             ):
-                self.reason = "Loaded walking requires an active GlobalMocap simulation at a completed pickup target with fresh feedback"
+                self.reason = "Stepping requires active GlobalMocap simulation, a completed approach target and fresh feedback"
                 return False
             last = self.global_reference.window(np.zeros(3), [0])
             start = KeypointPoses(actual.positions.copy(), actual.orientations.copy())
@@ -668,7 +669,7 @@ class G1HolosomaTask(BaseControlTask):
             try:
                 if apartment is not None:
                     start = apartment.world(start)
-                walk = update.walk.reference(start, update.target.positions[2, :2])
+                walk = update.trajectory(start)
                 if apartment is not None:
                     walk = apartment.local_walk(walk)
             except ValueError as exc:
@@ -882,11 +883,24 @@ class G1HolosomaTask(BaseControlTask):
         with self.lock:
             self.action_context().resolve(action, revision)
             assert self.actions and self.kinematics and self.current_root and self.odom
-            if action.verb == "pick":
+            if action.verb == "pick" or action.verb in FREE_MOVES:
                 current = self.kinematics.world(
                     self.current_q, self.current_root.position, self.current_quat
                 )
-                program = self.actions.prepare(current, time.perf_counter())
+                if action.verb in FREE_MOVES:
+                    if self.global_reference is not None:
+                        held = self.global_reference.window(np.zeros(3), [0])
+                        current = KeypointPoses(held.positions[0], held.orientations[0])
+                    program = self.actions.prepare_move(
+                        action,
+                        current,
+                        self.kinematics.local(self.default_q),
+                        time.perf_counter(),
+                        self.config.world_target_linear_speed,
+                        self.config.world_target_angular_speed,
+                    )
+                else:
+                    program = self.actions.prepare(current, time.perf_counter())
                 execution = self._begin_tote_program(
                     program, self.odom.frame_id, self.actions.digest
                 )
@@ -917,8 +931,9 @@ class G1HolosomaTask(BaseControlTask):
         if execution is None or not execution.running:
             return
         if not all(g.connection.ready_for_control() for g in self.grippers):
+            execution.cancel("Gripper feedback expired", now)
             self.stop_motion()
-            execution.reason = "Gripper feedback expired"
+            self.reason = execution.reason
             return
         assert self.kinematics is not None and self.current_root is not None
         actual = self.kinematics.world(
@@ -937,16 +952,16 @@ class G1HolosomaTask(BaseControlTask):
             execution.observation = measurement.observation
         update = execution.advance(now, apartment.world(actual) if apartment else actual)
         if self.actions and self.actions.execution is execution:
-            self.actions.refresh()
+            self.actions.refresh(actual)
         if execution.state == "cancelled":
             self.stop_motion()
             self.reason = execution.reason
             return
         if update is not None:
             if not self._apply_tote_reference(update, actual, execution.frame_id, apartment):
-                reason = self.reason or "Program world target rejected"
+                execution.cancel(self.reason or "Program world target rejected", now)
                 self.stop_motion()
-                execution.reason = reason
+                self.reason = execution.reason
                 return
         for gripper in self.grippers:
             gripper.opening, gripper.command_at = execution.program.opening, now
@@ -1487,6 +1502,7 @@ class G1HolosomaTask(BaseControlTask):
             world_errors = None
             world_reference = None
             measured = None
+            actual = None
             if self.current_root is not None and self.kinematics is not None:
                 actual = self.kinematics.world(
                     self.current_q, self.current_root.position, self.current_quat
@@ -1499,32 +1515,10 @@ class G1HolosomaTask(BaseControlTask):
                     "keypoint_orientations_wxyz": actual.orientations.tolist(),
                     "root_source": self.config.root_source,
                 }
-            if (
-                self.global_reference is not None
-                and self.kinematics is not None
-                and self.current_root is not None
-            ):
-                actual = self.kinematics.world(
-                    self.current_q, self.current_root.position, self.current_quat
-                )
+            if self.global_reference is not None and actual is not None:
                 desired = self.global_reference.window(np.zeros(3), [0])
                 indices = [4, 5, 1]
-                position_errors = np.linalg.norm(
-                    actual.positions[indices] - desired.positions[0, indices], axis=1
-                )
-                orientation_errors = (
-                    Rotation.from_quat(actual.orientations[indices], scalar_first=True).inv()
-                    * Rotation.from_quat(desired.orientations[0, indices], scalar_first=True)
-                ).magnitude()
-                world_errors = {
-                    name: {"position_m": float(p), "orientation_rad": float(r)}
-                    for name, p, r in zip(
-                        ("left_wrist", "right_wrist", "torso"),
-                        position_errors,
-                        orientation_errors,
-                        strict=True,
-                    )
-                }
+                world_errors = tracking_errors(actual, desired)
                 world_reference = {
                     "frame_id": self.odom.frame_id if self.odom else None,
                     "body_names": ["left_wrist", "right_wrist", "torso"],

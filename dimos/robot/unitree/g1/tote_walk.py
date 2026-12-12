@@ -25,7 +25,7 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import CONTROL_RATE, FloatArray, KeypointPoses, keypoint_arrays
-from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
 
 # One centreline pose per footfall (x, y in metres, heading in degrees).
 # Step right first, round the north-east table corner, then approach head on.
@@ -54,6 +54,79 @@ def _blend(progress: FloatArray) -> FloatArray:
     """Minimum-jerk interpolation, constant outside the segment."""
     u = np.clip(progress, 0, 1)
     return u**3 * (10 + u * (-15 + u * 6))
+
+
+class PickupSteps(BaseModel):
+    """Two or four unloaded steps to a table-relative stance during the reach.
+
+    The wrist and torso endpoints stay those of the pickup. Both ankle goals
+    are expressed about the final torso projection. The swing paths are
+    disjoint in time, with quiet double support before and after the steps.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    # Torso target in the table frame, relative to the tote base. Orientation
+    # follows the table heading. The approach replaces the relative torso shift.
+    reach: FiniteFloat = Field(default=0.466, ge=0.43, le=0.51)
+    stance_width: FiniteFloat = Field(default=0.265, ge=0.20, le=0.30)
+    heel_offset: FiniteFloat = Field(default=0.024, ge=0, le=0.06)
+    sway: FiniteFloat = Field(default=0.036, ge=0.01, le=0.065)
+    height: FiniteFloat = Field(default=0.105, ge=0.055, le=0.14)
+
+    def reference(
+        self, start: KeypointPoses, goal: KeypointPoses, duration: float
+    ) -> FivePointTrajectory:
+        base = WorldTrajectory(start, goal.positions, goal.orientations, duration)
+        if duration < 2.6 or base.peak_linear_speed > 0.25 or base.peak_angular_speed > 1.0:
+            raise ValueError("Pickup approach exceeds the bounded wrist and torso move")
+        times = np.arange(round(duration * CONTROL_RATE) + 1) / CONTROL_RATE
+        body = base.window(0, range(len(times)))
+        pos = body.positions.copy()
+        rot = body.orientations.copy()
+        heading = float(
+            Rotation.from_quat(goal.orientations[2], scalar_first=True).as_euler("xyz")[2]
+        )
+        forward = np.array([np.cos(heading), np.sin(heading)])
+        left = np.array([-forward[1], forward[0]])
+        center = goal.positions[2, :2] - self.heel_offset * forward
+        ankles = start.positions[2:4]
+        if (
+            np.max(np.abs(ankles[:, 2] - _ANKLE_HEIGHT_M)) > 0.023
+            or (ankles[1, :2] - ankles[0, :2]) @ left < 0.115
+        ):
+            raise ValueError("Align both feet flat and clear before pickup")
+        first = 2 if (ankles[0, :2] - ankles[1, :2]) @ forward <= 0 else 3
+        targets = center + np.array([[-1.0], [1.0]]) * left * self.stance_width / 2
+        distance = float(np.max(np.linalg.norm(targets - ankles[:, :2], axis=1)))
+        if distance > 0.34:
+            raise ValueError("Feet outside the pickup approach. Align before reaching")
+        # Never stretch a single swing to cover a long approach. A trailing
+        # foot several centimetres behind the pelvis needs an extra pair.
+        count = 4 if distance > 0.225 else 2
+        step = 0.36 if count == 2 else 0.20
+        begin = 0.155 if count == 2 else 0.09
+        for index in range(count):
+            foot = first if index % 2 == 0 else 5 - first
+            side = -1 if foot == 2 else 1
+            fraction = 1.0 if index >= count - 2 else (index + 1.5) / count
+            xy = ankles[foot - 2, :2]
+            landing = np.r_[xy + fraction * (targets[foot - 2] - xy), _ANKLE_HEIGHT_M]
+            phase = (times / duration - begin - index * step) / step
+            u = np.clip(phase, 0, 1)
+            sway = -side * self.sway * (4 * u * (1 - u)) ** 3
+            pos[:, :2, :2] += sway[:, None, None] * left
+            pos[:, 4:6, :2] += 0.25 * sway[:, None, None] * left
+            pos[:, :2, 2] += 0.009 * (4 * u * (1 - u))[:, None] ** 3
+            swing = np.clip((phase - 0.22) / 0.68, 0, 1)
+            height = (4 * swing * (1 - swing)) ** 3
+            blend = _blend(swing)[:, None]
+            pos[:, foot] += blend * (landing - pos[:, foot])
+            pos[:, foot, 2] += self.height * height
+            old = Rotation.from_quat(rot[:, foot], scalar_first=True)
+            desired = Rotation.from_euler("z", heading + side * np.deg2rad(6))
+            change = Rotation.from_rotvec(blend * (old.inv() * desired).as_rotvec())
+            rot[:, foot] = (old * change).as_quat(scalar_first=True)
+        return FivePointTrajectory(pos, rot)
 
 
 class ToteWalk(BaseModel):

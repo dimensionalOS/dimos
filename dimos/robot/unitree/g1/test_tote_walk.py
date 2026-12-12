@@ -30,7 +30,7 @@ from dimos.robot.unitree.g1.tote_program import (
     ToteStage,
     tote_stages,
 )
-from dimos.robot.unitree.g1.tote_walk import ToteWalk
+from dimos.robot.unitree.g1.tote_walk import PickupSteps, ToteWalk
 
 
 @pytest.fixture
@@ -393,3 +393,46 @@ def test_touchdown_relief_preserves_physical_goal(pickup: KeypointPoses) -> None
             np.array([[0, 0, 0.016], [0, 0, 0.016], [0, 0, 0]]),
         )
     np.testing.assert_array_equal(eased[-2].target.positions, baseline[-2].target.positions)
+
+
+def test_pickup_approach_uses_observed_feet_and_tote_relative_goal(pickup: KeypointPoses) -> None:
+    candidate = ToteCandidate(feedback=ToteFeedback(), pickup_steps=PickupSteps())
+    source = KeypointPoses(np.array([[-0.47, 0.08, 0.72]]), np.array([[1.0, 0, 0, 0]]))
+    pickup.positions[:, 0] += 0.09
+    stages = tote_stages(candidate, pickup, source, np.zeros(3))
+    start = KeypointPoses(pickup.positions.copy(), pickup.orientations.copy())
+    order = [4, 5, 1]
+    start.positions[order] = stages[0].target.positions
+    start.orientations[order] = stages[0].target.orientations
+    target = stages[1].target
+    assert target.positions[2, 0] == pytest.approx(-0.004)
+    assert candidate.pickup_steps is not None
+    motion = candidate.pickup_steps.reference(start, target, 3.0)
+    np.testing.assert_allclose(motion.positions[0], start.positions, atol=1.0e-10)
+    np.testing.assert_allclose(motion.positions[-1, order], target.positions, atol=1.0e-10)
+    feet = motion.positions[:, 2:4]
+    np.testing.assert_allclose(feet[-1, :, 2], 0.035, atol=1e-10)
+    assert np.max((np.linalg.norm(np.diff(feet, axis=0), axis=-1) > 1.0e-7).sum(axis=1)) == 1
+    assert np.min(np.max(feet[:, :, 2], axis=0)) > 0.12
+    start.positions[2, 2] += 0.04
+    with pytest.raises(ValueError, match="flat"):
+        candidate.pickup_steps.reference(start, target, 3.0)
+
+
+def test_longer_pickup_approach_splits_both_swings(pickup: KeypointPoses) -> None:
+    target = KeypointPoses(
+        pickup.positions[[4, 5, 1]].copy(), pickup.orientations[[4, 5, 1]].copy()
+    )
+    pickup.positions[2:4, 0] += 0.26
+    steps = PickupSteps(heel_offset=0.0)
+    motion = steps.reference(pickup, target, 3.0)
+    raised = motion.positions[:, 2:4, 2] > 0.05
+    assert np.array_equal((raised[1:] & ~raised[:-1]).sum(axis=0), [2, 2])
+    assert not np.any(raised.all(axis=1))
+    np.testing.assert_array_equal(motion.positions[0], pickup.positions)
+    np.testing.assert_allclose(
+        motion.positions[-1, 2:4, :2].mean(axis=0), target.positions[2, :2], atol=1.0e-10
+    )
+    pickup.positions[2:4, 0] += 0.20
+    with pytest.raises(ValueError, match="outside"):
+        steps.reference(pickup, target, 3.0)

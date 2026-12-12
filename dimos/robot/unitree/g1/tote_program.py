@@ -30,10 +30,13 @@ from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
 from dimos.control.holosoma.policy import KeypointPoses, keypoint_arrays
-from dimos.control.holosoma.reference import refine_wrist_poses
-from dimos.robot.unitree.g1.tote_walk import ToteWalk
+from dimos.control.holosoma.reference import FivePointTrajectory, refine_wrist_poses
+from dimos.robot.unitree.g1.tote_walk import PickupSteps, ToteWalk
 
 StageName = Literal[
+    "align",
+    "open_grip",
+    "withdraw",
     "raise",
     "approach",
     "reach",
@@ -104,6 +107,7 @@ class ToteObservation:
     support_force: float
     clearance: float
     object_orientation: tuple[float, float, float, float] | None = None
+    robot_force: float | None = None
 
 
 class ToteCandidate(BaseModel):
@@ -126,6 +130,7 @@ class ToteCandidate(BaseModel):
     roll: Literal[0, 180] = 0
     clear_height: FiniteFloat = Field(default=1.15, ge=0.9, le=1.4)
     clear_x_shift: FiniteFloat = Field(default=0, ge=-0.3, le=0.1)
+    pickup_steps: PickupSteps | None = None
     torso_shift: Vector = (-0.16, 0, 0)
     torso_pitch: FiniteFloat = Field(default=0, ge=-0.2, le=0.4)
     lift_shift: Vector = (0.03, 0, 0.12)
@@ -152,6 +157,8 @@ class ToteCandidate(BaseModel):
     def bounded_translations(self) -> Self:
         if np.linalg.norm(self.torso_shift) > 0.3 or np.linalg.norm(self.lift_shift) > 0.3:
             raise ValueError("Torso and lift translations must remain within 30 cm")
+        if self.pickup_steps is not None and self.feedback is None:
+            raise ValueError("Stepping into the grasp requires object and contact observations")
         if self.lift_shift[2] <= 0:
             raise ValueError("Lift translation must rise")
         if self.walk is not None and (self.transport is not None or self.feedback is None):
@@ -306,6 +313,14 @@ def tote_stages(
     clear[:2, 2] = candidate.clear_height
     clear[:2, 0] += candidate.clear_x_shift
     advanced = clear + np.asarray(candidate.torso_shift)
+    if candidate.pickup_steps is not None:
+        # Keep the reach anchored to the measured tote when the operator
+        # walks up to a slightly different pose. The table faces -X.
+        desired = origin + np.array([candidate.pickup_steps.reach, 0, 0.09])
+        advanced += desired - advanced[2]
+        torso_orientation = Rotation.from_euler("ZY", [np.pi, candidate.torso_pitch]).as_quat(
+            scalar_first=True
+        )
     above = advanced.copy()
     above[:2] = grasp
     above[:2, 2] = candidate.clear_height
@@ -357,7 +372,46 @@ def tote_stages(
         return _transport_stages(
             candidate.transport, tuple(stages), origin, origin + destination_offset
         )
+    if (
+        destination_orientation is not None
+        and candidate.feedback is not None
+        and np.linalg.norm(destination_offset) > 0.035
+    ):
+        return _table_stages(tuple(stages), object_pose, destination_offset)
     return tuple(stages)
+
+
+def _table_stages(
+    base: tuple[ToteStage, ...], source: KeypointPoses, offset: NDArray[np.float64]
+) -> tuple[ToteStage, ...]:
+    """Shift the grasp across the free strip of the sorting table.
+
+    The table and counter variants both align the object before descent.
+    Move the torso part of the lateral reach to keep both wrists in range.
+    """
+    if np.linalg.norm(offset[:2]) > 0.19 or abs(offset[2]) > 0.015:
+        raise ValueError("Placement falls outside the pickup table strip")
+    lift = base[5].target
+    result = list(base[:6])
+    for stage in base[6:]:
+        pos = stage.target.positions.copy()
+        pos[2] = lift.positions[2] + 0.5 * offset
+        goal = None
+        if stage.name in ("carry", "place"):
+            target = source.positions.copy() + offset
+            if stage.name == "carry":
+                target[0, 2] += 0.085
+            goal = KeypointPoses(target, source.orientations)
+        result.append(
+            ToteStage(
+                stage.name,
+                KeypointPoses(pos, stage.target.orientations),
+                stage.duration,
+                stage.opening,
+                goal,
+            )
+        )
+    return tuple(result)
 
 
 def _walking_stages(
@@ -494,7 +548,14 @@ class ToteReferenceUpdate:
     target: KeypointPoses
     duration: float
     correction: bool = False
-    walk: ToteWalk | None = None
+    walk: ToteWalk | PickupSteps | None = None
+
+    def trajectory(self, start: KeypointPoses) -> FivePointTrajectory:
+        if isinstance(self.walk, PickupSteps):
+            return self.walk.reference(start, self.target, self.duration)
+        if self.walk is None:
+            raise ValueError("This stage only commands the wrists and torso")
+        return self.walk.reference(start, self.target.positions[2, :2])
 
 
 class ToteProgram:
@@ -651,20 +712,29 @@ class ToteProgram:
             if walk is not None and stage.name in ("place", "release", "retract", "settle"):
                 # Retain any yaw correction through finger withdrawal, as for both wrists.
                 rotation[2] = self.endpoint.orientations[2]
-                if stage.name == "place" and walk.descent_drift_per_m is not None:
-                    if observation is None or stage.object_goal is None:
-                        raise ValueError("Placement requires an observed tote and destination")
-                    error, _ = self._object_error(stage.object_goal, observation)
-                    position[:2, :2] += walk.descent_correction(error)
-                    offsets = np.linalg.norm(position[:2] - stage.target.positions[:2], axis=1)
-                    if np.max(offsets) > self.candidate.max_offset:
-                        raise ValueError("Descent correction exceeds configured grasp bounds")
+            table = walk is None and stage.object_goal is not None
+            if stage.name == "place" and (
+                table or (walk is not None and walk.descent_drift_per_m is not None)
+            ):
+                if observation is None or stage.object_goal is None:
+                    raise ValueError("Placement requires an observed tote and destination")
+                # Use the measured remaining hover error for both wrists.
+                # Only the long walk has a calibrated lateral drift model.
+                error, _ = self._object_error(stage.object_goal, observation)
+                position[:2, :2] += error[:2] if walk is None else walk.descent_correction(error)
+                offsets = np.linalg.norm(position[:2] - stage.target.positions[:2], axis=1)
+                if np.max(offsets) > self.candidate.max_offset:
+                    raise ValueError("Descent correction exceeds configured grasp bounds")
             target = KeypointPoses(position, rotation)
         self.goal = stage.target
         self.endpoint = target
         self.corrections = 0
         self.reference_end = now + stage.duration
-        return ToteReferenceUpdate(target, stage.duration)
+        return ToteReferenceUpdate(
+            target,
+            stage.duration,
+            walk=self.candidate.pickup_steps if stage.name == "approach" else None,
+        )
 
     def _correct(
         self, wrists: KeypointPoses, observation: ToteObservation | None
@@ -777,7 +847,7 @@ class ToteProgram:
                 )
         else:
             self._lost_since = None
-        if self.phase in ("raise", "approach", "reach", "lower"):
+        if self.phase in ("align", "open_grip", "withdraw", "raise", "approach", "reach", "lower"):
             if (
                 np.linalg.norm(np.asarray(observation.object_position) - self.object_position)
                 > config.displaced_target
@@ -791,6 +861,11 @@ class ToteProgram:
         holding = (
             self._holding_since is not None and now - self._holding_since >= config.grasp_dwell
         )
+        if self.phase == "open_grip":
+            if observation.support_force < 6:
+                return "Need stable support before withdrawing the hands"
+            if observation.robot_force is None or not 0 <= observation.robot_force <= 0.5:
+                return "Waiting for both hands to clear the tote"
         goal = self.stages[self.index].object_goal if self.index >= 0 else None
         loaded = self.phase in ("walk", "lift") or (self.phase == "carry" and goal is not None)
         if (self.phase == "close" or loaded) and not holding:

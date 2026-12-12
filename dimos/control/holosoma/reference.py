@@ -31,6 +31,27 @@ from dimos.control.holosoma.policy import (
 )
 
 
+def tracking_errors(actual: KeypointPoses, desired: SparseReference) -> dict[str, dict[str, float]]:
+    """Position and angular errors for the controlled wrists and torso."""
+    indices = [4, 5, 1]
+    position_errors = np.linalg.norm(
+        actual.positions[indices] - desired.positions[0, indices], axis=1
+    )
+    orientation_errors = (
+        Rotation.from_quat(actual.orientations[indices], scalar_first=True).inv()
+        * Rotation.from_quat(desired.orientations[0, indices], scalar_first=True)
+    ).magnitude()
+    return {
+        name: {"position_m": float(p), "orientation_rad": float(r)}
+        for name, p, r in zip(
+            ("left_wrist", "right_wrist", "torso"),
+            position_errors,
+            orientation_errors,
+            strict=True,
+        )
+    }
+
+
 class GlobalReference:
     """A prescribed torso and two wrist targets riding on one planar reference.
 
