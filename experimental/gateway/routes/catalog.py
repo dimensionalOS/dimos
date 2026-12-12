@@ -251,7 +251,7 @@ async def global_config() -> dict[str, Any]:
         for key, field in GlobalConfig.model_fields.items()
         if field.default_factory is None
     }
-    schema = GlobalConfig.model_json_schema()
+    schema = GlobalConfig.model_json_schema(by_alias=False)
     names = [*GlobalConfig.model_fields, *schema.get("properties", {})]
     return {
         "schema": schema,
