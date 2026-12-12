@@ -51,7 +51,9 @@ def test_candidate_runs_after_source_files_are_removed(candidate, tmp_path):
     bundle, contract, manifest = candidate
     (tmp_path / "policy.json").unlink()
     (tmp_path / "model.bin").unlink()
-    with open_candidate(bundle, runtime="test-policy/v1", contract=contract) as resolved:
+    with open_candidate(
+        bundle, runtime="test-policy/v1", contract=contract.read_bytes()
+    ) as resolved:
         assert resolved.manifest == manifest
         assert (resolved.root / "weights/model.bin").read_bytes() == b"model payload"
         assert json.loads(resolved.entrypoint.read_text()) == {"gain": 0.4}
@@ -60,7 +62,9 @@ def test_candidate_runs_after_source_files_are_removed(candidate, tmp_path):
 def test_payload_is_removed_after_execution_error(candidate):
     bundle, contract, _ = candidate
     with pytest.raises(RuntimeError, match="execution failed"):
-        with open_candidate(bundle, runtime="test-policy/v1", contract=contract) as resolved:
+        with open_candidate(
+            bundle, runtime="test-policy/v1", contract=contract.read_bytes()
+        ) as resolved:
             payload = resolved.entrypoint
             raise RuntimeError("execution failed")
     assert not payload.exists()
@@ -90,7 +94,7 @@ def test_incompatible_contract_is_rejected_before_execution(
     if contract_text is not None:
         contract.write_text(contract_text)
     with pytest.raises(ValueError, match=reason):
-        with open_candidate(bundle, runtime=runtime, contract=contract):
+        with open_candidate(bundle, runtime=runtime, contract=contract.read_bytes()):
             pytest.fail("incompatible candidate reached execution")
 
 
@@ -101,7 +105,7 @@ def test_tampered_model_rejected_before_execution(candidate, tmp_path):
         for name in original.namelist():
             target.writestr(name, b"changed" if name.endswith("model.bin") else original.read(name))
     with pytest.raises(ValueError, match="checksum mismatch"):
-        with open_candidate(damaged, runtime="test-policy/v1", contract=contract):
+        with open_candidate(damaged, runtime="test-policy/v1", contract=contract.read_bytes()):
             pytest.fail("tampered candidate reached execution")
 
 
@@ -109,7 +113,7 @@ def test_dependency_mismatch_rejected(candidate, monkeypatch):
     bundle, contract, _ = candidate
     monkeypatch.setattr("dimos.autoresearch.artifact.version", lambda _: "0.0.0")
     with pytest.raises(ValueError, match="dependencies differ"):
-        with open_candidate(bundle, runtime="test-policy/v1", contract=contract):
+        with open_candidate(bundle, runtime="test-policy/v1", contract=contract.read_bytes()):
             pytest.fail("incompatible dependency reached execution")
 
 
@@ -137,5 +141,7 @@ def test_unknown_versions_and_fields_are_rejected(candidate):
 def test_archive_size_limit_prevents_materialization(candidate):
     bundle, contract, _ = candidate
     with pytest.raises(ValueError, match="size limit"):
-        with open_candidate(bundle, runtime="test-policy/v1", contract=contract, max_bytes=1):
+        with open_candidate(
+            bundle, runtime="test-policy/v1", contract=contract.read_bytes(), max_bytes=1
+        ):
             pytest.fail("oversized candidate reached execution")
