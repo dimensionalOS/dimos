@@ -23,7 +23,9 @@ from pathlib import Path
 import shlex
 
 import pytest
+from typer.testing import CliRunner
 
+from dimos.navigation.bench.cli import app
 from dimos.navigation.bench.ground_truth import Difficulty
 from dimos.navigation.bench.report import (
     CURVE_PX,
@@ -342,6 +344,65 @@ def test_a_case_run_again_keeps_the_attempt_that_started_last(tmp_path: Path) ->
     assert report.invalid == [] and report.run_dir == tmp_path / "older"
     assert (side.cases, side.replaced) == (2, 3)
 
+    # A differently named suite can rerun a case, regardless of folder name or input order.
+    smoke_dir = tmp_path / "a-smoke"
+    _run(smoke_dir, [b], [_result(b, None)], "smoke", started=300.0)
+    side = load_side("runs", [tmp_path])
+    assert (side.cases, side.replaced) == (2, 4)
+    smoke, doors = side.reports
+    assert [r.case.id for r in smoke.invalid] == [b.id]
+    assert [(r.case.id, r.outcome) for r in doors.rows] == [(a.id, "fall")]
+
+    # Renaming folders or changing input order must not flip pass/fail or leave empty suites.
+    base = load_side("base", [first])
+    before = to_json(compare(base, side))
+    renamed = smoke_dir.rename(tmp_path / "z-smoke")
+    after = to_json(compare(base, load_side("runs", [renamed, again, first, tmp_path / "older"])))
+    assert (after["summary"], after["left_out"]) == (before["summary"], before["left_out"])
+
+    _run(
+        tmp_path / "b-full",
+        [a, b],
+        [_result(a, "success"), _result(b, "fall")],
+        "full",
+        started=400.0,
+    )
+    superseded = load_side("runs", [tmp_path])
+    assert [r.suite for r in superseded.reports] == ["full"]
+    assert [(r.case.id, r.outcome) for r in superseded.reports[0].rows] == [
+        (a.id, "success"),
+        (b.id, "fall"),
+    ]
+    assert (superseded.cases, superseded.replaced) == (2, 6) and render(superseded.reports)
+
+
+def test_load_side_refuses_tied_start_times_for_a_repeated_case(tmp_path: Path) -> None:
+    a, b = _case("door-s1-a", "door", 0.5), _case("door-s2-b", "door", 0.5)
+    first, second = tmp_path / "a-pass", tmp_path / "z-fail"
+    _run(first, [a], [_result(a, "success")], "doors", started=100.0, time=150.0)
+    _run(
+        second,
+        [a, b],
+        [_result(a, "fall"), _result(b, "success")],
+        "smoke",
+        started=100.0,
+        time=250.0,
+    )
+    with pytest.raises(ValueError, match=a.id):
+        load_side("runs", [tmp_path])
+    cli = CliRunner().invoke(app, ["report", str(first), str(second)])
+    assert cli.exit_code == 2 and a.id in cli.output
+
+    # A strictly newer attempt resolves the tie on the repeated case.
+    newer = tmp_path / "m-newer"
+    _run(newer, [a], [_result(a, "stuck")], "doors", started=200.0)
+    side = load_side("runs", [second, first, newer])
+    assert {r.case.id: r.outcome for rep in side.reports for r in rep.rows} == {
+        a.id: "stuck",
+        b.id: "success",
+    }
+    assert (side.cases, side.replaced) == (2, 2)
+
 
 def test_a_baseline_comparison_is_written_with_its_numbers(tmp_path: Path) -> None:
     cases = [
@@ -350,14 +411,24 @@ def test_a_baseline_comparison_is_written_with_its_numbers(tmp_path: Path) -> No
         _case("door-s2-b", "door", 0.5, Level("door_width", 0.6), seed=2),
     ]
     base_outcomes, new_outcomes = ("success", "stuck", "fall"), ("success", "success", None)
-    _run(
-        tmp_path / "base", cases, [_result(c, o) for c, o in zip(cases, base_outcomes, strict=True)]
-    )
+    base_group = tmp_path / "base_group"
+    base_group.mkdir()
+    base_dir = base_group / "base"
+    _run(base_dir, cases, [_result(c, o) for c, o in zip(cases, base_outcomes, strict=True)])
     _run(tmp_path / "new", cases, [_result(c, o) for c, o in zip(cases, new_outcomes, strict=True)])
-    base, new = load_side("main", [tmp_path / "base"]), load_side("pr", [tmp_path / "new"])
+    alias = base_group / "latest"
+    alias.symlink_to(base_dir, target_is_directory=True)
+    alternate = base_group / "BASE"
+    if not alternate.is_dir():  # On case-sensitive volumes, exercise a second symlink hop.
+        alternate.symlink_to(alias, target_is_directory=True)
+    base = load_side("main", [alias, base_group, base_dir, alternate])
+    assert [r.run_dir for r in base.runs] == [base_dir]
+    new = load_side("pr", [tmp_path / "new"])
     out = write(new, tmp_path / "page" / "report.html", base)
     numbers = json.loads((tmp_path / "page" / "report.html.json").read_text())
     assert out.exists() and numbers == json.loads(json.dumps(to_json(compare(base, new))))
+    assert len(numbers["base"]["runs"]) == 1
+    assert numbers["base"]["replaced"] == 0
     assert numbers["summary"]["cases"] == 2 and numbers["left_out"]["new"] == {"invalid": 1}
     assert [c["case"] for c in numbers["changed"]] == ["door-s1-b"]
 

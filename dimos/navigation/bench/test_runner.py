@@ -28,10 +28,12 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 import pytest
+from typer.testing import CliRunner
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.navigation.bench.cli import app
 from dimos.navigation.bench.driver import TERMINAL_FILE
 from dimos.navigation.bench.ground_truth import Difficulty
 from dimos.navigation.bench.playback import Puppet, find_episode, frames
@@ -394,8 +396,13 @@ def test_harness_failures_are_errors_that_survive_a_rescore(tmp_path: Path) -> N
 
 
 def test_rescoring_refuses_recordings_it_cannot_score_and_keeps_the_results(tmp_path: Path) -> None:
-    recorded, pruned = (_case(f"mined-s1-{i}", "mined", "dev", {}) for i in ("aaaaaa", "bbbbbb"))
-    Manifest("test", Rules(), 0, [recorded, pruned]).save(tmp_path / SUITE_FILE)
+    recorded, pruned, unstarted = (
+        _case(f"mined-s1-{i}", "mined", "dev", {}) for i in ("aaaaaa", "bbbbbb", "cccccc")
+    )
+    Manifest("test", Rules(), 0, [recorded, pruned, unstarted]).save(tmp_path / SUITE_FILE)
+    (tmp_path / "charts").mkdir()  # nav-bench report --out charts/summary.html
+    (tmp_path / "z-extra").mkdir()
+    (tmp_path / "z-extra" / RECORDING_FILE).touch()
     for case in (recorded, pruned):
         (tmp_path / case.id).mkdir()
         terminal = json.dumps({"reason": "arrived", "t0": 1.0})
@@ -408,8 +415,28 @@ def test_rescoring_refuses_recordings_it_cannot_score_and_keeps_the_results(tmp_
     assert (tmp_path / RESULTS_FILE).read_text() == "kept\n"
     (tmp_path / recorded.id / RECORDING_FILE).unlink()
     (tmp_path / recorded.id / SCORE_FILE).write_text(json.dumps({"outcome": "stuck"}))
-    rows = map(json.loads, rescore(tmp_path).read_text().splitlines())
-    assert [row["outcome"] for row in rows] == ["stuck", "success"]
+    cli = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert cli.exit_code == 0, cli.output
+    saved = (tmp_path / RESULTS_FILE).read_text()
+    assert [json.loads(line)["outcome"] for line in saved.splitlines()] == ["stuck", "success"]
+
+    # Missing a recorded episode (partially or completely) must refuse and keep prior bytes.
+    moved_b = (tmp_path / pruned.id).rename(tmp_path / "moved-b")
+    assert CliRunner().invoke(app, ["score", str(tmp_path)]).exit_code == 1
+    assert (tmp_path / RESULTS_FILE).read_text() == saved
+    moved_a = (tmp_path / recorded.id).rename(tmp_path / "moved-a")
+    with pytest.raises(UnscorableRunError, match=recorded.id):
+        rescore(tmp_path)
+    assert (tmp_path / RESULTS_FILE).read_text() == saved
+    moved_b.rename(tmp_path / pruned.id)
+    moved_a.rename(tmp_path / recorded.id)
+
+    # A mid-rescore error leaves the prior summary intact and leaves no temp file behind.
+    (tmp_path / pruned.id / SCORE_FILE).write_text("{corrupt")
+    with pytest.raises(ValueError):
+        rescore(tmp_path)
+    assert (tmp_path / RESULTS_FILE).read_text() == saved
+    assert not list(tmp_path.glob(f".{RESULTS_FILE}.*"))
 
 
 def test_a_stuck_verdict_is_scored_at_the_drivers_end_and_not_the_shutdown_tail() -> None:

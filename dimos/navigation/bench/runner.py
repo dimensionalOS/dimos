@@ -31,6 +31,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Literal, cast
@@ -286,10 +287,52 @@ def stop_all() -> None:
         _stop(process)
 
 
+def _missing_recorded(results: Path, found: set[str]) -> list[str]:
+    """Case ids already in results.jsonl whose episode directory is no longer present."""
+    if not results.exists():
+        return []
+    lines = [line for line in results.read_text().splitlines() if line.strip()]
+    if not lines:
+        return []
+    missing: list[str] = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and isinstance(case_id := record.get("case_id"), str):
+            if case_id not in found and case_id not in missing:
+                missing.append(case_id)
+    if missing:
+        return missing
+    return [RESULTS_FILE] if not found else []
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp = Path(handle.name)
+            handle.write(text)
+        tmp.replace(path)
+    except BaseException:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+        raise
+
+
 def rescore(run_dir: Path) -> Path:
     """Score every episode in the run again from its recording, by the suite the run saved."""
     manifest = Manifest.load(run_dir / SUITE_FILE)
-    episode_dirs = sorted(d for d in run_dir.iterdir() if d.is_dir())
+    cases = {case.id: case for case in manifest.cases}
+    episode_dirs = sorted(d for d in run_dir.iterdir() if d.name in cases and d.is_dir())
     unscorable = [
         d.name for d in episode_dirs if (d / RECORDING_FILE).exists() and _lacks_body(_terminal(d))
     ]
@@ -299,12 +342,17 @@ def rescore(run_dir: Path) -> Path:
             f" terminal record, results kept: rerun them to score them, first {unscorable[0]}"
         )
     results = run_dir / RESULTS_FILE
-    results.unlink(missing_ok=True)
-    with results.open("a") as out:
-        for episode_dir in episode_dirs:
-            episode = Episode(manifest.case(episode_dir.name), episode_dir)
-            terminal = _terminal(episode_dir)
-            out.write(json.dumps(asdict(_score(manifest, episode, terminal))) + "\n")
+    missing = _missing_recorded(results, {d.name for d in episode_dirs})
+    if missing:
+        raise UnscorableRunError(
+            f"{len(missing)} recorded episodes of {run_dir} have no episode directory,"
+            f" results kept: first {missing[0]}"
+        )
+    lines = [
+        json.dumps(asdict(_score(manifest, Episode(cases[d.name], d), _terminal(d)))) + "\n"
+        for d in episode_dirs
+    ]
+    _write_text_atomic(results, "".join(lines))
     return results
 
 

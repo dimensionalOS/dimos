@@ -256,11 +256,22 @@ class Side:
         return sum(len(r.rows) + len(r.invalid) for r in self.runs) - self.cases
 
 
+def _unique_dirs(dirs: Iterable[Path]) -> list[Path]:
+    """Keep each physical run directory once across overlapping paths, symlinks, and case variants."""
+    unique: dict[tuple[int, int], Path] = {}
+    for directory in dirs:
+        info = directory.stat()
+        key = (info.st_dev, info.st_ino)
+        if key not in unique or (unique[key].is_symlink() and not directory.is_symlink()):
+            unique[key] = directory
+    return list(unique.values())
+
+
 def suite_runs(path: Path) -> list[Path]:
     """The suite run at path, or every suite run under it."""
     if (path / RESULTS_FILE).exists():
         return [path]
-    runs = sorted(d for d in path.iterdir() if (d / RESULTS_FILE).exists())
+    runs = sorted(_unique_dirs(d for d in path.iterdir() if (d / RESULTS_FILE).exists()))
     if not runs:
         raise ValueError(f"no suite run in {path}")
     return runs
@@ -273,22 +284,47 @@ def started(report: Report) -> float:
 
 def load_side(label: str, paths: Iterable[Path]) -> Side:
     """Every suite run under the paths, where a case run again keeps the attempt that started last."""
-    runs = sorted((load(d) for path in paths for d in suite_runs(path)), key=started)
+    dirs = _unique_dirs(d for path in paths for d in suite_runs(path))
+    runs = sorted(map(load, dirs), key=lambda r: (started(r), r.run_dir.resolve()))
     first: dict[str, Report] = {}
-    latest: dict[str, dict[str, Row | Invalid]] = {}
+    latest: dict[str, tuple[float, Report, Row | Invalid]] = {}
+    tied: dict[str, list[Path]] = {}
     for run in runs:
         first.setdefault(run.suite, run)
+        run_started = started(run)
         episodes: list[Row | Invalid] = [*run.rows, *run.invalid]
-        latest.setdefault(run.suite, {}).update((e.case.id, e) for e in episodes)
+        for episode in episodes:
+            case_id = episode.case.id
+            prev = latest.get(case_id)
+            if prev is not None and prev[0] == run_started:
+                tied.setdefault(case_id, [prev[1].run_dir]).append(run.run_dir)
+            else:
+                tied.pop(case_id, None)
+                latest[case_id] = (run_started, run, episode)
+    if tied:
+        case_id = min(tied)
+        joined = ", ".join(str(d) for d in tied[case_id])
+        raise ValueError(
+            f"case {case_id} has multiple latest attempts with the same start time"
+            f" ({latest[case_id][0]}): {joined}"
+        )
+
+    # A case keeps its ID when the suite is renamed or narrowed.
+    by_suite: dict[str, list[Row | Invalid]] = {}
+    for case_id in sorted(latest):
+        _, run, episode = latest[case_id]
+        by_suite.setdefault(run.suite, []).append(episode)
+    if not by_suite:
+        by_suite = {suite: [] for suite in first}
     reports = [
         replace(
             first[suite],
-            rows=[e for _, e in sorted(cases.items()) if isinstance(e, Row)],
-            invalid=[e for _, e in sorted(cases.items()) if isinstance(e, Invalid)],
+            rows=[e for e in cases if isinstance(e, Row)],
+            invalid=[e for e in cases if isinstance(e, Invalid)],
         )
-        for suite, cases in latest.items()
+        for suite, cases in by_suite.items()
     ]
-    return Side(label, runs, sorted(reports, key=lambda r: r.run_dir))
+    return Side(label, runs, sorted(reports, key=lambda r: r.run_dir.resolve()))
 
 
 def write(new: Side, out: Path, baseline: Side | None = None) -> Path:
