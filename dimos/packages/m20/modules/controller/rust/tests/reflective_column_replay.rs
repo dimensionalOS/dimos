@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use m20_controller::dock::detector::{Detection, Detector, Trace};
 use robosense_airy::{Decoder, DecoderConfig};
 
-/// The front Airy's multicast group and MSOP / DIFOP ports (dimos/packages/m20/constants.py).
+/// The front Airy's multicast group and MSOP / DIFOP ports (dimos/packages/m20/utils/constants.py).
 const FRONT_GROUP: [u8; 4] = [224, 10, 10, 201];
 const FRONT_MSOP: u16 = 6691;
 const FRONT_DIFOP: u16 = 7781;

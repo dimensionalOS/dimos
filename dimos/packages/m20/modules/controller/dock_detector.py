@@ -33,8 +33,8 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
-from dimos.packages.m20 import constants as c
-from dimos.packages.m20.usd import M20_MOUNTS, airy_frame
+from dimos.packages.m20.utils import constants as c
+from dimos.packages.m20.utils.usd import M20_MOUNTS, airy_frame
 
 
 class M20DockDetectorConfig(NativeModuleConfig):

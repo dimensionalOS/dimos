@@ -32,7 +32,7 @@ from dimos.utils.usd_utils.pxr import (
     open_stage,
 )
 
-# A scene's spawn points (dimos/sim2/schema): each is a tf frame, which robots and objects mount on.
+# A scene's spawn points (dimos/packages/sim2/protocols/schema): each is a tf frame, which robots and objects mount on.
 SPAWN_API = "DimosSpawnAPI"
 
 

@@ -41,7 +41,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.sim2.sim import wall_ticks
+from dimos.packages.sim2.protocols.sim import wall_ticks
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 

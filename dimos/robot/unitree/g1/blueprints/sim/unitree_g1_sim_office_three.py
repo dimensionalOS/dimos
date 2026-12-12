@@ -21,15 +21,15 @@ Only ``main`` takes ``cmd_vel`` from outside its namespace, so what drives one G
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
+from dimos.packages.sim2.environments.office_555.module import SCENE, Office555
+from dimos.packages.sim2.modules.camera.module import SimCamera
+from dimos.packages.sim2.modules.livox.module import LivoxSim
+from dimos.packages.sim2.modules.mujoco.module import MujocoSim
+from dimos.packages.sim2.modules.odom_tf.module import OdomTf
+from dimos.packages.sim2.protocols.scene import SpawnMounts
+from dimos.packages.sim2.protocols.sim import on_mount, sim
 from dimos.robot.unitree.g1.body_sim import G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
-from dimos.sim2.camera import SimCamera
-from dimos.sim2.livox import LivoxSim
-from dimos.sim2.mujoco.sim import MujocoSim
-from dimos.sim2.odom_tf import OdomTf
-from dimos.sim2.scene import SpawnMounts
-from dimos.sim2.sim import on_mount, sim
-from dimos.simulation.scenes.office_555.room import SCENE, Office555
 
 
 class Office555Watched(Office555):

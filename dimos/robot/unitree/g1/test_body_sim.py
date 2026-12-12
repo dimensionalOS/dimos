@@ -31,18 +31,18 @@ from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
 )
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_TF, G1BodySim
-from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.mujoco.drives import usd_drives
-from dimos.sim2.odom_tf import OdomTf
-from dimos.sim2.sim import (
+from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
+from dimos.packages.sim2.modules.odom_tf.module import OdomTf
+from dimos.packages.sim2.protocols.drives import usd_drives
+from dimos.packages.sim2.protocols.sim import (
     JointCommand,
     WorldWriter,
     compose_usds,
     fetched_usd,
     read_actions,
 )
+from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_TF, G1BodySim
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.usd_utils.frames import applies_api
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -64,7 +64,7 @@ def _providing_hardware_files(module: Any) -> str:
     from dimos.core.transport_factory import make_transport
     from dimos.msgs.files.File import File
     from dimos.msgs.std_msgs.String import String
-    from dimos.sim2.hardware_file_client import hardware_file_topics
+    from dimos.packages.sim2.protocols.hardware_file_client import hardware_file_topics
 
     request_topic, response_topic = hardware_file_topics(module.namespace)
     module.hardware_file_request.transport = make_transport(request_topic, String)

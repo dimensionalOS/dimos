@@ -66,8 +66,8 @@ from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32
 from dimos.navigation.spec import cancel_goal
-from dimos.packages.m20.constants import WORLD_FRAME
-from dimos.packages.m20.usd import M20_MOUNTS, m20_usd
+from dimos.packages.m20.utils.constants import WORLD_FRAME
+from dimos.packages.m20.utils.usd import M20_MOUNTS, m20_usd
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
 
@@ -227,7 +227,7 @@ class M20ControllerConfig(NativeModuleConfig, HardwareModuleConfig):
     # policy: the M20 walking policies (ONNX) ("" = /var/opt/robot/data/m20_policies, else ~/.cache/dimos/m20_policies)
     policy_dir: str = ""
     # the M20's assets folder (m20.usda and meshes/), served to viewers on render_file_request
-    hardware_dir: str = str(Path(__file__).parents[1] / "assets")
+    hardware_dir: str = str(Path(__file__).parents[2] / "assets")
     # policy: seconds without a new command before velocity is zeroed (0 keeps the TOML's safety.command_timeout_s)
     command_timeout_s: float = Field(default=0.0, ge=0.0)
     # policy: the gait code rl_control is entered on (rl_deploy's accepted entry gaits; 0x1001 basic flat)

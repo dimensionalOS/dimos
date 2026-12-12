@@ -34,21 +34,26 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.raw.world_msgs.WorldAction import WorldAction
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.packages.sim2.messages.world_msgs.WorldAction import WorldAction
+from dimos.packages.sim2.modules.l1.module import L1Voxels, SimL1Config
+from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
+from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
+from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
+from dimos.packages.sim2.modules.view_sensor.sensor_world import WorldView, rotation_matrix
+from dimos.packages.sim2.protocols.drives import usd_drives
+from dimos.packages.sim2.protocols.sim import (
+    JointCommand,
+    SimSensorConfig,
+    SimulatedRobot,
+    world_action,
+)
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.go2.connection import _camera_info_static
 from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT
-from dimos.sim2.l1 import L1Voxels, SimL1Config
-from dimos.sim2.mujoco.drives import usd_drives
-from dimos.sim2.mujoco.renders import RenderQuality
-from dimos.sim2.mujoco.sensor_mount import SensorMount
-from dimos.sim2.mujoco.sensor_world import WorldView, rotation_matrix
-from dimos.sim2.sim import JointCommand, SimSensorConfig, SimulatedRobot, world_action
-from dimos.sim2.view_sensor import ViewSensor
 from dimos.simulation.sensors.lidar import Raycaster
 from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger

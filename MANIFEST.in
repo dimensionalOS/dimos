@@ -10,7 +10,6 @@ global-exclude .DS_Store
 # loading a new data type — never go back to per-package globs.
 recursive-include dimos *.yaml *.yml *.json *.urdf *.html *.css *.js *.svg *.tcss *.usda
 recursive-include dimos/orchestration *.toml
-include dimos/sim2/mujoco/assets/agx_base_srgb.npz
 recursive-include dimos/messages *.lcm
 include dimos/messages/generate_python.py
 recursive-include dimos/robot/*/*/blueprints *.toml
@@ -58,4 +57,5 @@ prune .vscode
 global-exclude test_*.py
 global-exclude conftest.py
 # Each distribution of its own under dimos/packages, which uv's workspace finds by its pyproject.
-include dimos/packages/*/pyproject.toml
+recursive-include dimos/packages pyproject.toml
+recursive-include dimos/packages *.lcm

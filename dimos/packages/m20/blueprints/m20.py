@@ -46,9 +46,6 @@ from typing import Any, Literal
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import HardwareModule, Mount
-from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
-from dimos.hardware.sensors.imu.yesense.module import YesenseImu
-from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.mapping.dim_slam.dim_slam import (
     BodyMaskConfig,
     DeskewConfig,
@@ -67,9 +64,21 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
-from dimos.packages.m20 import constants
-from dimos.packages.m20.body_tf import M20BodyTf
-from dimos.packages.m20.constants import (
+from dimos.packages.m20.modules.airy.module import Airy
+from dimos.packages.m20.modules.airy.sim import AirySim
+from dimos.packages.m20.modules.body_tf.module import M20BodyTf
+from dimos.packages.m20.modules.controller.dock_detector import M20DockDetector
+from dimos.packages.m20.modules.controller.module import M20Controller
+from dimos.packages.m20.modules.controller.sim_body import M20BodySim
+from dimos.packages.m20.modules.controller.sim_walker import M20Walker
+from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
+from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
+from dimos.packages.m20.modules.rockchip_h264.module import RockchipH264Cameras
+from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
+from dimos.packages.m20.modules.yesense.module import YesenseImu
+from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
+from dimos.packages.m20.utils import constants
+from dimos.packages.m20.utils.constants import (
     MAP_FRAME,
     NOS_SLAM_CPUS,
     PLANNER_VIZ_HZ,
@@ -79,22 +88,12 @@ from dimos.packages.m20.constants import (
     WALL_CLEARANCE_M,
     WORLD_FRAME,
 )
-from dimos.packages.m20.embodiment import M20
-from dimos.packages.m20.modules.controller.dock_detector import M20DockDetector
-from dimos.packages.m20.modules.controller.module import M20Controller
-from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
-from dimos.packages.m20.rerun import m20_sim_rerun_config
-from dimos.packages.m20.sim.body import M20BodySim
-from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
-from dimos.packages.m20.sim.walker import M20Walker
-from dimos.packages.m20.usd import M20_MOUNTS, airy_frame
-from dimos.sim2.airy import AirySim
-from dimos.sim2.mujoco.sim import MujocoSim
-from dimos.sim2.rockchip_h264_cameras import RockchipH264CamerasSim
-from dimos.sim2.sim import on_mount, sim
-from dimos.sim2.sim_slam import SimSlam
-from dimos.sim2.yesense import YesenseImuSim
-from dimos.simulation.scenes.office_555.room import Office555
+from dimos.packages.m20.utils.embodiment import M20
+from dimos.packages.m20.utils.usd import M20_MOUNTS, airy_frame
+from dimos.packages.sim2.environments.office_555.module import Office555
+from dimos.packages.sim2.modules.mujoco.module import MujocoSim
+from dimos.packages.sim2.modules.sim_slam.module import SimSlam
+from dimos.packages.sim2.protocols.sim import on_mount, sim
 from dimos.visualization.vis_module import vis_module
 
 
@@ -447,7 +446,7 @@ def _airy_sim(mount: Mount) -> Blueprint:
 
 
 _m20_sim = autoconnect(
-    vis_module(viewer_backend=global_config.viewer, rerun_config=m20_sim_rerun_config()),
+    vis_module(viewer_backend=global_config.viewer),
     sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
     Office555.blueprint(),
     on_mount(

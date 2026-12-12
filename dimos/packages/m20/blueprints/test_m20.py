@@ -25,12 +25,6 @@ from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autocon
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
-from dimos.hardware.sensors.camera.rockchip_h264.module import (
-    RockchipH264Cameras,
-    RockchipH264CamerasConfig,
-)
-from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
-from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
 from dimos.mapping.dim_slam.dim_slam import DimSlam
@@ -49,20 +43,24 @@ from dimos.packages.m20.blueprints.m20 import (
     m20_nav_stack,
     m20_relocalization,
 )
-from dimos.packages.m20.constants import MAP_FRAME, NOS_SLAM_CPUS
+from dimos.packages.m20.modules.airy.module import Airy
+from dimos.packages.m20.modules.airy.sim import AirySim
 from dimos.packages.m20.modules.controller.module import M20Controller
+from dimos.packages.m20.modules.controller.sim_body import M20BodySim
+from dimos.packages.m20.modules.controller.sim_walker import M20Walker
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
-from dimos.packages.m20.rerun import m20_nav_overrides, m20_nav_static
-from dimos.packages.m20.sim.body import M20BodySim
-from dimos.packages.m20.sim.ctrlmcu import M20CtrlMcuSim
-from dimos.packages.m20.sim.walker import M20Walker
-from dimos.packages.m20.usd import M20_MOUNTS
-from dimos.sim2.airy import AirySim
-from dimos.sim2.rockchip_h264_cameras import RockchipH264CamerasSim
-from dimos.sim2.sim_slam import SimSlam
-from dimos.sim2.yesense import YesenseImuSim
+from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
+from dimos.packages.m20.modules.rockchip_h264.module import (
+    RockchipH264Cameras,
+    RockchipH264CamerasConfig,
+)
+from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
+from dimos.packages.m20.modules.yesense.module import YesenseImu, YesenseImuConfig
+from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
+from dimos.packages.m20.utils.constants import MAP_FRAME, NOS_SLAM_CPUS
+from dimos.packages.m20.utils.usd import M20_MOUNTS
+from dimos.packages.sim2.modules.sim_slam.module import SimSlam
 from dimos.spec.utils import Spec
-from dimos.visualization.rerun.bridge import RerunBridgeModule
 
 _REVISION = "revision-1"
 _HOSTS = (
@@ -388,12 +386,6 @@ def test_only_the_controller_takes_velocity_on_the_real_robot() -> None:
 
 def test_one_movement_manager() -> None:
     assert [a.module for a in _SIM.active_blueprints].count(MovementManager) == 1
-
-
-def test_viewer_gets_the_navigation_config() -> None:
-    (bridge,) = (a for a in _SIM.active_blueprints if a.module is RerunBridgeModule)
-    assert m20_nav_overrides().keys() <= bridge.kwargs["visual_override"].keys()
-    assert m20_nav_static().keys() <= bridge.kwargs["static"].keys()
 
 
 def test_real_is_the_default_mode() -> None:

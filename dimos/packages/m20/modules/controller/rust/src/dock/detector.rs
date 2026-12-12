@@ -373,7 +373,7 @@ mod tests {
         crate::config::Config::load(&path).unwrap().dock
     }
 
-    /// The front Airy's mount (dimos/packages/m20/constants.py).
+    /// The front Airy's mount (dimos/packages/m20/utils/constants.py).
     fn front() -> Mount {
         Mount::from_xyz_rpy([0.32028, 0.0, -0.013], [0.0, -PI / 2.0, PI])
     }

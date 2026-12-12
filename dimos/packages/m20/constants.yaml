@@ -1,0 +1,62 @@
+# Documented and provisional geometry values for the Lynx M20 (read by utils/constants.py).
+
+# Documented body dimensions in the vendor hardware guide.
+body_length_m: 0.82
+body_width_m: 0.506
+
+# The official M20 locomotion SDK's stand_height_ default. Verify the PointLIO
+# base origin and physical clearance on hardware before planner tuning.
+base_link_height_m: 0.48
+
+# Conservative initial MLS clearance. This includes the body above base_link
+# and remains a hardware-tuning value rather than a vendor specification.
+planning_height_m: 0.65
+
+# Seconds without a new cmd_vel before velocity is zeroed (the vendor bridge's watchdog).
+cmd_vel_timeout_s: 0.4
+
+# The robot's body frame, the vendor URDF's root
+base_frame: base_link
+# dimSLAM's odometry frame (base_link hangs off it)
+map_frame: map
+# The frame the ray tracer, planners and premap work in: relocalization places the premap in it
+# once and then moves world -> map (identity until a fix moves it)
+world_frame: world
+
+# Lidar mounts in base_link from the vendor URDF, each Airy looking straight out
+# its end of the body with its spin axis level.
+front_lidar_xyz_m: [0.32028, 0.0, -0.013]
+rear_lidar_xyz_m: [-0.32028, 0.0, -0.013]
+
+# Lidar mounts (roll, pitch, yaw, degrees) from the vendor driver's node_driver/config/config.yaml: x up, the spin axis out its end.
+front_lidar_rpy_deg: [0.0, -90.0, 180.0]
+rear_lidar_rpy_deg: [0.0, -90.0, 0.0]
+
+# The Airys' streams on AOS's eth0 (vendor config.yaml): multicast group, lidar address, MSOP/DIFOP/IMU ports.
+front_lidar_group: 224.10.10.201
+rear_lidar_group: 224.10.10.202
+front_lidar_ip: 10.21.33.201
+rear_lidar_ip: 10.21.33.202
+front_lidar_ports: [6691, 7781, 6681]
+rear_lidar_ports: [6692, 7782, 6682]
+
+# The body IMU's turn in base_link (degrees), which yesense_node undoes (+90 deg about x); its position is m20.usda's imu mount.
+imu_mount_rpy_deg: [90.0, 0.0, 0.0]
+# the M20 Yesense's output frame length (yesense_node's data_proc length)
+yesense_frame_bytes: 0x31
+
+# NOS cores for DimSLAM: two of its isolated A76s (4-7); the Host and everything else stay on 0-3 (install_dimos_host.sh).
+nos_slam_cpus: [4, 5]
+# NOS's last big core: the Airy drivers (the vendor's isolcpus keeps everything else off it); the router takes core 6
+nos_lidar_cpus: [7]
+
+# s per Airy sweep: the vendor's 10 Hz spin
+airy_sweep_s: 0.1
+
+# The navigation stack's map voxel (m), the planner's wall clearance (m), and its viz rate (Hz) and sweep (cells).
+voxel_size_m: 0.08
+wall_clearance_m: 0.07
+planner_viz_hz: 2.0
+planner_viz_sweep_cells: 1
+# the M20's ray tracer keeps every 5th lidar point before it traces (its live sweeps are dense enough)
+pre_trace_subsample: 5

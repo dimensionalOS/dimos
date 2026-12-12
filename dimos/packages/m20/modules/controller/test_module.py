@@ -88,7 +88,7 @@ def test_what_the_native_process_publishes_reaches_the_python_side(mocker) -> No
 
 
 def test_its_usd_tree_offers_the_mounts_and_leaves_base_link_to_odometry() -> None:
-    from dimos.packages.m20.usd import M20_BODY, M20_MOUNTS
+    from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS
 
     controller = M20Controller()
     try:

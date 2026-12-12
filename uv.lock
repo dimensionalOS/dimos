@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-04T13:41:13.953392Z"
+exclude-newer = "2026-12-05T01:26:14.176373Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -69,6 +69,25 @@ mjcf-to-urdf = false
 members = [
     "dimos",
     "dimos-m20",
+    "dimos-m20-airy",
+    "dimos-m20-rockchip-h264",
+    "dimos-m20-yesense",
+    "dimos-sim2",
+    "dimos-sim2-body",
+    "dimos-sim2-camera",
+    "dimos-sim2-dimsim",
+    "dimos-sim2-dimsim-room",
+    "dimos-sim2-imu",
+    "dimos-sim2-l1",
+    "dimos-sim2-livox",
+    "dimos-sim2-logistics",
+    "dimos-sim2-messages",
+    "dimos-sim2-mujoco",
+    "dimos-sim2-odom-tf",
+    "dimos-sim2-office-555",
+    "dimos-sim2-protocols",
+    "dimos-sim2-sim-slam",
+    "dimos-sim2-view-sensor",
 ]
 constraints = [
     { name = "onnxruntime", marker = "python_full_version < '3.11'", specifier = "<1.24" },
@@ -3058,6 +3077,7 @@ tests = [
     { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "mapping", "visualization", "web", "webrtc"] },
     { name = "dimos-cdrgen" },
     { name = "dimos-m20" },
+    { name = "dimos-sim2" },
     { name = "einops" },
     { name = "googlemaps" },
     { name = "hydra-core" },
@@ -3119,6 +3139,7 @@ tests-self-hosted = [
     { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "manipulation", "mapping", "misc", "unitree", "visualization", "web", "webrtc", "yolo"] },
     { name = "dimos-cdrgen" },
     { name = "dimos-m20" },
+    { name = "dimos-sim2" },
     { name = "einops" },
     { name = "empy" },
     { name = "googlemaps" },
@@ -3196,12 +3217,12 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
     { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
-    { name = "dimos", extras = ["agents", "web", "perception", "visualization"], marker = "extra == 'base'" },
-    { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
-    { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'" },
-    { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
-    { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
-    { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
+    { name = "dimos", extras = ["agents", "web", "perception", "visualization"], marker = "extra == 'base'", editable = "." },
+    { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "scene", "unitree", "webrtc"], marker = "extra == 'all'", editable = "." },
+    { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'", editable = "." },
+    { name = "dimos", extras = ["control"], marker = "extra == 'planning'", editable = "." },
+    { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'", editable = "." },
+    { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'", editable = "." },
     { name = "dimos-viewer", marker = "extra == 'visualization'", specifier = "==0.32.0a3" },
     { name = "drake", marker = "python_full_version >= '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = ">=1.47.0" },
     { name = "drake", marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = "==1.45.0" },
@@ -3349,7 +3370,7 @@ lint = [
     { name = "can-motor-control", specifier = "==0.0.12" },
     { name = "chromadb", specifier = ">=1.0.0" },
     { name = "deptry", specifier = "==0.25.1" },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
+    { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "einops", specifier = ">=0.8.1" },
     { name = "googlemaps", specifier = ">=4.10.0" },
@@ -3390,7 +3411,7 @@ lint = [
 project-deps = [
     { name = "can-motor-control", specifier = "==0.0.12" },
     { name = "chromadb", specifier = ">=1.0.0" },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
+    { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "einops", specifier = ">=0.8.1" },
     { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "hydra-core", specifier = ">=1.3.0" },
@@ -3419,10 +3440,11 @@ tests = [
     { name = "coacd", specifier = ">=1.0.0" },
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
-    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"] },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
+    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"], editable = "." },
+    { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "dimos-m20", editable = "dimos/packages/m20" },
+    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
     { name = "einops", specifier = ">=0.8.1" },
     { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "hydra-core", specifier = ">=1.3.0" },
@@ -3481,11 +3503,12 @@ tests-self-hosted = [
     { name = "coverage", specifier = ">=7.0" },
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dim-odom", specifier = ">=0.4.1" },
-    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"] },
-    { name = "dimos", extras = ["manipulation", "misc", "unitree", "yolo"] },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
+    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"], editable = "." },
+    { name = "dimos", extras = ["manipulation", "misc", "unitree", "yolo"], editable = "." },
+    { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "dimos-m20", editable = "dimos/packages/m20" },
+    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
     { name = "einops", specifier = ">=0.8.1" },
     { name = "empy", specifier = ">=4" },
     { name = "googlemaps", specifier = ">=4.10.0" },
@@ -3563,6 +3586,10 @@ version = "0.0.17"
 source = { editable = "dimos/packages/m20" }
 dependencies = [
     { name = "dimos" },
+    { name = "dimos-m20-airy", extra = ["sim"] },
+    { name = "dimos-m20-rockchip-h264", extra = ["sim"] },
+    { name = "dimos-m20-yesense", extra = ["sim"] },
+    { name = "dimos-sim2" },
     { name = "mujoco", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "mujoco", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3572,8 +3599,337 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "dimos", editable = "." },
+    { name = "dimos-m20-airy", extras = ["sim"], editable = "dimos/packages/m20/modules/airy" },
+    { name = "dimos-m20-rockchip-h264", extras = ["sim"], editable = "dimos/packages/m20/modules/rockchip_h264" },
+    { name = "dimos-m20-yesense", extras = ["sim"], editable = "dimos/packages/m20/modules/yesense" },
+    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
     { name = "mujoco", specifier = ">=3.3.4" },
     { name = "onnxruntime", specifier = ">=1.21" },
+]
+
+[[package]]
+name = "dimos-m20-airy"
+version = "0.0.17"
+source = { editable = "dimos/packages/m20/modules/airy" }
+dependencies = [
+    { name = "dimos" },
+]
+
+[package.optional-dependencies]
+sim = [
+    { name = "dimos-sim2-livox" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-livox", marker = "extra == 'sim'" },
+]
+provides-extras = ["sim"]
+
+[[package]]
+name = "dimos-m20-rockchip-h264"
+version = "0.0.17"
+source = { editable = "dimos/packages/m20/modules/rockchip_h264" }
+dependencies = [
+    { name = "dimos" },
+]
+
+[package.optional-dependencies]
+sim = [
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-view-sensor", marker = "extra == 'sim'" },
+]
+provides-extras = ["sim"]
+
+[[package]]
+name = "dimos-m20-yesense"
+version = "0.0.17"
+source = { editable = "dimos/packages/m20/modules/yesense" }
+dependencies = [
+    { name = "dimos" },
+]
+
+[package.optional-dependencies]
+sim = [
+    { name = "dimos-sim2-imu" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-imu", marker = "extra == 'sim'" },
+]
+provides-extras = ["sim"]
+
+[[package]]
+name = "dimos-sim2"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-body" },
+    { name = "dimos-sim2-camera" },
+    { name = "dimos-sim2-dimsim" },
+    { name = "dimos-sim2-dimsim-room" },
+    { name = "dimos-sim2-imu" },
+    { name = "dimos-sim2-l1" },
+    { name = "dimos-sim2-livox" },
+    { name = "dimos-sim2-logistics" },
+    { name = "dimos-sim2-messages" },
+    { name = "dimos-sim2-mujoco" },
+    { name = "dimos-sim2-odom-tf" },
+    { name = "dimos-sim2-office-555" },
+    { name = "dimos-sim2-protocols" },
+    { name = "dimos-sim2-sim-slam" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", editable = "." },
+    { name = "dimos-sim2-body", editable = "dimos/packages/sim2/modules/body" },
+    { name = "dimos-sim2-camera", editable = "dimos/packages/sim2/modules/camera" },
+    { name = "dimos-sim2-dimsim", editable = "dimos/packages/sim2/modules/dimsim" },
+    { name = "dimos-sim2-dimsim-room", editable = "dimos/packages/sim2/environments/dimsim_room" },
+    { name = "dimos-sim2-imu", editable = "dimos/packages/sim2/modules/imu" },
+    { name = "dimos-sim2-l1", editable = "dimos/packages/sim2/modules/l1" },
+    { name = "dimos-sim2-livox", editable = "dimos/packages/sim2/modules/livox" },
+    { name = "dimos-sim2-logistics", editable = "dimos/packages/sim2/environments/logistics" },
+    { name = "dimos-sim2-messages", editable = "dimos/packages/sim2/messages" },
+    { name = "dimos-sim2-mujoco", editable = "dimos/packages/sim2/modules/mujoco" },
+    { name = "dimos-sim2-odom-tf", editable = "dimos/packages/sim2/modules/odom_tf" },
+    { name = "dimos-sim2-office-555", editable = "dimos/packages/sim2/environments/office_555" },
+    { name = "dimos-sim2-protocols", editable = "dimos/packages/sim2/protocols" },
+    { name = "dimos-sim2-sim-slam", editable = "dimos/packages/sim2/modules/sim_slam" },
+    { name = "dimos-sim2-view-sensor", editable = "dimos/packages/sim2/modules/view_sensor" },
+]
+
+[[package]]
+name = "dimos-sim2-body"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/body" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[[package]]
+name = "dimos-sim2-camera"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/camera" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[[package]]
+name = "dimos-sim2-dimsim"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/dimsim" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[[package]]
+name = "dimos-sim2-dimsim-room"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/environments/dimsim_room" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[[package]]
+name = "dimos-sim2-imu"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/imu" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[[package]]
+name = "dimos-sim2-l1"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/l1" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[[package]]
+name = "dimos-sim2-livox"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/livox" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[[package]]
+name = "dimos-sim2-logistics"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/environments/logistics" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[[package]]
+name = "dimos-sim2-messages"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/messages" }
+
+[[package]]
+name = "dimos-sim2-mujoco"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/mujoco" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-protocols" },
+    { name = "dimos-sim2-view-sensor" },
+    { name = "mujoco", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "mujoco", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-protocols" },
+    { name = "dimos-sim2-view-sensor" },
+    { name = "mujoco", specifier = ">=3.3.4" },
+    { name = "mujoco", marker = "python_full_version >= '3.11'", specifier = ">=4.0.0" },
+    { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=4.0.0" },
+]
+
+[[package]]
+name = "dimos-sim2-odom-tf"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/odom_tf" }
+dependencies = [
+    { name = "dimos" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "dimos", specifier = "==0.0.17" }]
+
+[[package]]
+name = "dimos-sim2-office-555"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/environments/office_555" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-protocols" },
+]
+
+[[package]]
+name = "dimos-sim2-protocols"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/protocols" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-messages" },
+    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-messages" },
+    { name = "usd-core", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=23.11" },
+]
+
+[[package]]
+name = "dimos-sim2-sim-slam"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/sim_slam" }
+dependencies = [
+    { name = "dimos" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "dimos", specifier = "==0.0.17" }]
+
+[[package]]
+name = "dimos-sim2-view-sensor"
+version = "0.0.17"
+source = { editable = "dimos/packages/sim2/modules/view_sensor" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-sim2-protocols" },
+    { name = "mujoco", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "mujoco", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-protocols" },
+    { name = "mujoco", specifier = ">=3.3.4" },
+    { name = "mujoco", marker = "python_full_version >= '3.11'", specifier = ">=4.0.0" },
 ]
 
 [[package]]

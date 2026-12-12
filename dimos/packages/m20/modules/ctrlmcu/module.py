@@ -39,7 +39,7 @@ from dimos.msgs.raw.std_msgs.UInt32MultiArray import UInt32MultiArray
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32
-from dimos.packages.m20.usd import M20_MOUNTS, airy_frame
+from dimos.packages.m20.utils.usd import M20_MOUNTS, airy_frame
 
 # What the MCU holds before any request: basic_server's DevEnable defaults (front/back pairs are back | front << 16)
 VENDOR_POWER_ON_STATE = {
