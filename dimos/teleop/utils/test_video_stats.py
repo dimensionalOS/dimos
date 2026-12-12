@@ -14,8 +14,16 @@
 
 """Roundtrip + browser-payload tests for VideoStats."""
 
+import json
+from pathlib import Path
+
+import pytest
+
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
+from dimos.teleop.utils.report import generate_report
 from dimos.teleop.utils.video_stats import VideoStats
+from dimos.utils import data
 
 
 def _sample() -> VideoStats:
@@ -99,3 +107,22 @@ def test_carrier_is_lcm_joy() -> None:
     for got, want in zip(j.axes, expected, strict=True):
         assert abs(got - want) < 1e-5, f"axis mismatch: {got} vs {want}"
     assert j.header.frame_id == "video"
+
+
+def test_report_keeps_packaged_recordings_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packaged = tmp_path / "packaged"
+    db = packaged / "teleop" / "recording_teleop_123.db"
+    sample = _sample()
+    with SqliteStore(path=db) as store:
+        store.stream("video_stats", VideoStats).append(sample, ts=sample.ts)
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(packaged))
+    monkeypatch.setattr(data, "STATE_DIR", tmp_path / "state")
+
+    report = generate_report(db)
+    assert report == data.STATE_DIR / "teleop" / "report_123.json"
+    assert json.loads(report.read_text())["video"]["resolution"] == "1280x720"
+    with pytest.raises(PermissionError, match="DIMOS_DATA_DIR"):
+        generate_report(db, out_dir=db.parent / "exports")
+    assert list(db.parent.iterdir()) == [db]

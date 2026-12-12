@@ -16,8 +16,9 @@
 """Transport-stats report from a recorded teleop ``.db``.
 
 Reads the streams a ``TeleopRecorder`` writes and emits ``report_<ts>.json``
-next to it (JSON so runs are diffable / CI-gateable). Same percentile math as
-the live HUD (``stream_stats``). Called from ``TeleopRecorder.stop()`` or
+next to local recordings or under the state directory for packaged data.
+Uses the same percentile math as the live HUD (``stream_stats``).
+Called from ``TeleopRecorder.stop()`` or
 standalone: ``python -m dimos.teleop.utils.report <recording.db>``.
 """
 
@@ -38,6 +39,7 @@ from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.teleop.utils.stream_stats import pcts
 from dimos.teleop.utils.video_stats import VideoStats
 from dimos.teleop.webxr.controller_types import Buttons
+from dimos.utils.data import generated_sibling, writable_data_path
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -56,15 +58,11 @@ _STREAM_TYPES = {
 def generate_report(db_path: Path, out_dir: Path | None = None) -> Path:
     """Write ``report_<ts>.json`` for the recording at *db_path*.
 
-    Named after the .db stem so runs don't clobber. Output lands in *out_dir*
-    if given, else next to the .db. Returns the written path. Raises if the .db
-    is missing or unreadable.
+    Return the written path. Packaged recordings default to the state directory.
+    An explicit *out_dir* must be outside DIMOS_DATA_DIR.
     """
     if not db_path.exists():
         raise FileNotFoundError(f"Recording not found: {db_path}")
-    if out_dir is None:
-        out_dir = db_path.parent
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     # Pull each stream's rows out of the SqliteStore + decode by typed schema.
     store = SqliteStore(path=str(db_path), read_only=True)
@@ -94,11 +92,14 @@ def generate_report(db_path: Path, out_dir: Path | None = None) -> Path:
         "telemetry": telemetry_summary,
     }
 
-    # Name the report after the .db stem so runs don't clobber and the pair
-    # stays together: recording_teleop_<ts>.db → report_<ts>.json.
+    # recording_teleop_<ts>.db → report_<ts>.json
     suffix = db_path.stem.replace("recording_teleop", "").replace("recording", "").lstrip("_")
     report_name = f"report_{suffix}.json" if suffix else "report.json"
-    report_path = out_dir / report_name
+    if out_dir is None:
+        report_path = generated_sibling(db_path.with_name(report_name))
+    else:
+        report_path = writable_data_path(out_dir / report_name)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True))
     logger.info("Report written to %s", report_path)
     return report_path

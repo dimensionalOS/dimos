@@ -172,6 +172,9 @@ dimos run teleop-hosted-go2-transport teleop-recorder
 
 This writes `recording_teleop_<ts>.db` + a `report_<ts>.json` on disconnect;
 regenerate from an old .db with `python -m dimos.teleop.utils.report path.db`.
+The command prints the report path. For recordings under `DIMOS_DATA_DIR`,
+it mirrors the recording's subdirectory under `$XDG_STATE_HOME/dimos`
+(by default `~/.local/state/dimos`). Other reports stay beside the recording.
 
 ## Configuration
 
