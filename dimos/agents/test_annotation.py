@@ -13,7 +13,9 @@
 # limitations under the License.
 
 
-from dimos.agents.annotation import skill
+import asyncio
+
+from dimos.agents.annotation import current_skill_context, skill
 
 
 def test_skill_bare_form_has_empty_uses_and_instant_lifecycle():
@@ -42,3 +44,18 @@ def test_skill_parametrized_with_no_uses_defaults_to_empty():
 
     assert list(s.__skill_uses__) == []
     assert s.__skill_lifecycle__ == "background"
+
+
+async def test_parallel_skills_keep_their_own_context() -> None:
+    class Reader:
+        _loop = asyncio.get_running_loop()
+
+        @skill
+        async def read(self) -> bool:
+            context = current_skill_context()
+            await asyncio.sleep(0)
+            return context is not None and current_skill_context() is context
+
+    reader = Reader()
+    assert await asyncio.gather(reader.read(), reader.read()) == [True, True]
+    assert current_skill_context() is None
