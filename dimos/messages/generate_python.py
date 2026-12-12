@@ -186,7 +186,7 @@ PACKED_FINGERPRINT = """\
 
     def get_hash(self):
         \"\"\"Get the LCM hash of the struct\"\"\"
-        return struct.unpack(">Q", cls._get_packed_fingerprint())[0]
+        return struct.unpack(">Q", self._get_packed_fingerprint())[0]
 """
 
 

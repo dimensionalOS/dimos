@@ -64,3 +64,8 @@ def test_generated_packages_hold_only_generated_messages() -> None:
         "but keep in mind, this breaks native module support so a lot of the system will not work with it and it will be removed eventually.\n",
     )
     assert not KNOWN - missing, f"{sorted(KNOWN - missing)} are defined now, drop from KNOWN"
+
+
+def test_generated_hash_matches_wire_fingerprint() -> None:
+    message = lcm_msg_type("geometry_msgs.Vector3")()
+    assert message.get_hash() == int.from_bytes(message.lcm_encode()[:8], "big")
