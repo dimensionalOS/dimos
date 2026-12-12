@@ -277,10 +277,11 @@ class Station:
     counter: bool = False
 
     @classmethod
-    def table(cls, position: FloatArray) -> "Station":
+    def table(cls, position: FloatArray, *, step_back: bool = False) -> "Station":
         # Re-align with observed lateral displacement. Do not follow a tote
         # that was dropped outside the supported pickup strip.
-        return cls(np.array([TASK_ROOT[0], float(position[1]), TASK_ROOT[2]]), np.pi)
+        x = TASK_ROOT[0] + (0.32 if step_back else 0)
+        return cls(np.array([x, float(position[1]), TASK_ROOT[2]]), np.pi)
 
     def errors(self, root: FloatArray, quat: FloatArray) -> tuple[float, float]:
         yaw = Rotation.from_quat(quat, scalar_first=True).as_euler("xyz")[2]
@@ -504,7 +505,7 @@ class ToteActions:
             reason = reason or str(error)
         position = TASK_OBJECT.copy()
         robot = None
-        pickup_reason = approach_reason = back_reason = None
+        pickup_reason = approach_reason = back_reason = withdraw_reason = None
         station = Station.table(position)
         retreat = Station(COUNTER_STAND, np.pi / 2, True)
         releasing = bool(obj and obj.robot_force > 0.5 and self.state == "interrupted")
@@ -522,6 +523,10 @@ class ToteActions:
                 robot, rotation, obj, releasing=releasing
             )
             pickup_reason = approach_reason or station.alignment(robot, rotation)
+            withdraw_reason = approach_reason
+            distance, turn = station.errors(robot, rotation)
+            if distance > 0.21 or turn > 0.18:
+                withdraw_reason = withdraw_reason or "Line up at the table before backing away"
             back_reason = retreat.admission(robot, rotation, obj, releasing=releasing)
             if self.state == "interrupted":
                 back_reason = back_reason or self._counter_recovery()
@@ -636,6 +641,19 @@ class ToteActions:
                 robot[:2] - station.root[:2]
             ):
                 recovery = recovery[::-1]
+            if position[2] < TASK_OBJECT[2] - 0.10:
+                recovery = (
+                    offer(
+                        "recover",
+                        "table",
+                        "Out of reach",
+                        "Sand tote",
+                        position,
+                        ("interrupted",),
+                        "ready",
+                        "Below table height. Floor pickup unavailable",
+                    ),
+                )
         offers = (
             offer(
                 "pick", TOTE, "Pick up", "Sand tote", position, ("ready",), "lifted", pickup_reason
@@ -682,6 +700,16 @@ class ToteActions:
             ),
             offer(
                 "step_back",
+                "table",
+                "Back away",
+                "Pickup table",
+                Station.table(position, step_back=True).root,
+                ("ready", "set_down"),
+                "ready",
+                withdraw_reason,
+            ),
+            offer(
+                "step_back",
                 "counter",
                 "Step back",
                 "Kitchen counter",
@@ -721,7 +749,7 @@ class ToteActions:
         measurement = self.fresh(now)
         position = measurement.observation.object_position
         station = (
-            Station.table(np.asarray(position))
+            Station.table(np.asarray(position), step_back=action.verb == "step_back")
             if action.target == "table"
             else Station(COUNTER_STAND, np.pi / 2, True)
         )

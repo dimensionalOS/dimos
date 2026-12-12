@@ -446,3 +446,34 @@ def test_retreat_after_a_slip_needs_continuous_support_and_never_awards_a_delive
     actions.refresh(ApartmentFrame.from_object(scene()).odom(measured))
     assert actions.state == "retreated"
     assert actions.current is not None and actions.current.state == "succeeded"
+
+
+def test_step_back_is_a_measured_move_and_an_unsupported_drop_follows_the_object() -> None:
+    actions = ToteActions()
+    actions.observe(scene(), 1, 100)
+    start, neutral = standing(), standing()
+    neutral.positions[:, 2] -= 0.77
+    step = Action(verb="step_back", target="table")
+    ctx = actions.context(1, start.positions[0], start.orientations[0], None)
+    offer = ctx.resolve(step, ctx.revision)
+    assert offer.position == pytest.approx((0.44, 0.08, 0.77))
+    program = actions.prepare_move(step, start, neutral, 1, 0.25, 1)
+    run = ToteExecution(program, "odom", 1, actions.digest)
+    actions.start(step, run)
+    run.state = "completed"
+    actual = standing(-0.32)
+    actions.refresh(actual)
+    assert actions.state == "ready"
+    assert actions.current is not None and actions.current.state == "succeeded"
+    ctx = actions.context(1, actual.positions[0], actual.orientations[0], None)
+    with pytest.raises(ValueError, match="Line up"):
+        ctx.resolve(step, ctx.revision)
+    assert ctx.resolve(Action(verb="approach", target="table"), ctx.revision).reason is None
+    actions.state = "interrupted"
+    actions.observe(scene(101, height=0.15), 2, 101)
+    ctx = actions.context(2, start.positions[0], start.orientations[0], None)
+    recovery = [o for o in ctx.offers if ctx.state in o.requires]
+    assert len(recovery) == 1
+    assert recovery[0].position == pytest.approx((-0.47, 0.08, 0.15))
+    with pytest.raises(ValueError, match="Floor pickup unavailable"):
+        ctx.resolve(Action(verb="recover", target="table"), ctx.revision)
