@@ -26,7 +26,7 @@ from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.stream import Out
-from dimos.memory.replay_module import replay_module
+from dimos.memory.replay_module import ReplayModuleConfig, replay_module
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
@@ -45,6 +45,13 @@ def recording(tmp_path: Path) -> str:
     goal.append(PoseStamped(ts=1.05), ts=1.05)
     store.stop()
     return str(path)
+
+
+@pytest.mark.parametrize("field", ["seek", "duration"])
+@pytest.mark.parametrize("seconds", [-1.0, float("nan"), float("inf")])
+def test_replay_rejects_invalid_window_seconds(field: str, seconds: float) -> None:
+    with pytest.raises(ValueError, match=field):
+        ReplayModuleConfig.model_validate({field: seconds})
 
 
 def test_ports_come_from_the_recording(recording: str) -> None:

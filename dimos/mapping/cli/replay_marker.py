@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 
-from dimos.memory.utils.time_window import RecordingWindow
+from dimos.memory.utils.time_window import RecordingWindow, nonnegative_seconds
 from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
@@ -45,9 +45,14 @@ def main(
         None, "--out", help="Output .rrd path (default: ./<dataset>.rrd)"
     ),
     no_gui: bool = typer.Option(False, "--no-gui", help="Don't launch rerun on the result"),
-    seek: float = typer.Option(0.0, "--seek", help="Skip the first N seconds of the recording"),
+    seek: float = typer.Option(
+        0.0, "--seek", parser=nonnegative_seconds, help="Skip the first N seconds of the recording"
+    ),
     duration: float | None = typer.Option(
-        None, "--duration", help="Use only N seconds from --seek (default: to the end)"
+        None,
+        "--duration",
+        parser=nonnegative_seconds,
+        help="Use only N seconds from --seek (default: to the end)",
     ),
     marker_size: float = typer.Option(0.1, "--marker-size", help="Marker edge length (m)"),
     marker_max_speed: float = typer.Option(

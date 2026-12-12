@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, cast
 import typer
 
 from dimos.mapping.cli.recording_copy import copy_recorded_stream, new_recording
-from dimos.memory.utils.time_window import RecordingWindow
+from dimos.memory.utils.time_window import RecordingWindow, nonnegative_seconds
 from dimos.utils.data import generated_sibling, resolve_named_path, writable_data_path
 
 # Heavy dimos imports are deferred (TYPE_CHECKING / inside functions) so that
@@ -160,9 +160,14 @@ def main(
     streams: str | None = typer.Option(
         None, "--streams", help="Comma-separated subset of streams to copy (default: all)"
     ),
-    seek: float = typer.Option(0.0, "--seek", help="Skip the first N seconds of the recording"),
+    seek: float = typer.Option(
+        0.0, "--seek", parser=nonnegative_seconds, help="Skip the first N seconds of the recording"
+    ),
     duration: float | None = typer.Option(
-        None, "--duration", help="Use only N seconds from --seek (default: to the end)"
+        None,
+        "--duration",
+        parser=nonnegative_seconds,
+        help="Use only N seconds from --seek (default: to the end)",
     ),
 ) -> None:
     """Copy a recording, baking nearest pose_source poses into the target stream."""

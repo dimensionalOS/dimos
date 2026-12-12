@@ -32,7 +32,7 @@ from scipy.spatial import cKDTree
 import typer
 
 from dimos.memory.cli.dataset import open_dataset
-from dimos.memory.utils.time_window import RecordingWindow
+from dimos.memory.utils.time_window import RecordingWindow, nonnegative_seconds
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.navigation.go2.loop_closure.pgo_map import PGOMap
@@ -162,8 +162,12 @@ def run(
 def main(
     recording: str = typer.Argument(..., help="Recording .db: stem, path, or LFS name"),
     premap: str = typer.Option(..., "--premap", help="Premap .map.db: stem, path, or LFS name"),
-    seek: float = typer.Option(0.0, "--seek", help="Skip the first N seconds"),
-    duration: float | None = typer.Option(None, "--duration", help="Use only N seconds"),
+    seek: float = typer.Option(
+        0.0, "--seek", parser=nonnegative_seconds, help="Skip the first N seconds"
+    ),
+    duration: float | None = typer.Option(
+        None, "--duration", parser=nonnegative_seconds, help="Use only N seconds"
+    ),
     wrong_first: bool = typer.Option(
         False, "--wrong-first", help="Feed three wrong fixes first, to watch it change its mind"
     ),
