@@ -63,6 +63,8 @@ class ActionContext(BaseModel):
     frame_id: str
     source: str
     age_s: float | None = Field(default=None, ge=0)
+    candidate_name: str | None = None
+    candidate_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     state: str
     detail: str
     offers: tuple[ActionOffer, ...]

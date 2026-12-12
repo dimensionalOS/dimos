@@ -19,15 +19,17 @@ policy and all of its manual inputs keep using spawn-relative odometry.
 """
 
 from dataclasses import dataclass
-import hashlib
 from pathlib import Path
 import uuid
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from dimos.autoresearch.artifact import digest
+from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
+from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import (
     TASK_COUNTER,
     TASK_OBJECT,
@@ -36,7 +38,6 @@ from dimos.robot.unitree.g1.tote_execution import (
 )
 from dimos.robot.unitree.g1.tote_program import (
     StageName,
-    ToteCandidate,
     ToteObservation,
     ToteProgram,
     ToteStage,
@@ -298,16 +299,20 @@ class Station:
 class ToteActions:
     """Bind the same candidate to single actions and a continuous transfer."""
 
-    def __init__(self, path: Path = SMALL_TOTE) -> None:
-        payload = path.read_bytes()
-        self.candidate = ToteCandidate.model_validate_json(payload)
+    def __init__(self, bundle: Path | None = None, model_directory: Path = MODEL_DIR) -> None:
+        if bundle is not None and bundle.suffix != ".zip":
+            raise ValueError("Select a validated action bundle (.zip)")
+        path = bundle or SMALL_TOTE
+        self.digest = digest(path)
+        self.candidate = load_tote_candidate(path, model_directory=model_directory)
+        if self.digest != digest(path):
+            raise ValueError("Candidate changed during startup")
         if (
             self.candidate.variant != "global_mocap"
             or self.candidate.walk is None
             or self.candidate.feedback is None
         ):
             raise ValueError("Expected a GlobalMocap walking candidate with contact feedback")
-        self.digest = hashlib.sha256(payload).hexdigest()
         self.revision = uuid.uuid4().hex
         self.latest: Measurement | None = None
         self.problem: str | None = "Waiting for measured tote contacts"
@@ -318,7 +323,6 @@ class ToteActions:
         self.pickup: KeypointPoses | None = None
         self.entry: KeypointPoses | None = None
         self.station: Station | None = None
-
         self.destination = TASK_COUNTER
         self.destination_quat = COUNTER_QUAT
         self._released_since: float | None = None
@@ -583,6 +587,8 @@ class ToteActions:
             frame_id="apartment",
             source="simulator_truth",
             age_s=age,
+            candidate_name=self.candidate.name,
+            candidate_sha256=self.digest,
             state=self.state,
             detail=reading,
             current=self.current,

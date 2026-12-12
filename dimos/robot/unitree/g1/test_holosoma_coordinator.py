@@ -250,6 +250,18 @@ def test_estimated_control_rejects_mislabelled_or_unqualified_config(overrides, 
         HolosomaConfig(**(params | overrides))
 
 
+def test_bundle_cannot_enable_another_policy_or_hardware(tmp_path):
+    with pytest.raises(ValueError, match="interactive"):
+        HolosomaConfig(tote_action_bundle=tmp_path / "pick.zip", variant="global_mocap")
+    with pytest.raises(ValueError, match="simulator truth"):
+        HolosomaConfig(
+            interactive_tote=True,
+            simulation=False,
+            variant="global_mocap",
+            tote_action_bundle=tmp_path / "pick.zip",
+        )
+
+
 def feedback(
     c: G1MotorCoordinator,
     q: NDArray[np.float64],

@@ -138,10 +138,13 @@ class HolosomaConfig(BaseConfig):
     world_target_angular_speed: float = Field(default=1.0, gt=0.0)
     gripper_sources: tuple[str, str] | None = None
     interactive_tote: bool = False
+    tote_action_bundle: Path | None = None
     tote_candidates: Path = Path(__file__).parents[3] / "evals/suites/g1_tote_candidates"
 
     @model_validator(mode="after")
     def root_contract(self) -> "HolosomaConfig":
+        if self.tote_action_bundle and not self.interactive_tote:
+            raise ValueError("A tote bundle requires interactive actions")
         if self.interactive_tote and not (
             self.simulation
             and self.variant == "global_mocap"
@@ -178,7 +181,11 @@ class G1HolosomaTask(BaseControlTask):
         ]
         self.gripper_calibration = Dex1Calibration()
         self.tote_execution: ToteExecution | None = None
-        self.actions = ToteActions() if config.interactive_tote else None
+        self.actions = (
+            ToteActions(config.tote_action_bundle, config.model_directory)
+            if config.interactive_tote
+            else None
+        )
         self.lock = threading.RLock()
         self.active = False
         self.phase = "stopped"

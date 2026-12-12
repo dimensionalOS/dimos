@@ -17,6 +17,7 @@
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 import hashlib
+from pathlib import Path
 import threading
 import time
 from typing import Annotated, Any, ClassVar, Protocol, runtime_checkable
@@ -691,13 +692,33 @@ class GripperPolicyTask(Protocol):
     def can_command_gripper(self, source: str) -> bool: ...
 
 
+class G1Dex1MotorCoordinatorConfig(G1WholeBodyCoordinatorConfig):
+    # An explicit launch selection, never obtained from a scene or a client.
+    tote_action_bundle: Path | None = None
+
+
 class G1Dex1MotorCoordinator(G1MotorCoordinator):
     """The same coordinator with declared Dex1 connection ports on both wrists."""
 
+    config: G1Dex1MotorCoordinatorConfig
     left_dex1_position_command: Out[JointState]
     right_dex1_position_command: Out[JointState]
     left_dex1_joint_state: In[JointState]
     right_dex1_joint_state: In[JointState]
+
+    def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
+        bundle = self.config.tote_action_bundle
+        if bundle is not None:
+            if (
+                len(self.config.tasks) != 1
+                or cfg.type != "g1_holosoma"
+                or not cfg.params.get("interactive_tote")
+            ):
+                raise ValueError("A tote action bundle requires one interactive Holosoma task")
+            if "tote_action_bundle" in cfg.params:
+                raise ValueError("Select the tote action bundle in one place")
+            cfg = replace(cfg, params={**cfg.params, "tote_action_bundle": bundle})
+        return super()._create_task_from_config(cfg)
 
     def _action_owner(self) -> ActionProvider:
         if not isinstance(self._whole_body_task, ActionProvider):

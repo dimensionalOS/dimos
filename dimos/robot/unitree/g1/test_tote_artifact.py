@@ -18,6 +18,7 @@ import pytest
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma import models
+from dimos.robot.unitree.g1.tote_actions import SMALL_TOTE, ToteActions
 from dimos.robot.unitree.g1.tote_artifact import (
     load_tote_candidate,
     open_tote_candidate,
@@ -26,7 +27,14 @@ from dimos.robot.unitree.g1.tote_artifact import (
 
 
 @pytest.fixture
-def artifact(tmp_path, monkeypatch):
+def artifact(tmp_path, monkeypatch, mocker):
+    # Model and distribution metadata here represent an installed wheel.
+    # Editable refusal and source identity have separate artifact tests.
+    mocker.patch(
+        "dimos.autoresearch.artifact.distribution"
+    ).return_value.read_text.return_value = None
+    mocker.patch("dimos.autoresearch.artifact.installed_distributions", return_value=())
+    mocker.patch("dimos.autoresearch.artifact.version", return_value="1.0")
     model = tmp_path / "model.onnx"
     model.write_bytes(b"asset fixture; inference is covered by native policy tests")
     manifest = tmp_path / "assets.json"
@@ -45,7 +53,7 @@ def artifact(tmp_path, monkeypatch):
         lambda directory=tmp_path, **kwargs: original_setup(directory, **kwargs),
     )
     source = tmp_path / "source.json"
-    source.write_text('{"name":"portable"}')
+    source.write_text(json.dumps({**json.loads(SMALL_TOTE.read_text()), "name": "portable"}))
     lockfile = tmp_path / "uv.lock"
     lockfile.write_text("version=1")
     bundle = tmp_path / "portable.zip"
@@ -62,6 +70,15 @@ def test_archive_runs_without_source_or_installed_model(artifact):
         payload = resolved.model_directory / model.name
         assert payload.is_file()
     assert not payload.exists()
+
+
+def test_live_actions_report_the_exact_archive_and_refuse_loose_config(artifact):
+    bundle, source, model = artifact
+    actions = ToteActions(bundle, model.parent)
+    assert actions.candidate.name == "portable"
+    assert actions.digest == digest(bundle)
+    with pytest.raises(ValueError, match="validated action bundle"):
+        ToteActions(source, model.parent)
 
 
 def test_live_binding_rejects_another_loaded_model(artifact):

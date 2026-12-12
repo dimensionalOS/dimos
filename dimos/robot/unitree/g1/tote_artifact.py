@@ -60,7 +60,13 @@ def tote_contract() -> bytes:
         "model": assets["models"]["global_mocap"],
         "source_files": {
             name: digest(Path(__file__).with_name(name))
-            for name in ("tote_program.py", "tote_execution.py", "tote_walk.py")
+            for name in (
+                "tote_program.py",
+                "tote_execution.py",
+                "tote_walk.py",
+                "tote_actions.py",
+                "whole_body_coordinator.py",
+            )
         },
         "controller_sources": {
             name: digest(Path(__file__).parents[3] / "control" / name)
