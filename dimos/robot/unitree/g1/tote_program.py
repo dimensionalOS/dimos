@@ -384,7 +384,7 @@ def _walking_stages(
     approach: tuple[tuple[StageName, float, float, float], ...] = (
         ("walk", walk.hover_clearance, walk.duration, 0.0),
         ("carry", walk.hover_clearance, 2.5, 0.0),
-        ("place", 0.0, 2.0, 0.0),
+        ("place", 0.0, walk.descent_seconds, 0.0),
         ("release", 0.0, base[8].duration, 1.0),
         ("retract", 0.15, 3.0, 1.0),
         ("settle", 0.15, 1.5, 1.0),
@@ -394,10 +394,15 @@ def _walking_stages(
         # open. Move both wrists up together as the pads separate so that
         # the hand bases and the inner pads can clear the lip.
         shift = (
-            np.asarray(walk.release_offset) if name == "release" else np.array([0.0, 0.0, height])
+            np.asarray(walk.release_offset, dtype=np.float64)
+            if name == "release"
+            else np.array([0.0, 0.0, height])
         )
         body = torso if name == "walk" else torso + np.array([0.0, walk.torso_advance, 0.0])
-        goal = KeypointPoses(np.vstack((wrists + shift, body)), rotations)
+        hand_shift = shift.copy()
+        if name in ("place", "release"):
+            hand_shift[2] += walk.touchdown_relief
+        goal = KeypointPoses(np.vstack((wrists + hand_shift, body)), rotations)
         object_goal = (
             KeypointPoses((end + shift)[None], destination.orientations)
             if name in ("carry", "place")
@@ -533,6 +538,7 @@ class ToteProgram:
         self.object_position = object_position
         self._holding_since: float | None = None
         self._lost_since: float | None = None
+        self.wait_reason: str | None = None
         self.stop_after: StageName | None = None
         self.waiting = False
 
@@ -601,12 +607,14 @@ class ToteProgram:
         )
         if self.index >= 0 and now < self.reference_end + settle_seconds:
             return None
-        if self.candidate.feedback is not None and not self._ready(now, observation):
-            if now > self.reference_end + self.candidate.feedback.gate_timeout:
-                raise ValueError(
-                    f"{self.phase}: physical progress gate timed out; holding current reference"
-                )
-            return None
+        if self.candidate.feedback is not None:
+            self.wait_reason = self._unmet(now, observation)
+            if self.wait_reason:
+                if now > self.reference_end + self.candidate.feedback.gate_timeout:
+                    raise ValueError(
+                        f"{self.phase}: {self.wait_reason}. Physical progress gate timed out, holding pose"
+                    )
+                return None
         if self.index >= 0 and self.stop_after == self.phase:
             self.waiting = True
             return None
@@ -762,7 +770,11 @@ class ToteProgram:
                 None if holding else now if self._lost_since is None else self._lost_since
             )
             if self._lost_since is not None and now - self._lost_since >= config.lost_grasp_timeout:
-                raise ValueError("Lost bilateral grasp during transport; holding current reference")
+                left, right = observation.finger_forces
+                raise ValueError(
+                    f"Lost bilateral grasp during {self.phase}. L {left:.1f} N, R {right:.1f} N"
+                    f" after {now - self._lost_since:.2f} s, holding pose"
+                )
         else:
             self._lost_since = None
         if self.phase in ("raise", "approach", "reach", "lower"):
@@ -772,28 +784,31 @@ class ToteProgram:
             ):
                 raise ValueError("Object moved before grasp; re-observe and prepare a new transfer")
 
-    def _ready(self, now: float, observation: ToteObservation | None) -> bool:
+    def _unmet(self, now: float, observation: ToteObservation | None) -> str | None:
+        """One source of truth for both the transition gate and the operator's reason."""
         config = self.candidate.feedback
         assert config is not None and observation is not None
         holding = (
             self._holding_since is not None and now - self._holding_since >= config.grasp_dwell
         )
-        if self.phase == "close":
-            return holding
-        if self.phase == "lift":
-            return (
-                holding
-                and observation.clearance >= config.lift_clearance
-                and observation.support_force <= 0.5
-            )
-        if self.phase == "walk":
-            return holding and observation.support_force <= 0.5
-        if self.index >= 0 and (goal := self.stages[self.index].object_goal) is not None:
+        goal = self.stages[self.index].object_goal if self.index >= 0 else None
+        loaded = self.phase in ("walk", "lift") or (self.phase == "carry" and goal is not None)
+        if (self.phase == "close" or loaded) and not holding:
+            left, right = observation.finger_forces
+            return f"Grip L {left:.1f} N, R {right:.1f} N. Need {config.grasp_force:g} N each for {config.grasp_dwell:.2f} s"
+        if self.phase == "lift" and observation.clearance < config.lift_clearance:
+            return f"Clearance {observation.clearance * 1000:.0f} mm below {config.lift_clearance * 1000:.0f} mm minimum"
+        if loaded and observation.support_force > 0.5:
+            return f"Still supported by {observation.support_force:.1f} N, limit 0.5 N"
+        if goal is not None:
             error, rotation = self._object_error(goal, observation)
-            if np.linalg.norm(error[:2]) > 0.025 or rotation.magnitude() > 0.14:
-                return False
-            if self.phase == "carry":
-                return holding and observation.support_force <= 0.5 and abs(error[2]) <= 0.025
-        if self.phase == "place":
-            return observation.support_force >= 1.0
-        return True
+            horizontal = float(np.linalg.norm(error[:2]))
+            if horizontal > 0.025:
+                return f"Target miss {1000 * horizontal:.1f} mm, limit 25 mm"
+            if rotation.magnitude() > 0.14:
+                return f"Orientation error {rotation.magnitude():.3f} rad, limit 0.14 rad"
+            if self.phase == "carry" and abs(error[2]) > 0.025:
+                return f"Height error {1000 * abs(error[2]):.1f} mm, limit 25 mm"
+        if self.phase == "place" and observation.support_force < 1.0:
+            return f"Support {observation.support_force:.1f} N below 1 N minimum"
+        return None

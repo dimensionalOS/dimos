@@ -328,3 +328,68 @@ def test_withdraw_both_wrists_only_while_opening_after_counter_contact(
 def test_release_cannot_drag_the_tote(offset: tuple[float, float, float]) -> None:
     with pytest.raises(ValueError, match="Withdraw"):
         ToteWalk(release_offset=offset)
+
+
+def test_centerline_smoothing_reduces_reference_jerk_without_changing_footsteps(
+    pickup: KeypointPoses,
+) -> None:
+    end = np.array([-0.91, 2.095])
+    old = ToteWalk().reference(pickup, end)
+    smooth = ToteWalk(smoothing_seconds=0.07).reference(pickup, end)
+    # Swing height follows the smoother arc. Footprints and stance do not move.
+    np.testing.assert_array_equal(old.positions[:, 2:4, :2], smooth.positions[:, 2:4, :2])
+    stance = old.positions[:, 2:4, 2] <= 0.035 + 1e-10
+    np.testing.assert_allclose(
+        old.positions[:, 2:4, 2][stance], smooth.positions[:, 2:4, 2][stance], atol=1e-10
+    )
+    np.testing.assert_array_equal(old.orientations[:, 2:4], smooth.orientations[:, 2:4])
+    np.testing.assert_allclose(smooth.positions[[0, -1]], old.positions[[0, -1]], atol=1e-10)
+    before = np.linalg.norm(np.diff(old.positions[:, 1], n=3, axis=0), axis=1)
+    after = np.linalg.norm(np.diff(smooth.positions[:, 1], n=3, axis=0), axis=1)
+    assert np.max(after) < 0.2 * np.max(before)
+
+
+def test_bounded_route_adds_a_pair_of_steps(pickup: KeypointPoses) -> None:
+    route = ToteWalk().approach
+    points = np.linspace(route[1], route[2], 4)
+    expanded = (*route[:2], tuple(points[1]), tuple(points[2]), *route[2:])
+    walk = ToteWalk(approach=expanded, step_seconds=0.54)
+    path = walk.reference(pickup, np.array([-0.91, 2.095]))
+    assert path.duration == pytest.approx(ToteWalk(step_seconds=0.54).duration + 1.08, abs=0.02001)
+    assert (
+        np.max(
+            (np.linalg.norm(np.diff(path.positions[:, 2:4], axis=0), axis=-1) > 1e-7).sum(axis=1)
+        )
+        == 1
+    )
+    for invalid in [
+        route[:-1],
+        (*route[:2], route[1], *route[3:]),
+        ((-0.4, 0.3, 180.0), *route[1:]),
+    ]:
+        with pytest.raises(ValueError, match="Invalid stance"):
+            ToteWalk(approach=invalid)
+
+
+def test_touchdown_relief_preserves_physical_goal(pickup: KeypointPoses) -> None:
+    source = KeypointPoses(np.array([[-0.47, 0.08, 0.72]]), np.array([[1.0, 0, 0, 0]]))
+    end = np.array([-0.91, 2.56, 0.9125])
+    rotation = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+
+    def stages(walk: ToteWalk) -> tuple[ToteStage, ...]:
+        candidate = ToteCandidate(walk=walk, feedback=ToteFeedback(), persistent_feedback=True)
+        return tote_stages(
+            candidate, pickup, source, end - source.positions[0], destination_orientation=rotation
+        )
+
+    baseline = stages(ToteWalk())
+    eased = stages(ToteWalk(touchdown_relief=0.016, descent_seconds=3.4))
+    assert eased[-4].duration == 3.4
+    assert eased[-4].object_goal is not None
+    np.testing.assert_allclose(eased[-4].object_goal.positions[0], end)
+    for i in (-4, -3):
+        np.testing.assert_allclose(
+            eased[i].target.positions - baseline[i].target.positions,
+            np.array([[0, 0, 0.016], [0, 0, 0.016], [0, 0, 0]]),
+        )
+    np.testing.assert_array_equal(eased[-2].target.positions, baseline[-2].target.positions)

@@ -21,6 +21,7 @@ and the ordinary G1 actuators move the robot. The tote remains a free body.
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from scipy.interpolate import PchipInterpolator
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import CONTROL_RATE, FloatArray, KeypointPoses, keypoint_arrays
@@ -42,7 +43,6 @@ _APPROACH = (
     (-0.728, 1.78, 115),
     (-0.84, 1.96, 103),
 )
-_STEPS = len(_APPROACH) + 2
 _PREPARE_S = 1.5
 _SETTLE_S = 1.25
 _ANKLE_HEIGHT_M = 0.035
@@ -65,7 +65,15 @@ class ToteWalk(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    # One centreline pose at each touchdown, in metres and degrees. The
+    # final two contacts are derived from the validated destination.
+    approach: tuple[tuple[FiniteFloat, FiniteFloat, FiniteFloat], ...] = Field(
+        default=_APPROACH, min_length=9, max_length=23
+    )
     step_seconds: FiniteFloat = Field(default=0.50, ge=0.42, le=0.60)
+    # Temporal standard deviation of a symmetric filter on the planned
+    # centreline, heading and weight transfer. Zero replays the original plan.
+    smoothing_seconds: FiniteFloat = Field(default=0, ge=0, le=0.16)
     swing_height: FiniteFloat = Field(default=0.11, ge=0.08, le=0.15)
     double_support: FiniteFloat = Field(default=0.08, ge=0.06, le=0.22)
     sway: FiniteFloat = Field(default=0.025, ge=0.01, le=0.05)
@@ -77,6 +85,12 @@ class ToteWalk(BaseModel):
     # Predicted object drift (task-frame dx, dy) per metre of vertical descent.
     # None preserves the original straight down reference.
     descent_drift_per_m: tuple[FiniteFloat, FiniteFloat] | None = None
+
+    descent_seconds: FiniteFloat = Field(default=2.0, ge=1.5, le=5.0)
+
+    # Relieve the commanded downward pressure at touchdown, in metres.
+    # This applies to the hands only. Release still requires measured support.
+    touchdown_relief: FiniteFloat = Field(default=0, ge=0, le=0.03)
 
     # Task-frame wrist displacement in metres during the gripper opening
     # interval. Zero keeps the original fixed-hand release. The subsequent
@@ -113,9 +127,31 @@ class ToteWalk(BaseModel):
             raise ValueError("Predicted touchdown correction exceeds 8 cm")
         return correction
 
+    @field_validator("approach")
+    @classmethod
+    def check_approach(
+        cls, route: tuple[tuple[float, float, float], ...]
+    ) -> tuple[tuple[float, float, float], ...]:
+        # This family approaches from the table in the declared aisle.
+        # It always starts and finishes with a right-foot swing.
+        path = np.array([(0.0, 0.10, 180.0), *route, (-0.91, 2.095, 90.0)])
+        delta = np.diff(path, axis=0)
+        if (
+            len(route) % 2 == 0
+            or np.any(delta[:, 1] <= 0)
+            or np.any(np.linalg.norm(delta[:, :2], axis=1) > 0.30)
+            or np.any(np.abs(delta[:, 2]) > 30)
+            or np.any(path[:, 0] < -1.10)
+            or np.any(path[:, 0] > 0.25)
+            or np.any(path[:, 2] < 65)
+            or np.any(path[:, 2] > 195)
+        ):
+            raise ValueError("Invalid stance order, turn or step length for the apartment aisle")
+        return route
+
     @property
     def duration(self) -> float:
-        seconds = _PREPARE_S + _STEPS * self.step_seconds + _SETTLE_S
+        seconds = _PREPARE_S + (len(self.approach) + 2) * self.step_seconds + _SETTLE_S
         return round(seconds * CONTROL_RATE) / CONTROL_RATE
 
     def reference(self, start: KeypointPoses, goal_xy: FloatArray) -> FivePointTrajectory:
@@ -136,22 +172,23 @@ class ToteWalk(BaseModel):
             or abs(heading - np.pi) > 0.2
         ):
             raise ValueError("Walk requires the apartment pickup stance and right counter")
+        steps = len(self.approach) + 2
         route = np.array(
-            [(*centre, np.rad2deg(heading)), *_APPROACH, (*goal_xy, 91), (*goal_xy, 90)]
+            [(*centre, np.rad2deg(heading)), *self.approach, (*goal_xy, 91), (*goal_xy, 90)]
         )
         route[:, 2] = np.deg2rad(route[:, 2])
-        path = PchipInterpolator(np.arange(_STEPS + 1), route)
+        path = PchipInterpolator(np.arange(steps + 1), route)
         time = np.arange(round(self.duration * CONTROL_RATE) + 1) / CONTROL_RATE
         phase_clock = (time - _PREPARE_S) / self.step_seconds
-        phase = np.clip(phase_clock, 0, _STEPS)
+        phase = np.clip(phase_clock, 0, steps)
         poses = np.repeat(pos[None], len(time), axis=0)
         rotations = np.repeat(quat[None], len(time), axis=0)
 
-        for i in range(_STEPS):
+        for i in range(steps):
             foot = 2 + i % 2  # right, then left
             side = -1 if foot == 2 else 1
             lead = 0.25 if i < 2 else 0.5
-            x, y, yaw = path(min(i + 1 + lead, _STEPS))
+            x, y, yaw = path(min(i + 1 + lead, steps))
             landing = np.array(
                 [
                     x - np.sin(yaw) * side * _STANCE_WIDTH_M / 2,
@@ -164,20 +201,36 @@ class ToteWalk(BaseModel):
             alpha = _blend(swing)[:, None]
             poses[:, foot] += alpha * (landing - poses[:, foot])
             height = 0.145 if i < 2 else self.swing_height
-            poses[:, foot, 2] += height * np.sin(np.pi * swing) ** 2
+            # A cubic zero at each end gives zero height, velocity and
+            # acceleration at both contacts. No filtering across stance.
+            arc = (
+                (4 * swing * (1 - swing)) ** 3
+                if self.smoothing_seconds
+                else np.sin(np.pi * swing) ** 2
+            )
+            poses[:, foot, 2] += height * arc
             old = Rotation.from_quat(rotations[:, foot], scalar_first=True)
             delta = Rotation.from_rotvec(alpha * (old.inv() * toe_out).as_rotvec())
             rotations[:, foot] = (old * delta).as_quat(scalar_first=True)
 
         root = path(phase)
         departure = 1 - _blend((phase - 1) / 2)
-        weight_phase = np.clip(phase_clock + 0.16 * departure, 0, _STEPS)
+        weight_phase = np.clip(phase_clock + 0.16 * departure, 0, steps)
         sway = (self.sway + 0.024 * departure) * np.sin(np.pi * weight_phase)
         lateral = np.column_stack((-np.sin(root[:, 2]), np.cos(root[:, 2]))) * sway[:, None]
-        root[:, :2] += lateral
-        turn = Rotation.from_euler("z", root[:, 2:3] - heading)
         rise = _blend(time / _PREPARE_S)
         bob = _TORSO_RISE_M * (rise + np.sin(np.pi * phase) ** 2)
+        if self.smoothing_seconds:
+            # Offline and zero-phase. Smooth the shared rigid transform,
+            # never each wrist or a stream of delayed actuator commands.
+            # The constant leads at both ends are longer than the kernel.
+            path_samples = np.column_stack((root, lateral, bob - _TORSO_RISE_M * rise))
+            smooth = gaussian_filter1d(
+                path_samples, self.smoothing_seconds * CONTROL_RATE, axis=0, mode="nearest"
+            )
+            root, lateral, bob = smooth[:, :3], smooth[:, 3:5], smooth[:, 5] + _TORSO_RISE_M * rise
+        root[:, :2] += lateral
+        turn = Rotation.from_euler("z", root[:, 2:3] - heading)
         shift = np.column_stack((root[:, :2] - centre, bob))
         pivot = pos[1]
         for body in (0, 1, 4, 5):
@@ -186,6 +239,8 @@ class ToteWalk(BaseModel):
         # Clear the table, then raise the load before its leading edge reaches
         # the counter. Both wrists undergo exactly the same world transform.
         poses[:, 4:6, :2] -= (1 - self.hand_sway_fraction) * lateral[:, None, :]
-        lift = (0.065 - _TORSO_RISE_M) * rise + self.counter_rise * _blend((phase - 5) / 4)
+        lift = (0.065 - _TORSO_RISE_M) * rise + self.counter_rise * _blend(
+            (phase - (steps - 8)) / 4
+        )
         poses[:, 4:6, 2] += lift[:, None]
         return FivePointTrajectory(poses, rotations)

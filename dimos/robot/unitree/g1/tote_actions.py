@@ -289,6 +289,8 @@ class ToteActions:
             detail = f"Grip L {left:.1f} N · R {right:.1f} N · Support {obs.support_force:.1f} N"
         reading = reason or detail
         if self.current and self.current.state == "running":
+            if self.execution and self.execution.program.wait_reason:
+                reading = self.execution.program.wait_reason
             reason = reason or "An action is running"
         if self.state in ("lifted", "at_counter") and obj is not None:
             feedback = self.candidate.feedback
