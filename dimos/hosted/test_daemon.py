@@ -35,20 +35,20 @@ from dimos.hosted.fragment import (
 from dimos.protocol.service.zenohservice import LOOPBACK_INTERFACE
 
 
-def _spawn_sleeper() -> None:
-    subprocess.Popen(["sleep", "60"]).wait()
-
-
 def test_terminate_takes_the_process_tree_down() -> None:
-    process = multiprocessing.get_context("spawn").Process(target=_spawn_sleeper)
+    # A local spawn target would import the entire test module before starting sleep.
+    process = multiprocessing.get_context("spawn").Process(
+        target=subprocess.call, args=(["sleep", "60"],)
+    )
     process.start()
-    root = psutil.Process(process.pid)
-    deadline = time.monotonic() + 10
-    while not root.children() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    (sleeper,) = root.children()
-
-    _terminate(process, timeout=5)
+    try:
+        root = psutil.Process(process.pid)
+        deadline = time.monotonic() + 10
+        while not root.children() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        (sleeper,) = root.children()
+    finally:
+        _terminate(process, timeout=5)
 
     assert not process.is_alive()
     assert not sleeper.is_running()
