@@ -36,6 +36,7 @@ from dimos.robot.unitree.g1.tote_walk import PickupSteps, ToteWalk
 StageName = Literal[
     "align",
     "open_grip",
+    "clear_rim",
     "withdraw",
     "raise",
     "approach",
@@ -892,6 +893,14 @@ class ToteProgram:
                 )
         else:
             self._lost_since = None
+        if self.phase == "clear_rim":
+            if observation.support_force < 6 or max(observation.finger_forces) > 0.5:
+                raise ValueError("Support or open grip lost while clearing the rim")
+            if (
+                np.linalg.norm(np.asarray(observation.object_position) - self.object_position)
+                > 0.01
+            ):
+                raise ValueError("Tote shifted while clearing the rim")
         if self.phase in ("align", "open_grip", "withdraw", "raise", "approach", "reach", "lower"):
             if (
                 np.linalg.norm(np.asarray(observation.object_position) - self.object_position)
@@ -906,10 +915,20 @@ class ToteProgram:
         holding = (
             self._holding_since is not None and now - self._holding_since >= config.grasp_dwell
         )
-        if self.phase == "open_grip":
+        if self.phase in ("open_grip", "clear_rim"):
             if observation.support_force < 6:
                 return "Need stable support before withdrawing the hands"
-            if observation.robot_force is None or not 0 <= observation.robot_force <= 0.5:
+            if max(observation.finger_forces) > 0.5:
+                return "Waiting for both grippers to stop pinching the tote"
+            easing = (
+                self.phase == "open_grip"
+                and self.index + 1 < len(self.stages)
+                and self.stages[self.index + 1].name == "clear_rim"
+            )
+            force = observation.robot_force
+            if force is None or not np.isfinite(force) or force < 0:
+                return "Waiting for contact observations"
+            if force > 0.5 and not easing:
                 return "Waiting for both hands to clear the tote"
         goal = self.stages[self.index].object_goal if self.index >= 0 else None
         loaded = self.phase in ("walk", "lift", "preplace") or (

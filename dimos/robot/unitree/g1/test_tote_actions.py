@@ -14,6 +14,8 @@
 
 """Physical evidence, admission and task-frame tests for the apartment interaction."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -478,3 +480,51 @@ def test_step_back_is_a_measured_move_and_an_unsupported_drop_follows_the_object
     assert recovery[0].position == pytest.approx((-0.47, 0.08, 0.15))
     with pytest.raises(ValueError, match="Floor pickup unavailable"):
         ctx.resolve(Action(verb="recover", target="table"), ctx.revision)
+
+
+@pytest.mark.parametrize("event", ["cleared", "pinch", "slip", "shift", "press"])
+def test_open_fingers_can_still_press_on_a_rim(event: str) -> None:
+    actions = ToteActions()
+    actions.state = "interrupted"
+    start, neutral = standing(), standing()
+    neutral.positions[:, 2] -= 0.77
+    actions.observe(scene(grip=9), 2, 100)
+    action = Action(verb="recover", target="table")
+    program = actions.prepare_move(action, start, neutral, 2, 0.25, 1)
+    run = ToteExecution(program, "odom", 2, actions.digest)
+    actions.start(action, run)
+    wrists = KeypointPoses(start.positions[4:6], start.orientations[4:6])
+    program.step(
+        2, wrists, settled=True, observation=Measurement.read(scene(grip=9), 2).observation
+    )
+    pressure = replace(Measurement.read(scene(support=25.3), 4).observation, robot_force=17.0)
+    update = program.step(4, wrists, settled=True, observation=pressure)
+    assert update is not None and program.phase == "clear_rim" and program.opening == 1
+    old, new = (s.target for s in program.stages[:2])
+    np.testing.assert_allclose(
+        new.positions - old.positions, np.array([[0, 0, 0.04], [0, 0, 0.04], [0, 0, 0]])
+    )
+    np.testing.assert_array_equal(new.orientations, old.orientations)
+    if event == "cleared":
+        assert program.step(
+            6, wrists, settled=True, observation=Measurement.read(scene(), 6).observation
+        )
+        assert program.phase == "align"
+        return
+    if event == "pinch":
+        obs = replace(pressure, time=4.2, finger_forces=(1, 0))
+    elif event == "slip":
+        obs = replace(pressure, time=4.2, support_force=2)
+    elif event == "shift":
+        obs = replace(pressure, time=4.2, object_position=(-0.47, 0.095, 0.72))
+    else:
+        obs = replace(pressure, time=10)
+    run.observation = obs
+    run.advance(obs.time, start)
+    actions.refresh(start)
+    assert run.state == "cancelled"
+    assert actions.current is not None and actions.current.state == "cancelled"
+    assert actions.state == "interrupted"
+    revision = actions.revision
+    actions.refresh(start)
+    assert actions.revision == revision

@@ -758,7 +758,7 @@ class ToteActions:
         )
         self.station = station
         start = measurement.frame.world(previous)
-        stages = station.move(start, neutral, linear, angular)
+        before: tuple[ToteStage, ...] = ()
         if action.verb == "recover" and station.counter:
             if reason := self._counter_recovery():
                 raise ValueError(reason)
@@ -768,10 +768,18 @@ class ToteActions:
             previous_target = KeypointPoses(
                 start.positions[[4, 5, 1]], start.orientations[[4, 5, 1]]
             )
-            stages = (ToteStage("open_grip", previous_target, 1.0, 1.0), *stages)
+            before = (ToteStage("open_grip", previous_target, 1.0, 1.0),)
+            if measurement.robot_force > 0.5:
+                # After the pinch opens a pad can still press on the rim.
+                # Relieve it vertically before any horizontal movement.
+                positions = start.positions.copy()
+                positions[4:6, 2] += 0.04
+                start = KeypointPoses(positions, start.orientations)
+                target = KeypointPoses(positions[[4, 5, 1]], previous_target.orientations)
+                before += (ToteStage("clear_rim", target, 1.2, 1.0),)
         return ToteProgram(
             self.candidate,
-            stages,
+            (*before, *station.move(start, neutral, linear, angular)),
             object_position=position,
         )
 
@@ -854,7 +862,9 @@ class ToteActions:
         if run is None or current is None:
             return
         if run.state == "cancelled":
-            if self.state != "interrupted":
+            # A recovery starts from the interrupted state. It has a new
+            # action ID and must still terminate if a physical gate fails.
+            if current.state != "cancelled":
                 self.finish("cancelled", run.reason or "Motion stopped", "interrupted")
             return
         if current.state != "running":
