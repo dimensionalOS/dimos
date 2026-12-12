@@ -19,8 +19,10 @@ from dimos.mapping.occupancy.gradient import gradient
 from dimos.mapping.occupancy.path_resampling import simple_resample_path, smooth_resample_path
 from dimos.mapping.occupancy.visualize_path import visualize_path
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.navigation.go2.replanning_a_star.min_cost_astar import min_cost_astar
 from dimos.utils.data import get_data
@@ -48,3 +50,16 @@ def test_resample_path(costmap, method) -> None:
 
     actual = visualize_path(costmap, resampled, 0.2, 0.4)
     np.testing.assert_array_equal(actual.data, expected.data)
+
+
+@pytest.mark.parametrize("distance", [0.0, 0.05])
+def test_smooth_short_path_keeps_goal_heading(distance: float) -> None:
+    end = PoseStamped(1.0 + distance, 1.0, 0.0)
+    path = Path(poses=[PoseStamped(1.0, 1.0, 0.0), end])
+    goal = Pose(1.06, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+    result = smooth_resample_path(path, goal, spacing=0.1)
+
+    assert result.poses[-1].orientation == goal.orientation
+    assert result.poses[-1].position == end.position
+    assert end.orientation != goal.orientation
