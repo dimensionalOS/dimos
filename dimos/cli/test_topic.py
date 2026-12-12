@@ -15,6 +15,7 @@
 import pytest
 from pytest_mock import MockerFixture
 import typer
+import zenoh
 
 from dimos.cli.topic import (
     _build_eval_context,
@@ -181,6 +182,24 @@ def test_split_topic_rejects_unknown_type(capsys: pytest.CaptureFixture[str]) ->
         _split_topic("/cmd_vel#geometry_msgs.Nope")
 
     assert "geometry_msgs.Nope" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("topic", "matches"),
+    [("/sample", [0]), ("/sample/*", [1]), ("/sample/**", [0, 1, 2])],
+)
+def test_zenoh_echo_infers_only_the_type_segment(
+    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, topic: str, matches: list[int]
+) -> None:
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    monkeypatch.setattr(global_config, "zenoh_domain", "")
+    bus = mocker.patch("dimos.cli.topic.Zenoh").return_value
+    mocker.patch("dimos.cli.topic._listen_forever")
+    topic_echo(topic, None)
+
+    pattern = zenoh.KeyExpr(bus.subscribe.call_args.args[0].pattern)
+    keys = [zenoh.KeyExpr(f"dimos/sample{'/child' * n}/std_msgs.String") for n in range(3)]
+    assert [i for i, key in enumerate(keys) if pattern.intersects(key)] == matches
 
 
 def test_topic_echo_reports_invalid_zenoh_key(

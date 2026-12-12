@@ -185,14 +185,16 @@ def _topic_echo_inferred_lcm(topic: str) -> None:
 def _topic_echo_inferred_zenoh(topic: str) -> None:
     key = transport_topic(topic)
     # Typed Zenoh keys embed the type as a trailing segment ("dimos/topic/pkg.Msg");
-    # a wildcard subscription decodes each message from that suffix. Untyped keys
+    # match just that segment so child topics stay separate. Untyped keys
     # don't resolve to a type and are skipped by the encoder. The ignore reflects the
     # pattern Topic vs the encoder's concrete-topic protocol (see lcmpubsub.py).
+    # A user-supplied ** followed by /* needs Zenoh's canonical spelling.
+    pattern = zenoh.KeyExpr.autocanonize(f"{key}/*")
     bus = Zenoh()
     try:
         bus.start()
         bus.subscribe(
-            Topic(f"{key}/**"),  # type: ignore[arg-type]
+            Topic(str(pattern)),  # type: ignore[arg-type]
             lambda msg, _topic: print(_format_message(msg), flush=True),
         )
 
