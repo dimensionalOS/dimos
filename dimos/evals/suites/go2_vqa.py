@@ -53,7 +53,7 @@ _hand: list[EvalCase] = [
         id="hk_couch_seen",
         inputs="Did you see a couch or sofa at any point? Answer yes or no.",
         environment=Dataset(
-            "go2_hongkong_office",
+            "d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office",
             select=(lambda s: s.streams.color_image.range_time(150, 250),),
         ),
         grade=lambda o: exact("yes", yes_no(o.trajectory.final_answer)),
@@ -63,7 +63,8 @@ _hand: list[EvalCase] = [
         id="hk_plants_seen",
         inputs="Did you see any potted plants? Answer yes or no.",
         environment=Dataset(
-            "go2_hongkong_office", select=(lambda s: s.streams.color_image.range_time(0, 60),)
+            "d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office",
+            select=(lambda s: s.streams.color_image.range_time(0, 60),),
         ),
         grade=lambda o: exact("yes", yes_no(o.trajectory.final_answer)),
         tags=frozenset({"image", "presence"}),

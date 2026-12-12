@@ -29,7 +29,7 @@ def rerun(
     path: str = typer.Argument(
         ...,
         help=(
-            "Store .db/.mcap: path, cwd/data/LFS name, recording folder, or downloaded name. "
+            "Store .db/.mcap: path, data reference, cwd/data name, recording folder, or downloaded name. "
             "Upload ID prefixes match only the first 8 characters stored in download filenames."
         ),
     ),

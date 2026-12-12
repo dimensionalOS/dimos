@@ -36,7 +36,7 @@ jobs:
       UV_CACHE_DIR: /mnt/appimage/uv-cache
     steps:
       - name: Checkout
-        # LFS files stay pointers. build.sh pulls the archives of data.tsv and nothing else.
+        # LFS files stay pointers. build.sh downloads the archives of data.tsv from the data bucket.
         uses: actions/checkout@v7.0.1
       - name: Free runner disk space
         uses: BRAINSia/free-disk-space@v2.1.3

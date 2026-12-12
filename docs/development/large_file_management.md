@@ -167,7 +167,7 @@ To change a dataset, run the same command on the changed copy. It prints a new r
 
 ## Local and Generated Data
 
-A name that is not a reference is a path in `data/` of the checkout. That folder is not tracked by git. It is the place for a dataset you are still building and for output that dimOS generates.
+A name that is not a reference is a path in `data/` of the checkout. That folder is not tracked by git. It is the place for a dataset you are still building and for output that dimOS generates. An installed package has no checkout and uses its state folder, `$XDG_STATE_HOME/dimos` (normally `~/.local/state/dimos`).
 
 ```sh skip
 cp -r my_dataset/ data/      # get_data("my_dataset") finds it
@@ -196,16 +196,30 @@ The directory can be mounted read-only. Close SQLite recordings before packaging
 
 With this setting, generated scene packages, benchmark exports, and named legacy pickle recordings go under `$XDG_STATE_HOME/dimos` (normally `~/.local/state/dimos`). A named legacy recording or benchmark export in the state directory takes precedence when reopened by its consumer. Keep explicit output paths outside the packaged directory.
 
-## Git LFS Archives
+## Sample Recordings
 
-Datasets used to be `.tar.gz` archives in `data/.lfs/`, tracked by Git LFS and named without a hash. Those names still work while the code moves to references:
+A command line takes a reference where it takes a recording, for example `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2`. A `.db` reference can be given without the suffix.
 
-- `get_data("cafe.jpg")` pulls `data/.lfs/cafe.jpg.tar.gz` from Git LFS, unpacks it to `data/` and warns with the reference to use instead. An installed package clones the repository for this. A release clones its own tag, `v<version>`. A source tree without `.git`, or a version that has no tag yet, clones `main`.
-- `data/.lfs/` takes no new or changed archives. A pre-commit hook ([`bin/hooks/lfs_check`](/bin/hooks/lfs_check)) compares it with [`data/.lfs/frozen.tsv`](/data/.lfs/frozen.tsv).
+| Recording | Reference |
+|-----------|-----------|
+| Go2, 60 s, the default of `--replay` | `8a19846a0adf5755815fd039492c0255/go2_short` |
+| Go2, big office | `e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice` |
+| Go2, Hong Kong office | `d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office` |
+| Go2 DDS, stairs (MCAP) | `8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap` |
+| G1, SF office | `a9c3da0a657297ccbf96ed350ecd9c02/g1_sf_office.db` |
+| Mid-360, shake and stairs (pcap) | `d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap` |
+| Mid-360 on a Go2, SF office outdoors | `a18199b11bd440f74569823eb6a5c553/go2_mid360_sf_office_outdoors_2026-05-29` |
+| The map of that recording | `83d7343f2f87bf6a13bc9be10aad4a8a/go2_mid360_sf_office_outdoors_2026-05-29_map.db` |
 
-A branch that added an archive before this change publishes it to the bucket:
+## Datasets That Were in Git LFS
+
+Datasets used to be `.tar.gz` archives in `data/.lfs/`, tracked by Git LFS and named without a hash, as in `get_data("cafe.jpg")`. That folder is gone, and a name is only looked up as local data. A pre-commit hook refuses a tracked file in `data/`.
+
+A branch that still adds `data/.lfs/my_dataset.tar.gz` publishes the dataset and removes the archive:
 
 ```sh skip
-bin/data-push --from-pointer data/.lfs/my_dataset.tar.gz
+bin/data-push data/my_dataset      # prints the reference to use in the code
 git rm data/.lfs/my_dataset.tar.gz
 ```
+
+The archives that were in `data/.lfs/` are in the bucket as they were. Their reference is the first 32 hex digits of the `oid sha256:` line of the pointer, then the name: `git show <commit>:data/.lfs/cafe.jpg.tar.gz` prints the pointer.

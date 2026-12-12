@@ -87,10 +87,10 @@ def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bo
 
 
 def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
-    """Resolve a path, existing LFS name, recording folder, or downloaded dataset name.
+    """Resolve a path, a data reference or name, a recording folder, or a downloaded dataset name.
 
-    Existing cwd, project, and data/LFS lookup takes precedence over recording
-    and download aliases. LFS lookup may need network access before local fallback.
+    Existing cwd, project, and data lookup takes precedence over recording
+    and download aliases. A reference is downloaded on first use.
 
     Args:
         dataset: Path or name of the dataset to resolve.
@@ -133,7 +133,7 @@ def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
         return matches[0]
     raise FileNotFoundError(
         f"Dataset {name!r} not found. Searched {Path.cwd()}, {constants.WRITE_ROOT}, "
-        f"{data.get_data_dir()} (including LFS), {constants.RECORDINGS_DIR}, "
+        f"{data.get_data_dir()}, {constants.RECORDINGS_DIR}, "
         f"and {constants.DOWNLOADS_DIR}."
     )
 

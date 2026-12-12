@@ -69,7 +69,7 @@ from dimos.simulation.sim_world.body import (
 )
 from dimos.simulation.sim_world.premap import premap_cloud, without_objects
 from dimos.simulation.sim_world.scene_data import scene_files
-from dimos.utils.data import get_data, get_data_dir
+from dimos.utils.data import get_data, published_data_dir
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -188,18 +188,19 @@ def scene_model(scene: Scene, robot: mujoco.MjSpec) -> mujoco.MjModel:
 
 
 def display_xml(rig: Rig) -> str:
-    """The robot alone as MJCF, naming its assets from the data root so the file can change machines."""
+    """The robot alone as MJCF, naming its assets by their reference so the file can change machines."""
     spec = rig.spec()
     spec.meshdir = str(Path(spec.modelfiledir) / spec.meshdir)
     spec.texturedir = str(Path(spec.modelfiledir) / spec.texturedir)  # type: ignore[attr-defined]
     xml: str = spec.to_xml()
-    return xml.replace(f'"{get_data_dir()}/', '"')
+    return xml.replace(f'"{published_data_dir()}/', '"')
 
 
 def load_display_spec(path: Path) -> mujoco.MjSpec:
-    """A robot display_xml saved, its assets found under this machine's data root."""
+    """A robot display_xml saved, its assets fetched by the reference the file names."""
     spec = mujoco.MjSpec.from_file(str(path))
-    root = get_data(Path(spec.meshdir).parts[0]).parent
+    # A reference starts with the hash and the dataset.
+    root = get_data(Path(*Path(spec.meshdir).parts[:2])).parents[1]
     spec.meshdir = f"{root}/{spec.meshdir}"
     spec.texturedir = f"{root}/{spec.texturedir}"  # type: ignore[attr-defined]
     return spec

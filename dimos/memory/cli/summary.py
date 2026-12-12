@@ -63,7 +63,7 @@ def main(
     dataset: str = typer.Argument(
         ...,
         help=(
-            "Dataset .db/.mcap: path, cwd/data/LFS name, recording folder, or downloaded name. "
+            "Dataset .db/.mcap: path, data reference, cwd/data name, recording folder, or downloaded name. "
             "Upload ID prefixes match only the first 8 characters stored in download filenames."
         ),
     ),

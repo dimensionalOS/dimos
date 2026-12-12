@@ -2,21 +2,9 @@
 # Fetch every dataset the code references, so no test downloads inside its own timeout.
 set -euo pipefail
 
-# Datasets that the code names by reference go to the store of get_data.
 { git grep -hIE '[0-9a-f]{32}/' -- 'dimos/*.py' || true; } | .venv/bin/python -c '
 import sys
 from dimos.utils.data import REFERENCE_PATTERN, get_data
 for reference in sorted(set(REFERENCE_PATTERN.findall(sys.stdin.read()))):
     get_data(reference)
 '
-
-# Datasets that the code still names by their Git LFS archive.
-include=()
-for f in data/.lfs/*.tar.gz; do
-  n=$(basename "$f" .tar.gz)
-  if grep -rqF -e "\"$n\"" -e "'$n'" --include='*.py' dimos; then
-    include+=("$f")
-  fi
-done
-IFS=,
-git lfs pull --include "${include[*]}" --exclude=

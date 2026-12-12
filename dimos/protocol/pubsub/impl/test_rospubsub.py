@@ -79,7 +79,7 @@ def test_pointcloud2_pubsub(publisher, subscriber):
     Uses LCM encode/decode roundtrip to properly convert internal representation.
     """
     # Load real lidar data from replay (5 seconds in)
-    replay = TimedSensorReplay("go2_bigoffice/lidar")
+    replay = TimedSensorReplay("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice/lidar")
     original = replay.find_closest_seek(5.0)
 
     assert original is not None, "Failed to load lidar data from replay"

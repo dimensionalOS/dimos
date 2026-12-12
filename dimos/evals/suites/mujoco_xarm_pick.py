@@ -47,7 +47,7 @@ SUITE: Suite = [
             raw_bridge=True,
             raw_guide=RAW_ARM_README + XARM7_NOTES,
             ready_streams=("color_image", "coordinator_joint_state"),
-            scene=LfsPath("xarm7/scene.xml"),
+            scene=LfsPath("a0b71cd27fee10127f52010b54628c55/xarm7/scene.xml"),
             tracked_bodies=("orange_cylinder",),
         ),
         grade=lifted("orange_cylinder", by_m=0.05),

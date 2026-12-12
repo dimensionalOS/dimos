@@ -85,7 +85,7 @@ def piper_model(gripper: bool = False, *, robot: str | None = None) -> RobotMode
     return model.with_renamed_joints({joint: f"{robot}/{joint}" for joint in moving})
 
 
-PIPER_SIM_PATH = LfsPath("piper/scene.xml")
+PIPER_SIM_PATH = LfsPath("c2de07119ba33de9b5c1a2fdc02fee8c/piper/scene.xml")
 PIPER_HOME_JOINTS = [
     0.793,
     1.568186214614724,

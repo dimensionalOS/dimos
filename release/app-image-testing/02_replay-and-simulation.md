@@ -1,6 +1,6 @@
 # 2. Replay and simulation
 
-Needs the installed image and the desktop session of [6.1](06_installation.md#61-install-on-a-fresh-machine). 2.0 copies five recordings from the host checkout into the VM (4.0 GB), for 2.1 and for the replay checks of the other chapters.
+Needs the installed image and the desktop session of [6.1](06_installation.md#61-install-on-a-fresh-machine). 2.0 copies five recordings from the host's data store into the VM (4.0 GB), for 2.1 and for the replay checks of the other chapters.
 
 ## 2.0 Supplying recordings
 
@@ -14,7 +14,7 @@ The image has no recordings. An operator makes one folder with the content of th
    # vm
    mkdir -p ~/work && cd ~/work
    dimos --replay --viewer none run unitree-go2 --daemon > start.log 2>&1; echo "exit=$?"
-   echo "not_found=$(grep -c "FileNotFoundError: Dataset 'go2_short' not found" start.log)"
+   echo "not_found=$(grep -c "FileNotFoundError: Data '8a19846a0adf5755815fd039492c0255/go2_short.db' not found" start.log)"
    dimos status
    ```
 
@@ -24,23 +24,24 @@ The image has no recordings. An operator makes one folder with the content of th
 
    ```bash
    # vm
-   rm -rf ~/dimos-data
+   chmod -R u+w ~/dimos-data 2> /dev/null; rm -rf ~/dimos-data
    cp -r /opt/dimos/current/opt/data ~/dimos-data; echo "exit=$?"
-   mkdir ~/dimos-data/mid360_shake_stairs
    ```
 
    Wait up to 60 s. It took 2 to 8 s.
 
-3. Copy the recordings from the host. A recording that is missing in `data/` is pulled from LFS first, which needs network on the host.
+3. Copy the recordings from the data store of the host. Each one is a folder named by its hash, which is also the layout of `DIMOS_DATA_DIR`. A recording that is missing in the store is downloaded first, which needs network on the host.
 
    ```bash
    # host
    VM=release/app-image-testing/vm/vm.sh
-   for name in go2_short.db go2_bigoffice.db go2_hongkong_office.db go2_dds_stairs.mcap mid360_shake_stairs/mid360_shake_stairs.pcap; do
-     [ -e "data/$name" ] || uv run python -c "from dimos.utils.data import get_data; print(get_data('$name'))"
+   store=$(uv run python -c "from dimos.utils.data import published_data_dir; print(published_data_dir())")
+   folders=()
+   for reference in 8a19846a0adf5755815fd039492c0255/go2_short.db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office.db 8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs; do
+     uv run python -c "from dimos.utils.data import get_data; get_data('$reference')"
+     folders+=("$store/${reference%%/*}")
    done
-   $VM copy ait data/go2_short.db data/go2_bigoffice.db data/go2_hongkong_office.db data/go2_dds_stairs.mcap dimos-data/ &&
-     $VM copy ait data/mid360_shake_stairs/mid360_shake_stairs.pcap dimos-data/mid360_shake_stairs/
+   $VM copy ait "${folders[@]}" dimos-data/
    echo "exit=$?"
    ```
 
@@ -48,13 +49,13 @@ The image has no recordings. An operator makes one folder with the content of th
 
    | File | Size in bytes | Used by |
    |---|---|---|
-   | `go2_short.db` | 229855232 | 2.1, 7.5 |
-   | `go2_bigoffice.db` | 499990528 | 2.1 |
-   | `go2_hongkong_office.db` | 2462744576 | 8.2 |
-   | `go2_dds_stairs.mcap` | 395534726 | 10.5 |
-   | `mid360_shake_stairs/mid360_shake_stairs.pcap` | 362367838 | 8.5 |
+   | `8a19846a0adf5755815fd039492c0255/go2_short.db` | 229855232 | 2.1, 7.5 |
+   | `e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db` | 499990528 | 2.1 |
+   | `d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office.db` | 2462744576 | 8.2 |
+   | `8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap` | 395534726 | 10.5 |
+   | `d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap` | 362367838 | 8.5 |
 
-4. Ask the image for each file by its dataset name. `go2_sim` is data of the image. The others are the recordings.
+4. Ask the image for each file by its reference. `go2_sim` is data of the image. The others are the recordings.
 
    ```bash
    # vm
@@ -63,12 +64,12 @@ The image has no recordings. An operator makes one folder with the content of th
    from dimos.utils.data import get_data
 
    for name in (
-       "go2_sim",
-       "go2_short.db",
-       "go2_bigoffice.db",
-       "go2_hongkong_office.db",
-       "go2_dds_stairs.mcap",
-       "mid360_shake_stairs/mid360_shake_stairs.pcap",
+       "f4a154d8be7ba9855c8292fde5e051dd/go2_sim",
+       "8a19846a0adf5755815fd039492c0255/go2_short.db",
+       "e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db",
+       "d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office.db",
+       "8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap",
+       "d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap",
    ):
        path = get_data(name)
        print(path.stat().st_size, path)
@@ -115,8 +116,8 @@ It proves that the Go2 stack plays a recording that the operator supplied, from 
      sleep 5
    done
    dimos log --all > log.txt 2>&1
-   echo "started=$(grep -cE "Replay started +source=go2_short path=$HOME/dimos-data/go2_short.db" log.txt)"
-   echo "finished=$(grep -cE "Replay finished +source=go2_short" log.txt)"
+   echo "started=$(grep -cE "Replay started +source=8a19846a0adf5755815fd039492c0255/go2_short path=$HOME/dimos-data/8a19846a0adf5755815fd039492c0255/go2_short.db" log.txt)"
+   echo "finished=$(grep -cE "Replay finished +source=8a19846a0adf5755815fd039492c0255/go2_short" log.txt)"
    echo "viewer=$(grep -c "RerunWebSocketServer: viewer connected" log.txt)"
    echo "errors=$(grep -c "Traceback" log.txt)"
    echo "running=$(dimos status | grep -c "Blueprint: unitree-go2")"
@@ -131,7 +132,7 @@ It proves that the Go2 stack plays a recording that the operator supplied, from 
    # vm
    cd ~/work
    export DIMOS_DATA_DIR=~/dimos-data
-   dimos --replay --replay-db go2_bigoffice --viewer none run unitree-go2-memory --daemon > start.log 2>&1; echo "exit=$?"
+   dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice --viewer none run unitree-go2-memory --daemon > start.log 2>&1; echo "exit=$?"
    ```
 
    Wait up to 120 s. It took 11 to 32 s.
@@ -146,7 +147,7 @@ It proves that the Go2 stack plays a recording that the operator supplied, from 
      echo "$topic=$(grep -c '^[A-Z][A-Za-z0-9]*(' echo_$topic.txt)"
    done
    dimos log --all > log.txt 2>&1
-   echo "started=$(grep -cE "Replay started +source=go2_bigoffice path=$HOME/dimos-data/go2_bigoffice.db" log.txt)"
+   echo "started=$(grep -cE "Replay started +source=e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice path=$HOME/dimos-data/e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db" log.txt)"
    echo "recorder_off=$(grep -c "Replay mode active" log.txt)"
    echo "errors=$(grep -c "Traceback" log.txt)"
    dimos stop; echo "exit=$?"

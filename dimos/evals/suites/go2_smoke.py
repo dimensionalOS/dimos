@@ -33,7 +33,8 @@ SUITE: Suite = [
         id="short_person_visible",
         inputs="Is a person visible in any of these images? Answer yes or no.",
         environment=Dataset(
-            "go2_short", select=(lambda s: s.streams.color_image.range_time(40, 61),)
+            "8a19846a0adf5755815fd039492c0255/go2_short",
+            select=(lambda s: s.streams.color_image.range_time(40, 61),),
         ),
         grade=lambda o: exact("yes", yes_no(o.trajectory.final_answer)),
         tags=frozenset({"image", "presence"}),
@@ -43,7 +44,8 @@ SUITE: Suite = [
         inputs="At the start of these observations, which furniture is most numerous? "
         f"Answer with one of: {', '.join(_FURNITURE)}.",
         environment=Dataset(
-            "go2_short", select=(lambda s: s.streams.color_image.range_time(0, 8),)
+            "8a19846a0adf5755815fd039492c0255/go2_short",
+            select=(lambda s: s.streams.color_image.range_time(0, 8),),
         ),
         grade=lambda o: exact("chairs", choice(_FURNITURE)(o.trajectory.final_answer)),
         tags=frozenset({"image", "mcq"}),
@@ -52,14 +54,19 @@ SUITE: Suite = [
         id="short_displacement",
         inputs="How far in a straight line is your final position from your first "
         "shown position, in meters? Answer with just the number.",
-        environment=Dataset("go2_short", select=(lambda s: s.streams.odom,)),
+        environment=Dataset(
+            "8a19846a0adf5755815fd039492c0255/go2_short", select=(lambda s: s.streams.odom,)
+        ),
         grade=lambda o: within(1.5)(1.7, first_number(o.trajectory.final_answer)),
         tags=frozenset({"odom", "numeric"}),
     ),
     EvalCase(
         id="short_lidar_points",
         inputs="How many points does the shown pointcloud contain? Answer with just the number.",
-        environment=Dataset("go2_short", select=(lambda s: s.streams.lidar.limit(1),)),
+        environment=Dataset(
+            "8a19846a0adf5755815fd039492c0255/go2_short",
+            select=(lambda s: s.streams.lidar.limit(1),),
+        ),
         grade=lambda o: within(5000.0)(20834.0, first_number(o.trajectory.final_answer)),
         tags=frozenset({"pointcloud", "numeric"}),
     ),
@@ -67,7 +74,10 @@ SUITE: Suite = [
         id="hk_not_seen",
         inputs="Which of these did you NOT see anywhere in the observations? "
         f"Answer with one of: {', '.join(_NOT_SEEN)}.",
-        environment=Dataset("go2_hongkong_office", select=(lambda s: s.streams.color_image,)),
+        environment=Dataset(
+            "d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office",
+            select=(lambda s: s.streams.color_image,),
+        ),
         grade=lambda o: exact("a swimming pool", choice(_NOT_SEEN)(o.trajectory.final_answer)),
         tags=frozenset({"image", "mcq"}),
     ),

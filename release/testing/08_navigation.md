@@ -5,7 +5,7 @@ Most checks run in MuJoCo or on replay data from LFS. Checks with a Livox Mid-36
 ## 8.1 Go2 3D navigation in MuJoCo
 
 ```bash
-# The first start builds four native navigation modules and pulls the go2_sim model.
+# The first start builds four native navigation modules and downloads the go2_sim model.
 uv run dimos run go2-sim-nav
 ```
 
@@ -17,12 +17,12 @@ Expected result: the legged robot reaches the clicked goal without crossing wall
 
 ## 8.2 Go2 premap and relocalization
 
-Needs the `mapping` extra. The first run pulls the `go2_hongkong_office` recording.
+Needs the `mapping` extra. The first run downloads the `go2_hongkong_office` recording.
 
 ```bash
-uv run dimos map global go2_hongkong_office --pgo --export --export-cloud
-uv run dimos --replay --replay-db go2_hongkong_office run unitree-go2-map --map-file go2_hongkong_office
-uv run dimos --replay --replay-db go2_hongkong_office run unitree-go2
+uv run dimos map global d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office --pgo --export --export-cloud
+uv run dimos --replay --replay-db d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office run unitree-go2-map --map-file go2_hongkong_office
+uv run dimos --replay --replay-db d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office run unitree-go2
 ```
 
 * `map global` opens Rerun with `world/pgo_map/pointcloud` and red lines in `world/pgo_map/pgo/loop_closures`. It writes `go2_hongkong_office.map.db` (the keyframe premap) and `go2_hongkong_office_map.db`, whose point cloud is the named map `--map-name` gives (`v1` by default, on its `map_v1_cloud` stream), to the current directory.
@@ -33,10 +33,10 @@ Expected result: the premap exports, relocalization finds a fix, and PGO closes 
 
 ## 8.3 Mid-360 relocalization in replay
 
-The first run pulls the `go2_mid360_sf_office_outdoors_2026-05-29` recording and premap. Allow about 7 GB of free disk during the download and extraction. If the Rerun viewer closes while the data is downloading, rerun the command after the data is cached to inspect the map.
+The first run downloads the `go2_mid360_sf_office_outdoors_2026-05-29` recording and premap. Allow about 7 GB of free disk during the download and extraction. If the Rerun viewer closes while the data is downloading, rerun the command after the data is cached to inspect the map.
 
 ```bash
-uv run dimos run relocalize-mid360 --map-file go2_mid360_sf_office_outdoors_2026-05-29_map.db
+uv run dimos run relocalize-mid360 --map-file 83d7343f2f87bf6a13bc9be10aad4a8a/go2_mid360_sf_office_outdoors_2026-05-29_map.db
 ```
 
 * In `relocalize-mid360`, `world/loaded_map` appears in Rerun once a fix lands, about 15 seconds after `Replay started`, and lies on top of the live `world/local_map`. Both are colored by height, so hide `loaded_map` with its eye icon under `world` > `world` in the blueprint tree to tell them apart, and double-click `local_map` there to move the camera to it.
@@ -49,7 +49,7 @@ Expected result: the blueprint logs `relocalize fix` followed by `placed, no fur
 
 ```bash
 # Replay a recorded capture, no sensor needed. The first command prints the pcap path.
-uv run python -c "from dimos.utils.data import get_data; print(get_data('mid360_shake_stairs/mid360_shake_stairs.pcap'))"
+uv run python -c "from dimos.utils.data import get_data; print(get_data('d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap'))"
 DIMOS_MID360_PCAP=<pcap-path> uv run dimos run mid360-pointlio-replay
 # Live sensor on the LAN.
 uv run dimos run mid360-pointlio-voxels --lidar-ip <lidar-ip>

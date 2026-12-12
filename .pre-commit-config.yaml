@@ -78,12 +78,11 @@ repos:
         files: ^pyproject\.toml$
         pass_filenames: false
 
-      - id: lfs_check
-        name: No new LFS data
-        always_run: true
-        pass_filenames: false
-        entry: bin/hooks/lfs_check
-        language: script
+      - id: no-tracked-data
+        name: No data in the repository
+        entry: data/ is not tracked. Publish a dataset with bin/data-push and use the reference it prints.
+        language: fail
+        files: ^data/
 
       - id: largefiles-check
         name: Large files check

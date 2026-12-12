@@ -23,8 +23,6 @@ import subprocess
 import tarfile
 from threading import Barrier
 from typing import Any
-from unittest.mock import call
-import warnings
 
 from filelock import FileLock, Timeout
 from pydantic import TypeAdapter
@@ -40,160 +38,6 @@ from dimos.utils.data import LfsPath, backup_file, resolve_named_path
 def _make_backups(dir_path: Path, stem: str, suffix: str, timestamps: list[str]) -> None:
     for ts in timestamps:
         (dir_path / f"{stem}.{ts}{suffix}").write_text(ts)
-
-
-def test_decompress_archive_keeps_data_and_internal_symlinks(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
-    archive = tmp_path / "sample.tar.gz"
-    target = tmp_path / "data"
-    target.mkdir()
-    mocker.patch.object(data, "get_data_dir", return_value=target)
-    payload = b"robot asset\n"
-    with tarfile.open(archive, "w:gz") as tar:
-        member = tarfile.TarInfo("sample/model.txt")
-        member.size = len(payload)
-        member.mode = 0o666
-        tar.addfile(member, io.BytesIO(payload))
-        link = tarfile.TarInfo("sample/model-link.txt")
-        link.type = tarfile.SYMTYPE
-        link.linkname = "model.txt"
-        tar.addfile(link)
-
-    result = data._decompress_archive(archive)
-
-    assert result == target / "sample"
-    assert (result / "model.txt").read_bytes() == payload
-    assert (result / "model-link.txt").is_symlink()
-    assert (result / "model-link.txt").read_bytes() == payload
-    assert (result / "model.txt").stat().st_mode & 0o777 == 0o644
-    assert list(target.iterdir()) == [result]
-
-
-@pytest.mark.parametrize(
-    ("name", "member_type", "linkname"),
-    [
-        ("../escaped", tarfile.REGTYPE, ""),
-        ("sample/link", tarfile.SYMTYPE, "../../escaped"),
-        ("sample/device", tarfile.CHRTYPE, ""),
-    ],
-)
-def test_decompress_archive_rejects_unsafe_members_and_cleans_staging(
-    mocker: MockerFixture, tmp_path: Path, name: str, member_type: bytes, linkname: str
-) -> None:
-    archive = tmp_path / "sample.tar.gz"
-    target = tmp_path / "data"
-    target.mkdir()
-    mocker.patch.object(data, "get_data_dir", return_value=target)
-    with tarfile.open(archive, "w:gz") as tar:
-        safe = tarfile.TarInfo("sample/model.txt")
-        tar.addfile(safe)
-        unsafe = tarfile.TarInfo(name)
-        unsafe.type = member_type
-        unsafe.linkname = linkname
-        tar.addfile(unsafe)
-
-    with pytest.raises(tarfile.FilterError):
-        data._decompress_archive(archive)
-
-    assert list(target.iterdir()) == []
-    assert not (tmp_path / "escaped").exists()
-
-
-def test_initialize_git_lfs_configures_only_repository(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
-    run = mocker.patch.object(data.subprocess, "run")
-
-    data._initialize_git_lfs(tmp_path)
-
-    assert run.call_args_list == [
-        call(["git", "--version"], capture_output=True, check=True, text=True),
-        call(["git-lfs", "version"], capture_output=True, check=True, text=True),
-        call(
-            ["git", "lfs", "install", "--local", "--skip-repo"],
-            cwd=tmp_path,
-            capture_output=True,
-            check=False,
-            text=True,
-        ),
-    ]
-
-
-def test_initialize_git_lfs_ignores_configuration_error(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
-    install_result = subprocess.CompletedProcess(
-        ["git", "lfs", "install", "--local", "--skip-repo"],
-        2,
-        stderr="unable to write repository config",
-    )
-    run = mocker.patch.object(data.subprocess, "run", side_effect=[None, None, install_result])
-
-    data._initialize_git_lfs(tmp_path)
-
-    assert run.call_count == 3
-
-
-def test_pull_lfs_archive_initializes_lfs_before_pull(
-    mocker: MockerFixture, tmp_path: Path
-) -> None:
-    lfs_dir = tmp_path / "data" / ".lfs"
-    lfs_dir.mkdir(parents=True)
-    archive = lfs_dir / "sample.tar.gz"
-    archive.write_text("version https://git-lfs.github.com/spec/v1\n")
-    mocker.patch.object(data, "get_project_root", return_value=tmp_path)
-    mocker.patch.object(data, "_get_lfs_dir", return_value=lfs_dir)
-    initialize = mocker.patch.object(data, "_initialize_git_lfs")
-    pull = mocker.patch.object(
-        data,
-        "_lfs_pull",
-        side_effect=lambda *_: archive.write_bytes(b"downloaded archive"),
-    )
-    steps = mocker.Mock()
-    steps.attach_mock(initialize, "initialize")
-    steps.attach_mock(pull, "pull")
-
-    result = data._pull_lfs_archive("sample")
-
-    assert result == archive
-    assert steps.mock_calls == [
-        call.initialize(tmp_path),
-        call.pull(archive, tmp_path),
-    ]
-
-
-def test_installed_package_finds_archive_added_after_clone(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    lfs_dir = tmp_path / "data/.lfs"
-    lfs_dir.mkdir(parents=True)
-    mocker.patch.object(data, "get_project_root", return_value=tmp_path)
-    mocker.patch.object(data, "_get_lfs_dir", return_value=lfs_dir)
-
-    def refresh(
-        command: list[str], *, cwd: Path, **kwargs: Any
-    ) -> subprocess.CompletedProcess[str]:
-        assert command == ["git", "pull", "--ff-only", "origin", "main"]
-        (cwd / "data/.lfs/sample.tar.gz").write_bytes(b"new archive")
-        return subprocess.CompletedProcess(command, 0)
-
-    mocker.patch.object(data.subprocess, "run", side_effect=refresh)
-
-    assert data._pull_lfs_archive("sample").read_bytes() == b"new archive"
-
-
-def test_source_checkout_missing_archive_does_not_fetch(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path)
-    mocker.patch.object(data, "get_project_root", return_value=tmp_path)
-    mocker.patch.object(data, "_get_lfs_dir", return_value=tmp_path / "data/.lfs")
-    run = mocker.patch.object(data.subprocess, "run")
-
-    with pytest.raises(FileNotFoundError, match="absent"):
-        data._pull_lfs_archive("absent")
-    run.assert_not_called()
 
 
 @pytest.fixture
@@ -275,13 +119,26 @@ def test_generated_data_is_written_outside_a_data_dir_setting(packaged_data: Pat
     assert data.get_generated_data_dir("scene_packages") == data.STATE_DIR / "scene_packages"
 
 
-def test_generated_data_is_written_to_the_repository_data_directory(
+def test_generated_data_is_written_to_the_data_directory_of_a_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:
     monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
-    mocker.patch.object(data, "get_project_root", return_value=tmp_path)
+    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path)
+    mocker.patch.object(data, "IS_CHECKOUT", True)
 
     assert data.get_generated_data_dir("scene_packages") == tmp_path / "data" / "scene_packages"
+
+
+def test_installed_package_keeps_local_data_in_the_state_directory_without_a_clone(
+    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
+    mocker.patch.object(data, "IS_CHECKOUT", False)
+    mocker.patch.object(data, "get_project_root", side_effect=AssertionError("clone"))
+
+    assert data.get_generated_data_dir("scene_packages") == data.STATE_DIR / "scene_packages"
+    with pytest.raises(FileNotFoundError, match="named by its reference"):
+        data.get_data("no_such_recording.db")
 
 
 def test_resolve_named_path_appends_the_suffix_to_a_path(tmp_path: Path) -> None:
@@ -314,7 +171,7 @@ def test_resolve_named_path_without_must_exist_says_where_a_new_file_goes(
     assert resolve_named_path("no_such_house", ".map.db") == created
 
 
-def test_resolve_named_path_keeps_a_nested_lfs_name(mocker: MockerFixture) -> None:
+def test_resolve_named_path_keeps_a_nested_name(mocker: MockerFixture) -> None:
     pulled = Path("/lfs/maps/office.map.db")
     get_data = mocker.patch.object(data, "get_data", return_value=pulled)
     assert resolve_named_path("maps/office", ".map.db") == pulled
@@ -409,101 +266,6 @@ def test_backup_file_keep_last_zero_removes_all(tmp_path: Path) -> None:
     assert backup_file(db, keep_last=0) is None
 
     assert list(tmp_path.glob("recording_go2.*.db")) == []
-
-
-@pytest.fixture
-def lfs_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Exercise real LFS pulls in a disposable checkout with its own extracted files."""
-    repo = tmp_path / "repo"
-    subprocess.run(
-        ["git", "clone", "--shared", "--no-checkout", str(data.DIMOS_PROJECT_ROOT), str(repo)],
-        check=True,
-    )
-    monkeypatch.setenv("GIT_LFS_SKIP_SMUDGE", "1")
-    subprocess.run(
-        [
-            "git",
-            "checkout",
-            "HEAD",
-            "--",
-            ".gitattributes",
-            ".lfsconfig",
-            "data/.lfs/cafe.jpg.tar.gz",
-            "data/.lfs/ab_lidar_frames.tar.gz",
-            "data/.lfs/three_paths.png.tar.gz",
-        ],
-        cwd=repo,
-        check=True,
-    )
-    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
-    monkeypatch.setattr(data, "DIMOS_PROJECT_ROOT", repo)
-    monkeypatch.setattr(data, "get_project_root", lambda: repo)
-
-
-@pytest.mark.self_hosted
-@pytest.mark.usefixtures("lfs_checkout")
-def test_pull_file() -> None:
-    test_file_name = "cafe.jpg"
-    test_file_compressed = data._get_lfs_dir() / (test_file_name + ".tar.gz")
-    test_file_decompressed = data.get_data_dir() / test_file_name
-
-    # ensure we have a pointer file from git (small ASCII text file)
-    assert test_file_compressed.exists()
-    assert test_file_compressed.stat().st_size < 200
-
-    # trigger a data file pull
-    assert data.get_data(test_file_name) == test_file_decompressed
-
-    # validate data is received
-    assert test_file_compressed.exists()
-    assert test_file_decompressed.exists()
-
-    # validate hashes
-    with test_file_compressed.open("rb") as f:
-        assert test_file_compressed.stat().st_size > 200
-        compressed_sha256 = hashlib.sha256(f.read()).hexdigest()
-        assert (
-            compressed_sha256 == "b8cf30439b41033ccb04b09b9fc8388d18fb544d55b85c155dbf85700b9e7603"
-        )
-
-    with test_file_decompressed.open("rb") as f:
-        decompressed_sha256 = hashlib.sha256(f.read()).hexdigest()
-        assert (
-            decompressed_sha256
-            == "55d451dde49b05e3ad386fdd4ae9e9378884b8905bff1ca8aaea7d039ff42ddd"
-        )
-
-
-@pytest.mark.self_hosted
-@pytest.mark.usefixtures("lfs_checkout")
-def test_pull_dir() -> None:
-    test_dir_name = "ab_lidar_frames"
-    test_dir_compressed = data._get_lfs_dir() / (test_dir_name + ".tar.gz")
-    test_dir_decompressed = data.get_data_dir() / test_dir_name
-
-    # ensure we have a pointer file from git (small ASCII text file)
-    assert test_dir_compressed.exists()
-    assert test_dir_compressed.stat().st_size < 200
-
-    # trigger a data file pull
-    assert data.get_data(test_dir_name) == test_dir_decompressed
-    assert test_dir_compressed.stat().st_size > 200
-
-    # validate data is received
-    assert test_dir_compressed.exists()
-    assert test_dir_decompressed.exists()
-
-    for [file, expected_hash] in zip(
-        sorted(test_dir_decompressed.iterdir()),
-        [
-            "6c3aaa9a79853ea4a7453c7db22820980ceb55035777f7460d05a0fa77b3b1b3",
-            "456cc2c23f4ffa713b4e0c0d97143c27e48bbe6ef44341197b31ce84b3650e74",
-        ],
-        strict=False,
-    ):
-        with file.open("rb") as f:
-            sha256 = hashlib.sha256(f.read()).hexdigest()
-            assert sha256 == expected_hash
 
 
 def test_lfs_path_lazy_creation() -> None:
@@ -619,7 +381,7 @@ def test_lfs_path_no_download_on_creation() -> None:
 def test_lfs_path_with_real_file() -> None:
     """Test LfsPath with a real small LFS file."""
     # Use a small existing LFS file
-    filename = "three_paths.png"
+    filename = "2265ddd76bfb70e7ac44f2158dc0d16e/three_paths.png"
     lfs_path = LfsPath(filename)
 
     # Initially, cache should be None
@@ -649,51 +411,9 @@ def test_lfs_path_with_real_file() -> None:
     assert content.startswith(b"\x89PNG")
 
 
-@pytest.mark.self_hosted
-@pytest.mark.usefixtures("lfs_checkout")
-def test_lfs_path_unload_and_reload() -> None:
-    """Test unloading and reloading an LFS file."""
-    filename = "three_paths.png"
-    data_dir = data.get_data_dir()
-    file_path = data_dir / filename
-
-    # Create LfsPath
-    lfs_path = LfsPath(filename)
-
-    # Verify file doesn't exist yet
-    assert not file_path.exists()
-
-    # Access the file - this triggers download
-    content_first = lfs_path.read_bytes()
-    assert file_path.exists()
-
-    # Get hash of first download
-    hash_first = hashlib.sha256(content_first).hexdigest()
-
-    # Now unload (delete the file)
-    file_path.unlink()
-    assert not file_path.exists()
-
-    # Create a new LfsPath instance for the same file
-    lfs_path_2 = LfsPath(filename)
-
-    # Access the file again - should re-download
-    content_second = lfs_path_2.read_bytes()
-    assert file_path.exists()
-
-    # Get hash of second download
-    hash_second = hashlib.sha256(content_second).hexdigest()
-
-    # Hashes should match (same file downloaded)
-    assert hash_first == hash_second
-
-    # Content should be identical
-    assert content_first == content_second
-
-
 def test_lfs_path_operations() -> None:
     """Test various Path operations with LfsPath."""
-    filename = "three_paths.png"
+    filename = "2265ddd76bfb70e7ac44f2158dc0d16e/three_paths.png"
     lfs_path = LfsPath(filename)
 
     # Test is_file
@@ -721,20 +441,19 @@ def test_lfs_path_operations() -> None:
 
 def test_lfs_path_division_operator() -> None:
     """Test path division operator with LfsPath."""
-    # Use a directory for testing
-    lfs_path = LfsPath("three_paths.png")
+    lfs_path = LfsPath("ab4efaf5d7d4303424868fecaf100833/ab_lidar_frames")
 
-    # Test truediv - this should trigger download and return resolved path
-    result = lfs_path / "subpath"
+    result = lfs_path / "a.pickle"
     assert isinstance(result, Path)
 
-    # The result should be the resolved path with subpath appended
-    assert "three_paths.png" in str(result)
+    # Resolving the result downloads the dataset and gives the file inside it
+    assert str(result).endswith("ab_lidar_frames/a.pickle")
+    assert result.is_file()
 
 
 def test_lfs_path_multiple_instances() -> None:
     """Test that multiple LfsPath instances for same file work correctly."""
-    filename = "three_paths.png"
+    filename = "2265ddd76bfb70e7ac44f2158dc0d16e/three_paths.png"
 
     # Create two separate instances
     lfs_path_1 = LfsPath(filename)
@@ -979,6 +698,33 @@ def test_download_removes_what_a_killed_download_left_in_the_store(
     assert [path.name for path in (store / reference_hash / "walk").iterdir()] == ["notes.txt"]
 
 
+@pytest.mark.parametrize(
+    ("name", "member_type", "linkname"),
+    [
+        ("../escaped", tarfile.REGTYPE, ""),
+        ("walk/link", tarfile.SYMTYPE, "../../escaped"),
+        ("walk/device", tarfile.CHRTYPE, ""),
+    ],
+)
+def test_archive_with_an_unsafe_member_is_not_unpacked(
+    store: Path, requests_mock: Mocker, name: str, member_type: bytes, linkname: str
+) -> None:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        tar.addfile(tarfile.TarInfo("walk/notes.txt"))
+        unsafe = tarfile.TarInfo(name)
+        unsafe.type = member_type
+        unsafe.linkname = linkname
+        tar.addfile(unsafe)
+    reference_hash = _publish(requests_mock, buffer.getvalue())
+
+    with pytest.raises(tarfile.FilterError):
+        data.get_data(f"{reference_hash}/walk")
+
+    assert _datasets(store) == []
+    assert not (store.parent / "escaped").exists()
+
+
 def test_download_resumes_after_a_dropped_connection(
     store: Path, requests_mock: Mocker, mocker: MockerFixture
 ) -> None:
@@ -1065,42 +811,6 @@ def test_downloaded_data_is_read_only_for_the_helpers(
     )
 
 
-def test_lfs_name_warns_with_the_reference_that_replaces_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
-) -> None:
-    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
-    mocker.patch.object(data, "get_project_root", return_value=tmp_path)
-    mocker.patch.object(
-        data, "_frozen_references", return_value={"walk": f"{_NO_ARCHIVE}/unitree_office_walk"}
-    )
-    (tmp_path / "data" / "walk" / "lidar").mkdir(parents=True)
-    (tmp_path / "data" / "my_recording").mkdir()
-
-    with pytest.warns(
-        DeprecationWarning, match=rf"get_data\('{_NO_ARCHIVE}/unitree_office_walk/lidar'\)"
-    ):
-        assert data.get_data("walk/lidar") == tmp_path / "data" / "walk" / "lidar"
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert data.get_data("my_recording") == tmp_path / "data" / "my_recording"
-
-
-def test_frozen_references_are_read_from_the_list_next_to_the_archives(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    mocker.patch.object(data, "_get_lfs_dir", return_value=tmp_path)
-
-    assert data._frozen_references.__wrapped__() == {}
-
-    (tmp_path / "frozen.tsv").write_text(
-        f"cafe.jpg\t{_NO_ARCHIVE}/cafe.jpg\ngo2_short.db\t{_NO_ARCHIVE}/go2_short.db\n"
-    )
-    assert data._frozen_references.__wrapped__() == {
-        "cafe.jpg": f"{_NO_ARCHIVE}/cafe.jpg",
-        "go2_short.db": f"{_NO_ARCHIVE}/go2_short.db",
-    }
-
-
 # The two tests that ask the real bucket run like the Git LFS server tests of test_lfs.py:
 # on the self-hosted runner, so the default suite does not depend on the bucket.
 @pytest.mark.self_hosted
@@ -1117,8 +827,7 @@ def test_reference_downloads_from_the_bucket(store: Path) -> None:
 def test_every_reference_in_the_repository_is_in_the_bucket() -> None:
     """A typo in a hash, or an archive that was never published, fails here."""
     lines = subprocess.run(
-        # Without the pathspec, git would read every pulled archive in data/.lfs/.
-        ["git", "grep", "-hIE", "[0-9a-f]{32}/", "--", ":!data/.lfs/*.tar.gz"],
+        ["git", "grep", "-hIE", "[0-9a-f]{32}/"],
         cwd=data.DIMOS_PROJECT_ROOT,
         capture_output=True,
         text=True,

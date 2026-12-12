@@ -29,8 +29,8 @@ from dimos.utils.data import get_data
 @pytest.mark.parametrize(
     "pose_index,max_length,expected_image",
     [
-        (0, float("inf"), "make_path_mask_full.png"),
-        (50, 2, "make_path_mask_two_meters.png"),
+        (0, float("inf"), "b772d266dffa82ccf14f13c7d8cc2443/make_path_mask_full.png"),
+        (50, 2, "da608d410f4a1afee0965abfac814bc0/make_path_mask_two_meters.png"),
     ],
 )
 def test_make_path_mask(occupancy_gradient, pose_index, max_length, expected_image) -> None:

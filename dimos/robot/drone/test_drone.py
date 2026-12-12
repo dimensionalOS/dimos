@@ -229,7 +229,7 @@ class TestReplayMode(unittest.TestCase):
             stream.get_stream()
 
             # Verify replay store was created and stream was piped (for BGR→RGB fix)
-            mock_replay.assert_called_once_with("drone/video")
+            mock_replay.assert_called_once_with("dd73f988eee8fd7b99d6c0bf6a905c2f/drone/video")
             mock_replay.return_value.stream.assert_called_once()
             mock_stream.pipe.assert_called_once()
 

@@ -27,12 +27,11 @@ import tarfile
 import tempfile
 import time
 from typing import Any
-import warnings
 
 from filelock import FileLock
 import requests
 
-from dimos.constants import CACHE_DIR, DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
+from dimos.constants import CACHE_DIR, DIMOS_PROJECT_ROOT, IS_CHECKOUT, STATE_DIR, WRITE_ROOT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -121,7 +120,7 @@ def get_project_root() -> Path:
         # stopped part-way has none. Remove it, because git only clones into an empty directory.
         if not (repo_dir / ".git" / "index").exists():
             shutil.rmtree(repo_dir, ignore_errors=True)
-            logger.info("Cloning the DimOS repository for its data files", path=str(repo_dir))
+            logger.info("Cloning the DimOS repository", path=str(repo_dir))
             started = time.monotonic()
             try:
                 env = os.environ.copy()
@@ -166,7 +165,8 @@ def _explicit_data_dir() -> Path | None:
 
 
 def get_data_dir(extra_path: str | None = None) -> Path:
-    data_dir = _explicit_data_dir() or get_project_root() / "data"
+    """Where local and generated data is: DIMOS_DATA_DIR, data/ of a checkout, or the state directory."""
+    data_dir = _explicit_data_dir() or (DIMOS_PROJECT_ROOT / "data" if IS_CHECKOUT else STATE_DIR)
     return data_dir / extra_path if extra_path else data_dir
 
 
@@ -174,6 +174,11 @@ def _data_store() -> Path:
     """Where downloaded datasets are unpacked, one read-only directory per hash."""
     value = os.environ.get("DIMOS_DATA_CACHE")
     return (Path(value).expanduser() if value else CACHE_DIR / "data").resolve()
+
+
+def published_data_dir() -> Path:
+    """The directory a reference is a path in: DIMOS_DATA_DIR, or the store of downloaded datasets."""
+    return _explicit_data_dir() or _data_store()
 
 
 def is_reference(name: str | Path) -> bool:
@@ -224,10 +229,10 @@ def get_generated_data_dir(extra_path: str = "") -> Path:
 
 
 def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = True) -> Path:
-    """A path, a stem in the working directory or WRITE_ROOT, or an LFS name to pull.
+    """A path, a stem in the working directory or WRITE_ROOT, or a name for ``get_data``.
 
     Without ``must_exist`` a name found nowhere is where it would be created: a
-    bare name in WRITE_ROOT, a path as given; nothing is pulled.
+    bare name in WRITE_ROOT, a path as given; nothing is downloaded.
     """
     s = str(name)
     names = [s] if not suffix or s.endswith(suffix) else [s, s + suffix]
@@ -309,137 +314,6 @@ def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:
         old.unlink()
 
     return backup if backup.exists() else None
-
-
-def _get_lfs_dir() -> Path:
-    # The archives belong to the repository, also when DIMOS_DATA_DIR names the data directory.
-    return get_project_root() / "data" / ".lfs"
-
-
-def _initialize_git_lfs(repo_root: Path) -> None:
-    missing: list[str] = []
-
-    # Check if git is available
-    try:
-        subprocess.run(["git", "--version"], capture_output=True, check=True, text=True)
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        missing.append("git")
-
-    # Check if git-lfs is available
-    try:
-        subprocess.run(["git-lfs", "version"], capture_output=True, check=True, text=True)
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        missing.append("git-lfs")
-
-    if missing:
-        raise RuntimeError(
-            f"Missing required tools: {', '.join(missing)}.\n\n"
-            "Git LFS installation instructions: https://git-lfs.github.io/"
-        )
-
-    subprocess.run(
-        ["git", "lfs", "install", "--local", "--skip-repo"],
-        cwd=repo_root,
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-
-
-def _is_lfs_pointer_file(file_path: Path) -> bool:
-    try:
-        # LFS pointer files are small (typically < 200 bytes) and start with specific text
-        if file_path.stat().st_size > 1024:  # LFS pointers are much smaller
-            return False
-
-        with open(file_path, encoding="utf-8") as f:
-            first_line = f.readline().strip()
-            return first_line.startswith("version https://git-lfs.github.com/spec/")
-
-    except (UnicodeDecodeError, OSError):
-        return False
-
-
-def _lfs_pull(file_path: Path, repo_root: Path, *, retries: int = 2) -> None:
-    relative_path = file_path.relative_to(repo_root)
-
-    env = os.environ.copy()
-    env["GIT_LFS_FORCE_PROGRESS"] = "1"
-
-    last_err: subprocess.CalledProcessError | None = None
-    for attempt in range(1, retries + 2):  # retries + 1 total attempts
-        try:
-            subprocess.run(
-                # --exclude= overrides lfs.fetchexclude from .lfsconfig, which
-                # otherwise silently skips data/.lfs/* even when --include matches.
-                ["git", "lfs", "pull", "--include", str(relative_path), "--exclude="],
-                cwd=repo_root,
-                check=True,
-                env=env,
-            )
-            return
-        except subprocess.CalledProcessError as e:
-            last_err = e
-            if attempt <= retries:
-                time.sleep(attempt)  # 1s, 2s backoff
-
-    raise RuntimeError(
-        f"Failed to pull LFS file {file_path} after {retries + 1} attempts: {last_err}"
-    )
-
-
-def _decompress_archive(filename: str | Path) -> Path:
-    """Extract ``<name>.tar.gz``, whose single top-level entry is ``<name>``.
-
-    Extracts into a staging directory and renames the entry into place, so a
-    concurrent reader sees either nothing or the complete tree.
-    """
-    target_dir = get_data_dir()
-    filename_path = Path(filename)
-    name = filename_path.name.replace(".tar.gz", "")
-    staging = Path(tempfile.mkdtemp(dir=target_dir, prefix=f".{name}."))
-    try:
-        with tarfile.open(filename_path, "r:gz") as tar:
-            tar.extractall(staging, filter="data")
-        (staging / name).rename(target_dir / name)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-    return target_dir / name
-
-
-def _pull_lfs_archive(filename: str | Path) -> Path:
-    repo_root = get_project_root()
-    file_path = _get_lfs_dir() / (str(filename) + ".tar.gz")
-
-    # A wheel upgrade can request an archive added after its data checkout was cloned.
-    if not file_path.exists() and repo_root != DIMOS_PROJECT_ROOT:
-        refresh = subprocess.run(
-            ["git", "pull", "--ff-only", "origin", "main"],
-            cwd=repo_root,
-            env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"},
-            capture_output=True,
-            text=True,
-        )
-        if refresh.returncode:
-            raise FileNotFoundError(
-                f"Missing archive {file_path}. Git refresh failed: {refresh.stderr.strip()}"
-            )
-
-    if not file_path.exists():
-        raise FileNotFoundError(f"Missing data archive: {file_path}")
-
-    # If it's an LFS pointer file, ensure LFS is set up and pull the file
-    if _is_lfs_pointer_file(file_path):
-        _initialize_git_lfs(repo_root)
-        _lfs_pull(file_path, repo_root)
-
-        # Verify the file was actually downloaded
-        if _is_lfs_pointer_file(file_path):
-            raise RuntimeError(
-                f"Failed to download LFS file '{filename}'. The file is still a pointer after attempting to pull."
-            )
-
-    return file_path
 
 
 def _remove_write_permission(tree: Path) -> None:
@@ -550,15 +424,6 @@ def _get_stored_data(reference: Path) -> Path:
     return path
 
 
-@cache
-def _frozen_references() -> dict[str, str]:
-    """The reference that replaces each archive name of data/.lfs/, for the move off Git LFS."""
-    frozen = _get_lfs_dir() / "frozen.tsv"
-    if not frozen.exists():  # a clone made before the list existed
-        return {}
-    return dict(line.split("\t") for line in frozen.read_text().splitlines())
-
-
 def get_data(name: str | Path) -> Path:
     """Get the path to a data file or directory, downloading it on first use.
 
@@ -568,71 +433,37 @@ def get_data(name: str | Path) -> Path:
     per machine into a read-only store (``~/.cache/dimos/data``, moved by
     DIMOS_DATA_CACHE). ``bin/data-push`` publishes a dataset and prints its reference.
 
-    Any other name is a path in ``data/`` of the checkout, for local and generated
-    data. A name of an archive in ``data/.lfs/`` is still pulled from Git LFS, with
-    a deprecation warning that gives the reference to use.
+    Any other name is a path in the directory of local and generated data: ``data/``
+    of a checkout, or the state directory of an installed package.
 
     When DIMOS_DATA_DIR is set, the path is looked up in that directory and
-    nothing else happens: no download, no repository, no write.
+    nothing else happens: no download and no write.
 
     Args:
         name: A reference such as "dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg",
-            or a path below ``data/``.
+            or a path of local data.
 
     Raises:
         FileNotFoundError: The data, or the path inside its archive, does not exist.
         RuntimeError: A download has the wrong SHA-256 or is larger than
-            DIMOS_DATA_MAX_DOWNLOAD_BYTES allows, or a Git LFS operation failed.
+            DIMOS_DATA_MAX_DOWNLOAD_BYTES allows.
     """
     explicit = _explicit_data_dir()
-    path_parts = Path(name).parts
-    archive_name = path_parts[0] if path_parts else ""
     if explicit is None and is_reference(name):
         return _get_stored_data(Path(name))
 
     data_dir = get_data_dir()
     file_path = data_dir / name
-
-    # An explicit data directory is complete as supplied. Nothing is fetched into it.
-    if explicit is not None:
-        if not file_path.exists():
-            raise FileNotFoundError(
-                f"Data '{name}' not found in {data_dir}, the directory set by DIMOS_DATA_DIR"
-            )
-        return file_path
-
-    reference = _frozen_references().get(archive_name)
-    if reference is not None:
-        warnings.warn(
-            f"get_data('{name}') reads a Git LFS archive, and those are going away. "
-            f"Use get_data('{'/'.join([reference, *path_parts[1:]])}').",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    # already pulled and decompressed, return it directly
     if file_path.exists():
         return file_path
-
-    nested_path = Path(*path_parts[1:]) if len(path_parts) > 1 else None
-
-    # A refresh can replace other archives while they are being read. Serialize
-    # cache fills in the managed checkout. Source checkouts only need per-archive locks.
-    repo_root = get_project_root()
-    lock_path = (
-        data_dir / f".{archive_name}.lock"
-        if repo_root == DIMOS_PROJECT_ROOT
-        else repo_root.parent / "repo.lock"
+    if explicit is not None:
+        raise FileNotFoundError(
+            f"Data '{name}' not found in {data_dir}, the directory set by DIMOS_DATA_DIR"
+        )
+    raise FileNotFoundError(
+        f"Data '{name}' not found in {data_dir}. A published dataset is named by its "
+        "reference, '<hash>/<name>'. See docs/development/large_file_management.md."
     )
-    with FileLock(lock_path):
-        if not (data_dir / archive_name).exists():
-            _decompress_archive(_pull_lfs_archive(archive_name))
-    archive_path = data_dir / archive_name
-
-    # return full path including nested components
-    if nested_path:
-        return archive_path / nested_path
-    return archive_path
 
 
 class LfsPath(type(Path())):  # type: ignore[misc]

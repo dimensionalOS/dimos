@@ -44,7 +44,7 @@ MOCK_QWEN_RESPONSE = """
 def test_query_detections_mocked() -> None:
     """Test query_detections with mocked API response (no API key required)."""
     # Load test image
-    image = Image.from_file(get_data("cafe.jpg"))
+    image = Image.from_file(get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg"))
 
     # Create model and mock the query method
     model = QwenVlModel()

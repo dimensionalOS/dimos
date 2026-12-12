@@ -58,9 +58,8 @@ CLAUDE.MD
 .slim/deepwork/
 .codegraph/
 
-# Test data: ignore data/ but keep the compressed LFS archives
+# Local and generated data. Published datasets are in the data bucket, see bin/data-push.
 data/*
-!data/.lfs/
 
 # Runtime output
 MUJOCO_LOG.TXT

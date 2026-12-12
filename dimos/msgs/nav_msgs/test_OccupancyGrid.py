@@ -195,7 +195,9 @@ def test_invalid_grid_dimensions() -> None:
 
 def test_from_pointcloud() -> None:
     """Test creating OccupancyGrid from PointCloud2."""
-    file_path = get_data("lcm_msgs") / "sensor_msgs/PointCloud2.pickle"
+    file_path = (
+        get_data("245395d0c3e200fcfcea8de5de217f64/lcm_msgs") / "sensor_msgs/PointCloud2.pickle"
+    )
     with open(file_path, "rb") as f:
         lcm_msg = pickle.loads(f.read())
 

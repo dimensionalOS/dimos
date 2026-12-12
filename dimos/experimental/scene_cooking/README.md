@@ -56,8 +56,9 @@ import numpy as np
 
 from dimos.experimental.scene_cooking.source_assets.normalize import prepare_scene_source
 from dimos.experimental.scene_cooking.source_assets.mesh import SceneMeshAlignment, load_scene_prims
+from dimos.utils.data import get_data
 
-source = Path("data/office_scene_cooking_example/dimos_office_mesh.glb")
+source = get_data("4b08239f9487ca193aee98d42b5d80bd/office_scene_cooking_example") / "dimos_office_mesh.glb"
 prepared = prepare_scene_source(source)
 alignment = SceneMeshAlignment(scale=2.0, y_up=False)
 
@@ -114,9 +115,10 @@ the sidecar gives a shared prototype key.
 Cook the office package for Rerun:
 
 ```bash
+EXAMPLE=$(uv run python -c "from dimos.utils.data import get_data; print(get_data('4b08239f9487ca193aee98d42b5d80bd/office_scene_cooking_example'))")
 uv run --extra scene python -m dimos.experimental.scene_cooking.cook \
-  data/office_scene_cooking_example/dimos_office_mesh.glb \
-  --cook-spec data/office_scene_cooking_example/dimos_office_mesh.cook.json \
+  "$EXAMPLE/dimos_office_mesh.glb" \
+  --cook-spec "$EXAMPLE/dimos_office_mesh.cook.json" \
   --output-dir data/scene_packages/dimos_office \
   --scale 2.0 \
   --no-y-up \

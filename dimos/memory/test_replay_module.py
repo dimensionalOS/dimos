@@ -263,7 +263,9 @@ def test_dataset_path_resolves_names_and_skips_the_default(recording: str) -> No
 
     assert dataset_path(recording) == recording
     assert dataset_path(recording, explicit=False) == recording  # a real file always counts
-    assert dataset_path("go2_short", explicit=False) == ""  # registry import: no LFS
+    assert (
+        dataset_path("8a19846a0adf5755815fd039492c0255/go2_short", explicit=False) == ""
+    )  # registry import: no download
     assert dataset_path("no-such-dataset-for-this-test") == ""
 
 

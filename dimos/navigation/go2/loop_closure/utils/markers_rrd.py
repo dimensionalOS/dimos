@@ -17,7 +17,7 @@
 Logs camera pose + pinhole + image per frame, base_link pose per lidar frame,
 and each detection as a world-frame marker box at its timestamp::
 
-    uv run python -m dimos.navigation.go2.loop_closure.utils.markers_rrd hk_village1 --out hk.rrd
+    uv run python -m dimos.navigation.go2.loop_closure.utils.markers_rrd b22392beae1b055743a00090317dc419/hk_village1 --out hk.rrd
     rerun hk.rrd
 """
 

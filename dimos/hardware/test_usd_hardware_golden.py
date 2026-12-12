@@ -40,9 +40,9 @@ def tree(root: Path) -> dict[str, bytes]:
 
 def test_stored_usd_hardware_fixtures_match_a_fresh_dump(tmp_path: Path) -> None:
     try:
-        stored = get_data("dimos_module_usd_fixtures/usd_hardware")
+        stored = get_data("0ed7b0e1aa3a0d37f5f3379b3279dafc/dimos_module_usd_fixtures/usd_hardware")
     except RuntimeError as error:
-        pytest.skip(f"USD fixtures not available from Git LFS: {error}")
+        pytest.skip(f"USD fixtures not available from the data bucket: {error}")
     subprocess.run([sys.executable, str(DUMP), str(tmp_path)], check=True, capture_output=True)
     fresh, kept = tree(tmp_path), tree(stored)
     assert sorted(fresh) == sorted(kept)

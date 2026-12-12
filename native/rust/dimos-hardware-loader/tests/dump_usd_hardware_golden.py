@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Write the USD fixtures and Python's answers for them (<case>/golden.json), which tests/usd_hardware.rs holds the Rust port to: python dump_usd_hardware_golden.py data/dimos_module_usd_fixtures/usd_hardware. The archive of them in data/.lfs/ is frozen (docs/development/large_file_management.md): new fixtures are published with bin/data-push, once tests/common/fixtures.rs and native/rust/flake.nix fetch that archive from the data bucket."""
+"""Write the USD fixtures and Python's answers for them (<case>/golden.json), which tests/usd_hardware.rs holds the Rust port to: python dump_usd_hardware_golden.py data/dimos_module_usd_fixtures/usd_hardware. Changed fixtures are published with bin/data-push data/dimos_module_usd_fixtures (docs/development/large_file_management.md). The hash it prints then replaces the old one in the three tests/common/fixtures.rs, in dimos/hardware/test_usd_hardware_golden.py and in native/rust/flake.nix, which holds all 64 digits of the archive's SHA-256."""
 
 import json
 from pathlib import Path

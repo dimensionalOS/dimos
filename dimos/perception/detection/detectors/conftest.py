@@ -25,7 +25,7 @@ from dimos.utils.data import get_data
 @pytest.fixture(scope="session")
 def test_image():
     """Load the test image used for detector tests."""
-    return Image.from_file(get_data("cafe.jpg"))
+    return Image.from_file(get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg"))
 
 
 @pytest.fixture(scope="session")

@@ -51,9 +51,9 @@ _stores: dict[str, SqliteStore] = {}
 
 
 def _resolve_db_path(dataset: str) -> Path:
-    """Map a dataset name to an on-disk .db path (LFS-downloading on miss).
+    """Map a dataset to an on-disk .db path (downloaded on first use).
 
-    - ``"go2_bigoffice"`` → ``{data_dir}/go2_bigoffice.db``
+    - A reference without its suffix, ``"<hash>/go2_bigoffice"`` → ``<hash>/go2_bigoffice.db``
     - Absolute/relative paths are used as-is.
     """
     p = Path(dataset)
@@ -200,16 +200,16 @@ class MemoryReplayAdapter(Generic[T]):
     """Memory-backed replacement for the legacy ``TimedSensorReplay``.
 
     Accepts names shaped like ``"<dataset>/<stream>"`` (e.g.
-    ``"go2_bigoffice/lidar"``). ``autocast`` is applied after the codec
+    ``"<hash>/go2_bigoffice/lidar"``). ``autocast`` is applied after the codec
     decode, matching legacy behavior.
     """
 
     def __init__(self, name: str | Path, autocast: Callable[[Any], T] | None = None) -> None:
-        parts = str(name).split("/", 1)
+        parts = str(name).rsplit("/", 1)
         if len(parts) != 2:
             raise ValueError(
                 f"Expected '<dataset>/<stream>' name, got {name!r}. "
-                "E.g. TimedSensorReplay('go2_bigoffice/lidar')."
+                "E.g. TimedSensorReplay('<hash>/go2_bigoffice/lidar')."
             )
         self._dataset, self._stream_name = parts
         self._autocast = autocast

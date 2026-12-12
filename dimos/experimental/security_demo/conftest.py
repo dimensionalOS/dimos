@@ -33,12 +33,12 @@ def yolo_detector():
 
 @pytest.fixture(scope="session")
 def person_image():
-    return Image.from_file(get_data("security_detection.png"))
+    return Image.from_file(get_data("7952034063d4216cb03b870ba8f20f51/security_detection.png"))
 
 
 @pytest.fixture(scope="session")
 def empty_image():
-    return Image.from_file(get_data("security_no_detection.png"))
+    return Image.from_file(get_data("680467d4219daf29f9211930221b5331/security_no_detection.png"))
 
 
 @pytest.fixture()

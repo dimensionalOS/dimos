@@ -42,7 +42,7 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def store() -> Go2McapStore:
-    return Go2McapStore(path="go2_china_office_indoor.mcap")
+    return Go2McapStore(path="569b8401f15745ef68663dc3ac5fba0d/go2_china_office_indoor.mcap")
 
 
 def test_lists_streams(store: Go2McapStore) -> None:

@@ -56,7 +56,7 @@ from dimos.msgs.sensor_msgs.Image import Image, sharpness_barrier
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 
 # Load recorded camera frames (bundled test data path)
-video_replay = LegacyPickleStore("unitree_go2_bigoffice/video")
+video_replay = LegacyPickleStore("3a009674153f7ee1f98219af69dc7a92/unitree_go2_bigoffice/video")
 
 # Use stream() with seek to skip blank frames, speed=10x to collect faster
 input_frames = video_replay.stream(seek=5.0, duration=1.4, speed=10.0).pipe(

@@ -24,7 +24,7 @@ from dimos.utils.data import get_data
 
 @pytest.fixture
 def img():
-    image_file_path = get_data("cafe.jpg")
+    image_file_path = get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg")
     return Image.from_file(str(image_file_path))
 
 

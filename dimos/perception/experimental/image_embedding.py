@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""CLIP image and text embeddings from the ONNX model in ``data/models_clip``."""
+"""CLIP image and text embeddings from the ONNX model of the ``models_clip`` dataset."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 logger = setup_logger()
 
-# Preprocessing of openai/clip-vit-base-patch32, from data/models_clip/preprocessor_config.json.
+# Preprocessing of openai/clip-vit-base-patch32, from models_clip/preprocessor_config.json.
 _SIZE = 224
 _MEAN = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
 _STD = np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32)
@@ -51,7 +51,7 @@ class ImageEmbeddingProvider:
         # blueprints that include it) stays cheap.
         import onnxruntime as ort
 
-        model_dir = get_data("models_clip")
+        model_dir = get_data("102f11bb0aa952b3cebc4491c5ed3f21/models_clip")
         providers = ["CPUExecutionProvider"]
         if sys.platform == "darwin":
             providers.insert(0, "CoreMLExecutionProvider")

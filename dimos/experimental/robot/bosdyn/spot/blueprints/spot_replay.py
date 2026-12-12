@@ -21,8 +21,8 @@ shared CameraInfo streams onto each camera's image entity so every frustum
 anchors to its optical frame.
 
 Usage:
-    # the shared recording, pulled from LFS on first run:
-    dimos run spot-replay --spotreplay.dataset=spot_small_loop.db
+    # the shared recording, downloaded on first run:
+    dimos run spot-replay --spotreplay.dataset=1b7105f0383f50a66ceea1be4cc669b3/spot_small_loop.db
     # newest recording under dimos' recordings dir (RECORDINGS_DIR/spot):
     dimos run spot-replay
     # a specific recording:

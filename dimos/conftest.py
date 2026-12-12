@@ -204,7 +204,7 @@ def pytest_make_collect_report(
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "self_hosted: tests that need the self-hosted runner (LFS, ROS, CUDA, etc.)",
+        "self_hosted: tests that need the self-hosted runner (large datasets, ROS, CUDA, etc.)",
     )
     config.addinivalue_line(
         "markers",

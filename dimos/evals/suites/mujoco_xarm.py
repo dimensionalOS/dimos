@@ -45,7 +45,7 @@ def environment() -> MujocoEnvironment:
     return MujocoEnvironment(
         blueprint=["xarm-perception-sim", "observe-skill"],
         disable=PERCEPTION_MODULES,
-        scene=LfsPath("xarm7/scene.xml"),
+        scene=LfsPath("a0b71cd27fee10127f52010b54628c55/xarm7/scene.xml"),
         tracked_bodies=TRACKED,
     )
 

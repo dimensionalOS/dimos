@@ -25,7 +25,9 @@ from dimos.utils.testing.replay import SensorReplay
 @pytest.mark.self_hosted
 def test_lcm_encode_decode() -> None:
     """Test LCM encode/decode preserves pointcloud data."""
-    replay = SensorReplay("office_lidar", autocast=pointcloud2_from_webrtc_lidar)
+    replay = SensorReplay(
+        "f4958965334660c4765553afa38081f0/office_lidar", autocast=pointcloud2_from_webrtc_lidar
+    )
     lidar_msg: PointCloud2 = replay.load_one("lidar_data_021")
 
     binary_msg = lidar_msg.lcm_encode()

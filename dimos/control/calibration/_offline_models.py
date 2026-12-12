@@ -14,7 +14,7 @@
 
 """Robot models from disk only, never downloaded.
 
-Robot models come from Git LFS archives and cached description repositories.
+Robot models come from published data archives and cached description repositories.
 Inside ``offline_robot_assets`` a cached checkout is used as it is (no fetch),
 and a model that is not on disk raises ``ModelNotOnDiskError`` instead of
 reaching the network; ``require_model`` turns that into a skip with the reason.
@@ -31,7 +31,7 @@ import pytest
 
 from dimos.robot.assets.git_cache import GitAssetCache
 from dimos.robot.assets.model import RobotModel
-import dimos.utils.data as lfs_data
+from dimos.utils import data
 
 
 class ModelNotOnDiskError(RuntimeError):
@@ -46,20 +46,17 @@ def _no_clone(self: GitAssetCache, repo_url: str, ref: str, checkout_path: Path)
     raise ModelNotOnDiskError(f"{repo_url} at {ref} is not in the robot asset cache")
 
 
-def _local_archive(filename: str | Path) -> Path:
-    path = lfs_data._get_lfs_dir() / f"{filename}.tar.gz"
-    if not path.exists() or lfs_data._is_lfs_pointer_file(path):
-        raise ModelNotOnDiskError(f"the LFS archive {path.name} has not been pulled")
-    return path
+def _no_download(reference_hash: str, store: Path) -> None:
+    raise ModelNotOnDiskError(f"the data archive {reference_hash} has not been downloaded")
 
 
 @contextmanager
 def offline_robot_assets() -> Iterator[None]:
-    """Use cached description checkouts as they are and never pull LFS data."""
+    """Use cached description checkouts as they are and never download a data archive."""
     with (
         mock.patch.object(GitAssetCache, "_refresh_cached", _cached_checkout),
         mock.patch.object(GitAssetCache, "_clone_missing", _no_clone),
-        mock.patch.object(lfs_data, "_pull_lfs_archive", _local_archive),
+        mock.patch.object(data, "_fetch_archive", _no_download),
     ):
         yield
 

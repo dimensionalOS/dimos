@@ -28,19 +28,22 @@ from dimos.utils.data import get_data
 pytestmark = pytest.mark.self_hosted
 
 
-def _tile_callback(request: Request, context: Any) -> bytes:
-    parts = (request.url or "").split("/")
-    zoom, x, y_png = parts[-3], parts[-2], parts[-1]
-    y = y_png.removesuffix(".png")
-    tile_path = get_data("osm_map_test") / f"{zoom}_{x}_{y}.png"
-    context.headers["Content-Type"] = "image/png"
-    return tile_path.read_bytes()
+OSM_MAP_TEST = "25097f1bffebd2651f1f4ba93cb74999/osm_map_test"
 
 
 @pytest.fixture
 def mock_openstreetmap_org() -> Generator[None, None, None]:
+    # Fetched before the mocker starts, because the mocker would answer the download itself.
+    tiles = get_data(OSM_MAP_TEST)
+
+    def tile(request: Request, context: Any) -> bytes:
+        parts = (request.url or "").split("/")
+        zoom, x, y_png = parts[-3], parts[-2], parts[-1]
+        context.headers["Content-Type"] = "image/png"
+        return (tiles / f"{zoom}_{x}_{y_png}").read_bytes()
+
     with requests_mock.Mocker() as m:
-        m.get(requests_mock.ANY, content=_tile_callback)
+        m.get(requests_mock.ANY, content=tile)
         yield
 
 
@@ -52,7 +55,7 @@ def test_get_osm_map(mock_openstreetmap_org: None) -> None:
     assert map_image.position == position
     assert map_image.n_tiles == 4
 
-    expected_image = cv2.imread(str(get_data("osm_map_test") / "full.png"))
+    expected_image = cv2.imread(str(get_data(OSM_MAP_TEST) / "full.png"))
     expected_image_rgb = cv2.cvtColor(expected_image, cv2.COLOR_BGR2RGB)
     assert np.array_equal(map_image.image.data, expected_image_rgb), "Map is not the same."
 

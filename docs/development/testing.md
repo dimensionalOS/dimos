@@ -10,7 +10,7 @@ Before the first run:
 - `uv run playwright install chromium firefox` for the browser tests.
 - If tests get killed for lack of memory, pass a smaller `--numprocesses` than `auto`, which starts one worker per core regardless of RAM.
 
-Self-hosted tests need the heavy optional extras (LFS data, perception models, simulation, hardware SDKs, …). Sync them explicitly before running:
+Self-hosted tests need the heavy optional extras (large datasets, perception models, simulation, hardware SDKs, …). Sync them explicitly before running:
 
 ```bash
 uv sync --all-groups              # all dependency groups (tests-self-hosted, lint, …)
@@ -40,7 +40,7 @@ Rather than waste time on classifying tests, it's better to separate tests by ho
 
 The purpose of running tests in a loop is to get immediate feedback. The faster the loop, the easier it is to identify a problem since the source is the tiny bit of code you changed.
 
-Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need LFS, ROS, CUDA, or other heavy deps); the default suite is everything else.
+Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need large datasets, ROS, CUDA, or other heavy deps); the default suite is everything else.
 
 ## Usage
 
@@ -177,7 +177,7 @@ and document their direct invocation. Do not use pytest as a manual script runne
 
 We have a few markers in use now.
 
-* `self_hosted`: used to mark tests that need the self-hosted runner (LFS, ROS, CUDA, heavy deps).
+* `self_hosted`: used to mark tests that need the self-hosted runner (large datasets, ROS, CUDA, heavy deps).
 * `self_hosted_large`: the end-to-end tests (DimSim, the rest of `dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
 * `web_browser`: the Playwright tests of the cockpit and the web SDK in `dimos/e2e_tests/` (see [Development](/docs/web/development.md#tests)).
 

@@ -104,7 +104,7 @@ actually do with one, watch the plan preview.
 ## The scene
 
 The scene is an enclosed 2.6 m by 3.0 m room. The xArm is bolted to the world
-origin. Unlike `data/xarm7`, this scene has no 12 cm pedestal, so the planning
+origin. Unlike the `xarm7` scene, this scene has no 12 cm pedestal, so the planning
 model overrides `base_pose` to match. The 38 cm by 60 cm desk is in front of the
 arm, with its work surface at `z=0.13 m`. Six household targets sit on it:
 
@@ -117,7 +117,7 @@ arm, with its work surface at `z=0.13 m`. Six household targets sit on it:
 | Blue marker | `(0.36, 0.00, 0.13)` | 3.2 cm | 14.0 × 3.2 × 3.2 cm |
 | Brown box | `(0.36, -0.21, 0.13)` | 10.0 cm | 14.0 × 10.0 × 7.5 cm |
 
-The canonical positions and geometry live in `data/xarm_grasp_sim/scene.xml`.
+The canonical positions and geometry live in `scene.xml` of the `xarm_grasp_sim` dataset.
 The visual meshes were cooked from the `dimos_office` scene package. Primitive
 geometry is used for contact. The table lists those contact dimensions, with
 the smaller horizontal dimension as the closing width for box shapes. Some

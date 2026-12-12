@@ -18,7 +18,7 @@ The map is anchored at the robot: current data stays where raw odometry puts it.
 
 Check against the offline method on a recording::
 
-    uv run python -m dimos.navigation.go2.loop_closure.pgo_map go2_hongkong_office
+    uv run python -m dimos.navigation.go2.loop_closure.pgo_map d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office
 """
 
 from __future__ import annotations
@@ -390,4 +390,6 @@ def main(dataset: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "go2_hongkong_office")
+    main(
+        sys.argv[1] if len(sys.argv) > 1 else "d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office"
+    )

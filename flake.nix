@@ -153,51 +153,33 @@
         # the `unitree` extra minus its `base` (agents, perception, rerun), small enough for the browser
         go2Spec = { dimos = [ "sim" "cpu" "mapping" ]; unitree-webrtc-connect = [ ]; };
 
-        # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each LFS archive is its own store path
-        simApp = { env, dataNames }: let
+        # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path
+        # archives: the sha256 of each archive's .tar.gz by its name; the first 32 digits are the hash in the code's get_data("<hash>/<name>")
+        simApp = { env, archives }: let
           python = py.python;
-          src = ./.;
-          # pinned by the pointer's sha256; the LFS batch API hands out the presigned download URL
-          lfsUrl = builtins.head (builtins.match ".*url = ([^\n]+).*" (builtins.readFile (src + "/.lfsconfig")));
-          lfsArchive = name:
+          # from the data bucket, unpacked below its hash, which is the layout DIMOS_DATA_DIR reads
+          unpacked = name: sha256:
             let
-              pointer = builtins.readFile (src + "/data/.lfs/${name}.tar.gz");
-              oid = builtins.head (builtins.match ".*oid sha256:([0-9a-f]+).*" pointer);
-              size = builtins.head (builtins.match ".*size ([0-9]+).*" pointer);
+              hash = builtins.substring 0 32 sha256;
+              archive = pkgs.fetchurl { url = "https://dimos-data.s3.us-east-2.amazonaws.com/${hash}.tar.gz"; inherit sha256; };
             in
-            pkgs.runCommand "${name}.tar.gz" {
-              nativeBuildInputs = [ pkgs.curl pkgs.jq ];
-              SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-              outputHashAlgo = "sha256";
-              outputHash = oid;
-              outputHashMode = "flat";
-            } ''
-              href=$(curl -sSf -X POST ${lfsUrl}/objects/batch \
-                -H 'Accept: application/vnd.git-lfs+json' -H 'Content-Type: application/vnd.git-lfs+json' \
-                -d '{"operation":"download","transfers":["basic"],"objects":[{"oid":"${oid}","size":${size}}]}' \
-                | jq -r '.objects[0].actions.download.href')
-              curl -sSfL "$href" -o $out
+            pkgs.runCommand "dimos-data-${name}" { } ''
+              mkdir -p $out/${hash}
+              tar -xzf ${archive} -C $out/${hash}
             '';
 
-          lfsData = name: pkgs.runCommand "dimos-data-${name}" { } ''
-            mkdir -p $out
-            tar -xzf ${lfsArchive name} -C $out
-          '';
-
-          data = pkgs.symlinkJoin { name = "dimos-sim-data"; paths = map lfsData dataNames; };
+          data = pkgs.symlinkJoin { name = "dimos-sim-data"; paths = pkgs.lib.mapAttrsToList unpacked archives; };
         in
         pkgs.writeShellApplication {
           name = "dimos-sim";
           runtimeInputs = aggregation.getAll { attrPath = [ "simTool" ]; };
           text = (''
-          # a writable project root (dimos looks for .git) whose dimos/ and data/ link into the store
+          # a writable project root (dimos looks for .git) whose dimos/ links into the store
           root="''${DIMOS_SIM_ROOT:-''${XDG_CACHE_HOME:-$HOME/.cache}/dimos-sim-root}"
-          mkdir -p "$root/.git" "$root/data"
+          mkdir -p "$root/.git"
           ln -sfn ${env}/${python.sitePackages}/dimos "$root/dimos"
-          for entry in ${data}/*; do
-            ln -sfn "$entry" "$root/data/$(basename "$entry")"
-          done
           export PYTHONPATH="$root''${PYTHONPATH:+:$PYTHONPATH}"
+          export DIMOS_DATA_DIR=${data}
           # pydantic's plugin lookup reads every package's entry points, downloading all of them on trynix
           export PYDANTIC_DISABLE_PLUGINS="''${PYDANTIC_DISABLE_PLUGINS:-__all__}"
         '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
@@ -534,9 +516,16 @@
           }}/bin/dimos-tests";
         };
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
-        packages.sim = simApp { env = py.env; dataNames = [ "go2_sim" ]; };
+        packages.sim = simApp { env = py.env; archives = { go2_sim = "f4a154d8be7ba9855c8292fde5e051dda591a35d58a1d74b63484b8ef679575c"; }; };
         ## the go2 sim with the `.#go2` shell's packages (no rerun): `SIMULATION=mujoco nix run .#go2 -- unitree-go2`
-        packages.go2 = simApp { env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec; dataNames = [ "mujoco_sim" "mujoco_menagerie" "mujoco_office_555" ]; };
+        packages.go2 = simApp {
+          env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec;
+          archives = {
+            mujoco_sim = "4232d61e4af19dee0c0e3a8f55f2c1b48b28a70f810ff17039876a48b999d6d2";
+            mujoco_menagerie = "5d19265c8aefb6e80b92b803ae164f18d214b827f9f090436eccdf831c5db236";
+            mujoco_office_555 = "557f52ae7d224fc250f42957035a60a3921ad1c4ea22ed2e714bc49e21ba30af";
+          };
+        };
         apps.go2 = { type = "app"; program = "${self.packages.${system}.go2}/bin/dimos-sim"; };
         apps.sim = { type = "app"; program = "${self.packages.${system}.sim}/bin/dimos-sim"; };
         ## `nix run . -- <blueprint>`
