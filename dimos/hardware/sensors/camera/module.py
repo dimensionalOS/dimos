@@ -33,18 +33,20 @@ from dimos.spec import perception
 from dimos.visualization.vis_module import vis_module
 
 
-def default_transform() -> Transform:
+def default_transform(frame_id: str = "camera_link") -> Transform:
     return Transform(
         translation=Vector3(0.0, 0.0, 0.0),
         rotation=Quaternion(0.0, 0.0, 0.0, 1.0),
         frame_id="base_link",
-        child_frame_id="camera_link",
+        child_frame_id=frame_id,
     )
 
 
 class WebcamModuleConfig(ModuleConfig):
     frame_id: str = "camera_link"
-    transform: Transform | None = Field(default_factory=default_transform)
+    transform: Transform | None = Field(
+        default_factory=lambda data: default_transform(data["frame_id"])
+    )
     hardware: WebcamConfig = Field(default_factory=WebcamConfig)
     frequency: float = 0.0  # Hz, 0 means no limit
 
@@ -82,6 +84,8 @@ class WebcamModule(Module, perception.Camera):
         if camera is None:
             return
         camera_info = camera.camera_info.with_ts(time.time())
+        if not camera_info.frame_id:
+            camera_info.frame_id = camera._frame("camera_optical")
         self.camera_info.publish(camera_info)
 
         if not self.config.transform:
@@ -93,8 +97,8 @@ class WebcamModule(Module, perception.Camera):
         camera_optical = Transform(
             translation=Vector3(0.0, 0.0, 0.0),
             rotation=Quaternion(-0.5, 0.5, -0.5, 0.5),
-            frame_id="camera_link",
-            child_frame_id="camera_optical",
+            frame_id=camera_link.child_frame_id,
+            child_frame_id=camera_info.frame_id,
             ts=camera_link.ts,
         )
 
