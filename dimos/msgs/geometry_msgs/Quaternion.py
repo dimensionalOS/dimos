@@ -312,14 +312,11 @@ class Quaternion(LCMQuaternion):  # type: ignore[misc]
         Returns:
             The rotated vector
         """
-        # For unit quaternions, conjugate equals inverse, so we use conjugate for efficiency
-        # The rotation formula is: q * v * q^* where q^* is the conjugate
+        # q * v * conjugate(q) scales the rotated vector by the squared norm.
+        norm_sq = self.dot(self)
+        if norm_sq == 0:
+            return Vector3()  # Preserve the zero quaternion placeholder's output.
 
-        # Convert vector to pure quaternion (w=0)
         v_quat = Quaternion(vector.x, vector.y, vector.z, 0)
-
-        # Apply rotation: q * v * q^* (conjugate for unit quaternions)
         rotated = self * v_quat * self.conjugate()
-
-        # Extract vector components
-        return Vector3(rotated.x, rotated.y, rotated.z)
+        return Vector3(rotated.x / norm_sq, rotated.y / norm_sq, rotated.z / norm_sq)
