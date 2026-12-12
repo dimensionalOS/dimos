@@ -1,19 +1,42 @@
 # Dimensional AGENTS.md
 
-## What is DimOS
+## What is dimOS
 
-The agentic operating system for generalist robotics. `Modules` communicate via typed streams over LCM, ROS2, DDS, or other transports. `Blueprints` compose modules into runnable robot stacks. `Skills` give agents the ability to execute physical on-hardware functions like `grab()`, `follow_object()`, or `jump()`.
+The agentic operating system for generalist robotics. `Modules` communicate via typed streams over Zenoh, LCM, ROS2, DDS, or other transports. `Blueprints` compose modules into runnable robot stacks. `Skills` give agents the ability to execute physical on-hardware functions like `takeoff()`, `follow_object()`, or `move_to()`.
+
+---
+
+## Before changing code
+
+If you are a coding agent working on this dimos codebase, our coding agent focused docs are at `docs/coding-agents/index.md`
+
+- **Read `docs/coding-agents/code-quality-rules.md` before writing code.** Its rules come from problems that keep coming back in review. For Python tests, follow `.agents/skills/python-unit-tests/SKILL.md`.
+- **The person who opens the PR must understand it.** They must be able to explain in their own words what it does and how it fits into the rest of the system (`CONTRIBUTING.md`, `AI_POLICY.md`); if they cannot, it is not ready.
+- **Match the PR to its weight.** Small, safe fixes can go straight to a PR, anything non-trivial maps to an accepted issue first, and core architecture changes start as a discussion. Unscoped PRs may sit unreviewed or be closed.
+- **Test in simulation or replay before hardware.** For a change that can move a robot, the PR says which robot and firmware it ran on and what happened, or that it was not tested on hardware.
+- **Run `uv run pytest` and pre-commit before pushing.** Every push triggers about an hour of CI.
+
+Adding a robot arm: follow `docs/capabilities/manipulation/adding_a_custom_arm.md`.
 
 ---
 
 ## Quick Start
 
 ```bash
+# Preview the setup: prints each step, installs nothing, needs no terminal
+bash scripts/install.sh --mode dev --project-dir . --dry-run
+
 # Set up the current checkout, including test and lint dependencies
 bash scripts/install.sh --mode dev --project-dir .
 
+# Without a terminal the command above stops ("no terminal available"). --non-interactive takes every
+# default, including apt or brew system packages (Nix on other Linux distributions), Linux sysctl and
+# memlock limits, and a 60 s Go2 replay. --no-sysctl and --skip-tests leave out the last two.
+bash scripts/install.sh --mode dev --project-dir . --non-interactive --no-sysctl --skip-tests
+
 # List all runnable blueprints
 dimos list
+dimos run unitree-go2 --help                    # its settings, without starting it
 
 # --- Go2 quadruped ---
 dimos --replay run unitree-go2                  # perception + mapping, replay data
@@ -35,6 +58,9 @@ dimos stop             # graceful SIGTERM → SIGKILL
 dimos restart          # stop + re-run with same original args
 ```
 
+The first `--replay` run downloads its recording (`--replay-db`, default `go2_short`) from Git LFS.
+Before running a real Go2, follow `docs/platforms/quadruped/go2/setup.md` to connect it and find its IP.
+
 ### Blueprint quick-reference
 
 | Blueprint | Robot | Hardware | Agent | MCP server | Notes |
@@ -53,7 +79,7 @@ Run `dimos list` for the full list.
 
 ## Tools available to you (MCP)
 
-**MCP only works if the blueprint includes `McpServer`.** All shipped agentic blueprints use `McpServer` + `Agent`. E.g.: `unitree-go2-agentic`.
+**MCP only works if the blueprint includes `McpServer`.** E.g.: `unitree-go2-agentic`.
 
 ```bash
 # Start the MCP-enabled blueprint first:
@@ -61,6 +87,7 @@ dimos --replay run unitree-go2-agentic --daemon
 
 # Then use MCP tools:
 dimos mcp list-tools                                              # all available skills as JSON
+dimos mcp call server_status                                      # read-only: cannot move the robot
 dimos mcp call move_to --arg x=0.5 --arg relative=true            # call by key=value args
 dimos mcp call move_to --json-args '{"x": 0.5, "relative": true}' # call by JSON
 dimos mcp status      # PID, module list, skill list
@@ -76,19 +103,20 @@ To connect a coding agent (Claude Code, Codex, Cursor, …) to it, see `dimos/ag
 
 ### Adding McpServer to a blueprint
 
-Use **both** `McpServer.blueprint()` and `Agent.blueprint()`.
+`McpServer.blueprint()` serves the `@skill` methods of every module in the blueprint. It needs no `Agent`.
 
 ```python
-from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer
+from dimos.agents.skills.demo_calculator_skill import DemoCalculatorSkill
+from dimos.core.coordination.blueprints import autoconnect
 
-unitree_go2_agentic = autoconnect(
-    unitree_go2_spatial,   # robot stack
+calculator_server = autoconnect(
+    DemoCalculatorSkill.blueprint(), # skill container with sum_numbers(n1, n2)
     McpServer.blueprint(), # HTTP MCP server — exposes all @skill methods on port 9990
-    Agent.blueprint(), # LLM agent — fetches tools from McpServer
-    _common_agentic,       # skill containers
 )
 ```
+
+Add `Agent.blueprint()` when the stack also needs the LLM agent: it fetches its tools from the `McpServer` in the blueprint, and has none without one.
 
 Reference: `dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py`
 
@@ -145,14 +173,6 @@ docs/
 
 ---
 
-## For Coding Agents
-
-If you are a coding agent working on this dimos codebase, our coding agent focused docs are at `docs/coding-agents/index.md`
-
-Adding a robot arm: follow `docs/capabilities/manipulation/adding_a_custom_arm.md`.
-
----
-
 ## Architecture
 
 ### Modules
@@ -162,21 +182,19 @@ Autonomous subsystems. Communicate via `In[T]`/`Out[T]` typed streams. Run in fo
 ```python
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
-from dimos.core.core import rpc
-from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.std_msgs.Int32 import Int32
 
-class MyModule(Module):
-    color_image: In[Image]
-    processed: Out[Image]
+class Doubler(Module):
+    number: In[Int32]
+    doubled: Out[Int32]
 
-    @rpc
-    def start(self) -> None:
-        super().start()
-        self.color_image.subscribe(self._process)
-
-    def _process(self, img: Image) -> None:
-        self.processed.publish(do_something(img))
+    async def handle_number(self, msg: Int32) -> None:
+        self.doubled.publish(Int32(data=2 * msg.data))
 ```
+
+- `async def handle_<input>` is subscribed when the module starts and disposed when it stops. While it runs, newer messages replace the pending one, so a slow handler skips messages. A plain `def handle_<input>` raises `TypeError` at start.
+- For a synchronous callback, subscribe in `start()` and register the unsubscribe function so `stop()` disposes it: `self.register_disposable(Disposable(self.number.subscribe(callback)))`, with `Disposable` from `reactivex.disposable`.
+- **Keep `@rpc` on an override of `start()` or `stop()`, and call `super()`.** Without `@rpc` the module's `start()` fails at deploy time (`dimos/codebase_checks/test_rpc_overrides.py` catches it), and without `super().start()` no `handle_<input>` is bound.
 
 ### Blueprints
 
@@ -188,8 +206,10 @@ Compose modules with `autoconnect()`, which returns a `MetaBlueprint`. Call
 ```python
 from dimos.core.coordination.blueprints import autoconnect
 
-my_blueprint = autoconnect(ModuleA.blueprint(), ModuleB.blueprint(), ModuleC.blueprint())
+my_blueprint = autoconnect(Doubler.blueprint())
 ```
+
+**Do no work at import time in a blueprint file: no subprocesses, viewers, model parsing or network.** The import also runs on `dimos run <blueprint> --help` and in `dimos/robot/test_all_blueprints.py`, which loads every registered blueprint.
 
 To run a blueprint directly from Python:
 
@@ -230,15 +250,17 @@ Every `GlobalConfig` field is a CLI flag: `--robot-ip`, `--simulation [mujoco|di
 
 | Command | Description |
 |---------|-------------|
-| `dimos run <blueprint> [--daemon]` | Start a blueprint |
+| `dimos run <blueprint> [--daemon]` | Start a blueprint; `dimos run <blueprint> --help` lists its settings without starting it |
 | `dimos shell` | Open an attached IPython session for live module/RPC discovery and calls |
 | `dimos status` | Show running instance (run ID, PID, blueprint, uptime, log path) |
 | `dimos stop [--force]` | SIGTERM → SIGKILL after 30s; `--force` = immediate SIGKILL |
 | `dimos restart [--force]` | Stop + re-exec with original args |
 | `dimos list` | List all non-demo blueprints |
 | `dimos show-config` | Print resolved GlobalConfig values |
-| `dimos cache clean [--yes] [--force]` | Remove DimOS caches; preserve robot Git work unless forced |
+| `dimos cache clean [--yes] [--force]` | Remove dimOS caches; preserve robot Git work unless forced |
 | `dimos log [-f] [-n N] [--json] [-r <run-id>]` | View per-run logs |
+| `dimos graph <blueprint> [--rpc]` | Render the blueprint's modules and streams to `<blueprint>.svg`; `--rpc` adds RPC links |
+| `dimos spy` | Topics, rates and sizes across all transports |
 | `dimos mcp list-tools / call / status / modules` | MCP tools (requires McpServer in blueprint) |
 | `dimos agent-send "<text>"` | Send text to the running agent via MCP (requires McpServer in blueprint) |
 | `dimos lcmspy / agentspy / humancli / top` | Debug/diagnostic tools |
@@ -258,12 +280,14 @@ Run registry: `~/.local/state/dimos/runs/<run-id>.json`
 
 - `@rpc` alone: callable via RPC, not exposed to LLM
 - `@skill`: implies `@rpc` AND exposes method to the LLM as a tool. **Do not stack both.**
+- `@skill(uses=["movement"])`: capabilities are exclusive. While one skill holds `"movement"`, the MCP server makes another skill that needs it wait, or refuses the call.
+- `@skill(uses=[...], lifecycle="background")`: for a skill that returns while its work continues. It must call `start_tool` and later `stop_tool`, or its capabilities stay held and every other skill that needs them is refused.
 
 #### Schema generation rules
 
 | Rule | What happens if you break it |
 |------|------------------------------|
-| **Docstring is mandatory** | `ValueError` at startup — module fails to register, all skills disappear |
+| **Docstring is mandatory** | `ValueError` at startup: `McpServer` cannot collect the skills, so the whole blueprint exits before serving any |
 | **Type-annotate every param** | Missing annotation → no `"type"` in schema — LLM has no type info |
 | **Return `str`** (or an object with `agent_encode()`, e.g. `SkillResult`) | Other values are `str()`-ified — a `None` return reaches the agent as the literal string `"None"` |
 | **Full docstring verbatim in `description`** | Keep `Args:` block concise — it appears in every tool-call prompt |
@@ -304,6 +328,8 @@ my_skill_container = MySkillContainer.blueprint()
 | Robot | File | Variable |
 |-------|------|----------|
 | Go2 (default) | `dimos/agents/system_prompt.py` | `SYSTEM_PROMPT` |
+| xArm | `dimos/robot/manipulators/common/agent_prompts.py` | `MANIPULATION_AGENT_SYSTEM_PROMPT` |
+| Drone | `dimos/robot/drone/blueprints/agentic/drone_agentic.py` | `DRONE_SYSTEM_PROMPT` |
 
 
 ### RPC Wiring
@@ -311,23 +337,30 @@ my_skill_container = MySkillContainer.blueprint()
 To call methods on another module, declare a `Spec` Protocol and annotate an attribute with it. The blueprint injects the matching module at build time — fully typed, no strings, fails at build time (not runtime) if no match is found.
 
 ```python
-# my_module_spec.py
 from typing import Protocol
+from dimos.agents.annotation import skill
+from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.core import rpc
+from dimos.core.module import Module
 from dimos.spec.utils import Spec
 
-class NavigatorSpec(Spec, Protocol):
-    def set_goal(self, goal: PoseStamped) -> bool: ...
-    def cancel_goal(self) -> bool: ...
+class FrameSpec(Spec, Protocol):
+    def frame_name(self) -> str: ...
 
-# my_skill_container.py
-class MySkillContainer(Module):
-    _navigator: NavigatorSpec   # injected by blueprint at build time
+class BaseFrame(Module):
+    @rpc
+    def frame_name(self) -> str:
+        return "base_link"
+
+class FrameSkills(Module):
+    _frame: FrameSpec   # injected by blueprint at build time
 
     @skill
-    def go_to(self, x: float, y: float) -> str:
-        """Navigate to a position."""
-        self._navigator.set_goal(make_pose(x, y))
-        return "Navigating"
+    def report_frame(self) -> str:
+        """Report the robot's base frame name."""
+        return self._frame.frame_name()
+
+frame_tools = autoconnect(BaseFrame.blueprint(), FrameSkills.blueprint())
 ```
 
 If multiple modules match the spec, use `.remappings()` to resolve. Source: `dimos/spec/utils.py`, `dimos/core/coordination/blueprints.py`.
@@ -356,22 +389,40 @@ uv run pytest
 uv run pytest dimos/core/coordination/test_blueprints.py -v
 
 # Mypy
-uv run mypy dimos/
+uv run --group lint mypy  # no path: checks the files pyproject.toml lists, as CI does
+
+# Declared dependencies (deptry), as CI checks them
+uv run --group lint deptry dimos --config pyproject.toml
 ```
 
-`uv run pytest` excludes the `self_hosted` marker. CI runs `self_hosted`-marked tests on the self-hosted runner only. End-to-end tests (`dimos/e2e_tests/`, markers `web_browser` and `self_hosted_large`) run once a day in the `e2e` workflow, not per PR. See `docs/development/testing.md`.
+`uv run pytest` excludes the `self_hosted`, `self_hosted_large`, `web_browser` and `native_e2e` markers. CI runs `self_hosted`-marked tests on the self-hosted runner only. End-to-end tests (`dimos/e2e_tests/`, markers `web_browser` and `self_hosted_large`) run once a day in the `e2e` workflow, not per PR. See `docs/development/testing.md`.
+
+CI also runs these checks on every PR; run the row for the code you changed before pushing:
+
+| Changed area | Local check |
+|--------------|-------------|
+| `web/` relay, `web/sdk/`, `web/cockpit/` | `deno lint` in `web/`, then `deno task check` and `deno task test` in each workspace you changed |
+| TypeScript agent in `dimos/agents/` | `npm ci`, then `npm run check` (typecheck, tests, build), both in `dimos/agents/` |
+| Rust crates, `.lcm` message schemas | `cargo fmt --all -- --check` in the changed Rust workspace; `python3 bin/rust-messages-check` from the repository root |
 
 ---
 
 ## Pre-commit & Code Style
 
-Pre-commit runs on `git commit`. Includes ruff format/check, license headers, LFS checks.
+Pre-commit runs on `git commit` once the hooks are installed with `pre-commit install` (`scripts/install.sh` does not install them). Includes ruff format/check, license headers, LFS checks.
 
 **Always activate the venv before committing:** `source .venv/bin/activate`
 
 Code style rules:
-- Imports at top of file. No inline imports unless circular dependency.
+- Imports at top of file. No inline imports unless circular dependency, or a heavy or optional dependency (say which in a comment).
 - Use `requests` for HTTP (not `urllib`). Use `Any` (not `object`) for JSON values.
+- Import `cv2`, `open3d` and `rerun` inside the function that uses them, or under `if TYPE_CHECKING:` for annotations. At module level they load a native library into every process that imports the module, including workers that never use it.
+- No `__init__.py` in `dimos/` subpackages (the root `dimos/__init__.py` is the only one): they pull in imports nobody asked for.
+- Import each name from the module that defines it, not from one that re-imports it. A deliberate re-export needs `# noqa: F401` or `from x import Y as Y`; without one, pre-commit's `ruff check --fix` deletes it as unused.
+- No `__all__`: nothing here uses `from x import *`, so the list serves no purpose.
+- Log with `logger = setup_logger()` from `dimos.utils.logging_config`, not `logging.getLogger`: a `logging.getLogger` logger has no handler, so its records never reach the run log that `dimos log` reads.
+- No section-banner comments such as `# ==========` or `# --- Setup ---` in Python, YAML or Dockerfiles: if a file needs sections, the sections should be files.
+- `uv run pytest` fails on the six rules above through the tests in `dimos/codebase_checks/`. That folder has the rest, such as no bare `_ = ...` assignments and no `__new__` calls in tests.
 - Prefix manual test scripts with `demo_` to exclude from pytest collection.
 - Don't hardcode ports/URLs — use the owning module's configuration and shared constants.
 - Type annotations required. Mypy strict mode.
@@ -396,6 +447,8 @@ CI asserts the file is current — if it's stale, CI fails. Externally packaged 
 - **PRs target `main`** — `main` is the unstable development branch. Work and PR off of `main`. Never push to `main` directly.
 - **Don't force-push** unless after a rebase with conflicts
 - **Minimize pushes** — every push triggers CI (~1 hour on self-hosted runners). Batch commits locally, push once.
+- **Fill in the PR template** (`.github/pull_request_template.md`). CI's `PR description` job (`.github/scripts/check_pr_description.py`) fails when "Why do we need this?" or "What is this feature?" is empty, the CLA box is unchecked, "How to manually run this" mentions pytest, or the description has an em dash or more than 5,000 characters outside HTML comments.
+- **No AI `Co-authored-by:` trailers in commits.** CI's `No AI co-authors` job fails the PR if any incoming commit has one (`dimos/utils/commit_message.py`). The commit-msg hook that `pre-commit install` sets up removes them and "Generated with" signatures as you commit.
 
 ---
 
