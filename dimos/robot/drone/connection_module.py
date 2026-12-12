@@ -15,7 +15,6 @@
 
 """DimOS module wrapper for drone connection."""
 
-from collections.abc import Generator
 import json
 import threading
 import time
@@ -76,8 +75,6 @@ class DroneConnectionModule(Module):
     _odom: PoseStamped | None = None
     _status: dict[str, Any] = {}
     _latest_telemetry: dict[str, Any] | None = None
-    _latest_status: dict[str, Any] | None = None
-    _latest_status_lock: threading.RLock
 
     def __init__(self, **kwargs: Any) -> None:
         """Initialize drone connection module.
@@ -91,8 +88,6 @@ class DroneConnectionModule(Module):
         self.connection: MavlinkConnection | None = None
         self.video_stream: DJIDroneVideoStream | None = None
         self._latest_telemetry = None
-        self._latest_status = None
-        self._latest_status_lock = threading.RLock()
         self._running = False
         self._telemetry_thread: threading.Thread | None = None
 
@@ -149,11 +144,6 @@ class DroneConnectionModule(Module):
 
         if self.gps_goal.transport:
             self.register_disposable(Disposable(self.gps_goal.subscribe(self._on_gps_goal)))
-
-        if self.tracking_status.transport:
-            self.register_disposable(
-                Disposable(self.tracking_status.subscribe(self._on_tracking_status))
-            )
 
         # Start telemetry update thread
         import threading
@@ -371,10 +361,8 @@ class DroneConnectionModule(Module):
         return "Failed: No connection to drone"
 
     @skill
-    def follow_object(
-        self, object_description: str, duration: float = 120.0
-    ) -> Generator[str, None, None]:
-        """Follow an object with visual servoing.
+    def follow_object(self, object_description: str, duration: float = 120.0) -> str:
+        """Request object tracking. The tracker reports progress on tracking_status.
 
         Example:
 
@@ -387,34 +375,7 @@ class DroneConnectionModule(Module):
         msg = {"object_description": object_description, "duration": duration}
         self.follow_object_cmd.publish(String(json.dumps(msg)))
 
-        yield "Started trying to track. First, trying to find the object."
-
-        start_time = time.time()
-
-        started_tracking = False
-
-        while time.time() - start_time < duration:
-            time.sleep(0.01)
-            with self._latest_status_lock:
-                if not self._latest_status:
-                    continue
-                match self._latest_status.get("status"):
-                    case "not_found" | "failed":
-                        yield f"The '{object_description}' object has not been found. Stopped tracking."
-                        break
-                    case "tracking":
-                        # Only return tracking once.
-                        if not started_tracking:
-                            started_tracking = True
-                            yield f"The '{object_description}' object is now being followed."
-                    case "lost":
-                        yield f"The '{object_description}' object has been lost. Stopped tracking."
-                        break
-                    case "stopped":
-                        yield f"Tracking '{object_description}' has stopped."
-                        break
-        else:
-            yield f"Stopped tracking '{object_description}'"
+        return f"Requested tracking of '{object_description}' for {duration} seconds."
 
     def _on_move_twist(self, msg: Twist) -> None:
         """Handle Twist movement commands from tracking/navigation.
@@ -431,10 +392,6 @@ class DroneConnectionModule(Module):
             return
         current_alt = self._latest_telemetry.get("GLOBAL_POSITION_INT", {}).get("relative_alt", 0)
         self.connection.fly_to(cmd.lat, cmd.lon, current_alt)
-
-    def _on_tracking_status(self, status: String) -> None:
-        with self._latest_status_lock:
-            self._latest_status = json.loads(status.data)
 
     @rpc
     def stop(self) -> None:

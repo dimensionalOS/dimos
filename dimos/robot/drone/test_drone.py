@@ -189,6 +189,18 @@ class TestMavlinkProcessing(unittest.TestCase):
         self.assertAlmostEqual(conn._position["y"], -4.0 * dt, places=2)
 
 
+def test_follow_object_publishes_once_and_returns_a_receipt() -> None:
+    from dimos.protocol.encode.cbor import decode, encode
+
+    module = MagicMock(spec=DroneConnectionModule)
+    module.follow_object_cmd = MagicMock()
+    result = DroneConnectionModule.follow_object(module, "orange ball", duration=3.5)
+    module.follow_object_cmd.publish.assert_called_once()
+    command = module.follow_object_cmd.publish.call_args.args[0]
+    assert json.loads(command.data) == {"object_description": "orange ball", "duration": 3.5}
+    assert "requested" in decode(encode(result)).lower()
+
+
 @pytest.mark.self_hosted
 class TestReplayMode(unittest.TestCase):
     """Test replay mode functionality."""
