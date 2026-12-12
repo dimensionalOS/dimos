@@ -15,6 +15,7 @@
 from collections.abc import Callable, Iterator
 import contextlib
 import errno
+import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -599,6 +600,34 @@ def test_pull_with_cross_filesystem_staging(
     assert (
         hashlib.sha256(out.read_bytes()).hexdigest() == hashlib.sha256(db.read_bytes()).hexdigest()
     )
+
+
+def test_gzip_reuses_upload(
+    env: tuple[CloudData, FakeTransport, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud, _, db = env
+    cloud.backend.codec_id = "gzip"
+    cloud.upload(db)
+    renamed = db.rename(db.with_name("renamed.db"))
+    later = time.time() + 60
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert cloud.upload(renamed)["skipped"]
+
+
+@pytest.mark.parametrize("archive_first", [True, False])
+def test_gzip_and_original_pull_their_own_bytes(
+    env: tuple[CloudData, FakeTransport, Path], archive_first: bool
+) -> None:
+    cloud, _, db = env
+    cloud.backend.codec_id = "gzip"
+    plain = db.with_name("samples.csv")
+    plain.write_bytes(b"time,value\n1,7\n")
+    archive = plain.with_suffix(".csv.gz")
+    archive.write_bytes(gzip.compress(plain.read_bytes(), mtime=0))
+    for source in (archive, plain) if archive_first else (plain, archive):
+        upload = cloud.upload(source)
+        copy = cloud.pull(upload["upload_id"], dest=db.parent / "copy")
+        assert copy.read_bytes() == source.read_bytes()
 
 
 @pytest.mark.parametrize("algo", ["lz4", "gzip", "bz2", "xz"])
