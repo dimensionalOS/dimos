@@ -19,7 +19,7 @@ import pytest
 
 pytest.importorskip("mujoco._usd", reason="this MuJoCo cannot read a USD")
 
-_REPO = Path(__file__).parents[2]
+_REPO = Path(__file__).parents[4]
 # Every hardware USD a sim twin puts in a world: one MuJoCo refuses (a massless moving link) fails the whole world's build.
 M20_USD = "dimos/packages/m20/assets/m20.usda"
 # The M20's meshes are in Git LFS, which the regular runner does not fetch.

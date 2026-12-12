@@ -360,12 +360,13 @@ class DimSimBackend:
         if not corners:
             raise ValueError(f"{robot.robot_id}: it has no geometry to be the size of")
         low, high = np.min(corners, axis=0), np.max(corners, axis=0)
-        start = tuple(float(v) for v in placed.ExtractTranslation())
+        x_start, y_start, z_start = (float(v) for v in placed.ExtractTranslation())
+        start = (x_start, y_start, z_start)
         start_yaw = _yaw(pxr, placed)
         servos = PlanarServos(
             names=(x.GetName(), y.GetName(), yaw.GetName()),
             mount_yaw=_yaw(pxr, mount),
-            start=start,  # type: ignore[arg-type]
+            start=start,
             start_yaw=start_yaw,
             root_moves=root == moving,
             root_pose=_pose(pxr, root),

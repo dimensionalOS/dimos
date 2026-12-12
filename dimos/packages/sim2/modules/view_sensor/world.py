@@ -19,12 +19,11 @@ from typing import Any
 
 import mujoco
 
+from dimos.packages.sim2.modules.view_sensor.sensor_mount import SITE_SIZE
 from dimos.packages.sim2.protocols.names import resolved, shorten
 from dimos.packages.sim2.protocols.sim import SimulatedRobot, validate
 
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
-# A named frame's site: a point, never drawn.
-_SITE_SIZE = (0.001, 0.001, 0.001)
 
 
 def _register_usd_reader(scene: Path) -> None:
@@ -123,7 +122,7 @@ def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         quat = placed.GetRotation().GetQuat()
         body.add_site(
             name=str(path),
-            size=_SITE_SIZE,
+            size=SITE_SIZE,
             rgba=(0, 0, 0, 0),
             pos=list(placed.GetTranslation()),
             quat=[quat.GetReal(), *quat.GetImaginary()],

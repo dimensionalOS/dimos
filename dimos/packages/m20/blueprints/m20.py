@@ -425,7 +425,7 @@ _m20_real = autoconnect(
 # The sim twins of the real modules above, each on the same M20 mount, under the scene mount the M20 spawns on.
 _SPAWN = Office555.mounts.main
 # Office 555's root prim: the tf root its spawn points hang from.
-_SCENE_FRAME = "office_555"
+_SCENE_FRAME = _SPAWN.frame.partition("/")[0]
 
 
 def _airy_sim(mount: Mount) -> Blueprint:

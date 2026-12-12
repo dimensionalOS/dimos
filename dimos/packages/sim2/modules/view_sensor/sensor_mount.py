@@ -22,7 +22,8 @@ from scipy.spatial.transform import Rotation
 
 from dimos.packages.sim2.protocols.names import resolved
 
-_SITE_SIZE = (0.001, 0.001, 0.001)
+# A named frame's site: a point, never drawn.
+SITE_SIZE = (0.001, 0.001, 0.001)
 
 
 @dataclass(frozen=True)
@@ -63,4 +64,4 @@ def mount_sensor(spec: mujoco.MjSpec, sensor: SensorMount) -> None:
             name=name, fovy=sensor.fovy, pos=pos, quat=optical.as_quat(scalar_first=True)
         )
     elif resolved([s.name for s in spec.sites], name) != name:
-        body.add_site(name=name, size=_SITE_SIZE, rgba=(0, 0, 0, 0), pos=pos, quat=quat)
+        body.add_site(name=name, size=SITE_SIZE, rgba=(0, 0, 0, 0), pos=pos, quat=quat)

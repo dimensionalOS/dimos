@@ -52,6 +52,7 @@ from dimos.packages.sim2.protocols.sim import (
     world_action,
 )
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.unitree.go2.body_sim import GO2_BODY as BODY
 from dimos.robot.unitree.go2.connection import _camera_info_static
 from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT
 from dimos.simulation.sensors.lidar import Raycaster
@@ -61,8 +62,6 @@ from dimos.utils.usd_utils.frames import usd_frame_pose
 
 logger = setup_logger()
 
-# Its body: the prim the real Go2's base_link is, which its x, y and yaw servos move off its mount.
-BODY = "go2/Geometry/base_link"
 # The servos that move its body, in the order cmd_vel's (vx, vy, wz) drives them.
 SERVOS = ("x", "y", "yaw")
 

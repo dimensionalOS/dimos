@@ -40,10 +40,8 @@ from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, compile_
 from dimos.packages.sim2.protocols.names import resolved
 from dimos.packages.sim2.protocols.sim import WORLD, Entity, WorldMirror
 
-# Standard gravity in world axes (z up): an accelerometer at rest reads its negative.
-_GRAVITY = np.array([0.0, 0.0, -9.81])
 # A geom group no camera draws: MuJoCo shows groups 0-2 unless told otherwise.
-_HIDDEN_GROUP = 5
+_HIDDEN_GROUP = mujoco.mjNGROUP - 1
 
 
 class MujocoView:
@@ -295,7 +293,7 @@ class MujocoView:
         self._previous[sensor] = (self.time, velocity)
         elapsed = self.time - before[0] if before else 0.0
         acceleration = (velocity - before[1]) / elapsed if before and elapsed > 0 else np.zeros(3)
-        return angular, world_from_sensor.T @ (acceleration - _GRAVITY), quat
+        return angular, world_from_sensor.T @ (acceleration - self.model.opt.gravity), quat
 
     def _frame(self, frame: str) -> tuple[int, int]:
         if frame not in self._frames:

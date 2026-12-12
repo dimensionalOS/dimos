@@ -27,7 +27,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
-import onnxruntime as ort  # type: ignore[import-untyped]
+import onnxruntime as ort
 from pydantic import Field
 from scipy.spatial.transform import Rotation
 

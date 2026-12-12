@@ -521,13 +521,24 @@ def test_a_reading_off_wall_time_by_more_than_its_tolerance_is_dropped_and_warne
     imu = SimImu(instance_name="dog/imu/simimu", attached_to="imu")
     warned: list[str] = []
     monkeypatch.setattr(sim_protocol.logger, "warning", warned.append)
+    now = time.time()
+
+    class _HeldClock:
+        """The time module, with wall time held still so how long the calls take never moves a reading off it."""
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(time, name)
+
+        def time(self) -> float:
+            return now
+
+    monkeypatch.setattr(sim_protocol, "time", _HeldClock())
     period = 1 / imu.config.rate_hz
     try:
-        now = time.time()
         sent = [imu.on_time("imu", stamp, period, None) for stamp in (now, now - 1, now - 1)]
-        sent.append(imu.on_time("imu", time.time(), period, None))
-        sent.append(imu.on_time("imu", time.time() - 1, period, None))
-        tolerated = imu.on_time("imu", time.time() - 1, period, 2.0)
+        sent.append(imu.on_time("imu", now, period, None))
+        sent.append(imu.on_time("imu", now - 1, period, None))
+        tolerated = imu.on_time("imu", now - 1, period, 2.0)
     finally:
         imu.stop()
 

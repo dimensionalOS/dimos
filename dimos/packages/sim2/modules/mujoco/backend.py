@@ -270,7 +270,7 @@ class MujocoBackend:
             self._announce()
             self._announced = True
         # Body accelerations (cacc), which stepping leaves uncomputed.
-        mujoco.mj_rnePostConstraint(model, data)  # type: ignore[attr-defined]
+        mujoco.mj_rnePostConstraint(model, data)
         for name, body in self._roots.items():
             pose = np.array([*data.xpos[body], *_xyzw(data.xquat[body])])
             velocity, acceleration = _motion(model, data, body)
@@ -338,7 +338,7 @@ def _motion(model: mujoco.MjModel, data: mujoco.MjData, body: int) -> tuple[np.n
     velocity, acceleration = np.zeros(6), np.zeros(6)
     # Both come angular then linear; MuJoCo's linear acceleration carries gravity's reaction, as an accelerometer's does.
     mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, velocity, 0)
-    mujoco.mj_objectAcceleration(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, acceleration, 0)  # type: ignore[attr-defined]
+    mujoco.mj_objectAcceleration(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, acceleration, 0)
     return (
         np.concatenate([velocity[3:], velocity[:3]]),
         np.concatenate([acceleration[3:] + model.opt.gravity, acceleration[:3]]),
