@@ -349,3 +349,22 @@ automatic fallback or relocalization recovery.
 Passing the existing 0.25 m root/0.15 m wrist average fidelity gates is not tote
 placement accuracy. This suite does not establish absolute localization,
 camera/worker latency, payload/contact safety, Desktop or physical AVP behavior.
+
+December 12 measured checkpoint: all 36 SuperOdom cases completed, with identical
+100-frame state/command prefixes within each seed and input mode. Both modes
+pass baseline, 50 mm bias/drift and 0.1 rad heading bias in 3/3 trials. Both fail the
+relocalization accuracy gates in 3/3. Dense input completes dropout/recovery in
+3/3; sparse input rejects PD encoding at frames 117/117/118. The recorded latter
+two cases require 37.68/39.11 Nm of converted ankle feed-forward effort, outside
+the declared 35 Nm field limit. These are command-encoding values, not measured
+actuator torque or an observed fall.
+
+Mocap dense baseline rejects waist-pitch encoding at frame 58, before root-error
+onset; the cohort was stopped. A separate sparse baseline rejects at frame 248.
+Mocap root-error qualification is therefore incomplete. The existing encoder
+uses only position and feed-forward fields for redistribution; an offline
+algebra check found that the rejected commands can fit the declared velocity
+field too, preserving the full PD equation and unchanged gains. That candidate
+requires implementation and actuator/dynamics validation before any stability
+or fallback claim. The machine-readable [checkpoint results and model hashes](/docs/benchmarks/g1-root-errors-20261212.json)
+preserve the failed cases and this distinction.
