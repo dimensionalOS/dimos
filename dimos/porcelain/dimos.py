@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 import importlib
 import inspect
 import threading
+import time
 from typing import Any, TypeAlias, TypeVar, cast
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
@@ -395,14 +396,27 @@ class Dimos:
             if source is None:
                 raise RuntimeError("No modules are running")
 
-        module_names = source.list_module_names()
+        # one deadline for the whole scan, so an unreachable module can't hold the caller past `timeout`
+        deadline = time.monotonic() + timeout
+        try:
+            module_names = source.list_module_names(timeout)
+        except TimeoutError:
+            return None
         for module_name in module_names:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
             try:
                 module = source.get_module(module_name)
                 peek = getattr(module, "peek_stream", None)
                 if peek is None:
                     continue
-                result = peek(name, timeout)
+                if isinstance(peek, RpcCall):
+                    result = peek.call_with_timeout(remaining, name, remaining)
+                else:
+                    result = peek(name, remaining)
+            except TimeoutError:
+                return None
             except Exception:
                 continue
             if isinstance(result, PeekNotFound):

@@ -6,7 +6,7 @@ Some examples of modules are:
 
 - Webcam (outputs image)
 - Navigation (inputs a map and a target, outputs a path)
-- Detection (takes an image and a vision model like YOLO, outputs a stream of detections)
+- Detection (takes an image and a vision model like D-FINE, outputs a stream of detections)
 
 Below is an example of a structure for controlling a robot. Black blocks represent modules, and colored lines are connections and message types. It's okay if this doesn't make sense now. It will by the end of this document.
 
@@ -116,7 +116,7 @@ print(Detection2DModule.io())
 
 {/* TODO: add easy way to print config */}
 
-The detector takes images on a stream and needs the camera's `CameraInfo` at construction. The webcam publishes its configured intrinsics, or a nominal pinhole model based on frame size. This example uses the `perception` extra and the YOLO person detector from the `models_yolo` data bundle. The camera forwards images through the detector input's in-memory LCM transport.
+The detector takes images on a stream and needs the camera's `CameraInfo` at construction. The webcam publishes its configured intrinsics, or a nominal pinhole model based on frame size. Both camera examples use the `perception` extra. The default D-FINE detector downloads its weights from Hugging Face on first use and counts objects across all detected classes. The camera forwards images through the detector input's in-memory LCM transport.
 
 To try either camera example with recorded video, replace `WebcamModule()` with `WebcamModule(hardware={"camera_index": "/path/to/video.mp4"})`. Use a video long enough for the model to load and process frames.
 
@@ -124,22 +124,18 @@ To try either camera example with recorded video, replace `WebcamModule()` with 
 from dimos.core.transport import LCMTransport
 from dimos.hardware.sensors.camera.module import WebcamModule
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.perception.detection.detectors.person.yolo import YoloPersonDetector
 from dimos.perception.detection.module2D import Detection2DModule
 
 camera = WebcamModule()
 detector = None
 try:
     camera.start()
-    detector = Detection2DModule(
-        camera_info=camera.camera_info.get_next(),
-        detector=YoloPersonDetector,
-    )
+    detector = Detection2DModule(camera_info=camera.camera_info.get_next())
     detector.color_image.transport = LCMTransport("/camera/rgb", Image, url="memq://")
     detector.color_image.connect(camera.color_image)
     detector.start()
     result = detector.detections.get_next(timeout=30)
-    print("People detected:", result.detections_length)
+    print("Objects detected:", result.detections_length)
 finally:
     camera.stop()
     if detector is not None:
@@ -511,18 +507,17 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.core.transport import LCMTransport
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.perception.detection.module2D import Detection2DModule
-from dimos.perception.detection.detectors.person.yolo import YoloPersonDetector
 
 with LCMTransport("/camera/info", CameraInfo) as metadata:
     camera_info = metadata.get_next(timeout=10)
 
-detector = Detection2DModule(camera_info=camera_info, detector=YoloPersonDetector)
+detector = Detection2DModule(camera_info=camera_info)
 detector.color_image.transport = LCMTransport("/camera/rgb", Image)
 
 with detector:
     for _ in range(3):
         result = detector.detections.get_next(timeout=30)
-        print("People detected:", result.detections_length)
+        print("Objects detected:", result.detections_length)
 ```
 
 Run each script in its own terminal. Once both are running, the detector prints a count for each frame it processes. Both scripts use `LCMTransport("/camera/rgb", Image)`, which maps to the typed channel `/camera/rgb#sensor_msgs.Image`. To inspect the images in a third terminal, run `dimos --transport lcm topic echo /camera/rgb`.
