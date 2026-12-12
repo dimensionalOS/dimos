@@ -33,7 +33,7 @@ from dimos.memory.store.sqlite import SqliteStore
 
 
 @pytest.fixture
-def reach_motor_boundary(tmp_path, mocker):
+def reach_motor_boundary(tmp_path, mocker, request):
     links = "".join(
         f'<body name="main/{name.removesuffix("_joint")}_link">'
         f'<joint name="main/{name}" range="-1 1" actuatorfrcrange="-10 10"/>'
@@ -58,15 +58,27 @@ def reach_motor_boundary(tmp_path, mocker):
         data.qpos[2] = 0.4
 
     backend.advance.side_effect = finish_after_one_write
-    plant = G1Plant(backend, model.jnt_qposadr[joints], model.jnt_dofadr[joints], bodies, "test")
+    plant = G1Plant(
+        backend,
+        model.jnt_qposadr[joints],
+        model.jnt_dofadr[joints],
+        bodies,
+        "test",
+        np.tile([-30.0, 30.0], (29, 1)),
+    )
     checkpoint = tmp_path / "policy.onnx"
     checkpoint.write_bytes(b"not a neural model; inference boundary is mocked")
     mocker.patch.object(g1_reach.models, "model_path", return_value=checkpoint)
     tracker = mocker.patch.object(g1_reach, "Tracker").return_value
     tracker.contract.dof_names = JOINT_NAMES
     tracker.contract.default_joint_pos = np.zeros(29)
+    compensate = getattr(request, "param", False)
     tracker.step.return_value = MotorTargets(
-        np.full(29, 2.0), np.zeros(29), np.zeros(29), np.full(29, 2.0), np.zeros(29)
+        np.full(29, 2.0),
+        np.zeros(29),
+        np.zeros(29),
+        np.full(29, 20.0 if compensate else 2.0),
+        np.full(29, 2.0 if compensate else 0.0),
     )
     mocker.patch.object(
         g1_reach, "KeypointKinematics"
@@ -88,8 +100,13 @@ def reach_motor_boundary(tmp_path, mocker):
 
 
 @pytest.mark.parametrize("variant", ["global_mocap", "global_superodom"])
+@pytest.mark.parametrize(
+    "reach_motor_boundary,expected_effort,expected_velocity,expected_torque",
+    [(False, 2.0, 0.0, 4.0), (True, 10.0, 5.0, 40.0)],
+    indirect=["reach_motor_boundary"],
+)
 def test_reach_subject_preserves_requested_torque_at_motor_write(
-    reach_motor_boundary, tmp_path, variant
+    reach_motor_boundary, tmp_path, variant, expected_effort, expected_velocity, expected_torque
 ):
     env = reach_motor_boundary
 
@@ -98,13 +115,18 @@ def test_reach_subject_preserves_requested_torque_at_motor_write(
     env.plant.backend.advance.assert_called_once()
     command = env.plant.backend.advance.call_args.args[1][0]
     np.testing.assert_array_equal(command.position, np.ones(29))
-    np.testing.assert_array_equal(command.effort, np.full(29, 2.0))
+    np.testing.assert_array_equal(command.effort, np.full(29, expected_effort))
+    np.testing.assert_array_equal(command.velocity, np.full(29, expected_velocity))
     np.testing.assert_array_equal(
-        np.array(command.kp) * command.position + command.effort, np.full(29, 4.0)
+        np.array(command.kp) * command.position
+        + np.array(command.kd) * command.velocity
+        + command.effort,
+        np.full(29, expected_torque),
     )
     first = next(iter(env.store.streams["reach"])).data
     assert first["raw_target"] == [2.0] * 29
-    assert first["feedforward_effort"] == [2.0] * 29
+    assert first["feedforward_effort"] == [expected_effort] * 29
+    assert first["velocity_target"] == [expected_velocity] * 29
     manifest = json.loads(env.artifacts["manifest"].read_text())
     assert manifest["joint_target_encoding"] == "preserve_pd"
 
@@ -115,7 +137,7 @@ def test_reach_subject_rejects_unrepresentable_effort_before_motor_write(
     env = reach_motor_boundary
     env.plant.backend.model.jnt_actfrcrange[1:] = [-1.0, 1.0]
 
-    with pytest.raises(ValueError, match="feed-forward effort"):
+    with pytest.raises(ValueError, match="effort/velocity command limits"):
         g1_reach.ReachSubject().run("motor bounds", env, tmp_path, timeout_s=10)
 
     env.plant.backend.advance.assert_not_called()

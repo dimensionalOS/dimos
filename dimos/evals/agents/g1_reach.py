@@ -63,7 +63,7 @@ from dimos.evals.environments.g1_tracking import DENSE_LIMITS, sha256
 from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
 from dimos.evals.environments.lib.g1_plant import arm_contacts, hold_grippers
 from dimos.evals.types import RunningEnvironment, Trajectory
-from dimos.robot.unitree.g1.policy_commands import bounded_pd_position
+from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.sim2.sim import JointCommand
 
 
@@ -147,6 +147,9 @@ class ReachSubject(EvalSubject):
             joint_target_limits=limits.tolist(),
             joint_target_limit_source="composed plant joint ranges",
             joint_target_encoding="preserve_pd",
+            pd_encoding="bounded_position_velocity_effort_v2",
+            velocity_command_bounds=plant.velocity_bounds.tolist(),
+            velocity_command_limit_source="composed G1 coordinator connection declaration",
             feedforward_effort_limits=effort_limits.tolist(),
             scenario=env.settings.scenario,
             refinement=self.config.refinement,
@@ -247,8 +250,15 @@ class ReachSubject(EvalSubject):
                 keypoints=keypoints if sparse else None,
             )
             inference_ms = (time.perf_counter() - started) * 1000
-            target_q, feedforward = bounded_pd_position(
-                command.q, command.kp, command.tau, limits, effort_limits
+            target_q, target_dq, feedforward = bounded_pd_command(
+                command.q,
+                command.dq,
+                command.kp,
+                command.kd,
+                command.tau,
+                limits,
+                plant.velocity_bounds,
+                effort_limits,
             )
             contacts = arm_contacts(model, data)
             contact_force = max((x["normal_force_n"] for x in contacts), default=0.0)
@@ -285,7 +295,8 @@ class ReachSubject(EvalSubject):
                 "reference_mode": sparse.mode if sparse else "dense_prepare",
                 "target": target_q.tolist(),
                 "raw_target": command.q.tolist(),
-                "velocity_target": command.dq.tolist(),
+                "velocity_target": target_dq.tolist(),
+                "raw_velocity_target": command.dq.tolist(),
                 "feedforward_effort": feedforward.tolist(),
                 "raw_feedforward_effort": command.tau.tolist(),
                 "kp": command.kp.tolist(),
@@ -383,7 +394,7 @@ class ReachSubject(EvalSubject):
                         "main",
                         JOINT_NAMES,
                         position=tuple(target_q),
-                        velocity=tuple(command.dq),
+                        velocity=tuple(target_dq),
                         effort=tuple(feedforward),
                         kp=tuple(command.kp),
                         kd=tuple(command.kd),

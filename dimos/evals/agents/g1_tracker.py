@@ -62,7 +62,7 @@ from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.robot.unitree.g1.policy_commands import bounded_pd_position
+from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
 from dimos.sim2.sim import JointCommand
 
@@ -505,10 +505,17 @@ class TrackerSubject(EvalSubject):
                 return command
             if effort_bounds is None:
                 return replace(command, q=np.clip(command.q, *bounds.T))
-            target, effort = bounded_pd_position(
-                command.q, command.kp, command.tau, bounds, effort_bounds
+            target, velocity, effort = bounded_pd_command(
+                command.q,
+                command.dq,
+                command.kp,
+                command.kd,
+                command.tau,
+                bounds,
+                env.velocity_bounds,
+                effort_bounds,
             )
-            return replace(command, q=target, tau=effort)
+            return replace(command, q=target, dq=velocity, tau=effort)
 
         steps = round(0.02 / model.opt.timestep)
         if not np.isclose(steps * model.opt.timestep, 0.02):
@@ -545,6 +552,9 @@ class TrackerSubject(EvalSubject):
             )
             manifest["arm_contact_limit_n"] = self.config.arm_contact_limit_n
             manifest["joint_target_limits"] = self.config.joint_target_limits
+            manifest["pd_encoding"] = (
+                "bounded_position_velocity_effort_v2" if effort_bounds is not None else None
+            )
             manifest["walk_transition"] = walk_manifest
             manifest["track"] = (
                 f"matched robot-motion fidelity with {self.config.reference_mode} input; "
@@ -647,6 +657,7 @@ class TrackerSubject(EvalSubject):
                 else:
                     command = owner.step(frame, state, sampled_root)
                 raw_target = command.q.copy()
+                raw_velocity, raw_effort = command.dq.copy(), command.tau.copy()
                 try:
                     command = encode(command)
                 except ValueError as error:
@@ -658,6 +669,9 @@ class TrackerSubject(EvalSubject):
                         "dq": state.dq.tolist(),
                         "raw_target": command.q.tolist(),
                         "kp": command.kp.tolist(),
+                        "kd": command.kd.tolist(),
+                        "velocity_target": command.dq.tolist(),
+                        "velocity_command_bounds": env.velocity_bounds.tolist(),
                         "feedforward_effort": command.tau.tolist(),
                     }
                     if bounds is not None and effort_bounds is not None:
@@ -758,6 +772,8 @@ class TrackerSubject(EvalSubject):
                     "raw_target": raw_target.tolist(),
                     "clipped_joints": np.flatnonzero(command.q != raw_target).tolist(),
                     "target_velocity": command.dq.tolist(),
+                    "raw_target_velocity": raw_velocity.tolist(),
+                    "raw_feedforward_effort": raw_effort.tolist(),
                     "feedforward_effort": command.tau.tolist(),
                     "active_policy": self.config.handover_to
                     if owner is candidate

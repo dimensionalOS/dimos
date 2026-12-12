@@ -66,7 +66,7 @@ from dimos.robot.unitree.g1.control_safety import (
     G1ControlError,
     check_joint_velocities,
 )
-from dimos.robot.unitree.g1.policy_commands import bounded_pd_position
+from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
@@ -172,6 +172,10 @@ class G1HolosomaTask(BaseControlTask):
         if any(b.lo is None or b.hi is None for b in efforts):
             raise ValueError("G1 learned PD commands require bounded feed-forward effort")
         self.effort_bounds = np.array([[b.lo, b.hi] for b in efforts], dtype=np.float64)
+        velocities = [connection.command_limit(name, Interface.VELOCITY) for name in G1_JOINT_NAMES]
+        if any(b.lo is None or b.hi is None for b in velocities):
+            raise ValueError("G1 learned PD commands require bounded velocity targets")
+        self.velocity_bounds = np.array([[b.lo, b.hi] for b in velocities], dtype=np.float64)
         self.position_bounds = np.column_stack((self.lower, self.upper))
 
     @property
@@ -871,15 +875,30 @@ class G1HolosomaTask(BaseControlTask):
                 if not self.connection.ready_for_control():
                     raise G1ControlError("G1 feedback expired during inference")
                 if policy_output:
-                    native_target, native_effort = target, efforts
-                    target, efforts = bounded_pd_position(
-                        target, kp, efforts, self.position_bounds, self.effort_bounds
+                    native_target, native_velocity, native_effort = target, velocities, efforts
+                    target, velocities, efforts = bounded_pd_command(
+                        target,
+                        velocities,
+                        kp,
+                        kd,
+                        efforts,
+                        self.position_bounds,
+                        self.velocity_bounds,
+                        self.effort_bounds,
                     )
                     self.pd_reparameterization = {
                         "joints": [
-                            G1_JOINT_NAMES[i] for i in np.flatnonzero(target != native_target)
+                            G1_JOINT_NAMES[i]
+                            for i in np.flatnonzero(
+                                (target != native_target)
+                                | (velocities != native_velocity)
+                                | (efforts != native_effort)
+                            )
                         ],
                         "max_added_feedforward_nm": float(np.max(np.abs(efforts - native_effort))),
+                        "max_velocity_target_change_rad_s": float(
+                            np.max(np.abs(velocities - native_velocity))
+                        ),
                     }
                 else:
                     target = np.clip(

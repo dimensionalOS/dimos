@@ -150,12 +150,17 @@ def test_holosoma_history_matches_the_complete_published_motor_command(coordinat
 
 
 @pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
-def test_policy_pd_setpoint_conversion_preserves_published_torque_and_history(coordinator, mocker):
+@pytest.mark.parametrize(
+    "offset, expected_effort, expected_velocity", [(0.2, -1.9, 0.0), (4.0, -35.0, -9.8)]
+)
+def test_policy_pd_setpoint_conversion_preserves_published_torque_and_history(
+    coordinator, mocker, offset, expected_effort, expected_velocity
+):
     c, sent, clock, tracker, q = coordinator
     task = c._tasks["holosoma"]
     index = JOINT_NAMES.index("waist_pitch_joint")
     raw = q.copy()
-    raw[index] = task.lower[index] - 0.2
+    raw[index] = task.lower[index] - offset
     command = MotorTargets(raw, np.zeros(29), np.full(29, 0.1), np.full(29, 10.0), np.full(29, 0.5))
     mocker.patch.object(tracker, "step", return_value=command)
     clock.return_value += 0.02
@@ -164,18 +169,27 @@ def test_policy_pd_setpoint_conversion_preserves_published_torque_and_history(co
 
     published = sent[-1]
     assert published.q[index] == pytest.approx(task.lower[index])
-    assert published.tau[index] == pytest.approx(-1.9)
+    assert published.tau[index] == pytest.approx(expected_effort)
+    assert published.dq[index] == pytest.approx(expected_velocity)
     np.testing.assert_allclose(
-        np.array(published.kp) * (np.array(published.q) - q) + published.tau,
-        command.kp * (command.q - q) + command.tau,
+        np.array(published.kp) * (np.array(published.q) - q)
+        + np.array(published.kd) * published.dq
+        + published.tau,
+        command.kp * (command.q - q) + command.kd * command.dq + command.tau,
         atol=1e-14,
     )
     status = c.task_invoke("holosoma", "status")
     assert status["fault_reason"] is None
     assert status["pd_reparameterization"]["joints"] == [G1_JOINT_NAMES[index]]
-    assert status["pd_reparameterization"]["max_added_feedforward_nm"] == pytest.approx(2.0)
+    assert status["pd_reparameterization"]["max_added_feedforward_nm"] == pytest.approx(
+        abs(expected_effort - 0.1)
+    )
+    assert status["pd_reparameterization"]["max_velocity_target_change_rad_s"] == pytest.approx(
+        abs(expected_velocity)
+    )
     history = c.control_history.recent(1, clock.return_value)[0]
     assert history.target == tuple(published.q)
+    assert history.target_velocity == tuple(published.dq)
     assert history.feedforward == tuple(published.tau)
 
 
@@ -195,7 +209,7 @@ def test_unrepresentable_pd_effort_latches_fault_before_any_motor_write(coordina
     c._tick_loop._tick()
     assert len(sent) == before
     status = c.task_invoke("holosoma", "status")
-    assert "feed-forward effort exceeds" in status["fault_reason"]
+    assert "effort/velocity command limits" in status["fault_reason"]
     assert status["control_state"] == "fault"
     clock.return_value += 0.02
     feedback(c, q, stamp=1.04)

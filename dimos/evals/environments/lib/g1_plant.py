@@ -23,11 +23,15 @@ import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.control.contract.keys import Interface
+from dimos.control.contract.limits import limits as command_limits
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 from dimos.robot.unitree.g1.body_sim import G1BodySim
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.names import resolve
 from dimos.sim2.sim import JointCommand, SimulatedRobotSpec, compose_usds, meeting
@@ -245,6 +249,7 @@ class G1Plant:
     joint_v: NDArray[np.int32]
     body_ids: tuple[int, ...]
     scene_sha256: str
+    velocity_bounds: NDArray[np.float64]
 
 
 def apartment_plant(
@@ -279,10 +284,22 @@ def apartment_plant(
     body_names = [model.body(i).name for i in range(model.nbody)]
     body_ids = tuple(model.body(resolve(body_names, f"main/{name}")).id for name in KEYPOINT_NAMES)
     joints = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
+    coordinator = next(
+        atom for atom in blueprint.blueprints if issubclass(atom.module, G1MotorCoordinator)
+    )
+    declaration = next(
+        config for config in coordinator.kwargs["connections"] if config.source == "g1"
+    )
+    contract = command_limits(declaration)
+    velocities = [contract[f"{name}/{Interface.VELOCITY}"] for name in G1_JOINT_NAMES]
+    if any(bound.lo is None or bound.hi is None for bound in velocities):
+        raise ValueError("G1 evaluation requires declared velocity command limits")
+    velocity_bounds = np.array([[bound.lo, bound.hi] for bound in velocities], dtype=np.float64)
     return G1Plant(
         backend,
         model.jnt_qposadr[joints],
         model.jnt_dofadr[joints],
         body_ids,
         hashlib.sha256(world.usd.encode()).hexdigest(),
+        velocity_bounds,
     )

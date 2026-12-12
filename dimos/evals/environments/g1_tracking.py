@@ -297,6 +297,7 @@ class TrackingRun(RunningEnvironment):
     joint_q: NDArray[np.int32]
     joint_v: NDArray[np.int32]
     body_ids: tuple[int, ...]
+    velocity_bounds: NDArray[np.float64]
     gripper_commands: tuple[JointCommand, ...] = ()
 
 
@@ -379,6 +380,8 @@ class TrackingEnvironment(Environment):
                 or "null"
             ),
             "physics_dt": float(model.opt.timestep),
+            "velocity_command_limit_source": "composed G1 coordinator connection declaration",
+            "velocity_command_bounds": plant.velocity_bounds.tolist(),
             "policy_dt": 0.02,
             "initial_qpos": data.qpos.tolist(),
             "initial_qvel": data.qvel.tolist(),
@@ -416,6 +419,7 @@ class TrackingEnvironment(Environment):
             joint_q=joint_q,
             joint_v=joint_v,
             body_ids=body_ids,
+            velocity_bounds=plant.velocity_bounds,
             gripper_commands=grippers,
         )
 

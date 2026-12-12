@@ -234,6 +234,7 @@ def test_subject_scores_measured_endpoint_and_settling_at_the_physics_boundary(
             joint_q=model.jnt_qposadr,
             joint_v=model.jnt_dofadr,
             body_ids=bodies,
+            velocity_bounds=np.tile([-30.0, 30.0], (29, 1)),
         )
         TrackerSubject().run("physical arrival", env, tmp_path, timeout_s=10)
         rows = [entry.data for entry in store.streams["tracking"]]
@@ -405,8 +406,8 @@ def test_invalid_transfer_is_rejected_before_loading_models(options, reason):
 )
 @pytest.mark.parametrize("limit,force,advances", [(1.0, 1.01, 0), (1.0, 1.0, 2), (None, 1.01, 2)])
 @pytest.mark.parametrize(
-    "target_limits,expected_target,expected_effort",
-    [("native", 2.0, 0.0), ("plant", 1.0, 0.0), ("preserve_pd", 1.0, 2.0)],
+    "target_limits,expected_target,expected_effort,expected_velocity",
+    [("native", 2.0, 0.0, 0.0), ("plant", 1.0, 0.0, 0.0), ("preserve_pd", 1.0, 10.0, 5.0)],
 )
 def test_contact_cutoff_and_joint_limits_control_actual_motor_writes(
     tmp_path,
@@ -419,6 +420,7 @@ def test_contact_cutoff_and_joint_limits_control_actual_motor_writes(
     target_limits,
     expected_target,
     expected_effort,
+    expected_velocity,
 ):
     model = transfer_plant
     model.body_pos[1:, 2] = 0.8
@@ -436,7 +438,7 @@ def test_contact_cutoff_and_joint_limits_control_actual_motor_writes(
         KEYPOINT_NAMES,
     )
     command = MotorTargets(
-        np.full(29, 2.0), np.zeros(29), np.zeros(29), np.full(29, 2.0), np.zeros(29)
+        np.full(29, 2.0), np.zeros(29), np.zeros(29), np.full(29, 20.0), np.full(29, 2.0)
     )
     policy = Policy(mocker.Mock(return_value=command), mocker.Mock(), {})
     mocker.patch.object(g1_tracker, "load_policy", return_value=policy)
@@ -456,6 +458,7 @@ def test_contact_cutoff_and_joint_limits_control_actual_motor_writes(
             joint_q=model.jnt_qposadr,
             joint_v=model.jnt_dofadr,
             body_ids=bodies,
+            velocity_bounds=np.tile([-30.0, 30.0], (29, 1)),
         )
         TrackerSubject(
             policy=policy_name, arm_contact_limit_n=limit, joint_target_limits=target_limits
@@ -469,6 +472,10 @@ def test_contact_cutoff_and_joint_limits_control_actual_motor_writes(
     assert [call.args[1][0].effort for call in backend.advance.call_args_list] == [
         (expected_effort,) * 29
     ] * advances
+    assert [call.args[1][0].velocity for call in backend.advance.call_args_list] == [
+        (expected_velocity,) * 29
+    ] * advances
+    assert rows[-1]["target_velocity"] == [expected_velocity] * 29
     assert metrics["failure"] == ("arm contact cutoff" if advances == 0 else None)
     assert metrics["arm_contact_limit_n"] == limit
     assert rows[-1]["arm_contact_force_n"] == force

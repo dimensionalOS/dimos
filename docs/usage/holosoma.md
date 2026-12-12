@@ -180,13 +180,18 @@ from the current USD model, and contact/attachment differences still need evalua
 
 The task uses each checkpoint's own gains in motor commands. Learned position
 setpoints outside a declared joint range are represented by a bounded setpoint
-and equivalent feed-forward effort: `tau += kp * (q_raw - q_bounded)`. This
-preserves the requested PD torque without changing gains or physical limits.
-Effort bounds come from the same connection contract that validates outgoing
-commands; an unrepresentable result latches a fault before publication. Status
-reports adjusted joints and maximum added effort under `pd_reparameterization`.
+and equivalent feed-forward effort: `tau += kp * (q_raw - q_bounded)`. If that
+field overflows, the adapter uses the remaining velocity-target range to carry
+the excess through `kd * dq_target`. It preserves
+`kp*q_target + kd*dq_target + tau`, so the PD torque law is unchanged at every
+measured position and velocity. Gains and physical limits are unchanged.
+Effort and velocity bounds come from the same connection contract that validates
+outgoing commands; a command that cannot fit at the clipped position latches a
+fault before publication. Status reports adjusted joints, maximum added effort
+and velocity-target change under `pd_reparameterization`.
 Startup ramps and dry-run holds retain their existing behavior. Coordinator
-regressions cover all three Holosoma variants, published history and rejection;
+regressions cover all three Holosoma variants, published history and rejection.
+Simulator actuator tests cover force equivalence and total force saturation;
 this does not establish hardware or headset acceptance.
 
 By default Global
@@ -361,10 +366,10 @@ actuator torque or an observed fall.
 
 Mocap dense baseline rejects waist-pitch encoding at frame 58, before root-error
 onset; the cohort was stopped. A separate sparse baseline rejects at frame 248.
-Mocap root-error qualification is therefore incomplete. The existing encoder
-uses only position and feed-forward fields for redistribution; an offline
-algebra check found that the rejected commands can fit the declared velocity
-field too, preserving the full PD equation and unchanged gains. That candidate
-requires implementation and actuator/dynamics validation before any stability
-or fallback claim. The machine-readable [checkpoint results and model hashes](/docs/benchmarks/g1-root-errors-20261212.json)
-preserve the failed cases and this distinction.
+Mocap root-error qualification is therefore incomplete. This historical cohort
+used only position and feed-forward fields for redistribution. The adapter now
+also uses the declared velocity-target field, with unit, coordinator publication
+and simulator actuator-force regressions. Dynamics reruns are required before
+any stability or fallback claim. The machine-readable
+[checkpoint results and model hashes](/docs/benchmarks/g1-root-errors-20261212.json)
+preserve the failed cases under the earlier encoder.
