@@ -54,3 +54,5 @@ def test_new_frame_preserves_untouched_columns(grid, expected):
 
     points = grid.get_global_pointcloud2().points_f32()
     assert {tuple(point) for point in points} == expected
+    # Each keyframe keeps its grid. A message alone should retain only one cloud.
+    assert not hasattr(grid, "_cached_get_global_pointcloud")
