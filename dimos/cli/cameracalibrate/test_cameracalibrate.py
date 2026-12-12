@@ -350,6 +350,27 @@ def test_cli_folder_writes_explicit_yaml_and_preview(tmp_path: Path) -> None:
     assert cv2.imread(str(preview)) is not None
 
 
+def test_cli_skipped_preview_only_reports_yaml(calibration_cli, tmp_path):
+    cli_app, args = calibration_cli
+    images = tmp_path / "images"
+    images.mkdir()
+    frames, _ = _synthetic_calibration_frames(cols=8, rows=6)
+    for i, frame in enumerate(frames):
+        assert cv2.imwrite(str(images / f"{i:02d}.png"), frame)
+    out = tmp_path / "camera_info.yaml"
+    preview = tmp_path / "preview.png"
+    preview.mkdir()
+
+    source = [*args, "--source", "folder", "--images", str(images)]
+    with pytest.warns(UserWarning, match="Preview PNG skipped"):
+        result = CliRunner().invoke(cli_app, [*source, "--out", str(out), str(preview)])
+
+    assert result.exit_code == 0, result.output
+    assert out.is_file()
+    assert "Wrote camera info YAML" in result.output
+    assert "Wrote preview overlay PNG" not in result.output
+
+
 def test_cli_folder_writes_no_outputs_when_paths_are_omitted(tmp_path: Path) -> None:
     cols, rows = 9, 6
     frames, _K_true = _synthetic_calibration_frames(cols=cols, rows=rows)
