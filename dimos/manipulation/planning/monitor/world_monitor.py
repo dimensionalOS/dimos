@@ -129,9 +129,14 @@ class WorldMonitor:
     # Obstacle Management
 
     def get_obstacles(self) -> list[Obstacle]:
-        """Return every obstacle the backend holds, as it was handed over."""
+        """Return a snapshot of all obstacles at their current poses."""
         with self._lock:
-            return deepcopy(list(self._obstacles.values()))
+            obstacles = deepcopy(self._obstacles)
+            for name in self._attached:
+                pose = self._backend.get_obstacle_pose(name)
+                assert pose is not None
+                obstacles[name].pose = pose
+            return list(obstacles.values())
 
     def add_obstacle(self, obstacle: Obstacle) -> str:
         """Add an obstacle and show it; return its name, or "" if that name is taken.

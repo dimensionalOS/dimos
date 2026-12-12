@@ -217,8 +217,10 @@ def test_world_monitor_draws_a_carried_obstacle_where_the_robot_has_it() -> None
 
     assert monitor.attach_obstacle("held", "ee")
     backend.link_poses["ee"] = PoseStamped(position=Vector3(0.3, 0, 0))
+    assert monitor.get_obstacles()[0].pose.position.x == 1.3
     monitor.update_visualization_state()
     backend.link_poses["ee"] = PoseStamped(position=Vector3(0.5, 0, 0))
+    assert monitor.get_obstacles()[0].pose.position.x == 1.5
     monitor.update_visualization_state()
     # The box sat 1 m ahead of the link when it was attached.
     assert drawn() == [("held", 1.3), ("held", 1.5)]
