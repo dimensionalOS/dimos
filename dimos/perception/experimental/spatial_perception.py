@@ -207,7 +207,9 @@ class SpatialMemory(Module):
         if tf is None:
             return
 
-        if self._latest_video_frame is None:
+        # A new camera frame can arrive while the embedding is computed.
+        frame = self._latest_video_frame
+        if frame is None:
             return
 
         # Create Pose object with position and orientation
@@ -238,7 +240,7 @@ class SpatialMemory(Module):
             current_time = time.time()
 
             # Get embedding for the frame
-            frame_embedding = self.embedding_provider.get_embedding(self._latest_video_frame)
+            frame_embedding = self.embedding_provider.get_embedding(frame)
 
             frame_id = f"frame_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
             # Get euler angles from quaternion orientation for metadata
@@ -259,7 +261,7 @@ class SpatialMemory(Module):
             # Store in vector database
             self.vector_db.add_image_vector(
                 vector_id=frame_id,
-                image=self._latest_video_frame,
+                image=frame,
                 embedding=frame_embedding,
                 metadata=metadata,
             )

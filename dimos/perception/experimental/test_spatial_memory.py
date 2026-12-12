@@ -19,8 +19,10 @@ import tempfile
 import cv2
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 from reactivex import from_iterable, of, operators as ops
 
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.perception.experimental.spatial_perception import SpatialMemory
 from dimos.utils.data import get_data
@@ -151,3 +153,25 @@ class TestSpatialMemory:
         assert errors == []
         assert [r["position"] for r in results] == [(1001, 0, 0)]
         assert spatial_memory.stored_frame_count == stored_before + 1
+
+
+def test_periodic_storage_keeps_the_frame_that_was_embedded(mocker: MockerFixture) -> None:
+    memory = mocker.Mock()
+    memory.tfbuffer.get.return_value = Transform.identity()
+    memory.last_position = memory.last_record_time = memory._visual_memory = None
+    memory.frame_count = memory.stored_frame_count = 0
+    first = np.zeros((32, 32, 3), dtype=np.uint8)
+    second = np.full_like(first, 255)
+    memory._latest_video_frame = first
+
+    def embed(frame: np.ndarray) -> np.ndarray:
+        memory._latest_video_frame = second
+        return np.array(frame[0, 0])
+
+    memory.embedding_provider.get_embedding.side_effect = embed
+    SpatialMemory._process_frame(memory)
+
+    stored = memory.vector_db.add_image_vector.call_args.kwargs
+    np.testing.assert_array_equal(stored["image"], first)
+    np.testing.assert_array_equal(stored["embedding"], first[0, 0])
+    assert memory._latest_video_frame is second
