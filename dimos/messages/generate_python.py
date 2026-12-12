@@ -265,12 +265,23 @@ def emit(struct: Struct) -> str:
             return "[]"
         return f"[ {initializer(member, dim + 1)} for dim{dim} in range({dimension.size}) ]"
 
-    arguments = "".join(f", {m.name}={initializer(m, 0)}" for m in struct.members)
+    # Nested messages and lists must be constructed per instance, not at import time.
+    mutable = {
+        m.name
+        for m in struct.members
+        if m.type not in PRIMITIVES or (m.dimensions and m.type != "byte")
+    }
+    arguments = "".join(
+        f", {m.name}={'None' if m.name in mutable else initializer(m, 0)}" for m in struct.members
+    )
     out(1, f"def __init__(self{arguments}):")
     for member in struct.members:
         suffix = "".join(f"[{d.size}]" for d in member.dimensions)
         out(2, f"# LCM Type: {member.type}{suffix}")
-        out(2, f"self.{member.name} = {member.name}")
+        value = member.name
+        if value in mutable:
+            value = f"{initializer(member, 0)} if {value} is None else {value}"
+        out(2, f"self.{member.name} = {value}")
     if not struct.members:
         out(2, "pass")
     out(0)
@@ -392,7 +403,11 @@ def emit(struct: Struct) -> str:
 
     out(1, "@classmethod")
     out(1, "def _decode_one(cls, buf):")
-    out(2, "self = cls()")
+    # Decode fills every field. Avoid building throwaway defaults, but keep subclass setup.
+    if mutable:
+        out(2, f"self = cls.__new__(cls) if cls is {struct.name} else cls()")
+    else:
+        out(2, "self = cls()")
     for member in struct.members:
         if not member.dimensions:
             if member.type in STRUCT_FORMAT and member.type != "boolean":
