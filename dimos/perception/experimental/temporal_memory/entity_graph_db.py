@@ -336,7 +336,8 @@ class EntityGraphDB:
         if entity_a_id > entity_b_id:
             entity_a_id, entity_b_id = entity_b_id, entity_a_id
         cursor.execute(
-            "SELECT * FROM distances WHERE entity_a_id = ? AND entity_b_id = ? ORDER BY timestamp_s DESC LIMIT 1",
+            "SELECT * FROM distances WHERE entity_a_id = ? AND entity_b_id = ? "
+            "ORDER BY timestamp_s DESC, id DESC LIMIT 1",
             (entity_a_id, entity_b_id),
         )
         row = cursor.fetchone()
@@ -358,7 +359,8 @@ class EntityGraphDB:
         if entity_a_id > entity_b_id:
             entity_a_id, entity_b_id = entity_b_id, entity_a_id
         cursor.execute(
-            "SELECT * FROM distances WHERE entity_a_id = ? AND entity_b_id = ? ORDER BY timestamp_s DESC",
+            "SELECT * FROM distances WHERE entity_a_id = ? AND entity_b_id = ? "
+            "ORDER BY timestamp_s DESC, id DESC",
             (entity_a_id, entity_b_id),
         )
         return [
@@ -392,10 +394,10 @@ class EntityGraphDB:
                 WHERE (d.entity_a_id = ? OR d.entity_b_id = ?)
                   AND d.distance_meters IS NOT NULL
                   AND d.distance_meters <= ?
-                  AND d.id IN (
-                      SELECT MAX(id) FROM distances
-                      WHERE (entity_a_id = d.entity_a_id AND entity_b_id = d.entity_b_id)
-                      GROUP BY entity_a_id, entity_b_id
+                  AND d.id = (
+                      SELECT id FROM distances
+                      WHERE entity_a_id = d.entity_a_id AND entity_b_id = d.entity_b_id
+                      ORDER BY timestamp_s DESC, id DESC LIMIT 1
                   )
                 ORDER BY d.distance_meters ASC
             """

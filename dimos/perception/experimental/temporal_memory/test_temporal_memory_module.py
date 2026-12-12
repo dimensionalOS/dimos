@@ -255,6 +255,18 @@ class TestEntityGraphDB:
         dist2 = db.get_distance("E2", "E1")
         assert dist2 is not None
 
+        # An older window can finish estimating the same pair later.
+        db.add_distance("E2", "E1", 0.5, "near", 0.9, 0.5, "vlm")
+        assert db.get_nearby_entities("E1", 1.0) == []
+        assert db.get_nearby_entities("E2", 2.0)[0]["distance_meters"] == 2.0
+        assert len(db.get_nearby_entities("E1", 1.0, latest_only=False)) == 1
+
+        # At the same timestamp the last estimate wins for every read.
+        db.add_distance("E1", "E2", 0.8, "near", 0.9, 1.0, "vlm")
+        assert db.get_nearby_entities("E1", 1.0)[0]["distance_meters"] == 0.8
+        assert db.get_distance("E1", "E2") == db.get_distance_history("E1", "E2")[0]
+        assert db.get_distance_history("E1", "E2")[0]["distance_meters"] == 0.8
+
     def test_no_semantic_relations_table(self, db: EntityGraphDB) -> None:
         """semantic_relations table should NOT exist after init."""
         conn = db._get_connection()
