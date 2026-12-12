@@ -23,9 +23,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import functools
+import math
 from pathlib import Path
 import time
 from typing import Any
+from unittest.mock import Mock, patch
 
 from pydantic import ValidationError
 import pytest
@@ -185,7 +187,12 @@ class Rig:
         """Send joint targets in rad on ``position_command``, e.g. ``move(joint1=0.2)``."""
         names = [f"arm/{joint}" for joint in positions]
         msg = JointState(name=names, position=list(positions.values()))
-        self.ports["position_command"].publish(msg)
+        # Send the target at the latest sample's time, even if the reader thread was delayed.
+        assert math.isfinite(self.module._measured_at)
+        clock = Mock(wraps=time)
+        clock.monotonic.return_value = self.module._measured_at
+        with patch.object(connection, "time", clock):
+            self.ports["position_command"].publish(msg)
 
     def jog(self, **speeds: float) -> None:
         """Send joint speeds in rad/s on ``velocity_command``, e.g. ``jog(joint1=0.5)``."""
