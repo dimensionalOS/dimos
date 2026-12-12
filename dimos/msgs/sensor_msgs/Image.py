@@ -539,7 +539,12 @@ class Image(Timestamped):
             return cls.lcm_jpeg_decode(data, **kwargs)
 
         fmt, dtype, channels = _parse_lcm_encoding(msg.encoding)
-        arr: np.ndarray[Any, Any] = np.frombuffer(msg.data, dtype=dtype)
+        row_bytes = msg.width * channels * np.dtype(dtype).itemsize
+        if msg.step > row_bytes:
+            rows = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
+            arr: np.ndarray[Any, Any] = rows[:, :row_bytes].view(dtype)
+        else:
+            arr = np.frombuffer(msg.data, dtype=dtype)
         if channels == 1:
             arr = arr.reshape((msg.height, msg.width))
         else:
