@@ -373,6 +373,8 @@ def run(
         if daemon:
             typer.echo("Error: a hosted blueprint runs in the foreground", err=True)
             raise typer.Exit(2)
+        # The root's own sessions take the blueprint's globals (zenoh_shm, ...) like each fragment.
+        global_config.update(**parsed_config.global_config_values())
         _run_hosted(
             blueprint,
             entry,

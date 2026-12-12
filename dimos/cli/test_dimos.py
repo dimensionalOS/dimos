@@ -40,6 +40,7 @@ from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 import dimos.core.run_registry as run_registry
 from dimos.manipulation.manipulation_module import ManipulationModule
+from dimos.protocol.service.zenohservice import ZenohSessionPool
 from dimos.robot import external_blueprints as external
 import dimos.robot.get_all_blueprints as get_all_blueprints
 from dimos.robot.get_all_blueprints import get_by_name_or_exit
@@ -735,6 +736,32 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     assert result.exit_code == 1, result.output
     assert "Waiting for Hosts..." in result.output
     assert "Error: no live Host named or identified by 'robot-host'" in result.output
+
+
+def test_hosted_run_root_session_takes_the_blueprints_zenoh_settings(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint()
+        .hosted(host="robot-host")
+        .global_config(zenoh_shm=False),
+    )
+    mocker.patch("dimos.hosted.machine.local_host", return_value=None)
+    mocker.patch("signal.signal")
+    opened: list[Any] = []
+
+    def acquire(config: Any) -> None:
+        opened.append(config)
+        raise RuntimeError("no router in this test")
+
+    mocker.patch.object(ZenohSessionPool, "acquire", side_effect=acquire)
+
+    result = CliRunner().invoke(main, ["--zenoh-connect", "tcp/127.0.0.1:7447", "run", "alpha"])
+
+    assert result.exit_code == 1, result.output
+    assert [config.shm for config in opened] == [False]
 
 
 @pytest.mark.parametrize(
