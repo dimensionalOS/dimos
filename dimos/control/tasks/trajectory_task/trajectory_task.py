@@ -206,7 +206,6 @@ class JointTrajectoryTask(BaseControlTask):
         self._stream_deadlines: dict[str, float] = {}
         self._start_time: float = 0.0
         self._pending_start: bool = False  # Defer start time to first compute()
-        self._last_duration: float = 0.0
         self._last_elapsed: float = 0.0
         # While set, trajectories are refused. Set and cleared by set_estop.
         self._estopped = False
@@ -283,7 +282,15 @@ class JointTrajectoryTask(BaseControlTask):
 
         output_names = [name for name in self._joint_names_list if name in self._motions]
         all_complete = bool(self._motions)
+        self._last_elapsed = 0.0  # Match get_status over the runs active on this tick.
         for joint_name, (run, index) in list(self._motions.items()):
+            if run.start_time is None:
+                run.start_time = state.t_now
+                if run.trajectory is self._trajectory:
+                    self._start_time = state.t_now
+                    self._pending_start = False
+            elapsed = max(0.0, state.t_now - run.start_time)
+            self._last_elapsed = max(self._last_elapsed, elapsed)
             deadline = self._stream_deadlines.get(joint_name)
             if deadline is not None and state.t_now >= deadline:
                 # Hold the current reading, never the old jog's future target.
@@ -293,13 +300,6 @@ class JointTrajectoryTask(BaseControlTask):
                 del self._motions[joint_name]
                 del self._stream_deadlines[joint_name]
                 continue
-            if run.start_time is None:
-                run.start_time = state.t_now
-                if run.trajectory is self._trajectory:
-                    self._start_time = state.t_now
-                    self._pending_start = False
-            elapsed = max(0.0, state.t_now - run.start_time)
-            self._last_elapsed = max(self._last_elapsed, elapsed)
             desired = run.trajectory.sample(elapsed)[0][index]
             current = self._commanded_positions.get(joint_name)
             if current is None:
@@ -499,7 +499,6 @@ class JointTrajectoryTask(BaseControlTask):
             if len(trajectory.points) > 1 and joint_name not in self._commanded_positions:
                 self._commanded_positions[joint_name] = current_positions[joint_name]
         self._trajectory = trajectory
-        self._last_duration = trajectory.duration
         self._last_elapsed = 0.0
         self._pending_start = True  # Start time set on first compute()
         self._state = TrajectoryState.EXECUTING
@@ -601,7 +600,7 @@ class JointTrajectoryTask(BaseControlTask):
         return TrajectoryStatus(
             state=self._state,
             progress=1.0 if completed else 0.0,
-            time_elapsed=self._last_duration if completed else self._last_elapsed,
+            time_elapsed=self._last_elapsed,
             time_remaining=0.0,
         )
 

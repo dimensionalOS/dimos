@@ -718,7 +718,13 @@ class TestJointTrajectoryTask:
         assert after is not None
         assert after.positions == [pytest.approx(0.0), pytest.approx(-0.2)]
 
-    def test_partial_replacement_status_includes_untouched_joint_run(self):
+    @pytest.mark.parametrize(
+        ("duration", "progress", "remaining", "elapsed"),
+        [(1.0, 0.35, 6.5, 10.25), (8.0, 0.125, 7.0, 8.25)],
+    )
+    def test_partial_replacement_status_includes_untouched_joint_run(
+        self, duration, progress, remaining, elapsed
+    ):
         task = JointTrajectoryTask(
             JointTrajectoryTaskConfig(
                 joint_names=["arm/joint1", "arm/joint2"],
@@ -741,7 +747,7 @@ class TestJointTrajectoryTask:
             joint_names=["arm/joint1"],
             points=[
                 TrajectoryPoint(positions=[2.5], velocities=[0.0]),
-                TrajectoryPoint(positions=[3.5], velocities=[0.0], time_from_start=1.0),
+                TrajectoryPoint(positions=[3.5], velocities=[0.0], time_from_start=duration),
             ],
         )
 
@@ -758,9 +764,15 @@ class TestJointTrajectoryTask:
         status = task.get_status(13.5)
 
         assert status.state is TrajectoryState.EXECUTING
-        assert status.progress == pytest.approx(0.35)
+        assert status.progress == pytest.approx(progress)
         assert status.time_elapsed == pytest.approx(3.5)
-        assert status.time_remaining == pytest.approx(6.5)
+        assert status.time_remaining == pytest.approx(remaining)
+
+        task.compute(CoordinatorState(joints=state, t_now=20.25, dt=0.1))
+        task.compute(CoordinatorState(joints=state, t_now=20.75, dt=0.1))
+        terminal = task.get_status(21.0)
+        assert terminal.state is TrajectoryState.COMPLETED
+        assert terminal.time_elapsed == pytest.approx(elapsed)
 
     def test_cancel_trajectory(self, trajectory_task, simple_trajectory):
         trajectory_task.execute(simple_trajectory, trajectory_start_positions(simple_trajectory))
