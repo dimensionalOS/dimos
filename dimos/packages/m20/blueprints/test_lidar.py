@@ -18,6 +18,10 @@ M20's USD, whose mount frames are where the vendor puts each device."""
 import math
 
 import numpy as np
+import pytest
+
+# The M20 blueprint reads its mounts' frames from its USD.
+pytest.importorskip("pxr")
 
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig

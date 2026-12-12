@@ -590,7 +590,7 @@ robots:
       manufacturer: DeepRobotics
       dirs: [dimos/packages/m20]
       blueprints:
-        dimos-m20.m20:
+        m20:
           title: 'M20: navigation'
           description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 in office 555 instead (no robot needed).'
           recommended_config:

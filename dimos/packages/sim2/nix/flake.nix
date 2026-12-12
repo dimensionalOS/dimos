@@ -11,7 +11,7 @@
       let
         pkgs = import nixpkgs { inherit system; };
         # the version in the repo's .python-version, the one uv uses
-        python = pkgs."python${pkgs.lib.replaceStrings [ "." ] [ "" ] (pkgs.lib.trim (builtins.readFile ../../../.python-version))}";
+        python = pkgs."python${pkgs.lib.replaceStrings [ "." ] [ "" ] (pkgs.lib.trim (builtins.readFile ../../../../.python-version))}";
         # MuJoCo renders sensors offscreen through EGL on Linux; macOS uses its own OpenGL
         glLibs = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.libGL pkgs.libglvnd pkgs.mesa ];
       in

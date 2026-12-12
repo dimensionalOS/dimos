@@ -21,6 +21,9 @@ import typing
 
 import pytest
 
+# The M20 blueprint reads its mounts' frames from its USD.
+pytest.importorskip("pxr")
+
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
 from dimos.core.introspection.module.info import extract_rpc_info

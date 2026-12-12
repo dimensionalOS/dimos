@@ -43,6 +43,7 @@ SELF_HOSTED_BLUEPRINTS = frozenset(
         "hybrid-teleop-sim",
         "hybrid-teleop-sim-collect",
         "learning-collect-webxr-xarm7",
+        "m20",
         "openarm-planner-coordinator",
         "seeed-b601-dm-planner-coordinator",
         "teleop-hosted-go2-multicam",
