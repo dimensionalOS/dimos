@@ -17,6 +17,7 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from dimos.sim2.contacts import ContactSnapshot
+from dimos.simulation.scenes.kitchen_living.table import TableFixture
 
 
 class KitchenObject(BaseModel):
@@ -34,6 +35,7 @@ class KitchenObject(BaseModel):
     body_path: str = Field(min_length=1)
     size: tuple[float, float, float]
     snapshot: ContactSnapshot
+    table_fixture: TableFixture | None = None
 
     @field_validator("size")
     @classmethod

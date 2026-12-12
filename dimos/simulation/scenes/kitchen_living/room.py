@@ -16,6 +16,8 @@
 
 from collections.abc import AsyncIterator
 from functools import cached_property
+import hashlib
+from pathlib import Path
 from typing import Annotated, Literal, Self
 
 import numpy as np
@@ -31,6 +33,7 @@ from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
 from dimos.sim2.sim import WorldMirror
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, SMALL_SIZE, TableFixture
 from dimos.utils.data import LfsPath
 from dimos.utils.usd_utils.frames import usd_frame_pose
 from dimos.utils.usd_utils.pxr import Prim, layer_from, load_pxr
@@ -171,14 +174,122 @@ def scaled_totes(usd: UsdModel, scale: ToteScale) -> UsdModel:
     return UsdModel.from_layer(layer.ExportToString(), usd.source_path).with_hashes()
 
 
+def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
+    """Replace the authored furniture with a reviewed table, one tote and a floor.
+
+    Use the existing contact and mass assumptions. A common rigid translation
+    puts the initial tote at the task origin without warping the measurements.
+    The room's unused spawn frames remain for the declared sim2 mounts.
+    """
+    pxr = load_pxr()
+    layer = layer_from(pxr, usd.usd, "measured table", usd.asset_root)
+    stage = pxr.Usd.Stage.Open(layer)
+    root = stage.GetDefaultPrim()
+    signature = hashlib.sha256(layout.model_dump_json().encode()).hexdigest()
+    marker = root.GetAttribute("dimos:tableFixture")
+    if marker:
+        if marker.Get() != signature:
+            raise ValueError("Use the original room for a different table fixture")
+        return usd
+    root.CreateAttribute("dimos:tableFixture", pxr.Sdf.ValueTypeNames.String).Set(signature)
+    for rel in root.GetRelationships():
+        if rel.GetName().startswith("dimos:frame:"):
+            root.RemoveProperty(rel.GetName())
+    # Remove the baked apartment as well as collisions. Leaving the original
+    # imagery would show a different workspace than the physics engine sees.
+    for path, children in (
+        (
+            "",
+            {
+                "spawns",
+                "Materials",
+                "PhysicsMaterials",
+                "Lighting",
+                "Architecture",
+                "Furniture",
+                "tote_sand",
+            },
+        ),
+        ("/Architecture", {"floor"}),
+        ("/Furniture", {"SortingTable"}),
+    ):
+        for child in list(stage.GetPrimAtPath("/apartment" + path).GetChildren()):
+            if child.GetName() not in children:
+                stage.RemovePrim(child.GetPath())
+
+    # Keep only referenced artwork. Unused kitchen textures cost more
+    # to stream than the entire tabletop scene.
+    bound = {
+        target
+        for prim in stage.Traverse()
+        for target in prim.GetRelationship("material:binding").GetTargets()
+        if target
+    }
+    for shader in list(stage.GetPrimAtPath("/apartment/Materials").GetChildren()):
+        if shader.GetPath() not in bound:
+            stage.RemovePrim(shader.GetPath())
+
+    def box(
+        path: str,
+        center: tuple[float, float, float],
+        size: tuple[float, float, float],
+        color: tuple[float, float, float],
+    ) -> None:
+        prim = stage.GetPrimAtPath("/apartment/" + path)
+        if not prim:
+            raise ValueError(f"Missing template for {path}")
+        prim.GetAttribute("xformOp:translate").Set(pxr.Gf.Vec3d(*center))
+        collision = prim.GetChild("collision")
+        collision.GetAttribute("xformOp:scale").Set(pxr.Gf.Vec3f(*size))
+        visual = pxr.UsdGeom.Cube.Define(stage, str(prim.GetPath()) + "/visual")
+        visual.CreateSizeAttr(1.0)
+        visual.AddScaleOp().Set(pxr.Gf.Vec3f(*size))
+        visual.CreateDisplayColorAttr([pxr.Gf.Vec3f(*color)])
+
+    length, width, height = layout.table_m
+    cx, cy, _ = layout.top_center
+    box("Architecture/floor", (cx, cy, -0.055), (length + 5, width + 5, 0.11), (0.22, 0.25, 0.27))
+    prefix = "Furniture/SortingTable/"
+    thickness = 0.045
+    box(
+        prefix + "top",
+        (cx, cy, height - thickness / 2),
+        (length, width, thickness),
+        (0.64, 0.42, 0.23),
+    )
+    for index, (dx, dy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
+        leg_height = height - thickness
+        position = (cx + dx * (length / 2 - 0.09), cy + dy * (width / 2 - 0.09), leg_height / 2)
+        box(prefix + f"leg_{index}", position, (0.055, 0.055, leg_height), (0.11, 0.12, 0.14))
+    tote = stage.GetPrimAtPath("/apartment/tote_sand")
+    tote.GetAttribute("xformOp:translate").Set(pxr.Gf.Vec3d(*PICKUP_XY, height + 0.003))
+    pxr.UsdGeom.Xformable(tote).AddRotateZOp().Set(float(np.degrees(layout.yaw_rad)))
+    return UsdModel.from_layer(layer.ExportToString(), usd.source_path).with_hashes()
+
+
 class KitchenLivingConfig(SimSceneConfig):
     usd: UsdModel = Field(default_factory=lambda: scene_usd(SCENE))
     main_spawn: Literal["default", "tote_approach"] = "default"
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE
+    table_fixture: Path | None = None
+
+    @cached_property
+    def layout(self) -> TableFixture | None:
+        if self.table_fixture is None:
+            return None
+        return TableFixture.model_validate_json(self.table_fixture.read_bytes())
 
     @model_validator(mode="after")
     def place_main_spawn(self) -> Self:
         self.usd = scaled_totes(self.usd, self.tote_scale)
+        if self.layout is not None:
+            if self.main_spawn != "tote_approach" or not np.allclose(
+                np.array(self.tote_scale) * [0.4, 0.3, 0.2], SMALL_SIZE, atol=1e-6, rtol=0
+            ):
+                raise ValueError(
+                    "A reviewed table needs the tote approach spawn and small tote scale"
+                )
+            self.usd = measured_table(self.usd, self.layout)
         if self.main_spawn == "tote_approach":
             pxr = load_pxr()
             layer = layer_from(
@@ -240,5 +351,6 @@ class KitchenLiving(SimScene):
                     body_path=f"/apartment/{name}",
                     size=(0.4 * sx, 0.3 * sy, 0.2 * sz),
                     snapshot=snapshot,
+                    table_fixture=self.config.layout,
                 )
             )

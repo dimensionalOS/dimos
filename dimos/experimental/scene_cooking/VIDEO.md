@@ -81,3 +81,39 @@ scene author is responsible for defining its own axes, checking required
 geometry and choosing explicit collision and material assumptions.
 Only the prepared scene goes into a simulation. This procedure does not
 estimate object mass, friction or robot dynamics.
+
+## Tabletop rehearsal
+
+Name the four corners of a level work surface `near_left`, `near_right`,
+`far_right`, `far_left`, in that order while facing the table. Mark the
+outer upper corners of the tote rim `rim_a` to `rim_d` in the same order,
+and two separate table contacts with the floor as `foot_left` and
+`foot_right`. Reconstruct these points alongside the scale endpoints.
+The long axis of this tote faces the operator. Supply only a range that
+you actually inspected for the whole swept tote and grippers.
+
+```python
+from dimos.experimental.scene_cooking.tabletop import fit_table
+
+layout = fit_table(
+    folder / "survey.json",
+    clear_interval_m=(-0.15, 0.06),
+    review="Checked the front aisle, swept volume and support. Small proxy appropriate.",
+)
+(folder / "fixture.json").write_text(layout.model_dump_json(indent=2))
+```
+
+X points out of the near edge and Y to the right as seen by the operator.
+The interval is the lateral range of allowed object **centres** relative
+to the pickup. The loader translates the task to the existing simulation
+coordinates. It uses the estimated table dimensions, relative pickup and
+yaw. It retains the 300 × 200 × 150 mm tote template, a 0.85 kg mass,
+assumed floor, leg shapes, thickness and material parameters. The tabletop
+fit rejects mismatched sizes, excess sensitivity or a placement beyond the
+support. A successful fit does not qualify the robot's reach.
+
+Use the existing kitchen scene with the small tote scale, `tote_approach`
+spawn and `--kitchenliving.table-fixture=/absolute/path/to/fixture.json`.
+This replaces the rest of the apartment with the local proxy. Keep the
+original capture, sparse model, annotation and review together. The proxy
+is suitable for local simulation experiments only.

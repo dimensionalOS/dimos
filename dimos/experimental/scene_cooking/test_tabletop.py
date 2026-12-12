@@ -1,0 +1,88 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Check a metric scene without loading COLMAP or a simulator."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from dimos.experimental.scene_cooking.landmarks import Landmark, MetricSurvey
+from dimos.experimental.scene_cooking.tabletop import RIM, TABLE, fit_table
+from dimos.simulation.scenes.kitchen_living.table import TableFixture
+
+
+@pytest.fixture
+def fitted(tmp_path: Path) -> TableFixture:
+    points = {}
+    for names, x, y, depth, width, z in [
+        (TABLE, 0.0, 0.0, 1.4, 0.8, 0.708),
+        (RIM, 0.41, 0.1, 0.3, 0.2, 0.858),
+    ]:
+        corners = np.array([[1, -1], [1, 1], [-1, 1], [-1, -1]]) * [depth / 2, width / 2] + [x, y]
+        points.update({key: [a, b, z] for key, (a, b) in zip(names, corners, strict=True)})
+    points.update(foot_left=[0.6, -0.3, 0], foot_right=[0.6, 0.3, 0])
+    rotation = Rotation.from_euler("zyx", [0.4, 0.8, -1.2])
+    marks = {
+        key: Landmark(
+            position_m=(rotation.apply(p) + np.array([4.0, 3.0, -2.0])).tolist(),
+            max_reprojection_px=1,
+            max_parallax_deg=36,
+            leave_one_out_m=0.002,
+        )
+        for key, p in points.items()
+    }
+    snapshot = MetricSurvey(
+        camera_sha256="c" * 64,
+        review_sha256="a" * 64,
+        video_sha256="b" * 64,
+        metres_per_unit=1,
+        scale_sensitivity=0.01,
+        reference_errors_m=(0.001,),
+        landmarks=marks,
+    )
+    path = tmp_path / "survey.json"
+    path.write_text(snapshot.model_dump_json())
+    return fit_table(
+        path, clear_interval_m=(-0.15, 0.04), review="Clear front edge and approach checked"
+    )
+
+
+def test_arbitrary_camera_world_fits_the_same_table_and_tote(fitted: TableFixture) -> None:
+    np.testing.assert_allclose(fitted.table_m, [1.4, 0.8, 0.708])
+    np.testing.assert_allclose(fitted.rim_envelope_m, [0.30, 0.20, 0.15])
+    np.testing.assert_allclose(fitted.pickup_m, [0.41, 0.10])
+    np.testing.assert_allclose(fitted.top_center, [-0.88, -0.02, 0.708])
+    assert abs(fitted.yaw_rad) < 1e-8
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("scale_sensitivity", 0.035),
+        ("landmark_sensitivity_m", 0.02),
+        ("fit_error_m", 0.02),
+        ("clear_interval_m", (0.05, 0.12)),
+        ("clear_interval_m", (-0.15, 0.27)),
+        ("rim_envelope_m", (0.35, 0.25, 0.15)),
+        ("pickup_m", (0.63, 0.02)),
+    ],
+)
+def test_refuse_an_uncertain_or_overhanging_fixture(
+    fitted: TableFixture, field: str, bad: float | tuple[float, ...]
+) -> None:
+    with pytest.raises(ValueError):
+        TableFixture.model_validate({**fitted.model_dump(), field: bad})
