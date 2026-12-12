@@ -1,0 +1,7 @@
+{
+  "scope": "signed geometry contacts reconstructed at every recorded 50Hz state; not historical solved forces or continuous collision guarantee",
+  "samples": 2191,
+  "contacts": {},
+  "penetrating_contacts": 0,
+  "maximum_penetration_m": 0
+}

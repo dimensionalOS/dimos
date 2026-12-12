@@ -35,6 +35,11 @@ from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.names import resolve
 from dimos.sim2.sim import JointCommand, SimulatedRobotSpec, compose_usds, meeting
+from dimos.simulation.scenes.kitchen_living.room import (
+    ORIGINAL_TOTE_SCALE,
+    KitchenLiving,
+    ToteScale,
+)
 
 
 def arm_contacts(model: mujoco.MjModel, data: mujoco.MjData) -> list[dict[str, Any]]:
@@ -257,6 +262,7 @@ def apartment_plant(
     *,
     contact_rate_hz: float = 0.0,
     policy: Literal["holosoma_local", "humanoid_gpt"] = "holosoma_local",
+    tote_scale: ToteScale = ORIGINAL_TOTE_SCALE,
 ) -> G1Plant:
     """Compose declared hardware, including Dex/camera masses, without workers.
 
@@ -270,9 +276,11 @@ def apartment_plant(
     parts = []
     for atom in blueprint.blueprints:
         if issubclass(atom.module, HardwareModule):
-            overrides = (
+            overrides: dict[str, Any] = (
                 {"contact_rate_hz": contact_rate_hz} if issubclass(atom.module, G1BodySim) else {}
             )
+            if issubclass(atom.module, KitchenLiving):
+                overrides["tote_scale"] = tote_scale
             part = atom.module(**{**atom.kwargs, **overrides})
             resources.callback(part.stop)
             parts.append(part)

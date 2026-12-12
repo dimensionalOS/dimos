@@ -41,6 +41,7 @@ from dimos.evals.environments.lib.placement import PlacementLimits
 from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.simulation.scenes.kitchen_living.room import ORIGINAL_TOTE_SCALE, ToteScale
 
 PROTOCOL_PATH = Path(__file__).parents[1] / "suites" / "g1_tote_protocol.json"
 DESTINATION_OFFSET = (0.0, 0.16, 0.0)
@@ -79,6 +80,7 @@ def tote_limits(
 class ToteConfig(EnvironmentConfig):
     seed: int = Field(default=0, ge=0)
     protocol_path: Path = PROTOCOL_PATH
+    tote_scale: ToteScale = ORIGINAL_TOTE_SCALE
     output_root: Path = STATE_DIR / "evals" / "tote-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
 
@@ -100,9 +102,16 @@ class ToteEnvironment(Environment):
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> ToteRun:
         if modules or requires_mcp:
             raise ValueError("Tote trials do not expose live modules or MCP")
+        declared_scale = tuple(
+            protocol(self.config.protocol_path).get("tote_scale", ORIGINAL_TOTE_SCALE)
+        )
+        if self.config.tote_scale != declared_scale:
+            raise ValueError(
+                "Tote geometry differs from the protocol; declare a new geometry experiment"
+            )
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-tote-", dir=self.config.output_root))
-        plant = apartment_plant(self._resources)
+        plant = apartment_plant(self._resources, tote_scale=self.config.tote_scale)
         model_path = directory / "plant.mjb"
         model_hash = save_model_snapshot(
             plant.backend.model, model_path, self.config.output_root / "models"
@@ -192,10 +201,12 @@ def grade_tote_workflow(outcome: Outcome) -> float:
             minimum_swing_seconds=gait_limits["minimum_swing_seconds"],
             minimum_clearance=gait_limits["minimum_clearance_m"],
         )
-    return min(
-        1.0,
-        min(gait.loaded_steps) / gait_limits["minimum_loaded_steps_per_foot"],
-        gait_limits["maximum_loaded_seconds"] / max(gait.loaded_seconds, 1e-9),
-        gait_limits["maximum_loaded_slip_distance_per_foot_m"]
-        / max(*gait.loaded_slip_distance, 1e-9),
+    return float(
+        min(
+            1.0,
+            min(gait.loaded_steps) / gait_limits["minimum_loaded_steps_per_foot"],
+            gait_limits["maximum_loaded_seconds"] / max(gait.loaded_seconds, 1e-9),
+            gait_limits["maximum_loaded_slip_distance_per_foot_m"]
+            / max(*gait.loaded_slip_distance, 1e-9),
+        )
     )

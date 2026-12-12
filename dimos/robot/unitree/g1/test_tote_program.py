@@ -101,14 +101,17 @@ def test_late_feedback_correction_finishes_before_the_next_stage():
     assert program.opening == 0
 
 
-def test_tilt_preserves_grasp_transform_and_place_restores_orientation():
+@pytest.mark.parametrize("pivot_height", [0.075, 0.1])
+def test_tilt_preserves_grasp_transform_and_place_restores_orientation(pivot_height):
     initial = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     object_pose = KeypointPoses(np.array([[-0.47, 0.08, 0.72]]), np.array([[1.0, 0, 0, 0]]))
-    candidate = ToteCandidate(pitch=45, object_pitch_lift=25, object_lift_z=0.17)
+    candidate = ToteCandidate(
+        pitch=45, object_pitch_lift=25, object_lift_z=0.17, lift_pivot_height=pivot_height
+    )
     stages = {
         s.name: s for s in tote_stages(candidate, initial, object_pose, np.array([0.0, 0.16, 0]))
     }
-    centre = object_pose.positions[0] + [0, 0, 0.1]
+    centre = object_pose.positions[0] + [0, 0, pivot_height]
     turn = Rotation.from_euler("y", 25, degrees=True)
     np.testing.assert_allclose(
         turn.inv().apply(stages["lift"].target.positions[:2] - centre - [0, 0, 0.17]),

@@ -14,24 +14,162 @@
 
 """A kitchen/living room with movable totes and sorting objects."""
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
+import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field, model_validator
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, scene_usd
+from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
 from dimos.utils.data import LfsPath
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import Prim, layer_from, load_pxr
 
 SCENE = LfsPath("kitchen_living_usd/apartment.usda")
+ToteScale = tuple[
+    Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
+    Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
+    Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
+]
+ORIGINAL_TOTE_SCALE: ToteScale = (1.0, 1.0, 1.0)
+_SCALE_ATTRIBUTE = "dimos:toteScale"
+
+
+def _preserved_profiles(prim: Prim, points: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Keep the authored rim and stacking-foot sections, including baked visuals."""
+    path = str(prim.GetPath())
+    if "/rim/" in path or "/foot/" in path:
+        return np.ones(len(points), dtype=bool)
+    selected = np.zeros(len(points), dtype=bool)
+    if "/BakedVisuals/" not in path:
+        return selected
+    pxr = load_pxr()
+    mesh = pxr.UsdGeom.Mesh(prim)
+    counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get())
+    if not np.all(counts == 3):
+        raise ValueError("Authored tote visuals must retain their triangular topology")
+    faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+    edges = np.vstack((faces[:, :2], faces[:, 1:], faces[:, [2, 0]]))
+    graph = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(len(points),) * 2)
+    count, labels = connected_components(graph.tocsr(), directed=False)
+    for label in range(count):
+        mask = labels == label
+        low, high = points[mask].min(axis=0), points[mask].max(axis=0)
+        rim = low[2] >= 0.188 - 1e-6
+        foot = high[2] <= 0.012 + 1e-6 and np.all(high[:2] - low[:2] > [0.34, 0.24])
+        if rim or foot:
+            selected |= mask
+    return selected
+
+
+def scaled_totes(usd: UsdModel, scale: ToteScale) -> UsdModel:
+    """Resize the four authored hollow totes while retaining a graspable rim.
+
+    This is an explicitly approximate geometry variant, not a measured product.
+    Collision and visual geometry agree; the robot and fixtures do not scale.
+    Preserve the 15 mm rim width and original total mass to isolate geometry.
+    COM and inertia use the original mass distribution scaled to the new size,
+    an approximation rather than identified dynamics for a manufactured tote.
+    """
+    if scale == ORIGINAL_TOTE_SCALE:
+        return usd
+    pxr = load_pxr()
+    layer = layer_from(pxr, usd.usd, "scaled kitchen totes", usd.asset_root)
+    stage = pxr.Usd.Stage.Open(layer)
+    root = stage.GetDefaultPrim()
+    authored_scale = root.GetAttribute(_SCALE_ATTRIBUTE)
+    if authored_scale:
+        if tuple(authored_scale.Get()) != scale:
+            raise ValueError("Changing tote size requires the original unscaled scene")
+        return usd
+    root.CreateAttribute(_SCALE_ATTRIBUTE, pxr.Sdf.ValueTypeNames.Double3).Set(pxr.Gf.Vec3d(*scale))
+    factors = np.asarray(scale)
+    geometry = pxr.Usd.Stage.CreateInMemory()
+    point_references: list[tuple[Prim, str]] = []
+    for name in ("tote_sand", "tote_sage", "tote_stack_lower", "tote_stack_upper"):
+        body = stage.GetPrimAtPath(f"/apartment/{name}")
+        if not body or not body.HasAPI(pxr.UsdPhysics.MassAPI):
+            raise ValueError(f"Kitchen scene has no authored rigid tote {name}")
+        mass = pxr.UsdPhysics.MassAPI(body)
+        axes = mass.GetPrincipalAxesAttr().Get()
+        if mass.GetPrincipalAxesAttr().HasAuthoredValueOpinion() and not np.allclose(
+            [axes.GetReal(), *axes.GetImaginary()], [1, 0, 0, 0]
+        ):
+            raise ValueError("Tote scaling requires the authored body-aligned inertia")
+        inertia = np.asarray(mass.GetDiagonalInertiaAttr().Get(), dtype=float)
+        second_moment = (inertia.sum() / 2 - inertia) * factors**2
+        mass.CreatePrincipalAxesAttr(pxr.Gf.Quatf(1, 0, 0, 0))
+        mass.GetCenterOfMassAttr().Set(
+            pxr.Gf.Vec3f(*(np.asarray(mass.GetCenterOfMassAttr().Get()) * factors))
+        )
+        mass.GetDiagonalInertiaAttr().Set(pxr.Gf.Vec3f(*(second_moment.sum() - second_moment)))
+        # Author the scale on each geometric leaf. Keeping a scale on the rigid
+        # root loses nested primitive translations in the current USD importer.
+        # Explicit leaf transforms describe the same geometry to USD and MuJoCo.
+        cache = pxr.UsdGeom.XformCache()
+        scaling = pxr.Gf.Matrix4d(1)
+        scaling.SetScale(pxr.Gf.Vec3d(*scale))
+        geometries = [prim for prim in pxr.Usd.PrimRange(body) if prim.IsA(pxr.UsdGeom.Gprim)]
+        original = [cache.ComputeRelativeTransform(prim, body)[0] for prim in geometries]
+        transforms = [
+            matrix
+            * scaling
+            * cache.ComputeRelativeTransform(prim.GetParent(), body)[0].GetInverse()
+            for prim, matrix in zip(geometries, original, strict=True)
+        ]
+        for prim, matrix, transform in zip(geometries, original, transforms, strict=True):
+            if prim.IsA(pxr.UsdGeom.Mesh):
+                points = np.asarray(pxr.UsdGeom.Mesh(prim).GetPointsAttr().Get(), dtype=float)
+                body_points = np.column_stack((points, np.ones(len(points)))) @ np.asarray(matrix)
+                profile = _preserved_profiles(prim, body_points[:, :3])
+                if profile.any():
+                    resized = body_points.copy()
+                    resized[:, :3] *= factors
+                    # Preserve the corner profiles and rim section by moving
+                    # each quadrant inward, rather than thinning its walls.
+                    inset = np.array([0.2, 0.15]) * (1 - factors[:2])
+                    resized[profile, :2] = (
+                        body_points[profile, :2] - np.sign(body_points[profile, :2]) * inset
+                    )
+                    local = resized @ np.linalg.inv(np.asarray(matrix * scaling))
+                    path = f"/geometry/mesh_{len(point_references)}"
+                    mesh = pxr.UsdGeom.Mesh.Define(geometry, path)
+                    mesh.CreatePointsAttr(
+                        pxr.Vt.Vec3fArray.FromNumpy(local[:, :3].astype(np.float32))
+                    )
+                    mesh.CreateExtentAttr(
+                        [
+                            pxr.Gf.Vec3f(*local[:, :3].min(axis=0)),
+                            pxr.Gf.Vec3f(*local[:, :3].max(axis=0)),
+                        ]
+                    )
+                    for attribute in ("points", "extent"):
+                        spec = layer.GetAttributeAtPath(prim.GetPath().AppendProperty(attribute))
+                        if spec is not None:
+                            spec.owner.RemoveProperty(spec)
+                    point_references.append((prim, path))
+            pxr.UsdGeom.Xformable(prim).MakeMatrixXform().Set(transform)
+        if name == "tote_stack_upper":
+            position = body.GetAttribute("xformOp:translate")
+            xyz = position.Get()
+            position.Set(pxr.Gf.Vec3d(xyz[0], xyz[1], xyz[2] - 0.188 * (1 - scale[2])))
+    if point_references:
+        file = layer_file(geometry.GetRootLayer().ExportToString(), called="kitchen-tote-geometry")
+        for prim, path in point_references:
+            prim.GetReferences().AddReference(str(file), path)
+    return UsdModel.from_layer(layer.ExportToString(), usd.source_path).with_hashes()
 
 
 class KitchenLivingConfig(SimSceneConfig):
     usd: UsdModel = Field(default_factory=lambda: scene_usd(SCENE))
     main_spawn: Literal["default", "tote_approach"] = "default"
+    tote_scale: ToteScale = ORIGINAL_TOTE_SCALE
 
     @model_validator(mode="after")
     def place_main_spawn(self) -> Self:
+        self.usd = scaled_totes(self.usd, self.tote_scale)
         if self.main_spawn == "tote_approach":
             pxr = load_pxr()
             layer = layer_from(

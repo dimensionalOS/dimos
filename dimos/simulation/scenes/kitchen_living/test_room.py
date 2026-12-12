@@ -1,0 +1,98 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from itertools import product
+
+import numpy as np
+from pydantic import ValidationError
+import pytest
+
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2 import scene as scene_module
+from dimos.simulation.scenes.kitchen_living.room import KitchenLivingConfig, scaled_totes
+from dimos.utils.usd_utils.pxr import load_pxr, open_stage
+
+
+@pytest.fixture
+def scene(monkeypatch, tmp_path):
+    monkeypatch.setattr(scene_module, "_CACHE", tmp_path)
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.CreateInMemory()
+    root = pxr.UsdGeom.Xform.Define(stage, "/apartment").GetPrim()
+    stage.SetDefaultPrim(root)
+    for name in ("tote_sand", "tote_sage", "tote_stack_lower", "tote_stack_upper"):
+        body = pxr.UsdGeom.Xform.Define(stage, f"/apartment/{name}")
+        body.AddTranslateOp().Set(
+            pxr.Gf.Vec3d(0, 0, 0.194 if name == "tote_stack_upper" else 0.003)
+        )
+        pxr.UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+        mass = pxr.UsdPhysics.MassAPI.Apply(body.GetPrim())
+        mass.CreateMassAttr(0.85)
+        mass.CreateCenterOfMassAttr(pxr.Gf.Vec3f(0, 0, 0.1))
+        mass.CreateDiagonalInertiaAttr(pxr.Gf.Vec3f(0.009208333333, 0.014166666667, 0.017708333333))
+        shape = pxr.UsdGeom.Cube.Define(stage, f"/apartment/{name}/shape")
+        shape.CreateSizeAttr(1)
+        shape.AddTranslateOp().Set(pxr.Gf.Vec3d(0, 0, 0.1))
+        shape.AddScaleOp().Set(pxr.Gf.Vec3f(0.4, 0.3, 0.2))
+        rim = pxr.UsdGeom.Mesh.Define(stage, f"/apartment/{name}/rim/collision_04")
+        rim.CreatePointsAttr(
+            [pxr.Gf.Vec3f(*xyz) for xyz in product((-0.2, 0.2), (0.135, 0.15), (0.188, 0.2))]
+        )
+        foot = pxr.UsdGeom.Mesh.Define(stage, f"/apartment/{name}/foot/collision_04")
+        foot.CreatePointsAttr(
+            [pxr.Gf.Vec3f(*xyz) for xyz in product((-0.182, 0.182), (0.126, 0.132), (0, 0.012))]
+        )
+    fixture = pxr.UsdGeom.Cube.Define(stage, "/apartment/table")
+    fixture.CreateSizeAttr(1)
+    return UsdModel.from_layer(stage.GetRootLayer().ExportToString())
+
+
+def test_scaled_totes_keep_mass_properties_and_stack_spacing_consistent(scene):
+    pxr = load_pxr()
+    original = scene.usd
+    result = scaled_totes(scene, (0.75, 2 / 3, 0.75))
+    stage = open_stage(result.usd)
+    cache = pxr.UsdGeom.BBoxCache(pxr.Usd.TimeCode.Default(), [pxr.UsdGeom.Tokens.default_])
+    body = stage.GetPrimAtPath("/apartment/tote_sand")
+    np.testing.assert_allclose(
+        cache.ComputeWorldBound(body).ComputeAlignedRange().GetSize(), [0.3, 0.2, 0.15], atol=1e-7
+    )
+    mass = pxr.UsdPhysics.MassAPI(body)
+    assert mass.GetMassAttr().Get() == pytest.approx(0.85)
+    np.testing.assert_allclose(mass.GetCenterOfMassAttr().Get(), [0, 0, 0.075], atol=1e-8)
+    np.testing.assert_allclose(
+        mass.GetDiagonalInertiaAttr().Get(), [0.004427083333, 0.00796875, 0.009208333333], atol=1e-9
+    )
+    upper = stage.GetPrimAtPath("/apartment/tote_stack_upper")
+    assert upper.GetAttribute("xformOp:translate").Get()[2] == pytest.approx(0.147)
+    table = stage.GetPrimAtPath("/apartment/table")
+    np.testing.assert_allclose(
+        cache.ComputeWorldBound(table).ComputeAlignedRange().GetSize(), [1, 1, 1]
+    )
+    for part, expected in (("rim", [0.3, 0.015, 0.009]), ("foot", [0.264, 0.006, 0.009])):
+        profile = stage.GetPrimAtPath(f"/apartment/tote_sand/{part}/collision_04")
+        np.testing.assert_allclose(
+            cache.ComputeWorldBound(profile).ComputeAlignedRange().GetSize(), expected, atol=1e-7
+        )
+    assert scene.usd == original
+    assert scaled_totes(scene, (1, 1, 1)).usd == original
+    assert scaled_totes(result, (0.75, 2 / 3, 0.75)).usd == result.usd
+    with pytest.raises(ValueError, match="original unscaled scene"):
+        scaled_totes(result, (0.6, 0.6, 0.6))
+
+
+@pytest.mark.parametrize("scale", [(0, 1, 1), (1, 1, 2), (float("nan"), 1, 1)])
+def test_invalid_scale_is_rejected_before_scene_edit(scene, scale):
+    with pytest.raises(ValidationError):
+        KitchenLivingConfig(usd=scene, tote_scale=scale)

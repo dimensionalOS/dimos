@@ -1,0 +1,41 @@
+{
+  "name": "small-rim-03",
+  "hypothesis": "Same geometry-derived rim pinch; close carry/place wrist tracking error before proceeding",
+  "variant": "global_mocap",
+  "grasp_x": 0.11631906550518706,
+  "half_width": 0.0925,
+  "grasp_height": 0.260319065505187,
+  "pitch": 45,
+  "clear_height": 1.1,
+  "clear_x_shift": -0.18,
+  "torso_shift": [
+    -0.12,
+    0,
+    0
+  ],
+  "torso_pitch": 0,
+  "lift_shift": [
+    0,
+    0,
+    0.12
+  ],
+  "feedback_gain": 0.7,
+  "max_corrections": 3,
+  "settle_seconds": 0.5,
+  "close_seconds": 2.0,
+  "release_seconds": 2.0,
+  "max_offset": 0.1,
+  "max_angle_offset": 0.2,
+  "persistent_feedback": true,
+  "feedback_stages": [
+    "lower",
+    "carry",
+    "place"
+  ],
+  "correction_seconds": 1.0,
+  "object_pitch_lift": 0,
+  "object_lift_z": 0.17,
+  "transport": null,
+  "lift_pivot_height": 0.075,
+  "feedback": {}
+}

@@ -11,6 +11,16 @@ operator-control streams. The office remains the default. The apartment's TF
 root is `apartment`; its `main` floor spawn determines robot attachment and
 the mapping world frame. This is a scene choice, not another robot blueprint.
 
+For the provisional 300 × 200 × 150 mm totes, append
+`--kitchenliving.tote-scale='[0.75,0.6666666666666666,0.75]'` to the same
+blueprint. The default retains the original 400 × 300 × 200 mm totes.
+This changes all four tote envelopes while preserving the 15 mm rim width
+and stacking-foot section. It retains the original 0.85 kg mass; COM and
+inertia are approximate scaled values, not measured product specifications.
+The robot, furniture and gripper limits are unchanged. Use a separately
+declared evaluation protocol when changing geometry. See the
+[smaller-tote grasp results](../../../../docs/benchmarks/robot-loop-20261212-small-totes/README.md).
+
 The current integration checkout resolves the ready-to-load USD and textures
 from an existing cached archive named `kitchen_living_usd.tar.gz`. Its loader
 still has the legacy `LfsPath` name. DimOS has moved asset distribution to S3;

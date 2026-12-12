@@ -117,7 +117,7 @@ class ToteCandidate(BaseModel):
     hypothesis: str = ""
     variant: Literal["global_mocap"] = "global_mocap"
     grasp_x: FiniteFloat = Field(default=0.15, ge=0.05, le=0.4)
-    half_width: FiniteFloat = Field(default=0.143, ge=0.1, le=0.25)
+    half_width: FiniteFloat = Field(default=0.143, ge=0.05, le=0.25)
     grasp_height: FiniteFloat = Field(default=0.35, ge=0.2, le=0.45)
     pitch: FiniteFloat = Field(default=90, ge=0, le=90)
     roll: Literal[0, 180] = 0
@@ -127,6 +127,7 @@ class ToteCandidate(BaseModel):
     torso_pitch: FiniteFloat = Field(default=0, ge=-0.2, le=0.4)
     lift_shift: Vector = (0.03, 0, 0.12)
     object_pitch_lift: FiniteFloat = Field(default=0, ge=0, le=45)
+    lift_pivot_height: FiniteFloat = Field(default=0.1, ge=0.05, le=0.2)
     object_lift_z: FiniteFloat = Field(default=0.17, ge=0.1, le=0.25)
     raise_seconds: FiniteFloat = Field(default=4, ge=3, le=8)
     close_seconds: FiniteFloat = Field(default=2, ge=1, le=3)
@@ -258,9 +259,9 @@ def tote_stages(
 
     The declared scenario faces the robot along world -x. Object pose noise is
     measured at preparation; it is not repeatedly chased during contact. A
-    tilted lift rotates both wrists rigidly around the tote's geometric centre
-    (10 cm above its bottom) and restores the original orientation for placement.
-    This candidate family is for the declared 40 x 30 x 20 cm empty tote only.
+    tilted lift rotates both wrists rigidly around the declared object-relative
+    pivot and restores the original orientation for placement. Wrist references
+    and pivot must be calibrated for the environment's actual tote geometry.
     """
     keypoint_arrays(initial.positions, initial.orientations, (6,), "initial robot")
     keypoint_arrays(object_pose.positions, object_pose.orientations, (1,), "object")
@@ -300,7 +301,7 @@ def tote_stages(
     lift_orientations = orientations.copy()
     if candidate.object_pitch_lift:
         turn = Rotation.from_euler("y", candidate.object_pitch_lift, degrees=True)
-        centre = origin + np.array([0, 0, 0.1])
+        centre = origin + object_rotation.apply([0, 0, candidate.lift_pivot_height])
         lifted[:2] = (
             centre + turn.apply(lowered[:2] - centre) + np.array([0, 0, candidate.object_lift_z])
         )

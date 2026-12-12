@@ -1,0 +1,38 @@
+[
+  {
+    "module": "main/camera/simcamera",
+    "shape": [
+      480,
+      640,
+      3
+    ],
+    "timestamps": [
+      1797086714.9820588,
+      1797086715.0820603
+    ]
+  },
+  {
+    "module": "main/left_wrist_camera/simcamera",
+    "shape": [
+      480,
+      640,
+      3
+    ],
+    "timestamps": [
+      1797086715.184063,
+      1797086715.2820647
+    ]
+  },
+  {
+    "module": "main/right_wrist_camera/simcamera",
+    "shape": [
+      480,
+      640,
+      3
+    ],
+    "timestamps": [
+      1797086715.3840666,
+      1797086715.4840693
+    ]
+  }
+]
