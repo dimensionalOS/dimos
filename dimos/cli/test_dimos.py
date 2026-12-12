@@ -143,7 +143,7 @@ def test_docs_ignores_an_enclosing_projects_mkdocs_config(mocker: MockerFixture)
     result = CliRunner().invoke(main, ["docs"])
 
     assert result.exit_code == 1
-    assert "docs.dimensional.org" in result.output
+    assert "No mkdocs.yml found" in result.output
 
 
 @pytest.mark.parametrize(
