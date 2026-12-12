@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from threading import Lock
 import time
 from typing import TYPE_CHECKING, Any
@@ -150,19 +150,33 @@ class MujocoBackend:
         with self._lock:
             self._pending.extend(actions)
 
-    def advance(self, steps: int, actions: Sequence[Action] = ()) -> float:
+    def advance(
+        self,
+        steps: int,
+        actions: Sequence[Action] = (),
+        *,
+        on_substep: Callable[[float, mujoco.MjData], None] | None = None,
+    ) -> float:
         """Advance isolated physics by exactly ``steps``, independent of wall time.
 
         Offline evaluators own this call; do not interleave it with the live
         ``step`` loop. Actions take effect before integration and derived body
         poses are refreshed to the returned state.
+
+        For force diagnostics, on_substep receives the interval start and
+        the borrowed solver data immediately after each mj_step. Positions
+        and time have advanced. Copy the solved forces before returning.
+        Observers must never change the state or run an extra mj_forward.
         """
         if steps < 0:
             raise ValueError("steps must be non-negative")
         self.apply(actions)
         self._apply_pending()
         for _ in range(steps):
+            start = self.data.time
             mujoco.mj_step(self.model, self.data)
+            if on_substep is not None:
+                on_substep(float(start), self.data)
         mujoco.mj_forward(self.model, self.data)
         return float(self.data.time)
 

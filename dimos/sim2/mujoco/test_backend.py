@@ -120,6 +120,33 @@ def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
         assert backend.data.time == pytest.approx(10 * backend.model.opt.timestep)
 
 
+def test_offline_substeps_observe_each_solve_without_altering_motion(
+    world: UsdModel, robot_model: UsdModel
+) -> None:
+    with (
+        contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as raw,
+        contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as measured,
+    ):
+        interval_starts: list[float] = []
+        effort: list[float] = []
+        neck = measured.model.joint("dog/neck").dofadr[0]
+
+        def record(start: float, data: mujoco.MjData) -> None:
+            interval_starts.append(start)
+            effort.append(float(data.qfrc_actuator[neck]))
+
+        for force in (0.5, -0.5):
+            command = JointCommand("dog", ("neck",), effort=(force,))
+            raw.advance(10, [command])
+            measured.advance(10, [command], on_substep=record)
+        measured.advance(0, on_substep=record)
+        np.testing.assert_allclose(interval_starts, np.arange(20) * raw.model.opt.timestep)
+        np.testing.assert_allclose(effort, [0.5] * 10 + [-0.5] * 10)
+        np.testing.assert_array_equal(raw.data.qpos, measured.data.qpos)
+        np.testing.assert_array_equal(raw.data.qvel, measured.data.qvel)
+        np.testing.assert_array_equal(raw.data.qacc_warmstart, measured.data.qacc_warmstart)
+
+
 def test_robots_mounted_in_a_scene_compile_into_one_world_free_or_held_by_their_mount(
     robot_model: UsdModel,
 ) -> None:
