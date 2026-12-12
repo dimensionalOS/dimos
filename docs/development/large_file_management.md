@@ -195,7 +195,7 @@ A pre-commit hook ([`bin/hooks/lfs_check`](/bin/hooks/lfs_check#L26)) blocks com
 
 When running from:
 - **Git repo**: Uses `{repo}/data/`
-- **Installed package**: Clones repo to user data dir:
+- **Installed package**: Clones repo to user data dir. A release clones its own tag, `v<version>`. A source tree without `.git`, or a version that has no tag yet, clones `main`.
   - Linux: `~/.local/share/dimos/repo/data/`
   - macOS: `~/Library/Application Support/dimos/repo/data/`
   - Fallback: `/tmp/dimos/repo/data/`
