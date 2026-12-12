@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+import sqlite3
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -29,6 +31,7 @@ from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import _UNLOADED
 from dimos.memory.vectorstore.memory import MemoryVectorStore
+from dimos.memory.vectorstore.sqlite import SqliteVectorStore
 from dimos.models.embedding.base import Embedding
 
 if TYPE_CHECKING:
@@ -65,7 +68,36 @@ def test_external_sqlite_blobs_replay_after_reopen(tmp_path: Path) -> None:
         stream.append("second", ts=2.0)
 
     with SqliteStore(path=metadata, must_exist=True) as store:
-        assert list(store.replay().streams.payload.iterate()) == ["first", "second"]
+        assert [o.data for o in store.streams.payload.order_by("ts")] == ["first", "second"]
+
+
+def test_read_only_store_preserves_external_sqlite_files(tmp_path: Path) -> None:
+    recording = tmp_path / "recording.db"
+    blobs, vectors = tmp_path / "blobs.db", tmp_path / "vectors.db"
+    query = _emb([1.0, 0.0])
+    with SqliteStore(path=recording) as store:
+        store.stream(
+            "notes",
+            str,
+            blob_store=SqliteBlobStore(path=str(blobs)),
+            vector_store=SqliteVectorStore(path=str(vectors)),
+        ).append("north", ts=1.0, embedding=query)
+    for path in (blobs, vectors):
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA journal_mode=DELETE")
+    original = [path.read_bytes() for path in (blobs, vectors)]
+
+    with SqliteStore(path=recording, read_only=True) as store:
+        assert store.streams.notes.search(query, k=1).first().data == "north"
+    assert [path.read_bytes() for path in (blobs, vectors)] == original
+
+    blobs.unlink()
+    with (
+        SqliteStore(path=recording, read_only=True) as store,
+        pytest.raises(sqlite3.OperationalError),
+    ):
+        store.streams.notes.count()
+    assert not blobs.exists()
 
 
 class TestBlobStoreIntegration:
