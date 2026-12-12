@@ -53,6 +53,7 @@ from dimos.evals.environments.g1_tote import (
     ToteEnvironment,
     ToteRun,
     protocol,
+    recorded_walk_diagnostics,
     tote_limits,
 )
 from dimos.evals.environments.g1_tracking import sha256
@@ -222,6 +223,8 @@ class ToteSubject(EvalSubject):
             metrics = self._trial(
                 env, artifact.candidate, resources, wall_clock, deadline, artifact.model_directory
             )
+        if artifact.candidate.walk is not None:
+            metrics["walking_motion"] = recorded_walk_diagnostics(env.store)
         env.artifacts["metrics"].write_text(json.dumps(metrics, indent=2) + "\n")
         result = TrajectoryBuilder(inputs, name="ToteSubject")
         result.event(json.dumps(metrics))

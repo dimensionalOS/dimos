@@ -20,7 +20,7 @@ qualification; it does not establish perception, live UI or hardware acceptance.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import importlib.metadata
 import json
 from pathlib import Path
@@ -35,7 +35,7 @@ from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.g1_tracking import sha256
 from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
-from dimos.evals.environments.lib.gait import measure_gait
+from dimos.evals.environments.lib.gait import measure_foot_placement, measure_gait, measure_path
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.environments.lib.placement import PlacementLimits
 from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
@@ -168,6 +168,74 @@ class ToteEnvironment(Environment):
             store=store,
             settings=self.config,
         )
+
+
+def recorded_walk_diagnostics(store: SqliteStore) -> dict[str, Any] | None:
+    """Compare motion commands, body, load and contacts on the same recorded ticks.
+
+    Include 200 ms either side of the loaded walk to expose handoff jerk.
+    Masked ankle poses outside the five-point interval are never foot goals.
+    This diagnostic cannot promote a failed physical result.
+    """
+    t: list[float] = []
+    actual = []
+    target = []
+    box = []
+    active = []
+    for record in store.streams["tote"]:
+        row = record.data
+        measured = row["status"].get("world_observation")
+        if measured is None or row["reference_keypoints"] is None:
+            continue
+        if row["phase"] == "walk" and row["reference_mode"] == "five_point":
+            active.append(len(t))
+        t.append(row["sim_time"])
+        actual.append(measured["keypoint_positions"])
+        target.append(row["reference_keypoints"])
+        box.append(row["tote_pose"][:3])
+    if len(active) < 16:
+        return None
+    if len(active) != active[-1] - active[0] + 1:
+        raise ValueError("Discontinuous walk reference")
+    times = np.asarray(t, dtype=np.float64)
+    body = np.asarray(actual, dtype=np.float64)
+    command = np.asarray(target, dtype=np.float64)
+    window = slice(max(0, active[0] - 10), active[-1] + 11)
+    paths = {
+        "torso_target": command[:, 1],
+        "pelvis": body[:, 0],
+        "torso": body[:, 1],
+        "grasp_midpoint": body[:, 4:6].mean(axis=1),
+        "load": np.asarray(box, dtype=np.float64),
+    }
+    # Ankle keypoints are right then left at indices 2 and 3.
+    # GaitSample is left, then right. Match by clock rather than assuming
+    # an initial settling time or the same length across different streams.
+    by_time = {r.data.time: r.data for r in store.streams["gait_physics"]}
+    if any(times[i] not in by_time for i in active):
+        raise ValueError("A planned step is missing its contact observation")
+    contacts = [by_time[times[i]] for i in active]
+    return {
+        "from_s": float(times[window][0]),
+        "to_s": float(times[window][-1]),
+        "paths": {
+            name: asdict(measure_path(times[window], points[window]))
+            for name, points in paths.items()
+        },
+        "steps": {
+            side: [
+                asdict(landing)
+                for landing in measure_foot_placement(
+                    contacts,
+                    index,
+                    command[active, ankle],
+                    body[active, ankle],
+                    ankle_height_m=0.035,
+                )
+            ]
+            for index, (side, ankle) in enumerate((("left", 3), ("right", 2)))
+        },
+    }
 
 
 def recorded_tote_result(outcome: Outcome) -> ToteResult:

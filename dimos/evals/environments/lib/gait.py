@@ -16,10 +16,13 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 import math
 
 import mujoco
 import numpy as np
+from numpy.typing import NDArray
+from scipy.signal import butter, sosfiltfilt
 
 
 @dataclass(frozen=True)
@@ -111,6 +114,182 @@ def measure_gait(
     return GaitResult(
         duration, (steps[0], steps[1]), (clearance[0], clearance[1]), (slip[0], slip[1]), peak
     )
+
+
+@dataclass(frozen=True)
+class PathMetrics:
+    """Cartesian motion of one point, in metres and seconds."""
+
+    duration_s: float
+    length_m: float
+    peak_acceleration_m_s2: float
+    peak_jerk_m_s3: float
+    peak_jerk_time_s: float
+    jerk_rms_m_s3: float
+    jerk_rms_lowpass_m_s3: float
+    sample_rate_hz: float
+    cutoff_hz: float
+
+
+def measure_path(
+    time: NDArray[np.float64], xyz: NDArray[np.float64], *, cutoff_hz: float = 6.0
+) -> PathMetrics:
+    """Measure raw motion and its slow component at a fixed sampling rate.
+
+    Center derivative times between samples. A third-order Butterworth
+    applied both ways is for *offline reporting* only. It never feeds back
+    into the policy. Always compare at the same sample rate and bandwidth.
+    """
+    if (
+        time.ndim != 1
+        or xyz.shape != (time.size, 3)
+        or time.size < 16
+        or not np.isfinite(xyz).all()
+        or not np.isfinite(time).all()
+    ):
+        raise ValueError("Expected at least 16 finite time and XYZ samples")
+    dt = float((time[-1] - time[0]) / (time.size - 1))
+    if dt <= 0 or not np.allclose(np.diff(time), dt, atol=1.0e-7, rtol=1.0e-5):
+        raise ValueError("Velocity and jerk require a contiguous uniform clock")
+    rate = 1.0 / dt
+    if not 0 < cutoff_hz < 0.5 * rate:
+        raise ValueError("Cutoff must be below half the sample rate")
+
+    def magnitude(points: NDArray[np.float64], order: int) -> NDArray[np.float64]:
+        return np.asarray(
+            np.linalg.norm(np.diff(points, n=order, axis=0), axis=1) / dt**order, dtype=np.float64
+        )
+
+    def rms(values: NDArray[np.float64]) -> float:
+        return float(np.sqrt(np.mean(np.square(values))))
+
+    filtered = sosfiltfilt(butter(3, cutoff_hz, fs=rate, output="sos"), xyz, axis=0)
+    jerk = magnitude(xyz, 3)
+    peak = int(np.argmax(jerk))
+    return PathMetrics(
+        duration_s=float(time[-1] - time[0]),
+        length_m=float(np.sum(magnitude(xyz, 1)) * dt),
+        peak_acceleration_m_s2=float(np.max(magnitude(xyz, 2))),
+        peak_jerk_m_s3=float(jerk[peak]),
+        peak_jerk_time_s=float((time[peak] + time[peak + 3]) / 2),
+        jerk_rms_m_s3=rms(jerk),
+        jerk_rms_lowpass_m_s3=rms(magnitude(filtered, 3)),
+        sample_rate_hz=rate,
+        cutoff_hz=cutoff_hz,
+    )
+
+
+@dataclass(frozen=True)
+class FootPlacement:
+    """One prescribed swing and its measured outcome for a single foot."""
+
+    target_time_s: float
+    target_xy_m: tuple[float, float]
+    touchdown_time_s: float | None
+    error_xy_m: tuple[float, float] | None
+    peak_clearance_m: float
+    unloaded_s: float
+    extra_touchdowns_s: tuple[float, ...]
+    peak_extra_contact_n: float
+
+
+def measure_foot_placement(
+    samples: Sequence[GaitSample],
+    foot: int,
+    desired: NDArray[np.float64],
+    actual: NDArray[np.float64],
+    *,
+    ankle_height_m: float,
+    contact_force_n: float = 10.0,
+    clearance_m: float = 0.015,
+    minimum_swing_s: float = 0.08,
+    max_gap_s: float = 0.021,
+) -> list[FootPlacement]:
+    """Match planned lifts to measured support changes, never the other foot.
+
+    Partition each foot's signal halfway between successive planned lifts.
+    Contact loss must be continuous and followed by a landing. A scuff or
+    slide through the target remains a missed step. Keep misses in the list.
+    """
+    n = len(samples)
+    if (
+        foot not in (0, 1)
+        or not n
+        or desired.shape != (n, 3)
+        or actual.shape != (n, 3)
+        or not np.isfinite(desired).all()
+        or not np.isfinite(actual).all()
+        or not np.isfinite(
+            [ankle_height_m, contact_force_n, clearance_m, minimum_swing_s, max_gap_s]
+        ).all()
+        or min(contact_force_n, clearance_m, minimum_swing_s, max_gap_s) <= 0
+    ):
+        raise ValueError("Expected one foot and finite foot poses for every contact sample")
+    t = np.array([s.time for s in samples])
+    force = np.array([s.normal_force[foot] for s in samples])
+    height = np.array([s.clearance[foot] for s in samples])
+    if (
+        not np.isfinite([t, force, height]).all()
+        or np.any(np.diff(t) <= 0)
+        or np.any(np.diff(t) > max_gap_s)
+    ):
+        raise ValueError("Missing or invalid foot measurement")
+
+    def intervals(mask: NDArray[np.bool_]) -> list[tuple[int, int]]:
+        boundaries = np.flatnonzero(np.diff(mask.astype(np.int8), prepend=0, append=0))
+        return [(int(i), int(j)) for i, j in boundaries.reshape(-1, 2)]
+
+    swings = intervals(desired[:, 2] > ankle_height_m + 0.002)
+    steps = []
+    for index, (start, end) in enumerate(swings):
+        lo = (swings[index - 1][1] + start) // 2 if index else 0
+        hi = (end + swings[index + 1][0]) // 2 if index + 1 < len(swings) else n
+        k = min(end, n - 1)
+        # Compare with the commanded stance point after swing completion.
+        goal = min(k + max(0, (hi - k) // 2), n - 1)
+        intervals_off = [
+            (lo + a, lo + b)
+            for a, b in intervals(force[lo:hi] < contact_force_n)
+            if lo + a < end and lo + b > start
+        ]
+        landings: list[int] = []
+        peak = seconds = 0.0
+        for a, b in intervals_off:
+            duration = float(t[min(b, n - 1)] - t[a])
+            high = float(np.max(height[a:b]))
+            peak = max(peak, high)
+            seconds = max(seconds, duration)
+            if (
+                a > 0
+                and b < hi
+                and end < n
+                and force[a - 1] >= contact_force_n
+                and duration + 1e-9 >= minimum_swing_s
+                and high >= clearance_m
+            ):
+                landings.append(b)
+        # One planned step can contain two distinct swings. Match the last
+        # landing to the footprint but expose every earlier impact too.
+        touchdown = landings[-1] if landings else None
+        extra = tuple(float(t[j]) for j in landings[:-1])
+        peak_extra = max(
+            (float(force[i:j].max()) for i, j in pairwise(landings)),
+            default=0.0,
+        )
+        error = actual[touchdown, :2] - desired[goal, :2] if touchdown is not None else None
+        steps.append(
+            FootPlacement(
+                target_time_s=float(t[k]),
+                target_xy_m=(float(desired[goal, 0]), float(desired[goal, 1])),
+                touchdown_time_s=None if touchdown is None else float(t[touchdown]),
+                error_xy_m=None if error is None else (float(error[0]), float(error[1])),
+                peak_clearance_m=peak,
+                unloaded_s=seconds,
+                extra_touchdowns_s=extra,
+                peak_extra_contact_n=peak_extra,
+            )
+        )
+    return steps
 
 
 class GaitObserver:
