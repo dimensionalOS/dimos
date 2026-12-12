@@ -22,7 +22,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
-from experimental.gateway import catalog, constants, discovery, introspect
+from experimental.gateway import catalog, constants, discovery, introspect, store
 from experimental.gateway.state import State
 
 FAKE_SCAN = """
@@ -101,11 +101,17 @@ def test_the_fingerprint_notices_a_second_edit_of_a_modified_file(tmp_path: Path
     source.write_text("x = 1\n")
     git("add", "blueprint.py")
     git("commit", "-q", "--no-verify", "-m", "first")
+    install = tmp_path / "site-packages"
+    install.mkdir()
+    assert store.git_ids(install) == (None, None)
+    installed = discovery.fingerprint(install)
+
     # git status then starts with ` M blueprint.py`, whose leading space is part of the line
     source.write_text("x = 2\n")
     edited = discovery.fingerprint(tmp_path)
     source.write_text("x = 3\n")
     assert discovery.fingerprint(tmp_path) != edited
+    assert discovery.fingerprint(install) == installed
 
 
 def test_a_child_dying_right_after_a_record_still_scans_the_rest(

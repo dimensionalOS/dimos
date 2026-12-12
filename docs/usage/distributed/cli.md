@@ -5,7 +5,7 @@
 | `dimos host start` | Start this machine's Host in the background (`-f`: here, in the foreground) |
 | `dimos host stop` | Stop it |
 | `dimos host restart` | Restart it, e.g. after changing its settings |
-| `dimos host sync` | Check out this machine's commit on every other Host and restart them into it |
+| `dimos host sync` | Sync this dimOS checkout's commit to every other Host and restart them into it |
 | `dimos host status` | Whether it runs, and what it advertises |
 | `dimos host ls` | Every Host this one can see (`-p tcp/host:7447`: probe one more, `--json`) |
 | `dimos host describe <host>` | One Host's tags, revision and active runs |
