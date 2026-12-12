@@ -66,10 +66,11 @@ def run_dirs(patterns: list[str]) -> list[Path]:
     """The run directories the patterns name, each a path or a glob."""
     dirs: list[Path] = []
     for pattern in patterns:
-        matches = sorted(glob.glob(os.path.expanduser(pattern)))
+        paths = map(Path, sorted(glob.glob(os.path.expanduser(pattern))))
+        matches = [path for path in paths if path.is_dir()]
         if not matches:
             raise typer.BadParameter(f"no run directory matches {pattern}")
-        dirs.extend(Path(match) for match in matches)
+        dirs.extend(matches)
     return dirs
 
 
