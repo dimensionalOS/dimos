@@ -235,12 +235,12 @@ def test_task_config_shows_nested_model_assets_offline(
     mocker: MockerFixture, tmp_path: Path
 ) -> None:
     fetch = mocker.patch.object(data, "get_data", side_effect=AssertionError("asset read"))
-    task = TaskConfig(name="policy", params={"model_path": data.LfsPath("policy")})
+    task = TaskConfig(name="policy", params={"model_path": data.LfsPath("groot")})
     blueprint = ControlCoordinator.blueprint(tasks=[task])
     mocker.patch.object(get_all_blueprints, "get_by_name", return_value=blueprint)
 
     fields = introspect.config("policy")["modules"][ControlCoordinator.name]["args"]
-    assert fields["tasks"]["value"][0]["params"] == {"model_path": "policy"}
+    assert fields["tasks"]["value"][0]["params"] == {"model_path": "groot"}
     assert not fields["tasks"]["json_compatible"]
     assert fields["tick_rate"]["json_compatible"]
     flags = module_flags({ControlCoordinator.name: {"tick_rate": 99}})
@@ -258,7 +258,7 @@ def test_task_config_shows_nested_model_assets_offline(
     fetch.side_effect = None
     fetch.return_value = asset
     assert path.read_text() == "weights"
-    fetch.assert_called_once_with("policy")
+    fetch.assert_called_once_with("groot")
 
 
 class NeedsArgsConfig(ModuleConfig):
