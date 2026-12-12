@@ -72,8 +72,8 @@ def evaluate(
         },
     )[0]
     if result.error:
-        # Infrastructure errors remain retryable in Session; they must not be
-        # silently recorded as a measured failure of the candidate.
+        # Infrastructure errors remain unresolved attempts in Session until
+        # stop/reset recovery; they are not measured candidate failures.
         raise RuntimeError(
             f"Evaluation infrastructure failed: {result.error}; see {runner.run_dir}"
         )
