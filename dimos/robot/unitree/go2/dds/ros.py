@@ -231,7 +231,11 @@ def decode_pointcloud2(buf: bytes) -> PointCloud2:
             "itemsize": w.point_step,
         }
     )
-    arr = w.data.view(dt)
+    data = w.data
+    row_bytes = w.width * w.point_step
+    if w.row_step > row_bytes:
+        data = data.reshape(w.height, w.row_step)[:, :row_bytes].reshape(-1)
+    arr = data.view(dt)
     xyz = np.stack([arr["x"], arr["y"], arr["z"]], axis=-1).astype(np.float32)
     names = set(dt.names or ())
 

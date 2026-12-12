@@ -109,6 +109,23 @@ def test_lcm_intensity_round_trip() -> None:
     np.testing.assert_allclose(decoded_intensities, intensities, atol=1e-6)
 
 
+def test_lcm_decode_skips_row_padding() -> None:
+    from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+
+    xyz = np.arange(1, 19, dtype=np.float32).reshape(6, 3)
+    intensity = np.arange(1, 7, dtype=np.float32)
+    cloud = PointCloud2.from_numpy(xyz, intensities=intensity)
+    msg = LCMPointCloud2.lcm_decode(cloud.lcm_encode())
+    msg.height, msg.width, msg.row_step = 2, 3, 64
+    split = msg.width * msg.point_step
+    msg.data = msg.data[:split].ljust(64, b"\0") + msg.data[split:].ljust(64, b"\0")
+    msg.data_length = len(msg.data)
+
+    decoded = PointCloud2.lcm_decode(msg.lcm_encode())
+    np.testing.assert_array_equal(decoded.points_f32(), xyz)
+    np.testing.assert_array_equal(decoded.intensities_f32(), intensity)
+
+
 def test_lcm_no_intensity_round_trip() -> None:
     """Clouds without intensity should round-trip without creating spurious intensities."""
     points = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)

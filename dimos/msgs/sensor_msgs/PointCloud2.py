@@ -776,6 +776,10 @@ class PointCloud2(Timestamped):
         num_points = msg.width * msg.height
         raw_data = msg.data
         point_step = msg.point_step
+        row_bytes = msg.width * point_step
+        if msg.row_step > row_bytes:
+            rows = np.frombuffer(raw_data, dtype=np.uint8).reshape(msg.height, msg.row_step)
+            raw_data = rows[:, :row_bytes].tobytes()
 
         # Fast path for standard layout
         if x_offset == 0 and y_offset == 4 and z_offset == 8 and point_step >= 12:

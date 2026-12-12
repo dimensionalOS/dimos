@@ -20,6 +20,7 @@ One test per message type — each prints a sample and checks the decode.
 from __future__ import annotations
 
 import importlib.util
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -75,6 +76,21 @@ def test_lidar(store: Go2McapStore) -> None:
     offsets = pc.offset_times_u32()
     assert offsets is not None and 0 <= offsets.max() < 100_000_000
     assert pc.lines_u8() is not None
+
+
+def test_lidar_skips_row_padding(tmp_path: Path) -> None:
+    from dimos.memory.cli.dataset import open_store
+    from dimos.memory.store.test_mcap import ros2_cloud, write_ros2_mcap
+
+    path = tmp_path / "padded.mcap"
+    xyz = [(1, 2, 3), (4, 5, 6)]
+    msg = ros2_cloud(1.0, "lidar", *xyz)
+    msg.update(height=2, width=1, row_step=16)
+    msg["data"] = np.array([[1, 2, 3, 0], [4, 5, 6, 0]], dtype="<f4").tobytes()
+    write_ros2_mcap(path, [("rt/utlidar/cloud", "sensor_msgs/PointCloud2", 1.0, msg)])
+
+    with open_store(path) as store:
+        np.testing.assert_array_equal(store.streams.lidar.first().data.points_f32(), xyz)
 
 
 def test_imu(store: Go2McapStore) -> None:
