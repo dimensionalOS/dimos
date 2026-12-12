@@ -35,6 +35,8 @@ class MujocoSimConfig(ModuleConfig):
     speed: float = 1.0
     # Most sim time one step() catches up on; past it the world runs slower than real time instead of spiralling.
     max_burst_seconds: float = 0.01
+    # Least change in a body's or joint's state that is sent again, so a body resting on contacts isn't resent every step.
+    resend_tolerance: float = 1e-6
 
 
 class MujocoSim(SimWorld):
@@ -61,6 +63,7 @@ class MujocoSim(SimWorld):
             simulated,
             speed=self.config.speed,
             max_burst_seconds=self.config.max_burst_seconds,
+            resend_tolerance=self.config.resend_tolerance,
         )
 
     async def _run(self) -> None:
