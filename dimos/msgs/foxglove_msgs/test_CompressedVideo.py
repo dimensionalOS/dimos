@@ -52,6 +52,11 @@ def test_to_rerun_video_stream() -> None:
     assert bytes(stream.sample.as_arrow_array().to_pylist()[0]) == PACKET  # type: ignore[union-attr]
 
 
+def test_to_rerun_hevc_alias() -> None:
+    hevc = CompressedVideo(PACKET, "HEVC").to_rerun()
+    assert hevc == CompressedVideo(PACKET, "h265").to_rerun()
+
+
 def test_to_rerun_unknown_codec() -> None:
     with pytest.raises(ValueError, match="mjpeg"):
         CompressedVideo(data=PACKET, format="mjpeg").to_rerun()
@@ -131,6 +136,15 @@ def _stamped(*numbers: int) -> list[tuple[int, float]]:
 @pytest.mark.parametrize("format", ["h264", "h265", "av1", "vp8", "vp9"])
 def test_decode_video_publishes_every_frame_with_its_packet_time(format: str) -> None:
     assert _decode(_stream(format)) == _stamped(*range(24))
+
+
+@pytest.mark.parametrize(("format", "alias"), [("h264", "H264"), ("h265", "hevc")])
+def test_decode_video_keeps_reference_frames_across_aliases(format: str, alias: str) -> None:
+    packets = tuple(
+        CompressedVideo(p.data, alias if i % 2 else format, ts=p.ts)
+        for i, p in enumerate(_stream(format))
+    )
+    assert _decode(packets) == _stamped(*range(24))
 
 
 def test_decode_video_image_fields() -> None:

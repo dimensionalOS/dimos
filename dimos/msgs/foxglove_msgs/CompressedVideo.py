@@ -111,6 +111,7 @@ class CompressedVideo(Timestamped):
         codecs = {
             "h264": rr.VideoCodec.H264,
             "h265": rr.VideoCodec.H265,
+            "hevc": rr.VideoCodec.H265,
             "av1": rr.VideoCodec.AV1,
             "vp8": rr.VideoCodec.VP8,
             "vp9": rr.VideoCodec.VP9,
@@ -150,7 +151,7 @@ class _FrameDecoder:
     """Open for ``_format``; None before the first packet and after ``flush``."""
 
     _format: str
-    """Codec name of the packets ``_context`` was opened for."""
+    """Decoder name for the packets ``_context`` was opened for."""
 
     _last_frame_id: str
     """The last packet's frame of reference, also used when flushing."""
@@ -169,12 +170,9 @@ class _FrameDecoder:
         self._last_frame_id = ""
         self._published_ts = float("-inf")
 
-    def _open(self, format: str) -> VideoCodecContext:
+    def _open(self, name: str) -> VideoCodecContext:
         import av
 
-        name = VIDEO_DECODERS.get(format.lower())
-        if name is None:
-            raise ValueError(f"no video decoder for format {format!r}")
         context = av.CodecContext.create(name, "r")
         assert isinstance(context, av.VideoCodecContext)
         if name == "libdav1d":
@@ -188,11 +186,14 @@ class _FrameDecoder:
     def decode(self, packet: CompressedVideo) -> list[Image]:
         import av
 
+        name = VIDEO_DECODERS.get(packet.format.lower())
+        if name is None:
+            raise ValueError(f"no video decoder for format {packet.format!r}")
         images = []
-        if self._context is None or packet.format != self._format:
+        if self._context is None or name != self._format:
             images = self.flush()
-            self._context = self._open(packet.format)
-            self._format = packet.format
+            self._context = self._open(name)
+            self._format = name
         self._last_frame_id = packet.frame_id
         # PTS carries the source packet's timestamp as integer nanoseconds.
         encoded = av.Packet(packet.data.tobytes())
@@ -250,7 +251,7 @@ def decode_video(
     Depth formats are not supported.
 
     Each subscription owns its decoder, opened for the codec the packets name
-    and reopened when that name changes. Packets that yield no frame are
+    and reopened when the codec changes. Packets that yield no frame are
     dropped: the ones before the first keyframe, and with ``keyframes_only``
     every packet that is not a keyframe. Frames the decoder still holds when
     the codec changes or the stream completes are published first. ``max_hz``
