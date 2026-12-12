@@ -512,17 +512,23 @@ def inspect_episode_quality(
                 duration = values[-1] - values[0]
                 rate = (len(values) - 1) / duration if duration > 0 else 0.0
                 gap_ms = max(b - a for a, b in pairwise(values)) * 1000.0
+                report.max_gaps_ms[key] = gap_ms
             else:
                 rate = 0.0
-                gap_ms = math.inf
+                gap_ms = None
             report.source_rates_hz[key] = rate
-            report.max_gaps_ms[key] = gap_ms
-            if quality.mode == "strict" and rate < sync.rate_hz * quality.min_source_rate_ratio:
+            if quality.mode != "strict":
+                continue
+            if rate < sync.rate_hz * quality.min_source_rate_ratio:
                 report.rejection_reasons.append(
                     f"{key}: source rate {rate:.2f}Hz is below "
                     f"{sync.rate_hz * quality.min_source_rate_ratio:.2f}Hz"
                 )
-            if quality.mode == "strict" and gap_ms > quality.max_camera_gap_ms:
+            if gap_ms is None:
+                report.rejection_reasons.append(
+                    f"{key}: at least two frames are needed to measure the source gap"
+                )
+            elif gap_ms > quality.max_camera_gap_ms:
                 report.rejection_reasons.append(
                     f"{key}: maximum source gap {gap_ms:.1f}ms exceeds "
                     f"{quality.max_camera_gap_ms:.1f}ms"

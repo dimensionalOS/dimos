@@ -815,6 +815,15 @@ def test_held_actions_do_not_relax_camera_rate_or_gap_checks():
     assert "maximum source gap" in reasons
     assert report.emitted_frames == len(samples)
 
+    for end, mode, valid in [(9.5, "strict", False), (10, "strict", False), (10, "fill", True)]:
+        short = Episode(id="short", start_ts=9, end_ts=end)
+        quality = QualityConfig(mode=mode, min_source_rate_ratio=0)
+        report = inspect_episode_quality(store, short, streams, sync, quality)
+        assert report.valid is valid
+        assert report.source_rates_hz["camera"] == 0
+        assert "camera" not in report.max_gaps_ms
+        json.dumps(report.model_dump(), allow_nan=False)
+
 
 @pytest.mark.parametrize(
     "changes",
