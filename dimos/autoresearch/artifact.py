@@ -161,7 +161,7 @@ class ResolvedCandidate:
 
 @contextmanager
 def open_candidate(
-    path: Path, *, runtime: str, contract: Path, max_bytes: int = 2 * 1024**3
+    path: Path, *, runtime: str, contract: bytes, max_bytes: int = 2 * 1024**3
 ) -> Iterator[ResolvedCandidate]:
     """Validate all content and compatibility before yielding an execution input.
 
@@ -180,7 +180,7 @@ def open_candidate(
             raise ValueError("Candidate archive contents differ from its manifest")
         if manifest.runtime != runtime:
             raise ValueError(f"Candidate requires runtime {manifest.runtime!r}, not {runtime!r}")
-        if manifest.files[manifest.contract] != digest(contract):
+        if manifest.files[manifest.contract] != hashlib.sha256(contract).hexdigest():
             raise ValueError("Candidate observation/action contract differs from the runtime")
         manifest.requirements.validate_installed()
         with tempfile.TemporaryDirectory(prefix="dimos-candidate-") as temporary:
