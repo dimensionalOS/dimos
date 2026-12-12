@@ -20,12 +20,12 @@ import shlex
 import sys
 from unittest.mock import Mock
 
-from packaging import markers
 import pytest
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main, normalize_argv
 from dimos.core import run_registry
+from packaging import markers
 
 
 @pytest.mark.parametrize(

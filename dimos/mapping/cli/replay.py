@@ -230,13 +230,14 @@ def main(
         def clipped(name: str, ptype: type[Any]) -> Stream[Any]:
             return window.apply(store.stream(name, ptype))
 
-        lidar = clipped("lidar", PointCloud2)
-        color_image = clipped("color_image", Image)
         has_livox = "fastlio_lidar" in store.streams
         livox = clipped("fastlio_lidar", PointCloud2) if has_livox else None
 
         # Per-frame raw clouds.
-        _log_clouds("       lidar", lidar, "world/lidar", voxel, point_mode)
+        if "lidar" in store.streams:
+            _log_clouds(
+                "       lidar", clipped("lidar", PointCloud2), "world/lidar", voxel, point_mode
+            )
         if livox is not None:
             _log_clouds("fastlio_lidar", livox, "world/fastlio_lidar", voxel, point_mode)
 
@@ -330,23 +331,26 @@ def main(
             )
 
         # Pass 2: camera pose + image per color_image.
-        cam_pipeline = (
-            color_image.transform(throttle(1.0 / camera_hz)) if camera_hz > 0 else color_image
-        )
-        n_img = cam_pipeline.count()
-        with progress(n_img, "  color_image") as bar:
-            for img_obs in cam_pipeline:
-                bar(img_obs)
-                rr.set_time(TIMELINE, timestamp=img_obs.ts)
-                if img_obs.pose_tuple is not None:
-                    x, y, z, qx, qy, qz, qw = img_obs.pose_tuple
-                    rr.log(
-                        "world/camera",
-                        rr.Transform3D(
-                            translation=[x, y, z], quaternion=rr.Quaternion(xyzw=[qx, qy, qz, qw])
-                        ),
-                    )
-                rr.log("world/camera/image", img_obs.data.to_rerun())
+        if "color_image" in store.streams:
+            color_image = clipped("color_image", Image)
+            cam_pipeline = (
+                color_image.transform(throttle(1.0 / camera_hz)) if camera_hz > 0 else color_image
+            )
+            n_img = cam_pipeline.count()
+            with progress(n_img, "  color_image") as bar:
+                for img_obs in cam_pipeline:
+                    bar(img_obs)
+                    rr.set_time(TIMELINE, timestamp=img_obs.ts)
+                    if img_obs.pose_tuple is not None:
+                        x, y, z, qx, qy, qz, qw = img_obs.pose_tuple
+                        rr.log(
+                            "world/camera",
+                            rr.Transform3D(
+                                translation=[x, y, z],
+                                quaternion=rr.Quaternion(xyzw=[qx, qy, qz, qw]),
+                            ),
+                        )
+                    rr.log("world/camera/image", img_obs.data.to_rerun())
 
     rr.rerun_shutdown()  # flush + close the .rrd before opening it
     print(f"wrote {out}")

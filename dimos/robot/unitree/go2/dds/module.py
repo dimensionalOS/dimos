@@ -27,7 +27,6 @@ import threading
 import time
 from typing import TYPE_CHECKING, Literal
 
-from dimos_lcm.control_msgs import DynamicJointState
 import numpy as np
 from reactivex.disposable import Disposable
 from scipy.spatial.transform import Rotation, Slerp
@@ -39,6 +38,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -98,12 +98,6 @@ class GO2DDS(NativeModule, Go2Base):
     imu: Out[Imu]  # the body IMU, base_link
     battery: Out[BatteryState]  # ~1 Hz
     joy: Out[Joy]  # the handheld remote: 4 stick axes, 16 key bits
-
-    @rpc
-    def stop(self) -> None:
-        self.liedown()
-        time.sleep(0.5)  # let the verb reach the process before it is killed
-        super().stop()
 
 
 class GO2L1LidarConfig(ModuleConfig):
