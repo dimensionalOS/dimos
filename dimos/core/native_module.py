@@ -45,6 +45,7 @@ from collections.abc import Collection
 import contextlib
 import enum
 import functools
+import inspect
 import json
 import os
 from pathlib import Path
@@ -62,6 +63,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTRATION_KIN
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.rpc_client import native_rpc_args, native_rpc_stubs
 from dimos.core.transport_factory import make_transport, session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
@@ -279,19 +281,19 @@ class NativeModuleConfig(ModuleConfig):
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
-# The forwarding stubs @native_rpc made, so a module can tell which of its rpcs its process serves.
-_native_rpc_stubs: set[Callable[..., Any]] = set()
-
-
 def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
     """An RPC the native process serves; the stub's signature is its spec and calling it forwards to the process."""
 
+    signature = inspect.signature(fn)
+    signature = signature.replace(parameters=list(signature.parameters.values())[1:])
+
     @functools.wraps(fn)
     def forward(self: NativeModule, *args: Any, **kwargs: Any) -> Any:
-        result, _ = self.rpc.call_sync(f"{self._rpc_address}/{fn.__name__}", (args, kwargs))
+        payload = native_rpc_args(signature, args, kwargs)
+        result, _ = self.rpc.call_sync(f"{self._rpc_address}/{fn.__name__}", payload)
         return result
 
-    _native_rpc_stubs.add(forward)
+    native_rpc_stubs[forward] = signature
     return rpc(cast("Callable[P, R]", forward))
 
 
@@ -356,7 +358,7 @@ class NativeModule(Module):
     @classmethod
     def native_rpc_names(cls) -> list[str]:
         """The ``@native_rpc`` methods, which the native process serves."""
-        return sorted(name for name, fn in cls.rpcs.items() if fn in _native_rpc_stubs)
+        return sorted(name for name, fn in cls.rpcs.items() if fn in native_rpc_stubs)
 
     @property
     def _serves_rpcs(self) -> bool:

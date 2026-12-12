@@ -33,6 +33,18 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 
+# Native handlers receive wire values, without a Python function to supply defaults.
+native_rpc_stubs: dict[Callable[..., Any], inspect.Signature] = {}
+
+
+def native_rpc_args(
+    signature: inspect.Signature, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    bound = signature.bind(*args, **kwargs)
+    bound.apply_defaults()
+    return bound.args, bound.kwargs
+
+
 class RpcCall:
     _rpc: RPCSpec | None
     _name: str
@@ -57,6 +69,7 @@ class RpcCall:
         self.instance_name = instance_name or remote_name
         self._unsub_fns = unsub_fns
         self._stop_rpc_client = stop_client
+        self._native_signature = native_rpc_stubs.get(original_method) if original_method else None
 
         self.__name__ = name
         self.__qualname__ = f"{self.__class__.__name__}.{name}"
@@ -98,6 +111,8 @@ class RpcCall:
                 self._stop_rpc_client()
             return None
 
+        if self._native_signature is not None:
+            args, kwargs = native_rpc_args(self._native_signature, args, kwargs)
         result, unsub_fn = self._rpc.call_sync(
             f"{self._remote_name}/{self._name}", (args, kwargs), rpc_timeout=rpc_timeout
         )
