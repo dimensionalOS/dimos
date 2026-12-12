@@ -21,6 +21,7 @@ from threading import Event, Lock, Thread
 from typing import Any, ClassVar
 
 from dimos_lcm.world_msgs import WorldObservations
+from pydantic import Field
 
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
@@ -36,6 +37,8 @@ class MujocoSimConfig(ModuleConfig):
     speed: float = 1.0
     # Most sim time one step() catches up on; past it the world runs slower than real time instead of spiralling.
     max_burst_seconds: float = 0.01
+    # Entity id -> Hz. Object contacts include support by the environment without a robot touching it.
+    object_contact_rates: dict[str, float] = Field(default_factory=dict)
 
 
 class MujocoSim(SimWorld):
@@ -62,6 +65,7 @@ class MujocoSim(SimWorld):
             simulated,
             speed=self.config.speed,
             max_burst_seconds=self.config.max_burst_seconds,
+            object_contact_rates=self.config.object_contact_rates,
         )
 
     async def _run(self) -> None:

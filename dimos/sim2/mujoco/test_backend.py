@@ -586,3 +586,59 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
         airborne = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
         assert airborne.contacts == ()
         assert airborne.ts > sample.ts
+
+
+def test_scene_object_contacts_measure_support_independent_of_robot(
+    world: UsdModel, robot_model: UsdModel
+) -> None:
+    robots = [SimulatedRobot("dog", robot_model, contact_rate_hz=50)]
+    with (
+        contextlib.closing(MujocoBackend(world, robots)) as plain,
+        contextlib.closing(
+            MujocoBackend(world, robots, object_contact_rates={"crate": 25})
+        ) as watched,
+    ):
+        mirror = WorldMirror()
+        samples: dict[str, set[float]] = {"dog": set(), "crate": set()}
+        for _ in range(500):
+            plain.advance(1)
+            watched.advance(1)
+            plain.frame()
+            mirror.apply(watched.frame())
+            np.testing.assert_array_equal(watched.data.qpos, plain.data.qpos)
+            np.testing.assert_array_equal(watched.data.qvel, plain.data.qvel)
+            for name in samples:
+                entity = mirror.entity(name)
+                assert entity is not None
+                snapshot = ContactSnapshot.model_validate(entity.cbor[CONTACT_STATE])
+                assert snapshot.entity == name
+                samples[name].add(snapshot.ts)
+        assert [len(stamps) for stamps in samples.values()] == [50, 25]
+        assert CONTACT_STATE not in plain.world.snapshot()["entities"][plain.world.ids["crate"]]
+        # The 20 cm crate drops from its initial 50 cm centre height onto the floor.
+        assert snapshot.pose[2] == pytest.approx(0.1, abs=0.005)
+        assert (
+            sum(c.normal_force_n for c in snapshot.contacts if "world" in (c.body_a, c.body_b)) > 1
+        )
+        assert all("dog" not in c.body_a + c.body_b for c in snapshot.contacts)
+        z = watched.model.jnt_qposadr[watched.model.body_jntadr[watched._roots["crate"]]] + 2
+        watched.data.qpos[z] += 1
+        watched.advance(20)
+        mirror.apply(watched.frame())
+        crate = mirror.entity("crate")
+        assert crate is not None
+        lifted = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
+        assert lifted.ts > snapshot.ts and lifted.contacts == ()
+
+
+@pytest.mark.parametrize(
+    "name,rate",
+    [("missing", 20), ("dog", 20), ("crate", 0), ("crate", 501), ("crate", float("nan"))],
+)
+def test_scene_contacts_reject_unknown_entity_or_unsupported_rate(
+    world: UsdModel, robot_model: UsdModel, name: str, rate: float
+) -> None:
+    with pytest.raises(ValueError, match="contact"):
+        MujocoBackend(
+            world, [SimulatedRobot("dog", robot_model)], object_contact_rates={name: rate}
+        )

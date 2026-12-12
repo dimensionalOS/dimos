@@ -13,7 +13,8 @@
 # limitations under the License.
 
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+import math
 from threading import Lock
 import time
 from typing import TYPE_CHECKING, Any
@@ -61,6 +62,8 @@ class MujocoBackend:
         simulated: Iterable[SimulatedRobot] = (),
         speed: float = 1.0,
         max_burst_seconds: float = 0.01,
+        *,
+        object_contact_rates: Mapping[str, float] | None = None,
     ) -> None:
         simulated = list(simulated)
         self._speed = speed
@@ -85,7 +88,18 @@ class MujocoBackend:
         self._started = time.monotonic()
         self._wall_clock_offset_ns = 0
         self._rebase = True
-        self._contact_next = {r.robot_id: 0.0 for r in simulated if r.contact_rate_hz > 0}
+        self._contact_rates = {
+            r.robot_id: r.contact_rate_hz for r in simulated if r.contact_rate_hz > 0
+        }
+        for name, rate in (object_contact_rates or {}).items():
+            if name not in self._roots or name in self._robots:
+                raise ValueError(
+                    f"Expected a movable scene object for contact observations: {name!r}"
+                )
+            if not math.isfinite(rate) or not 0 < rate <= 1 / self.model.opt.timestep:
+                raise ValueError(f"Invalid contact sampling rate for {name!r}: {rate}")
+            self._contact_rates[name] = rate
+        self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
         self._contact_data = mujoco.MjData(self.model) if self._contact_next else None
         self._body_names = (
             [self.model.body(i).name for i in range(self.model.nbody)] if self._contact_next else []
@@ -371,7 +385,7 @@ class MujocoBackend:
         return world.end_frame(float(data.time))
 
     def _publish_contacts(self, due: set[str]) -> None:
-        """Only requested robot contacts, over the existing typed world frame."""
+        """Only requested entity contacts, over the existing typed world frame."""
         model, data, world = self.model, self._contact_data, self.world
         assert data is not None
         found: dict[str, list[dict[str, Any]]] = {name: [] for name in due}
@@ -413,7 +427,7 @@ class MujocoBackend:
                     "contacts": found[name],
                 },
             )
-            self._contact_next[name] = float(data.time) + 1 / self._robots[name].contact_rate_hz
+            self._contact_next[name] = float(data.time) + 1 / self._contact_rates[name]
 
     def _announce(self) -> None:
         """Name every entity once; a listener that missed it asks the world for ``snapshot()``."""

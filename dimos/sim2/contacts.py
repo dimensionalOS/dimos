@@ -38,7 +38,7 @@ class ContactForce(BaseModel):
 
 
 class ContactSnapshot(BaseModel):
-    """One robot's measured contacts and root state at the same physics instant.
+    """One entity's measured contacts and root state at the same physics instant.
 
     Positions, XYZW orientation and linear-then-angular velocity use world axes.
     A complete empty contacts tuple means measured no contact; absence of this
