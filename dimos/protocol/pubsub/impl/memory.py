@@ -23,32 +23,31 @@ from dimos.protocol.pubsub.spec import PubSub
 
 class Memory(PubSub[str, Any]):
     def __init__(self) -> None:
-        self._map: defaultdict[str, list[Callable[[Any, str], None]]] = defaultdict(list)
+        self._map: defaultdict[str, dict[object, Callable[[Any, str], None]]] = defaultdict(dict)
 
     def publish(self, topic: str, message: Any) -> None:
-        for cb in self._map[topic]:
-            cb(message, topic)
+        # A callback can remove itself or replace another subscription during delivery.
+        callbacks = self._map.get(topic, {})
+        for registration in tuple(callbacks):
+            if (callback := callbacks.get(registration)) is not None:
+                callback(message, topic)
 
     def subscribe(self, topic: str, callback: Callable[[Any, str], None]) -> Callable[[], None]:
-        self._map[topic].append(callback)
+        registration = object()
+        self._map[topic][registration] = callback
+        return lambda: self._remove(topic, registration)
 
-        def unsubscribe() -> None:
-            try:
-                self._map[topic].remove(callback)
-                if not self._map[topic]:
-                    del self._map[topic]
-            except (KeyError, ValueError):
-                pass
-
-        return unsubscribe
+    def _remove(self, topic: str, registration: object) -> None:
+        if callbacks := self._map.get(topic):
+            callbacks.pop(registration, None)
+            if not callbacks:
+                del self._map[topic]
 
     def unsubscribe(self, topic: str, callback: Callable[[Any, str], None]) -> None:
-        try:
-            self._map[topic].remove(callback)
-            if not self._map[topic]:
-                del self._map[topic]
-        except (KeyError, ValueError):
-            pass
+        for registration, current in self._map.get(topic, {}).items():
+            if current == callback:
+                self._remove(topic, registration)
+                return
 
 
 class MemoryWithJSONEncoder(PubSubEncoderMixin, Memory):  # type: ignore[type-arg]
