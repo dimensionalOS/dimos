@@ -4,6 +4,9 @@
 The stable default remains the Python SQLite recorder. The Rust engine is an
 explicit experimental option while it is evaluated.
 
+To [record and replay simulated IMU data in Python](/docs/usage/data_streams/storage_replay.md#quick-start),
+you only need dimOS and a temporary directory.
+
 ```bash
 dimos --record --simulation run unitree-go2
 dimos --record --robot-ip 192.168.123.161 run unitree-go2
