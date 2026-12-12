@@ -1246,6 +1246,7 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
     )  # two numbers on the last line: first wins
     assert first_number("-3") == -3.0
     assert yes_no("Visible.\n\n**yes**.") == "yes"
+    assert yes_no("No shower, but I see a tub.\n\n_yes_.") == "yes"
     assert yes_no("**No.**") == "no"
     assert yes_no("Checked every room.\n\nAnswer: no") == "no"
     assert yes_no("Yes, there is one.") == "yes"

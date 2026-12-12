@@ -107,7 +107,7 @@ def yes_no(text: str) -> str:
     """Normalize a reply to "yes"/"no": the only yes/no on its last line, else its opening word."""
     import re
 
-    on_last_line = re.findall(r"\b(yes|no)\b", _last_line(text).lower())
+    on_last_line = re.findall(r"\b(yes|no)\b", _last_line(text).strip("*_` .!\t").lower())
     if len(on_last_line) == 1:
         return str(on_last_line[0])
     t = text.strip().lower().lstrip("*_`#\"' ")
@@ -150,7 +150,7 @@ _NUMBER = r"-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
 
 
 def _last_line(text: str) -> str:
-    lines = [line.strip("*_` !\t") for line in text.splitlines() if line.strip()]
+    lines = [line for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else ""
 
 
