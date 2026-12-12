@@ -254,7 +254,11 @@ def make_connection(
             timed_move_resend_period_s=cfg.timed_move_resend_period_s,
         )
     else:
-        raise ValueError(f"Unknown simulator {cfg.g.simulation!r}. Choose from: mujoco, dimsim")
+        from dimos.core.global_config import SIMULATORS
+
+        raise ValueError(
+            f"Unknown simulator {cfg.g.simulation!r}. Choose from: {', '.join(SIMULATORS)}"
+        )
 
 
 _REPLAY_IPS = ("fake", "mock", "replay")
