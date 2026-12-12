@@ -123,3 +123,4 @@ def gateway_state(request: Request) -> State:
 GatewayState = Annotated[State, Depends(gateway_state)]
 
 FreshQuery = Annotated[bool, BeforeValidator(lambda value: True if value == "" else value), Query()]
+TimeoutQuery = Annotated[float, Query(gt=0, allow_inf_nan=False)]
