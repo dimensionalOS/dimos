@@ -448,6 +448,12 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         self, state_graph: CompiledStateGraph[Any, Any, Any, Any], message: BaseMessage
     ) -> None:
         turn_start = len(self._history)
+        # LangGraph assigns missing IDs in place and merges messages with the same ID.
+        # Each human request starts a new turn, even if the caller reuses the message.
+        if isinstance(message, HumanMessage) and (
+            message.id is None or any(m.id == message.id for m in self._history)
+        ):
+            message = message.model_copy(update={"id": None})
         self._record(message)
 
         try:
