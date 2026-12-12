@@ -143,13 +143,14 @@ The `yield` is key: everything before it is setup, everything after is teardown.
 
 It's easier to use the `mocker` fixture instead of `unittest.mock`. It automatically undoes all patches when the test ends, so you don't need `with` blocks.
 
-Patching a method:
+Patching a method on the `arm` fixture from the previous example:
 
 ```python
-def test_uses_cached_position(mocker):
-    mocker.patch("dimos.hardware.RobotArm.get_position", return_value=(0.0, 0.0, 0.0))
-    arm = RobotArm()
-    assert arm.get_position() == (0.0, 0.0, 0.0)
+def test_mock_move(arm, mocker):
+    move = mocker.patch.object(arm, "move_to")
+    arm.move_to(x=0.5, y=0.3, z=0.1)
+    move.assert_called_once_with(x=0.5, y=0.3, z=0.1)
+    assert arm.position == (0.0, 0.0, 0.0)
 ```
 
 There are other useful things in `mocker`, like `mocker.MagicMock()` for creating fake objects.
