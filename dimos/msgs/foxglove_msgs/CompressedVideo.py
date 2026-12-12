@@ -23,6 +23,7 @@ decode in-viewer.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -155,8 +156,8 @@ class _FrameDecoder:
     _last_frame_id: str
     """The last packet's frame of reference, also used when flushing."""
 
-    _published_ts: float
-    """Packet time of the last published frame."""
+    _published_pts: int | None
+    """Packet time of the last published frame in nanoseconds."""
 
     def __init__(
         self, keyframes_only: bool, min_interval: float, image_format: ImageFormat
@@ -167,7 +168,7 @@ class _FrameDecoder:
         self._context = None
         self._format = ""
         self._last_frame_id = ""
-        self._published_ts = float("-inf")
+        self._published_pts = None
 
     def _open(self, format: str) -> VideoCodecContext:
         import av
@@ -196,7 +197,8 @@ class _FrameDecoder:
         self._last_frame_id = packet.frame_id
         # PTS carries the source packet's timestamp as integer nanoseconds.
         encoded = av.Packet(packet.data.tobytes())
-        encoded.pts = round(packet.ts * 1e9)
+        # Scaling epoch seconds as a float can shift an exact frame boundary by 256 ns.
+        encoded.pts = round(Decimal(str(packet.ts)) * 1_000_000_000)
         return images + self._publishable(self._context, encoded, packet.frame_id)
 
     def flush(self) -> list[Image]:
@@ -222,11 +224,14 @@ class _FrameDecoder:
                 continue
             if frame.pts is None:
                 continue
-            ts = frame.pts / 1e9
+            # Subtract nanoseconds first so a frame exactly at the cap passes.
             # A timestamp that runs backwards (a replay looping) publishes at once.
-            if 0 <= ts - self._published_ts < self._min_interval:
-                continue
-            self._published_ts = ts
+            if self._published_pts is not None:
+                elapsed = (frame.pts - self._published_pts) / 1e9
+                if 0 <= elapsed < self._min_interval:
+                    continue
+            self._published_pts = frame.pts
+            ts = frame.pts / 1_000_000_000
             images.append(
                 Image.from_numpy(
                     frame.to_ndarray(format=_PIXEL_FORMATS[self._image_format]),
