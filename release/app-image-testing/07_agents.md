@@ -63,9 +63,9 @@ It proves that the D-FINE model of the image loads without network and finds obj
    ```bash
    # vm
    cd ~/work
-   timeout -s INT 60 dimos topic echo /detected_image_0 > detected.txt 2>&1
+   timeout -s INT 60 dimos topic echo /detector3d/image/0 > detected.txt 2>&1
    echo "images=$(grep -c '^Image(shape=' detected.txt)"
-   timeout -s INT 20 dimos topic echo /detections > detections.txt 2>&1
+   timeout -s INT 20 dimos topic echo /detector3d/detections > detections.txt 2>&1
    echo "lists=$(grep -c '^Detection2DArray(' detections.txt)"
    ```
 
@@ -93,7 +93,7 @@ The counts were 23 to 28 for `images` and 11 to 13 for `lists`.
 
 Known issues:
 
-- `/detected_pointcloud_0` stays empty on the VM: 0 messages in 60 s. On a host with a GPU it had 113 messages in 40 s. On the CPU the detector gives one list every 1.5 to 2 s. The check does not read this topic.
+- On the baseline image, the first point cloud (then `/detected_pointcloud_0`, now `/detector3d/pointcloud/0`) received no messages in 60 s on the VM. On a host with a GPU it had 113 messages in 40 s. On the CPU the detector gives one list every 1.5 to 2 s. The check does not read this topic.
 
 Cleanup:
 

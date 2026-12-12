@@ -95,10 +95,10 @@ The first run downloads the D-FINE weights from Hugging Face.
 ```bash
 uv run dimos --replay run unitree-go2-detection
 # In another terminal, as soon as Rerun opens. The recording plays once and lasts 60 s.
-uv run dimos topic echo /detected_image_0
+uv run dimos topic echo /detector3d/image/0
 ```
 
-Expected result: the echo prints one `Image(shape=...)` line for each camera frame with a detection. In Rerun, `world/detected_pointcloud_0` highlights the detected object's points on the map.
+Expected result: the echo prints one `Image(shape=...)` line for each camera frame with a detection. In Rerun, `world/detector3d/pointcloud/0` highlights the detected object's points on the map.
 
 ## 7.6 Perception localize
 
