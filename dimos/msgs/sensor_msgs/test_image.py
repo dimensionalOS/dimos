@@ -16,9 +16,10 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from reactivex import Subject
 from reactivex.testing import ReactiveTest, TestScheduler
 
-from dimos.msgs.sensor_msgs.Image import Image, ImageFormat, sharpness_barrier
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat, sharpness_barrier, sharpness_window
 from dimos.utils.data import get_data
 
 
@@ -64,6 +65,22 @@ def test_opencv_conversion(img: Image) -> None:
     # artificially patch timestamp
     decoded_img.ts = img.ts
     assert decoded_img == img
+
+
+def test_sharpness_window_releases_the_camera() -> None:
+    camera: Subject[Image] = Subject()
+    stream = sharpness_window(1.0, camera)
+    first = stream.subscribe()
+    second = stream.subscribe()
+    first.dispose()
+    assert len(camera.observers) == 1
+    second.dispose()
+    assert not camera.observers
+
+    again = stream.subscribe()
+    assert len(camera.observers) == 1
+    again.dispose()
+    assert not camera.observers
 
 
 def test_sharpness_barrier() -> None:
