@@ -36,7 +36,8 @@ def save_model_snapshot(model: mujoco.MjModel, path: Path, shared_directory: Pat
     mujoco.mj_saveModel(model, str(path))
     # mj_saveModel returns void and can leave an empty/partial file on ENOSPC
     # without raising a Python exception. Do not grade an unreplayable trial.
-    expected_size = mujoco.mj_sizeModel(model)
+    # Present in the installed binding, absent from its type stubs.
+    expected_size = mujoco.mj_sizeModel(model)  # type: ignore[attr-defined]
     if path.stat().st_size != expected_size:
         raise OSError(f"Incomplete model snapshot: {path}; expected {expected_size} bytes")
     with path.open("rb") as stream:

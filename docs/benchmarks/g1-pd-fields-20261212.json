@@ -1,0 +1,435 @@
+{
+  "scope": "native physics and coordinator/actuator regressions; not live Desktop/AVP, estimated localization, payload or recovery acceptance",
+  "implementation_commit": "8f415c5fcb",
+  "snapshot_validation_commit": "8d0f1eb825",
+  "superseded_incomplete_artifact_runs": [
+    "run-20261212-081122-z105hp8k",
+    "run-20261212-081201-sgmpu7im",
+    "run-20261212-081246-t69sfl_7",
+    "run-20261212-081326-959eghb3"
+  ],
+  "protocol": "Existing g1_tracker_root_errors suite and gates, 325 frames at 50 Hz, seeds 0/1/2 for bounded cases; seed 0 for native comparisons. Native bypasses command-field bounds only inside isolated evaluation.",
+  "trials": [
+    {
+      "run": "run-20261212-081035-6h49wqg4",
+      "case": "g1_root_none_seed_0",
+      "policy": "holosoma_global_mocap",
+      "input": "dense",
+      "root_error": "none",
+      "seed": 0,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": true,
+      "code": {
+        "git_sha": "8f415c5fcbb43235c5ffe51b108791a75e17a5a0",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.04745589439504071,
+        "wrist_rmse_m": 0.07061897032761584,
+        "min_pelvis_height_m": 0.45803481687943653,
+        "peak_joint_velocity_rad_s": 25.840600167872218
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 5.684341886080802e-14,
+        "first_velocity_redistribution_frame": 58,
+        "velocity_redistribution_frames": 40
+      }
+    },
+    {
+      "run": "run-20261212-081035-6h49wqg4",
+      "case": "g1_root_none_seed_1",
+      "policy": "holosoma_global_mocap",
+      "input": "dense",
+      "root_error": "none",
+      "seed": 1,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": true,
+      "code": {
+        "git_sha": "8f415c5fcbb43235c5ffe51b108791a75e17a5a0",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.05399434154800317,
+        "wrist_rmse_m": 0.07557025454395609,
+        "min_pelvis_height_m": 0.45860270748398246,
+        "peak_joint_velocity_rad_s": 22.938187424895997
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 7.105427357601002e-15,
+        "first_velocity_redistribution_frame": 58,
+        "velocity_redistribution_frames": 45
+      }
+    },
+    {
+      "run": "run-20261212-081035-6h49wqg4",
+      "case": "g1_root_none_seed_2",
+      "policy": "holosoma_global_mocap",
+      "input": "dense",
+      "root_error": "none",
+      "seed": 2,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": true,
+      "code": {
+        "git_sha": "8f415c5fcbb43235c5ffe51b108791a75e17a5a0",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.047349509662572724,
+        "wrist_rmse_m": 0.06950069983030337,
+        "min_pelvis_height_m": 0.45749602929595057,
+        "peak_joint_velocity_rad_s": 22.312245089204968
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 2.842170943040401e-14,
+        "first_velocity_redistribution_frame": 58,
+        "velocity_redistribution_frames": 43
+      }
+    },
+    {
+      "run": "run-20261212-081741-wykyj4xw",
+      "case": "g1_root_none_seed_0",
+      "policy": "holosoma_global_mocap",
+      "input": "three_point",
+      "root_error": "none",
+      "seed": 0,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": true,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.04041147850668747,
+        "wrist_rmse_m": 0.05800114725497263,
+        "min_pelvis_height_m": 0.4811909521229892,
+        "peak_joint_velocity_rad_s": 8.125503552410938
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 7.105427357601002e-15,
+        "first_velocity_redistribution_frame": 248,
+        "velocity_redistribution_frames": 9
+      }
+    },
+    {
+      "run": "run-20261212-081741-wykyj4xw",
+      "case": "g1_root_none_seed_1",
+      "policy": "holosoma_global_mocap",
+      "input": "three_point",
+      "root_error": "none",
+      "seed": 1,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": true,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.0402472171984514,
+        "wrist_rmse_m": 0.05789496047874848,
+        "min_pelvis_height_m": 0.4809552994682345,
+        "peak_joint_velocity_rad_s": 8.165690609460496
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 7.105427357601002e-15,
+        "first_velocity_redistribution_frame": 248,
+        "velocity_redistribution_frames": 9
+      }
+    },
+    {
+      "run": "run-20261212-081741-wykyj4xw",
+      "case": "g1_root_none_seed_2",
+      "policy": "holosoma_global_mocap",
+      "input": "three_point",
+      "root_error": "none",
+      "seed": 2,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": true,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.04018033229393642,
+        "wrist_rmse_m": 0.0575927276644878,
+        "min_pelvis_height_m": 0.4818151342454995,
+        "peak_joint_velocity_rad_s": 8.27234263551873
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 7.105427357601002e-15,
+        "first_velocity_redistribution_frame": 248,
+        "velocity_redistribution_frames": 9
+      }
+    },
+    {
+      "run": "run-20261212-081812-orb4xcc3",
+      "case": "g1_root_dropout_seed_0",
+      "policy": "holosoma_global_superodom",
+      "input": "three_point",
+      "root_error": "dropout",
+      "seed": 0,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": false,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 257,
+        "failure": "pelvis below minimum height",
+        "root_rmse_m": 0.534411570303656,
+        "wrist_rmse_m": 0.510958760786277,
+        "min_pelvis_height_m": 0.4363833654306731,
+        "peak_joint_velocity_rad_s": 28.359901983550262
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 1.4210854715202004e-14,
+        "first_velocity_redistribution_frame": 117,
+        "velocity_redistribution_frames": 12
+      }
+    },
+    {
+      "run": "run-20261212-081812-orb4xcc3",
+      "case": "g1_root_dropout_seed_1",
+      "policy": "holosoma_global_superodom",
+      "input": "three_point",
+      "root_error": "dropout",
+      "seed": 1,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": false,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.4698069195636671,
+        "wrist_rmse_m": 0.42157732548884164,
+        "min_pelvis_height_m": 0.4738192229856821,
+        "peak_joint_velocity_rad_s": 23.56175484823885
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 1.4210854715202004e-14,
+        "first_velocity_redistribution_frame": 117,
+        "velocity_redistribution_frames": 33
+      }
+    },
+    {
+      "run": "run-20261212-081812-orb4xcc3",
+      "case": "g1_root_dropout_seed_2",
+      "policy": "holosoma_global_superodom",
+      "input": "three_point",
+      "root_error": "dropout",
+      "seed": 2,
+      "encoding": "preserve_pd",
+      "pd_encoding": "bounded_position_velocity_effort_v2",
+      "passed": false,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.4542523353244509,
+        "wrist_rmse_m": 0.4101025107624254,
+        "min_pelvis_height_m": 0.4740460391144898,
+        "peak_joint_velocity_rad_s": 32.410407294644564
+      },
+      "command_checks": {
+        "all_position_velocity_effort_fields_within_bounds": true,
+        "max_pd_intercept_error_nm": 1.4210854715202004e-14,
+        "first_velocity_redistribution_frame": 118,
+        "velocity_redistribution_frames": 45
+      }
+    },
+    {
+      "run": "run-20261212-081842-z4jmaz4q",
+      "case": "g1_root_dropout_seed_0",
+      "policy": "holosoma_global_superodom",
+      "input": "three_point",
+      "root_error": "dropout",
+      "seed": 0,
+      "encoding": "native",
+      "pd_encoding": null,
+      "passed": false,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 257,
+        "failure": "pelvis below minimum height",
+        "root_rmse_m": 0.5346832554879332,
+        "wrist_rmse_m": 0.5112997339771319,
+        "min_pelvis_height_m": 0.43206326173745396,
+        "peak_joint_velocity_rad_s": 28.359901983550333
+      },
+      "command_checks": null
+    },
+    {
+      "run": "run-20261212-081854-4gll0vj6",
+      "case": "g1_root_none_seed_0",
+      "policy": "holosoma_global_mocap",
+      "input": "dense",
+      "root_error": "none",
+      "seed": 0,
+      "encoding": "native",
+      "pd_encoding": null,
+      "passed": true,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "models": {
+        "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "metrics": {
+        "frames": 325,
+        "failure": null,
+        "root_rmse_m": 0.04745589439504071,
+        "wrist_rmse_m": 0.07061897032761584,
+        "min_pelvis_height_m": 0.45803481687943653,
+        "peak_joint_velocity_rad_s": 25.840600167872218
+      },
+      "command_checks": null
+    }
+  ],
+  "native_comparisons": [
+    {
+      "policy": "holosoma_global_mocap",
+      "input": "dense",
+      "condition": "none",
+      "seed": 0,
+      "common_frames": 325,
+      "fields": {
+        "qpos": {
+          "all_frames_identical": true,
+          "max_abs_difference": 0.0,
+          "through_frame_149_max_abs_difference": 0.0
+        },
+        "qvel": {
+          "all_frames_identical": true,
+          "max_abs_difference": 0.0,
+          "through_frame_149_max_abs_difference": 0.0
+        },
+        "raw_target": {
+          "all_frames_identical": true,
+          "max_abs_difference": 0.0,
+          "through_frame_149_max_abs_difference": 0.0
+        }
+      }
+    },
+    {
+      "policy": "holosoma_global_superodom",
+      "input": "three_point",
+      "condition": "dropout",
+      "seed": 0,
+      "common_frames": 257,
+      "fields": {
+        "qpos": {
+          "all_frames_identical": false,
+          "max_abs_difference": 0.39395047366443614,
+          "through_frame_149_max_abs_difference": 1.3211653993039363e-14
+        },
+        "qvel": {
+          "all_frames_identical": false,
+          "max_abs_difference": 15.191263139553866,
+          "through_frame_149_max_abs_difference": 6.910028105266974e-13
+        },
+        "raw_target": {
+          "all_frames_identical": false,
+          "max_abs_difference": 1.6451724022626877,
+          "through_frame_149_max_abs_difference": 0.0
+        }
+      }
+    }
+  ],
+  "interpretation": [
+    "Mocap dense and sparse baselines pass 3/3 each with no PD rejection.",
+    "Mocap dense seed 0 bounded/native state and raw targets are bit-for-bit equal over 325 frames.",
+    "Sparse SuperOdom dropout still fails all three: one height cutoff, two fidelity failures without cutoff. No runtime fallback enabled.",
+    "Bounded/native SuperOdom seed 0 both reach height cutoff at frame 256; pre-recovery states agree to numerical precision but later contact trajectories diverge.",
+    "Command-field equivalence is not a claim that the policy requests safe motion or acceptable total actuator forces."
+  ]
+}

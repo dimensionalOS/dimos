@@ -373,3 +373,24 @@ and simulator actuator-force regressions. Dynamics reruns are required before
 any stability or fallback claim. The machine-readable
 [checkpoint results and model hashes](/docs/benchmarks/g1-root-errors-20261212.json)
 preserve the failed cases under the earlier encoder.
+
+The [bounded-field follow-up](/docs/benchmarks/g1-pd-fields-20261212.json)
+records six passing Mocap baselines (dense and three-point, three seeds each).
+Dense seed 0 has exactly equal recorded positions, velocities and raw policy
+targets to the native unbounded-command evaluation for all 325 frames. All
+nine bounded-command trials respect position, velocity and effort field limits;
+the largest PD intercept difference is below `6e-14` Nm. This validates command
+representation, not physical teleoperation, contact or payload safety.
+
+The three sparse SuperOdom dropout trials still fail: one reaches the minimum
+height cutoff, while two finish but exceed tracking-error gates. Native and
+bounded seed 0 both reach the cutoff at frame 256. Their states agree to numerical
+precision through the dropout interval; later contact trajectories diverge.
+Root feedback restoration and sparse fallback remain unqualified and fallback
+is disabled in the live task. No limits or fidelity gates were relaxed.
+
+Repeated compiled apartment snapshots had exhausted disk space. Eight preliminary
+trials wrote empty MJB files despite completing physics; those artifacts remain
+labelled incomplete and were superseded by reruns with valid snapshots. Evaluation
+now checks the serialized model size before running and shares identical immutable
+snapshots by SHA256, preserving each trial's ordinary loadable `plant.mjb` path.

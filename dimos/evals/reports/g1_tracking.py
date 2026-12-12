@@ -80,6 +80,9 @@ def comparison_conditions(row: dict[str, Any]) -> dict[str, Any]:
             "motion_provenance",
             "handover",
             "walk_transition",
+            "joint_target_limits",
+            "pd_encoding",
+            "velocity_command_bounds",
         )
     }
     conditions["config"] = {
