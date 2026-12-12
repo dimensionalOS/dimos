@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import socket
 from typing import TYPE_CHECKING, Any, Protocol
 
 from dimos.utils.logging_config import setup_logger
@@ -80,6 +81,7 @@ class LCMResourceLogger:
         self._transport.broadcast(
             None,
             {
+                "hostname": socket.gethostname(),
                 "coordinator": asdict(coordinator),
                 "workers": [asdict(w) for w in workers],
             },

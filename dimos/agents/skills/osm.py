@@ -31,6 +31,8 @@ logger = setup_logger()
 
 
 class OsmSkill(Module):
+    cpu_request = 0.05
+
     _latest_location: LatLon | None
     _current_location_map: CurrentLocationMap
 

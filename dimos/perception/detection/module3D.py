@@ -35,6 +35,8 @@ from dimos.utils.reactive import backpressure
 
 
 class Detection3DModule(Detection2DModule):
+    cpu_request = 0.25
+
     color_image: In[Image]
     pointcloud: In[PointCloud2]
 

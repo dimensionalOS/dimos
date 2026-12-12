@@ -68,6 +68,7 @@ class MarkerTfModule(Module):
     """Subscribe to marker detections and publish marker poses on the tf stream."""
 
     config: MarkerTfModuleConfig
+    cpu_request = 0.05
 
     detections: In[Detection3DArray]
     tf: Out[TFMessage]

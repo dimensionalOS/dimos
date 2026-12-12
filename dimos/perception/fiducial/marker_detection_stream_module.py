@@ -67,6 +67,7 @@ class MarkerDetectionStreamModule(StreamModule[Image, Detection3DArray]):
     """Publish fiducial marker detections as ``Detection3DArray`` messages."""
 
     config: MarkerDetectionStreamModuleConfig
+    cpu_request = 0.05
 
     color_image: In[Image]
     tf: In[TFMessage]

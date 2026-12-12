@@ -212,6 +212,7 @@ class RawRobotBridge(Module):
     """Vendor-shaped topics from whatever streams the robot provides; JSON commands back in."""
 
     config: RawRobotBridgeConfig
+    cpu_request = 0.1
 
     color_image: In[Image]
     depth_image: In[Image]

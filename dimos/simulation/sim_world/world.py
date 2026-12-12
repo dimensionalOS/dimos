@@ -388,6 +388,7 @@ class SimWorld(Module, ABC):
     """A generated scene with a simulated robot and its lidars, paced to the wall clock."""
 
     config: SimWorldConfig
+    cpu_request = 0.25
     rig: ClassVar[Rig]
 
     cmd_vel: In[Twist]

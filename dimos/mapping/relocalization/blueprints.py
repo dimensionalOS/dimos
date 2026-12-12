@@ -44,6 +44,7 @@ class RecordingPlayer(ReplayModule):
     """Replay a recording's lidar and tf exactly as the sensors published them."""
 
     config: RecordingPlayerConfig
+    cpu_request = 0.05
     pointlio_lidar: Out[PointCloud2]
     tf: Out[TFMessage]
 

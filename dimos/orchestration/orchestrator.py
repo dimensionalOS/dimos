@@ -118,6 +118,7 @@ class Orchestrator(Module):
     """Runs the state machine of an orchestrator file by calling other modules' RPCs."""
 
     config: OrchestratorConfig
+    cpu_request = 0.05
 
     # The state after each step, and again whenever orchestrator_state_request is True.
     orchestrator_state: Out[String]

@@ -35,6 +35,7 @@ class FakeBattery(Module):
     """Drains at a fixed rate, and charges while it is told to."""
 
     config: FakeBatteryConfig
+    cpu_request = 0.05
     battery: Out[BatteryState]
 
     def __init__(self, **kwargs: object) -> None:

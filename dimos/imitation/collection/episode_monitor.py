@@ -91,6 +91,7 @@ class EpisodeMonitorModuleConfig(ModuleConfig):
 
 class EpisodeMonitorModule(Module):
     config: EpisodeMonitorModuleConfig
+    cpu_request = 0.05
 
     teleop_buttons: In[Buttons]
     status: Out[String]

@@ -41,6 +41,8 @@ logger = setup_logger()
 
 
 class NavigationSkillContainer(Module):
+    cpu_request = 0.05
+
     _latest_image: Image | None = None
     _latest_odom: PoseStamped | None = None
     _skill_started: bool = False

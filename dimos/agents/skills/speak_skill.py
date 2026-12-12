@@ -30,6 +30,8 @@ logger = setup_logger()
 
 
 class SpeakSkill(Module):
+    cpu_request = 0.05
+
     _tts_node: OpenAITTSNode | None = None
     _audio_output: SounddeviceAudioOutput | None = None
     _audio_lock: threading.Lock = threading.Lock()

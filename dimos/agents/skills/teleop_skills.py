@@ -34,6 +34,8 @@ class TeleopSkills(Module):
     operator can release the hold, so no skill releases it.
     """
 
+    cpu_request = 0.05
+
     _coordinator: OperatorHoldSpec
 
     @skill
