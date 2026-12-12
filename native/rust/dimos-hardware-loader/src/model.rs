@@ -326,7 +326,9 @@ impl JointPoser {
                 }
                 None => position_of(&joint.name),
             };
-            let Some(position) = position else { continue };
+            let Some(position) = position.filter(|q| q.is_finite()) else {
+                continue;
+            };
             let (translation, rotation) = if joint.prismatic {
                 (
                     joint.translation + joint.rotation * (joint.axis.into_inner() * position),
@@ -806,6 +808,12 @@ def Xform "bot"
         let finger = edges.iter().find(|e| e.child == "arm/bot/finger").unwrap();
         // The follower turns the other way about x by the same angle.
         assert!((finger.rotation[0] + std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        // An unavailable measurement poses neither the joint nor its follower.
+        for missing in [f64::NAN, f64::INFINITY] {
+            assert!(poser
+                .pose(&["arm/arm_joint".to_string()], &[missing])
+                .is_empty());
+        }
         // A reading naming neither joint poses nothing.
         assert!(poser.pose(&["arm/other".to_string()], &[1.0]).is_empty());
     }

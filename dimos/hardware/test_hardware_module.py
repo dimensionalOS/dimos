@@ -34,13 +34,14 @@ from dimos.core.coordination.blueprints import (
     config_defaults,
 )
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.core.stream import Stream, Transport
+from dimos.core.stream import In, Stream, Transport
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.hardware import hardware_module
 from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
@@ -481,6 +482,25 @@ class LinkageConfig(HardwareModuleConfig):
 
 class Linkage(HardwareModule):
     config: LinkageConfig
+
+
+@pytest.mark.parametrize(
+    ("positions", "child"), [([np.nan, 0.2], "linkage/base/a/b"), ([0.5, np.inf], "linkage/base/a")]
+)
+def test_dynamic_tf_keeps_only_measured_joints(positions: list[float], child: str) -> None:
+    class MeasuredLinkage(Linkage):
+        joint_state: In[JointState]
+
+    module = MeasuredLinkage()
+    try:
+        wire = _Wire()
+        module.set_transport("joint_state", wire)
+        _, sent = _listening(module)
+        module.publish_dynamic_tf()
+        wire.send(JointState(ts=1.0, name=["hinge", "slide"], position=positions))
+        assert [t.child_frame_id for msg in sent for t in msg.transforms] == [child]
+    finally:
+        module.stop()
 
 
 def test_a_frame_id_prefix_is_refused_since_tf_is_the_namespace_and_the_prim_path() -> None:
