@@ -14,6 +14,7 @@
 
 from functools import partial
 from pathlib import Path
+import subprocess
 
 import pytest
 from pytest_mock import MockerFixture
@@ -43,6 +44,25 @@ def test_doctor_reports_missing_unit_checks_as_skipped(
         f"SKIP  {descriptions[1]}  (unit not installed)",
         f"SKIP  {descriptions[2]}  (unit not installed)",
     ]
+
+
+@pytest.mark.parametrize("action", ["start", "stop", "restart"])
+def test_service_failure_reaches_the_cli(mocker: MockerFixture, action: str) -> None:
+    mocker.patch.object(machine, "installed", return_value=True)
+    mocker.patch.object(machine, "local_host", return_value=None)
+
+    def systemctl(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "is-active" in args:
+            return subprocess.CompletedProcess(args, 0, "active", "")
+        assert action in args
+        return subprocess.CompletedProcess(args, 1, "", "unit unavailable")
+
+    mocker.patch("subprocess.run", side_effect=systemctl)
+    result = CliRunner().invoke(host_app, [action])
+
+    assert result.exit_code == 1
+    assert "unit unavailable" in result.stderr
+    assert result.stdout == ""
 
 
 @pytest.mark.parametrize("tty", [False, True])

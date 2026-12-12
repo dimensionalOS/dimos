@@ -280,8 +280,8 @@ def start(run: Run = _systemctl, spawn: Callable[..., Any] = subprocess.Popen) -
     if (record := local_host()) is not None:
         return f"already running (pid {record.pid})"
     if installed():
-        result = run(["start", UNIT_NAME])
-        return f"started {UNIT_NAME}" if result.returncode == 0 else result.stderr.strip()
+        run(["start", UNIT_NAME]).check_returncode()
+        return f"started {UNIT_NAME}"
     WRITE_ROOT.mkdir(parents=True, exist_ok=True)
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     with LOG_FILE.open("ab") as log:
@@ -298,8 +298,8 @@ def start(run: Run = _systemctl, spawn: Callable[..., Any] = subprocess.Popen) -
 
 def stop(run: Run = _systemctl, timeout: float = STOP_TIMEOUT) -> str:
     if _unit_active(run):
-        result = run(["stop", UNIT_NAME])
-        return f"stopped {UNIT_NAME}" if result.returncode == 0 else result.stderr.strip()
+        run(["stop", UNIT_NAME]).check_returncode()
+        return f"stopped {UNIT_NAME}"
     record = local_host()
     if record is None:
         return "not running"
@@ -315,8 +315,8 @@ def stop(run: Run = _systemctl, timeout: float = STOP_TIMEOUT) -> str:
 
 def restart(run: Run = _systemctl) -> str:
     if installed():
-        result = run(["restart", UNIT_NAME])
-        return f"restarted {UNIT_NAME}" if result.returncode == 0 else result.stderr.strip()
+        run(["restart", UNIT_NAME]).check_returncode()
+        return f"restarted {UNIT_NAME}"
     stop(run)
     return start(run)
 
