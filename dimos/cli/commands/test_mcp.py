@@ -191,6 +191,16 @@ def test_tool_failures_reach_stderr_and_set_exit_status(args: list[str], post: M
     assert "busy" in result.stderr
 
 
+def test_mixed_argument_formats_are_rejected_before_calling_the_tool(post: MagicMock) -> None:
+    result = CliRunner().invoke(
+        main, ["mcp", "call", "echo", "--json-args", '{"message":"hi"}', "--arg", "repeat=2"]
+    )
+
+    post.assert_not_called()
+    assert result.exit_code == 2
+    assert "argument format" in result.stderr
+
+
 def test_tool_status_comes_from_flag_independently_of_text(post: MagicMock) -> None:
     post.side_effect = None
     post.return_value.json.return_value = {

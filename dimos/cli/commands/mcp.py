@@ -117,7 +117,13 @@ def mcp_call_tool(
         None, "--timeout", "-t", help="Seconds to wait for the tool (default: 30 seconds)"
     ),
 ) -> None:
-    """Call an MCP tool by name. Exit with status 1 if the tool fails."""
+    """Call an MCP tool by name. Exit with status 1 if the tool fails.
+
+    Supply arguments with repeated --arg options or a single --json-args object.
+    """
+    if args and json_args:
+        raise typer.BadParameter("Choose one argument format, either --arg or --json-args.")
+
     arguments: dict[str, Any] = {}
     if json_args:
         try:
