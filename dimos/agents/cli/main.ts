@@ -116,6 +116,13 @@ function drained(stream: NodeJS.WriteStream): Promise<void> {
   return new Promise((resolve) => stream.write("", () => resolve()));
 }
 
+// A reader such as head can close early. Let the command finish with its own exit code.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+}
+
 main(process.argv.slice(2), process.env).then(
   async (code) => {
     await Promise.all([drained(process.stdout), drained(process.stderr)]);

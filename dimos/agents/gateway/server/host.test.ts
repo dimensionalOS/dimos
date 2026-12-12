@@ -505,6 +505,22 @@ function holdSocket(path: string): Promise<ChildProcess> {
   return once(child.stdout, "data").then(() => child);
 }
 
+for (const [stream, args, expected] of [
+  ["stdout", ["--json"], 3],
+  ["stderr", ["--profile", "test", "--conversation", "1"], 2],
+] as const) {
+  test(`status preserves its exit code when the ${stream} reader closes`, async (t) => {
+    const { root, remove } = await scratch();
+    t.after(remove);
+    const child = spawn(process.execPath, [join(PACKAGE, "cli/main.ts"), "status", ...args], {
+      env: { ...process.env, XDG_RUNTIME_DIR: root },
+    });
+    child[stream].destroy();
+    const [code] = await once(child, "exit");
+    assert.equal(code, expected);
+  });
+}
+
 test("status answers within its limit for a stale socket file and for a socket nobody answers on", async (t) => {
   const { paths, remove } = await scratch();
   t.after(remove);
