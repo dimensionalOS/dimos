@@ -17,20 +17,13 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 
 import typer
 
-
-def _repo_root() -> Path | None:
-    """The checkout holding mkdocs.yml, or None when running from a wheel."""
-    for candidate in Path(__file__).resolve().parents:
-        if (candidate / "mkdocs.yml").is_file():
-            return candidate
-    return None
+from dimos import DIMOS_PROJECT_ROOT
 
 
 def docs(
@@ -39,8 +32,8 @@ def docs(
     build: bool = typer.Option(False, "--build", help="Build into site/ instead of serving."),
 ) -> None:
     """Serve the docs at http://127.0.0.1:8000, live-reloading as you edit."""
-    root = _repo_root()
-    if root is None:
+    root = DIMOS_PROJECT_ROOT
+    if not (root / "mkdocs.yml").is_file():
         typer.echo(
             "No mkdocs.yml found. The docs are built from a source checkout;\n"
             "read them online at https://docs.dimensional.org/",
