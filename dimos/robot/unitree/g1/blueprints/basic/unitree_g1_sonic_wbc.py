@@ -501,7 +501,9 @@ def _robot(
         assert spawn is not None
         robot = autoconnect(
             scene.blueprint(object_pose_rate_hz=25 if tote_actions else 0),
-            MujocoSim.blueprint(object_contact_rates={"tote_sand": 50.0} if tote_actions else {}),
+            # The reviewed table has one tote. The apartment has a second
+            # pickup at the opposite end and a pair stacked on the floor.
+            MujocoSim.blueprint(object_contact_rates={"tote_sa*": 50.0} if tote_actions else {}),
             # Andrew's G1 mapper (#5640/#5641), registered to this scene's
             # actual TF root. Mapping does not require autonomous navigation.
             RayTracingVoxelMap.blueprint(
@@ -535,7 +537,7 @@ def _robot(
             (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
             (f"{prefix}imu", Imu): _latest("g1/imu", Imu),
             ("object_contacts", KitchenObject): pZenohTransport(
-                ZenohTopic("dimos/scene/object_contacts", queue_capacity=1, qos=QOS_LATEST_WINS)
+                ZenohTopic("dimos/scene/object_contacts", queue_capacity=2, qos=QOS_LATEST_WINS)
             ),
             (f"{prefix}support_state", G1SupportState): pZenohTransport(
                 ZenohTopic("dimos/g1/support", queue_capacity=1, qos=QOS_LATEST_WINS)

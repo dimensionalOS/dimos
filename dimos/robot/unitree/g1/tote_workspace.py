@@ -25,9 +25,63 @@ from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajector
 from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT, TASK_ROOT
 from dimos.robot.unitree.g1.tote_program import StageName, ToteObservation, ToteStage
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
-from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE, TableFixture
+from dimos.simulation.scenes.kitchen_living.table import (
+    PICKUP_XY,
+    SAGE_XY,
+    SMALL_SIZE,
+    TableFixture,
+)
 
-TOTE = "tote_sand"
+
+@dataclass(frozen=True)
+class PickupSite:
+    """Rigid task frame for a reviewed table edge, centred on its nominal pickup.
+
+    Sand uses the original apartment frame. On the far edge both the grasp
+    and the approach rotate by pi. The two rims are symmetric under this
+    rotation. No scale, translation error or observed yaw error is fitted out.
+    """
+
+    tote: str
+    label: str
+    center: tuple[float, float]
+    half_turn: bool = False
+
+    def in_scene(self, point: FloatArray) -> FloatArray:
+        if self == SAND:
+            return point
+        dx, dy = point[:2] - TASK_OBJECT[:2]
+        x, y = self.center
+        if self.half_turn:
+            dx, dy = -dx, -dy
+        return np.array([x + dx, y + dy, point[2]])
+
+    def in_task(self, point: FloatArray) -> FloatArray:
+        if self == SAND:
+            return point
+        if self.half_turn:
+            # A half turn about the midpoint is its own inverse.
+            return self.in_scene(point)
+        dx, dy = point[:2] - self.center
+        return np.array([TASK_OBJECT[0] + dx, TASK_OBJECT[1] + dy, point[2]])
+
+    def target(self, key: str) -> str:
+        # Preserve existing routine IDs. An old action must never pick or
+        # place another tote just because the operator walked around the table.
+        return key if self == SAND else f"{self.tote}/{key}"
+
+    def key(self, target: str) -> str:
+        if target == self.tote:
+            return target
+        key = target.rsplit("/", 1)[-1]
+        if not key or key.startswith("tote_") or self.target(key) != target:
+            raise ValueError("This target belongs to another pickup")
+        return key
+
+
+SAND = PickupSite("tote_sand", "Sand tote", PICKUP_XY)
+SAGE = PickupSite("tote_sage", "Sage tote", SAGE_XY, half_turn=True)
+HALF_TURN = Rotation.from_quat([0, 0, 1, 0])
 COUNTER_QUAT = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
 
 
@@ -39,12 +93,12 @@ class TaskFrame:
     rotation: Rotation
 
     @classmethod
-    def from_object(cls, message: KitchenObject) -> "TaskFrame":
+    def from_object(cls, message: KitchenObject, site: PickupSite = SAND) -> "TaskFrame":
         pose = np.asarray(message.main_pose)
         rotation = Rotation.from_quat(pose[3:])
         if np.linalg.norm(rotation.apply([0, 0, 1]) - [0, 0, 1]) > 1e-5:
             raise ValueError("Object interaction requires a gravity-aligned spawn")
-        return cls(pose[:3], rotation)
+        return cls(site.in_task(pose[:3]), HALF_TURN * rotation if site.half_turn else rotation)
 
     def task(self, poses: KeypointPoses) -> KeypointPoses:
         return KeypointPoses(
@@ -84,15 +138,18 @@ class Measurement:
     table_fixture: TableFixture | None = None
 
     @classmethod
-    def read(cls, message: KitchenObject, captured_at: float) -> "Measurement":
+    def read(
+        cls, message: KitchenObject, captured_at: float, site: PickupSite = SAND
+    ) -> "Measurement":
         sample = message.snapshot
         if (
             sample.backend != "mujoco"
-            or sample.entity != TOTE
-            or message.body_path != f"/apartment/{TOTE}"
+            or sample.entity != site.tote
+            or message.body_path != f"/apartment/{site.tote}"
+            or (site != SAND and message.table_fixture is not None)
             or message.frame_id != "apartment"
         ):
-            raise ValueError("Expected the sand tote in the simulated apartment")
+            raise ValueError(f"Expected {site.tote} at its reviewed simulated pickup")
         if not np.allclose(message.size, SMALL_SIZE, atol=1e-5, rtol=0):
             raise ValueError("This grasp needs the 30 x 20 x 15 cm tote")
         if (
@@ -121,6 +178,20 @@ class Measurement:
         # conservative for the lift gate. The evaluator uses actual mesh points.
         x, y, z, qx, qy, qz, qw = sample.pose
         attitude = Rotation.from_quat([qx, qy, qz, qw])
+        nearby = message.neighbors
+        if site.half_turn:
+            x, y, z = site.in_task(np.array([x, y, z]))
+            # Account for the opposite, equivalent lip. Preserve real pose
+            # deviations, including pitch and roll, by changing both bases.
+            attitude = HALF_TURN * attitude * HALF_TURN.inv()
+            qx, qy, qz, qw = attitude.as_quat()
+            if nearby is not None:
+                nearby = tuple(
+                    body.model_copy(
+                        update={"position": tuple(site.in_task(np.asarray(body.position)))}
+                    )
+                    for body in nearby
+                )
         zx, zy, zz = attitude.as_matrix()[2]
         low = z - abs(zx) * 0.15 - abs(zy) * 0.10 + min(0.0, zz) * 0.15
         l1, l2, r1, r2 = fingers.values()
@@ -144,8 +215,8 @@ class Measurement:
             robot,
             float(np.linalg.norm(sample.velocity[:3])),
             float(np.linalg.norm(sample.velocity[3:])),
-            TaskFrame.from_object(message),
-            message.neighbors,
+            TaskFrame.from_object(message, site),
+            nearby,
             message.table_fixture,
         )
 

@@ -860,7 +860,8 @@ class G1HolosomaTask(BaseControlTask):
     def on_object_contacts(self, message: KitchenObject, t_now: float) -> None:
         with self.lock:
             if self.actions is not None:
-                self.actions.observe(message, t_now, time.time())
+                root = self.current_root.position if self.current_root else None
+                self.actions.observe(message, t_now, time.time(), root)
 
     def action_context(self) -> ActionContext:
         with self.lock:
@@ -887,7 +888,7 @@ class G1HolosomaTask(BaseControlTask):
             )
 
     def start_action(self, action: Action, revision: str) -> ActionResult:
-        """Bind one still-available action without changing activation or switching policies."""
+        """Bind an offered action to the active policy."""
         with self.lock:
             self.action_context().resolve(action, revision)
             assert self.actions and self.kinematics and self.current_root and self.odom

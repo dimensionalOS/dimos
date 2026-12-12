@@ -33,7 +33,12 @@ from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
 from dimos.sim2.sim import WorldMirror
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
-from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, SMALL_SIZE, TableFixture
+from dimos.simulation.scenes.kitchen_living.table import (
+    PICKUP_XY,
+    SAGE_XY,
+    SMALL_SIZE,
+    TableFixture,
+)
 from dimos.utils.data import LfsPath
 from dimos.utils.usd_utils.frames import usd_frame_pose
 from dimos.utils.usd_utils.pxr import Prim, layer_from, load_pxr
@@ -269,7 +274,7 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
 
 class KitchenLivingConfig(SimSceneConfig):
     usd: UsdModel = Field(default_factory=lambda: scene_usd(SCENE))
-    main_spawn: Literal["default", "tote_approach"] = "default"
+    main_spawn: Literal["default", "tote_approach", "sage_approach"] = "default"
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE
     table_fixture: Path | None = None
 
@@ -290,7 +295,7 @@ class KitchenLivingConfig(SimSceneConfig):
                     "A reviewed table needs the tote approach spawn and small tote scale"
                 )
             self.usd = measured_table(self.usd, self.layout)
-        if self.main_spawn == "tote_approach":
+        if self.main_spawn in ("tote_approach", "sage_approach"):
             pxr = load_pxr()
             layer = layer_from(
                 pxr, self.usd.usd, "kitchen-living tote approach", self.usd.asset_root
@@ -300,8 +305,12 @@ class KitchenLivingConfig(SimSceneConfig):
             if not spawn:
                 raise ValueError("Apartment scene has no main spawn")
             transform = pxr.Gf.Matrix4d(1)
-            transform.SetRotate(pxr.Gf.Rotation(pxr.Gf.Vec3d(0, 0, 1), 180))
-            transform.SetTranslateOnly(pxr.Gf.Vec3d(0.12, 0.08, 0))
+            if self.main_spawn == "sage_approach":
+                x, y = SAGE_XY
+                transform.SetTranslateOnly(pxr.Gf.Vec3d(x - 0.59, y, 0))
+            else:
+                transform.SetRotate(pxr.Gf.Rotation(pxr.Gf.Vec3d(0, 0, 1), 180))
+                transform.SetTranslateOnly(pxr.Gf.Vec3d(0.12, 0.08, 0))
             pxr.UsdGeom.Xformable(spawn).MakeMatrixXform().Set(transform)
             self.usd = UsdModel.from_layer(layer.ExportToString(), self.usd.source_path)
         return self
@@ -386,7 +395,7 @@ class KitchenLiving(SimScene):
                 for index, key, payload in world.received
                 if key == CONTACT_STATE
                 and index in world.entities
-                and world.entities[index].path in TOTES
+                and world.entities[index].path in ("tote_sand", "tote_sage")
             ]
         for name, payload, nearby in observed:
             snapshot = ContactSnapshot.model_validate(payload)

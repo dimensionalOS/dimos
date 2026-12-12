@@ -14,8 +14,8 @@
 
 """The small-tote interaction in the simulated apartment.
 
-Observations and the evaluated program use apartment coordinates. The ordinary
-policy and all of its manual inputs keep using spawn-relative odometry.
+Offers use the apartment frame. Each reviewed edge maps into the same local
+grasp program, while manual inputs and the policy use spawn-relative odometry.
 """
 
 from pathlib import Path
@@ -33,9 +33,11 @@ from dimos.robot.unitree.g1.tote_program import ToteProgram, ToteStage, table_st
 from dimos.robot.unitree.g1.tote_workspace import (
     COUNTER_QUAT,
     COUNTER_STAND,
-    TOTE,
+    SAGE,
+    SAND,
     Measurement,
     Station,
+    TaskFrame,
 )
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE
@@ -99,6 +101,7 @@ class ToteActions:
             or self.candidate.feedback is None
         ):
             raise ValueError("Expected a GlobalMocap walking candidate with contact feedback")
+        self.site = SAND
         self.revision = uuid.uuid4().hex
         self.latest: Measurement | None = None
         self.problem: str | None = "Waiting for measured tote contacts"
@@ -115,17 +118,36 @@ class ToteActions:
         self._released_since: float | None = None
         self._last_sample: float | None = None
 
-    def observe(self, message: KitchenObject, now: float, wall: float) -> None:
-        if message.snapshot.entity != TOTE:
+    def observe(
+        self, message: KitchenObject, now: float, wall: float, root: FloatArray | None = None
+    ) -> None:
+        """A new table edge can become the focus only between interactions."""
+        site = next((p for p in (SAND, SAGE) if p.tote == message.snapshot.entity), None)
+        if site is None:
+            return
+        switching = site is not self.site
+        if switching and (
+            root is None
+            or self.state not in ("ready", "delivered", "retreated")
+            or (self.execution and self.execution.running)
+        ):
             return
         capture = message.snapshot.ts
-        if capture <= self.last_capture:
+        if capture < self.last_capture or (capture == self.last_capture and not switching):
             return
         age = wall - capture
         try:
             if not -0.005 <= age <= MAX_AGE:
                 raise ValueError("Object capture clock is stale or ahead of the host")
-            measurement = Measurement.read(message, now - max(age, 0.0))
+            if switching:
+                assert root is not None
+                # Disjoint approach areas give hysteresis along the aisle.
+                # This check is independent of the tote's measured motion.
+                frame = TaskFrame.from_object(message, site)
+                x, y, _ = frame.rotation.apply(root) + frame.origin
+                if not -0.10 <= x <= 1.18 or abs(y) > 1.05:
+                    return
+            measurement = Measurement.read(message, now - max(age, 0.0), site)
             if self.latest is not None and measurement.table_fixture != self.latest.table_fixture:
                 raise ValueError(
                     "Measured workspace changed. Restart the simulation for this layout."
@@ -138,9 +160,17 @@ class ToteActions:
                 ):
                     raise ValueError("Apartment spawn changed during execution")
         except ValueError as exc:
+            if switching:
+                return
             self.problem = str(exc)
             self._resting_since = self._released_since = None
             return
+        if switching:
+            self.site, self.revision = site, uuid.uuid4().hex
+            self.entry = self.pickup = None
+            self.station = self.execution = None
+            self.state = "ready"
+            self._last_sample = None
         self.latest, self.last_capture, self.problem = measurement, capture, None
         # A dropped sample cannot extend the measured release dwell.
         if self._last_sample is None or capture - self._last_sample > 0.04 + 1e-6:
@@ -225,7 +255,7 @@ class ToteActions:
         station = Station.table(position)
         retreat = Station(COUNTER_STAND, np.pi / 2, True)
         releasing = bool(obj and obj.robot_force > 0.5 and self.state == "interrupted")
-        detail = "Waiting for the sand tote"
+        detail = f"Waiting for the {self.site.label.lower()}"
         if obj:
             obs = obj.observation
             position = np.asarray(obs.object_position)
@@ -238,6 +268,12 @@ class ToteActions:
             approach_reason = table_reason or station.admission(
                 robot, rotation, obj, releasing=releasing
             )
+            # Station.admission checks the common table edge, including the
+            # forward lean during a grasp. Only the back and side limits vary.
+            if self.site is SAGE and not (robot[0] <= 0.76 and -0.36 <= robot[1] <= 0.29):
+                approach_reason = (
+                    approach_reason or "Keep clear of the stacked totes and face the far edge"
+                )
             pickup_reason = approach_reason or station.alignment(robot, rotation)
             withdraw_reason = approach_reason
             distance, turn = station.errors(robot, rotation)
@@ -277,13 +313,15 @@ class ToteActions:
             region: str | None = None,
             footprint: tuple[tuple[float, float], ...] | None = None,
         ) -> ActionOffer:
+            if self.site.half_turn and footprint is not None:
+                footprint = tuple((-x, -y) for x, y in footprint)
             return ActionOffer(
                 verb=verb,
-                target=target,
+                target=target if verb == "pick" else self.site.target(target),
                 label=label,
                 object_name=name,
-                position=_point(anchor),
-                region=region,
+                position=_point(self.site.in_scene(anchor)),
+                region=self.site.target(region) if region else None,
                 footprint=footprint,
                 distance_m=None if robot is None else float(np.linalg.norm(robot[:2] - anchor[:2])),
                 requires=requires,
@@ -363,7 +401,7 @@ class ToteActions:
                         "recover",
                         "table",
                         "Out of reach",
-                        "Sand tote",
+                        self.site.label,
                         position,
                         ("interrupted",),
                         "ready",
@@ -372,7 +410,14 @@ class ToteActions:
                 )
         offers = (
             offer(
-                "pick", TOTE, "Pick up", "Sand tote", position, ("ready",), "lifted", pickup_reason
+                "pick",
+                self.site.tote,
+                "Pick up",
+                self.site.label,
+                position,
+                ("ready",),
+                "lifted",
+                pickup_reason,
             ),
             offer(
                 "carry",
@@ -437,9 +482,9 @@ class ToteActions:
             *table_offers,
             *recovery,
         )
-        if obj and obj.table_fixture:
-            # No counter, validated aisle or counter recovery in a local survey.
-            offers = tuple(item for item in offers if item.target != "counter")
+        if self.site is SAGE or (obj and obj.table_fixture):
+            # Neither the far edge nor a local survey has a reviewed carry route.
+            offers = tuple(item for item in offers if item.target != self.site.target("counter"))
         return ActionContext(
             revision=self.revision,
             frame_id="apartment",
@@ -464,11 +509,13 @@ class ToteActions:
     ) -> ToteProgram:
         measurement = self.fresh(now)
         position = measurement.observation.object_position
-        station = (
-            Station.table(np.asarray(position), step_back=action.verb == "step_back")
-            if action.target == "table"
-            else Station(COUNTER_STAND, np.pi / 2, True)
-        )
+        target = self.site.key(action.target)
+        if target == "table":
+            station = Station.table(np.asarray(position), step_back=action.verb == "step_back")
+        elif target == "counter" and self.site is SAND and not measurement.table_fixture:
+            station = Station(COUNTER_STAND, np.pi / 2, True)
+        else:
+            raise ValueError("No matching approach in the current workspace")
         self.station = station
         start = measurement.frame.task(previous)
         before: tuple[ToteStage, ...] = ()
@@ -488,8 +535,8 @@ class ToteActions:
                 positions = start.positions.copy()
                 positions[4:6, 2] += 0.04
                 start = KeypointPoses(positions, start.orientations)
-                target = KeypointPoses(positions[[4, 5, 1]], previous_target.orientations)
-                before += (ToteStage("clear_rim", target, 1.2, 1.0),)
+                raised = KeypointPoses(positions[[4, 5, 1]], previous_target.orientations)
+                before += (ToteStage("clear_rim", raised, 1.2, 1.0),)
         return ToteProgram(
             self.candidate,
             (*before, *station.move(start, neutral, linear, angular)),
@@ -507,7 +554,7 @@ class ToteActions:
         candidate = self.candidate
         self.destination = TASK_COUNTER
         self.destination_quat = COUNTER_QUAT
-        if measured.table_fixture:
+        if self.site is SAGE or measured.table_fixture:
             candidate = candidate.for_table()
             self.destination = self.pickup.positions[0]
             self.destination_quat = self.pickup.orientations[0]
@@ -525,6 +572,9 @@ class ToteActions:
         return program
 
     def start(self, action: Action, execution: ToteExecution) -> ActionResult:
+        target = self.site.key(action.target)
+        if action.verb == "pick" and target != self.site.tote:
+            raise ValueError("Select the tote at the current table edge")
         if action.verb == "pick" or action.verb in FREE_MOVES:
             self.execution = execution
         elif (
@@ -533,18 +583,20 @@ class ToteActions:
             or not execution.program.waiting
         ):
             raise ValueError("No matching verified load is waiting")
-        elif action.target == "counter" and self.latest and self.latest.table_fixture:
+        elif target == "counter" and (
+            self.site is SAGE or (self.latest and self.latest.table_fixture)
+        ):
             raise ValueError("No counter in the measured workspace")
-        elif action.verb == "carry":
+        elif action.verb == "carry" and target == "counter":
             execution.program.resume(stop_after="carry")
-        elif action.target == "source" or action.target in TABLE_MARKS:
+        elif action.verb == "place" and (target == "source" or target in TABLE_MARKS):
             assert self.entry is not None and self.pickup is not None
-            if action.target != "source" and action.target not in self._marks():
+            if target != "source" and target not in self._marks():
                 raise ValueError("Placement outside the reviewed area")
-            self.destination = self._marks().get(action.target, self.pickup.positions[0])
+            self.destination = self._marks().get(target, self.pickup.positions[0])
             self.destination_quat = self.pickup.orientations[0]
             self._table_return(execution.program)
-        elif action.verb == "place" and action.target == "counter":
+        elif action.verb == "place" and target == "counter":
             execution.program.resume()
         else:
             raise ValueError("Unknown placement target")

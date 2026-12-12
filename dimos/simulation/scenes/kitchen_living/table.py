@@ -26,6 +26,7 @@ Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 # Root of the task frame translated into the scene's existing pickup coordinates.
 # A fixture uses a rigid alignment. Its measured dimensions stay in metres.
 PICKUP_XY = (-0.47, 0.08)
+SAGE_XY = (-1.94, 0.08)  # opposite end of the authored sorting table
 SMALL_SIZE = (0.30, 0.20, 0.15)
 
 

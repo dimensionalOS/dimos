@@ -25,7 +25,7 @@ from dimos.control.holosoma.reference import FivePointTrajectory
 from dimos.robot.unitree.g1.tote_actions import ToteActions
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT, ToteExecution
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
-from dimos.robot.unitree.g1.tote_workspace import Measurement, TaskFrame
+from dimos.robot.unitree.g1.tote_workspace import SAGE, SAND, Measurement, TaskFrame
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
@@ -529,3 +529,138 @@ def test_open_fingers_can_still_press_on_a_rim(event: str) -> None:
     revision = actions.revision
     actions.refresh(start)
     assert actions.revision == revision
+
+
+def far_tote(sample: KitchenObject) -> KitchenObject:
+    snapshot = sample.snapshot
+    body = "/apartment/tote_sage"
+    contacts = tuple(
+        force.model_copy(
+            update={
+                key: body if value == BODY else value
+                for key, value in (("body_a", force.body_a), ("body_b", force.body_b))
+            }
+        )
+        for force in snapshot.contacts
+    )
+    far = snapshot.model_copy(
+        update={
+            "entity": "tote_sage",
+            "pose": (-1.94, 0.08, *snapshot.pose[2:]),
+            "contacts": contacts,
+        }
+    )
+    return sample.model_copy(update={"snapshot": far, "body_path": body})
+
+
+def test_change_edges_requires_proximity_fresh_evidence_and_a_new_selection() -> None:
+    actions = ToteActions()
+    near, far = np.array([0, 0, 0.77]), np.array([2.65, 0, 0.77])
+    north, south = np.array([1.0, 0, 0, 0]), np.array([0.0, 0, 0, 1])
+    first = Action(verb="pick", target="tote_sand")
+    second = Action(verb="pick", target="tote_sage")
+    actions.observe(scene(), 1, 100, near)
+    original = actions.context(1, near, north, None).revision
+    for root in (near, (near + far) / 2, None):
+        actions.observe(far_tote(scene()), 1, 100, root)
+        assert actions.site == SAND and actions.revision == original
+    actions.observe(far_tote(scene(99.9)), 1, 100, far)
+    assert actions.site == SAND
+    actions.observe(far_tote(scene()), 1, 100, far)
+    menu = actions.context(1, far, south, None)
+    assert actions.site == SAGE and menu.revision != original
+    assert menu.resolve(second, menu.revision).position == pytest.approx((-1.94, 0.08, 0.72))
+    assert all("counter" not in o.target for o in menu.offers)
+    with pytest.raises(ValueError, match="expired"):
+        menu.resolve(first, original)
+    with pytest.raises(ValueError, match="unavailable"):
+        menu.resolve(first, menu.revision)
+    with pytest.raises(ValueError, match="another pickup"):
+        actions.prepare_move(
+            Action(verb="approach", target="table"), standing(), standing(), 1, 0.2, 1
+        )
+    with pytest.raises(ValueError, match="No matching"):
+        actions.prepare_move(
+            Action(verb="recover", target="tote_sage/counter"), standing(), standing(), 1, 0.2, 1
+        )
+    actions.observe(scene(100.12), 1.12, 100.12, far)
+    with pytest.raises(ValueError, match="expired"):
+        actions.fresh(1.12)
+    actions.observe(scene(100.14), 1.14, 100.14, near)
+    back = actions.context(1.14, near, north, None)
+    assert actions.site == SAND and back.revision not in (original, menu.revision)
+    assert back.resolve(first, back.revision).position == pytest.approx((-0.47, 0.08, 0.72))
+
+
+def test_opposite_edge_keeps_both_grips_tilt_and_nearby_clutter_in_task_frame() -> None:
+    msg = far_tote(scene(grip=9.0, drop_pad=True))
+    other = NearbyBody(name="mug", position=(-1.94, 0.392, 0.78), radius_m=0.045)
+    tilt = Rotation.from_euler("xyz", [0.03, -0.02, 0.04])
+    snapshot = msg.snapshot.model_copy(update={"pose": (-1.95, 0.09, 0.72, *tilt.as_quat())})
+    msg = msg.model_copy(update={"snapshot": snapshot, "neighbors": (other,)})
+    evidence = Measurement.read(msg, 1.0, SAGE)
+    obs = evidence.observation
+    assert obs.finger_forces == (9, 0)
+    np.testing.assert_allclose(obs.object_position, [-0.46, 0.07, 0.72])
+    assert obs.object_orientation is not None
+    rotation = Rotation.from_quat(obs.object_orientation, scalar_first=True)
+    np.testing.assert_allclose(rotation.as_euler("xyz"), [-0.03, 0.02, 0.04], atol=1e-10)
+    assert evidence.neighbors
+    np.testing.assert_allclose(evidence.neighbors[0].position, [-0.47, -0.232, 0.78])
+    assert "blocked by mug" in (
+        evidence.blocked(TASK_OBJECT, np.array([-0.47, -0.065, 0.72])) or ""
+    )
+    assert evidence.blocked(TASK_OBJECT, TASK_OBJECT) is None
+
+
+def test_same_measured_grasp_at_far_spawn_pins_the_load_and_reverses_the_place_axis() -> None:
+    local = standing()
+    actions = ToteActions()
+    spawn = (-2.53, 0.08, 0, 0, 0, 0, 1)
+    view = far_tote(scene()).model_copy(update={"main_pose": spawn})
+    actions.observe(view, 1, 100, local.positions[0])
+    entry = actions.fresh(1).frame.task(local)
+    expected = TaskFrame.from_object(scene()).task(local)
+    np.testing.assert_allclose(entry.positions, expected.positions, atol=1e-12)
+    np.testing.assert_allclose(entry.orientations, expected.orientations)
+    program = actions.prepare(local, 1)
+    assert program.candidate.walk is None
+    run = ToteExecution(program, "odom", 1, actions.digest)
+    actions.start(Action(verb="pick", target="tote_sage"), run)
+    rev = actions.revision
+    actions.observe(
+        scene(100.02).model_copy(update={"main_pose": spawn}),
+        1.02,
+        100.02,
+        np.array([2.65, 0, 0.77]),
+    )
+    assert actions.site == SAGE and actions.revision == rev
+    assert actions.fresh(1.02).observation.time == 1
+    program.index = 5
+    program.waiting = True
+    actions.refresh()
+    raised = far_tote(scene(100.04, grip=15, support=0, height=0.8))
+    actions.observe(
+        raised.model_copy(update={"main_pose": spawn}), 1.04, 100.04, local.positions[0]
+    )
+    menu = actions.context(1.04, local.positions[0], local.orientations[0], None)
+    with pytest.raises(ValueError, match="another pickup"):
+        actions.start(Action(verb="place", target="source"), run)
+    goal = Action(verb="place", target="tote_sage/table_left")
+    assert menu.resolve(goal, menu.revision).position == pytest.approx((-1.94, 0.225, 0.72))
+    actions.start(goal, run)
+    np.testing.assert_allclose(actions.destination, [-0.47, -0.065, 0.72])
+
+
+def test_recovery_can_withdraw_from_the_forward_reach_at_the_far_edge() -> None:
+    actions = ToteActions()
+    quat = np.array([1.0, 0, 0, 0])
+    view = far_tote(scene(grip=9)).model_copy(update={"main_pose": (-2.53, 0.08, 0, 0, 0, 0, 1)})
+    root = np.array([0.14, 0.04, 0.77])
+    actions.observe(view, 1, 100, root)
+    actions.state = "interrupted"
+    recover = Action(verb="recover", target="tote_sage/table")
+    ctx = actions.context(1, root, quat, None)
+    ctx.resolve(recover, ctx.revision)
+    with pytest.raises(ValueError, match="stacked"):
+        actions.context(1, np.array([0, -0.3, 0.77]), quat, None).resolve(recover, ctx.revision)

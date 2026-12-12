@@ -38,6 +38,13 @@ def scene(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> UsdModel:
     stage = pxr.Usd.Stage.CreateInMemory()
     root = pxr.UsdGeom.Xform.Define(stage, "/apartment").GetPrim()
     stage.SetDefaultPrim(root)
+    pxr.UsdGeom.SetStageUpAxis(stage, pxr.UsdGeom.Tokens.z)
+    pxr.UsdGeom.SetStageMetersPerUnit(stage, 1)
+    spawn = pxr.UsdGeom.Xform.Define(stage, "/apartment/spawns/main")
+    spawn.GetPrim().AddAppliedSchema("DimosSpawnAPI")
+    volume = pxr.UsdGeom.Cube.Define(stage, "/apartment/spawns/main/volume")
+    volume.CreatePurposeAttr(pxr.UsdGeom.Tokens.guide)
+    volume.CreateSizeAttr(2.0)
     for name in ("tote_sand", "tote_sage", "tote_stack_lower", "tote_stack_upper"):
         body = pxr.UsdGeom.Xform.Define(stage, f"/apartment/{name}")
         body.AddTranslateOp().Set(
@@ -122,3 +129,22 @@ def test_invalid_scale_is_rejected_before_scene_edit(
 ) -> None:
     with pytest.raises(ValidationError):
         KitchenLivingConfig(usd=scene, tote_scale=scale)
+
+
+def test_far_edge_spawn_faces_the_opposite_direction_without_editing_the_source(
+    scene: UsdModel,
+) -> None:
+    pxr = load_pxr()
+    original = scene.usd
+    for name, x, direction in (("tote_approach", 0.12, -1), ("sage_approach", -2.53, 1)):
+        result = KitchenLivingConfig.model_validate(
+            {"usd": scene, "main_spawn": name, "tote_scale": (0.75, 2 / 3, 0.75)}
+        )
+        stage = open_stage(result.usd.usd)
+        spawn = pxr.UsdGeom.Xformable(stage.GetPrimAtPath("/apartment/spawns/main"))
+        pose = spawn.GetLocalTransformation()
+        np.testing.assert_allclose(pose.ExtractTranslation(), [x, 0.08, 0], atol=1e-10)
+        np.testing.assert_allclose(
+            pose.TransformDir(pxr.Gf.Vec3d(1, 0, 0)), [direction, 0, 0], atol=1e-10
+        )
+    assert scene.usd == original
