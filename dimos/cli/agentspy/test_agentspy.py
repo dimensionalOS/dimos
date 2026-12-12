@@ -17,8 +17,9 @@ import sys
 
 from langchain_core.messages import AIMessage, ToolMessage
 import pytest
+from pytest_mock import MockerFixture
 
-from dimos.cli.agentspy.agentspy import format_message_content
+from dimos.cli.agentspy.agentspy import AgentSpyApp, MessageEntry, format_message_content
 
 
 @pytest.mark.parametrize(
@@ -50,6 +51,15 @@ from dimos.cli.agentspy.agentspy import format_message_content
 )
 def test_displays_text_and_tool_calls(message, expected):
     assert format_message_content(message) == expected
+
+
+async def test_log_preserves_labels(mocker: MockerFixture) -> None:
+    mocker.patch("dimos.cli.agentspy.agentspy.make_transport")
+    app = AgentSpyApp()
+    async with app.run_test():
+        app.on_new_message(MessageEntry(0, AIMessage(content="Found [desk] in [kitchen].")))
+        assert app.message_log is not None
+        assert app.message_log.lines[-1].text.endswith("Found [desk] in [kitchen].")
 
 
 def test_help_exits_without_tui():

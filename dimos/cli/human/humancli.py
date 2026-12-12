@@ -222,7 +222,7 @@ class ThinkingIndicator:
         before_count = len(self._chat_log.lines)
         color = theme.DIM if self._throb_dim else theme.ACCENT
         timestamp = datetime.now().strftime("%H:%M:%S")
-        self._add_message(timestamp, "", "[italic]thinking...[/italic]", color)
+        self._add_message(timestamp, "", "thinking...", f"italic {color}")
         self._strips = list(self._chat_log.lines[before_count:])
 
     def _remove_lines(self) -> None:
@@ -561,6 +561,7 @@ class HumanCLIApp(App):  # type: ignore[type-arg]
 
     def _add_message(self, timestamp: str, sender: str, content: str, color: str) -> list[Strip]:
         assert self._thinking is not None
+        assert self.chat_log is not None
         reattach = self._thinking.detach_if_needed()
 
         # Strip leading/trailing whitespace from content
@@ -583,7 +584,7 @@ class HumanCLIApp(App):  # type: ignore[type-arg]
         indent = " " * 19  # Spaces to align with the content after the separator
 
         # Get the width of the chat area (accounting for borders and padding)
-        width = self.chat_log.size.width - 4 if self.chat_log.size else 76  # type: ignore[union-attr]
+        width = self.chat_log.size.width - 4 if self.chat_log.size else 76
 
         # Calculate the available width for text (subtract prefix length)
         text_width = max(width - 20, 40)  # Minimum 40 chars for text
@@ -591,7 +592,7 @@ class HumanCLIApp(App):  # type: ignore[type-arg]
         # Split content into lines first (respecting explicit newlines)
         lines = content.split("\n")
 
-        before = len(self.chat_log.lines)  # type: ignore[union-attr]
+        before = len(self.chat_log.lines)
         for line_idx, line in enumerate(lines):
             # Wrap each line to fit the available width
             if line_idx == 0:
@@ -600,12 +601,12 @@ class HumanCLIApp(App):  # type: ignore[type-arg]
                     line, width=text_width, initial_indent="", subsequent_indent=""
                 )
                 if wrapped:
-                    self.chat_log.write(prefix + f"[{color}]{wrapped[0]}[/{color}]")  # type: ignore[union-attr]
+                    self.chat_log.write(Text.from_markup(prefix).append(wrapped[0], style=color))
                     for wrapped_line in wrapped[1:]:
-                        self.chat_log.write(indent + f"│ [{color}]{wrapped_line}[/{color}]")  # type: ignore[union-attr]
+                        self.chat_log.write(Text(indent + "│ ").append(wrapped_line, style=color))
                 else:
                     # Empty line
-                    self.chat_log.write(prefix)  # type: ignore[union-attr]
+                    self.chat_log.write(prefix)
             else:
                 # Subsequent lines from explicit newlines
                 wrapped = textwrap.wrap(
@@ -613,12 +614,12 @@ class HumanCLIApp(App):  # type: ignore[type-arg]
                 )
                 if wrapped:
                     for wrapped_line in wrapped:
-                        self.chat_log.write(indent + f"│ [{color}]{wrapped_line}[/{color}]")  # type: ignore[union-attr]
+                        self.chat_log.write(Text(indent + "│ ").append(wrapped_line, style=color))
                 else:
                     # Empty line
-                    self.chat_log.write(indent + "│")  # type: ignore[union-attr]
+                    self.chat_log.write(indent + "│")
 
-        written = list(self.chat_log.lines[before:])  # type: ignore[union-attr]
+        written = list(self.chat_log.lines[before:])
         if reattach:
             self._thinking.reattach()
         return written
