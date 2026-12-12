@@ -241,6 +241,7 @@ agents = [
     # Audio
     "openai",
     "sounddevice",
+    "soundfile",  # OpenAITTSNode decodes speech audio
     "faster-whisper>=1.0.0",
 ]
 

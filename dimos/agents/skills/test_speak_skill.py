@@ -13,12 +13,28 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+import sys
 
+from packaging.requirements import Requirement
 import pytest
 from pytest_mock import MockerFixture
 
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 from dimos.agents.skills.speak_skill import SpeakSkill
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.stream.audio.tts.node_openai import Voice
+
+
+def test_agents_extra_supplies_speech_audio_dependencies() -> None:
+    project = tomllib.loads((DIMOS_PROJECT_ROOT / "pyproject.toml").read_text())["project"]
+    agents = map(Requirement, project["optional-dependencies"]["agents"])
+    assert {"sounddevice", "soundfile"} <= {
+        req.name for req in agents if req.marker is None or req.marker.evaluate({"extra": "agents"})
+    }
 
 
 @pytest.fixture
