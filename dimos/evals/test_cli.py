@@ -314,6 +314,7 @@ def test_run_cli_exit_status(
     assert [line.split()[0] for line in lines[: len(statuses)]] == statuses
     assert lines[-1].endswith(str(run_dir)), "the summary is printed before the exit status"
     assert json.loads((run_dir / "summary.json").read_text())["n"] == len(statuses)
+    assert len((run_dir / "results.jsonl").read_text().splitlines()) == len(statuses)
 
 
 def test_docker_says_it_needs_a_checkout_and_writes_nothing(
