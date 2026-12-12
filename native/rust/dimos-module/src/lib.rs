@@ -19,25 +19,33 @@ pub mod lcm;
 pub mod log;
 pub mod module;
 pub mod pointcloud;
+pub mod rpc;
 pub mod tf;
 pub mod time;
 pub mod transport;
 pub mod workers;
 pub mod zenoh;
 
-pub use dimos_module_macros::{messages, native_config, Module};
+pub use dimos_module_macros::{messages, native_config, rpc_methods, Module};
 pub use lcm::LcmTransport;
-pub use module::{run, Builder, Input, Io, Module, ModuleConfig, NativeConfig, NoConfig, Output};
-pub use tf::{Lookup, Tf, Transform};
+pub use module::{
+    run, run_until, Builder, Input, Io, Module, ModuleConfig, ModuleTrait, NativeConfig, NoConfig,
+    Output, TraitRuntime, TraitStart,
+};
+pub use rpc::{RpcAddress, RpcError, RpcInbox, RpcWire};
+pub use tf::{Frames, Lookup, Tf, Transform};
 pub use transport::Transport;
 pub use workers::worker_pool;
 pub use zenoh::ZenohTransport;
 
 pub use nalgebra;
+// The launch line a module trait reads, as `ModuleTrait::from_launch` takes it.
+pub use serde_json;
 
-// `lcm_msgs`: the messages dimos-module's APIs take (tf, point clouds, stamps); module crates re-export these.
+// `lcm_msgs`: the messages dimos-module's APIs take (tf, point clouds, stamps, hardware file requests); module crates re-export these.
 dimos_module_macros::__dimos_module_messages!(
     sensor_msgs::PointCloud2,
+    std_msgs::String,
     std_msgs::Time,
     tf2_msgs::TFMessage
 );

@@ -10,6 +10,7 @@ license = "Apache-2.0"
 [dependencies]
 async-channel = "2"
 byteorder = "1"
+ciborium = "0.2"
 dimos-module-macros = { version = "=0.1.0", path = "../dimos-module-macros" }
 nalgebra = "0.35.0"
 rayon = "1"

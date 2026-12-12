@@ -27,10 +27,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from dimos.control.mit.arm import PhysicalModel
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
 from dimos.robot.manipulators.damiao._damiao_test_helpers import _local_test_model
-from dimos.robot.manipulators.damiao.arm import PhysicalModel
 from dimos.robot.manipulators.damiao.connection import DamiaoConnection
 from dimos.robot.manipulators.dual_makermods_metal.connection import DualMetalConnection
 from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnection

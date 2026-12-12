@@ -244,7 +244,7 @@ What the release plan has and this plan does not, by reason. The chapters have t
 | Too heavy for the VM (7 GB of data, 13 minutes) | 8.3 |
 | Another platform | 6.2 (macOS), 6.3 (Nix builds) |
 
-Checks of this plan that the release plan does not have: 2.0, 4.1b, 5.0, 6.2 to 6.9 and 7.a.
+Checks of this plan that the release plan does not have: 2.0, 4.1b, 5.0, 6.2 to 6.9, 7.a and 10.1.
 
 ## Baseline
 

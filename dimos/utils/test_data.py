@@ -823,6 +823,7 @@ def test_project_root_clones_again_after_unfinished_clone(
     (repo_dir / "data").mkdir()
     mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path / "installed")
     mocker.patch.object(data, "_get_user_data_dir", return_value=tmp_path / "data")
+    mocker.patch.object(data, "_repo_ref", return_value="v1.2.3")
 
     def clone(*args: Any, **kwargs: Any) -> None:
         assert not repo_dir.exists()  # git only clones into an empty directory
@@ -833,3 +834,31 @@ def test_project_root_clones_again_after_unfinished_clone(
 
     assert data.get_project_root.__wrapped__() == repo_dir
     run.assert_called_once()
+    command = run.call_args.args[0]
+    assert command[command.index("--branch") + 1] == "v1.2.3"
+
+
+@pytest.mark.parametrize(("ls_remote_exit", "ref"), [(0, "v1.2.3"), (2, "main")])
+def test_repo_ref_is_the_release_tag_only_when_the_version_has_one(
+    tmp_path: Path, mocker: MockerFixture, ls_remote_exit: int, ref: str
+) -> None:
+    (tmp_path / "dimos-1.2.3.dist-info").mkdir()
+    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path)
+    mocker.patch.object(data, "version", return_value="1.2.3")
+    run = mocker.patch.object(
+        data.subprocess, "run", return_value=subprocess.CompletedProcess([], ls_remote_exit)
+    )
+
+    assert data._repo_ref() == ref
+    assert run.call_args.args[0][-1] == "refs/tags/v1.2.3"
+
+
+def test_repo_ref_is_main_for_a_source_tree_without_git(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    (tmp_path / "dimos").mkdir()
+    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path)
+    run = mocker.patch.object(data.subprocess, "run")
+
+    assert data._repo_ref() == "main"
+    run.assert_not_called()

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.dimensionalOS/dimos",
+  "title": "dimOS",
+  "description": "Expose dimOS robot skills to coding agents via Model Context Protocol.",
+  "repository": {
+    "url": "https://github.com/dimensionalOS/dimos",
+    "source": "github"
+  },
+  "websiteUrl": "https://docs.dimensional.org/capabilities/agents/#mcp",
+  "icons": [
+    {
+      "src": "https://docs.dimensional.org/assets/favicon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
+  "version": "0.0.17",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "dimos",
+      "version": "0.0.17",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "dimos[web,agents]",
+          "description": "Adds the extras McpServer needs: web for its HTTP server, agents for langchain-core."
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "run"
+        },
+        {
+          "type": "positional",
+          "valueHint": "blueprint_or_module",
+          "value": "mcp-server",
+          "description": "Blueprint or module to run. mcp-server is McpServer on its own; robot blueprints need more extras."
+        }
+      ],
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://localhost:9990/mcp"
+      }
+    }
+  ]
+}
