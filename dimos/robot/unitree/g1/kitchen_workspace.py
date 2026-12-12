@@ -33,6 +33,8 @@ from dimos.simulation.scenes.kitchen_living.table import (
     TableFixture,
 )
 
+MAX_AGE = 0.1
+
 
 @dataclass(frozen=True)
 class PickupSite:

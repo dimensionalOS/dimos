@@ -30,6 +30,7 @@ from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.kitchen_workspace import (
     COUNTER_QUAT,
     COUNTER_STAND,
+    MAX_AGE,
     SAGE,
     SAND,
     Measurement,
@@ -45,7 +46,6 @@ from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Position
 
 SMALL_TOTE = Path(__file__).parent / "assets" / "small_tote.json"
-MAX_AGE = 0.1
 
 
 def _point(vector: FloatArray) -> Position:

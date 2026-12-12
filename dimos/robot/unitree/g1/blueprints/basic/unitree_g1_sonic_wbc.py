@@ -201,7 +201,7 @@ def _robot(
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
-    tote_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
+    kitchen_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
     coordinator = G1Dex1MotorCoordinator if holosoma else G1MotorCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
@@ -336,7 +336,7 @@ def _robot(
 
     def control(estimated_root: bool = False) -> MetaBlueprint:
         return autoconnect(
-            *([ContextualSkills.blueprint()] if tote_actions and not estimated_root else []),
+            *([ContextualSkills.blueprint()] if kitchen_actions and not estimated_root else []),
             coordinator.blueprint(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
@@ -383,7 +383,7 @@ def _robot(
                             "root_frame": f"{mounted}/{G1_ODOM_FRAME}",
                             "pelvis_frame": imu_frame,
                             "gripper_sources": ("left_dex1", "right_dex1"),
-                            "interactive_tote": tote_actions and not estimated_root,
+                            "interactive_kitchen": kitchen_actions and not estimated_root,
                         }
                         if holosoma
                         else {
@@ -504,10 +504,10 @@ def _robot(
     if simulation:
         assert spawn is not None
         robot = autoconnect(
-            scene.blueprint(object_pose_rate_hz=25 if tote_actions else 0),
+            scene.blueprint(object_pose_rate_hz=25 if kitchen_actions else 0),
             # In this authored scene t* covers the totes and tins. The surveyed
             # table retains one tote, so the selector still resolves there.
-            MujocoSim.blueprint(object_contact_rates={"t*": 50.0} if tote_actions else {}),
+            MujocoSim.blueprint(object_contact_rates={"t*": 50.0} if kitchen_actions else {}),
             # Andrew's G1 mapper (#5640/#5641), registered to this scene's
             # actual TF root. Mapping does not require autonomous navigation.
             RayTracingVoxelMap.blueprint(

@@ -57,7 +57,9 @@ from dimos.robot.unitree.g1._test_reference_helpers import (
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ReferenceUpdate
+from dimos.robot.unitree.g1.test_tin_actions import tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
+from dimos.robot.unitree.g1.tin_actions import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteFeedback, ToteProgram
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
@@ -249,7 +251,7 @@ def test_bundle_cannot_enable_another_policy_or_hardware(tmp_path):
         HolosomaConfig(tote_action_bundle=tmp_path / "pick.zip", variant="global_mocap")
     with pytest.raises(ValueError, match="simulator truth"):
         HolosomaConfig(
-            interactive_tote=True,
+            interactive_kitchen=True,
             simulation=False,
             variant="global_mocap",
             tote_action_bundle=tmp_path / "pick.zip",
@@ -1474,18 +1476,20 @@ def test_feedback_transfer_uses_current_tick_and_cancels_through_motor_owner(
 
 @pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
 @pytest.mark.parametrize(
-    "coordinator", [{"with_grippers": True, "interactive_tote": True}], indirect=True
+    "coordinator", [{"with_grippers": True, "interactive_kitchen": True}], indirect=True
 )
 @pytest.mark.parametrize("interrupt", ["estop", "gripper", "expired", "cancel", "drive"])
-def test_operator_pick_requires_measured_object_and_yields_to_takeover(
+@pytest.mark.parametrize("tin", [False, True])
+def test_operator_interaction_requires_measured_object_and_yields_to_takeover(
     coordinator: tuple[
         G1Dex1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
     ],
     mocker: MockerFixture,
     interrupt: str,
+    tin: bool,
 ) -> None:
     c, sent, clock, native, q = coordinator
-    mocker.patch("time.time", return_value=100.0)
+    wall = mocker.patch("time.time", return_value=100.0)
     task = c._tasks["holosoma"]
     assert isinstance(task, G1HolosomaTask) and task.kinematics is not None
     assert c._tick_loop is not None
@@ -1497,7 +1501,19 @@ def test_operator_pick_requires_measured_object_and_yields_to_takeover(
     with pytest.raises(ValueError, match="Waiting"):
         c.start_action(pick, c.action_context().revision)
     assert task.execution is None
-    c.object_contacts.transport.publish(tote_scene())
+    if tin:
+        spawn = (*EDGE.root[:2], 0.0, *Rotation.from_euler("z", EDGE.heading).as_quat())
+        for frame in range(26):
+            clock.return_value += 0.02
+            wall.return_value = 100.0 + 0.02 * frame
+            feedback(c, q, stamp=clock.return_value, position=position)
+            for item in (RIGHT, LEFT):
+                obj = tin_sample(item, wall.return_value)
+                c.object_contacts.transport.publish(obj.model_copy(update={"main_pose": spawn}))
+            c._tick_loop._tick()
+        pick = Action(verb="slide", target=RIGHT.name)
+    else:
+        c.object_contacts.transport.publish(tote_scene())
     ctx = c.action_context()
     assert ctx.offers[0].reason is None
     with pytest.raises(ValueError, match="expired"):
@@ -1511,6 +1527,9 @@ def test_operator_pick_requires_measured_object_and_yields_to_takeover(
     feedback(c, q, stamp=clock.return_value, position=position)
     c._tick_loop._tick()
     assert c.action_context().current.phase == "raise"
+    if tin:
+        assert c.task_invoke("holosoma", "list_tote_executions") == []
+        assert c.task_invoke("holosoma", "status")["tote_execution"] is None
     with pytest.raises(ValueError, match="current"):
         c.cancel_action("another")
     count = len(sent)

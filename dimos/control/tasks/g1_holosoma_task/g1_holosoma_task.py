@@ -77,11 +77,11 @@ from dimos.robot.unitree.g1.control_safety import (
     G1ControlError,
     check_joint_velocities,
 )
+from dimos.robot.unitree.g1.kitchen_actions import KitchenActions, WorkArea
 from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution, ReferenceUpdate
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
-from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import prepare_transfer
 from dimos.robot.unitree.g1.tote_program import ToteProgram
@@ -134,20 +134,20 @@ class HolosomaConfig(BaseConfig):
     world_target_linear_speed: float = Field(default=0.25, gt=0.0)
     world_target_angular_speed: float = Field(default=1.0, gt=0.0)
     gripper_sources: tuple[str, str] | None = None
-    interactive_tote: bool = False
+    interactive_kitchen: bool = False
     tote_action_bundle: Path | None = None
     tote_candidates: Path = Path(__file__).parents[3] / "evals/suites/g1_tote_candidates"
 
     @model_validator(mode="after")
     def root_contract(self) -> "HolosomaConfig":
-        if self.tote_action_bundle and not self.interactive_tote:
+        if self.tote_action_bundle and not self.interactive_kitchen:
             raise ValueError("A tote bundle requires interactive actions")
-        if self.interactive_tote and not (
+        if self.interactive_kitchen and not (
             self.simulation
             and self.variant == "global_mocap"
             and self.root_source == "simulator_truth"
         ):
-            raise ValueError("Measured tote actions require GlobalMocap simulator truth")
+            raise ValueError("Measured kitchen actions require GlobalMocap simulator truth")
         expected = "simulator_truth_once" if self.root_source == "pointlio" else "simulator_truth"
         if self.root_alignment_source != expected:
             raise ValueError(f"{self.root_source} requires root_alignment_source={expected}")
@@ -178,9 +178,9 @@ class G1HolosomaTask(BaseControlTask):
         ]
         self.gripper_calibration = Dex1Calibration()
         self.execution: ProgramExecution | None = None
-        self.actions = (
-            ToteActions(config.tote_action_bundle, config.model_directory)
-            if config.interactive_tote
+        self.kitchen = (
+            KitchenActions(config.tote_action_bundle, config.model_directory)
+            if config.interactive_kitchen
             else None
         )
         self.lock = threading.RLock()
@@ -858,11 +858,15 @@ class G1HolosomaTask(BaseControlTask):
                     )
             return False
 
+    @property
+    def actions(self) -> WorkArea | None:
+        return self.kitchen.active if self.kitchen else None
+
     def on_object_contacts(self, message: KitchenObject, t_now: float) -> None:
         with self.lock:
-            if self.actions is not None:
+            if self.kitchen is not None:
                 root = self.current_root.position if self.current_root else None
-                self.actions.observe(message, t_now, time.time(), root)
+                self.kitchen.observe(message, t_now, time.time(), root)
 
     def action_context(self) -> ActionContext:
         with self.lock:
@@ -892,31 +896,31 @@ class G1HolosomaTask(BaseControlTask):
         """Bind an offered action to the active policy."""
         with self.lock:
             self.action_context().resolve(action, revision)
-            assert self.actions and self.kinematics and self.current_root and self.odom
-            if action.verb == "pick" or action.verb in FREE_MOVES:
-                current = self.kinematics.world(
-                    self.current_q, self.current_root.position, self.current_quat
-                )
-                if action.verb in FREE_MOVES:
-                    if self.global_reference is not None:
-                        held = self.global_reference.window(np.zeros(3), [0])
-                        current = KeypointPoses(held.positions[0], held.orientations[0])
-                    program = self.actions.prepare_move(
-                        action,
-                        current,
-                        self.kinematics.local(self.default_q),
-                        time.perf_counter(),
-                        self.config.world_target_linear_speed,
-                        self.config.world_target_angular_speed,
-                    )
-                else:
-                    program = self.actions.prepare(current, time.perf_counter())
-                execution = self._begin_program(program, self.odom.frame_id, self.actions.digest)
-            elif self.execution and self.actions.execution is self.execution:
+            assert self.kitchen and self.kinematics and self.current_root and self.odom
+            owner = self.kitchen.active
+            current = self.kinematics.world(
+                self.current_q, self.current_root.position, self.current_quat
+            )
+            previous = current
+            if self.global_reference is not None:
+                held = self.global_reference.window(np.zeros(3), [0])
+                previous = KeypointPoses(held.positions[0], held.orientations[0])
+            program = self.kitchen.prepare(
+                action,
+                current,
+                previous,
+                self.kinematics.local(self.default_q),
+                time.perf_counter(),
+                self.config.world_target_linear_speed,
+                self.config.world_target_angular_speed,
+            )
+            if program is not None:
+                execution = self._begin_program(program, self.odom.frame_id, owner.digest)
+            elif self.execution and owner.execution is self.execution:
                 execution = self.execution
             else:
                 raise ValueError("The original grasp is no longer active")
-            return self.actions.start(action, execution)
+            return owner.start(action, execution)
 
     def cancel_action(self, action_id: str) -> ActionResult:
         with self.lock:

@@ -712,7 +712,7 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
             if (
                 len(self.config.tasks) != 1
                 or cfg.type != "g1_holosoma"
-                or not cfg.params.get("interactive_tote")
+                or not cfg.params.get("interactive_kitchen")
             ):
                 raise ValueError("A tote action bundle requires one interactive Holosoma task")
             if "tote_action_bundle" in cfg.params:
