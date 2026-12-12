@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import secrets
 import signal
+import sys
 import time
 
 from dimos.constants import RUN_SHUTDOWN_TIMEOUT, STATE_DIR
@@ -125,12 +126,11 @@ def list_runs(alive_only: bool = True) -> list[RunEntry]:
         try:
             entry = RunEntry.load(f)
         except Exception:
-            logger.warning("Corrupt registry entry, removing", path=str(f))
+            print(f"Corrupt registry entry, removing {f}", file=sys.stderr)
             f.unlink()
             continue
 
         if alive_only and not is_pid_alive(entry.pid):
-            logger.info("Cleaning stale run entry", run_id=entry.run_id, pid=entry.pid)
             entry.remove()
             continue
         entries.append(entry)

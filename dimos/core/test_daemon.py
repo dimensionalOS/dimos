@@ -468,6 +468,22 @@ class TestStatusCommand:
         entries = list_runs(alive_only=True)
         assert len(entries) == 0
 
+    def test_registry_cleanup_keeps_stdout_clear(self, tmp_path: Path, monkeypatch) -> None:
+        registry = tmp_path / "dimos" / "runs"
+        monkeypatch.setattr(run_registry, "REGISTRY_DIR", registry)
+        _make_entry(pid=99999999).save()
+        (registry / "broken.json").write_text("")
+        result = subprocess.run(
+            [sys.executable, "-c", "from dimos.core.run_registry import list_runs; list_runs()"],
+            env={**os.environ, "XDG_STATE_HOME": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout == ""
+        assert "broken.json" in result.stderr
+        assert not list(registry.glob("*.json"))
+
 
 class TestStopCommand:
     """Tests for `dimos stop` CLI command."""
