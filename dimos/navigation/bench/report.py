@@ -273,7 +273,14 @@ def started(report: Report) -> float:
 
 def load_side(label: str, paths: Iterable[Path]) -> Side:
     """Every suite run under the paths, where a case run again keeps the attempt that started last."""
-    runs = sorted((load(d) for path in paths for d in suite_runs(path)), key=started)
+    # Overlapping globs or a parent and its child can name the same run.
+    # Resolved paths can still differ in case on the same filesystem.
+    unique: dict[tuple[int, int], Path] = {}
+    for path in paths:
+        for directory in suite_runs(path):
+            info = directory.stat()
+            unique[info.st_dev, info.st_ino] = directory
+    runs = sorted(map(load, unique.values()), key=started)
     first: dict[str, Report] = {}
     latest: dict[str, dict[str, Row | Invalid]] = {}
     for run in runs:

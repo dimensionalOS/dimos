@@ -354,10 +354,17 @@ def test_a_baseline_comparison_is_written_with_its_numbers(tmp_path: Path) -> No
         tmp_path / "base", cases, [_result(c, o) for c, o in zip(cases, base_outcomes, strict=True)]
     )
     _run(tmp_path / "new", cases, [_result(c, o) for c, o in zip(cases, new_outcomes, strict=True)])
-    base, new = load_side("main", [tmp_path / "base"]), load_side("pr", [tmp_path / "new"])
+    alias = tmp_path / "latest"
+    alias.symlink_to(tmp_path / "base", target_is_directory=True)
+    paths = [tmp_path / "base", alias]
+    if (tmp_path / "BASE").is_dir():  # A second spelling on case-insensitive volumes.
+        paths.append(tmp_path / "BASE")
+    base = load_side("main", paths)
+    new = load_side("pr", [tmp_path / "new"])
     out = write(new, tmp_path / "page" / "report.html", base)
     numbers = json.loads((tmp_path / "page" / "report.html.json").read_text())
     assert out.exists() and numbers == json.loads(json.dumps(to_json(compare(base, new))))
+    assert len(numbers["base"]["runs"]) == 1 and numbers["base"]["replaced"] == 0
     assert numbers["summary"]["cases"] == 2 and numbers["left_out"]["new"] == {"invalid": 1}
     assert [c["case"] for c in numbers["changed"]] == ["door-s1-b"]
 
