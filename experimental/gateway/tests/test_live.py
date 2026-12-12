@@ -88,7 +88,7 @@ class FakeDimos:
             ),
             ModuleInfo(
                 "Camera",
-                rpcs=[],
+                rpcs=[RpcInfo("focus"), RpcInfo("snap", signature="(self)")],
                 instance_name="Camera",
                 class_name="Camera",
                 qualified_path="x.Camera",
@@ -210,6 +210,9 @@ def test_an_rpc_the_scan_never_saw_takes_its_signature_from_the_instance(
         {"name": "ramp", "type": "float", "default": "0.5", "required": False, "choices": None},
     ]
     assert volume["return_type"] == "bool"
+
+    camera = client.get("/active/modules/camera/rpcs").json()["rpcs"]
+    assert {rpc["name"]: rpc["params"] for rpc in camera} == {"focus": None, "snap": []}
 
 
 def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, Any]) -> None:

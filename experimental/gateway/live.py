@@ -158,8 +158,10 @@ class Live:
                     **known.get(
                         rpc.name,
                         {
-                            # the scan never saw this class, so the running instance's signature
-                            "params": [
+                            # A names-only descriptor has no signature. An inspected RPC can take no arguments.
+                            "params": None
+                            if rpc.signature is None and not rpc.params
+                            else [
                                 {
                                     "name": param.name,
                                     "type": param.type_name,
