@@ -85,7 +85,7 @@ from dimos.robot.unitree.g1.tote_execution import (
     ToteExecution,
     prepare_transfer,
 )
-from dimos.robot.unitree.g1.tote_program import ToteReferenceUpdate
+from dimos.robot.unitree.g1.tote_program import ToteProgram, ToteReferenceUpdate
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
@@ -702,27 +702,8 @@ class G1HolosomaTask(BaseControlTask):
                 or not 0 <= time.time() - object_capture_time <= 0.5
             ):
                 raise ValueError("Tote observation must have a fresh host-clock capture timestamp")
-            if (
-                not self.config.simulation
-                or self.config.variant != "global_mocap"
-                or len(self.grippers) != 2
-                or not self.can_command()
-                or not self.connection.ready_for_control()
-                or self.phase != "control"
-                or self.dry_run
-                or self.current_root is None
-                or self.kinematics is None
-                or self.odom is None
-                or self._root_problem(time.perf_counter()) is not None
-                or not all(g.connection.ready_for_control() for g in self.grippers)
-            ):
-                raise ValueError(
-                    "Transfer requires active GlobalMocap simulation and fresh body/both grippers"
-                )
-            if self.tote_execution is not None and self.tote_execution.state == "running":
-                raise ValueError("A transfer is already running; cancel it before starting another")
-            if frame_id != self.odom.frame_id or candidate not in self.list_tote_candidates():
-                raise ValueError("Choose a declared candidate and the current observation frame")
+            if self.kinematics is None or self.current_root is None:
+                raise ValueError("Transfer requires an active body pose")
             initial = self.kinematics.world(
                 self.current_q, self.current_root.position, self.current_quat
             )
@@ -735,19 +716,52 @@ class G1HolosomaTask(BaseControlTask):
                 destination_offset,
                 task_frame_pose,
             )
+            return self._begin_tote_program(program, frame_id, candidate_digest).status(
+                time.perf_counter()
+            )
+
+    def _require_tote_entry(self, frame_id: str) -> None:
+        if (
+            not self.config.simulation
+            or self.config.variant != "global_mocap"
+            or len(self.grippers) != 2
+            or not self.can_command()
+            or not self.connection.ready_for_control()
+            or self.phase != "control"
+            or self.dry_run
+            or self.current_root is None
+            or self.kinematics is None
+            or self.odom is None
+            or self._root_problem(time.perf_counter()) is not None
+            or not all(g.connection.ready_for_control() for g in self.grippers)
+        ):
+            raise ValueError(
+                "Transfer requires active GlobalMocap simulation and fresh body/both grippers"
+            )
+        if self.tote_execution is not None and self.tote_execution.state == "running":
+            raise ValueError("A transfer is already running; cancel it before starting another")
+        if frame_id != self.odom.frame_id:
+            raise ValueError("Choose the current observation frame for the tote transfer")
+
+    def _begin_tote_program(
+        self, program: ToteProgram, frame_id: str, candidate_digest: str
+    ) -> ToteExecution:
+        """Share one execution lifecycle between selected artifacts and isolated physics."""
+        with self.lock:
+            self._require_tote_entry(frame_id)
             self.stop_motion()
-            now = time.perf_counter()
+            candidate = program.candidate
             self.tote_execution = ToteExecution(
                 program,
                 frame_id,
-                now,
+                time.perf_counter(),
                 candidate_digest,
                 maximum_duration=COUNTER_DURATION
-                if artifact.transport is not None
+                if candidate.transport is not None or candidate.walk is not None
                 else MAX_DURATION,
             )
             self.reason = "Tote reference program started"
-            return self.tote_execution.status(now)
+            return self.tote_execution
 
     def list_tote_executions(self) -> list[str]:
         """Return the current execution identity without changing it."""

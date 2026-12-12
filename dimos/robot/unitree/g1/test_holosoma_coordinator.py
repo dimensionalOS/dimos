@@ -56,7 +56,14 @@ from dimos.robot.unitree.g1._test_reference_helpers import (
 )
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
-from dimos.robot.unitree.g1.tote_program import ToteReferenceUpdate
+from dimos.robot.unitree.g1.tote_program import (
+    ToteCandidate,
+    ToteFeedback,
+    ToteObservation,
+    ToteProgram,
+    ToteReferenceUpdate,
+    ToteStage,
+)
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.teleop.webxr.controller_types import Buttons, Hand
@@ -1399,3 +1406,59 @@ def test_loaded_steps_preserve_history_and_yield_to_operator(
         assert status["reference_mode"] == ("walk" if action == "drive" else "hold")
         assert reference.call_args.kwargs["sparse"].mode == "three_point"
         assert not reset.called
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize("coordinator", [{"with_grippers": True}], indirect=True)
+@pytest.mark.parametrize("takeover", ["expired", "gripper", "drive", "estop"])
+def test_feedback_transfer_uses_current_tick_and_cancels_through_motor_owner(
+    coordinator: tuple[
+        G1Dex1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
+    ],
+    mocker: MockerFixture,
+    takeover: str,
+) -> None:
+    c, sent, clock, native, q = coordinator
+    task = c._tasks["holosoma"]
+    assert isinstance(task, G1HolosomaTask) and task.kinematics is not None
+    assert c._tick_loop is not None
+    position = (2.01, 3.0, 0.8)
+    pose = task.kinematics.world(q, np.asarray(position), task.current_quat)
+    stage = ToteStage(
+        "raise", KeypointPoses(pose.positions[[4, 5, 1]], pose.orientations[[4, 5, 1]]), 4, 1
+    )
+    candidate = ToteCandidate(walk=ToteWalk(), feedback=ToteFeedback())
+    source = (2.55, 3.0, 0.72)
+    program = ToteProgram(candidate, (stage,), object_position=source)
+    with pytest.raises(ValueError, match="observation frame"):
+        task._begin_tote_program(program, "other", "candidate")
+    reference = mocker.spy(native, "set_reference")
+    execution = task._begin_tote_program(program, "episode", "candidate")
+    with pytest.raises(ValueError, match="already running"):
+        task._begin_tote_program(program, "episode", "other")
+    clock.return_value += 0.02
+    feedback(c, q, stamp=clock.return_value, position=position)
+    execution.observation = ToteObservation(
+        clock.return_value, source, (0, 0), 8.3, 0, (1, 0, 0, 0)
+    )
+    c._tick_loop._tick()
+    assert execution.running and execution.program.phase == "raise"
+    assert execution.maximum_duration == 150
+    np.testing.assert_allclose(reference.call_args.kwargs["sparse"].positions[0, 0], position)
+    count = len(sent)
+    if takeover == "gripper":
+        c.right_gripper_command.transport.publish(Float32(0.5))
+    elif takeover == "drive":
+        c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    elif takeover == "estop":
+        c.set_estop(True)
+    clock.return_value += 0.12 if takeover == "expired" else 0.02
+    feedback(c, q, stamp=clock.return_value, position=position)
+    c._tick_loop._tick()
+    status = c.task_invoke("holosoma", "status")["tote_execution"]
+    assert status["execution_id"] == execution.execution_id
+    assert status["candidate_sha256"] == "candidate"
+    assert status["state"] == "cancelled" and status["physical_success"] is None
+    if takeover == "expired":
+        assert "fresh object/contact" in status["reason"]
+    assert len(sent) == count + int(takeover != "estop")

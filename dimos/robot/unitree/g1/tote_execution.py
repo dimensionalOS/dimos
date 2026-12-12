@@ -29,6 +29,7 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.policy import KeypointPoses, finite, quaternion
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
+    ToteObservation,
     ToteProgram,
     ToteReferenceUpdate,
     ToteStage,
@@ -153,6 +154,8 @@ class ToteExecution:
     last_tick: float | None = None
     last_wrists: KeypointPoses | None = None
     finished_at: float | None = None
+    observation: ToteObservation | None = field(default=None, init=False)
+    corrected: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
         if self.maximum_duration not in (MAX_DURATION, COUNTER_DURATION):
@@ -169,6 +172,7 @@ class ToteExecution:
             self.finished_at = now
 
     def advance(self, now: float, keypoints: KeypointPoses) -> ToteReferenceUpdate | None:
+        self.corrected = False
         if self.state != "running":
             return None
         if now - self.started_at > self.maximum_duration:
@@ -189,7 +193,8 @@ class ToteExecution:
             settled = bool(np.all(linear < 0.03) and np.all(angular < 0.1))
         self.last_tick, self.last_wrists = now, wrists
         try:
-            update = self.program.step(now, wrists, settled=settled)
+            update = self.program.step(now, wrists, settled=settled, observation=self.observation)
+            self.corrected = bool(update and update.correction)
         except ValueError as error:
             # An infeasible task reference cancels this program. The caller
             # retains its normal policy hold instead of latching a motor fault.

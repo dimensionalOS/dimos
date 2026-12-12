@@ -72,6 +72,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.tote_artifact import open_tote_candidate
+from dimos.robot.unitree.g1.tote_execution import ToteExecution
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,
@@ -388,6 +389,7 @@ class ToteSubject(EvalSubject):
         gait_samples: list[GaitSample] = []
         gait_trace = env.store.stream("gait_physics", GaitSample, codec="pickle")
         program: ToteProgram | None = None
+        execution: ToteExecution | None = None
         failure: str | None = None
         initial_tote, initial_rotation = data.xpos[tote].copy(), data.xquat[tote].copy()
         if segment is not None:
@@ -508,59 +510,42 @@ class ToteSubject(EvalSubject):
                     ],
                 )
                 manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-            update = None
-            if program is not None:
-                velocities = []
-                for body in plant.body_ids[4:6]:
-                    velocity = np.zeros(6)
-                    mujoco.mj_objectVelocity(
-                        model, data, mujoco.mjtObj.mjOBJ_XBODY, body, velocity, 0
-                    )
-                    velocities.append(velocity)
-                settled = all(
-                    np.linalg.norm(v[3:]) < 0.03 and np.linalg.norm(v[:3]) < 0.1 for v in velocities
-                )
-                try:
-                    physical_observation = observer.sample(data, opening=program.opening)
-                    update = program.step(
-                        now,
-                        wrists,
-                        settled=settled,
-                        observation=ToteObservation(
-                            time=now,
-                            object_position=tuple(data.xpos[tote]),
-                            object_orientation=tuple(data.xquat[tote]),
-                            finger_forces=(
-                                physical_observation.left_finger_force,
-                                physical_observation.right_finger_force,
-                            ),
-                            support_force=physical_observation.placement.support_force,
-                            clearance=physical_observation.clearance,
-                        ),
-                    )
-                except ValueError as exc:
-                    failure = str(exc)
-                if program.done:
-                    break
-                if update is not None:
-                    assert task.kinematics is not None
-                    accepted = task._apply_tote_reference(
-                        update,
-                        task.kinematics.world(state.q, state.position, state.quat),
-                        "episode",
-                    )
-                    if not accepted:
-                        failure = task.status()["reason"] or "world target rejected"
-            opening = program.opening if program else 0.0 if segment is not None else 1.0
             observation = backend.frame()
             for hand in hands:
                 hand.world_observations.transport.publish(observation)
                 hand.joint_state.publish(_hand_state(hand, stamp))
                 hand_commands[hand.config.side].clear()
-            coordinator.left_gripper_command.transport.publish(Float32(data=opening))
-            coordinator.right_gripper_command.transport.publish(Float32(data=opening))
+            if program is None:
+                # The initial settling interval and recorded dense segment have
+                # no running reference program. Hold the requested entry aperture.
+                entry = 0.0 if segment is not None else 1.0
+                coordinator.left_gripper_command.transport.publish(Float32(data=entry))
+                coordinator.right_gripper_command.transport.publish(Float32(data=entry))
+            else:
+                if execution is None:
+                    execution = task._begin_tote_program(
+                        program, "episode", manifest["candidate_sha256"]
+                    )
+                    manifest["execution_id"] = execution.execution_id
+                    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+                if program.candidate.feedback is not None:
+                    sample = observer.sample(data, opening=program.opening)
+                    execution.observation = ToteObservation(
+                        time=stamp,
+                        object_position=tuple(data.xpos[tote]),
+                        object_orientation=tuple(data.xquat[tote]),
+                        finger_forces=(sample.left_finger_force, sample.right_finger_force),
+                        support_force=sample.placement.support_force,
+                        clearance=sample.clearance,
+                    )
             before = len(commands)
             coordinator._tick_loop._tick()
+            if execution is not None:
+                if execution.state == "cancelled":
+                    failure = execution.reason or "Tote program cancelled"
+                if execution.state == "completed":
+                    break
+            opening = program.opening if program else 0.0 if segment is not None else 1.0
             finger_targets: dict[str, float] = {}
             try:
                 finger_targets = _finger_targets(hand_commands)
@@ -649,7 +634,7 @@ class ToteSubject(EvalSubject):
                     if reference
                     else None,
                     "reference_mode": reference.mode if reference else None,
-                    "correction": bool(update and update.correction),
+                    "correction": bool(execution and execution.corrected),
                     "opening": opening,
                     "finger_targets_m": finger_targets,
                     "tote_pose": np.r_[data.xpos[tote], data.xquat[tote]].tolist(),

@@ -21,6 +21,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
+from dimos.robot.unitree.g1.tote_execution import COUNTER_DURATION, ToteExecution
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,
@@ -96,7 +97,7 @@ def test_walking_phase_requires_lift_and_stops_on_lost_grip(pickup: KeypointPose
     )
     program = ToteProgram(candidate, stages[5:], object_position=tuple(source[0]))
     wrists = KeypointPoses(pickup.positions[4:], pickup.orientations[4:])
-    obs = ToteObservation(0, tuple(source[0]), (5, 6), 4, 0)
+    obs = ToteObservation(0, tuple(source[0]), (5, 6), 4, 0, (1, 0, 0, 0))
     program.step(0, wrists, settled=True, observation=obs)
     assert program.step(3.6, wrists, settled=True, observation=replace(obs, time=3.6)) is None
     assert program.phase == "lift"
@@ -237,3 +238,43 @@ def test_torso_shares_only_the_bounded_yaw_of_the_grasp_correction(pickup: Keypo
     )
     np.testing.assert_allclose(rotation.as_rotvec()[:, 2], [-0.23, -0.23, -0.15], atol=1e-10)
     np.testing.assert_allclose(rotation.as_rotvec()[:, :2], 0.0, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("missing", "fresh object/contact"),
+        ("stale", "fresh object/contact"),
+        ("future", "fresh object/contact"),
+        ("orientation", "object orientation"),
+        ("force", "Invalid object/contact"),
+        ("displaced", "Object moved"),
+    ],
+)
+def test_feedback_execution_cancels_and_cannot_restart_without_a_new_program(
+    pickup: KeypointPoses, problem: str, message: str
+) -> None:
+    target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
+    candidate = ToteCandidate(walk=ToteWalk(), feedback=ToteFeedback())
+    source = (-0.47, 0.08, 0.72)
+    stage = ToteStage("raise", target, 4, 1)
+    program = ToteProgram(candidate, (stage,), object_position=source)
+    execution = ToteExecution(program, "episode", 10.0, "test", maximum_duration=COUNTER_DURATION)
+    first = ToteObservation(10.0, source, (0, 0), 8.3, 0, (1, 0, 0, 0))
+    execution.observation = first
+    assert execution.advance(10, pickup) is not None
+    execution.observation = {
+        "missing": None,
+        "stale": replace(first, time=9.9),
+        "future": replace(first, time=10.05),
+        "orientation": replace(first, object_orientation=None),
+        "force": replace(first, finger_forces=(0, float("nan"))),
+        "displaced": replace(first, object_position=(-0.51, 0.08, 0.72)),
+    }[problem]
+    assert execution.advance(10.02, pickup) is None
+    assert execution.state == "cancelled" and message in (execution.reason or "")
+    execution.observation = replace(first, time=10.04)
+    assert execution.advance(10.04, pickup) is None
+    assert not execution.running and not execution.corrected
+    assert execution.status(15)["elapsed_s"] == pytest.approx(0.02)
+    assert execution.status(15)["physical_success"] is None

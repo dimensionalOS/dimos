@@ -712,8 +712,22 @@ class ToteProgram:
             observation.support_force,
             observation.clearance,
         )
-        if not np.isfinite(values).all() or min(observation.finger_forces) < 0:
+        if (
+            len(observation.object_position) != 3
+            or len(observation.finger_forces) != 2
+            or not np.isfinite(values).all()
+            or min(observation.finger_forces) < 0
+        ):
             raise ValueError("Invalid object/contact observation")
+        if self.candidate.walk is not None:
+            if observation.object_orientation is None:
+                raise ValueError("Walking requires an observed object orientation")
+            keypoint_arrays(
+                np.asarray(observation.object_position)[None],
+                np.asarray(observation.object_orientation)[None],
+                (1,),
+                "observed tote",
+            )
         holding = min(observation.finger_forces) >= config.grasp_force
         self._holding_since = (
             (now if self._holding_since is None else self._holding_since) if holding else None
