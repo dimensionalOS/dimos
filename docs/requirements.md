@@ -43,18 +43,18 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 |-------|-------------|--------------|------|
 | *(core)* | Transport, streams, CLI, blueprints, occupancy maps | lcm, numpy, scipy, opencv, open3d, numba, Pinocchio, typer, textual | No |
 | `agents` | LLM agent, speech, tool use | langchain, openai, ollama, faster-whisper | No |
-| `perception` | Object detection, VLMs, tracking | transformers, edgetam, moondream | **Yes** |
+| `perception` | Object detection, VLMs, tracking | transformers, edgetam-dimos, timm, moondream | **Yes** |
 | `visualization` | Rerun viewer + bridge | rerun-sdk, dimos-viewer | No |
 | `web` | FastAPI web interface, audio | fastapi, uvicorn, av | No |
 | `sim` | MuJoCo simulation | mujoco, mjcf-to-urdf, pygame | No |
 | `unitree` | Unitree Go2 / G1 support | unitree-webrtc-connect | No |
 | `unitree-dds` | Unitree DDS bridge (superset of 'unitree') | unitree-sdk2py, cyclonedds | No |
 | `drone` | DJI Tello / MAVLink drones | pymavlink | No |
-| `manipulation` | Arm planning + control | Drake, piper-sdk, xarm-sdk | No |
+| `manipulation` | Arm planning + control | Drake, piper-sdk, xarm-python-sdk | No |
 | `mapping` | GTSAM-backed pose graph optimization (relocalization) | gtsam-extended | No |
 | `cuda` | GPU inference and mesh generation | onnxruntime-gpu, warp-lang | **Yes** |
 | `cpu` | CPU inference backend | onnxruntime | No |
-| `misc` | Extra models, embeddings, hardware SDKs | edgetam, timm, xarm-sdk | Varies |
+| `misc` | Jupyter kernel and utilities | ipykernel, googlemaps, portal | No |
 | `base` | Standard stack (agents + web + viz) | langchain, fastapi, rerun-sdk | No |
 | `dds` | DDS transport (CycloneDDS) | cyclonedds | No |
 | `yolo` | YOLO detectors. Opt-in, see below | ultralytics, lap, clip-anytorch | Optional |
