@@ -128,10 +128,12 @@ def test_move_api_toggle_sends_selected_wire_command(
 
     connection = UnitreeWebRTCConnection(ip="10.0.0.99", **connection_options)
     try:
+        # Inspect the selected command before the watchdog can send a stop.
+        monkeypatch.setattr(threading.Timer, "start", lambda timer: None)
         driver.datachannel.pub_sub.publish_without_callback.reset_mock()
         assert connection.move(twist)
         _flush(connection)
-        assert driver.datachannel.pub_sub.publish_without_callback.call_args == expected_call
+        assert driver.datachannel.pub_sub.publish_without_callback.call_args_list == [expected_call]
     finally:
         connection.stop_movement()
         connection.loop.call_soon_threadsafe(connection.loop.stop)
