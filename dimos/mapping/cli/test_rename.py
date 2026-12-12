@@ -130,6 +130,22 @@ def test_rename_preserves_selected_external_embeddings_at_new_ids(tmp_path: Path
         assert hits[0].similarity == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("target", ["RIGHT", "RIGHT_VEC"])
+def test_rename_rejects_sqlite_name_collision(tmp_path: Path, target: str) -> None:
+    source, destination = tmp_path / "source.db", tmp_path / "copy.db"
+    with SqliteStore(path=source) as src:
+        src.stream("left", int).append(11)
+        src.stream("right", int).append(22)
+
+    app = typer.Typer()
+    app.command()(main)
+    result = CliRunner().invoke(
+        app, [str(source), "--out", str(destination), "--rename", f"left={target}"]
+    )
+    assert result.exit_code == 2
+    assert not destination.exists()
+
+
 def test_failed_rename_leaves_no_partial_copy(tmp_path: Path) -> None:
     source, destination = tmp_path / "source.db", tmp_path / "copy.db"
     with SqliteStore(path=source) as src:
