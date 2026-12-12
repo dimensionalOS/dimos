@@ -63,3 +63,25 @@ def test_help_exits_without_tui():
     assert result.returncode == 0, result.stderr
     assert "usage:" in result.stdout
     assert "--transport" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "expected"), [(["--help"], 0, "--transport"), ([], 1, "dimos[agents]")]
+)
+def test_agentspy_without_the_agents_extra(args, code, expected):
+    module = format_message_content.__module__
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import sys; sys.modules['langchain_core'] = None; from {module} import main; main()",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert result.returncode == code, result.stderr
+    assert expected in (result.stdout if code == 0 else result.stderr)
+    assert "Traceback" not in result.stderr

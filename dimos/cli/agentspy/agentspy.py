@@ -16,17 +16,12 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import importlib.util
 import os
 import sys
 import time
-from typing import Any, Union
+from typing import TYPE_CHECKING, Any, Union
 
-from langchain_core.messages import (
-    AIMessage,
-    HumanMessage,
-    SystemMessage,
-    ToolMessage,
-)
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import Footer, RichLog
@@ -35,8 +30,11 @@ from dimos.cli import theme
 from dimos.cli.tui_args import parse_tui_args
 from dimos.core.transport_factory import apply_transport_arg, make_transport
 
-# Type alias for all message types we might receive
-AnyMessage = Union[SystemMessage, ToolMessage, AIMessage, HumanMessage]
+_HAS_LANGCHAIN = importlib.util.find_spec("langchain_core") is not None
+if TYPE_CHECKING or _HAS_LANGCHAIN:
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+    AnyMessage = Union[SystemMessage, ToolMessage, AIMessage, HumanMessage]
 
 
 @dataclass
@@ -222,6 +220,8 @@ class AgentSpyApp(App):  # type: ignore[type-arg]
 
 def main() -> None:
     args = parse_tui_args("Monitor messages from the running DimOS agent.")
+    if not _HAS_LANGCHAIN:
+        sys.exit("Monitoring agent messages requires the agents extra. Install 'dimos[agents]'.")
     apply_transport_arg(sys.argv)
 
     if args.mode == "web":
