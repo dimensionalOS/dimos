@@ -34,6 +34,11 @@ def save_model_snapshot(model: mujoco.MjModel, path: Path, shared_directory: Pat
     if path.exists():
         raise FileExistsError(f"Model snapshot already exists: {path}")
     mujoco.mj_saveModel(model, str(path))
+    # mj_saveModel returns void and can leave an empty/partial file on ENOSPC
+    # without raising a Python exception. Do not grade an unreplayable trial.
+    expected_size = mujoco.mj_sizeModel(model)
+    if path.stat().st_size != expected_size:
+        raise OSError(f"Incomplete model snapshot: {path}; expected {expected_size} bytes")
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     shared_directory.mkdir(parents=True, exist_ok=True)

@@ -51,3 +51,12 @@ def test_corrupt_shared_snapshot_is_rejected_without_discarding_new_model(tmp_pa
         save_model_snapshot(model, second, shared)
     assert not os.path.samefile(second, cached)
     assert mujoco.MjModel.from_binary_path(str(second)).nbody == 1
+
+
+def test_silent_short_write_cannot_become_a_successful_snapshot(tmp_path, mocker):
+    model = mujoco.MjModel.from_xml_string("<mujoco/>")
+    path = tmp_path / "plant.mjb"
+    mocker.patch.object(mujoco, "mj_saveModel", side_effect=lambda *args: path.write_bytes(b""))
+    with pytest.raises(OSError, match="Incomplete model snapshot"):
+        save_model_snapshot(model, path, tmp_path / "models")
+    assert not (tmp_path / "models").exists()
