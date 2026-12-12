@@ -16,11 +16,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 import json
 import signal
+import subprocess
 import threading
 import time
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -218,6 +219,13 @@ def doctor(fix: bool = typer.Option(False, "--fix", help="Fix failing checks tha
         raise typer.Exit(1)
 
 
+def _service_action(action: Callable[[], str]) -> None:
+    try:
+        typer.echo(action())
+    except subprocess.CalledProcessError as exc:
+        _fail((exc.stderr or "").strip() or str(exc))
+
+
 @host_app.command()
 def start(
     foreground: bool = typer.Option(
@@ -232,7 +240,7 @@ def start(
     from dimos.hosted import machine
 
     if not foreground:
-        typer.echo(machine.start())
+        _service_action(machine.start)
         return
 
     from dimos.hosted.config import HostConfig
@@ -345,7 +353,10 @@ def install(
         _write_settings(config)
     path = machine.install()
     typer.echo(f"Installed {path}")
-    typer.echo(machine.start() if start else "Start it with `dimos host start`")
+    if start:
+        _service_action(machine.start)
+    else:
+        typer.echo("Start it with `dimos host start`")
     typer.echo("To start at boot without a login: sudo loginctl enable-linger $USER")
 
 
@@ -363,7 +374,7 @@ def stop() -> None:
     """Stop the Host started by `dimos host start` or its systemd unit."""
     from dimos.hosted import machine
 
-    typer.echo(machine.stop())
+    _service_action(machine.stop)
 
 
 @host_app.command()
@@ -371,7 +382,7 @@ def restart() -> None:
     """Restart the local Host, e.g. after changing its HOST__* settings."""
     from dimos.hosted import machine
 
-    typer.echo(machine.restart())
+    _service_action(machine.restart)
 
 
 @host_app.command()
