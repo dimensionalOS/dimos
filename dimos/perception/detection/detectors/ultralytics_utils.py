@@ -297,9 +297,6 @@ def seg_from_result(result: Results, idx: int, image: Image) -> Detection2DSeg:
     Returns:
         Detection2DSeg instance
     """
-    # Not at the top of the file: cv2 is heavy, see test_inline_heavy_imports.py.
-    import cv2
-
     if result.boxes is None:
         raise ValueError("Result has no boxes")
 
@@ -336,18 +333,14 @@ def seg_from_result(result: Results, idx: int, image: Image) -> Detection2DSeg:
     mask = np.zeros((image.height, image.width), dtype=np.uint8)
     if result.masks is not None and idx < len(result.masks.data):
         mask_tensor = result.masks.data[idx]
-        mask_np = mask_tensor.cpu().numpy()
+        shape = (image.height, image.width)
+        if mask_tensor.shape != shape:
+            # Boxes are in source coordinates, but masks can still include letterbox padding.
+            from ultralytics.utils.ops import scale_masks
 
-        # Resize mask to image size if needed
-        if mask_np.shape != (image.height, image.width):
-            mask_np = cv2.resize(
-                mask_np.astype(np.float32),
-                (image.width, image.height),
-                interpolation=cv2.INTER_LINEAR,
-            )
+            mask_tensor = scale_masks(mask_tensor[None, None].float(), shape)[0, 0]
 
-        # Binarize mask
-        mask = (mask_np > 0.5).astype(np.uint8) * 255
+        mask = (mask_tensor.cpu().numpy() > 0.5).astype(np.uint8) * 255
 
     return Detection2DSeg(
         bbox=bbox,
