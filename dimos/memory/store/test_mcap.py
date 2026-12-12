@@ -724,10 +724,12 @@ def test_size_leaves_out_a_channel_record_between_messages(tmp_path: Path) -> No
         assert store.stream("second").size_bytes() == 3
 
 
-def _write_ticks(path: Path, times: list[tuple[int, int]], metadata: dict[str, str]) -> None:
+def _write_ticks(
+    path: Path, times: list[tuple[int, int]], metadata: dict[str, str], **options: Any
+) -> None:
     """A codecless ``ticks`` channel with one message per (log time, publish time), in ns."""
     with path.open("wb") as output:
-        writer = mcap_writer.Writer(output)
+        writer = mcap_writer.Writer(output, **options)
         writer.start(profile="dimos", library="test")
         channel_id = writer.register_channel(
             topic="ticks", message_encoding="raw", schema_id=0, metadata=metadata
@@ -737,6 +739,19 @@ def _write_ticks(path: Path, times: list[tuple[int, int]], metadata: dict[str, s
                 channel_id=channel_id, log_time=log_time, publish_time=publish_time, data=b"tick"
             )
         writer.finish()
+
+
+@pytest.mark.parametrize(
+    "options", [{"use_chunking": False}, {"index_types": mcap_writer.IndexType.CHUNK}]
+)
+def test_ticks_without_message_indexes(tmp_path: Path, options: dict[str, Any]) -> None:
+    path = tmp_path / "ticks.mcap"
+    _write_ticks(path, [(t * 10**9, 0) for t in (1, 2, 4)], {}, **options)
+
+    with McapStore(path=str(path)) as store:
+        ticks = store.stream("ticks")
+        assert [(o.id, o.ts) for o in ticks.order_by("id", desc=True)] == [(2, 4), (1, 2), (0, 1)]
+        assert ticks.before(4).last().ts == 2
 
 
 def test_time_bound_stops_the_read_of_a_log_time_channel(
