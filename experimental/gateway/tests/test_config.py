@@ -267,9 +267,26 @@ def test_robots_list_their_blueprints_which_carry_the_annotations(client: TestCl
         ("go2-nav-viewer-mesh", ["zenoh_connect"]),
         ("unitree-go2-keyboard-teleop", []),
         ("go2-sim-nav-episode", []),
+        ("spot-replay", ["spotreplay.dataset"]),
+        (
+            "teleop-openarm-mini-leader",
+            [
+                "robot_ip",
+                "openarmminiconnection.left_serial_port",
+                "openarmminiconnection.right_serial_port",
+            ],
+        ),
+        (
+            "teleop-openarm-mini-joycon-leader",
+            [
+                "robot_ip",
+                "openarmminiarmconnection.left_serial_port",
+                "openarmminiarmconnection.right_serial_port",
+            ],
+        ),
     ],
 )
-def test_go2_launch_settings_match_the_blueprints_connection(
+def test_launch_settings_match_the_blueprint(
     client: TestClient, state: State, name: str, keys: list[str]
 ) -> None:
     state.listed = [{"name": name, "kind": "builtin"}]
