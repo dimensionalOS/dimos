@@ -103,6 +103,8 @@ dimos --replay --viewer rerun run unitree-go2
 # Record every stream of a run, then replay it. recordings/ is under a Git checkout;
 # an installed package writes to ~/.local/state/dimos/recordings/<run-id>/memory.db
 dimos --record --simulation run unitree-go2
+# Start timing at "Recording to". Press Ctrl+C and wait for shutdown
+# before replaying the printed path.
 dimos --replay --replay-db recordings/<run-id>/memory.db run unitree-go2
 
 # Replay Big Office (Zenoh is the default transport)
