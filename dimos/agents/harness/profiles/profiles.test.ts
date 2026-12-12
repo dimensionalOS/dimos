@@ -271,4 +271,9 @@ test("profile skill edits and new module files are picked up only by new convers
   assert.deepEqual(h.profiles.catalog().profiles, [GENERAL_PROFILE]);
   assert.equal(await readFile(example, "utf8"), "# My local changes.\n");
   assert.deepEqual(await h.snapshot(id), original);
+
+  const robot = await h.profiles.save({ ...SNACKS, name: "123 R10" });
+  assert.deepEqual((await h.profiles.resolve(robot.id)).modules, [
+    join(dir, "profiles", "123-r10", "modules", "profile_123_r_10.py"),
+  ]);
 });
