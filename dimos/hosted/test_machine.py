@@ -218,3 +218,114 @@ def test_sync_checkout_refuses_what_is_not_a_fast_forward(
     with pytest.raises(RuntimeError, match="git merge --ff-only"):
         machine.sync_checkout("main", _git(origin, "rev-parse", "HEAD"))
     assert restarts == []
+
+
+def test_is_active_probe_contracts_and_no_pid_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def inactive(args: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        if args[0] == "is-enabled":
+            return subprocess.CompletedProcess(args, 1, "disabled\n", "")
+        if args[0] == "is-active":
+            return subprocess.CompletedProcess(args, 3, "inactive\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    assert machine.install(run=inactive) == machine.unit_path()
+    assert calls == [
+        ["daemon-reload"],
+        ["enable", machine.UNIT_NAME],
+        ["is-active", machine.UNIT_NAME],
+    ]
+    assert machine.enabled(run=inactive) is False
+    assert machine.status(run=inactive) == f"inactive ({machine.UNIT_NAME})"
+    assert machine.stop(run=inactive) == "not running"
+
+    machine.write_host_file(_record(99999))
+    monkeypatch.setattr(machine.os, "kill", pytest.fail)
+
+    for probe, match in [
+        (subprocess.CompletedProcess(["is-active"], -9, "", ""), "-9"),
+        (subprocess.CompletedProcess(["is-active"], 1, "", "bus down"), "bus down"),
+    ]:
+        with pytest.raises(RuntimeError, match=match):
+            machine.status(run=lambda _a, r=probe: r)
+        with pytest.raises(RuntimeError, match=match):
+            machine.stop(run=lambda _a, r=probe: r)
+
+
+@pytest.mark.parametrize("previous", [None, b"previous config\n"])
+@pytest.mark.parametrize("fail_mode", ["reload", "enable", "enable+rollback"])
+def test_install_rollback_keeps_disk_and_manager_coherent(
+    previous: bytes | None, fail_mode: str
+) -> None:
+    unit = machine.unit_path()
+    if previous is not None:
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_bytes(previous)
+    loaded, ops = previous, []
+
+    def run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        nonlocal loaded
+        ops.append(args[0])
+        if args[0] == "enable" and fail_mode != "reload":
+            return subprocess.CompletedProcess(args, 1, "", "policy denied")
+        if args[0] == "daemon-reload":
+            if fail_mode == "reload" or (
+                fail_mode == "enable+rollback" and ops.count("daemon-reload") > 1
+            ):
+                return subprocess.CompletedProcess(args, 1, "", "reload denied")
+            loaded = unit.read_bytes() if unit.exists() else None
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    expected = "reload denied" if fail_mode == "reload" else "policy denied"
+    with pytest.raises(RuntimeError, match=expected) as exc_info:
+        machine.install(run=run)
+
+    assert (unit.read_bytes() if unit.exists() else None) == previous
+    assert ops == (
+        ["daemon-reload"] if fail_mode == "reload" else ["daemon-reload", "enable", "daemon-reload"]
+    )
+    if fail_mode == "enable+rollback":
+        assert "reload denied" in str(exc_info.value)
+    else:
+        assert loaded == previous
+
+
+def test_uninstall_preserves_unit_on_refused_disable_and_checks_reload() -> None:
+    machine.uninstall(run=lambda a: pytest.fail(f"unexpected {a}"))
+
+    unit = machine.unit_path()
+    unit.parent.mkdir(parents=True)
+    calls: list[list[str]] = []
+
+    def make_run(fail_op: str | None = None):
+        def run(args: list[str]) -> subprocess.CompletedProcess[str]:
+            calls.append(args)
+            if args[0] == fail_op:
+                return subprocess.CompletedProcess(args, 1, "", f"{fail_op} refused")
+            return _ok(args)
+
+        return run
+
+    unit.write_text("keep-me\n")
+    with pytest.raises(RuntimeError, match="disable refused"):
+        machine.uninstall(run=make_run("disable"))
+    assert unit.read_text() == "keep-me\n"
+    assert calls == [["disable", "--now", machine.UNIT_NAME]]
+
+    calls.clear()
+    with pytest.raises(RuntimeError, match="daemon-reload refused"):
+        machine.uninstall(run=make_run("daemon-reload"))
+    assert not unit.exists() and calls == [
+        ["disable", "--now", machine.UNIT_NAME],
+        ["daemon-reload"],
+    ]
+
+    unit.write_text("remove-me\n")
+    calls.clear()
+    machine.uninstall(run=make_run())
+    assert not unit.exists() and calls == [
+        ["disable", "--now", machine.UNIT_NAME],
+        ["daemon-reload"],
+    ]

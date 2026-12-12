@@ -16,14 +16,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 import json
 import signal
 import threading
 import time
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 import typer
 
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 host_app = typer.Typer(help="Run and inspect DimOS Hosts", no_args_is_help=True)
 DEFAULT_DISCOVERY_TIMEOUT = 1.0
 logger = setup_logger()
+T = TypeVar("T")
 
 
 ConnectOption = typer.Option(
@@ -74,6 +75,13 @@ def _descriptor_dict(descriptor: HostDescriptor) -> dict[str, Any]:
 def _fail(message: str) -> NoReturn:
     typer.echo(f"Error: {message}", err=True)
     raise typer.Exit(1)
+
+
+def _run_service(action: Callable[[], T]) -> T:
+    try:
+        return action()
+    except (RuntimeError, OSError) as exc:
+        _fail(str(exc))
 
 
 @host_app.command("id")
@@ -232,7 +240,7 @@ def start(
     from dimos.hosted import machine
 
     if not foreground:
-        typer.echo(machine.start())
+        typer.echo(_run_service(machine.start))
         return
 
     from dimos.hosted.config import HostConfig
@@ -277,19 +285,22 @@ def sync(
 
     local = machine.local_host()
     pending: dict[str, str] = {}
+    failed = False
     with _host_rpc(connect) as rpc:
         for client in discover(rpc, DEFAULT_DISCOVERY_TIMEOUT, rpc_timeout=30.0):
             if local is not None and client.host_id == local.host_id:
                 continue
-            descriptor = client.describe()
-            name = descriptor.name
-            if descriptor.revision == commit:
-                typer.echo(f"{name}: already on {commit[:10]}")
-                continue
+            name = client.host_id
             try:
+                descriptor = client.describe()
+                name = descriptor.name
+                if descriptor.revision == commit:
+                    typer.echo(f"{name}: already on {commit[:10]}")
+                    continue
                 client.sync(branch, commit)
             except Exception as exc:
-                typer.echo(f"{name}: {exc}")
+                typer.echo(f"{name}: {exc}", err=True)
+                failed = True
                 continue
             typer.echo(f"{name}: syncing to {branch or commit[:10]}")
             pending[client.host_id] = name
@@ -303,6 +314,8 @@ def sync(
         _fail(
             f"Not back on {commit[:10]} after {timeout:g}s: {', '.join(sorted(pending.values()))}"
         )
+    if failed:
+        raise typer.Exit(1)
 
 
 def _write_settings(settings: list[str]) -> None:
@@ -343,9 +356,9 @@ def install(
 
     if config:
         _write_settings(config)
-    path = machine.install()
+    path = _run_service(machine.install)
     typer.echo(f"Installed {path}")
-    typer.echo(machine.start() if start else "Start it with `dimos host start`")
+    typer.echo(_run_service(machine.start) if start else "Start it with `dimos host start`")
     typer.echo("To start at boot without a login: sudo loginctl enable-linger $USER")
 
 
@@ -354,7 +367,10 @@ def uninstall() -> None:
     """Stop, disable and remove the dimos-host systemd user unit."""
     from dimos.hosted import machine
 
-    machine.uninstall()
+    if not machine.installed():
+        typer.echo(f"{machine.UNIT_NAME} is not installed")
+        return
+    _run_service(machine.uninstall)
     typer.echo(f"Removed {machine.unit_path()}")
 
 
@@ -363,7 +379,7 @@ def stop() -> None:
     """Stop the Host started by `dimos host start` or its systemd unit."""
     from dimos.hosted import machine
 
-    typer.echo(machine.stop())
+    typer.echo(_run_service(machine.stop))
 
 
 @host_app.command()
@@ -371,7 +387,7 @@ def restart() -> None:
     """Restart the local Host, e.g. after changing its HOST__* settings."""
     from dimos.hosted import machine
 
-    typer.echo(machine.restart())
+    typer.echo(_run_service(machine.restart))
 
 
 @host_app.command()
@@ -380,7 +396,7 @@ def status() -> None:
     from dimos.hosted import machine
     from dimos.hosted.discovery import merge, probe
 
-    typer.echo(machine.status())
+    typer.echo(_run_service(machine.status))
     local = machine.local_host()
     if local is None:
         return

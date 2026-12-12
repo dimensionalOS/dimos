@@ -30,7 +30,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 import uuid
 
 from filelock import FileLock, Timeout
@@ -235,9 +235,44 @@ WantedBy=default.target
 
 Run = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
+_INACTIVE_UNIT_STATES = frozenset(
+    {"inactive", "failed", "activating", "deactivating", "maintenance", "unknown"}
+)
+
 
 def _systemctl(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+
+
+def _raise_systemctl_error(args: list[str], result: subprocess.CompletedProcess[str]) -> NoReturn:
+    detail = (result.stderr or "").strip() or (result.stdout or "").strip()
+    command = f"systemctl --user {' '.join(args)}"
+    message = (
+        f"{command}: {detail}" if detail else f"{command} exited with status {result.returncode}"
+    )
+    raise RuntimeError(message)
+
+
+def _run_systemctl(run: Run, args: list[str]) -> subprocess.CompletedProcess[str]:
+    result = run(args)
+    if result.returncode != 0:
+        _raise_systemctl_error(args, result)
+    return result
+
+
+def _probe_unit(run: Run) -> tuple[bool, str]:
+    args = ["is-active", UNIT_NAME]
+    result = run(args)
+    state = (result.stdout or "").strip()
+    if result.returncode == 0:
+        return True, state or "active"
+    if (
+        result.returncode > 0
+        and state in _INACTIVE_UNIT_STATES
+        and not (result.stderr or "").strip()
+    ):
+        return False, state
+    _raise_systemctl_error(args, result)
 
 
 def unit_current() -> bool:
@@ -247,20 +282,40 @@ def unit_current() -> bool:
 
 def install(run: Run = _systemctl) -> Path:
     path = unit_path()
+    previous = path.read_bytes() if path.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
     WRITE_ROOT.mkdir(parents=True, exist_ok=True)
     path.write_text(render_unit(dimos_executable(), WRITE_ROOT))
-    run(["daemon-reload"])
-    run(["enable", UNIT_NAME])
-    if run(["is-active", UNIT_NAME]).returncode == 0:
-        run(["restart", UNIT_NAME])
+    reloaded = False
+    try:
+        _run_systemctl(run, ["daemon-reload"])
+        reloaded = True
+        _run_systemctl(run, ["enable", UNIT_NAME])
+    except Exception as exc:
+        rollback_error: Exception | None = None
+        try:
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(previous)
+            if reloaded:
+                _run_systemctl(run, ["daemon-reload"])
+        except Exception as err:
+            rollback_error = err
+        if rollback_error is not None:
+            raise RuntimeError(f"{exc} (rollback failed: {rollback_error})") from exc
+        raise
+    if _probe_unit(run)[0]:
+        _run_systemctl(run, ["restart", UNIT_NAME])
     return path
 
 
 def uninstall(run: Run = _systemctl) -> None:
-    run(["disable", "--now", UNIT_NAME])
+    if not installed():
+        return
+    _run_systemctl(run, ["disable", "--now", UNIT_NAME])
     unit_path().unlink(missing_ok=True)
-    run(["daemon-reload"])
+    _run_systemctl(run, ["daemon-reload"])
 
 
 def installed() -> bool:
@@ -272,7 +327,7 @@ def enabled(run: Run = _systemctl) -> bool:
 
 
 def _unit_active(run: Run) -> bool:
-    return installed() and run(["is-active", UNIT_NAME]).returncode == 0
+    return installed() and _probe_unit(run)[0]
 
 
 def start(run: Run = _systemctl, spawn: Callable[..., Any] = subprocess.Popen) -> str:
@@ -280,8 +335,8 @@ def start(run: Run = _systemctl, spawn: Callable[..., Any] = subprocess.Popen) -
     if (record := local_host()) is not None:
         return f"already running (pid {record.pid})"
     if installed():
-        result = run(["start", UNIT_NAME])
-        return f"started {UNIT_NAME}" if result.returncode == 0 else result.stderr.strip()
+        _run_systemctl(run, ["start", UNIT_NAME])
+        return f"started {UNIT_NAME}"
     WRITE_ROOT.mkdir(parents=True, exist_ok=True)
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     with LOG_FILE.open("ab") as log:
@@ -298,8 +353,8 @@ def start(run: Run = _systemctl, spawn: Callable[..., Any] = subprocess.Popen) -
 
 def stop(run: Run = _systemctl, timeout: float = STOP_TIMEOUT) -> str:
     if _unit_active(run):
-        result = run(["stop", UNIT_NAME])
-        return f"stopped {UNIT_NAME}" if result.returncode == 0 else result.stderr.strip()
+        _run_systemctl(run, ["stop", UNIT_NAME])
+        return f"stopped {UNIT_NAME}"
     record = local_host()
     if record is None:
         return "not running"
@@ -315,14 +370,14 @@ def stop(run: Run = _systemctl, timeout: float = STOP_TIMEOUT) -> str:
 
 def restart(run: Run = _systemctl) -> str:
     if installed():
-        result = run(["restart", UNIT_NAME])
-        return f"restarted {UNIT_NAME}" if result.returncode == 0 else result.stderr.strip()
+        _run_systemctl(run, ["restart", UNIT_NAME])
+        return f"restarted {UNIT_NAME}"
     stop(run)
     return start(run)
 
 
 def status(run: Run = _systemctl) -> str:
     if installed():
-        return run(["is-active", UNIT_NAME]).stdout.strip() + f" ({UNIT_NAME})"
+        return f"{_probe_unit(run)[1]} ({UNIT_NAME})"
     record = local_host()
     return f"running (pid {record.pid})" if record is not None else "not running"

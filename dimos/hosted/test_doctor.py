@@ -205,3 +205,24 @@ def test_fix_evaluates_dependent_checks_after_installing_unit(
     loginctl.assert_called_once_with(
         ["loginctl", "show-user", "tester", "-p", "Linger"], capture_output=True, text=True
     )
+
+
+def test_doctor_fix_reports_refused_systemctl_without_waiting(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    unit = tmp_path / machine.UNIT_NAME
+    unit.write_text("unit\n")
+    mocker.patch.object(machine, "unit_path", return_value=unit)
+    mocker.patch.object(machine, "local_host", return_value=None)
+    wait = mocker.patch.object(doctor, "_wait")
+    mocker.patch(
+        "subprocess.run",
+        return_value=subprocess.CompletedProcess(["systemctl"], 1, "", "unit unavailable"),
+    )
+    check = next(c for c in CHECKS if c.fix is doctor._start)
+
+    (result,) = run([check], fix=True)
+
+    assert not result.ok and result.fix_note is not None
+    assert "fix failed:" in result.fix_note and "unit unavailable" in result.fix_note
+    wait.assert_not_called()
