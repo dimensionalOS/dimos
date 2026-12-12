@@ -777,6 +777,16 @@ def Xform "bot"
 "#;
 
     #[test]
+    fn a_mimic_needs_an_independent_moving_leader() {
+        for target in ["missing", "finger_joint"] {
+            let layer = TWO_JOINTS.replace("</bot/arm_joint>", &format!("</bot/{target}>"));
+            let usd = super::HardwareUsd::from_layer(&layer, None).unwrap();
+            let error = usd.joints().unwrap_err().to_string();
+            assert!(error.contains("mimic") && error.contains(target), "{error}");
+        }
+    }
+
+    #[test]
     fn joints_pose_from_their_positions_and_followers_follow() {
         let hardware = super::Hardware {
             usd: super::HardwareUsd::from_layer(TWO_JOINTS, None).unwrap(),

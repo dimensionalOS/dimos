@@ -65,6 +65,17 @@ def usd_joints(usd: str, root: Path | str | None = None) -> tuple[JointDescripti
     # Every name the layer already uses: a frame or joint this reader adds must not take one.
     taken = set(links) | {frame_name(prim) for prim in joint_prims}
     joints = [joint for prim in joint_prims for joint in _joints_of(pxr, prim, taken, world)]
+    # Only independent joints have positions in joint_state. A follower cannot lead.
+    leaders = {
+        joint.name
+        for joint in joints
+        if joint.type in ("revolute", "continuous", "prismatic") and joint.mimic is None
+    }
+    for joint in joints:
+        if joint.mimic and joint.mimic[0] not in leaders:
+            raise ValueError(
+                f"{joint.name} cannot mimic {joint.mimic[0]}: expected an independent moving joint"
+            )
     return (*joints, *_nested_fixed_joints(pxr, links, joints, taken))
 
 
@@ -261,8 +272,10 @@ def _mimic_of(prim: Prim) -> tuple[str, float, float] | None:
     gearing = prim.GetAttribute(f"{instance}:gearing").Get() or 0.0
     offset = prim.GetAttribute(f"{instance}:offset").Get() or 0.0
     # Named as joint_state names it, like the follower: its displayName, else its prim name.
-    leader = frame_name(prim.GetStage().GetPrimAtPath(leaders[0]))
-    return leader, -float(gearing), -float(offset)
+    leader = prim.GetStage().GetPrimAtPath(leaders[0])
+    if not leader:
+        raise ValueError(f"{prim.GetPath()} cannot mimic missing joint {leaders[0]}")
+    return frame_name(leader), -float(gearing), -float(offset)
 
 
 def _axis_of(prim: Prim) -> NDArray[np.float64]:

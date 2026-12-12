@@ -22,7 +22,7 @@ use openusd_schemas::geom::{XformOpKind, Xformable, XformableExt};
 use openusd_schemas::physics::{self, desc, JointAxis};
 
 use super::model::{frame_path, matrix_of, placement, prims, RIGID_BODY_API};
-use super::{failed, Result};
+use super::{error, failed, Result};
 
 /// Whether a joint has one position, and whether that is fixed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +101,23 @@ pub(crate) fn usd_joints(stage: &usd::Stage) -> Result<Vec<Joint>> {
     let mut joints = Vec::new();
     for (joint, prim) in tree_joints.iter().zip(&joint_prims) {
         joints.extend(joints_of(joint, prim, &mut taken, world.as_ref())?);
+    }
+    // Only independent joints have positions in joint_state. A follower cannot lead.
+    let moving = joints.iter().filter_map(|joint| joint.moving.as_ref());
+    let leaders: BTreeSet<_> = moving
+        .clone()
+        .filter(|joint| joint.mimic.is_none())
+        .map(|joint| &joint.name)
+        .collect();
+    for joint in moving {
+        if let Some(mimic) = &joint.mimic {
+            if !leaders.contains(&mimic.leader) {
+                return Err(error(format!(
+                    "{} cannot mimic {}: expected an independent moving joint",
+                    joint.name, mimic.leader
+                )));
+            }
+        }
     }
     let nested = nested_fixed_joints(&links, &joints, &mut taken)?;
     joints.extend(nested);
@@ -269,6 +286,16 @@ fn mimic_of(prim: &usd::Prim, axis: JointAxis) -> Result<Option<Mimic>> {
         .stage()
         .prim(leader.clone())
         .map_err(failed("reading a joint's mimic"))?;
+    if !leader
+        .is_valid()
+        .map_err(failed("reading a joint's mimic"))?
+    {
+        return Err(error(format!(
+            "{} cannot mimic missing joint {}",
+            prim.path(),
+            leader.path()
+        )));
+    }
     let number = |field: &str| -> Result<f64> {
         Ok(prim
             .attribute(format!("{instance}:{field}"))

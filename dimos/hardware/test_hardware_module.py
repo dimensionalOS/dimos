@@ -475,6 +475,17 @@ def Xform "linkage" {{
 """
 
 
+@pytest.mark.parametrize("leader", ["missing", "slide"])
+def test_a_mimic_needs_an_independent_moving_leader(leader: str) -> None:
+    layer = _LINKAGE_USD
+    for axis, target in (("Y", "hinge"), ("Z", leader)):
+        token = f'uniform token physics:axis = "{axis}"'
+        reference = f"rel physxMimicJoint:rot{axis}:referenceJoint = </linkage/{target}>"
+        layer = layer.replace(token, f"{token}\n        {reference}")
+    with pytest.raises(ValueError, match=f"mimic.*{leader}"):
+        UsdModel.from_layer(layer).moving_transforms({"hinge": 1.0})
+
+
 class LinkageConfig(HardwareModuleConfig):
     usd: UsdModel = UsdModel.from_layer(_LINKAGE_USD)
 
