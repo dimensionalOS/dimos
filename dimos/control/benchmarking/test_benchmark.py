@@ -40,7 +40,7 @@ from dimos.control.benchmarking.plant import (
     TwistBasePlantSim,
 )
 from dimos.control.benchmarking.score import load_recordings, score_dir, score_recordings
-from dimos.control.benchmarking.tuning import TuningConfig
+from dimos.control.benchmarking.tuning import OperatingPoint, TuningConfig, invert_tolerance
 from dimos.control.task import CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.rpp_path_follower_task.rpp_path_follower_task import (
     DEFAULT_ARTIFACT_PATH,
@@ -125,6 +125,19 @@ def test_malformed_recording_is_skipped_not_fatal(tmp_path):
     )
     opm = score_dir(tmp_path, tolerances_cm=[10], plots=False)
     assert len(opm.points) == 1
+
+
+def test_recommended_speed_must_pass_on_every_path():
+    points = [
+        OperatingPoint("line", 0.3, 0.08, 0.0, True),
+        OperatingPoint("line", 0.5, 0.0, 0.0, False),
+        OperatingPoint("line", 0.7, 0.0, 0.0, True),
+        OperatingPoint("bend", 0.3, 0.0, 0.0, True),
+        OperatingPoint("bend", 0.5, 0.0, 0.0, True),
+    ]
+    strict, loose = invert_tolerance(points, [5, 10])
+    assert strict.max_speed is None
+    assert (loose.max_speed, loose.binding_path) == (0.3, "line")
 
 
 def test_operator_stopped_run_is_excluded_from_scores(tmp_path, mocker):
