@@ -19,6 +19,8 @@
 <big><big>
 
 [Docs](https://docs.dimensional.org) •
+[Research](https://research.dimensional.org/) •
+[Demos](https://demos.dimensional.org/archive) •
 [Hardware](#hardware) •
 [Installation](#installation) •
 [Agent CLI & MCP](#agent-cli-and-mcp) •
@@ -156,7 +158,7 @@ Install DimOS from https://github.com/dimensionalOS/dimos and run the Go2 replay
 
 ## Guided installation (recommended)
 
-Use the official installer to set up system dependencies, Python 3.12, and dimOS:
+Use the official installer to set up system dependencies, Python, and dimOS:
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
@@ -192,7 +194,7 @@ dimos --replay run unitree-go2
 dimos --simulation run unitree-go2
 
 # Run humanoid in simulation
-dimos --simulation run unitree-g1-sim
+dimos --simulation run unitree-g1
 ```
 
 ```bash
@@ -208,7 +210,7 @@ dimos run unitree-go2
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
 | `dimos --replay --replay-db go2_bigoffice run unitree-go2-memory` | Quadruped temporal memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
-| `dimos --simulation run unitree-g1-sim` | Humanoid in MuJoCo simulation |
+| `dimos --simulation run unitree-g1` | Humanoid in MuJoCo simulation |
 | `dimos --replay run drone-basic` | Drone video + telemetry replay (requires `dimos[drone]` extra) |
 | `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay, requires `dimos[drone]` extra) |
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
@@ -234,6 +236,10 @@ dimos stop                                # Shut down
 ```
 
 > Full CLI reference: [docs/usage/cli.md](docs/usage/cli.md)
+>
+> Connect a coding agent (Claude Code, Codex, Cursor, …): [dimos/agents/mcp/README.md](dimos/agents/mcp/README.md)
+
+<!-- mcp-name: io.github.dimensionalOS/dimos -->
 
 # dimTELE: Remote Teleop
 
@@ -371,8 +377,3 @@ uv run pytest --numprocesses=auto dimos
 ## Multi Language Support
 
 Python is our glue and prototyping language, but we support many languages via LCM interop.
-
-Check our language interop examples:
-- [C++](examples/language-interop/cpp/)
-- [Lua](examples/language-interop/lua/)
-- [TypeScript](examples/language-interop/ts/)

@@ -6,6 +6,7 @@ import { agentPaths } from "#dimos/agents/gateway/config/paths.ts";
 import type { Command, CommandContext } from "#dimos/agents/cli/commands/base.ts";
 import { runConversations } from "#dimos/agents/cli/commands/conversations.ts";
 import { runGatewayCommand } from "#dimos/agents/cli/commands/gateway.ts";
+import { profileInputs } from "#dimos/agents/gateway/config/profile-inputs.ts";
 import { printRun } from "#dimos/agents/cli/commands/run.ts";
 import { runStatus } from "#dimos/agents/cli/commands/status.ts";
 import { runStop } from "#dimos/agents/cli/commands/stop.ts";
@@ -30,6 +31,13 @@ const commands: ReadonlyMap<string, Command> = new Map([
   ["version", runVersion],
   ["conversations", runConversations],
   ["run", printRun],
+  [
+    "profile-inputs",
+    async ({ args, paths, bundledSkillsDir }) => {
+      process.stdout.write(JSON.stringify(await profileInputs(args, paths, bundledSkillsDir)) + "\n");
+      return 0;
+    },
+  ],
 ]);
 
 function conversationId(value: string | undefined): ConversationId | null {
@@ -56,11 +64,18 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
     return 0;
   }
   const paths = agentPaths(env);
+  if (values.profile !== undefined && values.conversation !== undefined) {
+    process.stderr.write(
+      "--profile starts a new conversation; --conversation preserves its existing profile. Use one at a time.\n",
+    );
+    return 2;
+  }
   const context: CommandContext = {
     paths,
     env,
     cwd: values.cwd === undefined ? null : resolve(values.cwd),
     conversation: conversationId(values.conversation),
+    profile: values.profile ?? null,
     view: values.view,
     json: values.json,
     daemon: values.daemon,

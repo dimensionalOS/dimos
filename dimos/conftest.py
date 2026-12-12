@@ -13,12 +13,14 @@
 # limitations under the License.
 
 import atexit
+from collections.abc import Generator
 from contextlib import suppress
 import faulthandler
 import hashlib
 import os
 import pathlib
 import platform
+import re
 import tempfile
 import threading
 import time
@@ -83,6 +85,7 @@ with suppress(ImportError, ValueError, OSError):
     if soft < target:
         resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
 
+from _pytest.mark.expression import Expression
 from dotenv import dotenv_values
 import pytest
 import tqdm
@@ -113,16 +116,6 @@ def _has_ros() -> bool:
 
 def _is_macos() -> bool:
     return platform.system() == "Darwin"
-
-
-def _has_turbojpeg() -> bool:
-    try:
-        from turbojpeg import TurboJPEG
-
-        TurboJPEG()
-        return True
-    except Exception:
-        return False
 
 
 # A segfault in a C extension leaves NO kernel log line: faulthandler installs a
@@ -177,6 +170,37 @@ def pytest_ignore_collect(collection_path: pathlib.Path) -> bool | None:
     return None
 
 
+def _markexpr_selects_skipped_module(collector: pytest.Collector) -> bool:
+    # A module that skips at import has no tests for -m to filter. Match the
+    # expression against the markers its source names instead, so a run that
+    # selects one marker ignores the missing dependencies of the other modules.
+    markexpr = collector.config.option.markexpr
+    if not markexpr:
+        return True
+    source = collector.path.read_text(encoding="utf-8")
+
+    def names_marker(name: str, /, **kwargs: str | int | bool | None) -> bool:
+        return re.search(rf"pytest\.mark\.{re.escape(name)}\b", source) is not None
+
+    return Expression.compile(markexpr).evaluate(names_marker)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(
+    collector: pytest.Collector,
+) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
+    report = yield
+    # pytest-error-for-skips only handles runtest reports, not importorskip at module level.
+    if (
+        report.skipped
+        and collector.config.getoption("--error-for-skips", default=False)
+        and _markexpr_selects_skipped_module(collector)
+    ):
+        report.outcome = "failed"
+        report.longrepr = f"Forbidden skipped collection: {report.longrepr}"
+    return report
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
@@ -194,22 +218,13 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "bake_e2e: dimos bake e2e (builds rust); runs in the CI rust job",
-    )
-    config.addinivalue_line(
-        "markers",
         "native_e2e: native module e2e (builds rust); "
-        "runs in the CI rust job and the macOS self-hosted-tests job",
+        "runs in the CI tests job and the macOS self-hosted-tests job",
     )
     config.addinivalue_line(
         "markers", "skipif_no_typesafe: skip when TYPESAFENAVIGATIONAGENT__API_KEY is not set"
     )
     config.addinivalue_line("markers", "skipif_no_ros: skip when ROS dependencies are not present")
-    config.addinivalue_line(
-        "markers",
-        "skipif_no_turbojpeg: skip when native libturbojpeg is missing — "
-        "except in CI, where it runs anyway so a missing dep fails loudly",
-    )
     config.addinivalue_line("markers", "skipif_macos_bug: skip known-buggy tests on macOS")
     config.addinivalue_line("markers", "skipif_macos: skip tests not intended to run on macOS")
     config.addinivalue_line(
@@ -295,10 +310,9 @@ def pytest_collection_modifyitems(config, items):
             not os.getenv("TYPESAFENAVIGATIONAGENT__API_KEY"),
             "TYPESAFENAVIGATIONAGENT__API_KEY not set",
         ),
-        "skipif_no_ros": (not _has_ros(), "ROS dependencies are not present"),
-        "skipif_no_turbojpeg": (
-            not _has_turbojpeg() and not os.getenv("CI"),
-            "native libturbojpeg unavailable",
+        "skipif_no_ros": (
+            not _has_ros() and not (os.getenv("CI") and os.getenv("ROS_DISTRO")),
+            "ROS dependencies are not present",
         ),
         "skipif_macos_bug": (_is_macos(), "Some tests are buggy on Mac OS"),
         "skipif_macos": (_is_macos(), "Not intended to run on macOS"),

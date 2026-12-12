@@ -23,7 +23,7 @@ from dimos.cli.dimos import main
 
 @pytest.mark.parametrize(
     "words",
-    [["run", "--json", "--help"], ["--cwd", ".", "help"]],
+    [["run", "--json", "--help"], ["--cwd", ".", "help"], ["run", "--profile", "lab", "--help"]],
 )
 def test_forwarded_help_without_node(words: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(agent, "_node_argv", Mock(side_effect=AssertionError("started Node")))
@@ -31,7 +31,7 @@ def test_forwarded_help_without_node(words: list[str], monkeypatch: pytest.Monke
     result = CliRunner().invoke(main, ["agent", *words], catch_exceptions=False)
 
     assert result.exit_code == 0
-    assert "conversations" in result.stdout
+    assert "profile-inputs" in result.stdout
 
 
 @pytest.mark.parametrize(
