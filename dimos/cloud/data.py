@@ -402,7 +402,7 @@ class CloudData:
                 raise FileNotFoundError(path)
             if _is_sidecar(path):
                 raise RuntimeError(f"{path.name} is a SQLite sidecar, not the data file")
-        if skip_recent and time.time() - path.stat().st_mtime < self.config.upload_quiet_s:
+        if skip_recent and time.time() - _recording_mtime(path) < self.config.upload_quiet_s:
             raise RuntimeError("file still being written — skipped")
         chunk_mb = chunk_mb if chunk_mb is not None else self.config.upload_chunk_mb
         return self.backend.upload(
@@ -445,6 +445,16 @@ class CloudData:
         return self.backend.quota()
 
 
+def _recording_mtime(path: Path) -> float:
+    """SQLite commits can update just the write-ahead log until the next checkpoint."""
+    mtime = path.stat().st_mtime
+    try:
+        wal = Path(f"{path.resolve()}-wal").stat()
+    except FileNotFoundError:
+        return mtime
+    return max(mtime, wal.st_mtime) if wal.st_size else mtime
+
+
 def recordings(newer_than_s: float | None = None) -> list[Path]:
     """Files under RECORDINGS_DIR (recursively: runs live in per-run subdirectories) by
     mtime, oldest first, any format; sidecars and staging dirs excluded."""
@@ -461,7 +471,7 @@ def recordings(newer_than_s: float | None = None) -> list[Path]:
                 )
             ):
                 continue
-            mtime = p.stat().st_mtime
+            mtime = _recording_mtime(p)
         except FileNotFoundError:
             continue
         if cutoff is None or mtime >= cutoff:
