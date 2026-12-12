@@ -188,6 +188,18 @@ def test_a_bad_checkout_fails_the_scan_job_and_keeps_the_catalog(
     assert client.get(f"/jobs/{retry}").json()["ok"]
 
 
+@pytest.mark.parametrize("path", ["/catalog/scan", "/catalog/scan/blueprints/good"])
+@pytest.mark.parametrize("timeout", ["0", "-1", "nan", "inf"])
+def test_a_scan_requires_a_positive_finite_timeout(
+    client: TestClient, scanned: State, path: str, timeout: str
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    cache = scanned.cache
+    response = client.post(path, params={"timeout": timeout})
+    assert response.status_code == 400 and "query.timeout" in response.json()["error"]
+    assert scanned.cache is cache
+
+
 def test_a_scan_takes_its_per_blueprint_timeout_from_the_request(
     client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -27,7 +27,7 @@ from experimental.gateway.launches import LaunchConfig
 from experimental.gateway.live import NothingRunningError
 from experimental.gateway.names import check_name
 from experimental.gateway.routes.history import read_log
-from experimental.gateway.state import ApiError, GatewayState, State
+from experimental.gateway.state import ApiError, GatewayState, State, TimeoutQuery
 
 router = APIRouter(prefix="/active")
 
@@ -238,7 +238,9 @@ async def streams(state: GatewayState) -> dict[str, Any]:
 
 # no timeout given: Dimos.peek_stream's own default
 @router.get("/streams/{name}/peek", response_model=responses.Peeked)
-async def peek(state: GatewayState, name: str, timeout: float | None = None) -> dict[str, Any]:
+async def peek(
+    state: GatewayState, name: str, timeout: TimeoutQuery | None = None
+) -> dict[str, Any]:
     return await asyncio.to_thread(state.live.peek, name, timeout)
 
 

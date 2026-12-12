@@ -24,7 +24,7 @@ from fastapi import APIRouter, Query
 
 from experimental.gateway import catalog, constants, introspect, launches, responses
 from experimental.gateway.names import check_name
-from experimental.gateway.state import ApiError, GatewayState, State
+from experimental.gateway.state import ApiError, GatewayState, State, TimeoutQuery
 
 router = APIRouter(prefix="/catalog")
 
@@ -137,7 +137,7 @@ async def everything(
 
 @router.post("/scan", status_code=202, response_model=responses.ScanStarted)
 async def scan_all(
-    state: GatewayState, timeout: float = constants.SCAN_ITEM_TIMEOUT_S
+    state: GatewayState, timeout: TimeoutQuery = constants.SCAN_ITEM_TIMEOUT_S
 ) -> dict[str, Any]:
     # an asked-for rescan also rereads what was introspected (a blueprint's config defaults)
     state.cache = introspect.Cache()
@@ -146,7 +146,7 @@ async def scan_all(
 
 @router.post("/scan/blueprints/{name}", status_code=202, response_model=responses.ScanStarted)
 async def scan_blueprint(
-    state: GatewayState, name: str, timeout: float = constants.SCAN_ITEM_TIMEOUT_S
+    state: GatewayState, name: str, timeout: TimeoutQuery = constants.SCAN_ITEM_TIMEOUT_S
 ) -> dict[str, Any]:
     await check_blueprint(state, name)
     state.cache = introspect.Cache()

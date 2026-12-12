@@ -289,6 +289,15 @@ def test_module_ids_are_the_running_instances(client: TestClient, dimos: dict[st
     assert state.live.module_ids() == set()
 
 
+@pytest.mark.parametrize("timeout", ["0", "-1", "nan", "inf"])
+def test_peek_requires_a_positive_finite_timeout(
+    client: TestClient, dimos: dict[str, Any], timeout: str
+) -> None:
+    response = client.get("/active/streams/image/peek", params={"timeout": timeout})
+    assert response.status_code == 400 and "query.timeout" in response.json()["error"]
+    assert not dimos["apps"]
+
+
 def test_peek_returns_one_message(client: TestClient, dimos: dict[str, Any]) -> None:
     assert client.get("/active/streams/image/peek").json() == {
         "name": "image",
