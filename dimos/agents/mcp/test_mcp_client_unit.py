@@ -579,6 +579,22 @@ def test_infer_returns_the_final_answer_of_its_turn(
     assert mcp_client._history[0].content == "what is 1 + 2?"
 
 
+@pytest.mark.parametrize("message_id", [None, "status-request"])
+def test_infer_repeats_the_question_when_reusing_a_message(
+    mcp_client: Agent, message_id: str | None
+) -> None:
+    model = MockModel(responses=["first", "second"])
+    mcp_client._state_graph = create_agent(model=model)
+    question = HumanMessage("status", id=message_id)
+
+    with patch.object(MockModel, "_generate", wraps=model._generate) as generate:
+        mcp_client.infer(question)
+        mcp_client.infer(question)
+
+    assert [m.text for m in generate.call_args.args[0]] == ["status", "first", "status"]
+    assert question.id == message_id
+
+
 def test_infer_raises_when_its_turn_fails(
     mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
