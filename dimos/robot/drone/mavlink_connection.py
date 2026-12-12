@@ -17,6 +17,7 @@
 
 import functools
 import logging
+import threading
 import time
 from typing import Any
 
@@ -1037,6 +1038,7 @@ class FakeMavlinkConnection(MavlinkConnection):
 
                 self.replay: Any = LegacyPickleStore("drone/mavlink")
                 self.messages: list[dict[str, Any]] = []
+                self._recv_lock = threading.Lock()
                 # The stream() method returns an Observable that emits messages with timing
                 self.replay.stream().subscribe(self.messages.append)
 
@@ -1051,8 +1053,6 @@ class FakeMavlinkConnection(MavlinkConnection):
                 """Return next replay message as fake message object."""
                 if not self.messages:
                     return None
-
-                msg_dict = self.messages.pop(0)
 
                 # Create message object with ALL attributes that might be accessed
                 class FakeMsg:
@@ -1069,11 +1069,15 @@ class FakeMavlinkConnection(MavlinkConnection):
                     def to_dict(self) -> dict[str, Any]:
                         return self._dict
 
-                # Filter by type if requested
-                if type and msg_dict.get("type") != type:
-                    return None
-
-                return FakeMsg(msg_dict)
+                # Command replies and the telemetry loop share this replay queue.
+                wanted = (type,) if isinstance(type, str) else type
+                with self._recv_lock:
+                    for index, data in enumerate(self.messages):
+                        msg = FakeMsg(data)
+                        if wanted is None or msg.get_type() in wanted:
+                            self.messages.pop(index)
+                            return msg
+                return None
 
             def wait_heartbeat(self, timeout: int = 30) -> None:
                 """Fake heartbeat received."""
