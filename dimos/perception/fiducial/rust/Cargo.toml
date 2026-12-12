@@ -16,7 +16,7 @@ path = "src/bin/fiducial_detector.rs"
 [workspace]
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1c45cd1d74f0ffc1fc4a67539e921d3f1c7ae8b8" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "249171749a808ccdcd5e2c12393cd078d1912900" }
 locus-core = { version = "=0.11.0", default-features = false, features = ["non_rectified"] }
 nalgebra = "0.35"
 ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format"] }
