@@ -195,12 +195,15 @@ class TestReplayMode(unittest.TestCase):
 
     def test_fake_mavlink_connection(self) -> None:
         """Test FakeMavlinkConnection replays messages correctly."""
-        with patch("dimos.utils.testing.legacy_pickle.LegacyPickleStore") as mock_replay:
+        with (
+            patch("dimos.utils.data.get_data"),
+            patch("dimos.utils.testing.legacy_pickle.LegacyPickleStore") as mock_replay,
+        ):
             # Mock the replay stream
-            MagicMock()
             mock_messages = [
                 {"mavpackettype": "ATTITUDE", "roll": 0.1, "pitch": 0.2, "yaw": 0.3},
                 {"mavpackettype": "HEARTBEAT", "type": 2, "base_mode": 193},
+                {"mavpackettype": "COMMAND_ACK", "command": 400, "result": 4},
             ]
 
             # Make stream emit our messages
@@ -210,14 +213,12 @@ class TestReplayMode(unittest.TestCase):
 
             conn = FakeMavlinkConnection("replay")
 
-            # Check messages are available
-            msg1 = conn.mavlink.recv_match()
-            self.assertIsNotNone(msg1)
-            self.assertEqual(msg1.get_type(), "ATTITUDE")
-
-            msg2 = conn.mavlink.recv_match()
-            self.assertIsNotNone(msg2)
-            self.assertEqual(msg2.get_type(), "HEARTBEAT")
+            self.assertIsNone(conn.mavlink.recv_match(type="HEARTBEAT2"))
+            self.assertEqual(conn.mavlink.recv_match(type="HEARTBEAT").base_mode, 193)
+            ack = conn.mavlink.recv_match(type=["COMMAND_ACK", "HEARTBEAT"])
+            self.assertEqual((ack.command, ack.result), (400, 4))
+            self.assertEqual(conn.mavlink.recv_match().get_type(), "ATTITUDE")
+            self.assertIsNone(conn.mavlink.recv_match())
 
     def test_fake_video_stream_no_throttling(self) -> None:
         """Test FakeDJIVideoStream returns replay stream with format fix."""
