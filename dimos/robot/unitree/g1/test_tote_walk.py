@@ -152,3 +152,88 @@ def test_support_in_wrong_place_does_not_open_grippers(pickup: KeypointPoses) ->
         1.7, wrists, settled=True, observation=replace(obs, time=1.7, object_position=(0, 0, 0))
     )
     assert program.opening == 1
+
+
+def test_predicted_descent_aims_both_wrists_and_preserves_the_physical_goal(
+    pickup: KeypointPoses,
+) -> None:
+    walk = ToteWalk(hover_clearance=0.08, descent_drift_per_m=(0.2, 0.6))
+    candidate = ToteCandidate(walk=walk, feedback=ToteFeedback(), persistent_feedback=True)
+    identity = np.array([[1.0, 0, 0, 0]])
+    hover = KeypointPoses(np.array([[0.0, 0.0, 0.08]]), identity)
+    destination = KeypointPoses(np.zeros((1, 3)), identity)
+    target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
+    above = KeypointPoses(target.positions.copy(), target.orientations)
+    above.positions[:2, 2] += 0.08
+    stages = (
+        ToteStage("carry", above, 1, 0, hover),
+        ToteStage("place", target, 2, 0, destination),
+        ToteStage("release", target, 2, 1),
+    )
+    program = ToteProgram(candidate, stages, object_position=(0, 0, 0))
+    wrists = KeypointPoses(above.positions[:2], above.orientations[:2])
+    sample = ToteObservation(0, (-0.01, -0.02, 0.08), (18, 16), 0, 0.2, (1.0, 0, 0, 0))
+    program.step(0, wrists, settled=True, observation=sample)
+    placing = program.step(1.6, wrists, settled=True, observation=replace(sample, time=1.6))
+    assert placing is not None and program.phase == "place"
+    np.testing.assert_allclose(
+        placing.target.positions - target.positions,
+        np.array([[-0.006, -0.028, 0], [-0.006, -0.028, 0], [0, 0, 0]]),
+        atol=1e-10,
+    )
+    np.testing.assert_array_equal(destination.positions, 0)
+    # The correction belongs only to the reference, so it cannot make a
+    # supported tote at the compensated location pass the release gate.
+    wrong = replace(sample, time=4.2, support_force=5, object_position=(-0.006, -0.028, 0.0))
+    assert program.step(4.2, wrists, settled=True, observation=wrong) is None
+    assert program.opening == 0
+    release = program.step(
+        4.3, wrists, settled=True, observation=replace(wrong, time=4.3, object_position=(0, 0, 0))
+    )
+    assert release is not None and program.opening == 1
+    np.testing.assert_allclose(release.target.positions, placing.target.positions)
+
+
+def test_descent_outside_measured_range_is_rejected() -> None:
+    with pytest.raises(ValueError, match="lateral drift"):
+        ToteWalk(descent_drift_per_m=(0.9, 0.9))
+    walk = ToteWalk(hover_clearance=0.08, descent_drift_per_m=(0.0, 1.0))
+    with pytest.raises(ValueError, match="measured hover"):
+        walk.descent_correction(np.array([0.0, 0.0, -0.16]))
+    with pytest.raises(ValueError, match="8 cm"):
+        walk.descent_correction(np.array([0.0, -0.02, -0.08]))
+    with pytest.raises(ValueError, match="retain"):
+        ToteCandidate(walk=walk, feedback=ToteFeedback())
+
+
+def test_torso_shares_only_the_bounded_yaw_of_the_grasp_correction(pickup: KeypointPoses) -> None:
+    candidate = ToteCandidate(
+        walk=ToteWalk(torso_yaw_gain=0.8),
+        feedback=ToteFeedback(),
+        feedback_gain=1,
+        max_corrections=1,
+        persistent_feedback=True,
+        max_angle_offset=0.4,
+    )
+    target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
+    obj = KeypointPoses(np.array([[-0.38, 0.0, 0.92]]), np.array([[1.0, 0, 0, 0]]))
+    stage = ToteStage("carry", target, 1, 0, obj)
+    program = ToteProgram(candidate, (stage,), object_position=tuple(obj.positions[0]))
+    wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
+    sample = ToteObservation(
+        0,
+        tuple(obj.positions[0]),
+        (16, 18),
+        0,
+        0.2,
+        tuple(Rotation.from_euler("z", 0.23).as_quat(scalar_first=True)),
+    )
+    program.step(0, wrists, settled=True, observation=sample)
+    result = program.step(1.4, wrists, settled=True, observation=replace(sample, time=1.4))
+    assert result is not None
+    rotation = (
+        Rotation.from_quat(result.target.orientations, scalar_first=True)
+        * Rotation.from_quat(target.orientations, scalar_first=True).inv()
+    )
+    np.testing.assert_allclose(rotation.as_rotvec()[:, 2], [-0.23, -0.23, -0.15], atol=1e-10)
+    np.testing.assert_allclose(rotation.as_rotvec()[:, :2], 0.0, atol=1e-10)

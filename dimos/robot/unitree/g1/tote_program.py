@@ -156,6 +156,12 @@ class ToteCandidate(BaseModel):
             raise ValueError("Lift translation must rise")
         if self.walk is not None and (self.transport is not None or self.feedback is None):
             raise ValueError("Walking needs contact feedback and replaces the waypoint transport")
+        if (
+            self.walk is not None
+            and (self.walk.descent_drift_per_m is not None or self.walk.torso_yaw_gain)
+            and not self.persistent_feedback
+        ):
+            raise ValueError("Compensated descent must retain the fitted grasp through release")
         if len(set(self.feedback_stages)) != len(self.feedback_stages):
             raise ValueError("Feedback stages must be distinct")
         return self
@@ -612,6 +618,18 @@ class ToteProgram:
             rotation[:2] = (bias * Rotation.from_quat(rotation[:2], scalar_first=True)).as_quat(
                 scalar_first=True
             )
+            walk = self.candidate.walk
+            if walk is not None and stage.name in ("place", "release", "retract", "settle"):
+                # Retain any yaw correction through finger withdrawal, as for both wrists.
+                rotation[2] = self.endpoint.orientations[2]
+                if stage.name == "place" and walk.descent_drift_per_m is not None:
+                    if observation is None or stage.object_goal is None:
+                        raise ValueError("Placement requires an observed tote and destination")
+                    error, _ = self._object_error(stage.object_goal, observation)
+                    position[:2, :2] += walk.descent_correction(error)
+                    offsets = np.linalg.norm(position[:2] - stage.target.positions[:2], axis=1)
+                    if np.max(offsets) > self.candidate.max_offset:
+                        raise ValueError("Descent correction exceeds configured grasp bounds")
             target = KeypointPoses(position, rotation)
         self.goal = stage.target
         self.endpoint = target
@@ -658,6 +676,13 @@ class ToteProgram:
         ):
             raise ValueError("Placement correction exceeds configured grasp bounds")
         quat[:2] = proposed.as_quat(scalar_first=True)
+        walk = self.candidate.walk
+        if walk is not None and walk.torso_yaw_gain and self.phase == "carry":
+            # Share a bounded fraction of the heading correction with the torso.
+            heading = (proposed * desired.inv()).as_rotvec()[0, 2]
+            yaw = Rotation.from_euler("z", np.clip(walk.torso_yaw_gain * heading, -0.15, 0.15))
+            body = Rotation.from_quat(self.goal.orientations[2], scalar_first=True)
+            quat[2] = (yaw * body).as_quat(scalar_first=True)
         return KeypointPoses(pos, quat)
 
     @staticmethod

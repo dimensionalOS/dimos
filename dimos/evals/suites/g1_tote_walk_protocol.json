@@ -1,38 +1,44 @@
 {
-  "version": 7,
-  "declared_before_search": "2026-12-12T16:17:00Z",
+  "version": 8,
+  "declared_before_search": "2026-12-12T16:47:45Z",
   "task": "Carry tote_sand from SortingTable to the existing counter_right countertop and release stably",
   "controller": "holosoma_global_mocap",
   "training_seeds": [
     80,
     81,
-    82
+    82,
+    83
   ],
   "heldout_seeds": [
-    90,
-    91,
-    92,
-    93,
-    94
+    210,
+    211,
+    212,
+    213,
+    214,
+    215,
+    216,
+    217,
+    218,
+    219
   ],
-  "maximum_candidates": 12,
+  "maximum_candidates": 18,
   "maximum_simulated_seconds_per_trial": 150,
   "initial_joint_noise_rad": 0.003,
   "object_xy_noise_m": 0.01,
   "object_yaw_noise_rad": 0.035,
   "lift_clearance_m": 0.05,
   "lift_dwell_s": 0.5,
-  "transport_distance_m": 2.0,
+  "transport_distance_m": 2,
   "placement_position_tolerance_m": 0.03,
   "placement_angle_tolerance_rad": 0.15,
   "placement_linear_speed_m_s": 0.02,
   "placement_angular_speed_rad_s": 0.1,
-  "release_dwell_s": 1.0,
+  "release_dwell_s": 1,
   "support_force_max_during_lift_n": 0.5,
   "gripper_contact_force_max_after_release_n": 0.5,
   "pelvis_height_min_m": 0.45,
-  "joint_velocity_max_rad_s": 35.0,
-  "acceptance": "At least 4/5 heldout complete workflows, zero falls, no interventions, and improvement over the frozen baseline. Intermediate-stage progress is reported separately and is not full task acceptance.",
+  "joint_velocity_max_rad_s": 35,
+  "acceptance": "At least 8/10 held-out complete workflows with zero falls and zero interventions, and improvement over the v8 control. Audit every interruption in bilateral grip, placement contacts, final pose and foot slip separately. No partial score counts as a completed task.",
   "allowed_candidate_changes": [
     "grasp/reference poses",
     "trajectory waypoints",
@@ -57,11 +63,11 @@
   ],
   "destination_quaternion": [
     0.7071067811865476,
-    0.0,
-    0.0,
+    0,
+    0,
     -0.7071067811865475
   ],
-  "scope": "Small empty tote from fresh table pickup through coordinated loaded walking, placement and release on counter_right. Holosoma GlobalMocap native sparse five-point walking. All original v5 gates retained. Prior development-only diagnostics are not task trials.",
+  "scope": "Closed-loop placement of the smaller tote after a fresh pickup and continuous five-point walk. All task, controller, geometry and gait thresholds from v7 are retained. The approach starts in reach of the table. The plant is fully dynamic, with simulator observations and no physical attachment.",
   "tote_scale": [
     0.75,
     0.6666666666666666,
@@ -71,10 +77,10 @@
     "minimum_loaded_steps_per_foot": 3,
     "minimum_swing_seconds": 0.08,
     "minimum_clearance_m": 0.015,
-    "maximum_loaded_seconds": 30.0,
+    "maximum_loaded_seconds": 30,
     "maximum_loaded_slip_distance_per_foot_m": 0.3
   },
-  "baseline": "Frozen small-rim-03 configuration from the short transfer, directed to the counter under this protocol, with no five-point gait.",
-  "selection": "Maximize number of complete development trials at 1.0, then mean workflow score. Break ties by lower worst loaded foot slip on passing runs. Freeze once before reserved trials. No averaging away failed physical criteria.",
+  "baseline": "The original 15 cm transfer and conventional waypoint comparisons are retained in v7. For v8 the control is v7 walking-deeper-rim. It exhibited repeatable walking but no accepted placements. Compare identical starts and physics. The frozen v7 selection is reported separately.",
+  "selection": "Maximize complete development workflows with score 1.0, then minimize the count of bilateral pinch interruptions longer than 40 ms between first loaded sample and counter contact, then minimize worst loaded foot slip on passes. Freeze once before reserved trials. Early selection is permitted after all four starts pass and contacts are reviewed. Keep every failure.",
   "variant": "holosoma_global_mocap"
 }

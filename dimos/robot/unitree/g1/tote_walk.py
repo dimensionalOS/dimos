@@ -19,7 +19,7 @@ and the ordinary G1 actuators move the robot. The tote remains a free body.
 """
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from scipy.interpolate import PchipInterpolator
 from scipy.spatial.transform import Rotation
 
@@ -73,6 +73,33 @@ class ToteWalk(BaseModel):
     counter_rise: FiniteFloat = Field(default=0.14, ge=0.10, le=0.18)
     hover_clearance: FiniteFloat = Field(default=0.055, ge=0.035, le=0.10)
     torso_advance: FiniteFloat = Field(default=0.03, ge=0, le=0.07)
+    torso_yaw_gain: FiniteFloat = Field(default=0, ge=0, le=1)
+    # Predicted object drift (task-frame dx, dy) per metre of vertical descent.
+    # None preserves the original straight down reference.
+    descent_drift_per_m: tuple[FiniteFloat, FiniteFloat] | None = None
+
+    @field_validator("descent_drift_per_m")
+    @classmethod
+    def bounded_drift(cls, value: tuple[float, float] | None) -> tuple[float, float] | None:
+        if value is not None and np.linalg.norm(value) > 1:
+            raise ValueError("Predicted lateral drift cannot exceed the vertical travel")
+        return value
+
+    def descent_correction(self, error: FloatArray) -> FloatArray:
+        """Aim the whole grasp at the predicted touchdown, using the last hover measurement.
+
+        Error is destination minus observed tote in world metres. Do not extrapolate
+        outside the qualified hover gate. Compensation never changes the goal.
+        """
+        if self.descent_drift_per_m is None:
+            return np.zeros(2)
+        drop = -error[2]
+        if not (0 < drop <= self.hover_clearance + 0.025) or not np.isfinite(error).all():
+            raise ValueError("Descent requires a measured hover above the counter")
+        correction: FloatArray = error[:2] - drop * np.asarray(self.descent_drift_per_m)
+        if np.linalg.norm(correction) > 0.08:
+            raise ValueError("Predicted touchdown correction exceeds 8 cm")
+        return correction
 
     @property
     def duration(self) -> float:
