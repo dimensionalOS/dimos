@@ -21,6 +21,7 @@ and the ordinary G1 actuators move the robot. The tote remains a free body.
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from scipy.interpolate import PchipInterpolator
+from scipy.linalg import solve_banded
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 
@@ -129,6 +130,76 @@ class PickupSteps(BaseModel):
         return FivePointTrajectory(pos, rot)
 
 
+class SupportPreview(BaseModel):
+    """Plan the horizontal weight transfer from alternating stance feet.
+
+    A turn can start with two explicit landings, right then left.
+    Values are x, y and yaw in metres and degrees in the apartment.
+    The rest of the walk uses the same bounded approach route.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    initial_landings: tuple[tuple[FiniteFloat, FiniteFloat, FiniteFloat], ...] = Field(
+        default=(), max_length=2
+    )
+    com_height: FiniteFloat = Field(default=0.76, ge=0.5, le=1.05)
+
+    @field_validator("initial_landings")
+    @classmethod
+    def check_turn(
+        cls, feet: tuple[tuple[float, float, float], ...]
+    ) -> tuple[tuple[float, float, float], ...]:
+        if not feet:
+            return feet
+        # The right ankle crosses into the aisle first. Both landings must
+        # remain in the pickup turn and preserve a noncrossing stance.
+        if len(feet) != 2 or any(
+            not (-0.10 <= x <= 0.32 and 0.10 <= y <= 0.50 and 75 <= yaw <= 160)
+            for x, y, yaw in feet
+        ):
+            raise ValueError("Provide right and left landing poses in the pickup turn")
+        right, left = np.asarray(feet)
+        yaw = np.deg2rad(0.5 * (right[2] + left[2]))
+        delta = left[:2] - right[:2]
+        width = delta @ [-np.sin(yaw), np.cos(yaw)]
+        if width < 0.15 or np.linalg.norm(delta) > 0.38 or abs(right[2] - left[2]) > 45:
+            raise ValueError("The opening landings must preserve a separated stance")
+        return feet
+
+    def center(
+        self,
+        phase: FloatArray,
+        feet: FloatArray,
+        double_support: float,
+        smooth_s: float,
+    ) -> FloatArray:
+        """Offline constant-height inverted pendulum preview at the command rate.
+
+        feet starts with the measured R,L positions, then has one landing
+        per step. The centre of pressure moves during double support.
+        Solve x - h/g * x'' = pressure on both axes with fixed endpoints.
+        """
+        count = len(feet) - 2
+        knots = np.vstack((feet[:2].mean(0), feet[1:-1], feet[-2:].mean(0)))
+        progress = phase + double_support / 2
+        index = np.clip(np.floor(progress).astype(int), 0, count)
+        weight = _blend((progress - index) / double_support)[:, None]
+        pressure = knots[index] + weight * (knots[index + 1] - knots[index])
+        n = len(phase)
+        gain = self.com_height * CONTROL_RATE**2 / 9.81
+        bands = np.full((3, n), -gain)
+        bands[1] = 1.0 + 2.0 * gain
+        bands[1, [0, -1]] = 1
+        bands[0, 1] = bands[2, -2] = 0
+        center = solve_banded((1, 1), bands, pressure)
+        if smooth_s:
+            center = gaussian_filter1d(center, smooth_s * CONTROL_RATE, axis=0, mode="nearest")
+        # No initial/final velocity when handing off to or from a held target.
+        taper = _blend(np.arange(n) / (0.6 * CONTROL_RATE))[:, None]
+        center = knots[0] + taper * (center - knots[0])
+        return np.asarray(knots[-1] + taper[::-1] * (center - knots[-1]), dtype=np.float64)
+
+
 class ToteWalk(BaseModel):
     """Bounded gait and placement parameters for a small tote and the right counter.
 
@@ -147,8 +218,11 @@ class ToteWalk(BaseModel):
     # Temporal standard deviation of a symmetric filter on the planned
     # centreline, heading and weight transfer. Zero replays the original plan.
     smoothing_seconds: FiniteFloat = Field(default=0, ge=0, le=0.16)
+    preview: SupportPreview | None = None
     swing_height: FiniteFloat = Field(default=0.11, ge=0.08, le=0.15)
     double_support: FiniteFloat = Field(default=0.08, ge=0.06, le=0.22)
+    # The support preview replaces this fixed sinusoidal sway. The wrists
+    # follow a fraction of the offset from the same route in either case.
     sway: FiniteFloat = Field(default=0.025, ge=0.01, le=0.05)
     hand_sway_fraction: FiniteFloat = Field(default=0.55, ge=0, le=1)
     counter_rise: FiniteFloat = Field(default=0.14, ge=0.10, le=0.18)
@@ -257,6 +331,7 @@ class ToteWalk(BaseModel):
         poses = np.repeat(pos[None], len(time), axis=0)
         rotations = np.repeat(quat[None], len(time), axis=0)
 
+        contacts = [pos[2, :2], pos[3, :2]]
         for i in range(steps):
             foot = 2 + i % 2  # right, then left
             side = -1 if foot == 2 else 1
@@ -269,7 +344,15 @@ class ToteWalk(BaseModel):
                     _ANKLE_HEIGHT_M,
                 ]
             )
-            toe_out = Rotation.from_euler("z", yaw + side * np.deg2rad(6))
+            heading_at_contact = yaw + side * np.deg2rad(6)
+            if self.preview and i < len(self.preview.initial_landings):
+                x, y, degrees = self.preview.initial_landings[i]
+                landing = np.array([x, y, _ANKLE_HEIGHT_M])
+                heading_at_contact = np.deg2rad(degrees)
+            if self.preview and np.linalg.norm(landing[:2] - contacts[-2]) > 0.60:
+                raise ValueError("A planned ankle transfer exceeds the aisle stride bound")
+            contacts.append(landing[:2])
+            toe_out = Rotation.from_euler("z", heading_at_contact)
             swing = np.clip((phase - i - self.double_support / 2) / (1 - self.double_support), 0, 1)
             alpha = _blend(swing)[:, None]
             poses[:, foot] += alpha * (landing - poses[:, foot])
@@ -302,6 +385,13 @@ class ToteWalk(BaseModel):
                 path_samples, self.smoothing_seconds * CONTROL_RATE, axis=0, mode="nearest"
             )
             root, lateral, bob = smooth[:, :3], smooth[:, 3:5], smooth[:, 5] + _TORSO_RISE_M * rise
+        if self.preview:
+            lateral = (
+                self.preview.center(
+                    phase_clock, np.array(contacts), self.double_support, self.smoothing_seconds
+                )
+                - root[:, :2]
+            )
         root[:, :2] += lateral
         turn = Rotation.from_euler("z", root[:, 2:3] - heading)
         shift = np.column_stack((root[:, :2] - centre, bob))

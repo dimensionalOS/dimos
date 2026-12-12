@@ -30,7 +30,7 @@ from dimos.robot.unitree.g1.tote_program import (
     ToteStage,
     tote_stages,
 )
-from dimos.robot.unitree.g1.tote_walk import PickupSteps, ToteWalk
+from dimos.robot.unitree.g1.tote_walk import PickupSteps, SupportPreview, ToteWalk
 
 
 @pytest.fixture
@@ -436,3 +436,49 @@ def test_longer_pickup_approach_splits_both_swings(pickup: KeypointPoses) -> Non
     pickup.positions[2:4, 0] += 0.20
     with pytest.raises(ValueError, match="outside"):
         steps.reference(pickup, target, 3.0)
+
+
+def test_pressure_preview_starts_over_the_measured_feet_and_keeps_stance() -> None:
+    feet = np.array([[0, -0.1], [0, 0.1], [0.2, -0.1], [0.2, 0.1]])
+    phase = (np.arange(201) - 75) / 25
+    center = SupportPreview().center(phase, feet, 0.2, 0)
+    np.testing.assert_allclose(center[[0, -1]], [[0, 0], [0.2, 0]], atol=1e-12)
+    # While the right foot is in swing the left is the pressure target.
+    for i, support in ((87, feet[1]), (112, feet[2])):
+        accel = (center[i + 1] + center[i - 1] - 2 * center[i]) * 50**2
+        np.testing.assert_allclose(center[i] - accel * 0.76 / 9.81, support, atol=1e-10)
+
+
+def test_opening_turn_rejects_reversed_or_unsafe_landings() -> None:
+    for feet in (
+        ((0.21, 0.28, 110),),
+        ((0.03, 0.22, 105), (0.25, 0.28, 110)),
+        ((0.21, 0.28, 110), (0.15, 0.27, 105)),
+        ((0.21, 0.28, 110), (0.03, 0.23, 200)),
+        ((0.21, 1.9, 110), (0.03, 0.23, 110)),
+    ):
+        with pytest.raises(ValueError):
+            SupportPreview.model_validate({"initial_landings": feet})
+
+
+def test_opening_turn_preserves_the_grasp_and_changes_both_landings(pickup: KeypointPoses) -> None:
+    first = ((0.22, 0.299, 100.0), (0.007, 0.222, 115.0))
+    preview = SupportPreview(initial_landings=first)
+    walk = ToteWalk(preview=preview, step_seconds=0.48, smoothing_seconds=0.07)
+    path = walk.reference(pickup, np.array([-0.91, 2.095]))
+    # At t=1.5+2*0.48 s both departures have just landed.
+    np.testing.assert_allclose(path.positions[123, 2:4, :2], np.asarray(first)[:, :2])
+    np.testing.assert_allclose(path.positions[0], pickup.positions, atol=1e-12)
+    ankles = path.positions[:, 2:4]
+    moving = np.linalg.norm(np.diff(ankles, axis=0), axis=-1) > 1e-7
+    assert np.max(moving.sum(axis=1)) == 1
+    left = Rotation.from_quat(path.orientations[:, 4].copy(), scalar_first=True)
+    offsets = left.inv().apply(path.positions[:, 5] - path.positions[:, 4])
+    np.testing.assert_allclose(np.diff(offsets, axis=0), 0.0, atol=1e-12)
+
+
+def test_opening_stride_is_checked_against_the_measured_feet(pickup: KeypointPoses) -> None:
+    plan = SupportPreview(initial_landings=((0.25, 0.49, 105.0), (0.03, 0.49, 110.0)))
+    pickup.positions[3, 1] = -0.12
+    with pytest.raises(ValueError, match="ankle transfer"):
+        ToteWalk(preview=plan).reference(pickup, np.array([-0.91, 2.095]))
