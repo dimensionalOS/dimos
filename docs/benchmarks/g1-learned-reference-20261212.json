@@ -1,0 +1,367 @@
+{
+  "scope": "one-seed isolated native inference screen on identical Model15/Dex plant; generated reference playback, not live controller/headset or camera acceptance",
+  "planner_revision": "6733128a3d8a523b1418b06bca3cdf61c8b0987f",
+  "references": {
+    ".": "bc15802e0e6c68314f3eb7f5fad6cf818e8914248f1bfc5081f2f374e4163361",
+    "wrists": "2e9c5aa73ba6118ed7eaee12abdee0159829a8d93504adf86d36b7cb0de345e9"
+  },
+  "rows": [
+    {
+      "case": "learned_planner_humanoid_gpt_seed0",
+      "policy": "humanoid_gpt",
+      "passed_dense_gates": false,
+      "forward_travel_m": 0.3679573051458307,
+      "terminal_speed_m_s": 0.010647818745019182,
+      "metrics": {
+        "policy": "humanoid_gpt",
+        "reference_mode": "dense",
+        "fidelity_frames": 240,
+        "arm_contact_limit_n": null,
+        "joint_target_limits": "preserve_pd",
+        "clipped_frames": 6,
+        "handover": null,
+        "walk_transition": null,
+        "root_error": {
+          "kind": "none",
+          "start_frame": 100,
+          "duration_frames": 50,
+          "translation_m": [
+            0.05,
+            0.0,
+            0.0
+          ],
+          "heading_rad": 0.1
+        },
+        "root_error_phases": {
+          "baseline": {
+            "frames": 240,
+            "root_rmse_m": 0.1705201105069802,
+            "wrist_rmse_m": 0.17466670055037278,
+            "max_action_jump_rad": 0.28043871372938156,
+            "max_input_position_error_m": 0.0
+          }
+        },
+        "failure": null,
+        "rejected_command": null,
+        "arrival_required": false,
+        "arrival": null,
+        "final_arrival_sample": null,
+        "frames": 240,
+        "required_frames": 240,
+        "min_pelvis_height_m": 0.7593006526624447,
+        "peak_joint_velocity_rad_s": 3.9979525983733364,
+        "max_action_jump_rad": 0.28043871372938156,
+        "peak_arm_contact_force_n": 4.1128158856328,
+        "inference_ms_p95": 2.5440816883929074,
+        "inference_ms_p99": 2.66266701510176,
+        "joint_rmse_rad": 0.04337083315399248,
+        "root_rmse_m": 0.1705201105069802,
+        "wrist_rmse_m": 0.17466670055037278,
+        "relative_wrist_rmse_m": 0.014351703920809434,
+        "root_orientation_rmse_rad": 0.028418118070894234,
+        "wrist_orientation_rmse_rad": 0.07380243584539005
+      },
+      "source_run": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/shared-motion-reference-20261212/physics/g1-dense-juk9gx0i/recording.db",
+      "trace_sha256": "d3daf41a9d428de15fe369843aac4c01c98bf53a55c0c77e6e46186c3c2247f1"
+    },
+    {
+      "case": "learned_planner_holosoma_local_seed0",
+      "policy": "holosoma_local",
+      "passed_dense_gates": true,
+      "forward_travel_m": 0.48925143018011874,
+      "terminal_speed_m_s": 0.004949543861511894,
+      "metrics": {
+        "policy": "holosoma_local",
+        "reference_mode": "dense",
+        "fidelity_frames": 240,
+        "arm_contact_limit_n": null,
+        "joint_target_limits": "preserve_pd",
+        "clipped_frames": 1,
+        "handover": null,
+        "walk_transition": null,
+        "root_error": {
+          "kind": "none",
+          "start_frame": 100,
+          "duration_frames": 50,
+          "translation_m": [
+            0.05,
+            0.0,
+            0.0
+          ],
+          "heading_rad": 0.1
+        },
+        "root_error_phases": {
+          "baseline": {
+            "frames": 240,
+            "root_rmse_m": 0.09678726391726962,
+            "wrist_rmse_m": 0.09590422596896749,
+            "max_action_jump_rad": 0.31802384555339813,
+            "max_input_position_error_m": 0.0
+          }
+        },
+        "failure": null,
+        "rejected_command": null,
+        "arrival_required": false,
+        "arrival": null,
+        "final_arrival_sample": null,
+        "frames": 240,
+        "required_frames": 240,
+        "min_pelvis_height_m": 0.75855744465934,
+        "peak_joint_velocity_rad_s": 3.188217336909405,
+        "max_action_jump_rad": 0.31802384555339813,
+        "peak_arm_contact_force_n": 0.2832820322992421,
+        "inference_ms_p95": 0.8202769677154718,
+        "inference_ms_p99": 0.932667814195156,
+        "joint_rmse_rad": 0.042827463538190766,
+        "root_rmse_m": 0.09678726391726962,
+        "wrist_rmse_m": 0.09590422596896749,
+        "relative_wrist_rmse_m": 0.0047677679964607655,
+        "root_orientation_rmse_rad": 0.02667577644499867,
+        "wrist_orientation_rmse_rad": 0.08455527246944133
+      },
+      "source_run": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/shared-motion-reference-20261212/physics/g1-dense-02ld1ekx/recording.db",
+      "trace_sha256": "ca7480a4c6815787fdbf640d781b7cb97ba0074adf8daef5b82c98ded07e2a4e"
+    },
+    {
+      "case": "learned_planner_sonic_seed0",
+      "policy": "sonic",
+      "passed_dense_gates": false,
+      "forward_travel_m": 0.4000288978244927,
+      "terminal_speed_m_s": 0.016850532529096702,
+      "metrics": {
+        "policy": "sonic",
+        "reference_mode": "dense",
+        "fidelity_frames": 240,
+        "arm_contact_limit_n": null,
+        "joint_target_limits": "preserve_pd",
+        "clipped_frames": 7,
+        "handover": null,
+        "walk_transition": null,
+        "root_error": {
+          "kind": "none",
+          "start_frame": 100,
+          "duration_frames": 50,
+          "translation_m": [
+            0.05,
+            0.0,
+            0.0
+          ],
+          "heading_rad": 0.1
+        },
+        "root_error_phases": {
+          "baseline": {
+            "frames": 240,
+            "root_rmse_m": 0.14997580735775864,
+            "wrist_rmse_m": 0.15426596332946718,
+            "max_action_jump_rad": 0.4579029679298401,
+            "max_input_position_error_m": 0.0
+          }
+        },
+        "failure": null,
+        "rejected_command": null,
+        "arrival_required": false,
+        "arrival": null,
+        "final_arrival_sample": null,
+        "frames": 240,
+        "required_frames": 240,
+        "min_pelvis_height_m": 0.7586365463392919,
+        "peak_joint_velocity_rad_s": 4.96740774771074,
+        "max_action_jump_rad": 0.4579029679298401,
+        "peak_arm_contact_force_n": 4.729359084105541,
+        "inference_ms_p95": 2.672766707837581,
+        "inference_ms_p99": 2.8874262236058708,
+        "joint_rmse_rad": 0.08348955042410273,
+        "root_rmse_m": 0.14997580735775864,
+        "wrist_rmse_m": 0.15426596332946718,
+        "relative_wrist_rmse_m": 0.010495607659536174,
+        "root_orientation_rmse_rad": 0.03737050365871285,
+        "wrist_orientation_rmse_rad": 0.10996469705920052
+      },
+      "source_run": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/shared-motion-reference-20261212/physics/g1-dense-s002o8q8/recording.db",
+      "trace_sha256": "91cac4c13964eb60a99c64bf14ba0066dc81887f690cfde8713c8ca06518ad19"
+    },
+    {
+      "case": "learned_planner_wrists_humanoid_gpt_seed0",
+      "policy": "humanoid_gpt",
+      "passed_dense_gates": false,
+      "forward_travel_m": 0.36834893034193605,
+      "terminal_speed_m_s": 0.007649155790515796,
+      "metrics": {
+        "policy": "humanoid_gpt",
+        "reference_mode": "dense",
+        "fidelity_frames": 240,
+        "arm_contact_limit_n": null,
+        "joint_target_limits": "preserve_pd",
+        "clipped_frames": 3,
+        "handover": null,
+        "walk_transition": null,
+        "root_error": {
+          "kind": "none",
+          "start_frame": 100,
+          "duration_frames": 50,
+          "translation_m": [
+            0.05,
+            0.0,
+            0.0
+          ],
+          "heading_rad": 0.1
+        },
+        "root_error_phases": {
+          "baseline": {
+            "frames": 240,
+            "root_rmse_m": 0.17336759977305935,
+            "wrist_rmse_m": 0.16563135905895326,
+            "max_action_jump_rad": 0.39588167890906334,
+            "max_input_position_error_m": 0.0
+          }
+        },
+        "failure": null,
+        "rejected_command": null,
+        "arrival_required": false,
+        "arrival": null,
+        "final_arrival_sample": null,
+        "frames": 240,
+        "required_frames": 240,
+        "min_pelvis_height_m": 0.7592727049238449,
+        "peak_joint_velocity_rad_s": 3.9976768937623315,
+        "max_action_jump_rad": 0.39588167890906334,
+        "peak_arm_contact_force_n": 0.0,
+        "inference_ms_p95": 2.2971685277298093,
+        "inference_ms_p99": 2.4632668518461283,
+        "joint_rmse_rad": 0.055537039331619326,
+        "root_rmse_m": 0.17336759977305935,
+        "wrist_rmse_m": 0.16563135905895326,
+        "relative_wrist_rmse_m": 0.019143420198880358,
+        "root_orientation_rmse_rad": 0.02769925854537811,
+        "wrist_orientation_rmse_rad": 0.13289595472139912
+      },
+      "source_run": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/shared-motion-reference-20261212/wrists/physics/g1-dense-n70bjozj/recording.db",
+      "trace_sha256": "dc761907c70e3fe720a570a1b6c98540e28be326d975321039fde5290c88f29a"
+    },
+    {
+      "case": "learned_planner_wrists_holosoma_local_seed0",
+      "policy": "holosoma_local",
+      "passed_dense_gates": true,
+      "forward_travel_m": 0.47914604196734745,
+      "terminal_speed_m_s": 0.011419718253549496,
+      "metrics": {
+        "policy": "holosoma_local",
+        "reference_mode": "dense",
+        "fidelity_frames": 240,
+        "arm_contact_limit_n": null,
+        "joint_target_limits": "preserve_pd",
+        "clipped_frames": 2,
+        "handover": null,
+        "walk_transition": null,
+        "root_error": {
+          "kind": "none",
+          "start_frame": 100,
+          "duration_frames": 50,
+          "translation_m": [
+            0.05,
+            0.0,
+            0.0
+          ],
+          "heading_rad": 0.1
+        },
+        "root_error_phases": {
+          "baseline": {
+            "frames": 240,
+            "root_rmse_m": 0.10416340079656307,
+            "wrist_rmse_m": 0.10225133625184668,
+            "max_action_jump_rad": 0.28295189142227173,
+            "max_input_position_error_m": 0.0
+          }
+        },
+        "failure": null,
+        "rejected_command": null,
+        "arrival_required": false,
+        "arrival": null,
+        "final_arrival_sample": null,
+        "frames": 240,
+        "required_frames": 240,
+        "min_pelvis_height_m": 0.7585743902680863,
+        "peak_joint_velocity_rad_s": 3.3464482872701837,
+        "max_action_jump_rad": 0.28295189142227173,
+        "peak_arm_contact_force_n": 0.0,
+        "inference_ms_p95": 0.8868870325386524,
+        "inference_ms_p99": 0.9574500820599494,
+        "joint_rmse_rad": 0.04836448804641669,
+        "root_rmse_m": 0.10416340079656307,
+        "wrist_rmse_m": 0.10225133625184668,
+        "relative_wrist_rmse_m": 0.013182974027097229,
+        "root_orientation_rmse_rad": 0.02483889366922812,
+        "wrist_orientation_rmse_rad": 0.15266319573025988
+      },
+      "source_run": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/shared-motion-reference-20261212/wrists/physics/g1-dense-6m7rxgoj/recording.db",
+      "trace_sha256": "faecf264b25a8cfab792f9f216b28056f98cbeab8d0119e13e395c6ddde48a73"
+    },
+    {
+      "case": "learned_planner_wrists_sonic_seed0",
+      "policy": "sonic",
+      "passed_dense_gates": true,
+      "forward_travel_m": 0.41280834088810037,
+      "terminal_speed_m_s": 0.006347358985297064,
+      "metrics": {
+        "policy": "sonic",
+        "reference_mode": "dense",
+        "fidelity_frames": 240,
+        "arm_contact_limit_n": null,
+        "joint_target_limits": "preserve_pd",
+        "clipped_frames": 6,
+        "handover": null,
+        "walk_transition": null,
+        "root_error": {
+          "kind": "none",
+          "start_frame": 100,
+          "duration_frames": 50,
+          "translation_m": [
+            0.05,
+            0.0,
+            0.0
+          ],
+          "heading_rad": 0.1
+        },
+        "root_error_phases": {
+          "baseline": {
+            "frames": 240,
+            "root_rmse_m": 0.1393540634208857,
+            "wrist_rmse_m": 0.1379578338816109,
+            "max_action_jump_rad": 0.3346743583679199,
+            "max_input_position_error_m": 0.0
+          }
+        },
+        "failure": null,
+        "rejected_command": null,
+        "arrival_required": false,
+        "arrival": null,
+        "final_arrival_sample": null,
+        "frames": 240,
+        "required_frames": 240,
+        "min_pelvis_height_m": 0.7586385545993878,
+        "peak_joint_velocity_rad_s": 4.891019777792372,
+        "max_action_jump_rad": 0.3346743583679199,
+        "peak_arm_contact_force_n": 0.0,
+        "inference_ms_p95": 2.703812450636178,
+        "inference_ms_p99": 2.934547415934503,
+        "joint_rmse_rad": 0.055883280955012195,
+        "root_rmse_m": 0.1393540634208857,
+        "wrist_rmse_m": 0.1379578338816109,
+        "relative_wrist_rmse_m": 0.010124127642479584,
+        "root_orientation_rmse_rad": 0.041762805895842255,
+        "wrist_orientation_rmse_rad": 0.07376957451370168
+      },
+      "source_run": "/Users/pimvandenbosch/Desktop/dimos-g1-humanoid-gpt/outputs/shared-motion-reference-20261212/wrists/physics/g1-dense-glhaub6e/recording.db",
+      "trace_sha256": "2a7199e7a218f755a467aaca6a692ce02e5b643a7ce944235e1d84b3ec577242"
+    }
+  ],
+  "pending": [
+    "live reference scheduling/expiry/recovery",
+    "controller and headset inputs",
+    "turning",
+    "contact/payload and tote workflow",
+    "additional seeds",
+    "normal native Linux/Nix packaging"
+  ],
+  "video": "outputs/shared-motion-reference-20261212/holosoma-local-walking-wrists.mp4"
+}

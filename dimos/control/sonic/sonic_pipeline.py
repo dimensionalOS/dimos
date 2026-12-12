@@ -41,6 +41,12 @@ import numpy as np
 from numpy.typing import NDArray
 import onnxruntime as ort  # type: ignore[import-untyped]
 
+from dimos.control.sonic.motion_planner import (
+    planner_inputs,
+    quat_lerp as _quat_lerp,
+    resample_qpos,
+    validate_planner_result,
+)
 from dimos.control.sonic.sonic_onnx_runtime import (
     create_sonic_session,
     prepare_sonic_onnx_runtime,
@@ -474,16 +480,6 @@ def _rotmat_to_6d(rot: NDArray[Any]) -> NDArray[Any]:
         [rot[0, 0], rot[0, 1], rot[1, 0], rot[1, 1], rot[2, 0], rot[2, 1]],
         dtype=np.float32,
     )
-
-
-def _quat_lerp(q0: NDArray[Any], q1: NDArray[Any], t: float) -> NDArray[Any]:
-    q0 = np.asarray(q0, dtype=np.float64)
-    q1 = np.asarray(q1, dtype=np.float64)
-    if np.dot(q0, q1) < 0:
-        q1 = -q1
-    q = (1.0 - t) * q0 + t * q1
-    n = np.linalg.norm(q)
-    return (q / n if n > 1e-10 else q0).astype(np.float32)
 
 
 def _yaw_from_quat(q: NDArray[Any]) -> float:
@@ -1162,21 +1158,9 @@ class SonicPipeline:
         target_vel: float,
         height: float,
     ) -> dict[str, NDArray[Any]]:
-        return {
-            "context_mujoco_qpos": self._build_planner_context().reshape(1, 4, 36),
-            "target_vel": np.array([target_vel], dtype=np.float32),
-            "mode": np.array([mode], dtype=np.int64),
-            "movement_direction": np.asarray(move_dir, dtype=np.float32).reshape(1, 3),
-            "facing_direction": np.asarray(face_dir, dtype=np.float32).reshape(1, 3),
-            "random_seed": np.array([42], dtype=np.int64),
-            "has_specific_target": np.zeros((1, 1), dtype=np.int64),
-            "specific_target_positions": np.zeros((1, 4, 3), dtype=np.float32),
-            "specific_target_headings": np.zeros((1, 4), dtype=np.float32),
-            "allowed_pred_num_tokens": np.array(
-                [[1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]], dtype=np.int64
-            ),
-            "height": np.array([height], dtype=np.float32),
-        }
+        return planner_inputs(
+            self._build_planner_context(), mode, move_dir, face_dir, target_vel, height
+        )
 
     def _warm_planner(self) -> None:
         logger.info("SonicPipeline warming planner")
@@ -1231,29 +1215,11 @@ class SonicPipeline:
         self._planner_future = None
 
     def _validate_planner_result(self, result: list[Any]) -> tuple[NDArray[Any], int]:
-        if len(result) != 2:
-            raise G1ControlError("planner returned an invalid output count")
-        qpos_30hz = np.asarray(result[0])
-        if qpos_30hz.ndim == 3 and qpos_30hz.shape[0] == 1:
-            qpos_30hz = qpos_30hz[0]
-        if qpos_30hz.ndim != 2 or qpos_30hz.shape[1] != 7 + NUM_JOINTS:
-            raise G1ControlError("planner returned an invalid motion shape")
-        frame_count = np.asarray(result[1])
-        if frame_count.size != 1 or not np.issubdtype(frame_count.dtype, np.integer):
-            raise G1ControlError("planner returned an invalid frame count")
-        num_frames = int(frame_count.item())
-        if num_frames < 2:
-            raise G1ControlError("planner returned fewer than two frames")
-        if num_frames > len(qpos_30hz):
-            raise G1ControlError("planner frame count exceeds its motion buffer")
-        if self._nan_check("planner_qpos", qpos_30hz[:num_frames]):
-            raise G1ControlError("non-finite planner output")
-        norms = np.linalg.norm(qpos_30hz[:num_frames, 3:7].astype(np.float64), axis=1)
-        if not np.all(np.abs(norms - 1.0) <= 1e-3):
-            # Do not let interpolation normalize a corrupt reference into an
-            # apparently valid orientation before the controller sees it.
-            raise G1ControlError("planner returned non-unit root quaternions")
-        return qpos_30hz, num_frames
+        try:
+            return validate_planner_result(result)
+        except G1ControlError as exc:
+            logger.warning("SONIC planner output rejected", reason=str(exc), step=self._step_count)
+            raise
 
     def _apply_planner_result(self, result: list[Any]) -> None:
         qpos_30hz, num_frames = self._validate_planner_result(result)
@@ -1308,17 +1274,12 @@ class SonicPipeline:
         self._heading_initialized = True
 
     def _resample_to_50hz(self, qpos_30hz: NDArray[Any], n30: int) -> _Trajectory:
-        n50 = max(2, int(n30 / 30.0 * 50.0))
+        qpos = resample_qpos(qpos_30hz, n30)
+        n50 = len(qpos)
         traj = _Trajectory(n50)
-        for f in range(n50):
-            f30 = f / 50.0 * 30.0
-            f0 = min(int(f30), n30 - 1)
-            f1 = min(f0 + 1, n30 - 1)
-            alpha = (f30 - f0) if f0 < n30 - 1 else 0.0
-            traj.root_pos[f] = (1 - alpha) * qpos_30hz[f0, 0:3] + alpha * qpos_30hz[f1, 0:3]
-            traj.root_quat[f] = _quat_lerp(qpos_30hz[f0, 3:7], qpos_30hz[f1, 3:7], alpha)
-            raw = (1 - alpha) * qpos_30hz[f0, 7:36] + alpha * qpos_30hz[f1, 7:36]
-            traj.joint_pos[f] = raw[ONNX_TO_DDS]
+        traj.root_pos[:] = qpos[:, :3]
+        traj.root_quat[:] = qpos[:, 3:7]
+        traj.joint_pos[:] = qpos[:, 7:][:, ONNX_TO_DDS]
         for f in range(n50 - 1):
             traj.joint_vel[f] = (traj.joint_pos[f + 1] - traj.joint_pos[f]) * 50.0
         if n50 > 1:
