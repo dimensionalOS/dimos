@@ -23,6 +23,17 @@ from dimos.cli.commands.host import doctor as host_doctor, host_app
 from dimos.hosted import doctor, machine
 
 
+def test_installed_host_sync_does_not_use_an_enclosing_repo(mocker: MockerFixture) -> None:
+    mocker.patch("dimos.cli.commands.host.IS_CHECKOUT", False)
+    git = mocker.patch.object(machine, "_git", return_value="unrelated-commit")
+
+    result = CliRunner().invoke(host_app, ["sync"])
+
+    assert result.exit_code == 1
+    assert "checkout" in result.output
+    git.assert_not_called()
+
+
 def test_doctor_reports_missing_unit_checks_as_skipped(
     mocker: MockerFixture, tmp_path: Path
 ) -> None:

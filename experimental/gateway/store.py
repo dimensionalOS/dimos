@@ -127,6 +127,8 @@ def _read_version(pyproject: Path) -> tuple[bool, str | None]:
 
 
 def git(dimos_dir: Path, *args: str) -> str | None:
+    if not (dimos_dir / ".git").exists():
+        return None
     try:
         done = subprocess.run(["git", "-C", str(dimos_dir), *args], capture_output=True, text=True)
     except OSError:

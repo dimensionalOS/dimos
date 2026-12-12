@@ -33,7 +33,8 @@ import tempfile
 import time
 from typing import Any
 
-from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
+import dimos
+from dimos.constants import STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
 from dimos.evals.types import (
@@ -338,7 +339,7 @@ def _without_none(value: Any) -> Any:
 def _git(*args: str) -> str:
     return subprocess.run(
         ["git", *args],
-        cwd=DIMOS_PROJECT_ROOT,
+        cwd=dimos.DIMOS_PROJECT_ROOT,
         capture_output=True,
         text=True,
         timeout=5,
@@ -347,10 +348,13 @@ def _git(*args: str) -> str:
 
 
 def _git_record() -> dict[str, Any]:
+    unavailable = {"git_sha": None, "dirty": False}
+    if not dimos.IS_CHECKOUT:
+        return unavailable
     try:
         return {
             "git_sha": _git("rev-parse", "HEAD") or None,
             "dirty": bool(_git("status", "--porcelain")),
         }
     except (OSError, subprocess.SubprocessError):
-        return {"git_sha": None, "dirty": False}
+        return unavailable

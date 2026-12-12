@@ -616,6 +616,16 @@ def test_runner_end_to_end_offline(dataset: str, tmp_path: Path) -> None:
     )
 
 
+def test_installed_runner_ignores_an_enclosing_repo(tmp_path: Path, mocker: MockerFixture) -> None:
+    mocker.patch("dimos.IS_CHECKOUT", False)
+    mocker.patch("dimos.evals.runner._git", return_value="unrelated-commit")
+    runner = EvalRunner(out_dir=tmp_path)
+    runner.run([], FakeAgent())
+
+    manifest = json.loads((runner.run_dir / "manifest.json").read_text())
+    assert manifest["code"] == {"git_sha": None, "dirty": False}
+
+
 def test_manifest_exists_when_strict_preflight_fails(dataset: str, tmp_path: Path) -> None:
     case = EvalCase(
         id="missing_stream",

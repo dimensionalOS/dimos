@@ -263,10 +263,12 @@ def sync(
     ),
     connect: list[str] = ConnectOption,
 ) -> None:
-    """Check out this machine's commit on every other Host and restart them into it."""
+    """Sync this dimOS checkout's commit to every other Host and restart them into it."""
     from dimos.hosted import machine
     from dimos.hosted.client import describe_all, discover
 
+    if not IS_CHECKOUT:
+        _fail("Host sync requires a dimOS source checkout.")
     if machine._git("status", "--porcelain", "--untracked-files=no").strip():
         _fail("Commit your changes first: Hosts sync to a commit")
     commit = machine._git("rev-parse", "HEAD").strip()
