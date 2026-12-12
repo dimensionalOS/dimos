@@ -40,7 +40,7 @@ export class ContextBudget {
     const size = this.sizes.get(conversation);
     if (size === undefined) return null;
     const model = this.models.getModel(size.model.provider, size.model.modelId);
-    if (model === undefined) return null;
+    if (model === undefined || !Number.isFinite(model.contextWindow)) return null;
     const reserveTokens = 16_384;
     const charsPerToken = 3;
     return Math.max(0, model.contextWindow - reserveTokens - size.tokens) * charsPerToken;
