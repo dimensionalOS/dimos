@@ -277,6 +277,7 @@ def sync(
 
     local = machine.local_host()
     pending: dict[str, str] = {}
+    failed = False
     with _host_rpc(connect) as rpc:
         for client in discover(rpc, DEFAULT_DISCOVERY_TIMEOUT, rpc_timeout=30.0):
             if local is not None and client.host_id == local.host_id:
@@ -289,7 +290,8 @@ def sync(
             try:
                 client.sync(branch, commit)
             except Exception as exc:
-                typer.echo(f"{name}: {exc}")
+                typer.echo(f"{name}: {exc}", err=True)
+                failed = True
                 continue
             typer.echo(f"{name}: syncing to {branch or commit[:10]}")
             pending[client.host_id] = name
@@ -303,6 +305,8 @@ def sync(
         _fail(
             f"Not back on {commit[:10]} after {timeout:g}s: {', '.join(sorted(pending.values()))}"
         )
+    if failed:
+        raise typer.Exit(1)
 
 
 def _write_settings(settings: list[str]) -> None:
