@@ -1,0 +1,31 @@
+{
+  "scope": "Minimal autoresearch package/CLI dependencies only; UI-less normal VCS wheel; no whole-robot package acceptance",
+  "artifact_path": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/installed-owner-env/lib/python3.12/site-packages/dimos/autoresearch/artifact.py",
+  "session_path": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/installed-owner-env/lib/python3.12/site-packages/dimos/autoresearch/session.py",
+  "requirements": {
+    "python": "3.12",
+    "distributions": {
+      "dimos": "0.0.16",
+      "pydantic": "2.12.5",
+      "filelock": "3.23.0"
+    },
+    "sources": {
+      "dimos": {
+        "repository": "ssh://git@github.com/dimensionalOS/dimos.git",
+        "revision": "da6713b255eddddb42b04a1643553cf90d91e2e7",
+        "subdirectory": ""
+      }
+    }
+  },
+  "direct_url": {
+    "url": "ssh://git@github.com/dimensionalOS/dimos.git",
+    "vcs_info": {
+      "vcs": "git",
+      "commit_id": "da6713b255eddddb42b04a1643553cf90d91e2e7",
+      "requested_revision": "da6713b255"
+    }
+  },
+  "test_count": 31,
+  "test_result": "passed",
+  "test_log": "installed-owner-tests-v2.log"
+}

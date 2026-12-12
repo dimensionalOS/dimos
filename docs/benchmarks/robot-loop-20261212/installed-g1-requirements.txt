@@ -1,0 +1,11 @@
+numpy==2.3.5
+scipy==1.17.0
+pydantic==2.12.5
+onnxruntime==1.24.1
+mujoco==4.0.1
+requests==2.32.5
+attrs==25.4.0
+typing-extensions==4.15.0
+pytest==8.3.5
+pytest-mock==3.15.0
+holosoma-inference @ git+https://github.com/Nabla7/holosoma@d23af9b89225f1d99ab758ba571a638b12dc6ae7#subdirectory=src/holosoma_inference

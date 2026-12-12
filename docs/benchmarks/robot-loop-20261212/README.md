@@ -7,13 +7,13 @@
 | Gate | Verified evidence | Unfinished |
 | --- | --- | --- |
 | 1. Existing owners | Team Session/CommandEvaluator, EvalRunner, coordinator/Dex driver, raw arm bridge and recording/dataprep reused | Agent/orchestrator tote routine; integration of the owner branches into one normal installation |
-| 2. Candidate contract | Payload/model/lock integrity, exact semantic contract, dependency/VCS checks and preflight rejection; 41 artifact/session/command/module tests | Normally installed root runtime; hardened validation correctly rejects the editable checkout used for the experiments |
+| 2. Candidate contract | Payload/model/lock integrity, exact semantic contract, dependency/VCS checks and preflight rejection; 41 artifact/session/command/module tests | Full installed eval/scene and native-runtime qualification; loader packages install from pinned VCS, while editable checkout overrides are rejected |
 | 3. Credible teacher | An old seed-20 diagnostic completes the counter transfer; official retargeter runs; unloaded source motion tracks through dense, three-point and five-point modes | Actual G1/Dex/tote interaction retargeting and loaded coordinated walking; perception |
 | 4. Measured improvement | Frozen six-candidate budget, three development cases and five reserved cases; physical/gait gates and all 23 results retained | All 18 development scores are zero; candidate 6 scores 0/5 held-out; no accepted improvement |
 | 5. Learning path | Actual model weights bundled and executed; completed trace exported through normal dataprep to 5,675 samples at 50 Hz | RGB, trained S1/student and qualified teacher data; this is a proprioception/action integration dataset |
 | 6. Generalization | Same Session → CommandEvaluator → EvalRunner on live xarm-sim: 1/2 development and 1/2 held-out; measured stops in all four trials | Two placement timeouts; navigation extension documented, not run |
 | 7. Operating experience | Desktop Arm, W/release, Stop Motion, recording/save and E-stop exercised; root-age race reproduced and fixed; 134 coordinator tests pass | Headset/hardware; continuous live object/contact feedback; exhaustive gripper/activation acceptance |
-| 8. Delivery | Focused draft PRs, contracts, frozen results, manifests, complete baseline/failure videos and local evidence | Released package integration, native binary provenance, production routine and full task acceptance |
+| 8. Delivery | Focused draft PRs, contracts, frozen results, manifests, complete baseline/failure videos and local evidence | Installed scene/blueprint integration, native binary provenance, production routine and full task acceptance |
 
 ## Frozen experiment and failures
 
@@ -61,9 +61,66 @@ Activate the declared environment: the live evaluator invokes the installed `dim
 
 xArm trials used a separate configured transport bus: `ZENOH_SCOUT_ADDR=224.0.0.224:17446`, `ZENOH_DOMAIN=dec188-xarm-probe`, `VIEWER=none`. These are current bare GlobalConfig environment names; `DIMOS_`-prefixed versions were ignored. Cameras were disabled only for these owned legacy xArm trials because the macOS GL renderer stalled. Their object-pose stream now publishes independently of rendering. The arm grader uses pose/lift/settling evidence, not force-qualified placement. Existing legacy scene asset delivery remains; no new LFS asset was added.
 
-Local evidence lives under the operator state directory, `dimos/learning/20261212-contract`: `improvement-session`, `arm-session`, `g1-results.json`, candidate ZIPs, source manifests, full recordings and `baseline-dataset-v3`. `baseline-video/transfer.mp4` shows the complete old counter transfer and poor gait; `failure-video/transfer.mp4` shows candidate 6 losing its grasp on held-out seed 2000. Both render exact recorded states at original timing, without resimulation. Dataset schema records source hashes and recomputed gait. No student was trained.
+Local evidence lives under the operator state directory, `dimos/learning/20261212-contract`: `improvement-session`, `arm-session`, `g1-results.json`, candidate ZIPs, source manifests, full recordings and `baseline-dataset-v3`. `baseline-video/transfer.mp4` shows the complete old counter transfer and poor gait; `failure-video/transfer.mp4` shows candidate 6 losing its grasp on held-out seed 2000. Both render exact recorded states at original timing, without resimulation. Dataset schema records source hashes and recomputed gait. No student was trained. The original environment manifest header still labels the object pose as frozen after preparation, although feedback-enabled candidates actually receive continuous simulator pose/contact samples; candidate configuration and recordings preserve that behavior. The header is corrected for future trials, without rewriting the frozen records.
 
-The experiment driver temporarily imported Session from its owner checkout and launched the G1 checkout's evaluator in a subprocess. This is cross-branch integration evidence, not a shipped parallel runner. The hardened dependency validator now detects the editable root installation even when checkout metadata shadows it; old G1 bundles require a normally installed pinned runtime before rerunning. Do not bypass that rejection. Wall time is recorded, but parent/session CPU excludes child/GPU costs. Zero evaluation model calls does not mean zero research-agent or machine cost.
+The experiment driver temporarily imported Session from its owner checkout and launched the G1 checkout's evaluator in a subprocess. This is cross-branch integration evidence, not a shipped parallel runner. The hardened dependency validator detects the editable root installation even when checkout metadata shadows it. Exact replay of the frozen G1 bundles requires their original dependency and controller-source contract, not the current adapter after its timing fix. A newly packaged candidate is a different artifact and does not inherit the frozen scores. Do not bypass that rejection. Wall time is recorded, but parent/session CPU excludes child/GPU costs. Zero evaluation model calls does not mean zero research-agent or machine cost.
+
+## Installed-package qualification
+
+Two fresh environments installed the actual wheel from pinned Git sources, with
+no editable root or source-path injection. Imports were verified to come from
+`site-packages`. The autoresearch owner at `da6713b255eddddb42b04a1643553cf90d91e2e7`
+passes its 31 artifact/session/CLI tests there. The G1 loader at
+`7d91153697f7b15ce5a176cbab5c7cfb3593d8b4` passes 18 artifact/program tests, repackages
+candidate 6, validates the bundle and initializes the actual 30,630,143-byte
+model with 29 named joints and lookahead offsets `[0, 2, 4, 6, 8]`. Extraction is
+removed when its scope ends. See [owner evidence](/docs/benchmarks/robot-loop-20261212/installed-owner-evidence.json)
+and [G1 evidence](/docs/benchmarks/robot-loop-20261212/installed-g1-evidence.json). This packaging check is not a new
+optimization candidate, a physical trial or an improvement score.
+
+The full G1 `holosoma,sim,unitree-dds` dependency installation also completed from
+the pinned source and exported lock constraints. It required the overrides
+already declared in `pyproject.toml`, including the existing GTSAM/pytest
+workaround. The build used the repository's documented UI-less wheel option;
+this does not qualify a complete Desktop distribution.
+
+**The installed eval still cannot start.** Importing the shared blueprint eagerly
+constructs all scene choices and accesses `scene.mounts.main`. The legacy
+`LfsPath` then clones current main and fails to find
+`data/.lfs/office_555_usd.tar.gz`, even for the intended kitchen eval. No LFS data
+was restored and no sibling-checkout data override was added. This names the
+remaining scene/blueprint delivery failure; the installed loader/model check
+above does not conceal it. The live mapping binary override is a separate
+remaining packaging issue.
+
+Reproduce the installed G1 dependency boundary from the pinned source checkout:
+
+```sh
+uv export --frozen --extra holosoma --extra sim --extra unitree-dds \
+  --group tests --no-emit-project --no-hashes --no-annotate --no-header \
+  --output-file /tmp/dimos-constraints.txt
+python - <<'PYTHON'
+import tomllib
+from pathlib import Path
+config = tomllib.loads(Path("pyproject.toml").read_text())
+Path("/tmp/dimos-overrides.txt").write_text(
+    "\n".join(config["tool"]["uv"]["override-dependencies"]) + "\n"
+)
+PYTHON
+uv venv --python 3.12 /tmp/dimos-package-check
+DIMOS_ALLOW_MISSING_COCKPIT=1 CIBUILDWHEEL=1 GIT_LFS_SKIP_SMUDGE=1 \
+uv pip install --python /tmp/dimos-package-check/bin/python \
+  -c /tmp/dimos-constraints.txt --overrides /tmp/dimos-overrides.txt \
+  'dimos[holosoma,sim,unitree-dds] @ git+ssh://git@github.com/dimensionalOS/dimos.git@7d91153697f7b15ce5a176cbab5c7cfb3593d8b4'
+cd /tmp
+/tmp/dimos-package-check/bin/python -I -c \
+  'from dimos.evals.suites import g1_tote_improvement'
+```
+
+The final import reproduces the named asset failure; it is not presented as a
+successful end-to-end command. Root dependencies and native model installation
+are pinned normally. Migrating the scene delivery and resolving the older G1
+parent branches remain necessary before a clean installation can run the task.
 
 ## Contributions and merge dependencies
 
@@ -74,4 +131,4 @@ The experiment driver temporarily imported Session from its owner checkout and l
 * [PR #5922](https://github.com/dimensionalOS/dimos/pull/5922): legacy tracked-body poses independent of camera rendering; 19 focused tests.
 * [PR #5926](https://github.com/dimensionalOS/dimos/pull/5926): bounded xArm binding; depends on #5921/#5798/#5922; 12 focused tests and four measured live-worker trials. It does not replace the team's general CodePolicy arm engine.
 
-The G1 integration branch `pim/feat/g1-tote-learning-loop` contains earlier unmerged policy/simulation work plus this checkpoint. This run changes 28 source/documentation files (+2,254/-55 before the evidence files), measured from entry commit `e441fc1bb40badfbdffe88e539bf3d71b2ffc319`. The complete branch differs from inspected main in 1,563 files, so it is preserved as a checkpoint, not submitted as one giant platform PR. The generic owner changes have the focused PRs above; G1-specific extraction and parent integration remain unfinished. Headset acceptance, continuously observed live object/contact feedback, orchestration completion/cancellation binding, native/runtime package installation and credible loaded carrying remain explicit blockers. Pushing this checkpoint does not remove them.
+The G1 integration branch `pim/feat/g1-tote-learning-loop` contains earlier unmerged policy/simulation work plus this checkpoint. The initial checkpoint changes 28 source/documentation files (+2,254/-55 before the evidence files), measured from entry commit `e441fc1bb40badfbdffe88e539bf3d71b2ffc319`. The complete branch differs from inspected main in 1,563 files, so it is preserved as a checkpoint, not submitted as one giant platform PR. The generic owner changes have the focused PRs above; G1-specific extraction and parent integration remain unfinished. Headset acceptance, continuously observed live object/contact feedback, orchestration completion/cancellation binding, native/runtime package installation and credible loaded carrying remain explicit blockers. Pushing this checkpoint does not remove them.

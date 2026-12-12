@@ -1,0 +1,63 @@
+{
+  "scope": "Installed candidate packaging/loading and learned model initialization; no physical simulation or new frozen experiment trial",
+  "module_path": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/installed-g1-env/lib/python3.12/site-packages/dimos/robot/unitree/g1/tote_artifact.py",
+  "source_revision": "7d91153697f7b15ce5a176cbab5c7cfb3593d8b4",
+  "candidate_name": "improvement-06",
+  "archive_sha256": "d6dcc6b2de7a710ff723180bade48f5fd7708aeebe18af58f0dae81327b6bbbd",
+  "model_sha256": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+  "model_bytes": 30630143,
+  "runtime": {
+    "python": "3.12",
+    "distributions": {
+      "dimos": "0.0.16",
+      "holosoma-inference": "0.1.4",
+      "numpy": "2.3.5",
+      "scipy": "1.17.0",
+      "pydantic": "2.12.5",
+      "onnxruntime": "1.24.1",
+      "mujoco": "4.0.1"
+    },
+    "sources": {
+      "dimos": {
+        "repository": "ssh://git@github.com/dimensionalOS/dimos.git",
+        "revision": "7d91153697f7b15ce5a176cbab5c7cfb3593d8b4",
+        "subdirectory": ""
+      },
+      "holosoma-inference": {
+        "repository": "https://github.com/Nabla7/holosoma",
+        "revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+        "subdirectory": "src/holosoma_inference"
+      }
+    }
+  },
+  "joint_count": 29,
+  "lookahead_offsets": [
+    0,
+    2,
+    4,
+    6,
+    8
+  ],
+  "sparse_modes": [
+    "five_point",
+    "three_point",
+    "two_point"
+  ],
+  "tests": {
+    "passed": 18,
+    "log": "installed-g1-tests.log"
+  },
+  "lock_sha256": "e4e290ac857a107e6fd7b8511e8c9e99d10bfa6bcd1d94dc6be205af05495ef9",
+  "extracted_assets_removed_after_scope": true,
+  "full_installation": {
+    "requirements": "dimos[holosoma,sim,unitree-dds] at the same revision; pinned uv.lock export plus existing pyproject overrides",
+    "installed_distributions": 326,
+    "suite_import": "failed",
+    "failure": "Missing legacy office_555_usd.tar.gz during eager construction of all scene choices",
+    "cause_location": "unitree_g1_sonic_wbc.py:_policy/_robot -> scene.mounts.main -> SpawnMounts -> LfsPath",
+    "log": "installed-g1-eval-import-v3.log",
+    "full_eval_started": false,
+    "restored_lfs": false,
+    "used_checkout_data_override": false
+  }
+}

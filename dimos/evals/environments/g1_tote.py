@@ -127,7 +127,7 @@ class ToteEnvironment(Environment):
                     "protocol_sha256": sha256(self.config.protocol_path),
                     "config": self.config.model_dump(mode="json"),
                     "root_measurement_source": "simulator_truth",
-                    "object_measurement_source": "simulator_truth_frozen_after_preparation",
+                    "object_measurement_source": "simulator_truth: initial task pose and continuous object/contact feedback",
                     "recording_stream": "tote",
                     "physical_observations_stream": "tote_physics",
                     "destination_offset": DESTINATION_OFFSET,
