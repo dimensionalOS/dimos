@@ -1,0 +1,174 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Fixed apartment tote trials using sim2, mem2 and the existing EvalRunner.
+
+The environment owns initial conditions and physical grading. Candidate files
+only select task references/timing/feedback. This is simulator-truth execution
+qualification; it does not establish perception, live UI or hardware acceptance.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+import importlib.metadata
+import json
+from pathlib import Path
+import tempfile
+from typing import Any
+
+import numpy as np
+from pydantic import Field
+
+from dimos.constants import STATE_DIR
+from dimos.evals.agents.base import EvalSubject
+from dimos.evals.environments.base import Environment, EnvironmentConfig
+from dimos.evals.environments.g1_tracking import sha256
+from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
+from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
+from dimos.evals.environments.lib.placement import PlacementLimits
+from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
+from dimos.evals.types import Outcome, RunningEnvironment, recording
+from dimos.memory.store.sqlite import SqliteStore
+
+PROTOCOL_PATH = Path(__file__).parents[1] / "suites" / "g1_tote_protocol.json"
+DESTINATION_OFFSET = (0.0, 0.16, 0.0)
+INITIAL_ROOT_POSITION = (0.12, 0.08, 0.79)
+OBJECT_BODY = "/apartment/tote_sand"
+
+
+def protocol() -> dict[str, Any]:
+    return dict(json.loads(PROTOCOL_PATH.read_text()))
+
+
+def tote_limits(initial: Sequence[float], quaternion: Sequence[float]) -> ToteLimits:
+    p = protocol()
+    return ToteLimits(
+        initial_position=(initial[0], initial[1], initial[2]),
+        placement=PlacementLimits(
+            position=tuple(np.asarray(initial) + DESTINATION_OFFSET),
+            quaternion=(quaternion[0], quaternion[1], quaternion[2], quaternion[3]),
+            tolerance=(p["placement_position_tolerance_m"],) * 3,
+            angle=p["placement_angle_tolerance_rad"],
+            linear_speed=p["placement_linear_speed_m_s"],
+            angular_speed=p["placement_angular_speed_rad_s"],
+            dwell=p["release_dwell_s"],
+        ),
+        lift_clearance=p["lift_clearance_m"],
+        lift_dwell=p["lift_dwell_s"],
+        transport_distance=p["transport_distance_m"],
+        support_max_during_lift=p["support_force_max_during_lift_n"],
+        pelvis_height_min=p["pelvis_height_min_m"],
+        joint_speed_max=p["joint_velocity_max_rad_s"],
+    )
+
+
+class ToteConfig(EnvironmentConfig):
+    seed: int = Field(default=0, ge=0)
+    output_root: Path = STATE_DIR / "evals" / "tote-artifacts"
+    agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ToteRun(RunningEnvironment):
+    plant: G1Plant
+    store: SqliteStore
+    settings: ToteConfig
+
+
+class ToteEnvironment(Environment):
+    config: ToteConfig
+
+    def preflight(self, agent: EvalSubject) -> None:
+        if agent.config.modules:
+            raise ValueError("Tote trials use isolated physics, without live modules")
+
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> ToteRun:
+        if modules or requires_mcp:
+            raise ValueError("Tote trials do not expose live modules or MCP")
+        self.config.output_root.mkdir(parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix="g1-tote-", dir=self.config.output_root))
+        plant = apartment_plant(self._resources)
+        model_path = directory / "plant.mjb"
+        model_hash = save_model_snapshot(
+            plant.backend.model, model_path, self.config.output_root / "models"
+        )
+        artifacts = {
+            "recording": directory / "recording.db",
+            "manifest": directory / "manifest.json",
+            "model": model_path,
+            "metrics": directory / "metrics.json",
+        }
+        artifacts["manifest"].write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "track": "isolated world-target coordinator and Dex1Sim execution; not live workers, UI, perception or real robot",
+                    "composition": "unitree-g1-sonic-wbc",
+                    "scene": "kitchen_living",
+                    "plant": "model15",
+                    "scene_sha256": plant.scene_sha256,
+                    "plant_sha256": model_hash,
+                    "protocol": protocol(),
+                    "protocol_sha256": sha256(PROTOCOL_PATH),
+                    "config": self.config.model_dump(mode="json"),
+                    "root_measurement_source": "simulator_truth",
+                    "object_measurement_source": "simulator_truth_frozen_after_preparation",
+                    "recording_stream": "tote",
+                    "physical_observations_stream": "tote_physics",
+                    "destination_offset": DESTINATION_OFFSET,
+                    "initial_root_position": INITIAL_ROOT_POSITION,
+                    "initial_root_heading_rad": float(np.pi),
+                    "gripper_control": "rate-limited Dex1Sim.write through sim2 world actions; not operator button validation",
+                    "native_install": json.loads(
+                        importlib.metadata.distribution("holosoma-inference").read_text(
+                            "direct_url.json"
+                        )
+                        or "null"
+                    ),
+                    "versions": {
+                        name: importlib.metadata.version(name)
+                        for name in ("dimos", "mujoco", "holosoma-inference", "numpy", "scipy")
+                    },
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        store = SqliteStore(path=artifacts["recording"])
+        self._resources.callback(store.stop)
+        return ToteRun(
+            mcp_url="",
+            streams=(),
+            artifacts=artifacts,
+            plant=plant,
+            store=store,
+            settings=self.config,
+        )
+
+
+def recorded_tote_result(outcome: Outcome) -> ToteResult:
+    manifest = json.loads(outcome.artifacts["manifest"].read_text())
+    if manifest["protocol_sha256"] != sha256(PROTOCOL_PATH):
+        raise ValueError("Trial protocol differs from the fixed evaluator")
+    limits = tote_limits(manifest["settled_initial_tote"], manifest["initial_object_rotation"])
+    with recording(outcome) as store:
+        samples = [row.data for row in store.streams["tote_physics"]]
+    return grade_tote(samples, limits)
+
+
+def grade_tote_workflow(outcome: Outcome) -> float:
+    metrics = json.loads(outcome.artifacts["metrics"].read_text())
+    if metrics["failure"] or not metrics["program_completed"]:
+        return 0.0
+    return float(recorded_tote_result(outcome).success)

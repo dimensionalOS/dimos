@@ -1,0 +1,25 @@
+{
+  "name": "world-reference-open-loop",
+  "variant": "global_mocap",
+  "grasp_x": 0.15,
+  "half_width": 0.143,
+  "grasp_height": 0.35,
+  "pitch": 90,
+  "clear_height": 1.15,
+  "torso_shift": [
+    -0.16,
+    0,
+    0
+  ],
+  "torso_pitch": 0,
+  "lift_shift": [
+    0.03,
+    0,
+    0.12
+  ],
+  "feedback_gain": 0,
+  "max_corrections": 0,
+  "settle_seconds": 0.5,
+  "close_seconds": 1.0,
+  "release_seconds": 1.0
+}
