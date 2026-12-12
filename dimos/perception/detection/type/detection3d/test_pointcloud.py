@@ -176,12 +176,14 @@ def test_add() -> None:
 )
 def test_fisheye_projection(model: str, coeffs: list[float]) -> None:
     info = CameraInfo(height=480, width=640, distortion_model=model, D=coeffs, K=K)
-    theta = np.pi / 4
+    points = np.array([[1.0, 0.0, 1.0], [1.0, 0.0, 0.01]])
+    theta = np.arctan2(points[:, 0], points[:, 2])
     radius = theta * (1 + (coeffs[0] if coeffs else 0.0) * theta**2)
 
-    pixels = Detection3DPC.project_pixels(np.array([[1.0, 0.0, 1.0]]), info)
+    pixels = Detection3DPC.project_pixels(points, info)
 
-    assert pixels[0] == pytest.approx([320.0 + 100.0 * radius, 240.0])
+    np.testing.assert_allclose(pixels[:, 0], 320.0 + 100.0 * radius)
+    np.testing.assert_allclose(pixels[:, 1], 240.0)
 
 
 @pytest.mark.parametrize(

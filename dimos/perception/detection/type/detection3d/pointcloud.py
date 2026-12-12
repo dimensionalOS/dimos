@@ -281,7 +281,8 @@ class Detection3DPC(Detection3D):
             dtype=np.float64,
         )
         corner_limit = float(np.hypot((corners[:, 0] - cx) / fx, (corners[:, 1] - cy) / fy).max())
-        theta = np.linspace(0.0, np.pi / 2 * 0.99, 2048)
+        # The fisheye polynomial is finite up to a right angle. Radial models use tan(theta).
+        theta = np.linspace(0.0, np.pi / 2 * (1.0 if fisheye else 0.99), 2048)
         if fisheye:
             k = np.zeros(4)
             k[: min(4, coefficients.size)] = coefficients[:4]
