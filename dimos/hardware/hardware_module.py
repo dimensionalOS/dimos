@@ -30,7 +30,7 @@ from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule
-from dimos.core.stream import In, Out
+from dimos.core.stream import IO, In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig, _DeclaredEdgesIO, mixed_in
 from dimos.hardware.hardware_files import HardwareFiles
 from dimos.msgs.files.File import File
@@ -374,7 +374,7 @@ class HardwareModule(TfModule):
     @property
     def _posed_joint_names(self) -> list[str]:
         """The moving joints it poses from its own joint_state: the ones it owns, none without a joint_state."""
-        if "joint_state" not in {**self.inputs, **self.outputs}:
+        if "joint_state" not in {**self.inputs, **self.outputs, **self.ios}:
             return []
         return self.dynamic_tf_joint_names(self.config)
 
@@ -425,7 +425,8 @@ class HardwareModule(TfModule):
     def publish_dynamic_tf(self) -> None:
         """Pose the moving joints publish_dynamic_tf matches (and their mimics) from each of its own joint_state readings and publish them on tf, stamped with the reading's time; start() does this when it has a joint_state and matches any."""
         joint_state = cast(
-            "In[JointState] | Out[JointState]", {**self.inputs, **self.outputs}["joint_state"]
+            "In[JointState] | Out[JointState] | IO[JointState]",
+            {**self.inputs, **self.outputs, **self.ios}["joint_state"],
         )
         prefix = f"{self.namespace}/" if self.namespace else ""
         usd = self.tf_usd
