@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 
-use dimos_hardware_loader::{wire, HardwareFileChannels, HardwareUsds, Options};
+use dimos_hardware_loader::{lcm_msgs, wire, HardwareFileChannels, HardwareUsds, Options};
 use dimos_module::transport::Dispatch;
 use dimos_module::{run_until, Module, Transport};
 use tokio::sync::{mpsc, watch};
@@ -311,4 +311,51 @@ fn a_hardware_launch_without_its_section_is_refused() {
     assert!(Camera::TRAITS
         .iter()
         .any(|t| (t.from_launch)(&json).is_err()));
+}
+
+#[tokio::test]
+async fn moving_joints_keep_signed_reading_times() {
+    let mut json = launch(&[
+        ("tf", "/tf"),
+        ("tf_static", "/tf_static"),
+        ("hardware_file_request", "/req"),
+        ("hardware_file_response", "/res"),
+        ("joint_state", "/joint_state"),
+    ]);
+    let hw = &mut json["hardware"];
+    hw["usd"] = CAMERA_USD
+        .replace("PhysicsFixedJoint", "PhysicsRevoluteJoint")
+        .into();
+    hw["dynamic_tf_joints"] = serde_json::json!(["optical_joint"]);
+    hw["static_tf_rate_hz"] = 0.0.into();
+
+    let transport = Arc::new(Recording::default());
+    let (published, mut publishes) = mpsc::unbounded_channel();
+    *transport.published.lock().unwrap() = Some(published);
+    let (stop, shutdown) = watch::channel(false);
+    let mut running = tokio::spawn(run_until::<Camera, Recording>(
+        Arc::clone(&transport),
+        json,
+        shutdown,
+    ));
+    first_on_each(&mut publishes, &mut running, &["/res"]).await;
+    let input = transport.subscribed.lock().unwrap()["/joint_state"].clone();
+    let mut reading = lcm_msgs::sensor_msgs::JointState {
+        name: vec!["wrist/optical_joint".into()],
+        position: vec![0.25],
+        ..Default::default()
+    };
+    for (sec, nsec, expected) in [(-1, -250_000_000, (-2, 750_000_000)), (42, 0, (42, 0))] {
+        reading.header.stamp = lcm_msgs::std_msgs::Time { sec, nsec };
+        input.deliver(&reading.encode());
+        let next = first_on_each(&mut publishes, &mut running, &["/tf"]);
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), next)
+            .await
+            .unwrap();
+        let msg = dimos_module::lcm_msgs::tf2_msgs::TFMessage::decode(&sent["/tf"]).unwrap();
+        let stamp = &msg.transforms[0].header.stamp;
+        assert_eq!((stamp.sec, stamp.nsec), expected);
+    }
+    stop.send(true).unwrap();
+    running.await.unwrap().expect("a clean stop");
 }
