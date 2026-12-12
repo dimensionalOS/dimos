@@ -17,7 +17,7 @@ from threading import Event
 
 import pytest
 
-from dimos.core.log_viewer import follow_log
+from dimos.core.log_viewer import follow_log, read_log
 
 
 @pytest.mark.parametrize(
@@ -69,3 +69,55 @@ def test_follow_can_stop_while_reading_history(tmp_path, count, mocker):
     mocker.patch("builtins.open", open_log)
 
     assert list(follow_log(tmp_path / "main.jsonl", stop=stopped.is_set, count=count)) == []
+
+
+@pytest.mark.parametrize("count", [None, 3])
+def test_log_history_spans_rotated_files(tmp_path, count, mocker):
+    path = tmp_path / "main.jsonl"
+    records = [f"{i}\n" for i in range(12)]
+    for i, line in enumerate(reversed(records)):
+        (tmp_path / (f"main.jsonl.{i}" if i else "main.jsonl")).write_text(line)
+    mocker.patch("dimos.core.log_viewer.time.sleep", side_effect=AssertionError("Missing history"))
+    expected = records if count is None else records[-count:]
+    assert read_log(path, count) == expected
+    with closing(follow_log(path, count=count)) as lines:
+        assert [next(lines) for _ in expected] == expected
+
+
+def test_follow_resumes_after_rotation(tmp_path, mocker):
+    path = tmp_path / "main.jsonl"
+    path.write_text("one\n")
+
+    def rotate(_delay):
+        if (tmp_path / "main.jsonl.1").exists():
+            pytest.fail("Follower stayed on the old file")
+        path.rename(tmp_path / "main.jsonl.2")
+        (tmp_path / "main.jsonl.1").write_text("two\n")
+        path.write_text("three\n")
+
+    mocker.patch("dimos.core.log_viewer.time.sleep", side_effect=rotate)
+    with closing(follow_log(path)) as lines:
+        assert [next(lines) for _ in range(3)] == ["one\n", "two\n", "three\n"]
+
+
+@pytest.mark.parametrize("rotate_before", [1, 2])
+@pytest.mark.parametrize("rotations", [1, 2])
+def test_rotation_during_history_reads_each_file_once(tmp_path, mocker, rotate_before, rotations):
+    path = tmp_path / "main.jsonl"
+    first = tmp_path / "main.jsonl.1"
+    second = tmp_path / "main.jsonl.2"
+    path.write_text("same\n")
+    first.write_text("same\n")
+    second.write_text("oldest\n")
+
+    def open_log(name):
+        if str(name) == f"{path}.{rotate_before}":
+            for i in range(rotations):
+                for j in range(2 + i, 0, -1):
+                    (tmp_path / f"main.jsonl.{j}").rename(tmp_path / f"main.jsonl.{j + 1}")
+                path.rename(first)
+                path.write_text("next\n")
+        return open(name)
+
+    mocker.patch("dimos.core.log_viewer.open", side_effect=open_log, create=True)
+    assert read_log(path, count=None) == ["oldest\n", "same\n", "same\n"]
