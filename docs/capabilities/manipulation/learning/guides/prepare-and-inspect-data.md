@@ -5,6 +5,34 @@ MCAP or SQLite payload. This workflow produces a local LeRobot dataset; it does
 not require a running robot. Copy the whole recording directory if conversion
 runs on another machine.
 
+## Can I use this demonstration for training?
+
+Check each saved episode before export. Run these commands on the
+[two example collections](#make-two-example-collections) or substitute your
+own collection directory. Passing just the database skips the schema checks.
+
+```bash skip
+dimos imitation inspect complete --json
+dimos imitation inspect gap --json
+```
+
+Each collection has one saved episode at 30 Hz. The second lacks the fifth
+overhead image. Both commands exit zero. Read `quality[0]` for this episode
+(times rounded to two decimals).
+
+| Collection | `emitted_frames` / `expected_frames` | `max_gaps_ms.overhead` | `valid` |
+| --- | --- | --- | --- |
+| `complete` | 9 / 9 | 33.33 | `true` |
+| `gap` | 8 / 9 | 66.67 | `false` |
+
+For `gap`, `rejection_reasons` reports an overhead rate of 26.25 Hz below the
+28.50 Hz minimum and no aligned sample at 10.133333 s. Check that camera's
+capture before collecting again. An episode left open appears separately in
+`incomplete_episodes`. A missing or empty `quality` list means no assessment.
+
+Only the first example passes the timing checks for [export](#inspect-and-convert).
+Review task success separately.
+
 ## Inspect and convert
 
 After stopping collection, inspect the recording and export its saved episodes:
@@ -65,3 +93,48 @@ semantics, alignment defaults, and export keys, see
 
 Preparation imports recorded message types. Prepare trusted recordings and
 install custom message packages in the conversion environment.
+
+## Make two example collections
+
+In an empty directory, run this in the dimOS developer environment (main
+`389692364c`, Python 3.14). PyPI 0.0.16 also has the inspection command.
+This generates synthetic frames and joint positions without a robot.
+
+```python skip
+from pathlib import Path
+import numpy as np
+from dimos.imitation.collection.episode import EpisodeStatus
+from dimos.imitation.dataprep.schema import FeatureSpec, RecordingSchema, SyncConfig
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.String import String
+
+views = {name: FeatureSpec(stream=name, field="data", dtype="video",
+                           shape=(8, 8, 3), names=["height", "width", "channels"])
+         for name in ("wrist", "overhead")}
+joint = FeatureSpec(stream="measured", field="position", dtype="float32",
+                    shape=(1,), names=["elbow"])
+schema = RecordingSchema(payload="recording.db", observation={**views, "state": joint},
+                         action={"action": joint},
+                         sync=SyncConfig(anchor="wrist", rate_hz=30, tolerance_ms=20))
+
+for folder in (Path("complete"), Path("gap")):
+    folder.mkdir()
+    (folder / "schema.json").write_text(schema.model_dump_json())
+    with SqliteStore(path=str(folder / schema.payload)) as store:
+        status = store.stream("status", String, codec="json")
+        start = EpisodeStatus(ts=10, state="recording", last_event="start",
+                              episodes_saved=0, episodes_discarded=0, task_label="bend")
+        status.append(String(start.to_json()), ts=start.ts)
+        for i in range(9):
+            t = start.ts + i / 30
+            pose = JointState(ts=t, name=["elbow"], position=[i / 10])
+            store.stream("measured", JointState).append(pose, ts=t)
+            image = Image(ts=t, format=ImageFormat.RGB, data=np.full((8, 8, 3), i, np.uint8))
+            store.stream("wrist", Image).append(image, ts=t)
+            if folder.name == "complete" or i != 4:
+                store.stream("overhead", Image).append(image, ts=t)
+        end = start.model_copy(update=dict(ts=t, state="idle", last_event="save", episodes_saved=1))
+        status.append(String(end.to_json()), ts=t)
+```
