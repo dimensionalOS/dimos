@@ -235,8 +235,10 @@ def align_timestamped(
                     # If all secondaries matched, emit result
                     if stakeholder.is_complete():
                         logger.debug(f"Emitting deferred match {stakeholder.ts}")
-                        observer.on_next(stakeholder.get_tuple())
                         remove_stakeholder(stakeholder)
+                        observer.on_next(stakeholder.get_tuple())
+                    else:
+                        secondary_stakeholders[i].discard(stakeholder)
 
         for i, secondary_obs in enumerate(secondary_observables):
             secondary_subs.append(

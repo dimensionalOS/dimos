@@ -443,6 +443,8 @@ def test_timestamp_alignment_multiple_secondaries() -> None:
     # Send first secondary
     sec1_msg1 = SimpleTimestamped(1.01, "sec1_msg1")
     secondary1_subject.on_next(sec1_msg1)
+    # Once matched, this faster stream can advance while the other is still pending.
+    secondary1_subject.on_next(SimpleTimestamped(1.1, "next"))
 
     # Still no results (waiting for secondary2)
     assert len(results) == 0
