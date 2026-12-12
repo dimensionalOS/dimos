@@ -470,17 +470,13 @@ class ManipulationModule(Module):
                         continue
                     ee_pose = self._world_monitor.get_group_ee_pose(group.id, state)
                     if ee_pose is not None and group.tip_link is not None:
-                        ee_tf = Transform.from_pose(group.tip_link, ee_pose)
-                        ee_tf.frame_id = "world"
-                        transforms.append(ee_tf)
+                        transforms.append(Transform.from_pose(group.tip_link, ee_pose))
                 for link_name in config.tf_extra_links:
                     if not state.name:
                         break
                     link_pose = self._world_monitor.get_link_pose(link_name, state)
                     if link_pose is not None:
-                        link_tf = Transform.from_pose(link_name, link_pose)
-                        link_tf.frame_id = "world"
-                        transforms.append(link_tf)
+                        transforms.append(Transform.from_pose(link_name, link_pose))
 
                 # Fixed mounts are valid at the same measurement time as their parent.
                 stamp = state.ts if state.name else time.time()
