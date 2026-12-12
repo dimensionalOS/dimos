@@ -105,6 +105,7 @@ def comparison_row():
         "pd_encoding",
         "joint_limits",
         "velocity_limits",
+        "root_response",
     ],
 )
 def test_changed_reference_or_physics_conditions_cannot_share_a_score(
@@ -123,6 +124,7 @@ def test_changed_reference_or_physics_conditions_cannot_share_a_score(
         "pd_encoding": {"pd_encoding": "bounded_position_velocity_effort_v2"},
         "joint_limits": {"joint_target_limits": "preserve_pd"},
         "velocity_limits": {"velocity_command_bounds": [[-30.0, 30.0]]},
+        "root_response": {"root_loss_response": "latched_joint_hold"},
         "arrival": {
             "config": {
                 "seed": 0,

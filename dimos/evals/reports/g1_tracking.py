@@ -83,6 +83,7 @@ def comparison_conditions(row: dict[str, Any]) -> dict[str, Any]:
             "joint_target_limits",
             "pd_encoding",
             "velocity_command_bounds",
+            "root_loss_response",
         )
     }
     conditions["config"] = {

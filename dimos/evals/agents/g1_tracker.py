@@ -70,6 +70,7 @@ PolicyName = Literal[
     "sonic", "humanoid_gpt", "holosoma_local", "holosoma_global_mocap", "holosoma_global_superodom"
 ]
 ReferenceMode = Literal["dense", "three_point"]
+RootLossResponse = Literal["continue_reference", "latched_joint_hold"]
 
 
 class TrackerSubjectConfig(SubjectConfig):
@@ -82,6 +83,7 @@ class TrackerSubjectConfig(SubjectConfig):
     joint_target_limits: Literal["native", "plant", "preserve_pd"] = "native"
     walk_frame: int | None = Field(default=None, gt=0)
     walk_posture: Literal["bounded", "abrupt_counterfactual"] = "bounded"
+    root_loss_response: RootLossResponse = "continue_reference"
 
 
 def validate_reference_mode(policy: PolicyName, mode: ReferenceMode) -> None:
@@ -204,6 +206,7 @@ class Policy:
     close: Callable[[], None]
     manifest: dict[str, Any]
     prime: Callable[[list[State], list[MotorTargets]], int] | None = None
+    status: Callable[[], dict[str, Any]] | None = None
 
 
 def command_transfer(
@@ -272,8 +275,11 @@ def load_policy(
     *,
     reference_mode: ReferenceMode = "dense",
     start_frame: int = 0,
+    root_loss_response: RootLossResponse = "continue_reference",
 ) -> Policy:
     validate_reference_mode(name, reference_mode)
+    if root_loss_response != "continue_reference" and name != "holosoma_global_superodom":
+        raise ValueError("Root-loss hold requires the SuperOdom pose-validity input")
     motion = env.motion
     if not 0 <= start_frame < len(motion.joints):
         raise ValueError("Policy start must lie within the declared reference")
@@ -293,14 +299,53 @@ def load_policy(
             anchor_pos_w=motion.positions[:, anchor].copy() if variant != "local" else None,
         )
         kinematics = KeypointKinematics() if reference_mode == "three_point" else None
+        held_reference: ReferenceMotion | None = None
+        reference_status: dict[str, Any] = {
+            "phase": "tracking",
+            "root_loss_response": root_loss_response,
+        }
 
         def holosoma_step(frame: int, state: State, root: State) -> MotorTargets:
+            nonlocal held_reference
+            if (
+                root_loss_response == "latched_joint_hold"
+                and not root.root_valid
+                and held_reference is None
+            ):
+                # Evaluator-only candidate: cancel reference progress, retain
+                # checkpoint/action history, and hold measured joints. The
+                # stored translation is only an unused gauge while validity=0.
+                held_reference = ReferenceMotion(
+                    joint_pos=state.q[None].copy(),
+                    joint_vel=np.zeros((1, 29)),
+                    anchor_quat_w=root.quat[None].copy(),
+                    anchor_pos_w=root.position[None].copy(),
+                    fps=50.0,
+                )
+                reference_status.update(phase="root_hold", entered_frame=frame)
+            if held_reference is not None:
+                reference_status.update(
+                    root_pose_used=False, root_measurement_available=root.root_valid
+                )
+                tracker.set_reference(held_reference, 0)
+                return tracker.step(
+                    state.q,
+                    state.dq,
+                    root.quat,
+                    state.gyro,
+                    elapsed_seconds=(frame - start_frame) * 0.02,
+                    root=None,
+                )
             sparse = (
                 motion.three_point(frame, tracker.native.lookahead_offsets)
                 if kinematics is not None
                 else None
             )
             tracker.set_reference(reference, frame, sparse=sparse)
+            reference_status.update(
+                root_pose_used=variant != "local" and root.root_valid,
+                root_measurement_available=root.root_valid,
+            )
             return tracker.step(
                 state.q,
                 state.dq,
@@ -324,7 +369,9 @@ def load_policy(
                 "history": "repeat_first_valid_obs" if variant == "local" else "zero_pad",
                 "reference_velocity": tracker.contract.reference_joint_velocity,
                 "reference_mode": reference_mode,
+                "root_loss_response": root_loss_response,
             },
+            status=lambda: dict(reference_status),
         )
     if name == "humanoid_gpt":
         hgpt_models.setup_models(check=True)
@@ -442,6 +489,10 @@ class TrackerSubject(EvalSubject):
         if not isinstance(environment, TrackingEnvironment):
             raise TypeError("TrackerSubject requires the isolated tracking environment")
         root_error = environment.config.root_error
+        if self.config.root_loss_response != "continue_reference" and (
+            self.config.policy != "holosoma_global_superodom" or root_error.kind != "dropout"
+        ):
+            raise ValueError("Root-loss hold evaluation requires SuperOdom and a declared dropout")
         if root_error.kind != "none":
             if self.config.policy not in ("holosoma_global_mocap", "holosoma_global_superodom"):
                 raise ValueError("Root error cases require a Global checkpoint")
@@ -521,7 +572,12 @@ class TrackerSubject(EvalSubject):
         if not np.isclose(steps * model.opt.timestep, 0.02):
             raise ValueError("Physics timestep must divide the policy interval")
         with ExitStack() as resources:
-            policy = load_policy(self.config.policy, env, reference_mode=self.config.reference_mode)
+            policy = load_policy(
+                self.config.policy,
+                env,
+                reference_mode=self.config.reference_mode,
+                root_loss_response=self.config.root_loss_response,
+            )
             resources.callback(policy.close)
             walker = None
             walk_manifest = None
@@ -560,6 +616,11 @@ class TrackerSubject(EvalSubject):
                 f"matched robot-motion fidelity with {self.config.reference_mode} input; "
                 "not live controls/cameras or tote success"
             )
+            if self.config.root_loss_response != "continue_reference":
+                manifest["track"] = (
+                    "root-loss protective-response experiment; reference progress cancelled; "
+                    "motion-fidelity scores do not establish tracking or runtime recovery"
+                )
             if walker is not None:
                 manifest["track"] = (
                     "HGPT tracking-to-walking physics; fidelity scored only before walking; "
@@ -735,6 +796,7 @@ class TrackerSubject(EvalSubject):
                         arrival_sample,
                         reference_finished=frame >= endpoint.reference_finished_frame,
                     )
+                reference_control = owner.status() if owner.status is not None else {}
                 row = {
                     "frame": frame,
                     "sim_time": float(data.time),
@@ -755,6 +817,10 @@ class TrackerSubject(EvalSubject):
                     "root_input_pose": np.r_[sampled_root.position, sampled_root.quat].tolist(),
                     "root_input_valid": sampled_root.root_valid,
                     "root_error_phase": root_phase,
+                    "reference_control": reference_control,
+                    "root_speed_m_s": float(np.linalg.norm(state.velocity)),
+                    "angular_speed_rad_s": float(np.linalg.norm(state.gyro)),
+                    "joint_speed_rad_s": float(np.max(np.abs(state.dq))),
                     "root_input_velocity": sampled_root.velocity.tolist(),
                     "root_input_position_error_m": float(
                         np.linalg.norm(sampled_root.position - state.position)
@@ -778,7 +844,9 @@ class TrackerSubject(EvalSubject):
                     "active_policy": self.config.handover_to
                     if owner is candidate
                     else self.config.policy,
-                    "reference_mode": "walk"
+                    "reference_mode": "joint_hold"
+                    if reference_control.get("phase") == "root_hold"
+                    else "walk"
                     if walker is not None and frame >= cast("int", self.config.walk_frame)
                     else self.config.reference_mode,
                     "handover": handover if frame == self.config.handover_frame else None,
