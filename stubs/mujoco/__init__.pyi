@@ -14,6 +14,10 @@ class MjModel:
     nu: int
     njnt: int
     qpos0: NDArray[np.float64]
+    light_ambient: NDArray[np.float32]
+    light_diffuse: NDArray[np.float32]
+    light_specular: NDArray[np.float32]
+    mat_emission: NDArray[np.float32]
     keyframe: Callable[[str | int], Any]
     # Mujoco's `MjModel` exposes hundreds of arrays (cam_*, jnt_*,
     # actuator_*, body_*, site_*, tendon_*, wrap_*, sensor_*, opt, …).
@@ -176,9 +180,16 @@ class mjtGeom:
 
 class mjtTexture:
     mjTEXTURE_2D: int
+    mjTEXTURE_SKYBOX: int
+
+class mjtColorSpace:
+    mjCOLORSPACE_AUTO: int
+    mjCOLORSPACE_LINEAR: int
+    mjCOLORSPACE_SRGB: int
 
 class mjtBuiltin:
     mjBUILTIN_CHECKER: int
+    mjBUILTIN_FLAT: int
 
 class mjtTextureRole:
     mjTEXROLE_RGB: int

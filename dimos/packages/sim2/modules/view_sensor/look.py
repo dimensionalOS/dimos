@@ -128,7 +128,10 @@ def merged_light(
     ambient = shade.astype(np.float32) * np.float32(shade_headroom / 255.0)
     added = lit.astype(np.float32) * np.float32(lit_headroom / 255.0) - ambient
     # Below one of `lit`'s 8-bit steps, the difference is its rounding, not light.
-    return ambient + np.where(added > lit_headroom / 255.0, added, np.float32(0.0))
+    merged: NDArray[np.float32] = ambient + np.where(
+        added > lit_headroom / 255.0, added, np.float32(0.0)
+    )
+    return merged
 
 
 def scale_light(model: mujoco.MjModel, factor: float) -> None:
@@ -156,7 +159,9 @@ def pbr_neutral(color: NDArray[np.float32]) -> NDArray[np.float32]:
     """Khronos PBR Neutral on linear RGB (..., 3), as Blender's "Khronos PBR Neutral" view transform."""
     red, green, blue = (color[..., channel] for channel in range(3))
     low = np.minimum(np.minimum(red, green), blue)[..., None]
-    toned = color - np.where(low < 0.08, low - np.float32(6.25) * low * low, np.float32(0.04))
+    toned: NDArray[np.float32] = color - np.where(
+        low < 0.08, low - np.float32(6.25) * low * low, np.float32(0.04)
+    )
     peak = np.maximum(np.maximum(toned[..., 0], toned[..., 1]), toned[..., 2])
     span = np.float32(1.0 - _START_COMPRESSION)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -173,7 +178,10 @@ def pbr_neutral(color: NDArray[np.float32]) -> NDArray[np.float32]:
 
 def srgb_bytes(linear: NDArray[np.float32]) -> NDArray[np.uint8]:
     """Linear light in [0, 1] encoded with the sRGB transfer curve, as 8-bit."""
-    return np.rint(linear_to_srgb(np.clip(linear, 0.0, 1.0)) * 255).astype(np.uint8)
+    encoded: NDArray[np.uint8] = np.rint(linear_to_srgb(np.clip(linear, 0.0, 1.0)) * 255).astype(
+        np.uint8
+    )
+    return encoded
 
 
 _AGX = Path(__file__).parent / "assets" / "agx_base_srgb.npz"
@@ -215,7 +223,7 @@ def _tetrahedral(lut: NDArray[np.float32], point: NDArray[np.float32]) -> NDArra
     high = np.maximum(np.maximum(red, green), blue)
     low = np.minimum(np.minimum(red, green), blue)
     mid = red + green + blue - high - low
-    result = np.take(flat, corner, axis=0) * (1.0 - high)[:, None]
+    result: NDArray[np.float32] = np.take(flat, corner, axis=0) * (1.0 - high)[:, None]
     result += np.take(flat, corner + first, axis=0) * (high - mid)[:, None]
     result += np.take(flat, corner + across - last, axis=0) * (mid - low)[:, None]
     result += np.take(flat, corner + across, axis=0) * low[:, None]
@@ -232,7 +240,8 @@ def agx(color: NDArray[np.float32]) -> NDArray[np.float32]:
     # Rec.1886 to sRGB is one curve per channel, so it is looked up at 16 bits rather than computed per pixel.
     steps = _rec1886_to_srgb()
     index = np.rint(np.clip(encoded, 0.0, 1.0) * np.float32(steps.size - 1)).astype(np.int32)
-    return steps[index]
+    display_srgb: NDArray[np.float32] = steps[index]
+    return display_srgb
 
 
 @functools.cache

@@ -168,7 +168,7 @@ def _is_dome(UsdLux: Any, prim: Any) -> bool:
     return bool(prim.IsA(UsdLux.DomeLight) or prim.IsA(UsdLux.DomeLight_1))
 
 
-def _sky(pxr: Any, stage: Any, prim: Any, radiance: np.ndarray) -> NDArray[np.float32]:
+def _sky(pxr: Any, stage: Any, prim: Any, radiance: NDArray[np.float64]) -> NDArray[np.float32]:
     """The dome's radiance in every direction as MuJoCo skybox faces: its texture times its color, else its color."""
     uniform = np.broadcast_to(radiance.astype(np.float32), (6, 1, 3)).copy()
     asset = _value(prim.GetAttribute("inputs:texture:file"), None)
@@ -219,7 +219,8 @@ def _sky(pxr: Any, stage: Any, prim: Any, radiance: np.ndarray) -> NDArray[np.fl
         cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_REPLICATE,
     )
-    return (sampled * radiance).astype(np.float32)
+    sky: NDArray[np.float32] = (sampled * radiance).astype(np.float32)
+    return sky
 
 
 def linear_to_srgb(light: NDArray[Any]) -> NDArray[Any]:
@@ -237,13 +238,13 @@ def _linear_image(path: Path) -> NDArray[np.float32] | None:
     color = raw[..., None].repeat(3, axis=2) if raw.ndim == 2 else raw[..., 2::-1]
     if np.issubdtype(color.dtype, np.floating):
         return np.ascontiguousarray(color, dtype=np.float32)
-    encoded = color.astype(np.float32) / np.iinfo(color.dtype).max
+    encoded = color.astype(np.float32) / np.iinfo(color.dtype.name).max
     # The sRGB transfer curve IEC 61966-2-1 defines, inverted.
     linear = np.where(encoded <= 0.04045, encoded / 12.92, ((encoded + 0.055) / 1.055) ** 2.4)
     return linear.astype(np.float32)
 
 
-def _sun_irradiance(UsdLux: Any, prim: Any, radiance: np.ndarray) -> np.ndarray:
+def _sun_irradiance(UsdLux: Any, prim: Any, radiance: NDArray[np.float64]) -> NDArray[np.float64]:
     """A DistantLight's irradiance as Blender 5.1 imports and renders it, so a Lambert surface sends back a·E/π."""
     light = UsdLux.DistantLight(prim)
     # Measured in Blender 5.1: strength 4·I; unnormalized, that is the radiance of a disc of half-angle inputs:angle, so times π·sin²(angle).
@@ -253,14 +254,15 @@ def _sun_irradiance(UsdLux: Any, prim: Any, radiance: np.ndarray) -> np.ndarray:
     return 4.0 * radiance * math.pi * math.sin(half_angle) ** 2
 
 
-def _radiance(UsdLux: Any, light: Any) -> np.ndarray:
+def _radiance(UsdLux: Any, light: Any) -> NDArray[np.float64]:
     color = np.array(_value(light.GetColorAttr(), (1.0, 1.0, 1.0)), dtype=float)
     if _value(light.GetEnableColorTemperatureAttr(), False):
         color *= np.array(
             UsdLux.BlackbodyTemperatureAsRgb(_value(light.GetColorTemperatureAttr(), 6500.0))
         )
     intensity = _value(light.GetIntensityAttr(), 1.0)
-    return color * intensity * 2.0 ** _value(light.GetExposureAttr(), 0.0)
+    radiance: NDArray[np.float64] = color * intensity * 2.0 ** _value(light.GetExposureAttr(), 0.0)
+    return radiance
 
 
 def render_settings(stage: Any) -> Any:

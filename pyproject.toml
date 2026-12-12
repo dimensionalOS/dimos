@@ -834,11 +834,6 @@ explicit_package_bases = true
 exclude = "^dimos/models/Detic(/|$)|^dimos/msgs/raw/|^dimos/packages/[^/]+/messages/|.*/test_.|.*/conftest.py*"
 
 [[tool.mypy.overrides]]
-# sim2's renderer uses MuJoCo 4's API (color spaces, skybox textures, light arrays); lint type-checks on Python 3.10, where only MuJoCo 3's stubs install.
-module = ["dimos.packages.sim2.modules.view_sensor.look", "dimos.packages.sim2.modules.view_sensor.lights", "dimos.packages.sim2.modules.view_sensor.view"]
-disable_error_code = ["attr-defined", "no-any-return", "type-var"]
-
-[[tool.mypy.overrides]]
 module = [
     "a750_control",
     "a750_control.*",
