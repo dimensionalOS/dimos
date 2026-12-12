@@ -19,6 +19,7 @@ dimos evals run dimos.evals.suites.mujoco_xarm_policy --agent dimos.evals.agents
 
 The same scene and grader as ``mujoco_xarm_pick``. The instruction is the short task text
 the policy was trained with, not a prompt for an LLM agent, and there is no raw bridge.
+``xarm-sim-policy`` drives ``arm/joint1`` .. ``arm/joint7`` and ``arm/drive_joint``.
 """
 
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
@@ -31,7 +32,7 @@ SUITE: Suite = [
         id="xarm_policy_pick_cylinder",
         inputs="pick up the orange cylinder",
         environment=MujocoEnvironment(
-            blueprint=["xarm-sim"],
+            blueprint=["xarm-sim-policy"],
             ready_streams=("color_image", "coordinator_joint_state"),
             scene=LfsPath("xarm7/scene.xml"),
             tracked_bodies=("orange_cylinder",),
