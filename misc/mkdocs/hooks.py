@@ -33,6 +33,7 @@ from urllib.parse import unquote, urlsplit
 
 from markupsafe import escape
 from mkdocs.config.defaults import MkDocsConfig
+from mkdocs.plugins import event_priority
 from mkdocs.structure.files import Files
 from mkdocs.structure.pages import Page
 from mkdocs.utils import write_file
@@ -206,6 +207,7 @@ def on_config(config):
     return config
 
 
+@event_priority(100)  # Register the generated home page before redirects validates its targets.
 def on_files(files, config):
     """Ship the theme and the readme-as-home without adding files to docs/."""
     from mkdocs.structure.files import File

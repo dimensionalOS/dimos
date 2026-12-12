@@ -113,9 +113,11 @@ plugins:
       skip_classes: [no-lightbox]
   - minify:
       minify_html: true
-  # retired usage/sensor_streams/ guides moved to usage/data_streams/
+  # Retired docs URLs.
   - redirects:
       redirect_maps:
+        introduction.md: index.md
+        capabilities/navigation/relocalization.md: capabilities/navigation/index.md
         usage/sensor_streams/index.md: usage/data_streams/index.md
         usage/sensor_streams/advanced_streams.md: usage/data_streams/advanced_streams.md
         usage/sensor_streams/quality_filter.md: usage/data_streams/quality_filter.md
