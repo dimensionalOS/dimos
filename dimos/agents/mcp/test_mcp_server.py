@@ -16,13 +16,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+from pathlib import Path
 import threading
 from unittest.mock import MagicMock
 
+import pytest
+
 from dimos.agents.capabilities import CapabilityRegistry
-from dimos.agents.mcp.mcp_server import app, handle_request
+from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
 from dimos.agents.skill_result import SkillResult
+from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
 from dimos.core.module import SkillInfo
+from dimos.core.run_registry import RunEntry
 
 
 def _make_rpc_calls(
@@ -38,6 +44,19 @@ def _make_rpc_calls(
             mock_call.return_value = None
         rpc_calls[skill.func_name] = mock_call
     return rpc_calls
+
+
+def test_status_reports_own_run_pid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dimos.core.run_registry.REGISTRY_DIR", tmp_path)
+    monkeypatch.setenv(DIMOS_RUN_ID_ENV, "first")
+    RunEntry("first", os.getppid(), "demo", "now", "logs").save()
+    RunEntry("second", os.getpid(), "other", "later", "logs").save()
+
+    server = McpServer()
+    try:
+        assert json.loads(server.server_status())["pid"] == os.getppid()
+    finally:
+        server.stop()
 
 
 def test_mcp_module_request_flow() -> None:
