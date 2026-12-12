@@ -71,6 +71,7 @@ from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from typing import Concatenate
 
 if sys.platform.startswith("linux"):
     import ctypes
@@ -276,6 +277,20 @@ class NativeModuleConfig(ModuleConfig):
         return args
 
 
+def _require_native_open(
+    fn: Callable[Concatenate[NativeModule, P], R],
+) -> Callable[Concatenate[NativeModule, P], R]:
+    """A stopped RPC server has released its client and cannot be reused."""
+
+    @functools.wraps(fn)
+    def checked(self: NativeModule, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        if self._module_closed and self._serves_rpcs:
+            raise RuntimeError(f"[{self._module_label}] the module has stopped")
+        return fn(self, *args, **kwargs)
+
+    return checked
+
+
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
@@ -287,6 +302,7 @@ def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
     """An RPC the native process serves; the stub's signature is its spec and calling it forwards to the process."""
 
     @functools.wraps(fn)
+    @_require_native_open
     def forward(self: NativeModule, *args: Any, **kwargs: Any) -> Any:
         result, _ = self.rpc.call_sync(f"{self._rpc_address}/{fn.__name__}", (args, kwargs))
         return result
@@ -376,6 +392,7 @@ class NativeModule(Module):
         if self._serves_rpcs:
             self._launch_serving_process()
 
+    @_require_native_open
     def _prepare_native(self, *, force: bool = False) -> None:
         if self._prepared and not force:
             return
@@ -699,12 +716,16 @@ class NativeModule(Module):
             )
             return
 
-        logger.error(
-            "Native process died unexpectedly",
-            module=self._module_label,
-            pid=pid,
-            returncode=rc,
-        )
+        # A registered process handles remote stop itself, bypassing Python's stop().
+        if self._registered and rc == 0:
+            logger.info("Native process exited", module=self._module_label, pid=pid, returncode=rc)
+        else:
+            logger.error(
+                "Native process died unexpectedly",
+                module=self._module_label,
+                pid=pid,
+                returncode=rc,
+            )
         self.stop()
 
     def _start_reader(

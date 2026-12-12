@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from unittest.mock import patch
 
 import pytest
 
@@ -112,9 +113,24 @@ def test_start_runs_the_rust_start_before_returning(counter: Counter) -> None:
 def test_the_stop_rpc_runs_the_rust_stop_and_replies(counter: Counter, stop_marker: Path) -> None:
     counter.add(3)
     # The stop rpc Python's stop() sends: its reply arrives once the Rust stop has run.
-    result, _ = counter.rpc.call_sync("counter/stop", ((), {}))
+    watchdog = counter._watchdog
+    assert watchdog is not None
+    with patch("dimos.core.native_module.logger.error") as error:
+        result, _ = counter.rpc.call_sync("counter/stop", ((), {}))
+        watchdog.join(timeout=counter.config.shutdown_timeout)
+        assert not watchdog.is_alive()
+        error.assert_not_called()
     assert result is None
     assert stop_marker.read_text() == "stopped at 3"
+
+
+def test_a_stopped_counter_rejects_native_calls(counter: Counter) -> None:
+    counter.stop()
+    with pytest.raises(RuntimeError, match="stopped"):
+        counter.add(1)
+    with pytest.raises(RuntimeError, match="stopped"):
+        counter.start()
+    assert counter._process is None
 
 
 def test_a_failing_rust_start_raises_from_start(
