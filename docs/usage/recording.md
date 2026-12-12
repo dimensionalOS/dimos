@@ -84,6 +84,61 @@ fallback. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
+### Check a recording without a robot
+
+Run in an empty directory with dimOS main (`389692364c`, Python 3.14).
+Write the same two IMU readings to SQLite and indexed MCAP. Add a note to
+the MCAP so you can see how a channel without a decoder appears.
+
+```bash skip
+python - <<'PY'
+from mcap.writer import Writer
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.sensor_msgs.Imu import Imu
+
+with SqliteStore(path="imu.db") as db, open("imu.mcap", "xb") as file:
+    writer = Writer(file)
+    writer.start(profile="dimos")
+    imu = writer.register_channel("imu", "lcm", 0,
+        metadata={"dimos.payload_type": "dimos.msgs.sensor_msgs.Imu.Imu"})
+    note = writer.register_channel("note", "text/plain", 0)
+    for t in (1, 2):
+        msg = Imu(ts=float(t))
+        db.stream("imu", Imu).append(msg, ts=msg.ts)
+        ns = t * 10**9
+        writer.add_message(imu, ns, msg.lcm_encode(), ns)
+    writer.add_message(note, ns, b"end", ns)
+    writer.finish()
+PY
+dimos mem summary imu.db
+dimos mem summary imu.mcap
+```
+
+On main, both `imu` rows show `sensor_msgs.Imu`, 2 items and 1.0 Hz.
+The MCAP also has one `note` item marked `bytes (raw: ?)`. It counts toward
+the total but has no sensor type. PyPI 0.0.16 prints a separate MCAP stream
+listing. The SQLite example uses dimOS storage, not a ROS 2 bag.
+
+Replay just the typed stream from each file. Each line should end in
+`[1.0, 2.0]`. These are the saved message timestamps. Counts alone cannot
+tell you whether the publisher dropped messages.
+
+```bash skip
+python - <<'PY'
+from reactivex import operators as ops
+from dimos.memory.cli.dataset import open_store
+from dimos.utils.testing.replay import timed_playback
+
+for path in ("imu.db", "imu.mcap"):
+    with open_store(path) as store:
+        rows = store.stream("imu")
+        replay = timed_playback(lambda: ((row.ts, row.data) for row in rows))
+        print(path, replay.pipe(ops.map(lambda msg: msg.ts), ops.to_list()).run())
+PY
+```
+
+### Inspect a blueprint recording
+
 View contents of the memory by stream:
 ```console
 $ dimos mem summary recordings/<run-id>/memory.db
