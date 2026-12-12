@@ -21,13 +21,16 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.robot.unitree.g1.tote_execution import COUNTER_DURATION, ToteExecution
+from dimos.robot.unitree.g1.manipulation import (
+    COUNTER_DURATION,
+    ObjectObservation,
+    PoseStage,
+    ProgramExecution,
+)
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,
-    ToteObservation,
     ToteProgram,
-    ToteStage,
     tote_stages,
 )
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, SupportPreview, ToteWalk
@@ -97,7 +100,7 @@ def test_walking_phase_requires_lift_and_stops_on_lost_grip(pickup: KeypointPose
     )
     program = ToteProgram(candidate, stages[5:], object_position=tuple(source[0]))
     wrists = KeypointPoses(pickup.positions[4:], pickup.orientations[4:])
-    obs = ToteObservation(0, tuple(source[0]), (5, 6), 4, 0, (1, 0, 0, 0))
+    obs = ObjectObservation(0, tuple(source[0]), (5, 6), 4, 0, (1, 0, 0, 0))
     program.step(0, wrists, settled=True, observation=obs)
     assert program.step(3.6, wrists, settled=True, observation=replace(obs, time=3.6)) is None
     assert program.phase == "lift"
@@ -116,10 +119,10 @@ def test_rigid_correction_uses_object_even_when_wrist_error_is_zero(pickup: Keyp
     candidate = ToteCandidate(feedback=ToteFeedback(), feedback_gain=0.7, max_corrections=2)
     target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
     object_goal = KeypointPoses(np.array([[-0.47, 0.08, 0.80]]), np.array([[1.0, 0, 0, 0]]))
-    stage = ToteStage("carry", target, 1.0, 0, object_goal)
+    stage = PoseStage("carry", target, 1.0, 0, object_goal)
     program = ToteProgram(candidate, (stage,), object_position=(-0.47, 0.08, 0.72))
     wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
-    obs = ToteObservation(
+    obs = ObjectObservation(
         0,
         (-0.49, 0.08, 0.8),
         (10, 10),
@@ -142,10 +145,10 @@ def test_support_in_wrong_place_does_not_open_grippers(pickup: KeypointPoses) ->
     candidate = ToteCandidate(feedback=ToteFeedback())
     target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
     obj = KeypointPoses(np.zeros((1, 3)), np.array([[1.0, 0, 0, 0]]))
-    stages = (ToteStage("place", target, 1.0, 0, obj), ToteStage("release", target, 1.0, 1))
+    stages = (PoseStage("place", target, 1.0, 0, obj), PoseStage("release", target, 1.0, 1))
     program = ToteProgram(candidate, stages, object_position=(0, 0, 0))
     wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
-    obs = ToteObservation(0, (0.04, 0, 0), (9, 9), 9, 0.2, (1, 0, 0, 0))
+    obs = ObjectObservation(0, (0.04, 0, 0), (9, 9), 9, 0.2, (1, 0, 0, 0))
     program.step(0, wrists, settled=True, observation=obs)
     assert program.step(1.6, wrists, settled=True, observation=replace(obs, time=1.6)) is None
     assert program.opening == 0
@@ -167,13 +170,13 @@ def test_predicted_descent_aims_both_wrists_and_preserves_the_physical_goal(
     above = KeypointPoses(target.positions.copy(), target.orientations)
     above.positions[:2, 2] += 0.08
     stages = (
-        ToteStage("carry", above, 1, 0, hover),
-        ToteStage("place", target, 2, 0, destination),
-        ToteStage("release", target, 2, 1),
+        PoseStage("carry", above, 1, 0, hover),
+        PoseStage("place", target, 2, 0, destination),
+        PoseStage("release", target, 2, 1),
     )
     program = ToteProgram(candidate, stages, object_position=(0, 0, 0))
     wrists = KeypointPoses(above.positions[:2], above.orientations[:2])
-    sample = ToteObservation(0, (-0.01, -0.02, 0.08), (18, 16), 0, 0.2, (1.0, 0, 0, 0))
+    sample = ObjectObservation(0, (-0.01, -0.02, 0.08), (18, 16), 0, 0.2, (1.0, 0, 0, 0))
     program.step(0, wrists, settled=True, observation=sample)
     placing = program.step(1.6, wrists, settled=True, observation=replace(sample, time=1.6))
     assert placing is not None and program.phase == "place"
@@ -218,10 +221,10 @@ def test_torso_shares_only_the_bounded_yaw_of_the_grasp_correction(pickup: Keypo
     )
     target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
     obj = KeypointPoses(np.array([[-0.38, 0.0, 0.92]]), np.array([[1.0, 0, 0, 0]]))
-    stage = ToteStage("carry", target, 1, 0, obj)
+    stage = PoseStage("carry", target, 1, 0, obj)
     program = ToteProgram(candidate, (stage,), object_position=tuple(obj.positions[0]))
     wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
-    sample = ToteObservation(
+    sample = ObjectObservation(
         0,
         tuple(obj.positions[0]),
         (16, 18),
@@ -257,10 +260,12 @@ def test_feedback_execution_cancels_and_cannot_restart_without_a_new_program(
     target = KeypointPoses(pickup.positions[[4, 5, 1]], pickup.orientations[[4, 5, 1]])
     candidate = ToteCandidate(walk=ToteWalk(), feedback=ToteFeedback())
     source = (-0.47, 0.08, 0.72)
-    stage = ToteStage("raise", target, 4, 1)
+    stage = PoseStage("raise", target, 4, 1)
     program = ToteProgram(candidate, (stage,), object_position=source)
-    execution = ToteExecution(program, "episode", 10.0, "test", maximum_duration=COUNTER_DURATION)
-    first = ToteObservation(10.0, source, (0, 0), 8.3, 0, (1, 0, 0, 0))
+    execution = ProgramExecution(
+        program, "episode", 10.0, "test", maximum_duration=COUNTER_DURATION
+    )
+    first = ObjectObservation(10.0, source, (0, 0), 8.3, 0, (1, 0, 0, 0))
     execution.observation = first
     assert execution.advance(10, pickup) is not None
     execution.observation = {
@@ -313,7 +318,7 @@ def test_withdraw_both_wrists_only_while_opening_after_counter_contact(
     np.testing.assert_array_equal(settle.target.positions, retract.target.positions)
     program = ToteProgram(candidate, stages[-4:], object_position=tuple(source[0]))
     wrists = KeypointPoses(place.target.positions[:2], place.target.orientations[:2])
-    sample = ToteObservation(0, tuple(destination), (14, 14), 0.0, 0.2, tuple(rotation))
+    sample = ObjectObservation(0, tuple(destination), (14, 14), 0.0, 0.2, tuple(rotation))
     program.step(0, wrists, settled=True, observation=sample)
     assert program.step(2.6, wrists, settled=True, observation=replace(sample, time=2.6)) is None
     assert program.phase == "place" and program.opening == 0
@@ -376,7 +381,7 @@ def test_touchdown_relief_preserves_physical_goal(pickup: KeypointPoses) -> None
     end = np.array([-0.91, 2.56, 0.9125])
     rotation = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
 
-    def stages(walk: ToteWalk) -> tuple[ToteStage, ...]:
+    def stages(walk: ToteWalk) -> tuple[PoseStage, ...]:
         candidate = ToteCandidate(walk=walk, feedback=ToteFeedback(), persistent_feedback=True)
         return tote_stages(
             candidate, pickup, source, end - source.positions[0], destination_orientation=rotation

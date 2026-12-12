@@ -22,8 +22,9 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.tote_actions import ToteActions
-from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT, ToteExecution
+from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.robot.unitree.g1.tote_workspace import SAGE, SAND, Measurement, TaskFrame
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
@@ -126,7 +127,7 @@ def test_hand_choice_waits_for_evidence_and_does_not_open_on_loss() -> None:
     actions.observe(scene(), 1, 100)
     start = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     program = actions.prepare(start, 1)
-    run = ToteExecution(program, "odom", 1, actions.digest)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
     actions.start(Action(verb="pick", target="tote_sand"), run)
     program.index = 5
     program.reference_end = 1.0
@@ -151,7 +152,7 @@ def test_release_verdict_is_latched_before_the_next_observation(gap: bool) -> No
     actions.observe(scene(), 1, 100)
     start = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     program = actions.prepare(start, 1)
-    run = ToteExecution(program, "odom", 1, actions.digest)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
     actions.start(Action(verb="pick", target="tote_sand"), run)
     program.index = 5
     program.waiting = True
@@ -218,7 +219,7 @@ def test_walk_to_mark_rechecks_measured_pose_and_empty_hands(
     neutral.positions[:, 2] -= 0.77
     program = actions.prepare_move(action, start, neutral, 1, 0.25, 1)
     assert program.stages[-1].duration >= 0.32 * 1.875 / 0.25
-    run = ToteExecution(program, "odom", 1, actions.digest)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
     actions.start(action, run)
     run.state = "completed"
     actions.refresh(standing(measured_x))
@@ -270,7 +271,7 @@ def test_second_table_mark_shares_reach_with_torso_and_measures_target() -> None
     actions.candidate = actions.candidate.model_copy(update={"pickup_steps": PickupSteps()})
     actions.observe(scene(), 1, 100)
     program = actions.prepare(standing(), 1)
-    run = ToteExecution(program, "odom", 1, actions.digest)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
     actions.start(Action(verb="pick", target="tote_sand"), run)
     program.index = 5
     program.waiting = True
@@ -326,7 +327,7 @@ def test_placement_samples_are_stable_across_observations_and_resolve_to_the_exa
     actions = ToteActions()
     actions.observe(scene(), 1, 100)
     program = actions.prepare(standing(), 1)
-    run = ToteExecution(program, "odom", 1, actions.digest)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
     actions.start(Action(verb="pick", target="tote_sand"), run)
     program.index = 5
     program.waiting = True
@@ -437,7 +438,7 @@ def test_retreat_after_a_slip_needs_continuous_support_and_never_awards_a_delive
     neutral.positions[:, 2] -= 0.77
     program = actions.prepare_move(choice, start, neutral, 3.47, 0.25, 1)
     assert program.stages[0].name == "open_grip"
-    run = ToteExecution(program, "odom", 3.47, actions.digest)
+    run = ProgramExecution(program, "odom", 3.47, actions.digest)
     actions.start(choice, run)
     run.state = "completed"
     assert actions.station is not None
@@ -462,7 +463,7 @@ def test_step_back_is_a_measured_move_and_an_unsupported_drop_follows_the_object
     assert offer.position == pytest.approx((0.44, 0.08, 0.77))
     program = actions.prepare_move(step, start, neutral, 1, 0.25, 1)
     assert [s.name for s in program.stages] == ["align"]
-    run = ToteExecution(program, "odom", 1, actions.digest)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
     actions.start(step, run)
     run.state = "completed"
     actual = standing(-0.32)
@@ -492,7 +493,7 @@ def test_open_fingers_can_still_press_on_a_rim(event: str) -> None:
     actions.observe(scene(grip=9), 2, 100)
     action = Action(verb="recover", target="table")
     program = actions.prepare_move(action, start, neutral, 2, 0.25, 1)
-    run = ToteExecution(program, "odom", 2, actions.digest)
+    run = ProgramExecution(program, "odom", 2, actions.digest)
     actions.start(action, run)
     wrists = KeypointPoses(start.positions[4:6], start.orientations[4:6])
     program.step(
@@ -625,7 +626,7 @@ def test_same_measured_grasp_at_far_spawn_pins_the_load_and_reverses_the_place_a
     np.testing.assert_allclose(entry.orientations, expected.orientations)
     program = actions.prepare(local, 1)
     assert program.candidate.walk is None
-    run = ToteExecution(program, "odom", 1, actions.digest)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
     actions.start(Action(verb="pick", target="tote_sage"), run)
     rev = actions.revision
     actions.observe(

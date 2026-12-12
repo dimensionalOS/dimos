@@ -56,15 +56,9 @@ from dimos.robot.unitree.g1._test_reference_helpers import (
 )
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ReferenceUpdate
 from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
-from dimos.robot.unitree.g1.tote_program import (
-    ToteCandidate,
-    ToteFeedback,
-    ToteObservation,
-    ToteProgram,
-    ToteReferenceUpdate,
-    ToteStage,
-)
+from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteFeedback, ToteProgram
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.spec.actions import Action
@@ -98,7 +92,7 @@ def test_tote_execution_is_cancelled_at_coordinator_input_boundary(coordinator, 
     clock.return_value += 0.02
     feedback(c, q, stamp=1.02, yaw=np.pi)
     c._tick_loop._tick()
-    assert task.tote_execution.program.phase == "raise"
+    assert task.execution.program.phase == "raise"
     if takeover == "stop":
         c.task_invoke("holosoma", "stop_motion")
     elif takeover == "drive":
@@ -117,7 +111,7 @@ def test_tote_execution_is_cancelled_at_coordinator_input_boundary(coordinator, 
     clock.return_value += 6.0
     feedback(c, q, stamp=7.02, yaw=np.pi)
     c._tick_loop._tick()
-    assert task.tote_execution.program.phase == "raise"
+    assert task.execution.program.phase == "raise"
     assert len(sent) == count + int(takeover != "estop")
 
 
@@ -152,9 +146,9 @@ def test_gripper_heartbeat_does_not_override_program_but_changed_intent_does(coo
     feedback(c, q, stamp=1.02, yaw=np.pi)
     c._tick_loop._tick()
     c.left_gripper_command.transport.publish(Float32(1.0))
-    assert task.tote_execution.state == "running"
+    assert task.execution.state == "running"
     c.left_gripper_command.transport.publish(Float32(0.4))
-    assert task.tote_execution.state == "cancelled"
+    assert task.execution.state == "cancelled"
     assert task.grippers[0].opening == pytest.approx(0.4)
 
 
@@ -1390,9 +1384,9 @@ def test_loaded_steps_preserve_history_and_yield_to_operator(
     goal = KeypointPoses(actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]])
     goal.positions[2, :2] = [-0.91, 2.095]
     walk = ToteWalk()
-    update = ToteReferenceUpdate(goal, walk.duration, walk=walk)
-    assert not task._apply_tote_reference(update, actual, "wrong-frame")
-    assert task._apply_tote_reference(update, actual, "episode")
+    update = ReferenceUpdate(goal, walk.duration, walk=walk)
+    assert not task._apply_program_reference(update, actual, "wrong-frame")
+    assert task._apply_program_reference(update, actual, "episode")
     advance(0.02)
     loaded = reference.call_args.kwargs["sparse"]
     assert loaded.mode == "five_point"
@@ -1438,21 +1432,21 @@ def test_feedback_transfer_uses_current_tick_and_cancels_through_motor_owner(
     assert c._tick_loop is not None
     position = (2.01, 3.0, 0.8)
     pose = task.kinematics.world(q, np.asarray(position), task.current_quat)
-    stage = ToteStage(
+    stage = PoseStage(
         "raise", KeypointPoses(pose.positions[[4, 5, 1]], pose.orientations[[4, 5, 1]]), 4, 1
     )
     candidate = ToteCandidate(walk=ToteWalk(), feedback=ToteFeedback())
     source = (2.55, 3.0, 0.72)
     program = ToteProgram(candidate, (stage,), object_position=source)
     with pytest.raises(ValueError, match="observation frame"):
-        task._begin_tote_program(program, "other", "candidate")
+        task._begin_program(program, "other", "candidate")
     reference = mocker.spy(native, "set_reference")
-    execution = task._begin_tote_program(program, "episode", "candidate")
+    execution = task._begin_program(program, "episode", "candidate")
     with pytest.raises(ValueError, match="already running"):
-        task._begin_tote_program(program, "episode", "other")
+        task._begin_program(program, "episode", "other")
     clock.return_value += 0.02
     feedback(c, q, stamp=clock.return_value, position=position)
-    execution.observation = ToteObservation(
+    execution.observation = ObjectObservation(
         clock.return_value, source, (0, 0), 8.3, 0, (1, 0, 0, 0)
     )
     c._tick_loop._tick()
@@ -1502,7 +1496,7 @@ def test_operator_pick_requires_measured_object_and_yields_to_takeover(
     pick = Action(verb="pick", target="tote_sand")
     with pytest.raises(ValueError, match="Waiting"):
         c.start_action(pick, c.action_context().revision)
-    assert task.tote_execution is None
+    assert task.execution is None
     c.object_contacts.transport.publish(tote_scene())
     ctx = c.action_context()
     assert ctx.offers[0].reason is None

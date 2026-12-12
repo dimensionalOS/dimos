@@ -22,8 +22,9 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
+from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage
 from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT, TASK_ROOT
-from dimos.robot.unitree.g1.tote_program import StageName, ToteObservation, ToteStage
+from dimos.robot.unitree.g1.tote_program import StageName
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import (
     PICKUP_XY,
@@ -129,7 +130,7 @@ class TaskFrame:
 
 @dataclass(frozen=True)
 class Measurement:
-    observation: ToteObservation
+    observation: ObjectObservation
     robot_force: float
     speed: float
     spin: float
@@ -196,7 +197,7 @@ class Measurement:
         low = z - abs(zx) * 0.15 - abs(zy) * 0.10 + min(0.0, zz) * 0.15
         l1, l2, r1, r2 = fingers.values()
         return cls(
-            ToteObservation(
+            ObjectObservation(
                 time=captured_at,
                 object_position=(x, y, z),
                 object_orientation=(qw, qx, qy, qz),
@@ -334,7 +335,7 @@ class Station:
         neutral: KeypointPoses,
         linear_limit: float,
         angular_limit: float,
-    ) -> tuple[ToteStage, ...]:
+    ) -> tuple[PoseStage, ...]:
         """Retreat clear of the rim before lowering the hands alongside the body."""
         rotation = Rotation.from_euler("z", self.heading)
         indices = [4, 5, 1]
@@ -344,7 +345,7 @@ class Station:
                 rotation * Rotation.from_quat(neutral.orientations[indices], scalar_first=True)
             ).as_quat(scalar_first=True),
         )
-        stages: list[ToteStage] = []
+        stages: list[PoseStage] = []
         positions, quats = start.positions.copy(), start.orientations.copy()
 
         def add(name: StageName, target: KeypointPoses) -> None:
@@ -356,7 +357,7 @@ class Station:
                 segment.peak_linear_speed / min(0.22, linear_limit * 0.95),
                 segment.peak_angular_speed / min(0.85, angular_limit * 0.95),
             )
-            stages.append(ToteStage(name, target, seconds, 1))
+            stages.append(PoseStage(name, target, seconds, 1))
             positions[indices] = target.positions
             quats[indices] = target.orientations
 

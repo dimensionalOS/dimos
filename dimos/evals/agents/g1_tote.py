@@ -80,14 +80,12 @@ from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tote_artifact import open_tote_candidate
-from dimos.robot.unitree.g1.tote_execution import ToteExecution
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,
-    ToteObservation,
     ToteProgram,
-    ToteStage,
     placement_from_carry,
     table_stages,
     tote_stages,
@@ -180,7 +178,7 @@ def _trial_stages(
     initial: KeypointPoses,
     source: KeypointPoses,
     settings: dict[str, Any],
-) -> tuple[ToteStage, ...]:
+) -> tuple[PoseStage, ...]:
     if table_fixture(settings) is not None:
         return table_stages(
             candidate, initial, source, np.asarray(settings["destination_position"])
@@ -468,7 +466,7 @@ class ToteSubject(EvalSubject):
         gait_samples: list[GaitSample] = []
         gait_trace = env.store.stream("gait_physics", GaitSample, codec="pickle")
         program: ToteProgram | None = None
-        execution: ToteExecution | None = None
+        execution: ProgramExecution | None = None
         failure: str | None = None
         initial_tote, initial_rotation = data.xpos[tote].copy(), data.xquat[tote].copy()
         if segment is not None:
@@ -600,14 +598,14 @@ class ToteSubject(EvalSubject):
                 coordinator.right_gripper_command.transport.publish(Float32(data=entry))
             else:
                 if execution is None:
-                    execution = task._begin_tote_program(
+                    execution = task._begin_program(
                         program, "episode", manifest["candidate_sha256"]
                     )
                     manifest["execution_id"] = execution.execution_id
                     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
                 if program.candidate.feedback is not None:
                     sample = observer.sample(data, opening=program.opening)
-                    execution.observation = ToteObservation(
+                    execution.observation = ObjectObservation(
                         time=stamp,
                         object_position=tuple(data.xpos[tote]),
                         object_orientation=tuple(data.xquat[tote]),

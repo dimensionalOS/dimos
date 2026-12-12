@@ -18,12 +18,11 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
+from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,
-    ToteObservation,
     ToteProgram,
-    ToteStage,
     placement_from_carry,
     table_stages,
     tote_stages,
@@ -86,8 +85,8 @@ def test_late_feedback_correction_finishes_before_the_next_stage():
     program = ToteProgram(
         candidate,
         (
-            ToteStage("lower", target, 2.0, 1.0),
-            ToteStage("close", target, 2.0, 0.0),
+            PoseStage("lower", target, 2.0, 1.0),
+            PoseStage("close", target, 2.0, 0.0),
         ),
     )
     assert program.step(0.0, observed, settled=False).duration == 2.0
@@ -140,7 +139,7 @@ def feedback_program():
     target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
     program = ToteProgram(
         ToteCandidate(feedback=ToteFeedback()),
-        tuple(ToteStage(name, target, 1.0, 0) for name in ("close", "lift", "carry")),
+        tuple(PoseStage(name, target, 1.0, 0) for name in ("close", "lift", "carry")),
         object_position=(0, 0, 0),
     )
     wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
@@ -148,7 +147,7 @@ def feedback_program():
 
 
 def _observation(now, forces=(2.0, 2.0), clearance=0.1, support=0.0):
-    return ToteObservation(now, (0, 0, 0), forces, support, clearance)
+    return ObjectObservation(now, (0, 0, 0), forces, support, clearance)
 
 
 def test_clock_completion_cannot_advance_without_a_grasp(feedback_program):
@@ -188,7 +187,7 @@ def test_placement_support_can_take_the_load_without_a_false_lost_grasp():
     target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
     program = ToteProgram(
         ToteCandidate(feedback=ToteFeedback()),
-        (ToteStage("place", target, 1.0, 0), ToteStage("release", target, 1.0, 1)),
+        (PoseStage("place", target, 1.0, 0), PoseStage("release", target, 1.0, 1)),
         object_position=(0, 0, 0),
     )
     wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
@@ -208,14 +207,17 @@ def test_displaced_object_requires_a_fresh_plan():
     target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
     program = ToteProgram(
         ToteCandidate(feedback=ToteFeedback()),
-        (ToteStage("lower", target, 2, 1),),
+        (PoseStage("lower", target, 2, 1),),
         object_position=(0, 0, 0),
     )
     wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
     program.step(0, wrists, settled=True, observation=_observation(0))
     with pytest.raises(ValueError, match="Object moved before grasp"):
         program.step(
-            0.1, wrists, settled=True, observation=ToteObservation(0.1, (0.04, 0, 0), (0, 0), 10, 0)
+            0.1,
+            wrists,
+            settled=True,
+            observation=ObjectObservation(0.1, (0.04, 0, 0), (0, 0), 10, 0),
         )
     assert program.phase == "lower"
 
@@ -250,7 +252,7 @@ def test_alignment_checks_an_airborne_load_and_freezes_at_unexpected_support(
             now,
             wrists,
             settled=True,
-            observation=ToteObservation(
+            observation=ObjectObservation(
                 now, (-0.47, -0.045, 0.729), (5, 6), support, clearance, (1, 0, 0, 0)
             ),
         )

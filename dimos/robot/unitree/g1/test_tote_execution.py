@@ -17,17 +17,16 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
+from dimos.robot.unitree.g1.manipulation import PoseProgram, PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tote_execution import (
     TASK_COUNTER,
     TASK_OBJECT,
     TASK_ROOT,
-    ToteExecution,
     prepare_transfer,
 )
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteProgram,
-    ToteStage,
     ToteTransport,
     tote_stages,
 )
@@ -106,9 +105,9 @@ def test_unqualified_task_changes_are_rejected(initial, change, match):
 def execution(initial):
     target = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
     program = ToteProgram(
-        ToteCandidate(), (ToteStage("close", target, 2, 0), ToteStage("lift", target, 3, 0))
+        ToteCandidate(), (PoseStage("close", target, 2, 0), PoseStage("lift", target, 3, 0))
     )
-    return ToteExecution(program, "odom", 10.0, "candidate-digest")
+    return ProgramExecution(program, "odom", 10.0, "candidate-digest")
 
 
 def test_cancel_is_terminal_between_program_segments(execution, initial):
@@ -183,7 +182,7 @@ def test_counter_placement_and_grasp_transform_survive_observation_frame_rotatio
 
 
 def test_counter_duration_is_longer_but_still_bounded(execution, initial):
-    counter = ToteExecution(
+    counter = ProgramExecution(
         execution.program, "odom", 0.0, "candidate-digest", maximum_duration=150.0
     )
     assert counter.advance(61.0, initial) is not None
@@ -191,7 +190,7 @@ def test_counter_duration_is_longer_but_still_bounded(execution, initial):
     assert counter.state == "cancelled"
     assert "wall-time" in counter.reason
     with pytest.raises(ValueError, match="declared task duration"):
-        ToteExecution(
+        ProgramExecution(
             execution.program, "odom", 0.0, "candidate-digest", maximum_duration=float("inf")
         )
 
@@ -205,9 +204,9 @@ def test_unreachable_wrist_reference_cancels_without_raising_or_releasing(initia
         ToteCandidate(
             feedback_stages=("place",), feedback_gain=1.0, max_offset=0.1, max_corrections=1
         ),
-        (ToteStage("place", target, 1.0, 0), ToteStage("release", target, 1.0, 1)),
+        (PoseStage("place", target, 1.0, 0), PoseStage("release", target, 1.0, 1)),
     )
-    execution = ToteExecution(program, "odom", 0.0, "unreachable-reference")
+    execution = ProgramExecution(program, "odom", 0.0, "unreachable-reference")
 
     for tick in range(80):
         execution.advance(tick / 50, initial)
@@ -217,3 +216,28 @@ def test_unreachable_wrist_reference_cancels_without_raising_or_releasing(initia
     assert execution.program.phase == "place"
     assert execution.program.opening == 0
     assert execution.advance(2.0, initial) is None
+
+
+def test_hand_program_timing_and_cancel(initial: KeypointPoses) -> None:
+    target = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
+    stages = (PoseStage("raise", target, 0.3, 0), PoseStage("rest", target, 0.2, 1))
+    program = PoseProgram(stages, settle_seconds=0.1)
+    run = ProgramExecution(program, "episode", 0.0, "test")
+    assert run.advance(0.0, initial)
+    assert program.phase == "raise" and program.opening == 0
+    for now in (0.1, 0.2, 0.3, 0.39):
+        assert run.advance(now, initial) is None
+        assert run.running
+    assert run.advance(0.4, initial)
+    assert program.phase == "rest" and program.opening == 1
+    run.cancel("operator", 0.45)
+    assert run.advance(0.5, initial) is None and run.reason == "operator"
+    assert not program.done
+    assert run.status(0.6)["physical_success"] is None
+
+
+@pytest.mark.parametrize("delay", [-0.1, float("inf"), float("nan")])
+def test_bad_program_settle_time(initial: KeypointPoses, delay: float) -> None:
+    target = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
+    with pytest.raises(ValueError, match="settling time"):
+        PoseProgram((PoseStage("rest", target, 1, 1),), settle_seconds=delay)

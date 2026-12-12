@@ -18,23 +18,13 @@ This changes references only. The coordinator retains arbitration, hardware
 publication and emergency stop. Program completion is not physical success.
 """
 
-from dataclasses import dataclass, field
-from typing import Any, Literal
-import uuid
-
 import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses, finite, quaternion
-from dimos.robot.unitree.g1.tote_program import (
-    ToteCandidate,
-    ToteObservation,
-    ToteProgram,
-    ToteReferenceUpdate,
-    ToteStage,
-    tote_stages,
-)
+from dimos.robot.unitree.g1.manipulation import PoseStage
+from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteProgram, tote_stages
 
 # The qualified task frame and root placement. A different approach is another
 # task to evaluate, not an implicit locomotion plan hidden in this executor.
@@ -42,9 +32,6 @@ TASK_OBJECT = np.array([-0.47, 0.08, 0.72])
 TASK_ROOT = np.array([0.12, 0.08, 0.77])
 MAX_ENTRY_DISTANCE = 0.08
 MAX_ENTRY_ANGLE = 0.15
-MAX_TICK_GAP = 0.15
-MAX_DURATION = 60.0
-COUNTER_DURATION = 150.0
 TASK_COUNTER = np.array([-0.91, 2.56, 0.9125])
 
 
@@ -125,7 +112,7 @@ def prepare_transfer(
     return ToteProgram(
         candidate,
         tuple(
-            ToteStage(
+            PoseStage(
                 stage.name,
                 KeypointPoses(
                     rotation.apply(stage.target.positions) + translation,
@@ -139,84 +126,3 @@ def prepare_transfer(
             for stage in stages
         ),
     )
-
-
-@dataclass
-class ToteExecution:
-    program: ToteProgram
-    frame_id: str
-    started_at: float
-    candidate_sha256: str
-    maximum_duration: float = MAX_DURATION
-    execution_id: str = field(default_factory=lambda: uuid.uuid4().hex)
-    state: Literal["running", "completed", "cancelled"] = "running"
-    reason: str | None = None
-    last_tick: float | None = None
-    last_wrists: KeypointPoses | None = None
-    finished_at: float | None = None
-    observation: ToteObservation | None = field(default=None, init=False)
-    corrected: bool = field(default=False, init=False)
-
-    def __post_init__(self) -> None:
-        if self.maximum_duration not in (MAX_DURATION, COUNTER_DURATION):
-            raise ValueError("Execution requires a declared task duration")
-
-    @property
-    def running(self) -> bool:
-        return self.state == "running"
-
-    def cancel(self, reason: str, now: float) -> None:
-        if self.state == "running":
-            self.state = "cancelled"
-            self.reason = reason
-            self.finished_at = now
-
-    def advance(self, now: float, keypoints: KeypointPoses) -> ToteReferenceUpdate | None:
-        self.corrected = False
-        if self.state != "running":
-            return None
-        if now - self.started_at > self.maximum_duration:
-            self.cancel("Program exceeded its declared wall-time limit", now)
-            return None
-        wrists = KeypointPoses(keypoints.positions[4:6], keypoints.orientations[4:6])
-        settled = False
-        if self.last_tick is not None and self.last_wrists is not None:
-            elapsed = now - self.last_tick
-            if not 0 < elapsed <= MAX_TICK_GAP:
-                self.cancel("Control clock paused or moved backwards", now)
-                return None
-            linear = np.linalg.norm(wrists.positions - self.last_wrists.positions, axis=1) / elapsed
-            angular = (
-                Rotation.from_quat(self.last_wrists.orientations, scalar_first=True).inv()
-                * Rotation.from_quat(wrists.orientations, scalar_first=True)
-            ).magnitude() / elapsed
-            settled = bool(np.all(linear < 0.03) and np.all(angular < 0.1))
-        self.last_tick, self.last_wrists = now, wrists
-        try:
-            update = self.program.step(now, wrists, settled=settled, observation=self.observation)
-            self.corrected = bool(update and update.correction)
-        except ValueError as error:
-            # An infeasible task reference cancels this program. The caller
-            # retains its normal policy hold instead of latching a motor fault.
-            self.cancel(str(error), now)
-            return None
-        if self.program.done:
-            self.state = "completed"
-            self.finished_at = now
-            self.reason = "Reference program finished; physical success requires task observations"
-        return update
-
-    def status(self, now: float) -> dict[str, Any]:
-        return {
-            "execution_id": self.execution_id,
-            "state": self.state,
-            "phase": self.program.phase,
-            "reason": self.reason,
-            "elapsed_s": (self.finished_at if self.finished_at is not None else now)
-            - self.started_at,
-            "frame_id": self.frame_id,
-            "candidate_sha256": self.candidate_sha256,
-            "maximum_duration_s": self.maximum_duration,
-            "opening": self.program.opening,
-            "physical_success": None,
-        }

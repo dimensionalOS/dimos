@@ -27,9 +27,10 @@ from scipy.spatial.transform import Rotation
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.robot.unitree.g1.manipulation import PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
-from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT, ToteExecution
-from dimos.robot.unitree.g1.tote_program import ToteProgram, ToteStage, table_stages, tote_stages
+from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
+from dimos.robot.unitree.g1.tote_program import ToteProgram, table_stages, tote_stages
 from dimos.robot.unitree.g1.tote_workspace import (
     COUNTER_QUAT,
     COUNTER_STAND,
@@ -106,7 +107,7 @@ class ToteActions:
         self.latest: Measurement | None = None
         self.problem: str | None = "Waiting for measured tote contacts"
         self.last_capture = -float("inf")
-        self.execution: ToteExecution | None = None
+        self.execution: ProgramExecution | None = None
         self.current: ActionResult | None = None
         self.state = "ready"
         self.pickup: KeypointPoses | None = None
@@ -518,7 +519,7 @@ class ToteActions:
             raise ValueError("No matching approach in the current workspace")
         self.station = station
         start = measurement.frame.task(previous)
-        before: tuple[ToteStage, ...] = ()
+        before: tuple[PoseStage, ...] = ()
         if action.verb == "recover" and station.counter:
             if reason := self._counter_recovery():
                 raise ValueError(reason)
@@ -528,7 +529,7 @@ class ToteActions:
             previous_target = KeypointPoses(
                 start.positions[[4, 5, 1]], start.orientations[[4, 5, 1]]
             )
-            before = (ToteStage("open_grip", previous_target, 1.0, 1.0),)
+            before = (PoseStage("open_grip", previous_target, 1.0, 1.0),)
             if measurement.robot_force > 0.5:
                 # After the pinch opens a pad can still press on the rim.
                 # Relieve it vertically before any horizontal movement.
@@ -536,7 +537,7 @@ class ToteActions:
                 positions[4:6, 2] += 0.04
                 start = KeypointPoses(positions, start.orientations)
                 raised = KeypointPoses(positions[[4, 5, 1]], previous_target.orientations)
-                before += (ToteStage("clear_rim", raised, 1.2, 1.0),)
+                before += (PoseStage("clear_rim", raised, 1.2, 1.0),)
         return ToteProgram(
             self.candidate,
             (*before, *station.move(start, neutral, linear, angular)),
@@ -571,7 +572,7 @@ class ToteActions:
         program.stop_after = "lift"
         return program
 
-    def start(self, action: Action, execution: ToteExecution) -> ActionResult:
+    def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
         target = self.site.key(action.target)
         if action.verb == "pick" and target != self.site.tote:
             raise ValueError("Select the tote at the current table edge")
@@ -580,6 +581,7 @@ class ToteActions:
         elif (
             execution is not self.execution
             or not execution.running
+            or not isinstance(execution.program, ToteProgram)
             or not execution.program.waiting
         ):
             raise ValueError("No matching verified load is waiting")
