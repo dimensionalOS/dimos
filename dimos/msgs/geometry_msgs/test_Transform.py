@@ -375,7 +375,7 @@ def test_transform_from_ros() -> None:
 def test_transform_from_pose_stamped() -> None:
     """Test converting PoseStamped to Transform"""
     # Create a PoseStamped with position, orientation, timestamp and frame
-    test_time = time.time()
+    test_time = 12.5
     pose_stamped = PoseStamped(
         ts=test_time,
         frame_id="map",
@@ -392,6 +392,9 @@ def test_transform_from_pose_stamped() -> None:
     assert transform.frame_id == pose_stamped.frame_id
     assert transform.ts == pose_stamped.ts
     assert transform.child_frame_id == "robot_base"  # passed as first argument
+
+    assert transform.to_pose().ts == test_time
+    assert transform.to_pose(ts=0.0).ts == 0.0
 
 
 def test_transform_from_pose_variants() -> None:
