@@ -16,28 +16,32 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import re
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 
+if TYPE_CHECKING:
+    from experimental.gateway.state import State
+
 DIMOS_YAML = Path(__file__).resolve().parents[2] / "dimos.yaml"
 # provides' operations and its components sit at these indents; what's generated is rewritten whole each time
-OPERATION = re.compile(r"^      (get|post|put|patch|delete):\s*$")
-INDENT = {"responses": 8, "components": 2}
+INDENT = {"operation": 6, "responses": 8, "components": 2}
+OPERATION = re.compile(rf"^ {{{INDENT['operation']}}}(get|post|put|patch|delete):\s*$")
 
 
 def openapi() -> dict[str, Any]:
     from experimental.gateway.app import create_app
 
     # only its routes are read, so it needs no state
-    return create_app(None, background=False).openapi()  # type: ignore[arg-type]
+    return create_app(cast("State", None), background=False).openapi()
 
 
 def block(key: str, value: Any) -> list[str]:
-    text = yaml.safe_dump({key: value}, sort_keys=False, width=100_000, allow_unicode=True)
+    text = yaml.safe_dump({key: value}, sort_keys=False, width=math.inf, allow_unicode=True)
     # a quoted scalar's blank line is blank with or without its indent, so none keeps trailing spaces
     return [(" " * INDENT[key] + line).rstrip() for line in text.splitlines()]
 
@@ -65,7 +69,11 @@ def generated(text: str, spec: dict[str, Any]) -> str:
     path = method = None
     for line in lines[start + 1 : end]:
         # an operation's block ends at the next line indented as deep as its method or less
-        if method is not None and line.strip() and len(line) - len(line.lstrip()) <= 6:
+        if (
+            method is not None
+            and line.strip()
+            and len(line) - len(line.lstrip()) <= INDENT["operation"]
+        ):
             out.extend(block("responses", spec["paths"][path][method]["responses"]))
             method = None
         if re.match(r"^    /\S*:$", line):
