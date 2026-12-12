@@ -39,9 +39,9 @@ from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import refine_wrist_positions
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
-from dimos.evals.environments.g1_tracking import sha256
 from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalLimits, ArrivalSample
 from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
+from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
 
@@ -206,7 +206,9 @@ class ReachEnvironment(Environment):
             ]
             mujoco.mj_forward(model, data)
         model_path = directory / "plant.mjb"
-        mujoco.mj_saveModel(plant.backend.model, str(model_path))
+        model_sha256 = save_model_snapshot(
+            plant.backend.model, model_path, self.config.output_root / "models"
+        )
         manifest_path = directory / "manifest.json"
         manifest_path.write_text(
             json.dumps(
@@ -217,7 +219,7 @@ class ReachEnvironment(Environment):
                     "scene": "kitchen_living",
                     "plant": "model15",
                     "scene_sha256": plant.scene_sha256,
-                    "plant_sha256": sha256(model_path),
+                    "plant_sha256": model_sha256,
                     "root_measurement_source": "simulator_truth",
                     "object_measurement_source": "simulator_truth_frozen_after_preparation",
                     "control_clock": "explicit simulation time; no wall-clock patching",

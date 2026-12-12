@@ -44,6 +44,7 @@ from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.arrival import ArrivalLimits
 from dimos.evals.environments.lib.g1_plant import apartment_plant, hold_grippers
+from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.types import Outcome, RunningEnvironment
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
@@ -356,7 +357,7 @@ class TrackingEnvironment(Environment):
         )
         mujoco.mj_forward(model, data)
         model_path = directory / "plant.mjb"
-        mujoco.mj_saveModel(model, str(model_path))
+        model_sha256 = save_model_snapshot(model, model_path, self.config.output_root / "models")
         manifest = {
             "track": "dense-reference fidelity; not live controls/cameras or tote success",
             "scene": "kitchen_living",
@@ -367,7 +368,7 @@ class TrackingEnvironment(Environment):
             else "controlled_error_on_simulator_truth; not estimated localization",
             "root_error_scope": "native checkpoint response without coordinator guards; dropout holds last position for sparse FK, keeps current orientation, and marks root invalid; no runtime fallback qualification",
             "scene_sha256": plant.scene_sha256,
-            "plant_sha256": sha256(model_path),
+            "plant_sha256": model_sha256,
             "motion_sha256": sha256(motion.path),
             "motion_url": MOTION_URL if self.config.motion_sha256 == MOTION_SHA256 else None,
             "motion_path": str(motion.path),
