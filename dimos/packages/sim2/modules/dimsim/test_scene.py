@@ -77,3 +77,16 @@ def test_a_body_fixed_to_the_world_stays_fixed_and_a_joint_between_bodies_is_ref
     hinged = fixed.usd.replace("PhysicsFixedJoint", "PhysicsRevoluteJoint")
     with pytest.raises(ValueError, match="no joint between bodies"):
         _bodies(UsdModel.from_layer(hinged))
+
+
+def test_a_body_with_no_mass_weighs_its_volume_at_its_density_or_water_s() -> None:
+    def cube(density: str) -> str:
+        return (
+            '#usda 1.0\n(\n    defaultPrim = "scene"\n    metersPerUnit = 1\n)\ndef Xform "scene" {\n'
+            '    def Cube "box" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {\n'
+            f"        double size = 0.5\n{density}    }}\n}}\n"
+        )
+
+    assert _bodies(UsdModel.from_layer(cube("")))["box"]["mass"] == pytest.approx(125.0)
+    dense = cube("        float physics:density = 2000\n")
+    assert _bodies(UsdModel.from_layer(dense))["box"]["mass"] == pytest.approx(250.0)

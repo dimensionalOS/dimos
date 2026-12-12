@@ -23,7 +23,8 @@ import numpy as np
 
 from dimos.packages.sim2.protocols.names import short_names
 
-_DEFAULT_MASS = 1.0
+# UsdPhysics' default density (water's, kg/m^3), for a body with no mass or density authored.
+_USD_PHYSICS_DEFAULT_DENSITY = 1000.0
 PURPOSES = ["default", "proxy", "render", "guide"]
 
 
@@ -53,7 +54,7 @@ def stage_bodies(
             pose, frames[path] = _pose(pxr, owner)
             bodies[path] = {"name": path, **pose, "geoms": []}
             if rigid is not None:
-                bodies[path]["mass"] = _mass(pxr, rigid)
+                bodies[path]["mass"] = _mass(pxr, stage, rigid, cache)
         geom = _geom(pxr, prim, frames[path], cache, meshes)
         if geom is not None:
             bodies[path]["geoms"].append(geom)
@@ -201,7 +202,8 @@ def _trimesh(pxr: Any, prim: Any, scale: list[float]) -> dict[str, str] | None:
     }
 
 
-def _mass(pxr: Any, prim: Any) -> float:
+def _mass(pxr: Any, stage: Any, prim: Any, cache: Any) -> float:
+    """Its authored mass, else, as UsdPhysics computes it, its density (or the default) times its volume, here its bounding box's."""
     own = pxr.UsdPhysics.MassAPI(prim).GetMassAttr()
     if own and own.HasAuthoredValue() and float(own.Get() or 0.0) > 0:
         return float(own.Get())
@@ -210,7 +212,14 @@ def _mass(pxr: Any, prim: Any) -> float:
         attribute = pxr.UsdPhysics.MassAPI(child).GetMassAttr()
         if attribute and attribute.HasAuthoredValue():
             total += float(attribute.Get() or 0.0)
-    return total if total > 0 else _DEFAULT_MASS
+    if total > 0:
+        return total
+    density_attribute = pxr.UsdPhysics.MassAPI(prim).GetDensityAttr()
+    density = float(density_attribute.Get() or 0.0) if density_attribute else 0.0
+    size = cache.ComputeWorldBound(prim).ComputeAlignedRange().GetSize()
+    meters = pxr.UsdGeom.GetStageMetersPerUnit(stage)
+    volume = float(np.prod([max(float(side), 0.0) * meters for side in size]))
+    return (density if density > 0 else _USD_PHYSICS_DEFAULT_DENSITY) * volume
 
 
 def _xyzw(quat: Any) -> list[float]:
