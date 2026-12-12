@@ -101,7 +101,7 @@ class DroneCameraModule(Module):
 
         if self.tf.transport is not None:
             # Subscribe before the first frame so we retain its preceding transform.
-            _ = self.tfbuffer
+            self._tf = self.tfbuffer
 
         self._running = True
         self._stop_processing.clear()
