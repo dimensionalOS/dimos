@@ -34,3 +34,25 @@ def test_load_cli_dotenv_works_when_the_working_directory_is_gone(
     environment.load_cli_dotenv()
 
     assert os.environ == {}
+
+
+@pytest.mark.parametrize(
+    ("checkout_name", "work_name"), [("G__N_WORKERS", "N_WORKERS"), ("N_WORKERS", "G__N_WORKERS")]
+)
+def test_checkout_setting_wins_across_aliases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checkout_name: str, work_name: str
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (tmp_path / ".env").write_text(f"{checkout_name}=7\n")
+    (work / ".env").write_text(f"{work_name}=3\n")
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(environment, "IS_CHECKOUT", True)
+    monkeypatch.setattr(environment, "DIMOS_PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(os, "environ", {})
+
+    environment.load_cli_dotenv()
+
+    assert os.environ[checkout_name] == "7"
+    assert os.getenv(work_name) is None
+    assert environment.dotenv_keys() == {checkout_name}

@@ -34,8 +34,21 @@ def load_cli_dotenv() -> None:
     loaded = dotenv_keys()
     if IS_CHECKOUT:
         load_dotenv(DIMOS_PROJECT_ROOT / ".env")
+    after_checkout = set(os.environ)
     # A relative path: Path.cwd() raises when the working directory has been deleted.
     load_dotenv(".env")
+
+    # GlobalConfig imports the XDG paths, so both files must be loaded first.
+    from dimos.core.global_config import global_environment_names
+
+    names = global_environment_names()
+    # Keep all spellings within a source, but never shadow a higher-priority alias.
+    for higher, current in ((inherited, after_checkout), (after_checkout, set(os.environ))):
+        fields = {names[key.lower()] for key in higher if key.lower() in names}
+        for key in current - higher:
+            if names.get(key.lower()) in fields:
+                del os.environ[key]
+
     loaded.update(os.environ.keys() - inherited)
     if loaded:
         os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
