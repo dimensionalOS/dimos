@@ -160,6 +160,9 @@ def test_unit_start_refuses_while_a_detached_host_runs(monkeypatch: pytest.Monke
         raise AssertionError("must not start the unit")
 
     assert machine.start(run=run) == "already running (pid 4242)"
+    status = machine.status(run=lambda args: subprocess.CompletedProcess(args, 3, "inactive\n", ""))
+    assert "running (pid 4242)" in status
+    assert f"inactive ({machine.UNIT_NAME})" in status
 
 
 def test_restart_uses_the_unit_when_installed() -> None:

@@ -323,6 +323,10 @@ def restart(run: Run = _systemctl) -> str:
 
 def status(run: Run = _systemctl) -> str:
     if installed():
-        return run(["is-active", UNIT_NAME]).stdout.strip() + f" ({UNIT_NAME})"
+        result = run(["is-active", UNIT_NAME])
+        unit = f"{result.stdout.strip()} ({UNIT_NAME})"
+        if result.returncode and (record := local_host()) is not None:
+            return f"running (pid {record.pid}), {unit}"
+        return unit
     record = local_host()
     return f"running (pid {record.pid})" if record is not None else "not running"
