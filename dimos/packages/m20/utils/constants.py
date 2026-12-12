@@ -26,6 +26,11 @@ def _radians(degrees: list[float]) -> tuple[float, float, float]:
     return (roll, pitch, yaw)
 
 
+def _xyz(values: list[float]) -> tuple[float, float, float]:
+    x, y, z = values
+    return (float(x), float(y), float(z))
+
+
 def _ports(values: list[int]) -> tuple[int, int, int]:
     msop, difop, imu = values
     return (msop, difop, imu)
@@ -39,6 +44,10 @@ CMD_VEL_TIMEOUT_S: float = _YAML["cmd_vel_timeout_s"]
 BASE_FRAME: str = _YAML["base_frame"]
 MAP_FRAME: str = _YAML["map_frame"]
 WORLD_FRAME: str = _YAML["world_frame"]
+FRONT_LIDAR_XYZ_M = _xyz(_YAML["front_lidar_xyz_m"])
+REAR_LIDAR_XYZ_M = _xyz(_YAML["rear_lidar_xyz_m"])
+FRONT_LIDAR_RPY = _radians(_YAML["front_lidar_rpy_deg"])
+REAR_LIDAR_RPY = _radians(_YAML["rear_lidar_rpy_deg"])
 FRONT_LIDAR_GROUP: str = _YAML["front_lidar_group"]
 REAR_LIDAR_GROUP: str = _YAML["rear_lidar_group"]
 FRONT_LIDAR_IP: str = _YAML["front_lidar_ip"]

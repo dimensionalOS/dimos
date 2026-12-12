@@ -29,7 +29,13 @@ from dimos.hardware.sensors.lidar.robosense.module import Airy, AiryConfig
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.packages.m20.blueprints.m20 import m20
-from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, airy_frame, m20_usd, mount_pose
+from dimos.packages.m20.utils.constants import (
+    FRONT_LIDAR_RPY,
+    FRONT_LIDAR_XYZ_M,
+    REAR_LIDAR_RPY,
+    REAR_LIDAR_XYZ_M,
+)
+from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, airy_frame, m20_usd
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
 FRONT, REAR = "front_lidar/airy", "rear_lidar/airy"
@@ -131,10 +137,12 @@ def _in_base(frame: str) -> np.ndarray:
 
 
 def test_mounts() -> None:
-    for mount, outward in [(M20_MOUNTS.front_lidar, 1.0), (M20_MOUNTS.rear_lidar, -1.0)]:
+    for mount, xyz, rpy, outward in [
+        (M20_MOUNTS.front_lidar, FRONT_LIDAR_XYZ_M, FRONT_LIDAR_RPY, 1.0),
+        (M20_MOUNTS.rear_lidar, REAR_LIDAR_XYZ_M, REAR_LIDAR_RPY, -1.0),
+    ]:
         pose = _in_base(mount.frame)
-        xyz, rpy = mount_pose(mount)
-        # the dock detector's mount, as roll, pitch, yaw, is the USD's
+        # the dock detector's mount constants are the USD's
         assert np.allclose(pose[:3, 3], xyz, atol=1e-6)
         rotation = pose[:3, :3]
         assert np.allclose(rotation, _matrix(rpy), atol=1e-6)
