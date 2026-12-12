@@ -52,6 +52,8 @@ class ArmCommandConfig(WebXRTeleopConfig):
 class ArmCommandModule(ArmTeleopModule):
     """Operator command/E-STOP plane for a coordinator-driven arm."""
 
+    worker_group = "hosted-teleop-broker"
+
     config: ArmCommandConfig
 
     coordinator: ControlCoordinator

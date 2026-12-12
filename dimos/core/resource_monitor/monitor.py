@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import os
 import threading
+import time
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from dimos.core.resource import Resource
@@ -31,8 +32,11 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from dimos.core.resource_monitor.logger import ResourceLogger
+    from dimos.core.resource_monitor.wakeup_probe import WakeupStats
 
 logger = setup_logger()
+
+_PROBE_TIMEOUT = 10.0
 
 
 @runtime_checkable
@@ -48,6 +52,12 @@ class WorkerInfo(Protocol):
 
     @property
     def dedicated(self) -> bool: ...
+
+    @property
+    def cpu_requested(self) -> float: ...
+
+    @property
+    def wakeup_stats(self) -> WakeupStats | None: ...
 
 
 @runtime_checkable
@@ -75,6 +85,7 @@ class StatsMonitor(Resource):
         self._coordinator_pid = coordinator_pid or os.getpid()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._stalled_workers: set[int] = set()
 
         if resource_logger is not None:
             self._logger = resource_logger
@@ -111,6 +122,7 @@ class StatsMonitor(Resource):
         coordinator = collect_process_stats(self._coordinator_pid)
 
         worker_stats: list[WorkerStats] = []
+        stalled: set[int] = set()
         for w in self._worker_source.workers:
             pid = w.pid
             if pid is not None:
@@ -118,6 +130,17 @@ class StatsMonitor(Resource):
                 children = collect_children_stats(pid)
                 ps_dict = asdict(ps)
                 ps_dict["cpu_percent"] += sum(c.cpu_percent for c in children)
+                sample = w.wakeup_stats
+                age = time.monotonic() - sample.reported_at if sample else None
+                if ps.alive and age is not None and age >= _PROBE_TIMEOUT:
+                    stalled.add(w.worker_id)
+                    if w.worker_id not in self._stalled_workers:
+                        logger.warning(
+                            "Worker wake-up probe has stopped reporting.",
+                            worker_id=w.worker_id,
+                            modules=w.module_names,
+                            probe_age_s=round(age, 1),
+                        )
                 worker_stats.append(
                     WorkerStats(
                         **ps_dict,
@@ -125,6 +148,10 @@ class StatsMonitor(Resource):
                         modules=w.module_names,
                         dedicated=w.dedicated,
                         children=children,
+                        cpu_requested=w.cpu_requested,
+                        wakeup_p99_ms=sample.p99_ms if sample else None,
+                        wakeup_max_ms=sample.max_ms if sample else None,
+                        probe_age_s=age,
                     )
                 )
             else:
@@ -135,7 +162,9 @@ class StatsMonitor(Resource):
                         worker_id=w.worker_id,
                         modules=w.module_names,
                         dedicated=w.dedicated,
+                        cpu_requested=w.cpu_requested,
                     )
                 )
 
+        self._stalled_workers = stalled
         self._logger.log_stats(coordinator, worker_stats)

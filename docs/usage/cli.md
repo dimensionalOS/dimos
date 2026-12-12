@@ -22,7 +22,7 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
 | `--record-encoding-threads` | INT | unset (Rust uses `4`) | Native encoding workers; valid only with `--record-engine rust` |
 | `--viewer` | `rerun\|none` | `rerun` | Visualization backend |
-| `--n-workers` | INT | `2` | Number of forkserver workers |
+| `--n-workers` | INT | `2` | Number of shared worker processes. `0` sizes the pool from the modules' `cpu_request` |
 | `--transport` | `lcm\|zenoh` | `zenoh` | Transport backend for streams, RPC, and TF. Zenoh is the default on every platform and is pinned to localhost until you pass `--robot-ip` or enable scouting. Set `DIMOS_TRANSPORT` (env var or `.env`) to switch every process at once. Standalone CLIs like `humancli`, `agentspy`, and `dtop` also accept `--transport`. |
 | `--dtop` / `--no-dtop` | bool | `False` | Publish live resource stats for `dtop` |
 | `--robot-model` | TEXT | `None` | Robot model identifier |
@@ -505,6 +505,16 @@ dtop
 ```
 
 Without `--dtop` on the run, the monitor only shows a hint to add it. A stack started with `--transport lcm` needs `dtop --transport lcm`.
+
+Each worker also reports its requested CPU and how promptly a thread in its interpreter can run.
+
+| Field | Meaning |
+|-------|---------|
+| `Req` | Sum of the modules' `cpu_request` values. |
+| `Wake-up delay p99`, `max` | 99th percentile and maximum overshoot of a sleeping thread's timer over the last five seconds. OS scheduling and waiting for the GIL both contribute. |
+| `Probe age` | Seconds since the probe last reported, or since worker creation while the first sample is pending. The delay values describe the last completed window. |
+
+The monitor logs a warning if a live worker's probe falls silent for ten seconds.
 
 ### `dimos rerun-bridge`
 

@@ -58,6 +58,8 @@ class CameraMuxConfig(ModuleConfig):
 class CameraMuxModule(Module):
     """Composite selected camera inputs into one ``mux_image`` for the video track."""
 
+    worker_group = "hosted-teleop-broker"
+
     config: CameraMuxConfig
 
     cam1: In[Image]

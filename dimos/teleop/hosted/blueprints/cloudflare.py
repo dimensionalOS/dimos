@@ -96,7 +96,8 @@ teleop_hosted_go2_transport = (
             ("cmd_vel", Twist): LCMTransport.spec("/hosted/cmd_vel", Twist),
         }
     )
-    .global_config(viewer="none", n_workers=2)  # go2 driver | broker+nav modules
+    # One shared worker, so one CF session. The go2 driver is dedicated and gets its own.
+    .global_config(viewer="none", n_workers=1)
 )
 
 
@@ -143,7 +144,8 @@ teleop_hosted_go2_multicam = (
             ("cmd_vel", Twist): LCMTransport.spec("/hosted/cmd_vel", Twist),
         }
     )
-    .global_config(viewer="none", n_workers=2)  # go2 driver | broker+nav modules
+    # One shared worker, so one CF session. The go2 driver is dedicated and gets its own.
+    .global_config(viewer="none", n_workers=1)
 )
 
 

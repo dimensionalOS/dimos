@@ -168,3 +168,7 @@ class WorkerStats(ProcessStats):
     modules: list[str] = field(default_factory=list)
     dedicated: bool = False
     children: list[ChildProcessStats] = field(default_factory=list)
+    cpu_requested: float = 0.0
+    wakeup_p99_ms: float | None = None
+    wakeup_max_ms: float | None = None
+    probe_age_s: float | None = None

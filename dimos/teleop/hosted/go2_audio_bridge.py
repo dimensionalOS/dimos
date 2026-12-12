@@ -65,6 +65,8 @@ class Go2AudioBridgeConfig(ModuleConfig):
 class Go2AudioBridgeModule(Module):
     """Forward hosted operator audio when the Go2 audio route is enabled."""
 
+    worker_group = "hosted-teleop-broker"
+
     config: Go2AudioBridgeConfig
     go2: GO2ConnectionSpec
     operator_audio: In[AudioEvent]

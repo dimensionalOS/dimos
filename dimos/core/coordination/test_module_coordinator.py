@@ -897,11 +897,84 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
         provider.stop()
 
 
-def test_load_blueprint_auto_scales_empty_pool(dynamic_coordinator) -> None:
-    """A coordinator with 0 initial workers auto-adds workers on load_blueprint."""
-    dynamic_coordinator.load_blueprint(ModuleA.blueprint())
-    assert dynamic_coordinator.get_instance(ModuleA) is not None
+class HalfInterpreterModule(Module):
+    cpu_request = 0.5
+
+
+def _worker_modules(coordinator: ModuleCoordinator) -> list[list[str]]:
+    manager = coordinator._managers["python"]
+    assert isinstance(manager, WorkerManagerPython)
+    return [sorted(worker.module_names) for worker in manager.workers]
+
+
+def test_load_and_unload_start_and_stop_workers_on_demand(dynamic_coordinator, mocker) -> None:
+    mocker.patch("dimos.core.coordination.worker_manager_python.usable_cores", return_value=2)
+    assert _worker_modules(dynamic_coordinator) == []
+
+    dynamic_coordinator.load_module(ModuleA)
     assert dynamic_coordinator.get_instance(ModuleA).data1.transport is not None
+    # ModuleC fits in the room that ModuleA leaves. HalfInterpreterModule does not.
+    dynamic_coordinator.load_module(ModuleC)
+    assert _worker_modules(dynamic_coordinator) == [["ModuleA", "ModuleC"]]
+    dynamic_coordinator.load_module(HalfInterpreterModule)
+    assert _worker_modules(dynamic_coordinator) == [
+        ["ModuleA", "ModuleC"],
+        ["HalfInterpreterModule"],
+    ]
+
+    dynamic_coordinator.unload_module(HalfInterpreterModule)
+    assert _worker_modules(dynamic_coordinator) == [["ModuleA", "ModuleC"]]
+    dynamic_coordinator.unload_module(ModuleA)
+    dynamic_coordinator.unload_module(ModuleC)
+    assert _worker_modules(dynamic_coordinator) == []
+    assert dynamic_coordinator.health_check()
+
+
+@pytest.mark.parametrize("n_workers", [0, 1], ids=["automatic", "manual"])
+def test_n_workers_of_a_loaded_blueprint_is_ignored(n_workers: int) -> None:
+    config = GlobalConfig(n_workers=n_workers, viewer="none")
+    coordinator = ModuleCoordinator(g=config)
+    coordinator.start()
+    try:
+        coordinator.load_blueprint(
+            autoconnect(ModuleA.blueprint(), ModuleC.blueprint()).global_config(n_workers=4)
+        )
+
+        assert config.n_workers == n_workers
+        assert coordinator.get_instance(ModuleA).get_config()["g"]["n_workers"] == n_workers
+        assert _worker_modules(coordinator) == [["ModuleA", "ModuleC"]]
+    finally:
+        coordinator.stop()
+
+
+class BrokerCommand(Module):
+    worker_group = "broker"
+    cpu_request = 0.4
+
+
+class BrokerCamera(Module):
+    worker_group = "broker"
+    cpu_request = 0.4
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_worker_group_shares_one_process_across_loads_and_restarts(
+    dynamic_coordinator, mocker, batch
+):
+    mocker.patch("dimos.core.coordination.worker_manager_python.usable_cores", return_value=3)
+    coordinator = dynamic_coordinator
+    if batch:
+        coordinator.load_blueprint(autoconnect(BrokerCommand.blueprint(), BrokerCamera.blueprint()))
+    else:
+        coordinator.load_module(BrokerCommand)
+        coordinator.load_module(BrokerCamera)
+    assert _worker_modules(coordinator) == [["BrokerCamera", "BrokerCommand"]]
+
+    coordinator.restart_module(BrokerCamera, reload_source=False)
+    assert _worker_modules(coordinator) == [["BrokerCamera", "BrokerCommand"]]
+    with pytest.raises(ValueError, match="would split worker group"):
+        coordinator.restart_module(BrokerCommand)
+    assert _worker_modules(coordinator) == [["BrokerCamera", "BrokerCommand"]]
 
 
 def test_check_requirements_failure(mocker) -> None:
@@ -944,17 +1017,16 @@ def test_dependency_checks_receive_resolved_config_and_skip_disabled_modules(moc
     check_b.assert_not_called()
 
 
-def test_dynamic_load_checks_dependencies_before_adding_workers(
+def test_dynamic_load_checks_dependencies_before_starting_workers(
     dynamic_coordinator, mocker
 ) -> None:
     mocker.patch.object(ModuleA, "check_dependencies", side_effect=ImportError("install extra"))
-    add_workers = mocker.patch.object(WorkerManagerPython, "add_workers")
     transports = mocker.patch("dimos.core.coordination.module_coordinator._materialize_transports")
 
     with pytest.raises(ImportError, match="install extra"):
-        dynamic_coordinator.load_blueprint(ModuleA.blueprint().global_config(n_workers=1))
+        dynamic_coordinator.load_blueprint(ModuleA.blueprint())
 
-    add_workers.assert_not_called()
+    assert _worker_modules(dynamic_coordinator) == []
     transports.assert_not_called()
 
 

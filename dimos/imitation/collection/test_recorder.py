@@ -206,7 +206,9 @@ def test_generated_inputs_survive_forkserver_and_fresh_deployment(
     deployed_recorders,
     tmp_path,
 ):
-    # Workers predate the class; fork inheritance cannot make this pass.
+    # The worker predates the class; fork inheritance cannot make this pass.
+    # Workers start on demand, so a static module starts the one shared worker first.
+    deployed_recorders.append(worker_manager.deploy(_CameraPublisher, global_config, {}))
     assert worker_manager.workers[0].pid is not None
     atom = collect(profile=_profile(3), recording=tmp_path / "worker.mcap").active_blueprints[0]
     first = worker_manager.deploy(

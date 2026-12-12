@@ -48,6 +48,8 @@ class MapCompressConfig(ModuleConfig):
 class MapCompressModule(Module):
     """Costmap (+ odom) → PNG map payloads on ``map_out`` for the operator."""
 
+    worker_group = "hosted-teleop-broker"
+
     config: MapCompressConfig
 
     _MAX_MAP_BYTES = 32 * 1024  # ~50% of CF's observed ~64 KB drop threshold

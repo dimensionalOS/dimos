@@ -615,7 +615,7 @@ module_coordinator.stop()
 ```results
 16:30:00.119 [inf][dination/module_coordinator.py] Building the blueprint
 16:30:00.133 [inf][dination/module_coordinator.py] Starting the modules
-16:30:01.320 [inf][ation/worker_manager_python.py] Worker pool started. n_workers=2
+16:30:01.320 [inf][ation/worker_manager_python.py] Started worker. dedicated=False worker_id=0
 16:30:01.321 [inf][ation/worker_manager_python.py] Shutting down all workers...
 16:30:01.480 [inf][ation/worker_manager_python.py] All workers shut down
 ```

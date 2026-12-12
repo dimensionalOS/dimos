@@ -142,9 +142,38 @@ For this, we use `dimos.core` and dimOS transport protocols.
 
 Defining message exchange protocols and message types also gives us the ability to write models in faster languages.
 
-### Dedicated workers
+### Workers
 
-By default the coordinator assigns modules to worker processes by least-load, so multiple modules share a worker. Heavy modules (robot connections, voxel mappers) should run alone so they don't contend with anything else for CPU or the GIL. Set `dedicated_worker = True` on the class and the coordinator will give that module a worker process to itself.
+Modules run in worker processes, and several modules can share one. A worker is one Python interpreter, so the modules in it take turns on the GIL.
+
+Workers start on demand. A worker starts when a module is placed on it, and it stops when its last module is unloaded.
+
+`n_workers` decides how many shared workers there are:
+
+- A positive number (the default is `2`) is the number of shared workers.
+- `0` sizes the pool from what the modules request.
+
+**CPU requests.** A module says how much of one interpreter it needs with `cpu_request`. This is the time its Python code holds the GIL, as a fraction of one core. Work that releases the GIL (BLAS, OpenCV, a native subprocess) does not count. The default is `0.1`.
+
+```python
+from dimos.core.module import Module
+
+
+class PlannerModule(Module):
+    cpu_request = 0.3
+```
+
+A worker's load is the sum of its modules' requests. New modules are placed largest first, each on the least loaded shared worker.
+
+With `--dtop`, the [resource monitor](/docs/usage/cli.md) shows the total CPU request on each worker and its thread wake-up delays.
+
+With `n_workers=0`, a shared worker takes modules until their requests add up to `0.5`. A module that does not fit starts a new worker. The budget is below `1.0` because requests are averages, and waiting for the GIL gets long well before an interpreter is full. Placement respects CPU affinity and Linux cgroup quotas. At the CPU limit, remaining modules share existing workers and a warning is logged if placement exceeds the budget. Reloading source code needs a fresh interpreter and can take the pool above this limit until a worker empties.
+
+A blueprint loaded into a running coordinator is placed the same way. It fills free room first, and its own `n_workers` is ignored. Running modules are never moved.
+
+Modules that share process-local state can declare the same `worker_group` string. The manager places the group together and sends later members to the same worker. Hosted teleoperation uses this for its broker session.
+
+**Dedicated workers.** Set `dedicated_worker = True` on the class and the module gets a worker process to itself. Use it for heavy modules (robot connections, voxel mappers) and for modules that need their own process for another reason, such as a window. Dedicated workers come on top of `n_workers`.
 
 ```python
 from dimos.core.module import Module
@@ -153,8 +182,6 @@ from dimos.core.module import Module
 class HeavyModule(Module):
     dedicated_worker = True
 ```
-
-If declaring dedicated modules would push the pool past half-dedicated, the coordinator auto-grows it so non-dedicated workers always at least match the dedicated count.
 
 ## Sync input handlers
 
@@ -250,7 +277,7 @@ and pick up the changes without tearing down the whole coordinator. The
 `restart_module` call stops a single deployed module, reloads its source
 via `importlib.reload`, then redeploys it onto a fresh worker process while
 keeping its stream transports and reconnecting any other modules that held
-a reference to it.
+a reference to it. A config-only restart (`reload_source=False`) reuses the original worker if it still hosts other modules. Reload the whole stack to update source for modules sharing a worker group.
 
 ```python skip
 from dimos.core.coordination.module_coordinator import ModuleCoordinator

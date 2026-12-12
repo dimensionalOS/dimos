@@ -77,8 +77,9 @@ The transport blueprints bind `Cloudflare*` transports directly to the streams
 of several small, per-concern modules: `Go2CommandModule` (command / E-STOP /
 drive guard), `CameraMuxModule` (camera → video track), `MapCompressModule`
 (costmap → minimap), and `HostedStatsModule` (telemetry + acks). The
-broker-bound modules run in one worker so they share a single broker session;
-the `GO2Connection` driver runs in a second worker (`n_workers=2`).
+broker-bound modules belong to the same worker group so they share one session
+when launched directly or loaded into a running coordinator. The `GO2Connection` driver is a dedicated module and gets
+a worker of its own.
 
 Enable the glass-to-glass latency benchmark with
 `--latency-stamp=true`.
