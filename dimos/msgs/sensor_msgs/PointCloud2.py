@@ -429,41 +429,10 @@ class PointCloud2(Timestamped):
         """
         import open3d as o3d  # type: ignore[import-untyped]
 
-        points, _ = self.as_numpy()
-
-        if len(points) == 0:
-            return PointCloud2(
-                pointcloud=o3d.geometry.PointCloud(),
-                frame_id=tf.frame_id,
-                ts=self.ts,
-            )
-
-        # Build 4x4 transformation matrix from Transform
-        transform_matrix = tf.to_matrix()
-
-        # Convert points to homogeneous coordinates (N, 4)
-        ones = np.ones((len(points), 1))
-        points_homogeneous = np.hstack([points, ones])
-
-        # Apply transformation: (4, 4) @ (4, N) -> (4, N) -> transpose to (N, 4)
-        transformed_points = (transform_matrix @ points_homogeneous.T).T
-
-        # Extract xyz coordinates (drop homogeneous coordinate)
-        transformed_xyz = transformed_points[:, :3].astype(np.float64)
-
-        # Create new Open3D point cloud
-        new_pcd = o3d.geometry.PointCloud()
-        new_pcd.points = o3d.utility.Vector3dVector(transformed_xyz)
-
-        # Colors are frame-independent, carry them through.
-        if self.pointcloud.has_colors():
-            new_pcd.colors = self.pointcloud.colors
-
-        return PointCloud2(
-            pointcloud=new_pcd,
-            frame_id=tf.frame_id,
-            ts=self.ts,
-        )
+        cloud = self.pointcloud_tensor.clone()
+        if len(self):
+            cloud.transform(o3d.core.Tensor(tf.to_matrix()))
+        return PointCloud2(pointcloud=cloud, frame_id=tf.frame_id, ts=self.ts, seq=self.seq)
 
     def voxel_downsample(self, voxel_size: float = 0.025) -> PointCloud2:
         """Downsample the pointcloud with a voxel grid."""
@@ -1047,47 +1016,18 @@ class PointCloud2(Timestamped):
             # Remove points above 1.5m (e.g., ceiling)
             filtered_pc = pointcloud.filter_by_height(max_height=1.5)
         """
-        import open3d as o3d  # type: ignore[import-untyped]
-
-        # Validate that at least one threshold is provided
         if min_height is None and max_height is None:
             raise ValueError("At least one of min_height or max_height must be specified")
 
-        # Get points as numpy array
-        points, _ = self.as_numpy()
-
-        if len(points) == 0:
-            # Empty pointcloud - return a copy
-            return PointCloud2(
-                pointcloud=o3d.geometry.PointCloud(),
-                frame_id=self.frame_id,
-                ts=self.ts,
-            )
-
-        # Extract z-coordinates (height values) - column index 2
-        heights = points[:, 2]
-
-        # Create boolean mask for filtering based on height thresholds
-        # Start with all True values
-        mask = np.ones(len(points), dtype=bool)
-
-        # Apply minimum height filter if specified
-        if min_height is not None:
-            mask &= heights >= min_height
-
-        # Apply maximum height filter if specified
-        if max_height is not None:
-            mask &= heights <= max_height
-
-        # Apply mask to filter points
-        filtered_points = points[mask]
-
-        # Create new PointCloud2 with filtered points
-        return PointCloud2.from_numpy(
-            points=filtered_points,
-            frame_id=self.frame_id,
-            timestamp=self.ts,
-        )
+        cloud = self.pointcloud_tensor
+        if len(self):
+            heights = cloud.point["positions"][:, 2]
+            low = min_height if min_height is not None else -np.inf
+            high = max_height if max_height is not None else np.inf
+            cloud = cloud.select_by_mask((heights >= low) & (heights <= high))
+        else:
+            cloud = cloud.clone()
+        return PointCloud2(pointcloud=cloud, frame_id=self.frame_id, ts=self.ts, seq=self.seq)
 
     def to_json(
         self,
