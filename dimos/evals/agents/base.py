@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 import os
 from pathlib import Path
 import re
@@ -121,6 +122,11 @@ class EvalSubject(Configurable, ABC):
     def preflight(self, environment: Environment) -> None:
         """Raise if this agent cannot use the environment, before it starts."""
         return None
+
+    def module_env(self) -> Mapping[str, str]:
+        """Settings for ``config.modules`` (``MODULE__FIELD`` variables), passed to the
+        environment's start; empty when the agent adds no modules or keeps their defaults."""
+        return {}
 
     def available_tools(self, environment_tools: tuple[str, ...]) -> tuple[str, ...]:
         """Tools available to this agent; direct model calls have none."""

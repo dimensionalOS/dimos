@@ -20,7 +20,7 @@ stub, and runner environments implement the same lifecycle as real environments.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 import json
 import math
@@ -140,7 +140,13 @@ class FakeEnvironment(Environment):
     def preflight(self, agent: Any) -> None:
         self.calls.append("preflight")
 
-    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+    def start(
+        self,
+        modules: Sequence[str],
+        *,
+        requires_mcp: bool = False,
+        module_env: Mapping[str, str] | None = None,
+    ) -> RunningEnvironment:
         self.calls.append("start")
         return RunningEnvironment(mcp_url="", streams=(), artifacts={"recording": self.path})
 
@@ -763,7 +769,11 @@ def test_runner_gives_the_agent_only_agent_artifacts(tmp_path: Path) -> None:
 
     class WithAnswers(FakeEnvironment):
         def start(
-            self, modules: Sequence[str], *, requires_mcp: bool = False
+            self,
+            modules: Sequence[str],
+            *,
+            requires_mcp: bool = False,
+            module_env: Mapping[str, str] | None = None,
         ) -> RunningEnvironment:
             return RunningEnvironment(
                 mcp_url="", streams=(), artifacts={"recording": self.path, "answers": self.path}
@@ -869,9 +879,12 @@ def test_suites_and_agents_importable() -> None:
         "pi",
         "dimcode",
         "dimos_agent",
+        "policy",
     }
+    # A policy subject has no default checkpoint.
+    required = {"dimos.evals.agents.policy": ["policy_path=unused", 'joint_names=["j0"]']}
     for module_name in agents:
-        assert callable(load_agent(module_name).run), module_name
+        assert callable(load_agent(module_name, required.get(module_name, [])).run), module_name
 
 
 def test_load_agent_is_the_module_plus_set_overrides() -> None:

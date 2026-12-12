@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import contextlib
 import math
 import os
@@ -152,7 +152,13 @@ class LiveEnvironment(Environment):
         modules = self._launch_modules(agent.config.modules, agent.requires_mcp)
         validate_blueprints((*self.config.blueprint, *modules, *self.config.disable))
 
-    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+    def start(
+        self,
+        modules: Sequence[str],
+        *,
+        requires_mcp: bool = False,
+        module_env: Mapping[str, str] | None = None,
+    ) -> RunningEnvironment:
         deadline = time.monotonic() + self.config.launch_timeout_s
         pid = None
         proc = None

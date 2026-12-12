@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -49,7 +49,13 @@ class ImageFile(Environment):
         if not self.config.path.is_file():
             raise FileNotFoundError(f"image does not exist: {self.config.path}")
 
-    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+    def start(
+        self,
+        modules: Sequence[str],
+        *,
+        requires_mcp: bool = False,
+        module_env: Mapping[str, str] | None = None,
+    ) -> RunningEnvironment:
         from dimos.memory.store.memory import MemoryStore
         from dimos.msgs.sensor_msgs.Image import Image
 
