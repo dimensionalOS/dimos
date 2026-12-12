@@ -482,6 +482,7 @@ def test_prepare_uses_the_prebuilt_recorder_and_never_builds(tmp_path, mocker, m
     executable.parent.mkdir(parents=True)
     executable.touch()
     assert rust_cli_recorder.prepare_rust_recorder(build_native=True) == executable
+    mocker.patch.object(RustRecorder, "_launch_serving_process")
     recorder = RustRecorder(g=GlobalConfig(build_native=True))
     try:
         recorder.build()

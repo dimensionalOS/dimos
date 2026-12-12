@@ -1,4 +1,4 @@
-#!/usr/bin/env -S deno run --allow-all --unstable-net
+#!/usr/bin/env -S deno run --allow-all
 
 /**
  * DimSim CLI — 3D simulation + eval runner + dev server.
@@ -126,6 +126,8 @@ Dev:
   --lidar-rate <ms>              LiDAR publish interval in ms (default: 200 = 5 Hz)
   --no-depth                     Disable depth image publishing
   --camera-fov <deg>             Camera FOV in degrees (default: 80)
+  --zenoh-config <json5>         Zenoh session config (default: zenoh's own)
+  --zenoh-key <key>              Key the sim publishes under (default: dimos)
 
 Eval:
   --connect                      Connect to existing bridge (use with dimos)
@@ -145,7 +147,7 @@ const KNOWN_FLAGS = new Set([
   "help", "version",
   "scene", "port", "headless", "render", "channels", "eval", "env",
   "output", "parallel", "connect", "timeout", "workflow",
-  "camera-fov", "image-rate", "lidar-rate", "no-depth",
+  "camera-fov", "image-rate", "lidar-rate", "no-depth", "zenoh-config", "zenoh-key",
 ]);
 
 function parseArgs(args: string[]) {
@@ -172,7 +174,7 @@ async function main() {
   const stop = () => shutdown ??= (async () => {
     try {
       await browsers.close();
-      // The bridge owns long-lived HTTP/LCM sockets and physics timers.
+      // The bridge owns long-lived HTTP/zenoh sockets and physics timers.
       // Once Chromium is reaped, exiting releases those process resources.
       Deno.exit(0);
     } catch (error) {
@@ -261,12 +263,14 @@ async function run(browsers: BrowserLifecycle) {
     console.log(`[dimsim] Dev mode — scene: ${scene}, port: ${port}${headless ? " (headless)" : ""}${channels ? ` (${numChannels} channels)` : ""}`);
     console.log(`[dimsim] Serving from: ${distDir}`);
 
-    // LCM bridge is always active in dev mode (unlike eval --headless which disables it)
-    startBridgeServer({
+    // The zenoh bridge is always active in dev mode (unlike eval --headless which disables it)
+    await startBridgeServer({
       port, distDir, scene, headless, channels,
       sensorRates: Object.keys(sensorRates).length > 0 ? sensorRates : undefined,
       sensorEnable: Object.keys(sensorEnable).length > 0 ? sensorEnable : undefined,
       cameraFov,
+      zenohConfig: opts["zenoh-config"] as string | undefined,
+      zenohKey: opts["zenoh-key"] as string | undefined,
     });
 
     if (headless) {
@@ -275,8 +279,7 @@ async function run(browsers: BrowserLifecycle) {
         console.log(`[dimsim] Launching headless browser with ${numChannels} pages...`);
         const url = `http://localhost:${port}`;
         await launchMultiPage(browsers, { url, numPages: numChannels, render, timeout: 120_000 });
-        await new Promise((r) => setTimeout(r, 3000));
-        console.log(`[dimsim] ${numChannels} headless pages ready. LCM bridge active.`);
+        console.log(`[dimsim] ${numChannels} headless pages ready. Zenoh bridge active.`);
       } else {
         console.log("[dimsim] Launching headless browser...");
         const url = `http://localhost:${port}`;
@@ -286,8 +289,7 @@ async function run(browsers: BrowserLifecycle) {
           Deno.env.get("DIMSIM_HEADLESS_TIMEOUT") || "90000",
         );
         await launchHeadless(browsers, { url, timeout: headlessTimeout, render });
-        await new Promise((r) => setTimeout(r, 3000));
-        console.log("[dimsim] Headless browser ready. LCM bridge active.");
+        console.log("[dimsim] Headless browser ready. Zenoh bridge active.");
       }
     } else {
       console.log(`[dimsim] Open http://localhost:${port} in your browser`);
@@ -395,12 +397,10 @@ async function run(browsers: BrowserLifecycle) {
       const numPages = Math.min(parallel, allWorkflows.length);
       console.log(`[dimsim] Multi-page eval — ${allWorkflows.length} workflows across ${numPages} page(s)`);
 
-      startBridgeServer({ port, distDir, scene, evalOnly: true });
-      await new Promise((r) => setTimeout(r, 500));
+      await startBridgeServer({ port, distDir, scene, evalOnly: true });
 
       const url = `http://localhost:${port}`;
       const instance = await launchMultiPage(browsers, { url, numPages, timeout, render });
-      await new Promise((r) => setTimeout(r, 2000));
 
       const allResults = await runEvalsMultiPage({
         wsUrl, scenesRoot: SCENES_DIR,
@@ -421,14 +421,12 @@ async function run(browsers: BrowserLifecycle) {
 
     // -- Single worker eval (sequential) -----------------------------------
     console.log(`[dimsim] Eval mode — headless: ${headless}, port: ${port}`);
-    startBridgeServer({ port, distDir, scene, evalOnly: headless });
-    await new Promise((r) => setTimeout(r, 500));
+    await startBridgeServer({ port, distDir, scene, evalOnly: headless });
 
     const url = `http://localhost:${port}`;
     if (headless) {
       console.log("[dimsim] Launching headless browser…");
       const instance = await launchHeadless(browsers, { url, timeout, render });
-      await new Promise((r) => setTimeout(r, 3000));
 
       const results = await runEvals({ wsUrl, scenesRoot: SCENES_DIR, filterScene, filterWorkflow });
       if (outputFormat === "junit") console.log(toJunitXml(results));

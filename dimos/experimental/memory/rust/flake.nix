@@ -7,17 +7,68 @@
     flake-utils.url = "github:numtide/flake-utils";
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
+    # The dimos messages its messages! names, and what they include: one pin per file.
+    lcm-builtin_interfaces-Time = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/builtin_interfaces/Time.lcm"; flake = false; };
+    lcm-foxglove_msgs-CompressedVideo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/foxglove_msgs/CompressedVideo.lcm"; flake = false; };
+    lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"; flake = false; };
+    lcm-geometry_msgs-PointStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PointStamped.lcm"; flake = false; };
+    lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"; flake = false; };
+    lcm-geometry_msgs-PoseStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseStamped.lcm"; flake = false; };
+    lcm-geometry_msgs-PoseWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseWithCovariance.lcm"; flake = false; };
+    lcm-geometry_msgs-PoseWithCovarianceStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseWithCovarianceStamped.lcm"; flake = false; };
+    lcm-geometry_msgs-Twist = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Twist.lcm"; flake = false; };
+    lcm-geometry_msgs-TwistStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/TwistStamped.lcm"; flake = false; };
+    lcm-geometry_msgs-TwistWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/TwistWithCovariance.lcm"; flake = false; };
+    lcm-geometry_msgs-TwistWithCovarianceStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/TwistWithCovarianceStamped.lcm"; flake = false; };
+    lcm-geometry_msgs-Wrench = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Wrench.lcm"; flake = false; };
+    lcm-geometry_msgs-WrenchStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/WrenchStamped.lcm"; flake = false; };
+    lcm-nav_msgs-MapMetaData = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/MapMetaData.lcm"; flake = false; };
+    lcm-nav_msgs-OccupancyGrid = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/OccupancyGrid.lcm"; flake = false; };
+    lcm-nav_msgs-Odometry = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/Odometry.lcm"; flake = false; };
+    lcm-nav_msgs-Path = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/Path.lcm"; flake = false; };
+    lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
+    lcm-sensor_msgs-CompressedImage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/CompressedImage.lcm"; flake = false; };
+    lcm-sensor_msgs-Image = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"; flake = false; };
+    lcm-sensor_msgs-Imu = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Imu.lcm"; flake = false; };
+    lcm-sensor_msgs-JointState = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/JointState.lcm"; flake = false; };
+    lcm-sensor_msgs-Joy = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Joy.lcm"; flake = false; };
+    lcm-sensor_msgs-RegionOfInterest = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/RegionOfInterest.lcm"; flake = false; };
+    lcm-std_msgs-String = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/std_msgs/String.lcm"; flake = false; };
+    lcm-vision_msgs-BoundingBox2D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/BoundingBox2D.lcm"; flake = false; };
+    lcm-vision_msgs-BoundingBox3D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/BoundingBox3D.lcm"; flake = false; };
+    lcm-vision_msgs-Detection2D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/Detection2D.lcm"; flake = false; };
+    lcm-vision_msgs-Detection2DArray = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/Detection2DArray.lcm"; flake = false; };
+    lcm-vision_msgs-Detection3D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/Detection3D.lcm"; flake = false; };
+    lcm-vision_msgs-Detection3DArray = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/Detection3DArray.lcm"; flake = false; };
+    lcm-vision_msgs-ObjectHypothesis = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/ObjectHypothesis.lcm"; flake = false; };
+    lcm-vision_msgs-ObjectHypothesisWithPose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/ObjectHypothesisWithPose.lcm"; flake = false; };
+    lcm-vision_msgs-Point2D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/Point2D.lcm"; flake = false; };
+    lcm-vision_msgs-Pose2D = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/vision_msgs/Pose2D.lcm"; flake = false; };
   };
 
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix }:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         name = "dimos-memory-recorder";
 
-        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
+        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
+          let parts = pkgs.lib.splitString "-" input;
+          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        here = "dimos/experimental/memory/rust";
+        # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
+        src = pkgs.runCommand "${name}-src" { } ''
+          mkdir -p $out/${here}
+          cp -r ${own}/. $out/${here} && chmod -R u+w $out
+          ${addMessages "$out/dimos/messages" inputs}
+        '';
+        # messages!' dir points outside the crate's folder, so it builds from the whole src.
+        fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };
 
-        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
+        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; cargoToml = "${here}/Cargo.toml"; };
 
         sysOverrides = {
           libsqlite3-sys = _: {
@@ -39,7 +90,7 @@
                   # stabby-macros writes the builder's core count (NUM_JOBS) into its code; one value makes every machine's copy match.
                   defaultCrateOverrides = cratePkgs.defaultCrateOverrides // sysOverrides // { stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; }; };
                 };
-            in crate: build (crate // pkgs.lib.optionalAttrs
+            in crate: build (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs
               (mode != null && builtins.elem crate.crateName ours)
               ({
                 release = false;
@@ -60,7 +111,7 @@
         packages.default = (buildOf (callWith null)).overrideAttrs (old: {
           postInstall = ''
             ${old.postInstall or ""}
-            ln -s ${src} "$out/recorder-source"
+            ln -s ${own} "$out/recorder-source"
           '';
         });
         packages.${name} = self.packages.${system}.default;

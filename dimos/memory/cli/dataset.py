@@ -38,37 +38,33 @@ class AmbiguousDatasetError(RuntimeError):
     """More than one local recording matches a dataset name."""
 
 
-def open_store(path: str | Path, *, decode_metadata: bool = False) -> Store:
+def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bool = True) -> Store:
     """Open an already-resolved dataset *path*, dispatching on its extension.
 
     ``decode_metadata`` trusts an .mcap channel's ``dimos.payload_type`` (see ``McapStore``).
+    ``read_only`` opens SQLite without creating or changing tables.
     """
     s = str(path)
     if s.endswith(".mcap"):
-        from mcap.reader import make_reader
+        from dimos.memory.store.mcap import McapStore, read_summary
 
-        from dimos.memory.store.mcap import McapStore
-
-        with open(s, "rb") as recording:
-            reader = make_reader(recording)
-            summary = reader.get_summary()
-            channels = list(summary.channels.values()) if summary else []
-            legacy_topics = {
-                channel.topic
-                for channel in channels
-                if (
-                    channel.message_encoding == "cdr"
-                    and (
-                        channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
-                        or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
-                    )
+        summary, _ = read_summary(s)
+        legacy_topics = {
+            channel.topic
+            for channel in summary.channels.values()
+            if (
+                channel.message_encoding == "cdr"
+                and (
+                    channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
+                    or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
                 )
-                or (
-                    channel.message_encoding == "json"
-                    and channel.topic in {"telemetry", "control_log"}
-                    and "dimos.payload_type" not in channel.metadata
-                )
-            }
+            )
+            or (
+                channel.message_encoding == "json"
+                and channel.topic in {"telemetry", "control_log"}
+                and "dimos.payload_type" not in channel.metadata
+            )
+        }
         if legacy_topics:
             # Inject only legacy channels: a mixed file's native channels must
             # still select their own codec from encoding/type metadata.
@@ -86,7 +82,7 @@ def open_store(path: str | Path, *, decode_metadata: bool = False) -> Store:
     if s.endswith(".db"):
         from dimos.memory.store.sqlite import SqliteStore
 
-        return SqliteStore(path=s, must_exist=True)
+        return SqliteStore(path=s, must_exist=True, read_only=read_only)
     raise ValueError(f"unsupported dataset {s!r}: expected a .db or .mcap path")
 
 
