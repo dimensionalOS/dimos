@@ -188,6 +188,21 @@ def test_project_cloud_empty() -> None:
     assert len(world_points) == len(pixels) == 0
 
 
+def test_from_depth_uses_only_the_cropped_pixels() -> None:
+    image = _image()
+    det = Detection2DBBox((10, 10, 30, 30), 1, 0, 0.9, "cup", image.ts, image)
+    data = np.full(image.shape[:2], 2.0, dtype=np.float32)
+    depth = Image(data, format=ImageFormat.DEPTH, ts=image.ts)
+
+    lifted = Detection3DPC.from_depth(det, depth, CAMERA_INFO, Transform.identity(), filters=[])
+    assert lifted is not None
+    assert len(lifted.pointcloud) == 20 * 20
+
+    # A neighbor's depth alone must not create a detection.
+    data[10:30, 10:30] = 0
+    assert Detection3DPC.from_depth(det, depth, CAMERA_INFO, Transform.identity()) is None
+
+
 def test_from_2d_splat() -> None:
     # a mask between cell centers (columns 320 and 325) is hit via the lattice splat
     image = _image()
