@@ -21,6 +21,7 @@ args as JSON to the output file, then waits for SIGTERM.
 
 import argparse
 import json
+from pathlib import Path
 import signal
 import sys
 import time
@@ -36,8 +37,11 @@ parser.add_argument("--die_after", type=float, default=None)
 args, _ = parser.parse_known_args()
 
 if args.output_file:
-    with open(args.output_file, "w") as f:
-        json.dump(sys.argv[1:], f)
+    # The tests stop this process as soon as the output file appears.
+    output = Path(args.output_file)
+    pending = output.with_name(output.name + ".tmp")
+    pending.write_text(json.dumps(sys.argv[1:]))
+    pending.replace(output)
 
 print("my args:", json.dumps(sys.argv[1:]))
 

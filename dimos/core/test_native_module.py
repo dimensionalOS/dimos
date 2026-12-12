@@ -54,6 +54,7 @@ from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.utils.testing.waiting import wait_until
 
 _ECHO = str(Path(__file__).parent / "demos" / "native_echo.py")
 
@@ -180,8 +181,10 @@ def test_manual(dimos_cluster: ModuleCoordinator, args_file: str) -> None:
     native_module.set_transport("pointcloud", LCMTransport("/my/custom/lidar", PointCloud2))
     native_module.set_transport("cmd_vel", LCMTransport("/cmd_vel", Twist))
     native_module.start()
-    time.sleep(1)
-    native_module.stop()
+    try:
+        wait_until(Path(args_file).exists, timeout=5)
+    finally:
+        native_module.stop()
 
     assert read_json_file(args_file) == {
         "cmd_vel": "/cmd_vel#geometry_msgs.Twist",
@@ -276,11 +279,7 @@ def test_autoconnect(args_file: str) -> None:
         # Custom transport was applied
         assert native.pointcloud.transport.topic.topic == transport_topic("/my/custom/lidar")
 
-        # Wait for the native subprocess to write the output file
-        for _ in range(50):
-            if Path(args_file).exists():
-                break
-            time.sleep(_WATCHDOG_POLL_INTERVAL)
+        wait_until(Path(args_file).exists, timeout=5)
     finally:
         coordinator.stop()
 
