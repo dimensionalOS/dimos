@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import Field, model_validator
+from pydantic import model_validator
 
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -69,9 +69,8 @@ class SimCameraConfig(SimSensorConfig):
     # Its body's mass and size (x, y, z: depth, width, height), a RealSense D435's; its housing collides, as a real one would.
     mass_kg: float = 0.072
     size_m: tuple[float, float, float] = (0.025, 0.09, 0.025)
-    # Its USD, built from its mass and size unless given; its images are drawn from fovy, width and height, never from its lens.
-    usd: UsdModel = Field(default=None, validate_default=False)  # type: ignore[assignment]
 
+    # Its USD (the inherited, required usd field) is built from its mass and size unless given; its images are drawn from fovy, width and height, never from its lens.
     @model_validator(mode="before")
     @classmethod
     def _camera_body(cls, data: Any) -> Any:
