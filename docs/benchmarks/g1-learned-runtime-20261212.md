@@ -1,5 +1,10 @@
 # Learned reference runtime screen, 2026-12-12
 
+Historical first screen. The later [operator checks](/docs/benchmarks/g1-operator-20261212.md)
+supersede the default-off state and travel metric below, add physical wrist
+scoring and enable the existing Local/HGPT simulation choices. This record
+retains the original evidence and its limits.
+
 Experimental HGPT and Holosoma-Local task wiring now uses the shared SONIC
 locomotion planner and waist/arm wrist-reference constraints. One asynchronous
 planner job runs outside the motor tick. Tasks retain their native tracker,

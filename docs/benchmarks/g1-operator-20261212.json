@@ -1,0 +1,1588 @@
+{
+  "scope": "serialized synthetic XR in real coordinator/physics; no browser, AVP, network transport or camera rendering",
+  "baseline": "f3af74700a: straight replan every 50 frames; turns every 5",
+  "change": "straight replan every 20 frames, matching the prior dense reference cohort; turns unchanged",
+  "baseline_unchanged_cases": "Local turning and head_turn ran before cadence correction; their scheduling/inputs are unchanged. Retained without an unnecessary rerun.",
+  "rows": [
+    {
+      "case": "g1_operator_holosoma_local_head_turn_seed0",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 0,
+      "metrics": {
+        "scenario": "head_turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 5.910189228598028,
+        "tick_p99_ms": 6.412999371532348,
+        "max_lag_ms": 4.381666891276836,
+        "travel_m": 0.009567970546297388,
+        "turn_rad": -0.01538569333382784,
+        "min_height_m": 0.746829174161489,
+        "wrist_rmse_m": [
+          0.011374687771210062,
+          0.008799553675169861
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1460304325191611,
+          0.15005569091309667
+        ],
+        "left_lift_m": 0.04902797873671212,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "head_independence": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_head_turn_seed0/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-f_e22nf7"
+    },
+    {
+      "case": "g1_operator_holosoma_local_head_turn_seed1",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 1,
+      "metrics": {
+        "scenario": "head_turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 6.040275329723954,
+        "tick_p99_ms": 6.327457933221012,
+        "max_lag_ms": 3.479874925687909,
+        "travel_m": 0.009287114477299905,
+        "turn_rad": -0.015350155295352805,
+        "min_height_m": 0.7468363872165037,
+        "wrist_rmse_m": [
+          0.01137830608344953,
+          0.008782206903363827
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1463990038531957,
+          0.15010781517922064
+        ],
+        "left_lift_m": 0.049046782604874384,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "head_independence": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_head_turn_seed1/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-8pf_d_m5"
+    },
+    {
+      "case": "g1_operator_holosoma_local_head_turn_seed2",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 2,
+      "metrics": {
+        "scenario": "head_turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 6.036739936098456,
+        "tick_p99_ms": 6.269651094917206,
+        "max_lag_ms": 3.468541195616126,
+        "travel_m": 0.009636488476156587,
+        "turn_rad": -0.015431004724776237,
+        "min_height_m": 0.7470070273049502,
+        "wrist_rmse_m": [
+          0.01138262810404886,
+          0.008789628696230326
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.14616726597193888,
+          0.15006434434491886
+        ],
+        "left_lift_m": 0.04904329125850326,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "head_independence": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_head_turn_seed2/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-t8hmjga4"
+    },
+    {
+      "case": "g1_operator_holosoma_local_turn_seed0",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 0,
+      "metrics": {
+        "scenario": "turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 8.418916084337978,
+        "tick_p99_ms": 10.097284433431922,
+        "max_lag_ms": 49.41283282823861,
+        "travel_m": 0.27745714091787826,
+        "turn_rad": 0.1755604455449276,
+        "min_height_m": 0.746829174161489,
+        "wrist_rmse_m": [
+          0.011421943998382422,
+          0.01034679887107069
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1668486644430363,
+          0.15120783495795098
+        ],
+        "left_lift_m": 0.0469717624647132,
+        "paused_frames": [
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true,
+          "turn": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_turn_seed0/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-3mga0pql"
+    },
+    {
+      "case": "g1_operator_holosoma_local_turn_seed1",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 1,
+      "metrics": {
+        "scenario": "turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 7.449877716135234,
+        "tick_p99_ms": 7.976690037176012,
+        "max_lag_ms": 3.525000298395753,
+        "travel_m": 0.2646049015608282,
+        "turn_rad": 0.20315526374368326,
+        "min_height_m": 0.7468363872165037,
+        "wrist_rmse_m": [
+          0.011869998137968211,
+          0.010053124751869258
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1684240065859238,
+          0.1459110493833663
+        ],
+        "left_lift_m": 0.047687057941756344,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true,
+          "turn": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_turn_seed1/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-h62ru4gk"
+    },
+    {
+      "case": "g1_operator_holosoma_local_turn_seed2",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 2,
+      "metrics": {
+        "scenario": "turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 6.712819018866865,
+        "tick_p99_ms": 7.178121353499589,
+        "max_lag_ms": 4.028166877105832,
+        "travel_m": 0.27378842537235587,
+        "turn_rad": 0.17481605463427377,
+        "min_height_m": 0.7470070273049502,
+        "wrist_rmse_m": [
+          0.011353086222709996,
+          0.010417024681966857
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1668494403865007,
+          0.1512445303866121
+        ],
+        "left_lift_m": 0.046925073402883946,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true,
+          "turn": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_turn_seed2/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-bpegorha"
+    },
+    {
+      "case": "g1_operator_holosoma_local_walk_seed0",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 0,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 6.173083989415318,
+        "tick_p99_ms": 7.4775295588187864,
+        "max_lag_ms": 7.137666922062635,
+        "travel_m": 0.0489777536268615,
+        "turn_rad": -0.03691438913158281,
+        "min_height_m": 0.746829174161489,
+        "wrist_rmse_m": [
+          0.013303239438737732,
+          0.011115013591650132
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.16756251427914104,
+          0.17035365149953277
+        ],
+        "left_lift_m": 0.05052575402954147,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": false
+        },
+        "passed": false
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_walk_seed0/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-rkqws2gy"
+    },
+    {
+      "case": "g1_operator_holosoma_local_walk_seed1",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 1,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 6.094554287847129,
+        "tick_p99_ms": 6.900377571582793,
+        "max_lag_ms": 4.269958008080721,
+        "travel_m": 0.035937812223813016,
+        "turn_rad": -0.0040574715482605515,
+        "min_height_m": 0.7468363872165037,
+        "wrist_rmse_m": [
+          0.013331430508550193,
+          0.011091166496144916
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.16700828740896764,
+          0.16698729601030193
+        ],
+        "left_lift_m": 0.05055397849782483,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": false
+        },
+        "passed": false
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_walk_seed1/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-ast0tavk"
+    },
+    {
+      "case": "g1_operator_holosoma_local_walk_seed2",
+      "run": "run-20261212-091647-065k940i",
+      "phase": "baseline_50_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 2,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 6.1474214657209805,
+        "tick_p99_ms": 6.929853355977682,
+        "max_lag_ms": 3.520374884828925,
+        "travel_m": 0.07430968345960491,
+        "turn_rad": -0.02331120360420742,
+        "min_height_m": 0.7470070273049502,
+        "wrist_rmse_m": [
+          0.013234126105423478,
+          0.0106576926527416
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1694764704519824,
+          0.16870743324411971
+        ],
+        "left_lift_m": 0.05041876777778029,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": false
+        },
+        "passed": false
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091647-065k940i/g1_operator_holosoma_local_walk_seed2/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-ygilw7xl"
+    },
+    {
+      "case": "g1_operator_holosoma_local_walk_seed0",
+      "run": "run-20261212-091905-2mkh16s2",
+      "phase": "candidate_20_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 0,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 7.187337183859199,
+        "tick_p99_ms": 7.547417783644049,
+        "max_lag_ms": 9.284166852012277,
+        "travel_m": 0.2436230073358178,
+        "turn_rad": -0.02901407980776343,
+        "min_height_m": 0.746829174161489,
+        "wrist_rmse_m": [
+          0.012479937668089096,
+          0.00891640093777469
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.16805536278807165,
+          0.16542794536195443
+        ],
+        "left_lift_m": 0.04987296486845785,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091905-2mkh16s2/g1_operator_holosoma_local_walk_seed0/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-b_ubqbjj"
+    },
+    {
+      "case": "g1_operator_holosoma_local_walk_seed1",
+      "run": "run-20261212-091946-38e9644n",
+      "phase": "candidate_20_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 1,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 7.1975791128352276,
+        "tick_p99_ms": 7.89472518255934,
+        "max_lag_ms": 4.307291936129332,
+        "travel_m": 0.22510023439267188,
+        "turn_rad": -0.07379456029105082,
+        "min_height_m": 0.7468363872165037,
+        "wrist_rmse_m": [
+          0.01277323498517985,
+          0.008903033873799293
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.17335875243918816,
+          0.16270829255957645
+        ],
+        "left_lift_m": 0.05033211116777323,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091946-38e9644n/g1_operator_holosoma_local_walk_seed1/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-41juiqqj"
+    },
+    {
+      "case": "g1_operator_holosoma_local_walk_seed2",
+      "run": "run-20261212-091946-38e9644n",
+      "phase": "candidate_20_frames",
+      "policy": "holosoma_local",
+      "plant_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "scene_sha256": "f86f34e07092e04ae7a6776ab6ba4ea6226801cbb69afcf6422f1c6282ee5dc0",
+      "seed": 2,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 9.521070902701464,
+        "tick_p99_ms": 11.053963135927914,
+        "max_lag_ms": 3.513084026053548,
+        "travel_m": 0.23604921178017962,
+        "turn_rad": -0.08092607679839028,
+        "min_height_m": 0.7470070273049502,
+        "wrist_rmse_m": [
+          0.012319422959674625,
+          0.009263790449866142
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.17219263664312054,
+          0.1643230085988724
+        ],
+        "left_lift_m": 0.04961806861081626,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-091946-38e9644n/g1_operator_holosoma_local_walk_seed2/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-6vka118z"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_head_turn_seed0",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 0,
+      "metrics": {
+        "scenario": "head_turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 4.840961925219744,
+        "tick_p99_ms": 5.171107393689452,
+        "max_lag_ms": 3.7868330255150795,
+        "travel_m": 0.006514422598435638,
+        "turn_rad": 0.008930864494498432,
+        "min_height_m": 0.7646643919372051,
+        "wrist_rmse_m": [
+          0.027988434175030875,
+          0.01155185896192414
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1472047964673506,
+          0.04822200762734631
+        ],
+        "left_lift_m": 0.038312528157717005,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "head_independence": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_head_turn_seed0/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-c2a6uc1z"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_head_turn_seed1",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 1,
+      "metrics": {
+        "scenario": "head_turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 4.342963069211692,
+        "tick_p99_ms": 4.702504433225838,
+        "max_lag_ms": 3.10345902107656,
+        "travel_m": 0.006781907529678223,
+        "turn_rad": 0.009390156498868141,
+        "min_height_m": 0.7645151218137912,
+        "wrist_rmse_m": [
+          0.028102095239707324,
+          0.011427403936536976
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.14724219896417037,
+          0.04840183844241405
+        ],
+        "left_lift_m": 0.038438518413330035,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "head_independence": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_head_turn_seed1/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-i3s2o980"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_head_turn_seed2",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 2,
+      "metrics": {
+        "scenario": "head_turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 4.5885080471634865,
+        "tick_p99_ms": 4.766675503924489,
+        "max_lag_ms": 3.222750034183264,
+        "travel_m": 0.007020553208063614,
+        "turn_rad": 0.008398345022279333,
+        "min_height_m": 0.7645674459730962,
+        "wrist_rmse_m": [
+          0.02803222540480377,
+          0.011514721201201871
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.1471722011261293,
+          0.04853525733789723
+        ],
+        "left_lift_m": 0.03842850130831155,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "head_independence": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_head_turn_seed2/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-z1k92mp2"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_turn_seed0",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 0,
+      "metrics": {
+        "scenario": "turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 5.527906178031116,
+        "tick_p99_ms": 6.040603604633358,
+        "max_lag_ms": 4.272999940440059,
+        "travel_m": 0.16254074538141927,
+        "turn_rad": 0.26390422517501044,
+        "min_height_m": 0.7646643919372051,
+        "wrist_rmse_m": [
+          0.01868001099810908,
+          0.028810634597457814
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.050180367414144826,
+          0.1453388435123487
+        ],
+        "left_lift_m": 0.03019328162898082,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true,
+          "turn": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_turn_seed0/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-cx8gjfp8"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_turn_seed1",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 1,
+      "metrics": {
+        "scenario": "turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 5.73842676822096,
+        "tick_p99_ms": 6.210675020702182,
+        "max_lag_ms": 35.68320791237056,
+        "travel_m": 0.15737031636154955,
+        "turn_rad": 0.2773359249421241,
+        "min_height_m": 0.7645151218137912,
+        "wrist_rmse_m": [
+          0.018920485849099056,
+          0.028465365221191797
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.05282846935876021,
+          0.14611565197593887
+        ],
+        "left_lift_m": 0.03096274847741421,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true,
+          "turn": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_turn_seed1/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-khrhv9p3"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_turn_seed2",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 2,
+      "metrics": {
+        "scenario": "turn",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 5.774099507834762,
+        "tick_p99_ms": 6.4166494039818645,
+        "max_lag_ms": 3.995042061433196,
+        "travel_m": 0.1572549494653437,
+        "turn_rad": 0.2776644276198852,
+        "min_height_m": 0.7645674459730962,
+        "wrist_rmse_m": [
+          0.018992117186870862,
+          0.028400338563360192
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.05262580478117354,
+          0.14620251845225357
+        ],
+        "left_lift_m": 0.030852256360801748,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true,
+          "turn": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_turn_seed2/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-38lg32bs"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_walk_seed0",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 0,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 5.708074849098921,
+        "tick_p99_ms": 7.033993264194572,
+        "max_lag_ms": 2.8601670637726784,
+        "travel_m": 0.1150603449123387,
+        "turn_rad": -0.025229314802627866,
+        "min_height_m": 0.7646643919372051,
+        "wrist_rmse_m": [
+          0.022082720248972332,
+          0.02238041003306623
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.11290382283285876,
+          0.13361377882785735
+        ],
+        "left_lift_m": 0.025569525139249066,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_walk_seed0/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-mm7hmuhu"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_walk_seed1",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 1,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 5.099656537640839,
+        "tick_p99_ms": 5.838604252785443,
+        "max_lag_ms": 4.082957981154323,
+        "travel_m": 0.10375543897256612,
+        "turn_rad": -0.027875355225728954,
+        "min_height_m": 0.7645151218137912,
+        "wrist_rmse_m": [
+          0.02189909586035534,
+          0.021881000536496113
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.11510626606882784,
+          0.13017493657855075
+        ],
+        "left_lift_m": 0.025304842150162092,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_walk_seed1/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-n7wpw9mf"
+    },
+    {
+      "case": "g1_operator_humanoid_gpt_walk_seed2",
+      "run": "run-20261212-092039-udc46ky_",
+      "phase": "candidate_20_frames",
+      "policy": "humanoid_gpt",
+      "plant_sha256": "99ff740f2fab8a54cd9363435d5190aa26c4d7e99d073311b858d50b0df0f10d",
+      "scene_sha256": "2916fb94f9a0c89443c2fabdcf1ab4f29f50f2fa8f9aa3c0c0f39d78cc4fa027",
+      "seed": 2,
+      "metrics": {
+        "scenario": "walk",
+        "frames": 240,
+        "failure": null,
+        "activated": true,
+        "estop_stopped_output": true,
+        "limits": {
+          "pelvis_min_m": 0.45,
+          "speed_max_rad_s": 35.0,
+          "tick_p99_max_ms": 20.0,
+          "travel_min_m": 0.1,
+          "turn_min_rad": 0.1,
+          "wrist_rmse_max_m": 0.05,
+          "wrist_orientation_rmse_max_rad": 0.25,
+          "left_lift_min_m": 0.02,
+          "uncommanded_turn_max_rad": 0.05
+        },
+        "tick_p95_ms": 5.526359879877418,
+        "tick_p99_ms": 6.172065855935215,
+        "max_lag_ms": 4.201665986329317,
+        "travel_m": 0.10372314375836829,
+        "turn_rad": -0.028234706669473156,
+        "min_height_m": 0.7645674459730962,
+        "wrist_rmse_m": [
+          0.021936367654467832,
+          0.021916405523717562
+        ],
+        "wrist_orientation_rmse_rad": [
+          0.11516939464553069,
+          0.13011413804193242
+        ],
+        "left_lift_m": 0.02522980664947419,
+        "paused_frames": [
+          149,
+          150,
+          151,
+          152,
+          153,
+          154,
+          155,
+          156,
+          157
+        ],
+        "checks": {
+          "activate": true,
+          "estop": true,
+          "tick_budget": true,
+          "wrist_position": true,
+          "wrist_orientation": true,
+          "left_lift": true,
+          "three_point_during_drive": true,
+          "expiry": true,
+          "recovery": true,
+          "hold": true,
+          "travel": true
+        },
+        "passed": true
+      },
+      "trajectory": "/Users/pimvandenbosch/.local/state/dimos/evals/run-20261212-092039-udc46ky_/g1_operator_humanoid_gpt_walk_seed2/trajectory.json",
+      "artifacts": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-u2q8zs0p"
+    }
+  ],
+  "live_check": {
+    "scope": "synthetic Zenoh WebXR input, not browser/headset acceptance",
+    "run": "20261212-092401-1e1d-unitree-g1-sonic-wbc",
+    "metrics": {
+      "joints": {
+        "messages": 2182,
+        "hz": 316.313068794034,
+        "gap_ms_p99": 4.064141493290661
+      },
+      "imu": {
+        "messages": 2182,
+        "hz": 316.34048357566354,
+        "gap_ms_p99": 4.103391291573641
+      },
+      "motor": {
+        "messages": 344,
+        "hz": 49.977062582221365,
+        "gap_ms_p99": 24.01829767040908
+      },
+      "odom": {
+        "messages": 340,
+        "hz": 49.24350095231437,
+        "gap_ms_p99": 20.85484903305769
+      },
+      "left_gripper": {
+        "messages": 330,
+        "hz": 47.817594047373184,
+        "gap_ms_p99": 21.670279009267688,
+        "position_range": [
+          0.7882460279009476,
+          3.3235120361537422
+        ]
+      },
+      "right_gripper": {
+        "messages": 329,
+        "hz": 47.76195644685927,
+        "gap_ms_p99": 21.935671116225425,
+        "position_range": [
+          0.8276328954632789,
+          3.2397458608362415
+        ]
+      },
+      "head_camera": {
+        "messages": 69,
+        "hz": 9.979838647862637,
+        "gap_ms_p99": 104.21943108784035
+      },
+      "left_camera": {
+        "messages": 69,
+        "hz": 9.979854208231707,
+        "gap_ms_p99": 105.48866341589017
+      },
+      "right_camera": {
+        "messages": 69,
+        "hz": 9.97952552233028,
+        "gap_ms_p99": 106.03292491286992
+      }
+    },
+    "episode_before": {
+      "ts": 1797038706.7893639,
+      "state": "idle",
+      "episodes_saved": 0,
+      "episodes_discarded": 0,
+      "last_event": "init",
+      "task_label": "G1 holosoma_local teleoperation"
+    },
+    "episode_after": {
+      "ts": 1797038714.340479,
+      "state": "idle",
+      "episodes_saved": 1,
+      "episodes_discarded": 0,
+      "last_event": "save",
+      "task_label": "G1 holosoma_local teleoperation"
+    },
+    "recording": {
+      "recording": "/Users/pimvandenbosch/.local/state/dimos/recordings/session_g1_sonic_20261212_092407.db",
+      "scope": "Only the identified saved episode; no claim about later data in this session",
+      "input_provenance": "Synthetic Zenoh WebXR controller diagnostic, not human teleoperation",
+      "start_ts": 1797038707.935035,
+      "save_ts": 1797038713.98131,
+      "stream_counts": {
+        "color_image": 60,
+        "estimated_odom": 120,
+        "head_pose": 275,
+        "joint_state": 1911,
+        "left_cartesian_command": 275,
+        "left_gripper_command": 52,
+        "left_joint_state": 289,
+        "left_motor_state": 289,
+        "left_wrist_image": 60,
+        "lio_sensor_odometry": 120,
+        "motor_command": 303,
+        "odom": 298,
+        "policy_command_record": 303,
+        "position_command": 0,
+        "right_cartesian_command": 275,
+        "right_gripper_command": 52,
+        "right_joint_state": 289,
+        "right_motor_state": 289,
+        "right_wrist_image": 60,
+        "status": 2,
+        "support_state": 0,
+        "teleop_buttons": 269,
+        "tf": 11836
+      }
+    },
+    "final_status": {
+      "control_state": "control",
+      "reference_mode": "hold",
+      "armed": true,
+      "fault_reason": null,
+      "tracking_paused": false,
+      "command_velocity": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "artifact": "outputs/shared-motion-reference-20261212/holosoma-local-operator-live-controls.json"
+  },
+  "qualification_limits": [
+    "18 passing short unloaded synthetic-input cases; no physical AVP or browser-input acceptance",
+    "Local turning/head cases retained from baseline because their cadence/inputs are unchanged",
+    "HGPT walking only narrowly clears the 0.1 m minimum; precise velocity tracking is not established",
+    "Previous matched dense-reference HGPT accuracy failures remain",
+    "Global tote workflow, payloads, broad runtime switching and portable Linux/Nix packaging remain pending"
+  ]
+}
