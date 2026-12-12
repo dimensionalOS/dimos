@@ -132,7 +132,7 @@ class ObjectTracking(Module):
         def on_aligned_frames(frames_tuple) -> None:  # type: ignore[no-untyped-def]
             rgb_msg, depth_msg = frames_tuple
             with self._frame_lock:
-                self._latest_rgb_frame = rgb_msg.data
+                self._latest_rgb_frame = rgb_msg.to_bgr().data
 
                 depth_data = depth_msg.data
                 # Convert from millimeters to meters if depth is DEPTH16 format

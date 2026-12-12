@@ -22,7 +22,10 @@ import numpy as np
 from numpy.typing import NDArray
 import pytest
 from pytest_mock import MockerFixture
+from reactivex.subject import Subject
 
+from dimos.core.module import Module
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.vision_msgs.Detection2DArray import Detection2DArray
 from dimos.perception.experimental.object_tracker import ObjectTracking
 from dimos.perception.experimental.object_tracker_2d import ObjectTracker2D
@@ -289,3 +292,24 @@ def test_restart_waits_for_inflight_stop_to_finish(
     restarting.result(timeout=10)
     assert tracker_module.tracker is not None
     assert tracker_module.tracking_initialized
+
+
+def test_tracker_normalizes_camera_colors(
+    tracker_module: ObjectTracker2D | ObjectTracking, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(Module, "start")
+    red = np.array([[[255, 0, 0]]], dtype=np.uint8)
+    if isinstance(tracker_module, ObjectTracker2D):
+        subscribe = mocker.patch.object(tracker_module.color_image, "subscribe")
+        tracker_module.start()
+        subscribe.call_args.args[0](Image(red[..., ::-1], format=ImageFormat.BGR))
+        np.testing.assert_array_equal(tracker_module._latest_rgb_frame, red)
+    else:
+        color, depth = Subject(), Subject()
+        mocker.patch.object(tracker_module.color_image, "observable", return_value=color)
+        mocker.patch.object(tracker_module.depth, "observable", return_value=depth)
+        mocker.patch.object(tracker_module.camera_info, "subscribe")
+        tracker_module.start()
+        color.on_next(Image(red, format=ImageFormat.RGB, ts=1.0))
+        depth.on_next(Image(np.ones((1, 1), dtype=np.float32), format=ImageFormat.DEPTH, ts=1.0))
+        np.testing.assert_array_equal(tracker_module._latest_rgb_frame, red[..., ::-1])
