@@ -76,17 +76,28 @@ def port_free(host: str, port: int) -> bool:
 
 
 def _port() -> str | None:
-    """The daemon is the machine's router on its port; anything else there blocks it."""
-    first = HostConfig().listen_endpoints[0].partition("#")[0]
-    host, _, port = first.partition("/")[2].rpartition(":")
+    """The router must be able to bind every configured Host port."""
+    endpoints = HostConfig().listen_endpoints
+    if not endpoints:
+        return "Host needs a listen endpoint"
     local = machine.local_host()
-    if local is not None and any(e.partition("#")[0].endswith(f":{port}") for e in local.listen):
+    for endpoint in endpoints:
+        host, _, port = endpoint.partition("#")[0].partition("/")[2].rpartition(":")
+        if local is not None and any(
+            e.partition("#")[0].endswith(f":{port}") for e in local.listen
+        ):
+            continue
+        if not port_free(host, int(port)):
+            break
+    else:
         return None
-    if port_free(host, int(port)):
-        return None
-    out = subprocess.run(
-        ["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True
-    ).stdout
+
+    try:
+        out = subprocess.run(
+            ["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True
+        ).stdout
+    except FileNotFoundError:
+        return f"port {port} is in use"
     owner = re.search(r'users:\(\("([^"]+)",pid=(\d+)', out)
     who = f"{owner.group(1)} (pid {owner.group(2)})" if owner else "another user's process"
     return f"port {port} is held by {who}, not a dimos Host"

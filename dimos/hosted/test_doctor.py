@@ -70,6 +70,22 @@ def test_fixes_install_before_they_start_or_restart() -> None:
     )
 
 
+@pytest.mark.parametrize("first_owned", [False, True])
+def test_doctor_reports_a_busy_second_port(mocker: MockerFixture, first_owned: bool) -> None:
+    first = "tcp/127.0.0.1:7447"
+    config = HostConfig(listen=f"{first},tcp/127.0.0.1:7448")
+    mocker.patch.object(doctor, "HostConfig", return_value=config)
+    local = mocker.Mock(listen=(first,)) if first_owned else None
+    mocker.patch.object(machine, "local_host", return_value=local)
+    mocker.patch.object(doctor, "port_free", side_effect=lambda host, port: port == 7447)
+    lookup = mocker.patch.object(subprocess, "run")
+    lookup.return_value.stdout = 'users:(("other",pid=123,fd=4))'
+
+    assert "port 7448 is held by other" in (doctor._port() or "")
+    lookup.side_effect = FileNotFoundError
+    assert "port 7448" in (doctor._port() or "")
+
+
 def test_a_loopback_only_host_is_flagged_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "HostConfig", lambda: HostConfig(listen="tcp/127.0.0.1:7447"))
     assert "Only this machine" in (doctor._reachable() or "")
