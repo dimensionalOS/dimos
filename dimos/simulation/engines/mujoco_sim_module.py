@@ -603,6 +603,16 @@ class MujocoSimModule(
             )
         )
 
+        # Task observations follow physics even when RGB/depth are disabled or
+        # no new frame arrives. Camera rendering must not gate object feedback.
+        if self.config.tracked_bodies:
+            self.register_disposable(
+                rx.interval(1.0 / self.config.fps).subscribe(
+                    on_next=lambda _: self._publish_body_poses(),
+                    on_error=lambda e: logger.error("Body pose publish error", error=str(e)),
+                )
+            )
+
         # Optional pointcloud generation. Default mode preserves the legacy
         # RGB-D camera pointcloud; MuJoCo lidar mode publishes native raycast
         # hits in world coordinates.
@@ -1024,6 +1034,8 @@ class MujocoSimModule(
                 ),
             )
         )
+
+    def _publish_body_poses(self) -> None:
         bodies = self._body_transforms()
         if bodies:
             self.body_poses.publish(TFMessage(*bodies))
