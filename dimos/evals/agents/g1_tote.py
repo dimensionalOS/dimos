@@ -20,7 +20,7 @@ worker scheduling, camera rendering, operator inputs and wall-time execution
 remain separate acceptance requirements. No trained gains or physics change.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict
 from functools import partial
@@ -59,6 +59,8 @@ from dimos.evals.environments.g1_tracking import sha256
 from dimos.evals.environments.lib.gait import GaitObserver, GaitSample, measure_gait
 from dimos.evals.environments.lib.tote import ToteObserver, ToteSample, grade_tote
 from dimos.evals.types import RunningEnvironment, Trajectory
+from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
+from dimos.hardware.end_effectors.unitree.dex1.model import FINGER_NAMES
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -66,6 +68,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.tote_artifact import open_tote_candidate
@@ -77,7 +80,7 @@ from dimos.robot.unitree.g1.tote_program import (
     placement_from_carry,
     tote_stages,
 )
-from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.sim2.sim import JointCommand, read_actions
 
 
@@ -145,6 +148,34 @@ class ToteSubjectConfig(SubjectConfig):
 
 def _read_hand(hand: Dex1Sim, _: Any) -> None:
     hand._read_motor()
+
+
+def _hand_state(hand: Dex1Sim, stamp: float) -> JointState:
+    """Sample both finger joints at the same physics time as body feedback."""
+    names, rows = hand._world.joints(hand.namespace)
+    readings = dict(zip(names, rows, strict=True))
+    fingers = [readings[f"{name}_joint"] for name in FINGER_NAMES]
+    return JointState(
+        ts=stamp,
+        name=[f"{hand.config.source}/{name}" for name in FINGER_NAMES],
+        position=[float(row[0]) for row in fingers],
+        velocity=[float(row[1]) for row in fingers],
+    )
+
+
+def _finger_targets(commands: Mapping[str, Sequence[JointState]]) -> dict[str, float]:
+    """Check both position outputs before applying either on the physics clock."""
+    targets: dict[str, float] = {}
+    for side in ("left", "right"):
+        issued = commands.get(side, ())
+        if len(issued) != 1:
+            raise ValueError(f"Expected one {side} gripper command, got {len(issued)}")
+        msg = issued[0]
+        name = f"{side}_dex1/finger_1"
+        if list(msg.name) != [name] or len(msg.position) != 1 or not np.isfinite(msg.position[0]):
+            raise ValueError(f"Malformed gripper command for {name}")
+        targets[f"{name}/position"] = float(msg.position[0])
+    return targets
 
 
 class ToteSubject(EvalSubject):
@@ -217,13 +248,15 @@ class ToteSubject(EvalSubject):
         resources.enter_context(
             patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
         )
-        coordinator = G1MotorCoordinator(
+        coordinator = G1Dex1MotorCoordinator(
             instance_name="ControlCoordinator",
             tick_rate=50,
             connections=[
                 G1WholeBodyConnectionConfig(
                     joint_commands={name: PD_INTERFACES for name in G1_JOINT_NAMES}
-                )
+                ),
+                Dex1Config(side="left", source="left_dex1"),
+                Dex1Config(side="right", source="right_dex1"),
             ],
             tasks=[
                 TaskConfig(
@@ -234,6 +267,7 @@ class ToteSubject(EvalSubject):
                     params={
                         "simulation": True,
                         "variant": candidate.variant,
+                        "gripper_sources": ("left_dex1", "right_dex1"),
                         "model_directory": model_directory,
                         "auto_arm": True,
                         "auto_dry_run": False,
@@ -251,7 +285,7 @@ class ToteSubject(EvalSubject):
         commands: list[MotorCommandArray] = []
         resources.callback(coordinator.g1_motor_command.subscribe(commands.append))
         coordinator.start()
-        task = coordinator._tasks["global"]
+        task = coordinator.get_task("global")
         assert isinstance(task, G1HolosomaTask)
         assert coordinator._tick_loop is not None
         rng = np.random.default_rng(env.settings.seed)
@@ -275,7 +309,11 @@ class ToteSubject(EvalSubject):
             data.qvel[:] = recorded_start[1]["qvel"]
         mujoco.mj_forward(model, data)
         hands = []
-        for side in ("left", "right"):
+        hand_commands: dict[str, list[JointState]] = {"left": [], "right": []}
+        for side, state_port, command_port in (
+            ("left", coordinator.left_dex1_joint_state, coordinator.left_dex1_position_command),
+            ("right", coordinator.right_dex1_joint_state, coordinator.right_dex1_position_command),
+        ):
             hand = Dex1Sim(
                 instance_name=f"main/{side}_hand/dex1sim",
                 side=side,
@@ -292,6 +330,8 @@ class ToteSubject(EvalSubject):
                     lambda message: backend.apply(read_actions(message, backend.world))
                 )
             )
+            resources.callback(hand.joint_state.subscribe(state_port.transport.publish))
+            resources.callback(command_port.subscribe(hand_commands[side].append))
             hands.append(hand)
         observer = ToteObserver(
             model,
@@ -326,6 +366,7 @@ class ToteSubject(EvalSubject):
             initial_qvel=data.qvel.tolist(),
             odometry="child-frame twist; valid native world velocity checked each tick",
             control_clock="manual physics clock; monotonic/perf_counter patched only in isolated evaluator",
+            gripper_control="G1Dex1MotorCoordinator position commands to Dex1Sim.write through Sim2 world actions; synchronous measured finger feedback",
         )
         if segment is not None:
             manifest.update(
@@ -514,16 +555,21 @@ class ToteSubject(EvalSubject):
             observation = backend.frame()
             for hand in hands:
                 hand.world_observations.transport.publish(observation)
-                calibration = hand.config.calibration
-                hand.write(
-                    {
-                        f"{hand.config.source}/finger_1/position": calibration.finger_position(
-                            calibration.opening_position(opening)
-                        )
-                    }
-                )
+                hand.joint_state.publish(_hand_state(hand, stamp))
+                hand_commands[hand.config.side].clear()
+            coordinator.left_gripper_command.transport.publish(Float32(data=opening))
+            coordinator.right_gripper_command.transport.publish(Float32(data=opening))
             before = len(commands)
             coordinator._tick_loop._tick()
+            finger_targets: dict[str, float] = {}
+            try:
+                finger_targets = _finger_targets(hand_commands)
+            except ValueError as exc:
+                failure = str(exc)
+            else:
+                for hand in hands:
+                    key = f"{hand.config.source}/finger_1/position"
+                    hand.write({key: finger_targets[key]})
             status = task.status()
             if segment is not None and frame == 0:
                 # The ordinary activation tick targets the default standing
@@ -605,6 +651,7 @@ class ToteSubject(EvalSubject):
                     "reference_mode": reference.mode if reference else None,
                     "correction": bool(update and update.correction),
                     "opening": opening,
+                    "finger_targets_m": finger_targets,
                     "tote_pose": np.r_[data.xpos[tote], data.xquat[tote]].tolist(),
                     "status": status,
                     "command": {
