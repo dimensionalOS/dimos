@@ -56,6 +56,11 @@ no automatic fallback to Python.
 
 `--record-topics` takes comma-separated globs on the stream name (the blueprint name, e.g. `lidar`, not `/lidar`). Default `*`.
 
+The Python recorder stores color images as lossy JPEG. Small pixel changes can
+move a detection across a threshold on replay. If your detector publishes an
+`Int32` count, record that stream alongside `color_image` so you can compare
+the new count with the original.
+
 ```bash
 dimos --record --record-topics color_image run unitree-go2
 dimos --record --record-topics lidar,odom,tf run unitree-go2
