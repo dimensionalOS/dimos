@@ -37,7 +37,9 @@ class MujocoSimConfig(ModuleConfig):
     speed: float = 1.0
     # Most sim time one step() catches up on; past it the world runs slower than real time instead of spiralling.
     max_burst_seconds: float = 0.01
-    # Entity id -> Hz. Object contacts include support by the environment without a robot touching it.
+    # Movable scene object id or shell-style pattern -> Hz. Each selector
+    # must match at least one object and selectors cannot overlap. Robot
+    # observations stay with the robot. Includes environmental support.
     object_contact_rates: dict[str, float] = Field(default_factory=dict)
 
 

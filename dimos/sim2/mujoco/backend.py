@@ -14,6 +14,7 @@
 
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from fnmatch import fnmatchcase
 import math
 from threading import Lock
 import time
@@ -91,14 +92,21 @@ class MujocoBackend:
         self._contact_rates = {
             r.robot_id: r.contact_rate_hz for r in simulated if r.contact_rate_hz > 0
         }
-        for name, rate in (object_contact_rates or {}).items():
-            if name not in self._roots or name in self._robots:
+        # Resolve scene groups once. A change of layout may change the
+        # population. A typo or an ambiguous rate must still fail at startup.
+        objects = self._roots.keys() - self._robots.keys()
+        for pattern, rate in (object_contact_rates or {}).items():
+            names = sorted(name for name in objects if fnmatchcase(name, pattern))
+            if not names:
                 raise ValueError(
-                    f"Expected a movable scene object for contact observations: {name!r}"
+                    f"Expected a movable scene object for contact observations: {pattern!r}"
                 )
             if not math.isfinite(rate) or not 0 < rate <= 1 / self.model.opt.timestep:
-                raise ValueError(f"Invalid contact sampling rate for {name!r}: {rate}")
-            self._contact_rates[name] = rate
+                raise ValueError(f"Invalid contact sampling rate for {pattern!r}: {rate}")
+            for name in names:
+                if name in self._contact_rates:
+                    raise ValueError(f"Overlapping contact rate selectors for {name!r}")
+                self._contact_rates[name] = rate
         self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
         self._contact_data = mujoco.MjData(self.model) if self._contact_next else None
         self._body_names = (

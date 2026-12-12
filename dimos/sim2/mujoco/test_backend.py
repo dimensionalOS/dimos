@@ -588,14 +588,15 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
         assert airborne.ts > sample.ts
 
 
+@pytest.mark.parametrize("selector", ["crate", "cr*", "*"])
 def test_scene_object_contacts_measure_support_independent_of_robot(
-    world: UsdModel, robot_model: UsdModel
+    world: UsdModel, robot_model: UsdModel, selector: str
 ) -> None:
     robots = [SimulatedRobot("dog", robot_model, contact_rate_hz=50)]
     with (
         contextlib.closing(MujocoBackend(world, robots)) as plain,
         contextlib.closing(
-            MujocoBackend(world, robots, object_contact_rates={"crate": 25})
+            MujocoBackend(world, robots, object_contact_rates={selector: 25})
         ) as watched,
     ):
         mirror = WorldMirror()
@@ -633,7 +634,14 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
 
 @pytest.mark.parametrize(
     "name,rate",
-    [("missing", 20), ("dog", 20), ("crate", 0), ("crate", 501), ("crate", float("nan"))],
+    [
+        ("missing", 20),
+        ("dog", 20),
+        ("d*", 20),
+        ("crate", 0),
+        ("crate", 501),
+        ("crate", float("nan")),
+    ],
 )
 def test_scene_contacts_reject_unknown_entity_or_unsupported_rate(
     world: UsdModel, robot_model: UsdModel, name: str, rate: float
@@ -641,4 +649,15 @@ def test_scene_contacts_reject_unknown_entity_or_unsupported_rate(
     with pytest.raises(ValueError, match="contact"):
         MujocoBackend(
             world, [SimulatedRobot("dog", robot_model)], object_contact_rates={name: rate}
+        )
+
+
+def test_contact_groups_cannot_assign_the_same_object_twice(
+    world: UsdModel, robot_model: UsdModel
+) -> None:
+    with pytest.raises(ValueError, match="Overlapping contact rate selectors for 'crate'"):
+        MujocoBackend(
+            world,
+            [SimulatedRobot("dog", robot_model)],
+            object_contact_rates={"crate": 10, "cr*": 20},
         )
