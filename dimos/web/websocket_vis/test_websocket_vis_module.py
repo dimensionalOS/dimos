@@ -12,13 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import base64
 from collections.abc import Callable, Iterator
 from typing import Any
+from unittest.mock import AsyncMock
+import zlib
 
+import numpy as np
 import pytest
 from starlette.testclient import TestClient
 
 from dimos.core.module import Module
+from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.visualization.rerun.bridge import RerunBridgeModule
 from dimos.visualization.rerun.constants import RerunOpenOption
 from dimos.web.websocket_vis.websocket_vis_module import WebsocketVisModule
@@ -75,3 +80,29 @@ def test_dashboard_follows_bridge_with_independent_overrides(
 
     assert dashboard.config.open_browser is open_browser
     assert response.status_code == status
+
+
+async def test_connect_gets_current_costmap_after_delta(
+    make_dashboard: Callable[..., WebsocketVisModule], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dashboard = make_dashboard(None)
+    dashboard._create_server()
+    assert dashboard.sio is not None
+    emit = AsyncMock()
+    monkeypatch.setattr(dashboard.sio, "emit", emit)
+
+    dashboard.costmap_encoder.full_update_interval = float("inf")
+    cells = np.zeros((64, 128), dtype=np.int8)
+    cells[32, 32] = 100
+    dashboard._on_global_costmap(OccupancyGrid(grid=cells))
+    cells[32, 96] = 100
+    dashboard._on_global_costmap(OccupancyGrid(grid=cells))
+
+    await dashboard.sio.handlers["/"]["connect"]("new", {})
+    grid = emit.await_args.args[1]["costmap"]["grid"]
+    assert grid["update_type"] == "full"
+    pixels = zlib.decompress(base64.b64decode(grid["data"]))
+    assert pixels[32 * 128 + 32] == pixels[32 * 128 + 96] == 100
+
+    dashboard._on_global_costmap(OccupancyGrid(grid=cells))
+    assert dashboard.vis_state["costmap"]["grid"]["update_type"] == "delta"
