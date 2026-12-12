@@ -138,6 +138,13 @@ class UrdfRobotStaticRerunFactory:
         )
         entities: list[tuple[str, Any]] = []
 
+        # Visual origins are relative to the link. Only movable links need JointState.
+        for joint in robot.robot.joints:
+            if joint.type == "fixed" and joint.origin is not None:
+                entities.append(
+                    (link_paths[joint.child], _matrix_to_rerun_transform(rr, joint.origin))
+                )
+
         geometry_nodes = set(robot.scene.graph.nodes_geometry)
         for parent, node, edge_data in robot.scene.graph.to_edgelist():
             if node not in geometry_nodes:
