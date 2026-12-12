@@ -1209,6 +1209,9 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
         "lidar map, so the largest robot radius that fits is half of that.\n\n0.5"
     )
     assert first_number(doorway) == 0.5
+    assert first_number(".5") == 0.5
+    assert first_number("Width 1 m.\nAnswer: 5e-1 m") == 0.5
+    assert first_number("Offset -.25 m from marker 2") == -0.25
     assert (
         first_number(
             "...the top edge projects to ~2.05-2.08 m across three viewpoints.\n\n**2.05**"

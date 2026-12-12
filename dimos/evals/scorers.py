@@ -146,11 +146,11 @@ def choice(options: Sequence[str], *, case_sensitive: bool = False) -> Callable[
     return parse
 
 
-_NUMBER = r"-?\d+(?:\.\d+)?"
+_NUMBER = r"-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
 
 
 def _last_line(text: str) -> str:
-    lines = [line.strip("*_` .!\t") for line in text.splitlines() if line.strip()]
+    lines = [line.strip("*_` !\t") for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else ""
 
 
