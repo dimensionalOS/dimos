@@ -138,13 +138,15 @@ class AllPubSub(PubSub[TopicT, MsgT], ABC):
         """Discover new topics by tracking seen topics from subscribe_all."""
         import threading
 
-        seen: set[TopicT] = set()
+        seen: set[str] = set()
         lock = threading.Lock()
 
         def on_msg(msg: MsgT, topic: TopicT) -> None:
+            # LCM and Zenoh topics are unhashable. Their channel names include the type.
+            channel = str(topic)
             with lock:
-                if topic not in seen:
-                    seen.add(topic)
+                if channel not in seen:
+                    seen.add(channel)
                     callback(topic)
 
         return self.subscribe_all(on_msg)

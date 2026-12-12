@@ -137,6 +137,22 @@ def _topic_matches_prefix(topic: Any, prefix: str = "/") -> bool:
     return topic_str.startswith(prefix)
 
 
+def test_subscribe_new_topics_reports_each_typed_channel_once() -> None:
+    bus = LCMPubSubBase(url="memq://")
+    seen: list[Topic] = []
+    position = Topic("/sensor", Vector3)
+    pose = Topic("/sensor", Pose)
+    try:
+        assert bus.l is not None
+        bus.subscribe_new_topics(seen.append)
+        for topic in (position, position, pose):
+            bus.publish(topic, b"sample")
+            assert bus.l.handle_timeout(1000) == 1
+        assert seen == [position, pose]
+    finally:
+        bus.stop()
+
+
 @pytest.mark.parametrize("tc", all_cases, ids=lambda c: c.name)
 def test_subscribe_all_receives_all_topics(tc: Case[Any, Any], lcm_url: str) -> None:
     """Test that subscribe_all receives messages from all topics."""
