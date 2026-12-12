@@ -22,7 +22,7 @@ from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE
 from dimos.robot.unitree.g1.manipulation import PoseProgram
 from dimos.robot.unitree.g1.tin_actions import RIGHT, TINS, TinActions
 from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, KitchenObject
 from dimos.spec.actions import Action
 
 WorkArea = ToteActions | TinActions
@@ -33,6 +33,12 @@ class KitchenActions:
         self.totes = ToteActions(bundle, model_directory)
         self.tins = TinActions()
         self.active: WorkArea = self.totes
+
+    def observe_frame(
+        self, frame: KitchenFrame, now: float, wall: float, root: FloatArray | None
+    ) -> None:
+        for obj in frame.objects:
+            self.observe(obj, now, wall, root)
 
     def observe(
         self, message: KitchenObject, now: float, wall: float, root: FloatArray | None

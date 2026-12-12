@@ -32,7 +32,11 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
 from dimos.sim2.sim import WorldMirror
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
+from dimos.simulation.scenes.kitchen_living.observations import (
+    KitchenFrame,
+    KitchenObject,
+    NearbyBody,
+)
 from dimos.simulation.scenes.kitchen_living.table import (
     PICKUP_XY,
     SAGE_XY,
@@ -389,7 +393,7 @@ class KitchenLiving(SimScene):
 
     config: KitchenLivingConfig
     mounts = SpawnMounts(SCENE)
-    object_contacts: Out[KitchenObject]
+    object_contacts: Out[KitchenFrame]
 
     @cached_property
     def _main_pose(self) -> tuple[float, float, float, float, float, float, float]:
@@ -405,7 +409,8 @@ class KitchenLiving(SimScene):
                 self._radii, self._sizes = body_bounds(self.config.usd)
                 sx, sy, sz = self.config.tote_scale
                 for name in ("tote_sand", "tote_sage"):
-                    self._sizes[name] = (0.4 * sx, 0.3 * sy, 0.2 * sz)
+                    if name in self._radii:
+                        self._sizes[name] = (0.4 * sx, 0.3 * sy, 0.2 * sz)
                 _ = self._main_pose
                 self._world.on_frame(self._publish_objects)
             yield
@@ -425,11 +430,14 @@ class KitchenLiving(SimScene):
                 and index in world.entities
                 and world.entities[index].path in self._sizes
             ]
+        if not observed or {name for name, _, _ in observed} != self._sizes.keys():
+            return
+        objects = []
         for name, payload, nearby in observed:
             snapshot = ContactSnapshot.model_validate(payload)
             if snapshot.entity != name:
-                continue
-            self.object_contacts.publish(
+                return
+            objects.append(
                 KitchenObject(
                     main_pose=self._main_pose,
                     frame_id="apartment",
@@ -440,3 +448,4 @@ class KitchenLiving(SimScene):
                     table_fixture=self.config.layout,
                 )
             )
+        self.object_contacts.publish(KitchenFrame(objects=tuple(objects)))

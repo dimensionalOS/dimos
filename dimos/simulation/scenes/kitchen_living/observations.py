@@ -14,7 +14,8 @@
 
 """Measurements supplied by the apartment when object contacts are enabled."""
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from typing_extensions import Self
 
 from dimos.sim2.contacts import ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
@@ -55,3 +56,30 @@ class KitchenObject(BaseModel):
         if min(size) <= 0:
             raise ValueError("Object dimensions must be positive")
         return size
+
+
+class KitchenFrame(BaseModel):
+    """One solve per message, so latest-value delivery cannot split an observation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    objects: tuple[KitchenObject, ...] = Field(min_length=1)
+
+    @property
+    def ts(self) -> float:
+        return self.objects[0].snapshot.ts
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        first = self.objects[0]
+        if len({item.snapshot.entity for item in self.objects}) != len(self.objects):
+            raise ValueError("Duplicate object measurement")
+        for item in self.objects[1:]:
+            if (
+                item.snapshot.ts != self.ts
+                or item.frame_id != first.frame_id
+                or item.main_pose != first.main_pose
+                or item.snapshot.backend != first.snapshot.backend
+                or item.table_fixture != first.table_fixture
+            ):
+                raise ValueError("Object measurements must share one solve, frame and scene")
+        return self

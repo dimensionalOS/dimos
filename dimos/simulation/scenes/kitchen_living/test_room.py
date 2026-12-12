@@ -19,10 +19,14 @@ import numpy as np
 from pydantic import ValidationError
 import pytest
 
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene as scene_module
+from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.sim import Entity, WorldMirror
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.room import (
+    KitchenLiving,
     KitchenLivingConfig,
     body_bounds,
     neighbors,
@@ -168,3 +172,33 @@ def test_far_edge_spawn_faces_the_opposite_direction_without_editing_the_source(
             pose.TransformDir(pxr.Gf.Vec3d(1, 0, 0)), [direction, 0, 0], atol=1e-10
         )
     assert scene.usd == original
+
+
+def test_emit_one_complete_frame_even_with_latest_delivery(scene: UsdModel) -> None:
+    kitchen = KitchenLiving(usd=scene, main_spawn="tote_approach")
+    received: list[KitchenFrame] = []
+    try:
+        kitchen.set_transport("object_contacts", LocalTransport())
+        kitchen.object_contacts.subscribe(received.append)
+        world = WorldMirror()
+        kitchen._radii, _ = body_bounds(scene)
+        for i, name in enumerate(kitchen._radii):
+            world.ids[name] = i
+            world.entities[i] = Entity(name, pose=np.array([i, 0, 0, 0, 0, 0, 1]))
+        kitchen._sizes = {name: (0.4, 0.3, 0.2) for name in ("tote_sand", "tote_sage")}
+        for name in kitchen._sizes:
+            snap = ContactSnapshot(
+                ts=4.2,
+                entity=name,
+                backend="mujoco",
+                pose=(0, 0, 0.72, 0, 0, 0, 1),
+                velocity=(0, 0, 0, 0, 0, 0),
+                contacts=(),
+            )
+            world.received.append((world.ids[name], CONTACT_STATE, snap.model_dump()))
+            kitchen._publish_objects(world)
+        assert len(received) == 1
+        assert {obj.snapshot.entity for obj in received[0].objects} == set(kitchen._sizes)
+        assert received[0].ts == 4.2
+    finally:
+        kitchen.stop()

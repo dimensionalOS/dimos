@@ -52,7 +52,7 @@ from dimos.robot.unitree.g1.policy_handover import (
     screen_command,
 )
 from dimos.robot.unitree.g1.support import G1SupportState
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionContext, ActionProvider, ActionResult
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
@@ -109,7 +109,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     g1_imu: In[Imu]
     g1_odom: In[Odometry]
     g1_support_state: In[G1SupportState]
-    object_contacts: In[KitchenObject]
+    object_contacts: In[KitchenFrame]
     policy_command_record: Out[PolicyCommandRecord]
     g1_fault: In[String]
     body_tracking: In[BodyTrackingSnapshot]

@@ -66,6 +66,7 @@ def tote_contract() -> bytes:
                 "tote_execution.py",
                 "tote_walk.py",
                 "tote_actions.py",
+                "kitchen_actions.py",
                 "kitchen_workspace.py",
                 "whole_body_coordinator.py",
             )

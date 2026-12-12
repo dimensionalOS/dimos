@@ -18,8 +18,12 @@ import pytest
 
 from dimos.agents.skills.contextual import ContextualSkills
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
-from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
+from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
+    G1SonicRecorder,
+    unitree_g1_sonic_wbc,
+)
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 
 
 @pytest.mark.parametrize(
@@ -111,3 +115,25 @@ def test_recorder_taps_the_body_and_operator_streams_used_by_control(
             (coordinator.name, source), source
         )
         assert port in recorder.kwargs["poseless_streams"]
+
+    assert recorder.kwargs["record_kitchen_actions"] == (policy == "holosoma_global_mocap")
+    if policy == "holosoma_global_mocap":
+        skills = next(a for a in bp.blueprints if a.module is ContextualSkills)
+        assert inputs["object_contacts"] is control["object_contacts"] is KitchenFrame
+        assert remap.get((recorder.name, "object_contacts"), "object_contacts") == "object_contacts"
+        assert remap.get((recorder.name, "action_menu"), "action_menu") == remap.get(
+            (skills.name, "action_menu"), "action_menu"
+        )
+        assert recorder.kwargs["stream_remapping"]["object_contacts"] == "simulator_object_contacts"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_privileged_evidence_is_opt_in_for_the_recorder(enabled: bool) -> None:
+    recorder = G1SonicRecorder(record_kitchen_actions=enabled)
+    try:
+        ports = recorder._data_ports()
+        assert ("object_contacts" in ports) is enabled
+        assert ("action_menu" in ports) is enabled
+        assert "imu" in ports and "joint_state" in ports
+    finally:
+        recorder.stop()

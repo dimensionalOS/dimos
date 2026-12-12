@@ -83,7 +83,7 @@ from dimos.sim2.mujoco.sim import MujocoSim
 from dimos.sim2.odom_tf import OdomTf
 from dimos.sim2.scene import SimScene
 from dimos.sim2.sim import on_mount
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
@@ -92,6 +92,7 @@ from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
 
 class G1SonicRecorderConfig(RecorderConfig):
+    record_kitchen_actions: bool = False
     db_path: str | Path = Field(
         default_factory=lambda: str(
             STATE_DIR / "recordings" / f"session_g1_sonic_{datetime.now():%Y%m%d_%H%M%S}.db"
@@ -133,6 +134,15 @@ class G1SonicRecorder(Recorder):
     right_joint_state: In[JointState]
     teleop_buttons: In[Buttons]
     status: In[String]
+    object_contacts: In[KitchenFrame]
+    action_menu: In[String]
+
+    def _data_ports(self) -> dict[str, In[Any]]:
+        ports = super()._data_ports()
+        if not self.config.record_kitchen_actions:
+            ports.pop("object_contacts", None)
+            ports.pop("action_menu", None)
+        return ports
 
     def _resolve_ts(self, name: str, msg: Any) -> float:
         if name == "motor_command":
@@ -299,6 +309,8 @@ def _robot(
         ),
         G1SonicRecorder.blueprint(
             record_tf=True,
+            record_kitchen_actions=kitchen_actions,
+            stream_remapping={"object_contacts": "simulator_object_contacts"},
             poseless_streams=[
                 "color_image",
                 "left_wrist_image",
@@ -329,8 +341,10 @@ def _robot(
                 "left_joint_state",
                 "right_joint_state",
                 "status",
+                "action_menu",
+                "object_contacts",
             ],
-            stream_codecs={"status": "json"},
+            stream_codecs={"status": "json", "action_menu": "json"},
         ),
     )
 
@@ -540,8 +554,8 @@ def _robot(
             ),
             (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
             (f"{prefix}imu", Imu): _latest("g1/imu", Imu),
-            ("object_contacts", KitchenObject): pZenohTransport(
-                ZenohTopic("dimos/scene/object_contacts", queue_capacity=4, qos=QOS_LATEST_WINS)
+            ("object_contacts", KitchenFrame): pZenohTransport(
+                ZenohTopic("dimos/scene/object_contacts", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),
             (f"{prefix}support_state", G1SupportState): pZenohTransport(
                 ZenohTopic("dimos/g1/support", queue_capacity=1, qos=QOS_LATEST_WINS)

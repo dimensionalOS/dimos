@@ -22,7 +22,11 @@ from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import EDGE, LEFT, RIGHT, Tin, TinActions
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
+from dimos.simulation.scenes.kitchen_living.observations import (
+    KitchenFrame,
+    KitchenObject,
+    NearbyBody,
+)
 from dimos.spec.actions import Action
 
 QUAT = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
@@ -226,3 +230,14 @@ def test_program_completion_needs_a_measured_push_and_sustained_support(
         assert ctx.resolve(Action(verb="slide", target=LEFT.name), ctx.revision)
         with pytest.raises(ValueError, match="starting strip"):
             ctx.resolve(RIGHT_ACTION, ctx.revision)
+
+
+def test_one_snapshot_per_solve_preserves_both_tins_and_source_time() -> None:
+    a, b = tin_sample(LEFT, 1.24), tin_sample(RIGHT, 1.24)
+    frame = KitchenFrame(objects=(a, b))
+    assert frame.ts == 1.24 and KitchenFrame.model_validate_json(frame.model_dump_json()) == frame
+    with pytest.raises(ValueError, match="Duplicate"):
+        KitchenFrame(objects=(a, a))
+    for other in (tin_sample(RIGHT, 1.22), b.model_copy(update={"frame_id": "another"})):
+        with pytest.raises(ValueError, match="one solve"):
+            KitchenFrame(objects=(a, other))

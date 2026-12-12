@@ -63,6 +63,7 @@ from dimos.robot.unitree.g1.tin_actions import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteFeedback, ToteProgram
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action
 from dimos.teleop.webxr.controller_types import Buttons, Hand
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
@@ -1507,13 +1508,15 @@ def test_operator_interaction_requires_measured_object_and_yields_to_takeover(
             clock.return_value += 0.02
             wall.return_value = 100.0 + 0.02 * frame
             feedback(c, q, stamp=clock.return_value, position=position)
-            for item in (RIGHT, LEFT):
-                obj = tin_sample(item, wall.return_value)
-                c.object_contacts.transport.publish(obj.model_copy(update={"main_pose": spawn}))
+            objects = tuple(
+                tin_sample(item, wall.return_value).model_copy(update={"main_pose": spawn})
+                for item in (RIGHT, LEFT)
+            )
+            c.object_contacts.transport.publish(KitchenFrame(objects=objects))
             c._tick_loop._tick()
         pick = Action(verb="slide", target=RIGHT.name)
     else:
-        c.object_contacts.transport.publish(tote_scene())
+        c.object_contacts.transport.publish(KitchenFrame(objects=(tote_scene(),)))
     ctx = c.action_context()
     assert ctx.offers[0].reason is None
     with pytest.raises(ValueError, match="expired"):

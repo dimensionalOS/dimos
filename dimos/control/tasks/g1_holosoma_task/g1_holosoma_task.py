@@ -85,7 +85,7 @@ from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import prepare_transfer
 from dimos.robot.unitree.g1.tote_program import ToteProgram
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionContext, ActionResult
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
@@ -862,11 +862,11 @@ class G1HolosomaTask(BaseControlTask):
     def actions(self) -> WorkArea | None:
         return self.kitchen.active if self.kitchen else None
 
-    def on_object_contacts(self, message: KitchenObject, t_now: float) -> None:
+    def on_object_contacts(self, message: KitchenFrame, t_now: float) -> None:
         with self.lock:
             if self.kitchen is not None:
                 root = self.current_root.position if self.current_root else None
-                self.kitchen.observe(message, t_now, time.time(), root)
+                self.kitchen.observe_frame(message, t_now, time.time(), root)
 
     def action_context(self) -> ActionContext:
         with self.lock:
