@@ -109,8 +109,17 @@ class _GlobalOptionsContext(typer.Context):
             and self.invoked_subcommand is None
             and not delegated_help
         ):
+            root = self.find_root()
+            overrides = root.obj
+            # These TUIs accept a stack backend after the command name. The
+            # repeatable --transport on `spy` is an observation filter instead.
+            if self.parent is root and self.command.name in {"top", "agentspy", "humancli"}:
+                from dimos.core.transport_factory import transport_arg
+
+                if (transport := transport_arg([self.command.name, *self.args])) is not None:
+                    overrides = {**overrides, "transport": transport}
             try:
-                get_global_config(**self.find_root().obj)
+                get_global_config(**overrides)
             except ValidationError as error:
                 detail = error.errors()[0]
                 field = ".".join(map(str, detail["loc"]))

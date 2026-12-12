@@ -13,7 +13,7 @@ Bare `--record` means `--record sqlite`. SQLite lands at
 `recordings/<run-id>/memory.db`; MCAP lands at
 `recordings/<run-id>/memory.mcap`. The root is under the checkout, or
 `~/.local/state/dimos/recordings/` for an installed package. `<run-id>` is the
-same `YYYYMMDD-HHMMSS-<blueprint>` used by the run's `logs/` directory.
+same `YYYYMMDD-HHMMSS-<4 hex>-<blueprint>` used by the run's `logs/` directory.
 
 ## Experimental Rust engine
 
@@ -39,6 +39,8 @@ The engine automatically prepares `dimos-memory-recorder` through the shared
 [native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
 This works from pip installations and editable checkouts; a cache miss builds
 from source. Sources come from the shared `get_project_root()` checkout (initially `main`).
+With `DIMOS_NATIVE_DIR` set, the engine runs the
+[prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
 Selected LCM streams must use one explicit connection URL. The recorder uses
 that URL even when it differs from `LCM_DEFAULT_URL`. Conflicting URLs and
@@ -69,15 +71,16 @@ none of the selected streams is recordable, startup fails.
 
 `dimos mem summary` and `dimos mem rerun` accept a `.db` or `.mcap` path, a
 dataset name in cwd/project/data (including LFS), or a recording folder name
-such as `20260830-120000-unitree-go2`. They also find cloud downloads by their
+such as `20260830-120000-1a2b-unitree-go2`. They also find cloud downloads by their
 stored filename or stem, original filename or stem, timestamp-and-ID tag, or
 upload ID prefix. Downloads store only the first eight ID characters; use that
 stored ID or a shorter unique prefix, not the full upload ID.
 
-Lookup checks cwd and the project root, then data/LFS, before searching the
-default recording and download directories. An installed package may need to
-clone the data repository before finding an existing local recording, and a
-network failure can prevent that fallback. If recording or download aliases
+Lookup checks cwd and the checkout (`~/.local/state/dimos/` for an installed
+package), then data/LFS, before searching the default recording and download
+directories. An installed package may need to clone the data repository before
+finding an existing local recording, and a network failure can prevent that
+fallback. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
@@ -128,7 +131,7 @@ dimos map pose-fill recordings/<run-id>/memory.db --target color_image --pose-so
 
 - `--target` is the stream that gets the poses (default `lidar`).
 - `--pose-source` is a stream of pose messages, such as `PoseStamped` or `Odometry` (default `odom`). Each target observation takes the pose nearest in time.
-- The copy lands beside the source as `memory_posed.db`. Run the command on the copy to fill another stream.
+- By default, the copy lands beside the source as `<source>_posed.db`. The printed `dimos mem summary` command shows pose counts for the copied streams. Run pose-fill on the copy to fill another stream.
 - Target observations with no pose within `--tolerance` (default 0.1 s) are left out of the copy.
 - MCAP recordings cannot be pose-filled. Record with `--record sqlite` for spatial queries.
 
@@ -141,4 +144,4 @@ dimos map pose-fill recordings/<run-id>/memory.db --target color_image --pose-so
 - The Python recorder uses one writer thread. Its queue holds 1000 messages, then
   drops and warns. The Rust recorder uses its existing native encoding pool and
   ordered writer pipeline.
-- We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`, `unitree-g1-record`) that are unaffected and still record their own streams. These will be deprecated shortly.
+- We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`) that are unaffected and still record their own streams. These will be deprecated shortly.

@@ -37,6 +37,7 @@ ZENOH_KEYS = {
     "interface": "scouting/multicast/interface",
     "gossip": "scouting/gossip/enabled",
     "connect_timeout_ms": "connect/timeout_ms",
+    "shm": "transport/shared_memory/enabled",
 }
 _DEFAULTED_WHEN_EMPTY = ("connect", "listen", "scout_addr", "connect_timeout_ms")
 
@@ -50,6 +51,4 @@ def make_zenoh_config(settings: Mapping[str, Any]) -> zenoh.Config:
         if not value and name in _DEFAULTED_WHEN_EMPTY:
             continue
         config.insert_json5(ZENOH_KEYS[name], json.dumps(value))
-    # Shared memory silently loses >3 kB payloads between some sessions.
-    config.insert_json5("transport/shared_memory/enabled", "false")
     return config

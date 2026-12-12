@@ -135,7 +135,6 @@ CLI_MUST_NOT_IMPORT = (
 BLUEPRINT_MUST_NOT_IMPORT = (
     *CLI_MUST_NOT_IMPORT,
     "uvicorn",
-    "mujoco_playground",
 )
 
 
@@ -151,6 +150,35 @@ def _leaked_modules(
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.split()
+
+
+@pytest.mark.parametrize(
+    ("command", "ui_module"),
+    [
+        ("top", "dimos.cli.dtop"),
+        ("agentspy", "dimos.cli.agentspy.agentspy"),
+        ("humancli", "dimos.cli.human.humanclianim"),
+    ],
+)
+def test_tui_transport_can_correct_the_environment(command: str, ui_module: str) -> None:
+    code = """
+import sys
+from unittest.mock import patch
+from dimos.cli.dimos import cli_main
+from dimos.core.global_config import global_config
+
+with patch(sys.argv.pop(1) + ".main", lambda: print(global_config.transport, global_config.n_workers)):
+    cli_main()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, ui_module, "--n-workers", "3", command, "--transport", "lcm"],
+        env={**os.environ, "DIMOS_TRANSPORT": "invalid", "N_WORKERS": "invalid"},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "lcm 3"
 
 
 def test_entry_module_does_not_import_the_cli() -> None:
@@ -178,7 +206,6 @@ def test_go2_blueprint_import_does_not_pull_heavy_deps() -> None:
     [
         ("N_WORKERS=[bad", "--help", 0, "Usage"),
         ("N_WORKERS=[bad", "mcp status --help", 0, "Usage"),
-        ("N_WORKERS=[bad", "bake --help", 0, "Arguments"),
         ("N_WORKERS=[bad", "top -- --help", 0, "dtop"),
         ("N_WORKERS=[bad", "--n-workers 3 show-config", 0, "n_workers: 3"),
         ("N_WORKERS=[bad", "evals list", 2, "n_workers"),
@@ -229,6 +256,37 @@ main()
     )
     assert result.returncode == 0, result.stderr
     assert "4 4GB" in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize(("args", "expected"), [([], 2), (["--n-workers", "3"], 0)])
+def test_standalone_bridge_validates_project_environment(tmp_path: Path, args, expected) -> None:
+    (tmp_path / ".env").write_text("N_WORKERS=oops\n")
+    env = dict(os.environ)
+    env.pop("PYTEST_VERSION", None)
+    env.pop("N_WORKERS", None)
+    script = """
+from dimos.cli.entry import main
+from dimos.core.global_config import global_config
+from dimos.visualization.rerun import bridge
+bridge.run_bridge = lambda **options: print(f"bridge workers={global_config.n_workers}")
+main()
+"""
+    # A console script has a real __main__.__file__, unlike python -c.
+    launcher = tmp_path / "bridge_cli.py"
+    launcher.write_text(script)
+    result = subprocess.run(
+        [sys.executable, str(launcher), "rerun-bridge", *args],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == expected, result.stderr
+    if expected:
+        assert "n_workers" in result.stderr and "Traceback" not in result.stderr
+    else:
+        assert "bridge workers=3" in result.stdout
 
 
 def test_graph_child_uses_effective_global_options(

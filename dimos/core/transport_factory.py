@@ -80,27 +80,17 @@ _NEVER_DROP_CHANNELS = (
 )
 
 
-def zenoh_key_expr(name: str, msg_name: str) -> str:
-    """The zenoh key expression a typed channel lands on."""
-    return f"dimos/{name.lstrip('/')}/{msg_name}"
-
-
-def default_zenoh_qos_for(name: str, msg_name: str) -> ZenohQoS | None:
-    """Default publisher QoS from a channel name and message type name."""
+def default_zenoh_qos(name: str, msg_type: type | None = None) -> ZenohQoS | None:
+    """Default publisher QoS for a logical channel; None = zenoh defaults."""
     if name.lstrip("/") in _NEVER_DROP_CHANNELS:
         return QOS_NEVER_DROP
-    if msg_name in _LATEST_WINS_TYPES:
+    if getattr(msg_type, "msg_name", None) in _LATEST_WINS_TYPES:
         return QOS_LATEST_WINS
     return None
 
 
-def default_zenoh_qos(name: str, msg_type: type | None = None) -> ZenohQoS | None:
-    """Default publisher QoS for a logical channel; None = zenoh defaults."""
-    return default_zenoh_qos_for(name, getattr(msg_type, "msg_name", ""))
-
-
 def make_transport(
-    name: str, msg_type: type | None = None, *, g: GlobalConfig = global_config
+    name: str, msg_type: type | None = None, *, g: GlobalConfig = global_config, qos: Any = None
 ) -> PubSubTransport[Any]:
     """Construct the active-backend pub/sub transport for a logical channel.
 
@@ -119,7 +109,7 @@ def make_transport(
     topic = transport_topic(name, g)
     if g.transport == "zenoh":
         ztopic = ZenohTopic(
-            topic, None if untyped else msg_type, qos=default_zenoh_qos(name, msg_type)
+            topic, None if untyped else msg_type, qos=qos or default_zenoh_qos(name, msg_type)
         )
         return pZenohTransport(ztopic) if untyped else ZenohTransport(ztopic)
     if untyped:
@@ -135,17 +125,9 @@ def _transport_arg_error(argv: list[str], message: str) -> NoReturn:
     sys.exit(2)
 
 
-def apply_transport_arg(argv: list[str], *, g: GlobalConfig = global_config) -> None:
-    """Apply a `--transport <lcm|zenoh>` / `--transport=...` override from argv.
-
-    Lets standalone CLIs (`humancli`, `agentspy`, `dtop`) flip the backend
-    explicitly. Without it they follow `DIMOS_TRANSPORT` / `.env` via the
-    global config, which is the single switch shared with the `dimos` process.
-
-    A missing or invalid value exits(2) with a CLI-style message rather than
-    letting the assignment raise a raw pydantic ValidationError (the field is
-    validated on assignment).
-    """
+def transport_arg(argv: list[str]) -> str | None:
+    """Read a TUI's last explicit backend without changing other global settings."""
+    selected = None
     choices = get_args(TransportBackend)
     for i, arg in enumerate(argv):
         if arg.startswith("--transport="):
@@ -162,6 +144,13 @@ def apply_transport_arg(argv: list[str], *, g: GlobalConfig = global_config) -> 
                 f"argument --transport: invalid choice: {value!r} "
                 f"(choose from {', '.join(map(repr, choices))})",
             )
+        selected = value
+    return selected
+
+
+def apply_transport_arg(argv: list[str], *, g: GlobalConfig = global_config) -> None:
+    """Apply the standalone TUI's optional transport override."""
+    if (value := transport_arg(argv)) is not None:
         g.update(transport=value)
 
 
