@@ -1,12 +1,22 @@
 name: review template
 
-# The job of review.yml, on the gpu-warm runners. Their hosts keep a checkout of
-# main ready for full testing (bin/ci/full-env) and start each job in a fresh
-# btrfs snapshot of it, discarded afterwards. Checking out the PR over it and
-# running bin/ci/full-env again only installs and builds what the PR changes.
+# The job of review.yml and gpu-health.yml, on the gpu-warm runners. Their hosts
+# keep a checkout of main ready for full testing (bin/ci/full-env) and start each
+# job in a fresh btrfs snapshot of it, discarded afterwards. Checking out the PR
+# over it and running bin/ci/full-env again only installs and builds what the PR
+# changes.
 
 on:
   workflow_call:
+    inputs:
+      check:
+        description: Then check the environment (bin/ci/check-gpu-env)
+        type: boolean
+        default: false
+    outputs:
+      failed:
+        description: The checks that failed, comma-separated
+        value: ${{ jobs.full-env.outputs.failed }}
 
 permissions:
   contents: read
@@ -14,7 +24,7 @@ permissions:
 jobs:
   full-env:
     name: full test environment
-    # Self-hosted runners must not run code from forks. Once review.yml calls
+    # Self-hosted runners must not run code from forks. Once the callers use
     # main's copy of this file, a PR cannot change this condition.
     if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, gpu-warm]
@@ -23,6 +33,8 @@ jobs:
       DISPLAY: ":0"       # the host's X server, on the GPU
       DIMSIM_RENDER: gpu  # DimSim renders on the CPU under CI otherwise
       UV_NO_SYNC: "1"     # see bin/ci/full-env
+    outputs:
+      failed: ${{ steps.check.outputs.failed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -35,25 +47,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bin/ci/full-env
       - name: Check the environment
-        run: |
-          nvidia-smi -L
-          glxinfo -B | grep 'OpenGL renderer string: NVIDIA'
-          uv run python - <<'EOF'
-          import onnxruntime
-          import torch
-          import warp
-          from playwright.sync_api import sync_playwright
-
-          assert (torch.ones(1, device="cuda") + 1).item() == 2
-          print("torch", torch.__version__, "on", torch.cuda.get_device_name(0))
-          providers = onnxruntime.get_available_providers()
-          assert "CUDAExecutionProvider" in providers, providers
-          print("onnxruntime", onnxruntime.__version__, providers)
-          warp.init()
-          assert warp.is_cuda_available()
-          with sync_playwright() as p:
-              for browser in (p.chromium, p.firefox):
-                  browser.launch().close()
-                  print(browser.name, "launches")
-          EOF
-          uv run dimos --help > /dev/null
+        id: check
+        if: inputs.check
+        run: bin/ci/check-gpu-env
