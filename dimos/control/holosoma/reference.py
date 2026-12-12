@@ -67,6 +67,25 @@ class GlobalReference:
             (inverse * Rotation.from_quat(quat, scalar_first=True)).as_quat(scalar_first=True),
         )
 
+    def reanchor(self, position: FloatArray, orientation: FloatArray) -> None:
+        """Drive from the measured pelvis without moving any current targets.
+
+        After a world-frame trajectory the robot may be metres away from
+        the original anchor. Turning around that old pivot would swing the
+        controlled wrists and torso in an arc even for an in-place turn.
+        """
+        held = self.window(np.zeros(3), [0])
+        origin = finite(position, (3,), "measured pelvis position").copy()
+        rotation = Rotation.from_quat(
+            quaternion(orientation, "measured pelvis orientation"), scalar_first=True
+        )
+        inverse = rotation.inv()
+        self.local_positions = inverse.apply(held.positions[0] - origin)
+        self.local_orientations = (
+            inverse * Rotation.from_quat(held.orientations[0], scalar_first=True)
+        ).as_quat(scalar_first=True)
+        self.position, self.rotation = origin, rotation
+
     def _project(self, command: FloatArray, duration: float) -> tuple[FloatArray, Rotation]:
         command = finite(command, (3,), "planar velocity")
         if not math.isfinite(duration) or duration < 0:

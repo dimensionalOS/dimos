@@ -1521,3 +1521,27 @@ def test_operator_pick_requires_measured_object_and_yields_to_takeover(
     c._tick_loop._tick()
     assert c.action_context().current.state == "cancelled"
     assert len(sent) == count + int(interrupt != "estop")
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_drive_after_world_motion_uses_new_heading_and_origin(coordinator):
+    c, _, clock, _, q = coordinator
+    assert c.task_invoke("holosoma", "move_to_world_targets", world_request(c))
+    clock.return_value += 0.02
+    feedback(c, q, stamp=2.0, position=(2.1, 3.0, 0.8), yaw=np.pi / 2)
+    c._tick_loop._tick()
+    task = c._tasks["holosoma"]
+    assert isinstance(task, G1HolosomaTask) and task.global_reference is not None
+    held = task.global_reference.window(np.zeros(3), [0])
+    c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    assert task.mode == "walk"
+    np.testing.assert_allclose(task.global_reference.position, [2.1, 3.0, 0.8])
+    ahead = task.global_reference.window(np.array([0.1, 0, 0]), [0, 50])
+    indices = [4, 5, 1]
+    np.testing.assert_allclose(ahead.positions[0, indices], held.positions[0, indices], atol=1e-8)
+    np.testing.assert_allclose(
+        ahead.orientations[0, indices], held.orientations[0, indices], atol=1e-8
+    )
+    np.testing.assert_allclose(
+        ahead.positions[1, indices], held.positions[0, indices] + [0, 0.1, 0], atol=1e-8
+    )

@@ -467,6 +467,8 @@ class G1HolosomaTask(BaseControlTask):
                     self.current_root.position,
                     self.current_quat,
                 )
+            elif mode == "walk" and self.reference_origin == "world_targets":
+                self.global_reference.reanchor(self.current_root.position, self.current_quat)
             # Mode changes preserve native history and the current wrist target.
             # Only explicit three-point calibration establishes a new target frame.
             self._cancel_tote(f"Operator selected {mode}")
