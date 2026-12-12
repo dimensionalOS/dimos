@@ -21,6 +21,9 @@ from typing import Any
 import uuid
 import warnings
 
+# Load the package before its warning module. A skill warming on another thread
+# can hold the package import lock while it imports that same warning module.
+from langchain_core import tools as lc_tools
 from langchain_core._api.deprecation import LangChainPendingDeprecationWarning
 
 # Importing langchain_core un-mutes its pending-deprecation warnings, so this ignore
@@ -30,7 +33,6 @@ warnings.filterwarnings("ignore", category=LangChainPendingDeprecationWarning)
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.base import BaseMessage
-from langchain_core.tools import StructuredTool, ToolException
 from langgraph.graph.state import CompiledStateGraph
 from reactivex.disposable import Disposable
 import requests
@@ -108,7 +110,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
     _lock: RLock
     _state_graph: CompiledStateGraph[Any, Any, Any, Any] | None
     _message_queue: Queue[BaseMessage]
-    _agent_tools: list[StructuredTool] | None
+    _agent_tools: list[lc_tools.StructuredTool] | None
     _tool_registry: dict[str, dict[str, Any]]
     _history: list[BaseMessage]
     _thread: Thread
@@ -200,7 +202,9 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             return
         self._message_queue.put(HumanMessage(content=f"[tool:{tool_name}] {text}"))
 
-    def _fetch_tools(self, timeout: float = 60.0, interval: float = 1.0) -> list[StructuredTool]:
+    def _fetch_tools(
+        self, timeout: float = 60.0, interval: float = 1.0
+    ) -> list[lc_tools.StructuredTool]:
         result = self._try_fetch_tools(timeout=timeout, interval=interval)
         if result is None:
             raise RuntimeError(f"Failed to fetch tools from MCP server {self._server_url()}")
@@ -231,7 +235,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
 
         return self._mcp_request("tools/list")
 
-    def _mcp_tool_to_langchain(self, mcp_tool: dict[str, Any]) -> StructuredTool:
+    def _mcp_tool_to_langchain(self, mcp_tool: dict[str, Any]) -> lc_tools.StructuredTool:
         name = mcp_tool["name"]
         description = mcp_tool.get("description", "")
         input_schema = mcp_tool.get("inputSchema", {"type": "object", "properties": {}})
@@ -240,7 +244,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             try:
                 content = self._mcp_tool_call(name, kwargs)
             except McpError as exc:
-                raise ToolException(str(exc)) from exc
+                raise lc_tools.ToolException(str(exc)) from exc
             text = tool_content_text(content)
 
             # Images need to be added to the history separately because they
@@ -254,7 +258,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
 
             return text
 
-        return StructuredTool(
+        return lc_tools.StructuredTool(
             name=name,
             description=description,
             func=call_tool,
