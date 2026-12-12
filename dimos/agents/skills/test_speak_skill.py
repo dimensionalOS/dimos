@@ -46,6 +46,7 @@ def test_start_without_api_key_disables_speech(
 
     speak_skill.start()
 
+    assert speak_skill.get_skills() == []
     assert speak_skill.speak("Hello", blocking=blocking) == "Error: TTS not initialized"
     audio_output.assert_not_called()
     warning.assert_called_once_with("OPENAI_API_KEY is not set. Speech is disabled.")
@@ -60,8 +61,10 @@ def test_start_with_api_key_connects_tts_to_audio_output(
         "dimos.agents.skills.speak_skill.SounddeviceAudioOutput", autospec=True
     )
 
+    assert speak_skill.get_skills() == []
     speak_skill.start()
 
+    assert [s.func_name for s in speak_skill.get_skills()] == ["speak"]
     tts_node.assert_called_once_with(speed=1.2, voice=Voice.ONYX)
     audio_output.return_value.consume_audio.assert_called_once_with(
         tts_node.return_value.emit_audio.return_value
