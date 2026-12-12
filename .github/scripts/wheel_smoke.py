@@ -55,7 +55,6 @@ def check_native_sources() -> None:
         "dimos/mapping/ray_tracing/rust": ("flake.lock", "src/voxel_ray_tracer.rs"),
         "dimos/hardware/sensors/lidar/virtual_mid360": ("Cargo.lock", "src/main.rs"),
         "dimos/simulation/habitat/nix": ("install.sh", "../server.py", "../frames.py"),
-        "examples/native-modules/cpp": ("CMakeLists.txt", "src/ping.cpp"),
         "examples/native-modules/rust": ("Cargo.toml", "src/ping.rs"),
     }
     for directory, inputs in projects.items():

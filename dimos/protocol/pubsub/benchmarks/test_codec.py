@@ -27,8 +27,6 @@ from dimos.protocol.pubsub.benchmarks.codec import CompressedCodec
 from dimos.protocol.pubsub.benchmarks.image_roundtrip import make_image
 from dimos.protocol.service.zenohservice import ZenohSessionPool
 
-pytestmark = pytest.mark.skipif_no_turbojpeg
-
 
 @pytest.fixture()
 def collector():

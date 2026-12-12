@@ -4,7 +4,7 @@
  * Runs the agent's kinematic character controller at a fixed timestep on the
  * server, eliminating the browser from the control loop:
  *
- *   Python cmd_vel → LCM → Deno (physics step) → LCM odom → Python
+ *   Python cmd_vel → zenoh → Deno (physics step) → zenoh odom → Python
  *                                 ↓
  *                         WS position → Browser (render only)
  *
@@ -14,7 +14,8 @@
 
 import { geometry_msgs, std_msgs } from "@dimos/msgs";
 
-import type { LCM } from "../vendor/lcm/lcm.ts";
+import type { ZenohBus } from "./zenoh_bus.ts";
+import { CH_CMD_VEL, CH_ODOM } from "../../src/channels.ts";
 
 // -- Agent dimensions (must match AiAvatar.js / engine.js) --------------------
 const DEFAULT_AGENT_RADIUS = 0.12;
@@ -117,17 +118,14 @@ function resolveMotionModel(embodiment?: EmbodimentConfig): string {
   return "holonomic";
 }
 
-const CH_ODOM = "/odom#geometry_msgs.PoseStamped";
-const CH_CMD_VEL = "/cmd_vel#geometry_msgs.Twist";
 const CMD_VEL_TIMEOUT_MS = 500;
 
 // -- ServerPhysics ------------------------------------------------------------
 
 export class ServerPhysics {
-  private lcm: LCM;
+  private bus: ZenohBus;
   private world: any; // RAPIER.World
   private RAPIER: any;
-  private sentSeqs: Set<number>;
 
   private body: any;
   private collider: any;
@@ -181,16 +179,14 @@ export class ServerPhysics {
   private onPoseUpdate: ((x: number, y: number, z: number, yaw: number) => void) | null = null;
 
   constructor(
-    lcm: LCM,
+    bus: ZenohBus,
     rapierWorld: any,
     RAPIER: any,
-    sentSeqs: Set<number>,
     embodiment?: EmbodimentConfig,
   ) {
-    this.lcm = lcm;
+    this.bus = bus;
     this.world = rapierWorld;
     this.RAPIER = RAPIER;
-    this.sentSeqs = sentSeqs;
 
     // Apply embodiment config with defaults
     this.embodimentType = embodiment?.embodimentType ?? "ground";
@@ -331,11 +327,11 @@ export class ServerPhysics {
     this.cmdVelStamp = Date.now();
   }
 
-  /** Subscribe to cmd_vel on LCM. */
+  /** Subscribe to cmd_vel on zenoh. */
   subscribeCmdVel(): void {
-    this.lcm.subscribe(CH_CMD_VEL, geometry_msgs.Twist, (msg: any) => {
-      this.handleCmdVel(msg.data);
-    });
+    this.bus.subscribe(CH_CMD_VEL, geometry_msgs.Twist, (twist: any) => {
+      this.handleCmdVel(twist);
+    }).catch((e) => console.error("[physics] cmd_vel subscribe failed:", e));
     // quiet
   }
 
@@ -425,7 +421,7 @@ export class ServerPhysics {
 
     const stepEnd = this.profile ? performance.now() : 0;
 
-    // Publish odom to LCM (Three.js Y-up → ROS Z-up)
+    // Publish odom (Three.js Y-up → ROS Z-up)
     this._publishOdom(newPos);
 
     // Notify browser for visual sync
@@ -500,8 +496,7 @@ export class ServerPhysics {
     odom.pose = pose;
 
     try {
-      this.sentSeqs.add(this.lcm.getNextSeq());
-      this.lcm.publishRaw(CH_ODOM, odom.encode()).catch(() => {});
+      this.bus.publishRaw(CH_ODOM, odom.encode()).catch(() => {});
     } catch (e: unknown) {
       if (this.seq <= 3) console.warn("[physics] odom publish error:", e);
     }

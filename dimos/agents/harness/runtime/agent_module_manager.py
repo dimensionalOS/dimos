@@ -14,9 +14,8 @@
 
 """Agent modules and their deployment into the running system.
 
-Each module has one source file, ``NAME.py`` in the ``dimos_agent`` package of
-``RUNTIME_MODULES_DIR``, which the agent edits. A restart snapshots it into a new revision,
-``NAME_rN.pyc``, so no process runs a stale copy: the deployed revision is unloaded and
+Each module has one source file in its profile or the managed ``dimos_agent`` package.
+A restart snapshots it into a new revision, ``NAME_rN.pyc``; the deployed revision is unloaded and
 the new one runs. A module runs under its class name, and the harness finds it in the
 running system by its import path.
 """
@@ -31,11 +30,14 @@ import importlib.util
 import json
 import marshal
 from pathlib import Path
+import re
 import shutil
 import sys
 import threading
 import traceback
 from typing import TYPE_CHECKING, Literal
+
+import yaml
 
 from dimos.agents.harness.runtime.agent_module import AgentModule
 from dimos.agents.harness.runtime.constants import (
@@ -61,6 +63,7 @@ class _Record:
     owner: int | None
     class_name: str
     last_error: str | None
+    profile_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,8 +111,12 @@ class AgentModuleOutcome:
     traceback: str | None
     """The failure's traceback, from the module's worker when it failed there."""
 
+    source_preserved: bool = False
+
     def text(self) -> str:
         if self.ok and self.op == "delete":
+            if self.source_preserved:
+                return f"{self.name} deleted; profile source kept at {self.path}"
             return f"{self.name} deleted, with its source {self.path}"
         match self.state:
             case "running":
@@ -134,6 +141,20 @@ class AgentModuleOutcome:
             "error": self.error,
             "traceback": self.traceback,
         }
+
+
+def _is_profile_module(path: Path) -> bool:
+    """Recognize a profile skill in any configured root, including an SDK caller's root."""
+    if path.suffix != ".py" or path.parent.name != "modules":
+        return False
+    try:
+        text = (path.parent.parent / "SKILL.md").read_text(encoding="utf-8")
+        match = re.match(r"^---[ \t]*\n(.*?)^---[ \t]*(?:\n|$)", text, re.MULTILINE | re.DOTALL)
+        header = yaml.safe_load(match[1]) if match else None
+    except (FileNotFoundError, yaml.YAMLError):
+        return False
+    metadata = header.get("dimos") if isinstance(header, dict) else None
+    return isinstance(metadata, dict) and isinstance(metadata.get("id"), str)
 
 
 def _revision(name: str, module: str) -> int | None:
@@ -238,9 +259,13 @@ class AgentModuleManager:
             )
         return self._root / name
 
-    def source(self, name: str) -> Path:
+    def source(self, name: str, record: _Record | None = None) -> Path:
         """The module's source file, which the agent edits."""
-        self._dir(name)
+        directory = self._dir(name)
+        if record is None and (directory / "module.json").exists():
+            record = self._record(name)
+        if record is not None and record.profile_source is not None:
+            return Path(record.profile_source)
         return self._package_dir / f"{name}.py"
 
     def _record(self, name: str) -> _Record:
@@ -252,6 +277,7 @@ class AgentModuleManager:
             owner=saved["owner"],
             class_name=saved["class_name"],
             last_error=saved["last_error"],
+            profile_source=saved.get("profile_source"),
         )
 
     def _save(self, name: str, record: _Record) -> None:
@@ -281,8 +307,7 @@ class AgentModuleManager:
         path.write_text(json.dumps(revisions, indent=2))
         return revisions[name]
 
-    def _snapshot(self, name: str) -> type[AgentModule]:
-        source = self.source(name)
+    def _snapshot(self, name: str, source: Path) -> type[AgentModule]:
         if not source.exists():
             raise FileNotFoundError(f"{source} does not exist; write the module's source there")
         code = compile(source.read_bytes(), str(source), "exec", dont_inherit=True)
@@ -345,6 +370,7 @@ class AgentModuleManager:
         self,
         name: str,
         op: Op,
+        source: Path,
         error: str | None = None,
         trace: str | None = None,
         *,
@@ -356,7 +382,7 @@ class AgentModuleManager:
             op=op,
             ok=error is None,
             state="absent" if absent else "stopped" if revision is None else "running",
-            path=str(self.source(name)),
+            path=str(source),
             revision=revision,
             error=error,
             traceback=trace,
@@ -373,7 +399,7 @@ class AgentModuleManager:
             revision=revision,
             owner=record.owner,
             last_error=record.last_error,
-            path=str(self.source(name)),
+            path=str(self.source(name, record)),
         )
 
     def names(self) -> list[str]:
@@ -386,7 +412,7 @@ class AgentModuleManager:
         return [self.status(name, deployed) for name in self.names()]
 
     def create(self, name: str, path: Path | None, *, owner: int | None) -> AgentModuleOutcome:
-        """Copy path to the module's source file, unless path is that file, and start it.
+        """Start a profile source in place, or copy an ordinary source to the managed file.
         Without path, the source file must exist."""
         with self._lock:
             source = self.source(name)
@@ -394,19 +420,23 @@ class AgentModuleManager:
                 raise ValueError(f"Agent module {name!r} exists; edit {source} and restart it")
             if path is not None and not path.is_absolute():
                 raise ValueError(f"path must be absolute: {path}")
-            if path is not None and path.resolve() != source.resolve():
+            profile_source = path if path is not None and _is_profile_module(path) else None
+            if profile_source is not None:
+                source = profile_source
+            elif path is not None and path.resolve() != source.resolve():
                 shutil.copyfile(path, source)
             if not source.exists():
                 raise ValueError(f"create needs the module's source: write {source}, or pass path")
             try:
-                cls = self._snapshot(name)
+                cls = self._snapshot(name, source)
             except Exception as error:
                 trace = _traceback(error, source)
-                return self._outcome(name, "create", _line(error), trace, absent=True)
+                return self._outcome(name, "create", source, _line(error), trace, absent=True)
             record = _Record(
                 owner=owner,
                 class_name=cls.__name__,
                 last_error=None,
+                profile_source=str(profile_source) if profile_source is not None else None,
             )
             return self._deploy(name, record, cls, "create")
 
@@ -415,18 +445,20 @@ class AgentModuleManager:
         running revision running."""
         with self._lock:
             record = self._record(name)
+            source = self.source(name, record)
             try:
-                cls = self._snapshot(name)
+                cls = self._snapshot(name, source)
             except Exception as error:
                 record.last_error = _line(error)
                 self._save(name, record)
-                trace = _traceback(error, self.source(name))
-                return self._outcome(name, "restart", record.last_error, trace)
+                trace = _traceback(error, source)
+                return self._outcome(name, "restart", source, record.last_error, trace)
             return self._deploy(name, record, cls, "restart")
 
     def _deploy(
         self, name: str, record: _Record, cls: type[AgentModule], op: Op
     ) -> AgentModuleOutcome:
+        source = self.source(name, record)
         record.class_name = cls.__name__
         self._save(name, record)
         try:
@@ -448,40 +480,43 @@ class AgentModuleManager:
                 self._unload_in(app, name)
                 raise
         except Exception as error:
-            record.last_error, trace = _remote_failure(error, self.source(name))
+            record.last_error, trace = _remote_failure(error, source)
             self._save(name, record)
             self._prune(name)
-            return self._outcome(name, op, record.last_error, trace)
+            return self._outcome(name, op, source, record.last_error, trace)
         record.last_error = None
         self._save(name, record)
         self._prune(name)
-        return self._outcome(name, op)
+        return self._outcome(name, op, source)
 
     def unload(self, name: str) -> AgentModuleOutcome:
         """Stop the module."""
         with self._lock:
-            self._record(name)
+            source = self.source(name, self._record(name))
             try:
                 self._unload_in(self._connect(), name)
             except Exception as error:
-                line, trace = _remote_failure(error, self.source(name))
-                return self._outcome(name, "unload", line, trace)
+                line, trace = _remote_failure(error, source)
+                return self._outcome(name, "unload", source, line, trace)
             self._prune(name)
-        return self._outcome(name, "unload")
+        return self._outcome(name, "unload", source)
 
     def delete(self, name: str) -> AgentModuleOutcome:
-        """Unload the module and remove it with its source file."""
+        """Unload the module and remove its managed files. Profile sources belong to the user."""
         with self._lock:
-            self._record(name)
+            record = self._record(name)
+            source = self.source(name, record)
             if name in self.deployed():
                 unloaded = self.unload(name)
                 if not unloaded.ok:
                     return replace(unloaded, op="delete")
             for path in self._revision_files(name):
                 self._remove_revision(path)
-            self.source(name).unlink(missing_ok=True)
+            if record.profile_source is None:
+                source.unlink(missing_ok=True)
             shutil.rmtree(self._dir(name))
-        return self._outcome(name, "delete", absent=True)
+        outcome = self._outcome(name, "delete", source, absent=True)
+        return replace(outcome, source_preserved=record.profile_source is not None)
 
     def _prune(self, name: str) -> None:
         try:
