@@ -889,7 +889,9 @@ class TestPlanningGroupApis:
     ) -> None:
         """A fixed camera mount shares its dynamic parent's measurement time."""
         model = _bimanual_config()
+        model.tf_extra_links = ["wrist"]
         module = module_factory()
+        module.config.world_frame = "map"
         module.config.model = model
         module.config.static_transforms = [
             Transform(frame_id="left/tool", child_frame_id="camera_link")
@@ -900,8 +902,9 @@ class TestPlanningGroupApis:
             ts=123.5, name=model.joint_names, position=[0.0, 0.0]
         )
         module._world_monitor.get_group_ee_pose.return_value = PoseStamped(
-            ts=123.5, position=Vector3(0.4, 0.2, 0.3)
+            ts=123.5, frame_id="map", position=Vector3(0.4, 0.2, 0.3)
         )
+        module._world_monitor.get_link_pose.return_value = PoseStamped(ts=123.5, frame_id="map")
         publish = mocker.patch.object(module.tf, "publish")
 
         def stop_after_first_iteration(_period: float) -> bool:
@@ -914,9 +917,12 @@ class TestPlanningGroupApis:
         module._tf_publish_loop()
 
         published = list(publish.call_args.args[0])
-        mount = next(t for t in published if t.child_frame_id == "camera_link")
-        assert mount.frame_id == "left/tool"
-        assert mount.ts == 123.5
+        assert {tf.child_frame_id: tf.frame_id for tf in published} == {
+            "left/tool": "map",
+            "right/tool": "map",
+            "wrist": "map",
+            "camera_link": "left/tool",
+        }
         assert {tf.ts for tf in published} == {123.5}
 
     def test_get_ee_pose_fails_safely_without_pose_group(self, robot_config, module_factory):
