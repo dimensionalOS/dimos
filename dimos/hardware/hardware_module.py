@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cache, cached_property
+import math
 import re
 import threading
 import time
@@ -436,6 +437,7 @@ class HardwareModule(TfModule):
             positions = {
                 name.removeprefix(prefix): position
                 for name, position in zip(reading.name, reading.position, strict=False)
+                if math.isfinite(position)
             }
             # Only the joints this reading names, and the ones that follow them: a reading of the gripper alone leaves the arm be; a follower moves only with its leader.
             named = {
