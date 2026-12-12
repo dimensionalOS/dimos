@@ -155,8 +155,8 @@ class _FrameDecoder:
     _last_frame_id: str
     """The last packet's frame of reference, also used when flushing."""
 
-    _published_ts: float
-    """Packet time of the last published frame."""
+    _published_pts: int | None
+    """Packet time of the last published frame in nanoseconds."""
 
     def __init__(
         self, keyframes_only: bool, min_interval: float, image_format: ImageFormat
@@ -167,7 +167,7 @@ class _FrameDecoder:
         self._context = None
         self._format = ""
         self._last_frame_id = ""
-        self._published_ts = float("-inf")
+        self._published_pts = None
 
     def _open(self, format: str) -> VideoCodecContext:
         import av
@@ -222,11 +222,14 @@ class _FrameDecoder:
                 continue
             if frame.pts is None:
                 continue
-            ts = frame.pts / 1e9
+            # Subtract nanoseconds first so a frame exactly at the cap passes.
             # A timestamp that runs backwards (a replay looping) publishes at once.
-            if 0 <= ts - self._published_ts < self._min_interval:
-                continue
-            self._published_ts = ts
+            if self._published_pts is not None:
+                elapsed = (frame.pts - self._published_pts) / 1e9
+                if 0 <= elapsed < self._min_interval:
+                    continue
+            self._published_pts = frame.pts
+            ts = frame.pts / 1e9
             images.append(
                 Image.from_numpy(
                     frame.to_ndarray(format=_PIXEL_FORMATS[self._image_format]),

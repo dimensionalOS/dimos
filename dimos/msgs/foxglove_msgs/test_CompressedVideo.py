@@ -189,6 +189,13 @@ def test_decode_video_keyframes_only(format: str) -> None:
 def test_decode_video_max_hz_caps_published_frames() -> None:
     assert _decode(_stream("h264"), max_hz=4) == _stamped(0, 8, 16)
 
+    # A stream exactly at the cap should keep every frame.
+    packets = tuple(
+        CompressedVideo(p.data, p.format, p.frame_id, ts=1000.0 + i / 10)
+        for i, p in enumerate(_stream("h264"))
+    )
+    assert _decode(packets, max_hz=10) == [(i, p.ts) for i, p in enumerate(packets)]
+
 
 def test_decode_video_reopens_the_decoder_when_the_format_changes() -> None:
     packets = _stream("h264", b_frames=2) + _stream("av1")
