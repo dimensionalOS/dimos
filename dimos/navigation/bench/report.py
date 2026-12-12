@@ -275,18 +275,24 @@ def load_side(label: str, paths: Iterable[Path]) -> Side:
     """Every suite run under the paths, where a case run again keeps the attempt that started last."""
     runs = sorted((load(d) for path in paths for d in suite_runs(path)), key=started)
     first: dict[str, Report] = {}
-    latest: dict[str, dict[str, Row | Invalid]] = {}
+    latest: dict[str, tuple[str, Row | Invalid]] = {}
     for run in runs:
         first.setdefault(run.suite, run)
         episodes: list[Row | Invalid] = [*run.rows, *run.invalid]
-        latest.setdefault(run.suite, {}).update((e.case.id, e) for e in episodes)
+        for episode in episodes:
+            latest[episode.case.id] = (run.suite, episode)
+
+    # A case keeps its ID when the suite is renamed or narrowed.
+    by_suite: dict[str, list[Row | Invalid]] = {suite: [] for suite in first}
+    for _, (suite, episode) in sorted(latest.items()):
+        by_suite[suite].append(episode)
     reports = [
         replace(
             first[suite],
-            rows=[e for _, e in sorted(cases.items()) if isinstance(e, Row)],
-            invalid=[e for _, e in sorted(cases.items()) if isinstance(e, Invalid)],
+            rows=[e for e in cases if isinstance(e, Row)],
+            invalid=[e for e in cases if isinstance(e, Invalid)],
         )
-        for suite, cases in latest.items()
+        for suite, cases in by_suite.items()
     ]
     return Side(label, runs, sorted(reports, key=lambda r: r.run_dir))
 
