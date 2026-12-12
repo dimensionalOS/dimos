@@ -31,7 +31,7 @@ import typer
 
 from dimos.mapping.cli.recording_copy import copy_recorded_stream, new_recording
 from dimos.memory.codecs.base import resolve_payload_type
-from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.store.sqlite import SqliteStore, stream_tables
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.sqlite import read_only_sqlite_uri
@@ -136,12 +136,12 @@ def main(
     kept = {name: rename_map.get(name, name) for name in payload_types if name not in drop_set}
     seen: dict[str, str] = {}
     for src_name, dst_name in kept.items():
-        key = dst_name.lower()  # SQLite table names ignore ASCII case.
-        if key in seen:
-            raise typer.BadParameter(
-                f"name collision: {seen[key]!r} and {src_name!r} map to the same SQLite table {dst_name!r}"
-            )
-        seen[key] = src_name
+        for table in stream_tables(dst_name):
+            if table in seen:
+                raise typer.BadParameter(
+                    f"name collision: {seen[table]!r} and {src_name!r} share SQLite table {table!r}"
+                )
+            seen[table] = src_name
 
     print("rename plan:")
     for src_name in payload_types:

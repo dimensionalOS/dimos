@@ -38,6 +38,12 @@ from dimos.memory.vectorstore.sqlite import SqliteVectorStore
 from dimos.utils.data import is_packaged_data
 
 
+def stream_tables(name: str) -> tuple[str, ...]:
+    """SQLite table names owned by a stream, including lazily created tables."""
+    name = name.lower()  # SQLite identifiers ignore ASCII case.
+    return name, f"{name}_blob", f"{name}_vec", f"{name}_rtree"
+
+
 class SqliteStoreConfig(StoreConfig):
     """Config for SQLite-backed store."""
 
@@ -187,9 +193,9 @@ class SqliteStore(Store):
         if payload_type is None:
             raise TypeError(f"Stream {name!r} does not exist yet — payload_type is required")
 
-        # SQLite table names ignore ASCII case, but registry keys are exact.
+        tables = set(stream_tables(name))
         for existing in self._registry.list_streams():
-            if existing.lower() == name.lower():
+            if not tables.isdisjoint(stream_tables(existing)):
                 raise ValueError(f"Stream {name!r} would share a table with {existing!r}")
 
         backend_conn = self._open_connection()
@@ -252,10 +258,8 @@ class SqliteStore(Store):
         with self._registry_lock:
             if self._stopped or name not in self._registry.list_streams():
                 return
-            self._registry_conn.execute(f'DROP TABLE IF EXISTS "{name}"')
-            self._registry_conn.execute(f'DROP TABLE IF EXISTS "{name}_blob"')
-            self._registry_conn.execute(f'DROP TABLE IF EXISTS "{name}_vec"')
-            self._registry_conn.execute(f'DROP TABLE IF EXISTS "{name}_rtree"')
+            for table in stream_tables(name):
+                self._registry_conn.execute(f'DROP TABLE IF EXISTS "{table}"')
         self._registry.delete(name)
 
     def stop(self) -> None:

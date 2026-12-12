@@ -175,13 +175,24 @@ class TestStoreBasic:
         assert [o.data for o in a] == ["in_a"]
         assert [o.data for o in b] == ["in_b"]
 
-    def test_sqlite_stream_names_cannot_alias(self, sqlite_store: Store) -> None:
-        stream = sqlite_store.stream("camera", int)
+    @pytest.mark.parametrize(
+        "name, alias",
+        [
+            ("camera", "Camera"),
+            ("camera", "camera_blob"),
+            ("camera", "CAMERA_VEC"),
+            ("camera_rtree", "Camera"),
+        ],
+    )
+    def test_sqlite_stream_names_cannot_alias(
+        self, sqlite_store: Store, name: str, alias: str
+    ) -> None:
+        stream = sqlite_store.stream(name, int)
         stream.append(17)
         with pytest.raises(ValueError):
-            sqlite_store.stream("Camera", int)
-        sqlite_store.delete_stream("CAMERA")
-        assert sqlite_store.list_streams() == ["camera"]
+            sqlite_store.stream(alias, int)
+        sqlite_store.delete_stream(name.upper())
+        assert sqlite_store.list_streams() == [name]
         assert stream.first().data == 17
 
     def test_same_stream_on_repeated_calls(self, session: Store) -> None:
