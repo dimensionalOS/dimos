@@ -19,7 +19,9 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 import pytest
+import typer
 
+from dimos.navigation.bench.cli import seeds_of
 from dimos.navigation.bench.ground_truth import GroundTruth
 from dimos.navigation.bench.suite import (
     APPROACH_M,
@@ -87,6 +89,13 @@ def _one_start_per_seed(manifest: Manifest) -> None:
         assert case.start == starts[case.seed] and -np.pi <= case.start[2] <= np.pi
         assert START_CLEARANCE <= case.start[0] <= params["width"] - START_CLEARANCE
         assert START_CLEARANCE <= case.start[1] <= params["length"] - START_CLEARANCE
+
+
+def test_freeze_requires_complete_seed_ranges() -> None:
+    assert seeds_of("2,1-3,4-4") == (2, 1, 3, 4)
+    for invalid in ("8-5", "1,8-5", "1-", "1,"):
+        with pytest.raises(typer.BadParameter):
+            seeds_of(invalid)
 
 
 def test_probe_freezes_every_level_in_every_seed(tmp_path: Path) -> None:
