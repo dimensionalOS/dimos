@@ -58,3 +58,26 @@ def test_doctor_skipped_checks_are_nonfatal(
     host_doctor(fix=False)
 
     assert capsys.readouterr().out == "SKIP  dependent  (prerequisite missing)\n"
+
+
+def test_sync_waits_for_accepted_hosts_but_fails_on_a_refusal(mocker: MockerFixture) -> None:
+    mocker.patch.object(machine, "_git", side_effect=["", "target", "main", "origin/main"])
+    mocker.patch.object(machine, "local_host", return_value=None)
+    mocker.patch("dimos.cli.commands.host._host_rpc")
+    mocker.patch("dimos.cli.commands.host.time.sleep")
+    busy = mocker.Mock(host_id="busy")
+    busy.describe.return_value.name = "busy"
+    busy.sync.side_effect = RuntimeError("Busy with runs demo")
+    peer = mocker.Mock(host_id="peer")
+    peer.describe.return_value.name = "peer"
+    mocker.patch("dimos.hosted.client.discover", return_value=[busy, peer])
+    mocker.patch(
+        "dimos.hosted.client.describe_all",
+        return_value=[mocker.Mock(host_id="peer", revision="target")],
+    )
+
+    result = CliRunner().invoke(host_app, ["sync"])
+
+    assert result.exit_code == 1
+    assert "busy: Busy with runs demo" in result.stderr
+    assert "peer: on target" in result.stdout
