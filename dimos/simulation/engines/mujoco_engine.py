@@ -37,6 +37,7 @@ from dimos.simulation.engines.robot_sim_binding import (
     RobotSimSpec,
     resolve_robot_sim_binding,
 )
+from dimos.simulation.mujoco.config import is_displayless_linux
 from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
 from dimos.simulation.mujoco.shadows import (
     SLOW_RENDER_SHARE,
@@ -741,7 +742,7 @@ class MujocoEngine(SimulationEngine):
     def _sim_loop(self) -> None:
         logger.info("sim loop started", cls=self.__class__.__name__)
         dt = 1.0 / self._control_frequency
-        headless = self._headless
+        headless = self._headless or is_displayless_linux()
         if (
             not headless
             and sys.platform == "darwin"

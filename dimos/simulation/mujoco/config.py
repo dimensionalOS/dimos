@@ -61,13 +61,15 @@ def _wayland_display_is_listening() -> bool:
     return True
 
 
-def _headless_by_default() -> bool:
-    if global_config.viewer == "none":
-        return True
+def is_displayless_linux() -> bool:
     if sys.platform != "linux" or os.getenv("DISPLAY") or _wayland_display_is_listening():
         return False
     with inherited_wayland_socket() as display:
         return display is None
+
+
+def _headless_by_default() -> bool:
+    return global_config.viewer == "none" or is_displayless_linux()
 
 
 class MujocoConfig(BaseConfig):
