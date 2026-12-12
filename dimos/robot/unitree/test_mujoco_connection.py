@@ -15,6 +15,7 @@
 from collections.abc import Callable, Iterator
 from io import BytesIO
 import os
+from queue import Queue
 import socket
 import subprocess
 import sys
@@ -36,6 +37,7 @@ from structlog.testing import LogCapture
 from dimos.core.global_config import global_config
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot.unitree import mujoco_connection
 from dimos.robot.unitree.mujoco_connection import MujocoConnection
 from dimos.simulation.mujoco.config import MujocoConfig
@@ -350,6 +352,18 @@ def test_output_keeps_unformatted_diagnostics(
         connection._pump_subprocess_output()
 
     assert logs.entries == [{"event": f"[mujoco] {message}", "log_level": level}]
+
+
+def test_video_uses_the_calibration_frame(
+    quiet_connection: MujocoConnection, monkeypatch: MonkeyPatch
+) -> None:
+    writer = quiet_connection.shm_data
+    assert isinstance(writer, _FakeShmWriter)
+    writer.seq = 1
+    monkeypatch.setattr(quiet_connection.camera_info_static, "frame_id", "front_optical")
+    images: Queue[Image] = Queue()
+    with quiet_connection.video_stream().subscribe(images.put):
+        assert images.get(timeout=5).frame_id == "front_optical"
 
 
 def test_get_lidar_message_builds_a_point_cloud_once_per_frame(
