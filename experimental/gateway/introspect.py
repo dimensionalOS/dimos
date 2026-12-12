@@ -694,6 +694,7 @@ def scan(request: Any) -> dict[str, Any]:
     from experimental.gateway import choices
 
     request = request if isinstance(request, dict) else {}
+    emit({"kind": "dimos_metadata", **dimos_metadata()})
     registry_names = {path: name for name, path in all_modules.items()}
     known = set(request.get("known") or [])
     names = request.get("blueprints")
@@ -770,17 +771,11 @@ def scan(request: Any) -> dict[str, Any]:
     return {"kind": "end"}
 
 
-def packages() -> dict[str, Any]:
-    from importlib.metadata import PackageNotFoundError, distributions, metadata, requires
+def dimos_metadata() -> dict[str, Any]:
+    from importlib.metadata import PackageNotFoundError, metadata, requires
 
     from packaging.markers import default_environment
-    from packaging.utils import canonicalize_name
 
-    found = {
-        canonicalize_name(distribution.metadata["Name"]): distribution.version
-        for distribution in distributions()
-        if distribution.metadata["Name"]
-    }
     try:
         dimos_requires, dimos_extras = (
             requires("dimos") or [],
@@ -789,12 +784,23 @@ def packages() -> dict[str, Any]:
     except PackageNotFoundError:
         dimos_requires, dimos_extras = [], []
     return {
-        "python": sys.executable,
         "environment": dict(default_environment()),
-        "packages": found,
         "dimos_requires": dimos_requires,
         "dimos_extras": dimos_extras,
     }
+
+
+def packages() -> dict[str, Any]:
+    from importlib.metadata import distributions
+
+    from packaging.utils import canonicalize_name
+
+    found = {
+        canonicalize_name(distribution.metadata["Name"]): distribution.version
+        for distribution in distributions()
+        if distribution.metadata["Name"]
+    }
+    return {"python": sys.executable, "packages": found, **dimos_metadata()}
 
 
 class _ValidatedError(Exception):

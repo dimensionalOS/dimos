@@ -128,6 +128,7 @@ class Scanner:
         self.blueprints: dict[str, dict[str, Any]] = {}
         self.modules: dict[str, dict[str, Any]] = {}
         self.errors: list[str] = []
+        self.dimos_metadata: dict[str, Any] = {}
         self.names: dict[str, list[str]] = {"blueprints": [], "modules": []}
         self.finished_modules: set[str] = set()
         self.task: asyncio.Task[None] | None = None
@@ -381,7 +382,9 @@ class Scanner:
 
     def take(self, message: dict[str, Any]) -> bool:
         kind: str | None = message.pop("kind", None)
-        if kind == "names":
+        if kind == "dimos_metadata":
+            self.dimos_metadata = message
+        elif kind == "names":
             self.names = {"blueprints": message["blueprints"], "modules": message["modules"]}
         elif kind == "start":
             self.current = message["name"]
@@ -402,7 +405,8 @@ class Scanner:
 
     def finish(self) -> dict[str, dict[str, Any]]:
         """The scan's records by name, in its order, with each one's robot and the extras that would fix it."""
-        notes, providers = annotation_file.load(), providing_extras(self.dimos_dir)
+        notes = annotation_file.load()
+        providers = providing_extras(self.dimos_dir, self.dimos_metadata)
         order = {name: index for index, name in enumerate(self.names["blueprints"])}
         found = sorted(
             self.blueprints.values(), key=lambda record: order.get(record["name"], len(order))
@@ -555,8 +559,8 @@ def lock_closures(dimos_dir: Path) -> dict[str, set[str]]:
     return closures
 
 
-def providing_extras(dimos_dir: Path) -> Callable[[str | None], list[str]]:
-    extras = parse_extras(declared(dimos_dir, {}))
+def providing_extras(dimos_dir: Path, probe: dict[str, Any]) -> Callable[[str | None], list[str]]:
+    extras = parse_extras(declared(dimos_dir, probe))
     closures = lock_closures(dimos_dir)
     direct = {
         extra_name: {canonicalize_name(requirement.name) for requirement in requirements}

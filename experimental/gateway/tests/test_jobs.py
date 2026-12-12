@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from typing import Any
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 import pytest
@@ -298,6 +299,28 @@ def test_the_catalog_answers_from_its_cache_and_only_a_scan_changes_it(
     assert again != job
     during = client.get("/catalog").json()
     assert during["modules"] and during["scan"]["state"] in ("scanning", "idle")
+
+
+def test_library_scan_suggests_extras_from_the_scanned_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanner = discovery.Scanner(tmp_path, discovery.Jobs())
+    info = tmp_path / "dimos-1.0.dist-info"
+    info.mkdir()
+    info.joinpath("METADATA").write_text(
+        "Name: dimos\nVersion: 1.0\nProvides-Extra: camera\n"
+        'Requires-Dist: camera-sdk; extra == "camera"\n'
+    )
+    with monkeypatch.context() as child:
+        child.syspath_prepend(str(tmp_path))
+        child.setattr(introspect, "emit", scanner.take)
+        child.setattr(
+            "dimos.robot.get_all_blueprints.get_by_name",
+            Mock(side_effect=ModuleNotFoundError(name="camera_sdk")),
+        )
+        introspect.scan({"blueprints": ["example"], "modules": []})
+
+    assert scanner.finish()["example"]["suggested_extras"] == ["camera"]
 
 
 def test_extras_status_from_pyproject(tmp_path: Path) -> None:
