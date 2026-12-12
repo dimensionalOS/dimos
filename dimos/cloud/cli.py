@@ -96,6 +96,8 @@ def _bar(name: str) -> Iterator[Callable[[str, int, int], None]]:
 def upload(
     path: Path | None, robot: str | None, kind: str | None, since_s: float | None, chunk: int | None
 ) -> None:
+    if path is not None and since_s is not None:
+        raise typer.BadParameter("Choose either a path (including latest) or --since")
     explicit = path is not None
     path = None if str(path) == "latest" else path
     cloud = CloudData()
@@ -104,7 +106,7 @@ def upload(
         r"https://console.\1dimensional.org",
         cloud.config.url,
     )
-    targets = recordings(since_s) if since_s else [path] if path else recordings()[-1:]
+    targets = recordings(since_s) if since_s is not None else [path] if path else recordings()[-1:]
     if not targets:
         raise RuntimeError("nothing to upload — pass a path")
     failed = False

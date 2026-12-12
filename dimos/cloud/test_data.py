@@ -499,6 +499,28 @@ def test_upload_guards(env: tuple[CloudData, FakeTransport, Path], bad: str, why
         cloud.upload(p, skip_recent=True)
 
 
+@pytest.mark.parametrize("name", ["sample.db", "latest"])
+def test_upload_rejects_path_with_since(
+    env: tuple[CloudData, FakeTransport, Path], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    cloud, transport, _ = env
+    monkeypatch.setattr(cli, "CloudData", lambda: cloud)
+    with pytest.raises(typer.BadParameter, match="--since"):
+        cli.upload(Path(name), None, None, 7200, None)
+    assert not transport.uploads
+
+
+def test_upload_with_zero_since_skips_older_recordings(
+    env: tuple[CloudData, FakeTransport, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud, transport, _ = env
+    monkeypatch.setattr(cli, "CloudData", lambda: cloud)
+    with pytest.raises(typer.Exit) as error:
+        cli.upload(None, None, None, 0, None)
+    assert error.value.exit_code == 1
+    assert not transport.uploads
+
+
 def test_explicit_path_uploads_fresh_file(env: tuple[CloudData, FakeTransport, Path]) -> None:
     cloud, _, db = env
     assert cloud.upload(db)["state"] == "complete"
