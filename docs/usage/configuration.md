@@ -66,7 +66,7 @@ dimos run unitree-go2 --help
 
 Both MuJoCo sims time a shadowed render at start and turn shadows off when the renderer is too slow for them, for example software GL on a machine without a GPU. In that case the arm sim (`mujocosimmodule`) also makes up the physics steps its camera renders held up (`keep-realtime`), so simulated time follows the wall clock. `shadows` and `keep-realtime` take `auto` (the default), `on` or `off`.
 
-Use `--config robot.json` for structured settings:
+Use `--config robot.json` for structured settings. The named file must exist and contain a JSON object encoded as UTF-8, UTF-16 or UTF-32. Without the flag, `dimos run` uses defaults when the default config file is missing and reports other file errors.
 
 ```json
 {
