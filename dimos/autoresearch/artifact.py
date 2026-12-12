@@ -23,7 +23,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
-from importlib.metadata import distribution, version
+from importlib.metadata import distribution, distributions as installed_distributions, version
 import json
 from pathlib import Path, PurePosixPath
 import platform
@@ -79,16 +79,31 @@ class RuntimeRequirements(BaseModel):
     def installed(cls, *distributions: str) -> Self:
         sources = {}
         for name in distributions:
-            origin = json.loads(distribution(name).read_text("direct_url.json") or "null")
-            if origin is None:
-                continue
-            if "dir_info" in origin:
-                raise ValueError(f"Candidate dependency {name} is a local source override")
-            if "vcs_info" in origin:
+            # A checkout's egg-info can precede an editable distribution's
+            # dist-info on sys.path. Inspect every visible origin so launch
+            # location cannot hide the installer-recorded local override.
+            metadata = [distribution(name), *installed_distributions(name=name)]
+            origins = [json.loads(item.read_text("direct_url.json") or "null") for item in metadata]
+            pinned: set[tuple[str, str, str]] = set()
+            for origin in origins:
+                if origin is None:
+                    continue
+                if "dir_info" in origin:
+                    raise ValueError(f"Candidate dependency {name} is a local source override")
+                if "vcs_info" in origin:
+                    pinned.add(
+                        (
+                            origin["url"],
+                            origin["vcs_info"]["commit_id"],
+                            origin.get("subdirectory", ""),
+                        )
+                    )
+            if len(pinned) > 1:
+                raise ValueError(f"Candidate dependency {name} has conflicting source metadata")
+            if pinned:
+                repository, revision, subdirectory = pinned.pop()
                 sources[name] = SourceRequirement(
-                    repository=origin["url"],
-                    revision=origin["vcs_info"]["commit_id"],
-                    subdirectory=origin.get("subdirectory", ""),
+                    repository=repository, revision=revision, subdirectory=subdirectory
                 )
         return cls(
             python=".".join(platform.python_version_tuple()[:2]),
