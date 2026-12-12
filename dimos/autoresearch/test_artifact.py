@@ -165,3 +165,31 @@ def test_archive_size_limit_prevents_materialization(candidate):
             bundle, runtime="test-policy/v1", contract=contract.read_bytes(), max_bytes=1
         ):
             pytest.fail("oversized candidate reached execution")
+
+
+def test_checkout_metadata_cannot_hide_editable_installation(mocker):
+    selected = mocker.patch("dimos.autoresearch.artifact.distribution").return_value
+    selected.read_text.return_value = None
+    installed = mocker.Mock()
+    installed.read_text.return_value = json.dumps(
+        {"url": "file:///checkout", "dir_info": {"editable": True}}
+    )
+    mocker.patch(
+        "dimos.autoresearch.artifact.installed_distributions", return_value=[selected, installed]
+    )
+    with pytest.raises(ValueError, match="local source override"):
+        RuntimeRequirements.installed("pydantic")
+
+
+def test_conflicting_installer_origins_are_rejected(mocker):
+    first = mocker.patch("dimos.autoresearch.artifact.distribution").return_value
+    first.read_text.return_value = json.dumps(
+        {"url": "https://example.com/runtime", "vcs_info": {"commit_id": "a" * 40}}
+    )
+    second = mocker.Mock()
+    second.read_text.return_value = json.dumps(
+        {"url": "https://example.com/runtime", "vcs_info": {"commit_id": "b" * 40}}
+    )
+    mocker.patch("dimos.autoresearch.artifact.installed_distributions", return_value=[second])
+    with pytest.raises(ValueError, match="conflicting source metadata"):
+        RuntimeRequirements.installed("pydantic")
