@@ -2566,6 +2566,7 @@ agents = [
     { name = "openai" },
     { name = "openevals" },
     { name = "sounddevice" },
+    { name = "soundfile" },
 ]
 all = [
     { name = "aiohttp" },
@@ -3271,6 +3272,7 @@ requires-dist = [
     { name = "simplejpeg", specifier = "==1.10.1" },
     { name = "sortedcontainers", specifier = "==2.4.0" },
     { name = "sounddevice", marker = "extra == 'agents'" },
+    { name = "soundfile", marker = "extra == 'agents'" },
     { name = "soundfile", marker = "extra == 'web'" },
     { name = "sqlite-vec", specifier = ">=0.1.7" },
     { name = "starlette", marker = "extra == 'web'", specifier = ">=0.52" },
