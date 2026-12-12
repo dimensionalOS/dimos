@@ -153,6 +153,11 @@ def follow_log(
                 try:
                     current = os.fstat(f.fileno())
                     if not os.path.samestat(current, path.stat()):
+                        # The writer may have appended between EOF and rotation.
+                        for line in f:
+                            if stop is not None and stop():
+                                return
+                            yield line
                         # Catch up through any rotations since the last poll.
                         previous = current
                         count = None

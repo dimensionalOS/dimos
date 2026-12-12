@@ -88,16 +88,23 @@ def test_follow_resumes_after_rotation(tmp_path, mocker):
     path = tmp_path / "main.jsonl"
     path.write_text("one\n")
 
-    def rotate(_delay):
-        if (tmp_path / "main.jsonl.1").exists():
-            pytest.fail("Follower stayed on the old file")
-        path.rename(tmp_path / "main.jsonl.2")
-        (tmp_path / "main.jsonl.1").write_text("two\n")
-        path.write_text("three\n")
+    stat = type(path).stat
 
-    mocker.patch("dimos.core.log_viewer.time.sleep", side_effect=rotate)
-    with closing(follow_log(path)) as lines:
-        assert [next(lines) for _ in range(3)] == ["one\n", "two\n", "three\n"]
+    def rotate(file):
+        mocker.stop(check)
+        # One more append after the follower saw EOF, then two rotations.
+        with path.open("a") as stream:
+            stream.write("two\n")
+        path.rename(tmp_path / "main.jsonl.2")
+        (tmp_path / "main.jsonl.1").write_text("three\n")
+        path.write_text("four\n")
+        return stat(file)
+
+    mocker.patch("dimos.core.log_viewer.time.sleep", side_effect=AssertionError("Missing record"))
+    with closing(follow_log(path, count=1)) as lines:
+        assert next(lines) == "one\n"
+        check = mocker.patch.object(type(path), "stat", autospec=True, side_effect=rotate)
+        assert [next(lines) for _ in range(3)] == ["two\n", "three\n", "four\n"]
 
 
 @pytest.mark.parametrize("rotate_before", [1, 2])
