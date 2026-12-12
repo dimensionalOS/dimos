@@ -11,39 +11,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//! The cameras' static transforms and intrinsics (raw, and deskewed).
+//! The cameras' intrinsics (raw, and deskewed).
 
-use dimos_module::nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
-use dimos_module::Transform;
 use lcm_msgs::sensor_msgs::{CameraInfo, RegionOfInterest};
 use lcm_msgs::std_msgs::{Header, Time};
 use rockchip_h264::deskew::{Intrinsics, Model, Output, Projection};
-
-/// Body (REP-103) from optical axes, x y z w.
-const OPTICAL_ROTATION: [f64; 4] = [-0.5, 0.5, -0.5, 0.5];
-
-/// `base_link -> <name>_link -> <name>_optical` for a camera at `xyz` turned `yaw_rad` about z.
-pub fn camera_transforms(name: &str, xyz: [f64; 3], yaw_rad: f64, ts: f64) -> [Transform; 2] {
-    let [x, y, z] = xyz;
-    let mount = Isometry3::from_parts(
-        Translation3::new(x, y, z),
-        UnitQuaternion::from_euler_angles(0.0, 0.0, yaw_rad),
-    );
-    let [qx, qy, qz, qw] = OPTICAL_ROTATION;
-    let optical = Isometry3::from_parts(
-        Translation3::identity(),
-        UnitQuaternion::from_quaternion(Quaternion::new(qw, qx, qy, qz)),
-    );
-    [
-        Transform::new("base_link", format!("{name}_link"), ts, mount),
-        Transform::new(
-            format!("{name}_link"),
-            format!("{name}_optical"),
-            ts,
-            optical,
-        ),
-    ]
-}
 
 /// The capture's camera: centered, focal length scaled from one calibrated at `focal_length_width_px` wide.
 pub fn intrinsics(
@@ -133,7 +105,6 @@ fn info(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dimos_module::nalgebra::Point3;
 
     #[test]
     fn focal_length_scales_with_the_stream_width() {
@@ -214,27 +185,5 @@ mod tests {
         let info = camera_info(&camera, "front_camera_optical", 0.0);
         assert_eq!(info.distortion_model, "rational_polynomial");
         assert_eq!(info.D.len(), 8);
-    }
-
-    #[test]
-    fn a_rear_camera_looks_backwards() {
-        let [mount, optical] = camera_transforms(
-            "rear_camera",
-            [-0.37646, 0.0, 0.03738],
-            std::f64::consts::PI,
-            0.0,
-        );
-        assert_eq!(
-            (mount.parent.as_str(), mount.child.as_str()),
-            ("base_link", "rear_camera_link")
-        );
-        assert_eq!(
-            (optical.parent.as_str(), optical.child.as_str()),
-            ("rear_camera_link", "rear_camera_optical")
-        );
-        // The optical +z axis is the camera's view direction: -x of the body for the rear camera.
-        let view = mount.rotation() * optical.rotation() * Point3::new(0.0, 0.0, 1.0);
-        assert!((view - Point3::new(-1.0, 0.0, 0.0)).norm() < 1e-9);
-        assert!((mount.translation().x + 0.37646).abs() < 1e-12);
     }
 }

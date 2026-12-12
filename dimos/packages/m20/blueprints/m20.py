@@ -1,0 +1,507 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
+
+``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
+voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
+(``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
+locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out). ``sim`` puts the sim twin of
+each hardware module in office 555 on sim2's MuJoCo, the M20 walked by its policy, with the same navigation stack to a
+clicked goal.
+
+AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor bus, batteries and the walking policy
+that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
+cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
+Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
+ray tracer, planners, relocalization and the orchestrator.
+
+Each device is a HardwareModule on its mount of the controller's USD (``M20_MOUNTS``); M20BodyTf hangs that USD under
+the base_link dimSLAM estimates. Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto
+``lidar_imu``), each in its own frame (front_lidar/lidar_link, rear_lidar/lidar_link). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
+of it and publishes it on ``deskewed_cloud`` in that lidar's frame: the ray tracer traces each from its own lidar's
+origin and relocalization places each by tf at its stamp. dimSLAM runs on the rear lidar's IMU alone (two IMUs ran
+under real time on the RK3588).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+import math
+from pathlib import Path
+from typing import Any, Literal
+
+from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
+from dimos.core.global_config import global_config
+from dimos.hardware.hardware_module import HardwareModule, Mount
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu
+from dimos.hardware.sensors.lidar.robosense.module import Airy
+from dimos.mapping.dim_slam.dim_slam import (
+    BodyMaskConfig,
+    DeskewConfig,
+    DimSlam,
+    ImuConfig,
+    InitialStds,
+    LidarConfig,
+    ProcessNoise,
+)
+from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
+from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
+from dimos.mapping.relocalization.module import PremapModule
+from dimos.navigation.embodiment.base import Embodiment
+from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
+from dimos.navigation.local_planner.native import LocalPlannerNative
+from dimos.navigation.movement_manager.movement_manager import MovementManager
+from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
+from dimos.orchestration.orchestrator import Orchestrator
+from dimos.packages.m20.modules.airy.sim import AirySim
+from dimos.packages.m20.modules.body_tf.module import M20BodyTf
+from dimos.packages.m20.modules.controller.dock_detector import M20DockDetector
+from dimos.packages.m20.modules.controller.module import M20Controller
+from dimos.packages.m20.modules.controller.sim_body import M20BodySim
+from dimos.packages.m20.modules.controller.sim_walker import M20Walker
+from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
+from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
+from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
+from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
+from dimos.packages.m20.utils import constants
+from dimos.packages.m20.utils.constants import (
+    MAP_FRAME,
+    NOS_SLAM_CPUS,
+    PLANNER_VIZ_HZ,
+    PLANNER_VIZ_SWEEP_CELLS,
+    PRE_TRACE_SUBSAMPLE,
+    VOXEL_SIZE_M,
+    WALL_CLEARANCE_M,
+    WORLD_FRAME,
+)
+from dimos.packages.m20.utils.embodiment import M20
+from dimos.packages.m20.utils.usd import M20_MOUNTS, airy_frame
+from dimos.packages.sim2.environments.office_555.module import Office555
+from dimos.packages.sim2.modules.mujoco.module import MujocoSim
+from dimos.packages.sim2.modules.sim_slam.module import SimSlam
+from dimos.packages.sim2.protocols.sim import on_mount, sim
+from dimos.visualization.vis_module import vis_module
+
+
+def m20_nav_stack(
+    embodiment: Embodiment = M20,
+    lidar: str = "slam_body_points",
+    pre_trace_subsample: int = PRE_TRACE_SUBSAMPLE,
+    ray_subsample: int = 5,
+    emit_every: int = 1,
+    odom_frame: str = "",
+    base_frame: str = constants.BASE_FRAME,
+    world_frame: str = WORLD_FRAME,
+    planner_map: Literal["local", "global"] = "local",
+) -> MetaBlueprint:
+    """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
+
+    ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp. The real robot passes `MAP_FRAME`
+    (dimSLAM publishes map -> base_link); empty, as in the sim whose tf is only world -> base_link, matches the whole chain."""
+    return autoconnect(
+        RayTracingVoxelMap.blueprint(
+            voxel_size=VOXEL_SIZE_M,
+            max_range=25.0,
+            # 1 keeps every point: a lidar that voxelizes its own scans needs no more thinning here
+            pre_trace_subsample=pre_trace_subsample,
+            ray_subsample=ray_subsample,
+            emit_every=emit_every,
+            global_emit_every=50,
+            # the local map spans the median ray, not the 95th: with the premap loaded, 95% made it most of the building (16 MB a message)
+            region_percentile=50.0,
+            # world->map and the lidar mounts come at most a sweep or two apart: two sweeps of slack, or mid-gap clouds were skipped
+            tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
+            world_frame=world_frame,
+            # world -> map moves only with corrections, published now and then: match only map down to each scan's stamp
+            odom_frame=odom_frame,
+            worker_threads=3,
+        ).remappings([(RayTracingVoxelMap, "lidar", lidar)]),
+        MLSPlannerNative.blueprint(
+            world_frame=world_frame,
+            voxel_size=VOXEL_SIZE_M,
+            robot_height=embodiment.height,
+            start_z_offset_m=embodiment.base_height,
+            wall_clearance_m=WALL_CLEARANCE_M,
+            wall_buffer_m=0.85,
+            step_threshold_m=embodiment.steppable,
+            base_frame=base_frame,
+            viz_publish_hz=PLANNER_VIZ_HZ,
+            viz_sweep_cells=PLANNER_VIZ_SWEEP_CELLS,
+            worker_threads=2,
+        ).remappings(
+            [
+                # the planner takes the local map's regions over a premap's, or with none the whole live map
+                *(
+                    [(MLSPlannerNative, "global_map", "_global_map_unused")]
+                    if planner_map == "local"
+                    else [
+                        (MLSPlannerNative, "local_map", "_local_map_unused"),
+                        (MLSPlannerNative, "region_bounds", "_region_bounds_unused"),
+                    ]
+                ),
+                (MLSPlannerNative, "path", "planner_path"),
+            ]
+        ),
+        LocalPlannerNative.blueprint(
+            embodiment=embodiment, world_frame=world_frame, base_frame=base_frame
+        ),
+        TrajectoryFollowerNative.blueprint(embodiment=embodiment, base_frame=base_frame),
+        MovementManager.blueprint(),
+    )
+
+
+def m20_relocalization(
+    lidar: str = "slam_body_points",
+    attempt_after_frames: list[str] | None = None,
+    attempt_every_sweeps: int = 1,
+) -> Blueprint:
+    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
+    return PremapModule.blueprint(
+        world_frame=WORLD_FRAME,
+        map_frame="premap",
+        # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
+        relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
+        # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
+        live_cloud="lidar",
+        # match the kept live map of the scans, not the preset's window of them
+        lidar_live_map=True,
+        relocalize_once=False,
+        new_map=True,
+        # attempts are paced by attempt_every_sweeps (a count), not a timer
+        match_interval_s=0.0,
+        # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
+        min_local_points=2_000,
+        # coarse enough that a robot that roams the office keeps ~10k points, not ~500k (a global search in seconds, not minutes)
+        live_voxel_m=0.2,
+        match_radius_m=15.0,
+        # dimSLAM poses come about once a sweep: two sweeps of slack, so a cloud that lands before its own pose still finds the last one
+        scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
+        # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores
+        global_after_refusals=0,
+        attempt_after_frames=attempt_after_frames or [],
+        attempt_every_sweeps=attempt_every_sweeps,
+    ).remappings([(PremapModule, "lidar", lidar)])
+
+
+# lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
+_DIM_SLAM_UNUSED_INPUTS = (
+    "image",
+    "camera_info",
+    "depth_image",
+    "depth_camera_info",
+    "odom_sources",
+)
+
+
+def m20_dim_slam(
+    lidar_frames: Iterable[str] = (),
+    imu_frames: Iterable[str] = (),
+    # the RK3588's A76 cores (4-7): on its A55s (0-3) the filter takes ~100% of a core and falls seconds behind
+    cpus: tuple[int, ...] = (4, 5, 6, 7),
+    **overrides: Any,
+) -> Blueprint:
+    """``lidar_frames`` (empty: both Airys'); ``imu_frames``, the first driving and leveling the filter (empty: the rear Airy's, gyro bias ~0.006 rad/s against the front's ~0.043; both ran under real time on the GOS RK3588)."""
+    lidar_frames = list(lidar_frames) or [
+        airy_frame(M20_MOUNTS.front_lidar),
+        airy_frame(M20_MOUNTS.rear_lidar),
+    ]
+    imu_frames = list(imu_frames) or [airy_frame(M20_MOUNTS.rear_lidar, "imu_link")]
+    return DimSlam.blueprint(
+        # no cameras: lidar-inertial only
+        camera_mode=None,
+        odom_frame_id=MAP_FRAME,
+        output_frame_id=constants.BASE_FRAME,
+        # m^2: Point-LIO's 0.01 jittered 4 mm per scan at rest on the Airys; 0.05 steadied it to 1.1 mm
+        lidars=[LidarConfig(frame_id=frame, point_variance=0.05) for frame in lidar_frames],
+        # an Airy IMU at rest (90 s, 200 Hz): gyro variance ~5e-7 rad^2/s^2, accel ~1e-4 m^2/s^4 per axis
+        imus=[
+            # Point-LIO's leveling: 100 samples, no gyro gate
+            ImuConfig(
+                frame_id=frame,
+                gyro_variance=1e-6,
+                accel_variance=1e-4,
+                init_samples=100,
+                init_gyro_limit=0.0,
+            )
+            for frame in imu_frames
+        ],
+        # a walking dog's body changes motion far slower than Point-LIO's handheld defaults allow
+        process_noise=ProcessNoise(velocity=2.0, angular_velocity=100.0, specific_force=50.0),
+        # Point-LIO's starting covariance, gravity and 99% chi-squared source gate, no runaway gate: what this filter was tuned with
+        initial_stds=InitialStds(
+            position=math.sqrt(0.01),
+            velocity=math.sqrt(0.01),
+            rotation=math.sqrt(0.01),
+            bias=math.sqrt(0.001),
+        ),
+        initial_gravity_estimate=9.81,
+        outlier_rejection_allowed_variance=-1.0,
+        max_position_m=0.0,
+        # each sweep deskewed into its lidar's frame, body cut, one point per map voxel (full 1 MB sweeps flooded the ray tracer)
+        deskew=DeskewConfig(enabled=True, frame="lidar", voxel=VOXEL_SIZE_M),
+        body_mask=BodyMaskConfig(enabled=True),
+        # odometry and tf at 60 Hz (Jeff), each the estimate at the wall clock's now
+        publish_freq_sec=1 / 60,
+        cpus=list(cpus),
+        **overrides,
+    ).remappings(
+        [
+            (DimSlam, "odometry", "slam_odom"),
+            (DimSlam, "joint_state", "coordinator_joint_state"),
+            *((DimSlam, unwired, f"_{unwired}") for unwired in _DIM_SLAM_UNUSED_INPUTS),
+        ]
+    )
+
+
+# The `dimos host` tags of the boards: AOS has the IMU, cameras and motor bus wired to it, NOS the lidars' network.
+AOS = {"board": "aos"}
+NOS = {"board": "nos"}
+
+
+def _mounted(
+    module: type[HardwareModule],
+    mount: Mount,
+    shared: Iterable[str],
+    topics: Iterable[tuple[str, str]] = (),
+    **config: Any,
+) -> Blueprint:
+    """``module`` on ``mount`` as HardwareModule.attach puts it, its streams renamed by ``topics`` (stream, topic) and its ``shared`` topics left out of the mount's namespace."""
+    blueprint = module.blueprint(**config, attached_to=mount.name)
+    return blueprint.remappings([(module, stream, topic) for stream, topic in topics]).namespace(
+        mount.name, shared=shared
+    )
+
+
+def _airy(
+    mount: Mount, group: str, lidar_ip: str, ports: tuple[int, int, int], **settings: Any
+) -> Blueprint:
+    """One of the M20's Airys on its mount, onto the shared `lidar` and `lidar_imu`."""
+    msop_port, difop_port, imu_port = ports
+    return _mounted(
+        Airy,
+        mount,
+        {"lidar", "lidar_imu", "lidar_command"},
+        [("imu", "lidar_imu")],
+        group=group,
+        lidar_ip=lidar_ip,
+        msop_port=msop_port,
+        difop_port=difop_port,
+        imu_port=imu_port,
+        # the vendor driver's config.yaml: 0.1 to 60 m, PTP-synced lidar clock (settings may narrow the range)
+        **{
+            "min_distance": 0.1,
+            "max_distance": 60.0,
+            "use_lidar_clock": True,
+            "cpus": list(constants.NOS_LIDAR_CPUS),
+            # reboot an Airy silent for 10 s (on 12-08 the rear one kept its IMU and DIFOP but stopped lasing)
+            "no_scan_reboot_s": 10.0,
+            "startup_grace_s": 60.0,
+            "reboot_backoff_s": 60.0,
+            "reboot_max_attempts": 3,
+            # a lidar the reboots didn't bring back: its power rail off and on through the ctrlmcu (that lidar alone)
+            "power_cycle_max_attempts": 2,
+            "power_cycle_backoff_s": 60.0,
+            **settings,
+        },
+    )
+
+
+def _airys(**both: Any) -> MetaBlueprint:
+    """Both Airys at their mounts, `both` settings to each."""
+    c = constants
+    return autoconnect(
+        _airy(
+            M20_MOUNTS.front_lidar,
+            c.FRONT_LIDAR_GROUP,
+            c.FRONT_LIDAR_IP,
+            c.FRONT_LIDAR_PORTS,
+            **both,
+        ),
+        _airy(
+            M20_MOUNTS.rear_lidar, c.REAR_LIDAR_GROUP, c.REAR_LIDAR_IP, c.REAR_LIDAR_PORTS, **both
+        ),
+    )
+
+
+# the Airys' sweeps' frames, which dimSLAM, the dock detector, relocalization and the ctrlmcu tell them apart by
+_LIDAR_FRAMES = {
+    side: airy_frame(getattr(M20_MOUNTS, f"{side}_lidar")) for side in ("front", "rear")
+}
+
+
+_m20_real = autoconnect(
+    # the motor bus, batteries and walking policy on AOS; gains reach the motors only once an operator allows them
+    # its USD is the M20, the mounts every device below sits on, its links on tf at each joint state
+    M20Controller.blueprint(
+        policy=True,
+        # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
+        command_timeout_s=0.4,
+    )
+    .remappings([(M20Controller, "joint_state", "coordinator_joint_state")])
+    .hosted(tags=AOS),
+    # the controller's USD tree under dimSLAM's base_link, at each of its odometry readings
+    M20BodyTf.blueprint().remappings([(M20BodyTf, "odometry", "slam_odom")]),
+    # dock(): the reflector posts' pose, beside the Airy drivers on NOS so their sweeps never leave it
+    M20DockDetector.blueprint(
+        lidar_frame_id=_LIDAR_FRAMES["front"], rear_lidar_frame_id=_LIDAR_FRAMES["rear"]
+    ).hosted(tags=NOS),
+    # both Airys' raw sweeps on NOS (its own lidar NIC takes their multicast)
+    _airys(
+        # the vendor NOS driver's 0.2 m minimum: what reflective_column_node and charge_manager's obstacle check see
+        min_distance=0.2,
+        # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
+        fused_multiply_add=True,
+    ).hosted(tags=NOS),
+    # the Yesense body IMU on AOS's 16550 UART, at its mount on the M20
+    _mounted(
+        YesenseImu,
+        M20_MOUNTS.imu,
+        {"imu", "imu_rpy"},
+        device="/dev/ttyS9",
+        # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
+        read_syscall=0x1CB,
+        # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
+        frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
+        # samples rotated into base_link's axes, as yesense_node does: the imu mount holds it unturned
+        mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
+    ).hosted(tags=AOS),
+    # AOS's two cameras at full 1080p30 (their USD places them); bitrate is the 720p 4 Mb/s times the pixel ratio
+    _mounted(
+        RockchipH264Cameras,
+        M20_MOUNTS.cameras,
+        {"front_camera", "rear_camera", "front_camera_info", "rear_camera_info"},
+        width=1920,
+        height=1080,
+        bitrate_bps=9_000_000,
+    ).hosted(tags=AOS),
+    # the body MCU (power, fans, lights) on AOS's /dev/ttyS3 in ctrlmcu_node's place, and the Airys' power cycles
+    M20CtrlMcu.blueprint(
+        allow_power=True,
+        # what basic_server sends on entering navigation (usage mode 1), the mode this stack always drives in
+        startup_commands=[("lidar_power", 0x0001_0001)],
+        lidar_frames={frame: side for side, frame in _LIDAR_FRAMES.items()},
+    ).hosted(tags=AOS),
+    # dimSLAM beside the lidar drivers on NOS (their NIC, its free A76 cores), reading the raw sweeps on lidar / lidar_imu
+    m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
+    # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
+    m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
+    # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
+    m20_relocalization(
+        lidar="deskewed_cloud",
+        attempt_after_frames=list(_LIDAR_FRAMES.values()),
+        attempt_every_sweeps=10,
+    ),
+    # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
+    ChoiceAtom(
+        name="M20Orchestrator",
+        default="on",
+        choices={
+            "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+            "off": autoconnect(),
+        },
+    ),
+).global_config(
+    n_workers=5,
+    transport="zenoh",
+    # zenoh shared memory off: with it, big messages (sweeps, maps, RPC replies) were dropped silently between boards
+    zenoh_shm=False,
+)
+
+
+# The sim twins of the real modules above, each on the same M20 mount, under the scene mount the M20 spawns on.
+_SPAWN = Office555.mounts.main
+# Office 555's root prim: the tf root its spawn points hang from.
+_SCENE_FRAME = _SPAWN.frame.partition("/")[0]
+
+
+def _airy_sim(mount: Mount) -> Blueprint:
+    """One Airy's twin onto the shared `lidar` and `lidar_imu`, as _airy puts the real one."""
+    return on_mount(
+        # casts only the points the ray tracer keeps; a cloud as late as it still matches, its IMU a sweep
+        AirySim.blueprint(
+            attached_to=mount.name,
+            keep_every=PRE_TRACE_SUBSAMPLE,
+            # SimSlam passes clouds on as they come, so the M20's own legs are left out here, as dimSLAM's body mask does
+            sees_own_robot=False,
+            stamp_tolerance=2 * constants.AIRY_SWEEP_S,
+            imu_stamp_tolerance=constants.AIRY_SWEEP_S,
+        ).remappings([(AirySim, "imu", "lidar_imu")]),
+        mount,
+        shared={"lidar", "lidar_imu"},
+    )
+
+
+_m20_sim = autoconnect(
+    vis_module(viewer_backend=global_config.viewer),
+    sim({"mujoco": MujocoSim.blueprint()}, default="mujoco"),
+    Office555.blueprint(),
+    on_mount(
+        autoconnect(
+            M20BodySim.blueprint(attached_to=_SPAWN.name, odom_frame=MAP_FRAME),
+            M20Walker.blueprint(),
+            # dimSLAM's outputs, from the body's true pose
+            SimSlam.blueprint().remappings([(SimSlam, "odometry", "slam_odom")]),
+            _airy_sim(M20_MOUNTS.front_lidar),
+            _airy_sim(M20_MOUNTS.rear_lidar),
+            on_mount(
+                # on the world clock with the joint states the walker balances on: a lagging world drops none
+                YesenseImuSim.blueprint(
+                    attached_to=M20_MOUNTS.imu.name, stamp_tolerance=2 * constants.AIRY_SWEEP_S
+                ),
+                M20_MOUNTS.imu,
+                shared={"imu", "imu_rpy"},
+            ),
+            # the camera pair's twin at a sim's pace: two rendered 1080p30 streams would starve the physics of a laptop
+            on_mount(
+                RockchipH264CamerasSim.blueprint(
+                    attached_to=M20_MOUNTS.cameras.name, width=640, height=360, fps=10
+                ),
+                M20_MOUNTS.cameras,
+                shared={"front_camera", "rear_camera", "front_camera_info", "rear_camera_info"},
+            ),
+            M20CtrlMcuSim.blueprint(),
+        ).remappings(
+            [
+                (M20BodySim, "joint_state", "coordinator_joint_state"),
+                # with no IMU site it reads none: the Yesense twin is its IMU
+                (M20BodySim, "imu", "_body_imu"),
+                (M20Walker, "joint_state", "coordinator_joint_state"),
+            ]
+        ),
+        _SPAWN,
+        shared={"cmd_vel", "slam_odom", "deskewed_cloud", "coordinator_joint_state", "lidar"},
+    ),
+    m20_nav_stack(
+        lidar="deskewed_cloud",
+        # the Airy twins already cast only the points the ray tracer would keep, so it thins no further
+        pre_trace_subsample=1,
+        # no premap to seed the planner's graph, so it plans on the whole live map
+        planner_map="global",
+        # the scene's root holds every spawn point, as world holds the robot's map
+        world_frame=_SCENE_FRAME,
+        odom_frame=f"{_SPAWN.name}/{MAP_FRAME}",
+        base_frame=f"{_SPAWN.name}/{constants.BASE_FRAME}",
+    ),
+)
+
+m20 = autoconnect(
+    ChoiceAtom(
+        name="M20Mode",
+        default="real",
+        choices={"real": _m20_real, "sim": _m20_sim},
+    )
+)

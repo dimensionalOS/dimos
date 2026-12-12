@@ -1,0 +1,63 @@
+#usda 1.0
+(
+    defaultPrim = "rockchip_h264_cameras"
+    doc = "The M20's front and rear cameras, centers from the Deep Robotics docs, on the frame they mount on (the M20's base_link axes); each optical frame is z forward, x right, y down, the rear one looking back."
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "rockchip_h264_cameras"
+{
+    def Xform "cameras_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        displayName = "cameras_link"
+    )
+    {
+        # The two camera modules as one body at the mount, each part a direct child so a simulator keeps it.
+        float physics:mass = 0.1
+
+        def Cube "front_housing" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1
+            token visibility = "invisible"
+            double3 xformOp:translate = (0.37646, 0, 0.03738)
+            float3 xformOp:scale = (0.02, 0.04, 0.02)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "front_optical" (
+            prepend apiSchemas = ["IsaacSiteAPI"]
+        )
+        {
+            custom string isaac:description = "front camera's optical frame"
+            custom uniform token isaac:forwardAxis = "Z"
+            double3 xformOp:translate = (0.37646, 0, 0.03738)
+            quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Cube "rear_housing" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1
+            token visibility = "invisible"
+            double3 xformOp:translate = (-0.37646, 0, 0.03738)
+            float3 xformOp:scale = (0.02, 0.04, 0.02)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "rear_optical" (
+            prepend apiSchemas = ["IsaacSiteAPI"]
+        )
+        {
+            custom string isaac:description = "rear camera's optical frame"
+            custom uniform token isaac:forwardAxis = "Z"
+            double3 xformOp:translate = (-0.37646, 0, 0.03738)
+            quatf xformOp:orient = (0.5, -0.5, -0.5, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+}

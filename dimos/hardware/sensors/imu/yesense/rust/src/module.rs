@@ -12,12 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //! A Yesense IMU read straight off its serial port as `sensor_msgs/Imu`,
-//! every frame, with base_link -> imu frame published alongside.
+//! every frame, stamped with its USD's imu_link.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use dimos_module::nalgebra::{Isometry3, Translation3, UnitQuaternion};
-use dimos_module::{native_config, Module, Output, Tf, Transform};
+use dimos_module::{native_config, Frames, Module, Output};
 use lcm_msgs::geometry_msgs::Vector3;
 use lcm_msgs::sensor_msgs::Imu;
 use tokio::runtime::Handle;
@@ -33,14 +32,9 @@ pub struct Config {
     device: String,
     #[validate(range(min = 1, max = 4_294_967_295_i64))]
     baud: i64,
-    /// The frame the samples are published in, and its parent.
-    frame_id: String,
-    parent_frame_id: String,
-    /// The sensor's position in base_link.
-    imu_xyz: [f64; 3],
-    /// The sensor's roll, pitch, yaw in base_link.
+    /// The sensor's roll, pitch, yaw in the frame it mounts on, which body_axes rotates the samples by.
     mount_rpy_rad: [f64; 3],
-    /// Rotate samples into base_link's axes (as the vendor driver does), so the published frame is base_link-aligned.
+    /// Rotate samples into the mount's axes (as the vendor driver does), so imu_link must sit unturned on its mount.
     body_axes: bool,
     /// Bytes asked for per read.
     #[validate(range(min = 1))]
@@ -57,21 +51,19 @@ pub struct Config {
     /// Seconds between attempts to (re)open the device.
     #[validate(range(min = 0.1, max = 60.0))]
     retry_s: f64,
-    /// Seconds between publishes of the static base_link -> imu transform.
-    #[validate(range(min = 0.01, max = 60.0))]
-    tf_period_s: f64,
 }
 
 #[derive(Module)]
-#[module(setup = start)]
+#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE), setup = start)]
 pub struct YesenseImu {
     #[output(encode = Imu::encode)]
     imu: Output<Imu>,
     /// rt/IMU_DATA's roll, pitch, yaw (deg) as the vendor yesense_node writes them for rl_deploy
     #[output(encode = Vector3::encode)]
     imu_rpy: Output<Vector3>,
-    #[tf]
-    tf: Tf,
+    // Its USD's frame ids by role: imu_link.
+    #[frames]
+    frames: Frames,
 
     #[config]
     config: Config,
@@ -83,9 +75,11 @@ impl YesenseImu {
         let output = self.imu.clone();
         let rpy = self.imu_rpy.clone();
         let handle = Handle::current();
-        let reader_config = config.clone();
-        std::thread::spawn(move || read_forever(reader_config, output, rpy, handle));
-        tokio::spawn(publish_mount(config, self.tf.clone()));
+        let Some(frame_id) = self.frames.get("imu_link").map(str::to_string) else {
+            tracing::error!("the Yesense's USD names no imu_link frame; not reading the IMU");
+            return;
+        };
+        std::thread::spawn(move || read_forever(config, frame_id, output, rpy, handle));
     }
 }
 
@@ -96,7 +90,13 @@ fn wall_s(time: SystemTime) -> f64 {
 }
 
 /// Open the device, publish every frame stamped with its host receive time, reopen after an error.
-fn read_forever(config: Config, output: Output<Imu>, rpy: Output<Vector3>, handle: Handle) {
+fn read_forever(
+    config: Config,
+    frame_id: String,
+    output: Output<Imu>,
+    rpy: Output<Vector3>,
+    handle: Handle,
+) {
     let mount = mount_rotation(config.mount_rpy_rad);
     // the validator bounds these; a value that still does not fit falls back to the smallest legal one
     let serial = yesense_imu::Config {
@@ -122,7 +122,7 @@ fn read_forever(config: Config, output: Output<Imu>, rpy: Output<Vector3>, handl
                                 &sample.frame,
                                 &mount,
                                 config.body_axes,
-                                &config.frame_id,
+                                &frame_id,
                                 wall_s(sample.host_time),
                             );
                             if let Err(error) = handle.block_on(output.publish(&msg)) {
@@ -154,29 +154,5 @@ fn read_forever(config: Config, output: Output<Imu>, rpy: Output<Vector3>, handl
         }
         // retry backoff, not load-bearing: the UART node is fixed, so there is no appearance to watch for
         std::thread::sleep(Duration::from_secs_f64(config.retry_s));
-    }
-}
-
-/// parent -> imu frame: the sensor's position, and its mount rotation unless samples are already in body axes.
-async fn publish_mount(config: Config, tf: Tf) {
-    let [x, y, z] = config.imu_xyz;
-    let rotation = if config.body_axes {
-        UnitQuaternion::identity()
-    } else {
-        mount_rotation(config.mount_rpy_rad)
-    };
-    let pose = Isometry3::from_parts(Translation3::new(x, y, z), rotation);
-    let mut ticks = tokio::time::interval(Duration::from_secs_f64(config.tf_period_s));
-    loop {
-        ticks.tick().await;
-        let transform = Transform::new(
-            config.parent_frame_id.clone(),
-            config.frame_id.clone(),
-            wall_s(SystemTime::now()),
-            pose,
-        );
-        if let Err(error) = tf.publish(&[transform]).await {
-            warn!(%error, "cannot publish the IMU transform");
-        }
     }
 }

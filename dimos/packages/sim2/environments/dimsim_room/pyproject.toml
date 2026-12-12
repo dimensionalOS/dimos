@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dimos-sim2-dimsim-room"
+version = "0.0.17"
+description = "DimSim's room"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+dependencies = ["dimos==0.0.17", "dimos-sim2-protocols"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+# The code imports as dimos.packages.sim2.environments.dimsim_room: found from the repository root, only this folder.
+where = ["../../../../.."]
+include = ["dimos.packages.sim2.environments.dimsim_room*"]
+
+[tool.setuptools.package-data]
+"dimos.packages.sim2.environments.dimsim_room" = ["assets/*.usda"]
+
+[project.entry-points."dimos.blueprints"]
+dim-sim-room = "dimos.packages.sim2.environments.dimsim_room.module:DimSimRoom"

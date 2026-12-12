@@ -1,0 +1,12 @@
+package world_msgs;
+
+// What should happen to a simulated world, all before its next physics step.
+struct WorldAction {
+    // The ts and frame of the WorldObservations it was decided from.
+    int64_t ts;
+    int64_t frame;
+    int32_t joint_commands_length;
+    world_msgs.JointCommand joint_commands[joint_commands_length];
+    int32_t cbor_key_value_commands_length;
+    world_msgs.CborKeyValueCommand cbor_key_value_commands[cbor_key_value_commands_length];
+}

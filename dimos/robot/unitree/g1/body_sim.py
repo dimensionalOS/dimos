@@ -1,0 +1,70 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""A simulated G1 body: its 29 joints driven by joint commands, its joint states and pelvis IMU read off the world, and mounts for a lidar and a camera."""
+
+from types import ModuleType
+
+from pydantic import Field
+
+from dimos.hardware.hardware_module import Mounts
+from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
+from dimos.packages.sim2.modules.body.module import SimBody, SimBodyConfig
+from dimos.robot.assets.model import UsdModel
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.utils.data import get_data
+
+# Its root link, the pelvis; named here so building a blueprint needs no USD read.
+G1_BODY = "g1_29dof_rev_1_0/Geometry/pelvis"
+G1_TORSO = f"{G1_BODY}/waist_yaw_link/waist_roll_link/torso_link"
+# Its head camera's mount (x forward), where the real G1 has its D435.
+G1_CAMERA = f"{G1_TORSO}/camera"
+# The pelvis IMU, a site on its root link.
+G1_IMU = f"{G1_BODY}/imu_in_pelvis"
+
+# The frame a real G1 reports its odometry in: Point-LIO's, which it namespaces itself.
+G1_ODOM_FRAME: str = PointLioConfig.model_fields["frame_id"].default
+
+# The frames of the odometry tf a real G1 publishes (its pelvis is its base_link), for the OdomTf beside a simulated one.
+G1_ODOM_TF: dict[str, dict[str, str]] = {
+    "tf_frames_local": {"odom": G1_ODOM_FRAME, "body": "base_link"}
+}
+
+
+def _groot_task() -> ModuleType:
+    from dimos.control.tasks.g1_groot_wbc_task import g1_groot_wbc_task
+
+    return g1_groot_wbc_task
+
+
+class G1BodySimConfig(SimBodyConfig):
+    # The G1: its Mid-360 (upside down) and D435 mounts (each x forward) and its pelvis IMU are Isaac Sim site prims of its USD.
+    usd: UsdModel = Field(
+        default_factory=lambda: UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
+    )
+    joint_names: tuple[str, ...] = tuple(G1_JOINT_NAMES)
+    # GR00T's gains, as the real G1 runs them, read on use so the body loads without onnxruntime.
+    kp: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KP))
+    kd: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KD))
+    imu_site: str | None = G1_IMU
+    tf_frames_local: dict[str, str] = {"base_link": G1_BODY}
+    odom_frame: str = G1_ODOM_FRAME
+
+
+class G1BodySim(SimBody):
+    """A G1 body in a simulated world, held at its USD's pose until a joint command comes; no policy keeps it up."""
+
+    config: G1BodySimConfig
+    mounts = Mounts(f"{G1_TORSO}/lidar", G1_CAMERA)

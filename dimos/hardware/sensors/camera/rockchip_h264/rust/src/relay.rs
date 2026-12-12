@@ -42,15 +42,12 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-/// One camera: the V4L2 device it captures, where it sits, and where its messages go.
+/// One camera: the V4L2 device it captures, its optical frame, and where its messages go.
 pub struct Camera {
     pub name: String,
     /// the V4L2 device node, e.g. `/dev/video0`
     pub device: String,
     pub frame_id: String,
-    /// Center in base_link, and the turn about z.
-    pub xyz: [f64; 3],
-    pub yaw_rad: f64,
     pub video: Output<CompressedVideo>,
     pub info: Output<CameraInfo>,
     /// The capture size, for its CameraInfo (fixed by the pipeline caps).

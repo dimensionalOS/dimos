@@ -17,9 +17,6 @@ path = "src/bin/rockchip_h264_cameras.rs"
 path = "dimos_rockchip_h264_cameras::module::RockchipH264Cameras"
 python = "dimos.hardware.sensors.camera.rockchip_h264.module:RockchipH264Cameras"
 
-[package.metadata.dimos.module.rockchip_h264_cameras.inputs]
-tf = "tf2_msgs.TFMessage"
-
 [package.metadata.dimos.module.rockchip_h264_cameras.outputs]
 front_camera = "foxglove_msgs.CompressedVideo"
 rear_camera = "foxglove_msgs.CompressedVideo"
@@ -27,7 +24,8 @@ front_camera_info = "sensor_msgs.CameraInfo"
 rear_camera_info = "sensor_msgs.CameraInfo"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e3fbaff32c5dfe4f9eba1a892fccf4b849677d95" }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util"] }
 serde = { version = "1", features = ["derive"] }

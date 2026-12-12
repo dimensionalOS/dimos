@@ -28,6 +28,8 @@ include = ["dimos*", "experimental.gateway*"]
 # .py modules out of the wheel too).
 exclude = [
     "experimental.gateway.tests*",
+    # Each folder under dimos/packages is its own distribution, with its own pyproject.toml.
+    "dimos.packages*",
     "dimos.agents.node_modules*",
     "dimos.agents.dist*",
     "dimos.web.websocket_vis.node_modules*",
@@ -47,6 +49,7 @@ exclude = [
     "**/*.js",
     "**/*.svg",
     "**/*.tcss",
+    "**/*.usda",
     # orchestration workflow files (not every Cargo.toml / pyproject.toml)
     "orchestration/**/*.toml",
     "robot/**/blueprints/**/*.toml",
@@ -62,6 +65,7 @@ exclude = [
 # the on-robot agent's Node package (it runs from a checkout) and the native
 # (C++/nix) build tree, which is built separately.
 "dimos" = [
+    "packages/**",
     "agents/node_modules/**",
     "agents/dist/**",
     "agents/package.json",
@@ -348,6 +352,12 @@ cuda = [
 sim = [
     # Simulation
     "mujoco>=3.3.4",
+    # MuJoCo's USD reader: sim2 worlds are composed as USD and loaded straight into MuJoCo (4.0 needs Python 3.11).
+    "mujoco>=4.0.0; python_version >= '3.11'",
+    # mujoco-usd pins usd-core 25.11, which has no linux-aarch64 or Python 3.14 wheel; a robot does not run a simulation.
+    "mujoco-usd>=4.0.0; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
+    # sim2 worlds are composed as USD.
+    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
     "mjcf-to-urdf>=0.1.1",
     "pygame-ce>=2.5.5",
 ]
@@ -441,6 +451,9 @@ project-deps = [
 ]
 
 tests = [
+    # The M20's and the simulator's own distributions, their blueprints found through their entry points.
+    "dimos-m20",
+    "dimos-sim2",
     "dimos-cdrgen==0.1.0",
     "build>=1.2.2",
     # Test runner
@@ -483,6 +496,8 @@ tests = [
     # Tests-only installs need core for native point-cloud Narrowphase queries.
     "roboplan-core==0.8.0",
     "mujoco>=3.3.4",
+    "mujoco>=4.0.0; python_version >= '3.11'",
+    "mujoco-usd>=4.0.0; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
     "mjcf-to-urdf>=0.1.1",
     "pygame-ce>=2.5.5",
     "python-can>=4",
@@ -568,6 +583,8 @@ default-groups = ["tests"]
 exclude-newer = "7 days"
 exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
 constraint-dependencies = [
+    # mujoco-usd pins usd-core 25.11 where it installs; Python 3.14 has no 25.11 wheel, so it needs the release that has one.
+    "usd-core>=26.5; python_version >= '3.14'",
     # TODO(PY311): drop this fork. onnxruntime(-gpu) 1.24 dropped cp310
     # wheels, so 3.10 environments resolve 1.23.x (matching what a 3.10
     # user installing fresh would receive).
@@ -594,7 +611,44 @@ override-dependencies = [
     "torchvision>=0.24,<0.27",
 ]
 
+[tool.uv.workspace]
+# Distributions of their own that live in this tree: each package, and each module, environment, protocol and message folder in it, has its own pyproject.toml.
+# uv workspaces do not nest, so every one is listed here, at any depth.
+members = [
+    "dimos/packages/m20",
+    "dimos/packages/m20/modules/airy",
+    "dimos/packages/m20/modules/yesense",
+    "dimos/packages/m20/modules/rockchip_h264",
+    "dimos/packages/sim2",
+    "dimos/packages/sim2/messages",
+    "dimos/packages/sim2/protocols",
+    "dimos/packages/sim2/modules/*",
+    "dimos/packages/sim2/environments/*",
+]
+
 [tool.uv.sources]
+# Workspace members name no sources of their own (uv reads one nested in another package as standalone), so every one is here, dimos too.
+dimos = { workspace = true }
+dimos-m20-airy = { workspace = true }
+dimos-m20-rockchip-h264 = { workspace = true }
+dimos-m20-yesense = { workspace = true }
+dimos-m20 = { workspace = true }
+dimos-sim2-dimsim-room = { workspace = true }
+dimos-sim2-logistics = { workspace = true }
+dimos-sim2-office-555 = { workspace = true }
+dimos-sim2-messages = { workspace = true }
+dimos-sim2-body = { workspace = true }
+dimos-sim2-camera = { workspace = true }
+dimos-sim2-dimsim = { workspace = true }
+dimos-sim2-imu = { workspace = true }
+dimos-sim2-l1 = { workspace = true }
+dimos-sim2-livox = { workspace = true }
+dimos-sim2-mujoco = { workspace = true }
+dimos-sim2-odom-tf = { workspace = true }
+dimos-sim2-sim-slam = { workspace = true }
+dimos-sim2-view-sensor = { workspace = true }
+dimos-sim2-protocols = { workspace = true }
+dimos-sim2 = { workspace = true }
 # CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
 # back to PyPI. Linux arm64 takes the CPU builds: PyPI's aarch64 torch wheels are
 # CUDA 13 builds that pull in the NVIDIA aarch64 wheels, and the Thor AppImage
@@ -777,7 +831,7 @@ strict = true
 warn_unused_ignores = false
 untyped_calls_exclude = ["zenoh"]
 explicit_package_bases = true
-exclude = "^dimos/models/Detic(/|$)|^dimos/msgs/raw/|.*/test_.|.*/conftest.py*"
+exclude = "^dimos/models/Detic(/|$)|^dimos/msgs/raw/|^dimos/packages/[^/]+/messages/|.*/test_.|.*/conftest.py*"
 
 [[tool.mypy.overrides]]
 module = [
@@ -862,9 +916,14 @@ module = [
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# Generated by setup.py (dimos/messages/generate_python.py) and untyped, so mypy types it as Any.
-module = ["dimos.msgs.raw.*"]
+# Generated by setup.py (dimos/messages/generate_python.py, and each package's messages/setup.py) and untyped, so mypy types it as Any.
+module = ["dimos.msgs.raw.*", "dimos.packages.*.messages.*"]
 follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+# CI installs each package's messages without writing them into the tree, so mypy finds only the installed, unmarked copy.
+module = ["dimos.packages.*.messages.*"]
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["pydrake", "pydrake.*"]
@@ -890,7 +949,7 @@ testpaths = ["dimos", "experimental/gateway/tests"]
 env = [
   "GOOGLE_MAPS_API_KEY=AIzafake_google_key",
 ]
-addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
+addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros -p dimos.packages.sim2.utils.pytest_plugin --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -925,6 +984,8 @@ ignore = [
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
     "dimos/robot/*/*/assets/*.usda",
+    "dimos/packages/*/assets/*.usda",
+    "dimos/packages/**/assets/*.usda",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

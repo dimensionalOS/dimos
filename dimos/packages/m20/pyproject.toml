@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dimos-m20"
+version = "0.0.17"
+description = "The Deep Robotics M20 on dimOS: its hardware modules, their simulated twins, and its blueprints"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+dependencies = [
+    "dimos==0.0.17",
+    "dimos-sim2",
+    "dimos-m20-airy",
+    "dimos-m20-yesense",
+    "dimos-m20-rockchip-h264",
+    "mujoco>=3.3.4",
+    "onnxruntime>=1.21",
+]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+# The code imports as dimos.packages.m20: found from the repository root, only this folder.
+where = ["../../.."]
+include = ["dimos.packages.m20*"]
+# Each sensor folder is its own distribution.
+exclude = ["dimos.packages.m20.modules.airy*", "dimos.packages.m20.modules.yesense*", "dimos.packages.m20.modules.rockchip_h264*"]
+
+[tool.setuptools.package-data]
+"dimos.packages.m20" = ["assets/*.usda", "assets/meshes/**/*", "blueprints/*.toml", "modules/controller/**/*.toml", "modules/controller/**/*.json", "modules/ctrlmcu/**/*.toml", "modules/ctrlmcu/**/*.json"]
+
+# A package outside the in-repo registry: dimos finds these as dimos-m20.<name> (dimos run dimos-m20.m20).
+[project.entry-points."dimos.blueprints"]
+m20 = "dimos.packages.m20.blueprints.m20:m20"
+m20-controller = "dimos.packages.m20.modules.controller.module:M20Controller"
+m20-controller-client = "dimos.packages.m20.modules.controller.service:M20ControllerClient"
+m20-ctrl-mcu = "dimos.packages.m20.modules.ctrlmcu.module:M20CtrlMcu"
+m20-dock-detector = "dimos.packages.m20.modules.controller.dock_detector:M20DockDetector"
+m20-body-tf = "dimos.packages.m20.modules.body_tf.module:M20BodyTf"
+m20-body-sim = "dimos.packages.m20.modules.controller.sim_body:M20BodySim"
+m20-walker = "dimos.packages.m20.modules.controller.sim_walker:M20Walker"
+m20-ctrl-mcu-sim = "dimos.packages.m20.modules.ctrlmcu.sim:M20CtrlMcuSim"
+echo = "dimos.packages.m20.modules.hosts_smoke.module:Echo"
+ping = "dimos.packages.m20.modules.hosts_smoke.module:Ping"

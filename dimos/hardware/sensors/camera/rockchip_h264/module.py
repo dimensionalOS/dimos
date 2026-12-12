@@ -25,23 +25,35 @@ encoding H.264 here frees the robot's big cores that the old H.265 transcode use
 
 from __future__ import annotations
 
-import math
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.robot.assets.model import UsdModel
 
 
-class RockchipH264CamerasConfig(NativeModuleConfig):
+class RockchipH264CamerasConfig(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/camera/rockchip_h264/rust"
     executable: str = "result/bin/rockchip_h264_cameras"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
+    # Both cameras where the M20 holds them, on the one mount the pair sits on.
+    usd: UsdModel = UsdModel.from_file(
+        Path(__file__).parent / "assets" / "rockchip_h264_cameras.usda"
+    )
+    # The optical frames (z forward, x right, y down) each camera's video and CameraInfo are in, by role.
+    tf_frames_local: dict[str, str] = Field(
+        default_factory=lambda: {
+            "front_optical": "rockchip_h264_cameras/cameras_link/front_optical",
+            "rear_optical": "rockchip_h264_cameras/cameras_link/rear_optical",
+        }
+    )
 
     # V4L2 device nodes of the two cameras (MJPEG)
     front_device: str = "/dev/video0"
@@ -54,11 +66,6 @@ class RockchipH264CamerasConfig(NativeModuleConfig):
     gop: int = Field(default=30, ge=1, le=600)
     # "rust": RK3588's hardware JPEG decoder + H.264 encoder in-process; "gstreamer": fallback (its mpp plugin leaks a dmabuf fd per frame).
     encoder: Literal["rust", "gstreamer"] = "rust"
-    # Camera centers in base_link, and their turn about z (the rear one looks back).
-    front_camera_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    front_camera_yaw_rad: float = 0.0
-    rear_camera_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    rear_camera_yaw_rad: float = math.pi
     # The lenses' focal length at focal_length_width_px wide, scaled to each stream's width.
     focal_length_px: float = Field(default=607.0, gt=0.0)
     focal_length_width_px: int = Field(default=1280, ge=1)
@@ -80,7 +87,7 @@ class RockchipH264CamerasConfig(NativeModuleConfig):
     retry_s: float = Field(default=2.0, ge=0.1, le=60.0)
     # Without an answer or a frame for this long, the stream is dropped and reopened.
     stall_timeout_s: float = Field(default=2.0, ge=0.1, le=60.0)
-    # Period of the static transforms and CameraInfo.
+    # Period of the CameraInfo.
     metadata_period_s: float = Field(default=1.0, ge=0.01, le=60.0)
     # Period of the per-camera fps / keyframe / bitrate log line.
     stats_period_s: float = Field(default=10.0, ge=0.1, le=3600.0)
@@ -93,8 +100,19 @@ class RockchipH264CamerasConfig(NativeModuleConfig):
     # V4L2 capture buffers (rust encoder): more ride out a late read, each holds a frame of memory.
     capture_buffers: int = Field(default=4, ge=2, le=32)
 
+    @field_validator("frame_id")
+    @classmethod
+    def _refuse_frame_id(cls, value: str | None) -> str | None:
+        if value:
+            raise ValueError(
+                "the cameras stamp their video and CameraInfo with their USD's optical frames "
+                "(tf_frames_local), so frame_id (which nothing reads) is refused; mount them "
+                "(RockchipH264Cameras.attach) instead"
+            )
+        return value
 
-class RockchipH264Cameras(NativeModule):
+
+class RockchipH264Cameras(NativeModule, HardwareModule):
     """Both cameras as H.264 ``CompressedVideo`` (direct V4L2 capture), every frame."""
 
     config: RockchipH264CamerasConfig
@@ -103,7 +121,6 @@ class RockchipH264Cameras(NativeModule):
     rear_camera: Out[CompressedVideo]
     front_camera_info: Out[CameraInfo]
     rear_camera_info: Out[CameraInfo]
-    tf: Out[TFMessage]
 
 
 if TYPE_CHECKING:

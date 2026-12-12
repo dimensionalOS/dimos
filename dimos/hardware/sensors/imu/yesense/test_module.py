@@ -23,23 +23,41 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from pydantic import ValidationError
+import pytest
+
+# Its config checks its frames against its USD.
+pytest.importorskip("pxr")
+
 from dimos.core.native_module import NativeModuleConfig
+from dimos.hardware.hardware_module import HardwareModuleConfig
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
 
 _RUST = Path(__file__).parent / "rust"
 
 
 def _config_fields() -> set[str]:
-    return set(YesenseImuConfig.model_fields) - set(NativeModuleConfig.model_fields) | {"frame_id"}
+    # A HardwareModule's USD and frames cross in the launch's tf and hardware sections, not its config.
+    return (
+        set(YesenseImuConfig.model_fields)
+        - set(NativeModuleConfig.model_fields)
+        - set(HardwareModuleConfig.model_fields)
+    )
 
 
 def test_config_dict_is_the_imu_config() -> None:
-    wire = json.loads(json.dumps(YesenseImuConfig().to_config_dict()))
+    config = YesenseImuConfig().to_config_dict()
+    launched = YesenseImu._launch_section_fields()
+    wire = json.loads(json.dumps({k: v for k, v in config.items() if k not in launched}))
     assert set(wire) == _config_fields()
     assert wire["baud"] == 115200
-    assert wire["frame_id"] == "imu_link"
-    assert wire["imu_xyz"] == [0.0, 0.0, 0.0]
+    assert wire["mount_rpy_rad"] == [0.0, 0.0, 0.0]
     assert wire["body_axes"] is True
+
+
+def test_frame_id_is_refused() -> None:
+    with pytest.raises(ValidationError, match="imu_link"):
+        YesenseImuConfig(frame_id="imu_link")
 
 
 def test_rust_struct_has_every_config_key() -> None:
@@ -61,5 +79,4 @@ def test_ports_match_registry() -> None:
     }
     manifest = tomllib.loads((_RUST / "Cargo.toml").read_text())
     registry = manifest["package"]["metadata"]["dimos"]["module"]["yesense_imu"]
-    # The registry files a #[tf] port under inputs, as it subscribes too.
-    assert set(registry["outputs"]) | set(registry["inputs"]) == ports
+    assert set(registry["outputs"]) | set(registry.get("inputs", {})) == ports

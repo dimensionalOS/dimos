@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# Every sim2 module, environment, protocol and message, in one install (each folder under here is its own distribution).
+[project]
+name = "dimos-sim2"
+version = "0.0.17"
+description = "dimOS's simulator: backends, simulated sensors and bodies, and the environments they run in"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+dependencies = [
+    "dimos==0.0.17",
+    "dimos-sim2-messages",
+    "dimos-sim2-protocols",
+    "dimos-sim2-view-sensor",
+    "dimos-sim2-mujoco",
+    "dimos-sim2-dimsim",
+    "dimos-sim2-body",
+    "dimos-sim2-camera",
+    "dimos-sim2-imu",
+    "dimos-sim2-livox",
+    "dimos-sim2-l1",
+    "dimos-sim2-odom-tf",
+    "dimos-sim2-sim-slam",
+    "dimos-sim2-logistics",
+    "dimos-sim2-office-555",
+    "dimos-sim2-dimsim-room",
+]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+# Only utils (pytest_plugin.py): every other folder under here ships in its own distribution.
+where = ["../../.."]
+include = ["dimos.packages.sim2.utils*"]

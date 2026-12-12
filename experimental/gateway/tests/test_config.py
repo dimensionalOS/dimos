@@ -24,6 +24,7 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import GlobalConfig
 from dimos.core.run_registry import RunEntry
 from dimos.robot.all_blueprints import all_blueprints
+from dimos.robot.external_blueprints import list_external_blueprint_names
 from experimental.gateway import annotations as annotation_file, catalog, constants, launches
 from experimental.gateway.__main__ import serve
 from experimental.gateway.state import API_VERSION, ApiError, State
@@ -282,7 +283,8 @@ def test_annotations_name_registered_blueprints_and_real_fields() -> None:
     source = annotation_file.load()
     for robot_id, robot in source["robots"].items():
         for name, blueprint in robot["blueprints"].items():
-            assert name in all_blueprints, f"{robot_id} lists {name}, which isn't registered"
+            registered = name in all_blueprints or name in list_external_blueprint_names()
+            assert registered, f"{robot_id} lists {name}, which isn't registered"
             settings = [
                 *blueprint.get("recommended_config", []),
                 *robot.get("defaults", {}).get("recommended_config", []),

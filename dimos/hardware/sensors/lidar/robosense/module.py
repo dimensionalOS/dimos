@@ -29,18 +29,20 @@ The vendor driver can keep running: the sockets share the ports and multicast de
 from __future__ import annotations
 
 import ipaddress
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import Field
+from pydantic import Field, field_validator
 import requests
 
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.robot.assets.model import UsdModel
 from dimos.spec import perception
 from dimos.utils.generic import get_local_ips
 from dimos.utils.logging_config import setup_logger
@@ -48,12 +50,16 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-class AiryConfig(NativeModuleConfig):
+class AiryConfig(NativeModuleConfig, HardwareModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/lidar/robosense/rust"
     executable: str = "result/bin/airy_native"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
-    base_fields: frozenset[str] = frozenset({"frame_id"})
+    usd: UsdModel = UsdModel.from_file(Path(__file__).parent / "assets" / "airy.usda")
+    # The frames its sweeps and imu samples are stamped with, by role; imu_in_lidar_frame puts the samples in the lidar's.
+    tf_frames_local: dict[str, str] = Field(
+        default_factory=lambda: {"lidar_link": "airy/lidar_link", "imu_link": "airy/lidar_link"}
+    )
     # Multicast group the lidar sends to. None listens for unicast.
     group: str | None = None
     # Address of the local NIC on the lidar's network. None derives it from lidar_ip.
@@ -65,18 +71,10 @@ class AiryConfig(NativeModuleConfig):
     difop_port: int = 7788
     imu_port: int = 6688
     enable_imu: bool = True
-    # Each sweep goes out as one cloud: x, y, z, intensity (f32), offset_time (u32 ns after the stamp), ring (u16).
-    frame_id: str = "lidar_link"
-    # IMU messages' frame; imu_in_lidar_frame rotates samples into the lidar's axes, so normally the lidar frame.
-    imu_frame_id: str = "lidar_link"
+    # Rotates IMU samples into the lidar's axes, which its USD's imu_link is.
     imu_in_lidar_frame: bool = True
     # Seconds reboot() waits on the lidar's web server; raise it on a slow link.
     reboot_request_timeout_s: float = Field(default=3.0, gt=0)
-    # The frame the lidar is mounted on; with one set, mount_parent_frame_id -> frame_id goes out on tf with each scan.
-    mount_parent_frame_id: str | None = None
-    # The lidar's position (m) and roll, pitch, yaw (rad) in mount_parent_frame_id.
-    mount_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    mount_rpy: tuple[float, float, float] = (0.0, 0.0, 0.0)
     # Range filter in metres; both 0 keeps the Airy's own 0.1..60 m.
     min_distance: float = Field(default=0.0, ge=0)
     max_distance: float = Field(default=0.0, ge=0)
@@ -108,7 +106,7 @@ class AiryConfig(NativeModuleConfig):
     reboot_backoff_s: float = Field(default=60.0, ge=0)
     # Reboots per outage; sweeps coming back reset the count.
     reboot_max_attempts: int = Field(default=3, ge=0)
-    # Power cycles per outage once the reboots are spent ("<frame_id> cycle" on lidar_command), backoff doubling; 0 = none
+    # Power cycles per outage once the reboots are spent ("<lidar frame id> cycle" on lidar_command), backoff doubling; 0 = none
     power_cycle_max_attempts: int = Field(default=0, ge=0)
     power_cycle_backoff_s: float = Field(default=60.0, ge=0)
 
@@ -122,13 +120,20 @@ class AiryConfig(NativeModuleConfig):
             "host_ip",
             "lidar_ip",
             "recv_buffer_bytes",
-            "mount_parent_frame_id",
         ):
             config[key] = getattr(self, key)
-        # JSON arrays, as the rust [f64; 3] reads them
-        for key in ("mount_xyz", "mount_rpy"):
-            config[key] = list(getattr(self, key))
         return config
+
+    @field_validator("frame_id")
+    @classmethod
+    def _refuse_frame_id(cls, value: str | None) -> str | None:
+        if value:
+            raise ValueError(
+                "the Airy stamps its sweeps and imu samples with its USD's frames "
+                "(tf_frames_local), so frame_id (which nothing reads) is refused; mount it "
+                "(Airy.attach) or name its USD frames in tf_frames_local instead"
+            )
+        return value
 
 
 # the reboot() RPC's own settings, which the rust struct does not take
@@ -182,13 +187,12 @@ def _resolved_host_ip(config: AiryConfig) -> str | None:
     return resolve_host_ip(config.lidar_ip, None, label="Airy")
 
 
-class Airy(NativeModule, perception.Lidar, perception.IMU):
+class Airy(NativeModule, HardwareModule, perception.Lidar, perception.IMU):
     config: AiryConfig
 
     lidar: Out[PointCloud2]
     imu: Out[Imu]
-    tf: Out[TFMessage]
-    # "<frame_id> cycle": the no-scan watchdog asking for a power cycle once its reboots are spent
+    # "<lidar frame id> cycle": the no-scan watchdog asking for a power cycle once its reboots are spent
     lidar_command: Out[String]
 
     @rpc
@@ -206,7 +210,7 @@ class Airy(NativeModule, perception.Lidar, perception.IMU):
         if not self.config.lidar_ip:
             raise ValueError("Airy.reboot needs lidar_ip")
         logger.warning(
-            "rebooting Airy %s (%s) on request", self.config.frame_id, self.config.lidar_ip
+            "rebooting Airy %s (%s) on request", self.tf_frames["lidar_link"], self.config.lidar_ip
         )
         soft_reset(self.config.lidar_ip, self.config.reboot_request_timeout_s)
         return f"reboot sent to {self.config.lidar_ip}"

@@ -266,6 +266,15 @@ robots:
         unitree-go2-webrtc-keyboard-teleop:
           title: Go2 keyboard driving
           description: Drive a Go2 with this computer's keyboard, over WebRTC.
+        unitree-go2-sim-office:
+          title: Go2 in sim, office 555
+          description: A simulated Go2 in office 555 on MuJoCo, driven like a real one.
+          recommended_config: []
+          choices: &choices_sim
+            sim:
+              label: sim
+              options:
+                mujoco: {label: mujoco}
         unitree-go2-detection:
           title: Go2 with 3D detection
           description: Map and navigation plus 3D object detection on its camera.
@@ -484,6 +493,16 @@ robots:
           recommended_config:
           - <<: *recording
             streams: [[color_image], [realsense_depth_image], [realsense_camera_info], [tf]]
+        unitree-g1-sim-office:
+          title: G1 in sim, office 555
+          description: A simulated G1 in office 555 on MuJoCo, walked by GR00T, with a Mid-360 and a camera; drive it with cmd_vel.
+          recommended_config: []
+          choices: *choices_sim
+        unitree-g1-sim-office-three:
+          title: Three G1s in sim, office 555
+          description: Three simulated G1s in office 555 on MuJoCo, each walked by GR00T, and a room camera on them; cmd_vel drives the main one.
+          recommended_config: []
+          choices: *choices_sim
         unitree-g1-teleop:
           title: G1 VR teleop + recording
           description: GR00T whole-body control, WebXR arm teleop, manipulation and episode recording.
@@ -569,31 +588,34 @@ robots:
       description: DeepRobotics' wheel-legged quadruped; dimos runs on the robot.
       type: dog
       manufacturer: DeepRobotics
-      dirs: [dimos/robot/deeprobotics/m20]
+      dirs: [dimos/packages/m20]
       blueprints:
         m20:
           title: 'M20: navigation'
-          description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 instead (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim.'
+          description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 in office 555 instead (no robot needed).'
           recommended_config:
           - module: premapmodule
             field: map_file
             label: Premap (.db/.mcap)
             placeholder: /var/opt/robot/data/recordings/controller/controller_1794171225.mcap
             docs: The saved map the robot relocalizes in and whose named locations the patrol visits.
-          choices: &choices_M20Mode_M20Orchestrator
+          choices: &choices_M20Mode_M20Orchestrator_sim
             M20Mode:
               label: Robot
               description: The real M20, or the simulated one (no robot needed).
               options:
                 real: {label: Real M20}
                 sim: {label: Simulation}
-                sim-bench: {label: Nav-bench case, description: One nav-bench case against the simulated M20.}
             M20Orchestrator:
               label: Patrol
               description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low). Real M20 only.
               options:
                 'on': {label: Patrol}
                 'off': {label: No patrol}
+            sim:
+              label: sim
+              options:
+                mujoco: {label: mujoco}
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.

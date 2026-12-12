@@ -164,8 +164,12 @@ def pytest_sessionstart(session):
 
 
 def pytest_ignore_collect(collection_path: pathlib.Path) -> bool | None:
-    # Nested Python projects own their dependencies and test invocation.
-    if collection_path.is_dir() and (collection_path / "pyproject.toml").is_file():
+    # Nested Python projects own their dependencies and test invocation, except the dimos/packages distributions, which this workspace installs.
+    if (
+        collection_path.is_dir()
+        and (collection_path / "pyproject.toml").is_file()
+        and not collection_path.is_relative_to(pathlib.Path(__file__).parent / "packages")
+    ):
         return True
     return None
 

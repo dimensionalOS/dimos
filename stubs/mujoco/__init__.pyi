@@ -14,6 +14,10 @@ class MjModel:
     nu: int
     njnt: int
     qpos0: NDArray[np.float64]
+    light_ambient: NDArray[np.float32]
+    light_diffuse: NDArray[np.float32]
+    light_specular: NDArray[np.float32]
+    mat_emission: NDArray[np.float32]
     keyframe: Callable[[str | int], Any]
     # Mujoco's `MjModel` exposes hundreds of arrays (cam_*, jnt_*,
     # actuator_*, body_*, site_*, tendon_*, wrap_*, sensor_*, opt, …).
@@ -22,6 +26,8 @@ class MjModel:
     def __getattr__(self, name: str) -> Any: ...
     @classmethod
     def from_xml_path(cls, path: str) -> MjModel: ...
+    @classmethod
+    def from_binary_path(cls, path: str) -> MjModel: ...
     @classmethod
     def from_xml_string(cls, xml: str, assets: dict[str, bytes] | None = ...) -> MjModel: ...
 
@@ -43,13 +49,16 @@ class MjSpec:
     def __getattr__(self, name: str) -> Any: ...
     def __init__(self) -> None: ...
     @classmethod
-    def from_file(cls, path: str) -> MjSpec: ...
+    def from_file(
+        cls, path: str, include: Any = ..., assets: dict[str, bytes] | None = ...
+    ) -> MjSpec: ...
     @classmethod
     def from_string(cls, xml: str) -> MjSpec: ...
     def compile(self) -> MjModel: ...
 
 class MjvOption:
     geomgroup: NDArray[np.uint8]
+    flags: NDArray[np.uint8]
     def __init__(self) -> None: ...
 
 class MjvCamera:
@@ -63,6 +72,8 @@ class MjvScene:
     flags: NDArray[np.uint8]
     geoms: Any
     ngeom: int
+    lights: Any
+    nlight: int
 
 class Renderer:
     def __init__(self, model: MjModel, height: int = ..., width: int = ...) -> None: ...
@@ -92,7 +103,21 @@ def mjv_initGeom(
     mat: NDArray[np.float64],
     rgba: NDArray[np.float32],
 ) -> None: ...
+def mj_kinematics(model: MjModel, data: MjData) -> None: ...
 def mj_step(model: MjModel, data: MjData, nstep: int = ...) -> None: ...
+def mj_resetData(model: MjModel, data: MjData) -> None: ...
+def mj_objectVelocity(
+    m: MjModel, d: MjData, objtype: int, objid: int, res: NDArray[np.float64], flg_local: int
+) -> None: ...
+def mju_quat2Mat(res: NDArray[np.float64], quat: NDArray[np.float64]) -> None: ...
+def mju_mat2Quat(res: NDArray[np.float64], mat: NDArray[np.float64]) -> None: ...
+def mj_comPos(model: MjModel, data: MjData) -> None: ...
+def mj_comVel(model: MjModel, data: MjData) -> None: ...
+def mj_camlight(model: MjModel, data: MjData) -> None: ...
+def mj_rnePostConstraint(model: MjModel, data: MjData) -> None: ...
+def mj_objectAcceleration(
+    m: MjModel, d: MjData, objtype: int, objid: int, res: NDArray[np.float64], flg_local: int
+) -> None: ...
 def mj_resetDataKeyframe(model: MjModel, data: MjData, key: int) -> None: ...
 def mj_name2id(model: MjModel, type: int, name: str | None) -> int: ...
 def mj_id2name(model: MjModel, type: int, id: int) -> str | None: ...
@@ -117,11 +142,15 @@ def set_mjcb_control(
 def set_mju_user_warning(cb: Callable[[str], None] | None) -> None: ...
 def get_mju_user_warning() -> Callable[[str], None] | None: ...
 
+mjNGROUP: int
+mjMINVAL: float
+
 # --- enum-like namespaces ---------------------------------------------
 
 class mjtObj:
     mjOBJ_ACTUATOR: int
     mjOBJ_BODY: int
+    mjOBJ_XBODY: int
     mjOBJ_CAMERA: int
     mjOBJ_GEOM: int
     mjOBJ_JOINT: int
@@ -136,20 +165,35 @@ class mjtCamera:
 
 class mjtRndFlag:
     mjRND_REFLECTION: int
+    mjRND_SHADOW: int
+    mjRND_SKYBOX: int
+
+class mjtVisFlag:
+    mjVIS_TEXTURE: int
 
 class mjtGeom:
     mjGEOM_PLANE: int
     mjGEOM_SPHERE: int
     mjGEOM_CAPSULE: int
+    mjGEOM_ELLIPSOID: int
     mjGEOM_CYLINDER: int
     mjGEOM_BOX: int
     mjGEOM_MESH: int
+    name: str
+    def __init__(self, value: int) -> None: ...
 
 class mjtTexture:
     mjTEXTURE_2D: int
+    mjTEXTURE_SKYBOX: int
+
+class mjtColorSpace:
+    mjCOLORSPACE_AUTO: int
+    mjCOLORSPACE_LINEAR: int
+    mjCOLORSPACE_SRGB: int
 
 class mjtBuiltin:
     mjBUILTIN_CHECKER: int
+    mjBUILTIN_FLAT: int
 
 class mjtTextureRole:
     mjTEXROLE_RGB: int
@@ -159,6 +203,7 @@ class mjtLightType:
     mjLIGHT_SPOT: int
 
 class mjtJoint:
+    mjJNT_FREE: int
     mjJNT_HINGE: int
     mjJNT_SLIDE: int
 
@@ -168,3 +213,7 @@ class mjtTrn:
 
 class mjtWrap:
     mjWRAP_JOINT: int
+
+class mjtBias:
+    mjBIAS_AFFINE: int
+    mjBIAS_NONE: int

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dimos-sim2-protocols"
+version = "0.0.17"
+description = "sim2's interfaces and the base classes every simulator, sensor and scene subclasses"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+dependencies = ["dimos==0.0.17", "dimos-sim2-messages", "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+# The code imports as dimos.packages.sim2.protocols: found from the repository root, only this folder.
+where = ["../../../.."]
+include = ["dimos.packages.sim2.protocols*"]
+
+[tool.setuptools.package-data]
+"dimos.packages.sim2.protocols" = ["schema/*", "assets/*.usda"]
+
+[project.entry-points."dimos.blueprints"]
+sim-sensor = "dimos.packages.sim2.protocols.sim:SimSensor"
+sim-scene = "dimos.packages.sim2.protocols.scene:SimScene"

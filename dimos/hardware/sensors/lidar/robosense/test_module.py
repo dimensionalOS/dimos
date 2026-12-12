@@ -21,6 +21,9 @@ import sys
 from pydantic import ValidationError
 import pytest
 
+# Its config checks its frames against its USD.
+pytest.importorskip("pxr")
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:
@@ -31,6 +34,7 @@ import threading
 from types import SimpleNamespace
 
 from dimos.core.native_module import NativeModuleConfig
+from dimos.hardware.hardware_module import HardwareModuleConfig
 from dimos.hardware.sensors.lidar.robosense.module import (
     PYTHON_ONLY_FIELDS,
     Airy,
@@ -43,15 +47,25 @@ _RUST_DIR = Path(__file__).parent / "rust"
 
 
 def _wire_fields() -> set[str]:
-    own = set(AiryConfig.model_fields) - set(NativeModuleConfig.model_fields) - PYTHON_ONLY_FIELDS
-    return own | {"frame_id"}
+    # A HardwareModule's USD and frames cross in the launch's tf and hardware sections, not its config.
+    return (
+        set(AiryConfig.model_fields)
+        - set(NativeModuleConfig.model_fields)
+        - set(HardwareModuleConfig.model_fields)
+        - PYTHON_ONLY_FIELDS
+    )
 
 
 def test_config_dict_is_the_wire_config() -> None:
-    wire = AiryConfig().to_config_dict()
+    # The launch line leaves out what the tf and hardware sections carry.
+    wire = {
+        k: v
+        for k, v in AiryConfig().to_config_dict().items()
+        if k not in Airy._launch_section_fields()
+    }
     assert set(wire) == _wire_fields()
     # Nones cross as nulls, never as missing keys.
-    for key in ("group", "host_ip", "lidar_ip", "recv_buffer_bytes", "mount_parent_frame_id"):
+    for key in ("group", "host_ip", "lidar_ip", "recv_buffer_bytes"):
         assert wire[key] is None
     assert wire["no_scan_reboot_s"] > 0 and wire["reboot_max_attempts"] > 0
     assert json.loads(json.dumps(wire)) == wire
@@ -95,7 +109,7 @@ def test_ports_match_registry() -> None:
 
     manifest = tomllib.loads((_RUST_DIR / "Cargo.toml").read_text())
     registry = manifest["package"]["metadata"]["dimos"]["module"]["airy"]
-    assert set(registry["outputs"]) | set(registry["inputs"]) == ports(Airy)
+    assert set(registry["outputs"]) | set(registry.get("inputs", {})) == ports(Airy)
 
 
 @pytest.mark.parametrize(
@@ -142,3 +156,8 @@ def test_reboot_needs_lidar_ip() -> None:
     # reboot reads only self.config, so a stand-in holding a config is enough
     with pytest.raises(ValueError):
         Airy.reboot(SimpleNamespace(config=AiryConfig()))  # type: ignore[arg-type]
+
+
+def test_frame_id_is_refused() -> None:
+    with pytest.raises(ValidationError, match="tf_frames_local"):
+        AiryConfig(frame_id="front_lidar")

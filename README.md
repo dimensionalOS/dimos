@@ -100,7 +100,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
     <td><b>Quadrupeds</b></td>
     <td>
       <a href="docs/platforms/quadruped/go2/index.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;Unitree&nbsp;Go2&nbsp;pro/&#8288;air</a>&nbsp;·
-      <a href="dimos/robot/deeprobotics/m20/deploy/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Deep&nbsp;Robotics&nbsp;Lynx&nbsp;M20</a>&nbsp;·
+      <a href="dimos/packages/m20/deploy/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Deep&nbsp;Robotics&nbsp;Lynx&nbsp;M20</a>&nbsp;·
       <a href="docs/platforms/quadruped/spot/index.md"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Boston&nbsp;Dynamics&nbsp;Spot</a>
     </td>
   </tr>

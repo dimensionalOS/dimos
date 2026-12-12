@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dimos-m20-yesense"
+version = "0.0.17"
+description = "The M20's Yesense IMU, simulated (the real one is dimos.hardware.sensors.imu.yesense)"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+dependencies = ["dimos==0.0.17", "dimos-sim2-imu"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+# The code imports as dimos.packages.m20.modules.yesense: found from the repository root, only this folder.
+where = ["../../../../.."]
+include = ["dimos.packages.m20.modules.yesense*"]
+
+[project.entry-points."dimos.blueprints"]
+yesense-imu-sim = "dimos.packages.m20.modules.yesense.sim:YesenseImuSim"
