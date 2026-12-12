@@ -1,0 +1,82 @@
+{
+  "version": 10,
+  "declared_before_search": "2026-12-12 21:19:04 UTC",
+  "task": "Compare loaded G1 walking and complete delivery of the small tote from the sorting table to the existing right counter.",
+  "controller": "holosoma_global_mocap",
+  "training_seeds": [
+    1126,
+    1127
+  ],
+  "heldout_seeds": [
+    1251,
+    1252,
+    1253,
+    1254,
+    1255,
+    1256,
+    1257,
+    1258
+  ],
+  "maximum_candidates": 1,
+  "maximum_simulated_seconds_per_trial": 150,
+  "initial_joint_noise_rad": 0.003,
+  "object_xy_noise_m": 0.01,
+  "object_yaw_noise_rad": 0.035,
+  "lift_clearance_m": 0.05,
+  "lift_dwell_s": 0.5,
+  "transport_distance_m": 2,
+  "placement_position_tolerance_m": 0.03,
+  "placement_angle_tolerance_rad": 0.15,
+  "placement_linear_speed_m_s": 0.02,
+  "placement_angular_speed_rad_s": 0.1,
+  "release_dwell_s": 1,
+  "support_force_max_during_lift_n": 0.5,
+  "gripper_contact_force_max_after_release_n": 0.5,
+  "pelvis_height_min_m": 0.45,
+  "joint_velocity_max_rad_s": 35,
+  "acceptance": "Report full 50 Hz workflow passes and stricter deliveries separately. A stricter delivery requires a full pass, zero airborne time from lift onward at 500 Hz and no pinch interruption longer than 40 ms before first support. Report each support gap after opening. To describe a gait improvement require no loss in either pass count, zero falls or interventions, lower median torso and load RMS jerk at both bandwidths, fewer missed or extra contacts and no increase in median worst-foot slip. Count a missing walk as a failure and withhold gait claims if the walking data are incomplete. This is an exploratory comparison with no deployment decision.",
+  "allowed_candidate_changes": [
+    "Grasp pitch and wrist position in the tote frame",
+    "Two initial landings, support preview and shorter strides",
+    "Torso position, hover height, lateral descent compensation and number of bounded corrections",
+    "Optional intermediate alignment for local table transfers (unused on the walk)"
+  ],
+  "fixed": [
+    "task criteria",
+    "heldout cases",
+    "physics/collision geometry",
+    "model weights",
+    "trained gains",
+    "actuator limits"
+  ],
+  "initial_observations": "Simulator truth with privileged measurements of tote poses, contacts and robot pose. Real measurements and transfer are pending.",
+  "destination_position": [
+    -0.91,
+    2.56,
+    0.9125
+  ],
+  "destination_quaternion": [
+    0.7071067811865476,
+    0,
+    0,
+    -0.7071067811865475
+  ],
+  "scope": "Two fixed programs tested in parallel sessions using the same installed wheel and matched starts. The separate development exploration used seeds 80 through 85. This small, paired test estimates repeatability in one simulated apartment and does not qualify hardware or replace the earlier v9 protocol.",
+  "tote_scale": [
+    0.75,
+    0.6666666666666666,
+    0.75
+  ],
+  "gait": {
+    "minimum_loaded_steps_per_foot": 3,
+    "minimum_swing_seconds": 0.08,
+    "minimum_clearance_m": 0.015,
+    "maximum_loaded_seconds": 30,
+    "maximum_loaded_slip_distance_per_foot_m": 0.3
+  },
+  "baseline": "Default small_tote.json at e535fc817e. The trial starts within reach, with simulator observations. Use the same frozen controller, model, scoring and 500 Hz diagnostics for both programs.",
+  "selection": "One candidate per arm. Seal both artifacts before the first case. Smoke-test on the declared development starts. Freeze both before reading any reserved case. No selection, retuning, replacements or post hoc removals.",
+  "variant": "holosoma_global_mocap",
+  "record_substeps": true,
+  "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately. Also report support contact before the place phase, and all support interruptions from first jaw motion even if this occurs before the grippers reach 90% commanded opening."
+}
