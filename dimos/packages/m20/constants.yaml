@@ -23,15 +23,6 @@ map_frame: map
 # once and then moves world -> map (identity until a fix moves it)
 world_frame: world
 
-# Lidar mounts in base_link from the vendor URDF, each Airy looking straight out
-# its end of the body with its spin axis level.
-front_lidar_xyz_m: [0.32028, 0.0, -0.013]
-rear_lidar_xyz_m: [-0.32028, 0.0, -0.013]
-
-# Lidar mounts (roll, pitch, yaw, degrees) from the vendor driver's node_driver/config/config.yaml: x up, the spin axis out its end.
-front_lidar_rpy_deg: [0.0, -90.0, 180.0]
-rear_lidar_rpy_deg: [0.0, -90.0, 0.0]
-
 # The Airys' streams on AOS's eth0 (vendor config.yaml): multicast group, lidar address, MSOP/DIFOP/IMU ports.
 front_lidar_group: 224.10.10.201
 rear_lidar_group: 224.10.10.202

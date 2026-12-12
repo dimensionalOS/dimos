@@ -33,8 +33,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
-from dimos.packages.m20.utils import constants as c
-from dimos.packages.m20.utils.usd import M20_MOUNTS, airy_frame
+from dimos.packages.m20.utils.usd import M20_MOUNTS, airy_frame, mount_pose
 
 
 class M20DockDetectorConfig(NativeModuleConfig):
@@ -46,12 +45,20 @@ class M20DockDetectorConfig(NativeModuleConfig):
 
     # the sweeps searched (the lidar stream carries both Airys, each in its own frame) and that lidar's mount
     lidar_frame_id: str = Field(default_factory=lambda: airy_frame(M20_MOUNTS.front_lidar))
-    mount_xyz: tuple[float, float, float] = c.FRONT_LIDAR_XYZ_M
-    mount_rpy: tuple[float, float, float] = c.FRONT_LIDAR_RPY
+    mount_xyz: tuple[float, float, float] = Field(
+        default_factory=lambda: mount_pose(M20_MOUNTS.front_lidar)[0]
+    )
+    mount_rpy: tuple[float, float, float] = Field(
+        default_factory=lambda: mount_pose(M20_MOUNTS.front_lidar)[1]
+    )
     # the rear Airy's sweeps (the obstacle check looks back with them) and its mount
     rear_lidar_frame_id: str = Field(default_factory=lambda: airy_frame(M20_MOUNTS.rear_lidar))
-    rear_mount_xyz: tuple[float, float, float] = c.REAR_LIDAR_XYZ_M
-    rear_mount_rpy: tuple[float, float, float] = c.REAR_LIDAR_RPY
+    rear_mount_xyz: tuple[float, float, float] = Field(
+        default_factory=lambda: mount_pose(M20_MOUNTS.rear_lidar)[0]
+    )
+    rear_mount_rpy: tuple[float, float, float] = Field(
+        default_factory=lambda: mount_pose(M20_MOUNTS.rear_lidar)[1]
+    )
     # an m20_controller.toml path for [dock.detector] ("" = the one built in)
     controller_config: str = ""
     # the vendor's charge_manager.toml (on NOS)
