@@ -1,5 +1,10 @@
 # Only what reflection can't know. A setting: `global: <field>` or `module:` + `field:`, plus optional label, placeholder,
 # docs, required, kind: recording (+ streams), choices [{value, label}], when: {<key>: <value>}; a pick's choices `set:` several.
+# A blueprint's `choices:` describe its ChoiceAtoms (dimos run --choice <id>=<option>), whose structure lives in its code:
+# by choice id, an optional label, description, display and `options:` {<value>: {label, description}}. display defaults to
+# checkbox for options exactly off/on (or false/true), buttons for 2-4 options, dropdown for 5+; `display:` overrides it;
+# quote 'on'/'off'/'yes'/'no' values, which YAML reads as booleans. GET /catalog has each blueprint's labelled choices,
+# GET /catalog/blueprints/<name>/graph?choice=<id>=<option> the modules some picks resolve to.
 # A blueprint's recommended_config overrides its robot's defaults. Blueprints named coordinator-*, *test*, *benchmark* are hidden.
 
 # What robots can do (relocalization, loop closure, arm control, …): a module has the abilities `modules:` gives it, and
@@ -109,7 +114,6 @@ modules:
   basic-path-follower: {abilities: [navigation]}
   camera-mux-module: {abilities: [remote-teleop]}
   cartesian-motion-controller: {abilities: [arm-control]}
-  cloud-relocalization: {abilities: [relocalization]}
   collection-recorder: {abilities: [data-collection]}
   cost-mapper: {abilities: [costmap]}
   dan-holonomic-tc: {abilities: [navigation]}
@@ -124,7 +128,6 @@ modules:
   fast-lio2-recorder: {abilities: [recording]}
   g1-collection-recorder: {abilities: [data-collection]}
   g1-manipulation-module: {abilities: [motion-planning]}
-  g1-recorder: {abilities: [recording]}
   go2-audio-bridge-module: {abilities: [remote-teleop]}
   go2-command-module: {abilities: [remote-teleop]}
   go2-l1-lidar: {abilities: [lidar-odometry]}
@@ -144,8 +147,6 @@ modules:
   keyboard-teleop: {abilities: [keyboard-teleop]}
   keyboard-teleop-module: {abilities: [keyboard-teleop]}
   le-robot-policy-module: {abilities: [learned-policy]}
-  lidar-window-relocalization: {abilities: [relocalization]}
-  local-map-relocalization: {abilities: [relocalization]}
   local-planner-native: {abilities: [navigation]}
   manipulation-module: {abilities: [arm-control, motion-planning]}
   manipulation-skills: {abilities: [grasping]}
@@ -162,7 +163,6 @@ modules:
   navigation-skill-container: {abilities: [navigation]}
   object-db-module: {abilities: [object-detection]}
   object-tracker2-d: {abilities: [object-tracking]}
-  object-tracker3-d: {abilities: [object-tracking]}
   object-tracking: {abilities: [object-tracking]}
   osm-skill: {abilities: [outdoor-navigation]}
   patrolling-module: {abilities: [patrolling]}
@@ -176,6 +176,7 @@ modules:
   point-lio: {abilities: [lidar-odometry]}
   point-nav-skill-container: {abilities: [navigation]}
   pointlio-recorder: {abilities: [recording]}
+  premap-module: {abilities: [relocalization]}
   r1-pro-lio: {abilities: [lidar-odometry]}
   ray-tracing-voxel-map: {abilities: [mapping]}
   recorder: {abilities: [recording]}
@@ -309,10 +310,6 @@ robots:
           title: Go2 holonomic controller
           description: A standalone holonomic full-pose controller for a Go2, with keyboard driving.
           recommended_config: *robot_ip_only
-        unitree-go2-keyboard-teleop:
-          title: Go2 keyboard driving (DDS)
-          description: Drive a Go2 with the keyboard through the ControlCoordinator over DDS (SDK2).
-          recommended_config: *robot_ip_only
         unitree-go2-markers:
           title: Go2 with marker detection
           description: Map and navigation plus fiducial marker detection mirrored into TF.
@@ -387,24 +384,36 @@ robots:
         go2-dds:
           title: 'Go2 over DDS'
           description: 'The Go2''s own streams and driving over DDS, on the Jetson wired to it; also the zenoh router a viewer dials.'
+          recommended_config: &go2_dds_config
+          - module: go2dds
+            field: iface
+            label: DDS network interface
         go2-dds-mid360:
           title: 'Go2 over DDS + Mid-360'
           description: 'DDS Go2 with a Mid-360: Point-LIO odometry in place of the head lidar''s.'
+          recommended_config: *go2_dds_config
         go2-nav:
           title: 'Go2: navigation'
           description: 'DDS Go2 with a Mid-360 (Point-LIO), MLS global planner and local planner; headless, watch it with the nav viewer.'
+          recommended_config: *go2_dds_config
         go2-nav-l1:
           title: 'Go2: navigation + head L1'
           description: 'go2-nav plus the head L1 lidar''s deskewed scans, in Point-LIO''s odometry frame.'
+          recommended_config: *go2_dds_config
         go2-nav-viewer:
           title: 'Go2: nav viewer'
           description: 'The screen for go2-nav on another machine: dials the Go2''s zenoh router and shows its maps and plans.'
+          recommended_config: &go2_nav_viewer_config
+          - global: zenoh_connect
+            label: Robot router endpoint
         go2-nav-viewer-mesh:
           title: 'Go2: nav viewer (meshed map)'
           description: 'The go2-nav viewer, meshing the map regions on this machine''s GPU.'
+          recommended_config: *go2_nav_viewer_config
         go2-nav-hosted:
           title: 'Go2: navigation across hosts'
           description: 'go2-nav split over dimos hosts: the stack on the Go2''s host, the mesher on the GPU host, the viewer here.'
+          recommended_config: *go2_dds_config
         go2-sim:
           title: 'Go2 in simulation (keyboard)'
           description: 'The Go2 with its Mid-360 lidar in a generated office, driven from the keyboard. No robot needed.'
@@ -413,9 +422,14 @@ robots:
           title: 'Go2 in simulation (navigation)'
           description: 'The simulated Go2 with the navigation stack: click a spot and it plans its way there. No robot needed.'
           recommended_config: []
+        go2-sim-patrol:
+          title: 'Go2 in simulation (patrol)'
+          description: 'The simulated Go2 patrolling waypoints and docking to recharge, run by an orchestration workflow. No robot needed.'
+          recommended_config: []
         go2-sim-nav-episode:
           title: 'Go2 in simulation (nav-bench episode)'
           description: 'One nav-bench case driven against the simulated Go2 navigation stack. Run by dimos nav-bench.'
+          recommended_config: []
           hidden: true
         go2-localize:
           title: 'Go2 with object localization'
@@ -464,9 +478,6 @@ robots:
           - *robot_or_simulator
           - global: robot_ip
             when: {simulation: ''}
-        unitree-g1-record:
-          title: G1 recording
-          description: Drive a G1 and record what it sees (needs the Unitree SDK).
         unitree-g1-replay-mesh:
           title: G1 RGB-D mesh replay
           description: 'Replays a G1 recording and reconstructs a colored 3D triangle mesh from its RealSense RGB-D stream: no robot needed.'
@@ -485,15 +496,12 @@ robots:
       blueprints:
         r1pro-nav:
           title: R1 Pro click-to-drive
-          description: 'Ray-traced costmap and A* replanning: click where the R1 Pro should go.'
+          description: 'Point-LIO, a ray-traced 3D map and the MLS planner: click where the R1 Pro should go.'
           starter: 11
-        r1pro-teleop:
-          title: R1 Pro driving
-          description: Drive the R1 Pro's base from the viewer.
-          starter: 12
         r1pro-coordinator:
-          title: R1 Pro control coordinator
-          description: The R1 Pro's ROS connection behind a ControlCoordinator.
+          title: R1 Pro driving
+          description: The R1 Pro's ROS connection behind a ControlCoordinator; drive its base from the viewer.
+          starter: 12
         r1pro-manipulation:
           title: R1 Pro manipulation (experimental)
           description: Upper-body manipulation planning on the R1 Pro.
@@ -565,22 +573,27 @@ robots:
       blueprints:
         m20:
           title: 'M20: navigation'
-          description: 'Runs on the M20: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer.'
+          description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 instead (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim.'
           recommended_config:
-          - module: m20connection
-            field: basic_server_host
-            label: M20 control host
-            placeholder: 10.21.31.103
-          - module: localmaprelocalization
+          - module: premapmodule
             field: map_file
             label: Premap (.db/.mcap)
-        m20-sim-nav:
-          title: 'M20 in simulation (navigation)'
-          description: 'The simulated M20 with the navigation stack: click a spot and it plans its way there. No robot needed.'
-        m20-sim-nav-episode:
-          title: 'M20 in simulation (nav-bench episode)'
-          description: 'One nav-bench case driven against the simulated M20 navigation stack. Run by dimos nav-bench.'
-          hidden: true
+            placeholder: /var/opt/robot/data/recordings/controller/controller_1794171225.mcap
+            docs: The saved map the robot relocalizes in and whose named locations the patrol visits.
+          choices: &choices_M20Mode_M20Orchestrator
+            M20Mode:
+              label: Robot
+              description: The real M20, or the simulated one (no robot needed).
+              options:
+                real: {label: Real M20}
+                sim: {label: Simulation}
+                sim-bench: {label: Nav-bench case, description: One nav-bench case against the simulated M20.}
+            M20Orchestrator:
+              label: Patrol
+              description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low). Real M20 only.
+              options:
+                'on': {label: Patrol}
+                'off': {label: No patrol}
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.
@@ -612,13 +625,9 @@ robots:
       manufacturer: UFactory
       dirs: [dimos/robot/manipulators/xarm]
       defaults:
-        recommended_config:
+        recommended_config: &xarm7_connection_config
         - *robot_or_simulator
-        - module: controlcoordinator
-          field: addresses.arm
-          label: xArm7 IP
-          placeholder: 192.168.1.185
-          required: false
+        - <<: &xarm7_connection_ip {module: xarmconnection, field: ip, label: xArm7 IP, placeholder: 192.168.1.185, required: true}
           when: {simulation: ''}
       blueprints:
         xarm-perception-sim:
@@ -630,33 +639,35 @@ robots:
           title: xArm pick and place
           description: Perception, grasping and pick-and-place on a real xArm with a RealSense.
           starter: 18
-          recommended_config: &xarm7_connection_config
-          - *robot_or_simulator
-          - <<: &xarm7_connection_ip {module: xarmconnection, field: ip, label: xArm7 IP, placeholder: 192.168.1.185, required: true}
-            when: {simulation: ''}
+          recommended_config: *xarm7_connection_config
+          choices: &choices_arm
+            arm:
+              label: Arm
+              description: The real arm, or a mock that needs no hardware.
+              options:
+                real: {label: Real arm}
+                mock: {label: Mock, description: 'No hardware: each command comes back as the joint reading.'}
         keyboard-teleop-xarm7:
           title: xArm7 keyboard driving
           description: Move an xArm7 with this computer's keyboard.
           starter: 19
+          choices: *choices_arm
         keyboard-teleop-xarm6:
           title: xArm6 keyboard driving
           description: Move an xArm6 with this computer's keyboard.
           recommended_config: &xarm6_config
           - *robot_or_simulator
           - &xarm6_ip
-            <<: &xarm6_ip_anywhere {module: controlcoordinator, field: addresses.arm, label: xArm6 IP, placeholder: 192.168.1.185, required: false}
+            <<: &xarm6_ip_anywhere {module: xarmconnection, field: ip, label: xArm6 IP, placeholder: 192.168.1.185, required: true}
             when: {simulation: ''}
+          choices: *choices_arm
         keyboard-teleop-lite6:
           title: Lite6 keyboard driving
           description: Move a UFactory Lite6 with this computer's keyboard.
+          # The Lite 6 has no MuJoCo scene, so it always needs its address.
           recommended_config: &lite6_config
-          - *robot_or_simulator
-          - module: controlcoordinator
-            field: addresses.arm
-            label: Lite6 IP
-            placeholder: 192.168.1.185
-            required: false
-            when: {simulation: ''}
+          - {module: xarmconnection, field: ip, label: Lite6 IP, placeholder: 192.168.1.185, required: true}
+          choices: *choices_arm
         xarm7-teleop:
           title: xArm7 teleop
           description: Move a real xArm7's end and its gripper from the Desktop Manipulation app, through XArmConnection.
@@ -683,39 +694,48 @@ robots:
           title: xArm pick and place agent
           description: Pick-and-place on a real xArm plus an AI agent with manipulation skills.
           recommended_config: *xarm7_connection_config
+          choices: *choices_arm
         xarm-grasp-graspgenx:
           title: xArm pick and place (GraspGenX)
           description: The xArm grasping stack with GraspGenX grasp generation.
           recommended_config: *xarm7_connection_config
+          choices: *choices_arm
         xarm-grasp-graspgenx-agent:
           title: xArm GraspGenX agent
           description: GraspGenX grasping plus an AI agent with manipulation skills.
           recommended_config: *xarm7_connection_config
+          choices: *choices_arm
         xarm6-grasp:
           title: xArm6 pick and place
           description: Perception, grasping and pick-and-place on a real xArm6 with a RealSense.
           recommended_config: &xarm6_connection_config
           - {module: xarmconnection, field: ip, label: xArm6 IP, placeholder: 192.168.1.185, required: true}
+          choices: *choices_arm
         xarm6-grasp-graspgenx:
           title: xArm6 pick and place (GraspGenX)
           description: The xArm6 grasping stack with GraspGenX grasp generation.
           recommended_config: *xarm6_connection_config
+          choices: *choices_arm
         xarm7-planner-coordinator:
           title: xArm7 motion planning
           description: Motion planning and execution for an xArm7.
           recommended_config: &xarm7_hardware_config [*xarm7_connection_ip]
+          choices: *choices_arm
         xarm7-planner-coordinator-agent:
           title: xArm7 planning agent
           description: xArm7 motion planning plus an AI agent with manipulation skills.
           recommended_config: *xarm7_hardware_config
+          choices: *choices_arm
         xarm6-planner-coordinator:
           title: xArm6 motion planning
           description: Motion planning and execution for an xArm6.
           recommended_config: *xarm6_connection_config
+          choices: *choices_arm
         lite6-planner-coordinator:
           title: Lite6 motion planning
           description: Motion planning and execution for a Lite6.
           recommended_config: *lite6_config
+          choices: *choices_arm
         dual-xarm6-planner-coordinator:
           title: Dual xArm6 motion planning
           description: Motion planning for two xArm6 arms.
@@ -723,64 +743,68 @@ robots:
         coordinator-xarm7:
           title: xArm7 coordinator
           description: An xArm7 behind a ControlCoordinator (a building block).
+          choices: *choices_arm
         coordinator-xarm6:
           title: xArm6 coordinator
           description: An xArm6 behind a ControlCoordinator (a building block).
           recommended_config: *xarm6_config
+          choices: *choices_arm
         coordinator-lite6:
           title: Lite6 coordinator
           description: A Lite6 behind a ControlCoordinator (a building block).
           recommended_config: *lite6_config
+          choices: *choices_arm
         coordinator-dual-xarm:
           title: Dual xArm coordinator
           description: Two xArms behind one ControlCoordinator (a building block).
-          recommended_config: [*robot_or_simulator]
-        coordinator-combined-xarm6:
-          title: xArm6 combined coordinator
-          description: xArm6 with trajectory and velocity tasks in one coordinator (a building block).
-          recommended_config: *xarm6_config
+          recommended_config:
+          - {module: left_arm, field: ip, label: Left xArm7 IP, placeholder: 192.168.1.185, required: true}
+          - {module: right_arm, field: ip, label: Right xArm6 IP, placeholder: 192.168.1.186, required: true}
         coordinator-teleop-xarm6:
           title: xArm6 teleop coordinator
           description: The xArm6 teleop coordinator (a building block).
-          recommended_config: &teleop_xarm6_config
-          - *robot_or_simulator
-          - {<<: *xarm6_ip, module: teleopcontrolcoordinator}
+          recommended_config: *xarm6_config
+          choices: *choices_arm
         coordinator-teleop-xarm7:
           title: xArm7 teleop coordinator
           description: The xArm7 teleop coordinator (a building block).
-        coordinator-trajectory-xarm6:
-          title: xArm6 trajectory coordinator
-          description: xArm6 with a trajectory task (a building block).
-          recommended_config: *xarm6_config
+          choices: *choices_arm
         coordinator-velocity-xarm6:
           title: xArm6 velocity coordinator
           description: xArm6 with a velocity task (a building block).
-          recommended_config: *xarm6_config
+          recommended_config: [*xarm6_ip_anywhere]
+          choices: *choices_arm
         teleop-webxr-xarm7:
           title: xArm7 VR teleop
           description: Move an xArm7 with a VR headset's right controller (simulated with the simulator).
+          choices: *choices_arm
         teleop-webxr-xarm6:
           title: xArm6 VR teleop
           description: Move an xArm6 with a VR headset's right controller (simulated with the simulator).
-          recommended_config: *teleop_xarm6_config
+          recommended_config: *xarm6_config
+          choices: *choices_arm
         teleop-webxr-hand-xarm7:
           title: xArm7 VR hand teleop
           description: 'Move an xArm7 with your hand in VR: pinch to start and stop tracking.'
+          choices: *choices_arm
         teleop-webxr-xarm7-video:
           title: xArm7 VR teleop with video
           description: xArm7 VR teleop with a camera panel in the headset.
+          choices: *choices_arm
         teleop-hosted-xarm6:
           title: xArm6 remote teleop
           description: Move an xArm6 from anywhere through the hosted (Cloudflare) teleop broker.
-          recommended_config: [{<<: *xarm6_ip_anywhere, module: teleopcontrolcoordinator}]
+          recommended_config: [*xarm6_ip_anywhere]
+          choices: *choices_arm
         teleop-hosted-xarm7:
           title: xArm7 remote teleop
           description: Move an xArm7 from anywhere through the hosted (Cloudflare) teleop broker.
-          recommended_config: [{module: controlcoordinator, field: addresses.arm, label: xArm7 IP}]
+          recommended_config: [*xarm7_connection_ip]
+          choices: *choices_arm
         learning-collect-webxr-xarm7:
           title: xArm7 demonstration recording
           description: Teleoperate an xArm7 in VR and record episodes for imitation learning.
-          recommended_config: [{module: controlcoordinator, field: addresses.arm, label: xArm7 IP}]
+          recommended_config: [*xarm7_connection_ip]
         xarm-feed:
           title: xArm camera feed (recording)
           description: A depth-camera recording published at wall-clock pace, as if live.
@@ -793,9 +817,11 @@ robots:
           title: xArm6 world belief
           description: xArm6 with a RealSense building a world belief (what is where) for an agent.
           recommended_config: [*xarm6_ip_anywhere]
+          choices: *choices_arm
         xarm-sim:
           title: 'xArm7 in simulation (robot only)'
           description: 'A simulated xArm7: control and sensors as plain zenoh topics, for agents without dimOS. Needs MuJoCo.'
+          recommended_config: []
     piper:
       name: AgileX Piper
       description: AgileX's 6-axis arm, over CAN.
@@ -803,27 +829,26 @@ robots:
       manufacturer: AgileX
       dirs: [dimos/robot/manipulators/piper]
       defaults:
-        recommended_config: &can_arm_config
+        recommended_config:
         - *robot_or_simulator
-        - &can_port
-          module: controlcoordinator
-          field: addresses.arm
-          label: CAN port
-          placeholder: can0
-          when: {simulation: ''}
+        - &piper_can_port {module: piperconnection, field: can_port, label: CAN port, placeholder: can0, required: true, when: {simulation: ''}}
       blueprints:
         keyboard-teleop-piper:
           title: Piper keyboard driving
           description: Move an AgileX Piper with this computer's keyboard.
+          choices: *choices_arm
         coordinator-piper:
           title: Piper coordinator
           description: A Piper behind a ControlCoordinator (a building block).
+          choices: *choices_arm
         coordinator-teleop-piper:
           title: Piper teleop coordinator
           description: The Piper teleop coordinator (a building block).
+          choices: *choices_arm
         coordinator-cartesian-ik-piper:
           title: Piper Cartesian IK
           description: Cartesian pose control of a Piper through IK.
+          recommended_config: [{<<: *piper_can_port, required: false}]
         coordinator-cartesian-ik-mock:
           title: Cartesian IK (mock arm)
           description: 'Cartesian IK on a mock Piper: no robot needed.'
@@ -831,15 +856,17 @@ robots:
         teleop-webxr-piper:
           title: Piper VR teleop
           description: Move a Piper with a VR headset's left controller (simulated with the simulator).
+          choices: *choices_arm
         learning-collect-webxr-piper:
           title: Piper demonstration recording
           description: Teleoperate a Piper in VR and record episodes for imitation learning.
-          recommended_config: [{module: controlcoordinator, field: addresses.arm, label: CAN port}]
+          recommended_config: [*piper_can_port]
         piper-teleop:
           title: Piper teleop
           description: Move a real Piper's end and its gripper from the Desktop Manipulation app, through PiperConnection.
           recommended_config:
           - {module: piperconnection, field: can_port, label: CAN port, placeholder: can0, required: true}
+          choices: *choices_arm
     makermods_metal:
       name: MakerMods Metal
       description: The six-joint Metal arm and gripper, over CAN.
@@ -859,6 +886,12 @@ robots:
         makermods-metal-planner-coordinator:
           title: Metal motion planning
           description: Motion planning, execution, and Viser for a Metal arm.
+        metal-calibrate:
+          title: Metal calibration
+          description: Gravity and gain calibration on the real arm.
+          hidden: true
+          recommended_config:
+          - {module: metalconnection, field: can_port, label: CAN port or USB serial}
     dual_makermods_metal:
       name: Dual MakerMods Metal
       description: Two Metal arms in one planning and collision world.
@@ -873,6 +906,13 @@ robots:
         dual-makermods-metal-planner-coordinator:
           title: Dual Metal motion planning
           description: Coordinated motion planning, execution, and Viser for two Metal arms.
+        dual-metal-calibrate:
+          title: Dual Metal calibration
+          description: Gravity and gain calibration on the real arm.
+          hidden: true
+          recommended_config:
+          - {module: dualmetalconnection, field: left_can_port, label: Left CAN port or USB serial}
+          - {module: dualmetalconnection, field: right_can_port, label: Right CAN port or USB serial}
     openyam:
       name: OpenYAM
       description: The OpenYAM arm, over CAN.
@@ -921,6 +961,12 @@ robots:
         teleop-webxr-openyam:
           title: OpenYAM VR teleop
           description: Move an OpenYAM arm with a VR headset's right controller.
+        openyam-calibrate:
+          title: OpenYAM calibration
+          description: Gravity and gain calibration on the real arm.
+          hidden: true
+          recommended_config:
+          - {module: openyamconnection, field: can_port, label: CAN port or USB serial}
     dual_openyam:
       name: Dual OpenYAM
       description: Two OpenYAM arms as one robot.
@@ -949,6 +995,13 @@ robots:
         learning-collect-leader-dual-openyam:
           title: Dual OpenYAM leader demonstration recording
           description: Drive both OpenYAM arms from the leader arms and record demonstrations.
+        dual-openyam-calibrate:
+          title: Dual OpenYAM calibration
+          description: Gravity and gain calibration on the real arm.
+          hidden: true
+          recommended_config:
+          - {module: dualopenyamconnection, field: left_can_port, label: Left CAN port or USB serial}
+          - {module: dualopenyamconnection, field: right_can_port, label: Right CAN port or USB serial}
     openarm:
       name: OpenArm
       description: The bimanual OpenArm, over CAN.
@@ -994,6 +1047,13 @@ robots:
         openarm-mini-follower-collection:
           title: OpenArm Mini follower recording
           description: Record demonstrations on the robot machine while the Mini leaders run on another.
+        openarm-calibrate:
+          title: OpenArm calibration
+          description: Gravity and gain calibration on the real arm.
+          hidden: true
+          recommended_config:
+          - {module: openarmconnection, field: left_can_port, label: Left CAN port or USB serial}
+          - {module: openarmconnection, field: right_can_port, label: Right CAN port or USB serial}
     seeed_b601_dm:
       name: Seeed reBot B601-DM
       description: Seeed's 6-axis arm with a gripper, over the Damiao USB-CAN box it ships with or SocketCAN.
@@ -1009,12 +1069,21 @@ robots:
           placeholder: /dev/ttyACM0
           when: {simulation: ''}
       blueprints:
+        keyboard-teleop-seeed-b601-dm-planner:
+          title: B601-DM keyboard + planner
+          description: Move a Seeed reBot B601-DM arm with this computer's keyboard, and plan its motions.
         seeed-b601-dm-planner-coordinator:
           title: B601-DM motion planning
           description: Motion planning and execution for a Seeed reBot B601-DM arm.
         coordinator-seeed-b601-dm:
           title: B601-DM coordinator
           description: A B601-DM behind a ControlCoordinator (a building block).
+        b601-dm-calibrate:
+          title: B601-DM calibration
+          description: Gravity and gain calibration on the real arm.
+          hidden: true
+          recommended_config:
+          - {module: b601dmconnection, field: can_port, label: CAN port, placeholder: /dev/ttyACM0}
     a1z:
       name: Galaxea A1Z
       description: Galaxea's A1Z arm, over CAN.
@@ -1022,7 +1091,9 @@ robots:
       manufacturer: Galaxea
       dirs: [dimos/robot/manipulators/a1z]
       defaults:
-        recommended_config: *can_arm_config
+        recommended_config:
+        - *robot_or_simulator
+        - {module: a1zconnection, field: can_port, label: CAN port, placeholder: a1zcan, when: {simulation: ''}}
       blueprints:
         a1z-planner-coordinator:
           title: A1Z motion planning
@@ -1072,9 +1143,8 @@ robots:
           title: Piper + xArm6 coordinator
           description: A Piper and an xArm6 behind one coordinator.
           recommended_config: &piper_xarm6_config
-          - *robot_or_simulator
-          - {<<: *xarm6_ip, field: addresses.xarm_arm}
-          - {<<: *can_port, field: addresses.piper_arm}
+          - {<<: *xarm6_ip_anywhere, module: xarm_arm}
+          - {module: piper_arm, field: can_port, label: CAN port, placeholder: can0}
         coordinator-teleop-dual:
           title: Dual-arm teleop coordinator
           description: Teleop coordinator for a Piper and an xArm6 together (a building block).
@@ -1117,6 +1187,9 @@ robots:
           title: RealSense viewer
           description: A RealSense's color, depth and RGBD cloud in Rerun.
           starter: 21
+        orbbec-camera-vis:
+          title: Orbbec viewer
+          description: An Orbbec Gemini's color, depth and RGBD cloud in Rerun.
         demo-camera:
           title: Webcam demo
           description: 'This computer''s camera as a dimos stream: the smallest blueprint there is.'
@@ -1154,7 +1227,7 @@ robots:
           recommended_config:
           - {module: recordingplayer, field: dataset, label: Recording, kind: recording, streams: [[pointlio_lidar], [tf]], placeholder: the SF office recording}
           # the map made from the player's default recording, so a launch with nothing filled in relocalizes
-          - {module: localmaprelocalization, field: map_file, label: Saved map, required: true, default: go2_mid360_sf_office_outdoors_2026-05-29}
+          - {module: premapmodule, field: map_file, label: Saved map, required: true, default: go2_mid360_sf_office_outdoors_2026-05-29}
         demo-dim-slam-realsense:
           title: dimSLAM on a RealSense
           description: dimSLAM visual SLAM on a RealSense stereo camera.

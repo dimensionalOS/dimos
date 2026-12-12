@@ -49,7 +49,7 @@ export const jobsTab: MenuTab = {
       const conversation = `#${lane.row.conversation}`.padEnd(5);
       const cron = lane.row.cron.padEnd(CRON_COLUMNS).slice(0, CRON_COLUMNS);
       rows.push({
-        searchText: lane.row.name,
+        id: lane.row.name,
         text: `${name}  ${conversation}  ${cron}  ${laneText(lane.marks, from, now, to, LANE_COLUMNS)}`,
         level: newest === undefined ? "ok" : newest.level,
         actions: [

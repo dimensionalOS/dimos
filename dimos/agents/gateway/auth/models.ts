@@ -10,8 +10,8 @@ import { done, refused } from "#dimos/agents/shared/protocol/outcome.ts";
 /**
  * Every built-in pi-ai provider, then `extra` (the faux provider in tests), with credentials in `authFile` through
  * pi-coding-agent's AuthStorage, the store that wrote dimcode's auth.json. `modelsFile`, when it exists, overrides
- * providers in pi's models.json format. A malformed one leaves the providers as built in and goes to `report`. No
- * catalog download, and the catalog stays in memory.
+ * providers in pi's models.json format. A malformed one leaves the providers as built in and goes to `report`. The
+ * catalog stays in memory; `refreshCatalog` downloads its newest models.
  */
 export async function openModels(
   authFile: string,
@@ -29,6 +29,17 @@ export async function openModels(
   if (error !== undefined) report(new Error(error));
   for (const provider of extra) models.registerNativeProvider(provider);
   return models;
+}
+
+/** Downloads the newest models of `providers` (every one with credentials when omitted); pi skips it under PI_OFFLINE. */
+export async function refreshCatalog(
+  models: Models,
+  report: (error: unknown) => void,
+  providers?: readonly string[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const { errors } = await models.refresh({ providers, force: true, signal });
+  for (const error of errors.values()) report(error);
 }
 
 /** Login methods a terminal offers: an interactive API key, or OAuth except Anthropic's. */

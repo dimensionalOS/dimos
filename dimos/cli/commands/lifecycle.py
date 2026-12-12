@@ -127,6 +127,8 @@ def _run_hosted(
     from dimos.hosted.client import root_rpc
     from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
     from dimos.hosted.machine import local_host
+    from dimos.hosted.protocol import run_coordinator_rpc_name
+    from dimos.hosted.run_coordinator import serve_hosted_run_coordinator
     from dimos.protocol.service.zenohservice import split_csv
 
     local = local_host()
@@ -143,6 +145,7 @@ def _run_hosted(
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     try:
+        typer.echo("Waiting for Hosts...")
         with root_rpc(connect) as rpc:
             descriptors = wait_for_hosts(rpc, named, tag_sets=tag_sets)
             with deployed(
@@ -159,10 +162,24 @@ def _run_hosted(
                     typer.echo(f"{host:>16}  {module}")
                 typer.echo("Running; Ctrl-C stops every fragment")
                 entry.save()
+                served = None
+                if global_config.serve_coordinator_rpc:
+                    placed = set(placement.values())
+                    served = serve_hosted_run_coordinator(
+                        rpc,
+                        [
+                            run_coordinator_rpc_name(entry.run_id, d.host_id)
+                            for d in descriptors
+                            if d.name in placed
+                        ],
+                    )
                 try:
                     stop.wait()
                 except KeyboardInterrupt:
                     pass
+                finally:
+                    if served is not None:
+                        served.stop()
     except (RuntimeError, TimeoutError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -180,7 +197,7 @@ def _mcp_url(blueprint: Blueprint, coordinator: ModuleCoordinator) -> str | None
 @cache_usage_locked
 def run(
     ctx: typer.Context,
-    robot_types: list[str] = typer.Argument(..., help="Blueprints or modules to run"),
+    robot_types: list[str] | None = typer.Argument(None, help="Blueprints or modules to run"),
     daemon: bool = typer.Option(False, "--daemon", "-d", help="Run in background"),
     disable: list[str] = typer.Option([], "--disable", help="Module names to disable"),
     choice: list[str] = typer.Option(
@@ -203,6 +220,12 @@ def run(
     show_help: bool = typer.Option(False, "--help"),
 ) -> None:
     """Start a robot blueprint"""
+
+    if not robot_types:
+        if show_help:
+            typer.echo(ctx.get_help())
+            return
+        ctx.fail("Missing blueprint name.")
 
     # Log this at the start so that people get immediate feedback that the program has started.
     logger.info("Starting DimOS")
@@ -400,6 +423,7 @@ def run(
             typer.echo("✓ Health check passed")
             typer.echo("✓ DimOS running in background\n")
             typer.echo(f"  Run ID:    {run_id}")
+            _print_process_details(status["pid"], status["mcp_url"])
             typer.echo(f"  Log:       {log_dir}")
             typer.echo("  Stop:      dimos stop")
             typer.echo("  Status:    dimos status")
@@ -412,7 +436,15 @@ def run(
             nonlocal started
             # Workers dup2 /dev/null over the terminal fds they inherited.
             coordinator.suppress_console()
-            write_daemon_status(status_fd, {"ok": True, "n_modules": coordinator.n_modules})
+            write_daemon_status(
+                status_fd,
+                {
+                    "ok": True,
+                    "n_modules": coordinator.n_modules,
+                    "pid": entry.pid,
+                    "mcp_url": entry.mcp_url,
+                },
+            )
             os.close(status_fd)
             redirect_stdio_to_devnull()
             started = True
@@ -444,6 +476,12 @@ def run(
             raise typer.Exit(1) from exc
 
 
+def _print_process_details(pid: int, mcp_url: str | None) -> None:
+    typer.echo(f"  PID:       {pid}")
+    if mcp_url:
+        typer.echo(f"  MCP:       {mcp_url}")
+
+
 def status() -> None:
     """Show the running DimOS instance."""
     entry = get_most_recent(alive_only=True)
@@ -461,7 +499,7 @@ def status() -> None:
         uptime = "unknown"
 
     typer.echo(f"  Run ID:    {entry.run_id}")
-    typer.echo(f"  PID:       {entry.pid}")
+    _print_process_details(entry.pid, entry.mcp_url)
     typer.echo(f"  Blueprint: {entry.blueprint}")
     typer.echo(f"  Uptime:    {uptime}")
     typer.echo(f"  Log:       {entry.log_dir}")
@@ -530,8 +568,18 @@ def restart(
         typer.echo("Cannot restart: run entry missing original command", err=True)
         raise typer.Exit(1)
 
-    # Save argv and pid before stopping (stop removes the entry)
-    argv = entry.original_argv
+    # Reuse the running console script, including user installs outside the venv.
+    # Switching a console script to python -m would let cwd shadow its package.
+    script = Path(sys.argv[0]).absolute()
+    if script.name == "dimos":
+        if not script.is_file():
+            typer.echo(f"Cannot restart: current CLI script is missing: {script}", err=True)
+            raise typer.Exit(1)
+        command = [sys.executable, str(script)]
+    else:
+        # A CLI started with python -m already uses module lookup.
+        command = [sys.executable, "-m", "dimos.cli.entry"]
+    argv = [*command, *entry.original_argv[1:]]
     old_pid = entry.pid
 
     typer.echo(f"Restarting {entry.run_id} ({entry.blueprint})...")
@@ -546,7 +594,7 @@ def restart(
 
     typer.echo(f"  Running: {' '.join(argv)}")
     try:
-        os.execvp(argv[0], argv)
+        os.execv(argv[0], argv)
     except OSError as exc:
         typer.echo(f"Error: failed to restart — {exc}", err=True)
         raise typer.Exit(1)

@@ -35,12 +35,23 @@ Use `arm.` followed by Tab for completion and `arm.move_linear?` for method help
 The [manipulation guide](/docs/capabilities/manipulation/python_api.md) covers
 manual motion and explicit planning, preview, and execution through `arm.rpc`.
 
+For a real xArm7 or xArm6, use `xarm7-planner-coordinator` or
+`xarm6-planner-coordinator` with `--xarmconnection.ip <arm-ip>` (or set
+`XARMCONNECTION__IP`). These planners require hardware even with `--simulation`.
+The Lite6 commands above use a mock when no arm address is configured.
+
 ## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    ManipulationModule                       │
 │       (RPC interface, state machine, one robot model)       │
+└─────────────────────────────────────────────────────────────┘
+                              │
+┌─────────────────────────────────────────────────────────────┐
+│                  MotionBackend Protocol                     │
+│     RoboPlanBackend or DrakeBackend, chosen at startup:     │
+│   model, joint state, obstacles, IK, planning and timing    │
 └─────────────────────────────────────────────────────────────┘
                               │
 ┌─────────────────────────────────────────────────────────────┐
@@ -96,9 +107,9 @@ config = RobotModelConfig(
 module = ManipulationModule(
     model=config,
     planning_timeout=10.0,
-    visualization={"backend": "meshcat"},  # or "viser"
+    visualization={"backend": "viser"},  # or "none"
     world_backend="drake",                # RoboPlan is the default
-    planner={"backend": "rrt_connect"},    # RoboPlan is the default
+    planner={"backend": "rrt_connect"},    # Drake's only planner, used when omitted
     trajectory_parametrization={"backend": "simple_trapezoid"},
     kinematics={"backend": "drake_optimization"}, # Or "jacobian" / "pink"
 )
@@ -158,12 +169,12 @@ goal; RoboPlan composes the selected groups automatically.
 
 A plan that moves the planar base executes when the module config maps a
 coordinator task name to the model's base joints in `trajectory_tasks`. That task
-has type `planar_base_trajectory` and claims the base's twist joints. The plan's
+has type `planar_base_trajectory` and claims the base's three velocity joints. The plan's
 base columns go to that task and the rest to the joint trajectory task, both driven by the coordinator's tick clock. A
 failure on either side cancels the other, because collision checking only covers
-the simultaneous motion the plan describes. Because the twist joints report
-odometry through their position fields, `joint_state_aliases` maps those
-coordinator joint names onto the model's generated base joints. Without a base
+the simultaneous motion the plan describes. The base joints take speeds and report
+no position, so both the task and the module read the base pose from an
+`odometry` stream; the module fills the model's generated base joints from it. Without a base
 task, `execute()` still rejects a plan containing a generated base joint, and
 arm-only trajectories from the same model remain executable.
 
@@ -181,10 +192,10 @@ When `trajectory_parametrization` is omitted, the world selects the matching
 default: `RoboPlanWorld` uses `roboplan_toppra`, while `DrakeWorld` uses
 `simple_trapezoid`. An explicit backend always overrides that default.
 
-This boundary is exposed internally as `TrajectoryParametrizerSpec`, alongside
-`PlannerSpec` and `WorldSpec`. Its implementations own conversion, validation,
-and `GeneratedPlan` construction; `ManipulationModule` only supplies the world,
-selected planning groups, planning result, and next-plan speed.
+`ManipulationModule` hands every plan to one `MotionBackend`, which owns the
+world, IK solver, planner and parametrizer. The module only supplies the
+selected planning groups, start and goal, and next-plan speed, and gets back a
+finished `GeneratedPlan`.
 
 A planner may instead return a trajectory that already contains timestamps and
 velocities. That result is already on the trajectory side of the boundary, so
@@ -235,9 +246,9 @@ ManipulationModuleConfig(
 DimOS uses zero-deviation linear fitting so parametrization changes timing,
 not the collision-checked geometric path.
 
-`roboplan_toppra` can parametrize a geometric path from any planner, but only
-when `world_backend="roboplan"`: it reuses the finalized `RoboPlanWorld` model
-and planning groups. Selecting it with another world fails during startup.
+`roboplan_toppra` needs `world_backend="roboplan"`: it reuses the finalized
+`RoboPlanWorld` model and planning groups. Selecting it with another world
+fails during startup.
 DimOS pins RoboPlan `0.8.0` for this integration.
 
 For every selected movable joint, the materialized URDF must provide a finite,
@@ -307,14 +318,16 @@ accepted.
 
 | Backend | Description |
 |---------|-------------|
-| `DrakeWorld` | Drake physics with Meshcat visualization |
+| `DrakeWorld` | Drake model, collision scene, and kinematics |
 | `RoboPlanWorld` | RoboPlan model, collision scene, native planner, and TOPP-RA support |
 
 ## Blueprints
 
 | Blueprint | Description |
 |-----------|-------------|
-| `xarm7-planner-coordinator` | XArm 7-DOF with coordinator |
+| `lite6-planner-coordinator` | Lite6 planner with mock hardware when no arm address is configured |
+| `xarm7-planner-coordinator` | Real xArm7 with coordinator, requires an arm IP |
+| `xarm6-planner-coordinator` | Real xArm6 with coordinator, requires an arm IP |
 | `dual-xarm6-planner-coordinator` | Dual XArm 6-DOF with mock coordinator hardware |
 | `r1pro-planar-preview` | R1 Pro planar base, torso, and both arms with fake hardware |
 | `xarm-perception-sim` | XArm 7-DOF simulation perception stack |
@@ -324,7 +337,8 @@ accepted.
 ```
 planning/
 ├── spec/                    # Protocols, configs, enums and models
-├── factory.py               # create_world, create_kinematics, create_planner
+├── factory.py               # create_motion_backend, create_world, create_kinematics, create_planner
+├── backends/                # MotionBackend: RoboPlanBackend, DrakeBackend
 ├── world/
 │   └── drake_world.py       # DrakeWorld implementation
 ├── kinematics/
