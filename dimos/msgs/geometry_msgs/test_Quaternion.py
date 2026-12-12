@@ -333,6 +333,12 @@ def test_quaternion_rotate_vector() -> None:
     assert np.isclose(v_rotated.y, 1, atol=1e-10)
     assert np.isclose(v_rotated.z, 0, atol=1e-10)
 
+    # Rounding a quarter turn's components must not shorten the offset.
+    for component in (0.7, -0.7):
+        rounded = Quaternion(0, 0, component, component)
+        offset = rounded.rotate_vector(Vector3(2, 0, 0))
+        np.testing.assert_allclose(offset.to_tuple(), (0, 2, 0), atol=1e-10)
+
     # Rotate Y unit vector
     v_y = Vector3(0, 1, 0)
     v_rotated = q_rot.rotate_vector(v_y)
