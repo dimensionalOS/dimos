@@ -14,7 +14,7 @@
 
 import pytest
 
-from dimos.protocol.pubsub.benchmarks.cases import Case, memory_msggen, memory_pubsub_channel
+from dimos.protocol.pubsub.benchmarks.cases import Case, cases, memory_msggen, memory_pubsub_channel
 from dimos.protocol.pubsub.benchmarks.throughput import measure
 from dimos.protocol.pubsub.impl.memory import Memory
 
@@ -33,3 +33,34 @@ def test_measure_counts_delivery_and_loss(drop_messages, mocker):
     assert result.msgs_sent == 5
     assert result.msgs_received == (0 if drop_messages else 5)
     assert result.loss_pct == (100 if drop_messages else 0)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        Case(memory_pubsub_channel, memory_msggen),
+        *(c for c in cases if c.name == "webrtc_loopback"),
+    ],
+    ids=lambda case: case.name,
+)
+def test_unsubscribe_during_local_delivery(case: Case[str, bytes]) -> None:
+    with case.pubsub_context() as bus:
+        continuous: list[bytes] = []
+        replaced: list[bytes] = []
+
+        def receiver(message: bytes, topic: str) -> None:
+            replaced.append(message)
+
+        def one_shot(message: bytes, topic: str) -> None:
+            stop()
+            cancel()
+            bus.subscribe(topic, receiver)
+
+        stop = bus.subscribe("topic", one_shot)
+        bus.subscribe("topic", lambda msg, _: continuous.append(msg))
+        cancel = bus.subscribe("topic", receiver)
+        bus.publish("topic", b"a")
+        bus.publish("topic", b"b")
+
+        assert continuous == [b"a", b"b"]
+        assert replaced == [b"b"]

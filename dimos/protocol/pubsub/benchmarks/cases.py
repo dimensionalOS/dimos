@@ -447,7 +447,7 @@ if WEBRTC_AVAILABLE:
 
     class _LoopbackProvider:
         def __init__(self) -> None:
-            self._subs: dict[str, list[Callable[[bytes, str], None]]] = {}
+            self._bus = Memory()
             self._started = False
 
         @property
@@ -461,19 +461,12 @@ if WEBRTC_AVAILABLE:
             self._started = False
 
         def publish(self, topic: str, data: bytes) -> None:
-            for cb in self._subs.get(topic, ()):
-                cb(data, topic)
+            self._bus.publish(topic, data)
 
         def subscribe(
             self, topic: str, callback: Callable[[bytes, str], None]
         ) -> Callable[[], None]:
-            self._subs.setdefault(topic, []).append(callback)
-
-            def _unsub() -> None:
-                if callback in self._subs.get(topic, ()):
-                    self._subs[topic].remove(callback)
-
-            return _unsub
+            return self._bus.subscribe(topic, callback)
 
     @contextmanager
     def webrtc_loopback_pubsub_channel() -> Generator[WebRTCPubSub, None, None]:
