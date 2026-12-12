@@ -723,10 +723,6 @@ class RelayBridgeModule(Module):
                 sender = client.latest_writer(spec.ch).offer
             else:
                 sender = functools.partial(self._send_reliable, client, spec.ch)
-            if spec.paced:
-                sender = PacedSender(
-                    asyncio.get_running_loop(), 1.0 / spec.max_hz, sender, name=spec.ch
-                )
             senders[spec.ch] = sender
         return senders
 
@@ -939,14 +935,24 @@ class RelayBridgeModule(Module):
                         session.replays[spec.ch] = asyncio.create_task(
                             self._replay_cached(session, spec)
                         )
+                # The writer lives for the session, the paced queue only while watched.
+                sender = session.senders.get(spec.ch)
+                if spec.paced and sender is not None:
+                    sender = PacedSender(
+                        asyncio.get_running_loop(), 1.0 / spec.max_hz, sender, name=spec.ch
+                    )
+                    session.senders[spec.ch] = sender
                 session.unsubs[spec.ch] = self.inputs[spec.ch].subscribe(
-                    functools.partial(self._on_input, session, spec, session.senders.get(spec.ch))
+                    functools.partial(self._on_input, session, spec, sender)
                 )
                 logger.info(f"relay bridge: viewer subscribed to {spec.ch}; encoding started")
             elif active and not should:
                 unsubscribe = session.unsubs[spec.ch]
                 unsubscribe()
                 del session.unsubs[spec.ch]
+                sender = session.senders.get(spec.ch)
+                if isinstance(sender, PacedSender):
+                    session.senders[spec.ch] = sender.close()
                 logger.info(f"relay bridge: no viewers on {spec.ch}; encoding stopped")
         unknown = want - {spec.ch for spec in self._channel_specs}
         if unknown:
@@ -1001,8 +1007,8 @@ class RelayBridgeModule(Module):
             return
         assert sender is not None
         encoded = self._run_encoder(spec, msg)
-        if encoded is None:
-            return
+        if encoded is None or session.senders.get(spec.ch) is not sender:
+            return  # A retired subscription must not suppress the new replay.
         payload, meta = encoded
         self.encoded[spec.ch] += 1
         loop = self._loop

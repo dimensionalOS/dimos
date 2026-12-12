@@ -93,12 +93,15 @@ class PacedSender:
         self._send = send
         self._name = name
         self._queue: deque[tuple[bytes, FrameMeta, float | None]] = deque()
+        self._closed = False
         self._due = 0.0
         self._handle: asyncio.TimerHandle | None = None
         self.dropped = 0
         self._drop_logged: dict[str, float] = {}
 
     def __call__(self, payload: bytes, meta: FrameMeta, ts: float | None) -> None:
+        if self._closed:  # A transport callback may already have queued this offer.
+            return
         self._queue.append((payload, meta, ts))
         if len(self._queue) > _PACED_QUEUE_MAX:
             self._queue.popleft()
@@ -127,8 +130,11 @@ class PacedSender:
         except Exception:
             return  # session mid-teardown, same as RelayBridgeModule._offer
 
-    def close(self) -> None:
+    def close(self) -> Sender:
+        """Discard pending sends and return the writer for the next subscription."""
+        self._closed = True
         if self._handle is not None:
             self._handle.cancel()
             self._handle = None
         self._queue.clear()
+        return self._send
