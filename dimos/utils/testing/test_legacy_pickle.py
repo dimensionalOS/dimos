@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from itertools import islice
 from pathlib import Path
 import pickle
 
@@ -59,3 +60,4 @@ def test_old_recordings_load_classes_from_the_deleted_unitree_webrtc_path(tmp_pa
     ts, vector = store.load_one(0)
     assert (ts, vector) == (1.0, Vector(1.0, 2.0, 3.0))
     assert list(store.iterate_ts()) == [(1.0, Vector(1.0, 2.0, 3.0))]
+    assert list(islice(store.iterate_ts(loop=True), 2)) == [(ts, vector)] * 2

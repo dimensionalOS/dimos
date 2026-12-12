@@ -23,13 +23,61 @@ import reactivex as rx
 from reactivex import operators as ops
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Generator, Iterator
 
     from reactivex.observable import Observable
 
     from dimos.types.timestamped import Timestamped
 
 T = TypeVar("T", bound="Timestamped")
+U = TypeVar("U")
+
+LOOP_GAP = 0.05  # wall seconds between passes of timed playback
+
+
+def playback_frames(
+    source: Callable[[], Iterator[tuple[float, U]]], loop: bool
+) -> Generator[tuple[float, U, bool], None, None]:
+    """Yield recorded frames and mark the first frame of each repeated pass."""
+    yield from _playback_frames(
+        lambda: ((ts, data, None) for ts, data in source()),
+        loop,
+    )
+
+
+def _playback_frames(
+    source: Callable[[], Iterator[tuple[float, U, Callable[[], U] | None]]], loop: bool
+) -> Generator[tuple[float, U, bool], None, None]:
+    wrapped = False
+    while True:
+        rows = source()
+        count = 0
+        repeat: Callable[[], U] | None = None
+        try:
+            for ts, data, reload in rows:
+                count += 1
+                if loop and not wrapped:
+                    if count == 1:
+
+                        def _same(val: U = data) -> U:
+                            return val
+
+                        repeat = reload if reload is not None else _same
+                    elif count == 2:
+                        repeat = None
+                yield ts, data, wrapped
+                wrapped = False
+        finally:
+            close = getattr(rows, "close", None)
+            if close is not None:
+                close()
+        if not loop or count == 0:
+            return
+        if count == 1 and repeat is not None:
+            # The finite pass has ended with one frame. Repeat it without reopening the clip.
+            while True:
+                yield ts, repeat(), True
+        wrapped = True
 
 
 class TimeSeriesStore(Generic[T], ABC):
@@ -216,17 +264,19 @@ class TimeSeriesStore(Generic[T], ABC):
             return data
         return None
 
-    def iterate_items(
-        self,
-        seek: float | None = None,
-        duration: float | None = None,
-        from_timestamp: float | None = None,
-        loop: bool = False,
-    ) -> Iterator[tuple[float, T]]:
-        """Iterate over (timestamp, data) tuples with optional seek/duration."""
+    def _iter_entries(
+        self, start: float | None = None, end: float | None = None
+    ) -> Iterator[tuple[float, T, Callable[[], T] | None]]:
+        for ts, data in self._iter_items(start=start, end=end):
+            yield ts, data, None
+
+    def _clip_entries(
+        self, seek: float | None, duration: float | None, from_timestamp: float | None
+    ) -> Callable[[], Iterator[tuple[float, T, Callable[[], T] | None]]]:
+        """Resolve the bounds once and reopen just these rows for each pass."""
         first = self.first_timestamp()
         if first is None:
-            return
+            return lambda: iter(())
 
         if from_timestamp is not None:
             start = from_timestamp
@@ -240,10 +290,25 @@ class TimeSeriesStore(Generic[T], ABC):
             start_ts = start if start is not None else first
             end = start_ts + duration
 
-        while True:
-            yield from self._iter_items(start=start, end=end)
-            if not loop:
-                break
+        return lambda: self._iter_entries(start=start, end=end)
+
+    def _clip_rows(
+        self, seek: float | None, duration: float | None, from_timestamp: float | None
+    ) -> Callable[[], Iterator[tuple[float, T]]]:
+        entries = self._clip_entries(seek, duration, from_timestamp)
+        return lambda: ((ts, data) for ts, data, _ in entries())
+
+    def iterate_items(
+        self,
+        seek: float | None = None,
+        duration: float | None = None,
+        from_timestamp: float | None = None,
+        loop: bool = False,
+    ) -> Iterator[tuple[float, T]]:
+        """Iterate over (timestamp, data) tuples with optional seek/duration."""
+        rows = self._clip_entries(seek, duration, from_timestamp)
+        for ts, data, _ in _playback_frames(rows, loop):
+            yield ts, data
 
     def iterate(
         self,
@@ -267,12 +332,12 @@ class TimeSeriesStore(Generic[T], ABC):
         loop: bool = False,
     ) -> Iterator[T]:
         """Iterate data, sleeping to match original timing."""
+
+        items = self._clip_entries(seek, duration, from_timestamp)
         prev_ts: float | None = None
-        for ts, data in self.iterate_items(
-            seek=seek, duration=duration, from_timestamp=from_timestamp, loop=loop
-        ):
+        for ts, data, wrapped in _playback_frames(items, loop):
             if prev_ts is not None:
-                delay = (ts - prev_ts) / speed
+                delay = LOOP_GAP if wrapped else (ts - prev_ts) / speed
                 if delay > 0:
                     time.sleep(delay)
             prev_ts = ts
@@ -290,12 +355,13 @@ class TimeSeriesStore(Generic[T], ABC):
 
         Uses scheduler-based timing with absolute time reference to prevent drift.
         """
-        from dimos.utils.testing.replay import timed_playback
+        from dimos.utils.testing.replay import _timed_playback_entries
 
-        return timed_playback(
-            lambda: self.iterate_items(
-                seek=seek, duration=duration, from_timestamp=from_timestamp, loop=loop
-            ),
-            speed=speed,
-            detect_loop=loop,
+        return rx.defer(
+            lambda _: _timed_playback_entries(
+                self._clip_entries(seek, duration, from_timestamp),
+                speed=speed,
+                loop=loop,
+                detect_loop=loop,
+            )
         )
