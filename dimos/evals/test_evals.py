@@ -1209,6 +1209,9 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
         "lidar map, so the largest robot radius that fits is half of that.\n\n0.5"
     )
     assert first_number(doorway) == 0.5
+    assert first_number(".5") == 0.5
+    assert first_number("Width 1 m.\nAnswer: 5e-1 m") == 0.5
+    assert first_number("Offset -.25 m from marker 2") == -0.25
     assert (
         first_number(
             "...the top edge projects to ~2.05-2.08 m across three viewpoints.\n\n**2.05**"
@@ -1243,6 +1246,7 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
     )  # two numbers on the last line: first wins
     assert first_number("-3") == -3.0
     assert yes_no("Visible.\n\n**yes**.") == "yes"
+    assert yes_no("No shower, but I see a tub.\n\n_yes_.") == "yes"
     assert yes_no("**No.**") == "no"
     assert yes_no("Checked every room.\n\nAnswer: no") == "no"
     assert yes_no("Yes, there is one.") == "yes"
