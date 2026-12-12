@@ -347,3 +347,18 @@ def test_flags_field_names_its_bits_and_decodes_by_name():
         at = i * msg.point_step + field.offset
         msg.data = msg.data[:at] + int(bits).to_bytes(4, "little") + msg.data[at + 4 :]
     np.testing.assert_array_equal(PointCloud2.lcm_decode(msg.lcm_encode()).flags_u32(), [1, 0])
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"), [(None, None, None), (0.0, None, 0.0), (None, 4.0, 4.0)]
+)
+def test_add_unstamped_clouds(
+    left: float | None, right: float | None, expected: float | None
+) -> None:
+    points = np.array([[1.0, 2.0, 3.0], [3.0, 2.0, 1.0]])
+    combined = PointCloud2.from_numpy(points[:1], timestamp=left) + PointCloud2.from_numpy(
+        points[1:], timestamp=right
+    )
+
+    assert combined.ts == expected
+    np.testing.assert_array_equal(combined.as_numpy()[0], points)

@@ -398,7 +398,8 @@ class PointCloud2(Timestamped):
         """Combine two PointCloud2 instances into one.
 
         The resulting point cloud contains points from both inputs.
-        The frame_id and timestamp are taken from the first point cloud.
+        Keep the first cloud's frame_id and the latest available timestamp,
+        or None if both clouds are unstamped.
 
         Args:
             other: Another PointCloud2 instance to combine with
@@ -412,7 +413,7 @@ class PointCloud2(Timestamped):
         return PointCloud2(
             pointcloud=self.pointcloud + other.pointcloud,
             frame_id=self.frame_id,
-            ts=max(self.ts, other.ts),
+            ts=max((ts for ts in (self.ts, other.ts) if ts is not None), default=None),
         )
 
     def transform(self, tf: Transform) -> PointCloud2:
