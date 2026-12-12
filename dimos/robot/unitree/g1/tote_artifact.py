@@ -49,7 +49,7 @@ def tote_contract() -> bytes:
         "joint_position": "radians",
         "joint_velocity": "radians/second",
         "root_velocity": "world metres/second; odometry twist is child-frame",
-        "reference": "three_point torso and wrists; feet unconstrained",
+        "reference": "three_point wrists/torso; optional five_point carry adds both ankles at 50 Hz",
         "observations": ["joint state", "IMU", "root odometry", "both grippers", "fresh tote pose"],
         "capabilities": ["GlobalMocap", "Dex1-1 left", "Dex1-1 right", "simulation"],
         "gripper": "normalized opening: 0 closed, 1 open; existing Dex calibration",
@@ -60,7 +60,7 @@ def tote_contract() -> bytes:
         "model": assets["models"]["global_mocap"],
         "source_files": {
             name: digest(Path(__file__).with_name(name))
-            for name in ("tote_program.py", "tote_execution.py")
+            for name in ("tote_program.py", "tote_execution.py", "tote_walk.py")
         },
         "controller_sources": {
             name: digest(Path(__file__).parents[3] / "control" / name)

@@ -42,6 +42,7 @@ from dimos.control.holosoma.policy import (
     quaternion,
 )
 from dimos.control.holosoma.reference import (
+    FivePointTrajectory,
     GlobalReference,
     WorldTrajectory,
 )
@@ -84,6 +85,7 @@ from dimos.robot.unitree.g1.tote_execution import (
     ToteExecution,
     prepare_transfer,
 )
+from dimos.robot.unitree.g1.tote_program import ToteReferenceUpdate
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
@@ -177,7 +179,7 @@ class G1HolosomaTask(BaseControlTask):
         self.reference: ReferenceMotion | None = None
         self.kinematics: KeypointKinematics | None = None
         self.global_reference: GlobalReference | None = None
-        self.world_trajectory: WorldTrajectory | None = None
+        self.world_trajectory: WorldTrajectory | FivePointTrajectory | None = None
         self.trajectory_started_at = 0.0
         self.trajectory_elapsed = 0.0
         self.reference_origin = "robot_fk"
@@ -592,16 +594,67 @@ class G1HolosomaTask(BaseControlTask):
             # Commit only after complete validation. Rejected requests leave
             # the running reference, history and command ownership untouched.
             self.global_reference = reference
-            self.world_trajectory = trajectory
-            self.trajectory_started_at = now
-            self.trajectory_elapsed = 0.0
-            self.reference_origin = "world_targets"
-            self.mode = "trajectory"
-            self.clip_name = None
-            self.command[:] = 0
-            self.command_at = -float("inf")
-            self.tracking_paused = False
-            self.reason = None
+            self._start_world_trajectory(trajectory, now)
+            return True
+
+    def _start_world_trajectory(
+        self, trajectory: WorldTrajectory | FivePointTrajectory, now: float
+    ) -> None:
+        self.world_trajectory = trajectory
+        self.trajectory_started_at = now
+        self.trajectory_elapsed = 0.0
+        self.reference_origin = "world_targets"
+        self.mode = "trajectory"
+        self.clip_name = None
+        self.command[:] = 0
+        self.command_at = -float("inf")
+        self.tracking_paused = False
+        self.reason = None
+
+    def _apply_tote_reference(
+        self, update: ToteReferenceUpdate, actual: KeypointPoses, frame_id: str
+    ) -> bool:
+        """Apply a gated program step without exposing an arbitrary path RPC."""
+        with self.lock:
+            if update.walk is None:
+                poses = np.column_stack(
+                    (update.target.positions, update.target.orientations)
+                ).tolist()
+                return self._move_to_world_targets(
+                    poses[0], poses[1], poses[2], frame_id, update.duration
+                )
+            now = time.perf_counter()
+            if (
+                not self.config.simulation
+                or self.config.variant != "global_mocap"
+                or self.phase != "control"
+                or self.dry_run
+                or self.fault_reason
+                or self.mode != "trajectory"
+                or self.global_reference is None
+                or self.world_trajectory is None
+                or self.trajectory_elapsed < self.world_trajectory.duration
+                or self.odom is None
+                or self.odom.frame_id != frame_id
+                or self._root_problem(now) is not None
+                or not self.connection.ready_for_control()
+                or self.tracker is None
+                or "five_point" not in self.tracker.native.sparse_modes
+            ):
+                self.reason = "Loaded walking requires an active GlobalMocap simulation at a completed pickup target with fresh feedback"
+                return False
+            last = self.global_reference.window(np.zeros(3), [0])
+            start = KeypointPoses(actual.positions.copy(), actual.orientations.copy())
+            # The previous three-point command masks both ankles. Use their
+            # measured poses, but continue the commands to the loaded hands.
+            start.positions[[4, 5, 1]] = last.positions[0, [4, 5, 1]]
+            start.orientations[[4, 5, 1]] = last.orientations[0, [4, 5, 1]]
+            try:
+                walk = update.walk.reference(start, update.target.positions[2, :2])
+            except ValueError as exc:
+                self.reason = str(exc)
+                return False
+            self._start_world_trajectory(walk, now)
             return True
 
     def list_tote_candidates(self) -> list[str]:
@@ -774,10 +827,7 @@ class G1HolosomaTask(BaseControlTask):
             self.reason = execution.reason
             return
         if update is not None:
-            poses = np.column_stack((update.target.positions, update.target.orientations)).tolist()
-            if not self._move_to_world_targets(
-                poses[0], poses[1], poses[2], execution.frame_id, update.duration
-            ):
+            if not self._apply_tote_reference(update, actual, execution.frame_id):
                 reason = self.reason or "Program world target rejected"
                 self.stop_motion()
                 execution.reason = reason
@@ -1401,6 +1451,9 @@ class G1HolosomaTask(BaseControlTask):
                 else None,
                 "world_trajectory": {
                     "frame_id": self.odom.frame_id if self.odom else None,
+                    "reference_mode": "five_point"
+                    if isinstance(self.world_trajectory, FivePointTrajectory)
+                    else "three_point",
                     "duration_s": self.world_trajectory.duration,
                     "elapsed_s": min(self.trajectory_elapsed, self.world_trajectory.duration),
                     "reference_state": "holding_endpoint"

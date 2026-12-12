@@ -14,13 +14,18 @@
 
 """Tracker routing, lifecycle, sparse controller input and fail-closed output."""
 
+from __future__ import annotations
+
 from contextlib import ExitStack
 import importlib.util
 import time
-from unittest.mock import PropertyMock
+from typing import Any
+from unittest.mock import MagicMock, PropertyMock
 
 import numpy as np
+from numpy.typing import NDArray
 import pytest
+from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 
 if importlib.util.find_spec("holosoma_inference") is None:
@@ -30,9 +35,9 @@ pytest.importorskip("onnx")
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
-from dimos.control.holosoma.policy import JOINT_NAMES, MotorTargets
+from dimos.control.holosoma.policy import JOINT_NAMES, KeypointPoses, MotorTargets, Tracker
 from dimos.control.holosoma.test_policy import tracker as tracker
-from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import HolosomaConfig
+from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask, HolosomaConfig
 from dimos.control.tick_loop import TickLoop
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -44,12 +49,15 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1._test_reference_helpers import (
     learned_planner as learned_planner,
 )
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.tote_program import ToteReferenceUpdate
+from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.teleop.webxr.controller_types import Buttons, Hand
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
@@ -233,7 +241,15 @@ def test_estimated_control_rejects_mislabelled_or_unqualified_config(overrides, 
         HolosomaConfig(**(params | overrides))
 
 
-def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
+def feedback(
+    c: G1MotorCoordinator,
+    q: NDArray[np.float64],
+    *,
+    stamp: float = 1.0,
+    root: bool = True,
+    yaw: float = 0.0,
+    position: tuple[float, float, float] = (2, 3, 0.8),
+) -> None:
     c.g1_joint_state.transport.publish(
         JointState(ts=stamp, name=G1_JOINT_NAMES, position=q.tolist(), velocity=[0.0] * 29)
     )
@@ -254,9 +270,7 @@ def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
                 ts=stamp,
                 frame_id="episode",
                 child_frame_id="pelvis",
-                pose=Pose(
-                    position=[2, 3, 0.8], orientation=Rotation.from_euler("z", yaw).as_quat()
-                ),
+                pose=Pose(position=position, orientation=Rotation.from_euler("z", yaw).as_quat()),
                 twist=Twist(linear=[1, 0, 0]),
             )
         )
@@ -675,8 +689,15 @@ def test_global_uses_odom_orientation_and_rotates_child_frame_velocity(coordinat
     np.testing.assert_allclose(step.call_args.args[2], [np.sqrt(0.5), 0, 0, np.sqrt(0.5)])
 
 
-def world_request(c, *, distance=0.12, duration=2.0):
+def world_request(
+    c: G1MotorCoordinator, *, distance: float = 0.12, duration: float = 2.0
+) -> dict[str, Any]:
     task = c._tasks["holosoma"]
+    assert (
+        isinstance(task, G1HolosomaTask)
+        and task.kinematics is not None
+        and task.current_root is not None
+    )
     actual = task.kinematics.world(task.current_q, task.current_root.position, task.current_quat)
     poses = np.column_stack((actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]]))
     poses[:, 0] += distance
@@ -1313,3 +1334,68 @@ def test_root_expiring_while_tick_waits_is_rejected(coordinator, mocker):
     c._tick_loop._tick()
     assert "root pose expired" in task.status()["fault_reason"]
     assert len(sent) == before
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize("action", ["operator_stop", "drive", "estop"])
+def test_loaded_steps_preserve_history_and_yield_to_operator(
+    coordinator: tuple[
+        G1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
+    ],
+    mocker: MockerFixture,
+    action: str,
+) -> None:
+    c, sent, clock, native, q = coordinator
+    task = c._tasks["holosoma"]
+    assert isinstance(task, G1HolosomaTask) and task.kinematics is not None
+    position = (0.0, 0.1, 0.77)
+
+    def advance(seconds: float) -> None:
+        assert c._tick_loop is not None
+        clock.return_value += seconds
+        feedback(c, q, stamp=clock.return_value, yaw=np.pi, position=position)
+        c._tick_loop._tick()
+
+    advance(0.02)
+    reset = mocker.spy(native, "reset")
+    reference = mocker.spy(native, "set_reference")
+    kwargs = world_request(c, distance=0.04, duration=1.0)
+    assert c.task_invoke("holosoma", "move_to_world_targets", kwargs)
+    advance(1.02)
+    previous = reference.call_args.kwargs["sparse"]
+    assert previous.mode == "three_point"
+    actual = task.kinematics.world(q, np.asarray(position), task.current_quat)
+    actual.positions[2:4] = [[0.004, 0.23, 0.035], [-0.03, -0.03, 0.035]]
+    goal = KeypointPoses(actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]])
+    goal.positions[2, :2] = [-0.91, 2.095]
+    walk = ToteWalk()
+    update = ToteReferenceUpdate(goal, walk.duration, walk=walk)
+    assert not task._apply_tote_reference(update, actual, "wrong-frame")
+    assert task._apply_tote_reference(update, actual, "episode")
+    advance(0.02)
+    loaded = reference.call_args.kwargs["sparse"]
+    assert loaded.mode == "five_point"
+    np.testing.assert_allclose(loaded.positions[0, 2:4], actual.positions[2:4])
+    np.testing.assert_allclose(
+        loaded.positions[0, [4, 5, 1]], previous.positions[0, [4, 5, 1]], atol=2e-6
+    )
+    advance(1.72)
+    assert reference.call_args.kwargs["sparse"].positions[0, 2, 2] > 0.1
+    assert sent and not reset.called
+    if action == "estop":
+        c.set_estop(True)
+    elif action == "drive":
+        c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    else:
+        c.task_invoke("holosoma", "stop_motion")
+    before = len(sent)
+    advance(0.02)
+    status = c.task_invoke("holosoma", "status")
+    assert status["world_trajectory"] is None
+    if action == "estop":
+        assert status["fault_reason"]
+        assert len(sent) == before
+    else:
+        assert status["reference_mode"] == ("walk" if action == "drive" else "hold")
+        assert reference.call_args.kwargs["sparse"].mode == "three_point"
+        assert not reset.called

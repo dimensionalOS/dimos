@@ -1,0 +1,152 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Contact-timed approach to the kitchen counter, in the apartment's task frame.
+
+The reference moves both closed wrists as one rigid assembly. Only Holosoma
+and the ordinary G1 actuators move the robot. The tote remains a free body.
+"""
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from scipy.interpolate import PchipInterpolator
+from scipy.spatial.transform import Rotation
+
+from dimos.control.holosoma.policy import CONTROL_RATE, FloatArray, KeypointPoses, keypoint_arrays
+from dimos.control.holosoma.reference import FivePointTrajectory
+
+# One centreline pose per footfall (x, y in metres, heading in degrees).
+# Step right first, round the north-east table corner, then approach head on.
+# The last step closes the stance. This route is specific to the apartment.
+_APPROACH = (
+    (0.03, 0.16, 166),
+    (0.08, 0.24, 154),
+    (0.12, 0.42, 139),
+    (0.12, 0.57, 128),
+    (0.025, 0.77, 123),
+    (-0.115, 0.96, 122),
+    (-0.266, 1.16, 122),
+    (-0.42, 1.37, 122),
+    (-0.585, 1.58, 121),
+    (-0.728, 1.78, 115),
+    (-0.84, 1.96, 103),
+)
+_STEPS = len(_APPROACH) + 2
+_PREPARE_S = 1.5
+_SETTLE_S = 1.25
+_ANKLE_HEIGHT_M = 0.035
+_STANCE_WIDTH_M = 0.205
+_TORSO_RISE_M = 0.012
+
+
+def _blend(progress: FloatArray) -> FloatArray:
+    """Minimum-jerk interpolation, constant outside the segment."""
+    u = np.clip(progress, 0, 1)
+    return u**3 * (10 + u * (-15 + u * 6))
+
+
+class ToteWalk(BaseModel):
+    """Bounded gait and placement parameters for a small tote and the right counter.
+
+    The foot and hand references share a phase clock. A larger anticipatory
+    weight transfer is applied during the first two side steps. Only a
+    fraction of the torso's lateral oscillation is passed on to the load.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    step_seconds: FiniteFloat = Field(default=0.50, ge=0.42, le=0.60)
+    swing_height: FiniteFloat = Field(default=0.11, ge=0.08, le=0.15)
+    double_support: FiniteFloat = Field(default=0.08, ge=0.06, le=0.22)
+    sway: FiniteFloat = Field(default=0.025, ge=0.01, le=0.05)
+    hand_sway_fraction: FiniteFloat = Field(default=0.55, ge=0, le=1)
+    counter_rise: FiniteFloat = Field(default=0.14, ge=0.10, le=0.18)
+    hover_clearance: FiniteFloat = Field(default=0.055, ge=0.035, le=0.10)
+    torso_advance: FiniteFloat = Field(default=0.03, ge=0, le=0.07)
+
+    @property
+    def duration(self) -> float:
+        seconds = _PREPARE_S + _STEPS * self.step_seconds + _SETTLE_S
+        return round(seconds * CONTROL_RATE) / CONTROL_RATE
+
+    def reference(self, start: KeypointPoses, goal_xy: FloatArray) -> FivePointTrajectory:
+        """Start from measured feet and last issued wrists/torso in native order.
+
+        The measured stance is necessary after the pickup. The masked ankles
+        in the previous three-point command can still be at the spawn pose.
+        """
+        pos, quat = keypoint_arrays(start.positions, start.orientations, (6,), "walk start")
+        attitude = Rotation.from_quat(quat, scalar_first=True)
+        heading = float(attitude[1].as_euler("xyz")[2] % (2 * np.pi))
+        centre = pos[2:4, :2].mean(axis=0)
+        if (
+            goal_xy.shape != (2,)
+            or np.linalg.norm(goal_xy - [-0.91, 2.095]) > 0.05
+            or np.linalg.norm(centre - [0.0, 0.10]) > 0.10
+            or np.max(np.abs(pos[2:4, 2] - _ANKLE_HEIGHT_M)) > 0.02
+            or abs(heading - np.pi) > 0.2
+        ):
+            raise ValueError("Walk requires the apartment pickup stance and right counter")
+        route = np.array(
+            [(*centre, np.rad2deg(heading)), *_APPROACH, (*goal_xy, 91), (*goal_xy, 90)]
+        )
+        route[:, 2] = np.deg2rad(route[:, 2])
+        path = PchipInterpolator(np.arange(_STEPS + 1), route)
+        time = np.arange(round(self.duration * CONTROL_RATE) + 1) / CONTROL_RATE
+        phase_clock = (time - _PREPARE_S) / self.step_seconds
+        phase = np.clip(phase_clock, 0, _STEPS)
+        poses = np.repeat(pos[None], len(time), axis=0)
+        rotations = np.repeat(quat[None], len(time), axis=0)
+
+        for i in range(_STEPS):
+            foot = 2 + i % 2  # right, then left
+            side = -1 if foot == 2 else 1
+            lead = 0.25 if i < 2 else 0.5
+            x, y, yaw = path(min(i + 1 + lead, _STEPS))
+            landing = np.array(
+                [
+                    x - np.sin(yaw) * side * _STANCE_WIDTH_M / 2,
+                    y + np.cos(yaw) * side * _STANCE_WIDTH_M / 2,
+                    _ANKLE_HEIGHT_M,
+                ]
+            )
+            toe_out = Rotation.from_euler("z", yaw + side * np.deg2rad(6))
+            swing = np.clip((phase - i - self.double_support / 2) / (1 - self.double_support), 0, 1)
+            alpha = _blend(swing)[:, None]
+            poses[:, foot] += alpha * (landing - poses[:, foot])
+            height = 0.145 if i < 2 else self.swing_height
+            poses[:, foot, 2] += height * np.sin(np.pi * swing) ** 2
+            old = Rotation.from_quat(rotations[:, foot], scalar_first=True)
+            delta = Rotation.from_rotvec(alpha * (old.inv() * toe_out).as_rotvec())
+            rotations[:, foot] = (old * delta).as_quat(scalar_first=True)
+
+        root = path(phase)
+        departure = 1 - _blend((phase - 1) / 2)
+        weight_phase = np.clip(phase_clock + 0.16 * departure, 0, _STEPS)
+        sway = (self.sway + 0.024 * departure) * np.sin(np.pi * weight_phase)
+        lateral = np.column_stack((-np.sin(root[:, 2]), np.cos(root[:, 2]))) * sway[:, None]
+        root[:, :2] += lateral
+        turn = Rotation.from_euler("z", root[:, 2:3] - heading)
+        rise = _blend(time / _PREPARE_S)
+        bob = _TORSO_RISE_M * (rise + np.sin(np.pi * phase) ** 2)
+        shift = np.column_stack((root[:, :2] - centre, bob))
+        pivot = pos[1]
+        for body in (0, 1, 4, 5):
+            poses[:, body] = pivot + shift + turn.apply(pos[body] - pivot)
+            rotations[:, body] = (turn * attitude[body]).as_quat(scalar_first=True)
+        # Clear the table, then raise the load before its leading edge reaches
+        # the counter. Both wrists undergo exactly the same world transform.
+        poses[:, 4:6, :2] -= (1 - self.hand_sway_fraction) * lateral[:, None, :]
+        lift = (0.065 - _TORSO_RISE_M) * rise + self.counter_rise * _blend((phase - 5) / 4)
+        poses[:, 4:6, 2] += lift[:, None]
+        return FivePointTrajectory(poses, rotations)

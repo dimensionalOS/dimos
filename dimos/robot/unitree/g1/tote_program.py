@@ -31,6 +31,7 @@ from typing_extensions import Self
 
 from dimos.control.holosoma.policy import KeypointPoses, keypoint_arrays
 from dimos.control.holosoma.reference import refine_wrist_poses
+from dimos.robot.unitree.g1.tote_walk import ToteWalk
 
 StageName = Literal[
     "raise",
@@ -39,6 +40,7 @@ StageName = Literal[
     "lower",
     "close",
     "lift",
+    "walk",
     "carry",
     "place",
     "release",
@@ -101,6 +103,7 @@ class ToteObservation:
     finger_forces: tuple[float, float]
     support_force: float
     clearance: float
+    object_orientation: tuple[float, float, float, float] | None = None
 
 
 class ToteCandidate(BaseModel):
@@ -142,6 +145,7 @@ class ToteCandidate(BaseModel):
     correction_seconds: FiniteFloat = Field(default=1, ge=0.5, le=3)
     feedback_stages: tuple[StageName, ...] = ("lower", "lift", "carry", "place")
     transport: ToteTransport | None = None
+    walk: ToteWalk | None = None
     feedback: ToteFeedback | None = None
 
     @model_validator(mode="after")
@@ -150,6 +154,8 @@ class ToteCandidate(BaseModel):
             raise ValueError("Torso and lift translations must remain within 30 cm")
         if self.lift_shift[2] <= 0:
             raise ValueError("Lift translation must rise")
+        if self.walk is not None and (self.transport is not None or self.feedback is None):
+            raise ValueError("Walking needs contact feedback and replaces the waypoint transport")
         if len(set(self.feedback_stages)) != len(self.feedback_stages):
             raise ValueError("Feedback stages must be distinct")
         return self
@@ -161,6 +167,7 @@ class ToteStage:
     target: KeypointPoses
     duration: float
     opening: float
+    object_goal: KeypointPoses | None = None
 
 
 def placement_from_carry(
@@ -254,6 +261,8 @@ def tote_stages(
     initial: KeypointPoses,
     object_pose: KeypointPoses,
     destination_offset: NDArray[np.float64],
+    *,
+    destination_orientation: NDArray[np.float64] | None = None,
 ) -> tuple[ToteStage, ...]:
     """Build finite wrist/torso goals from a frozen observation in one world frame.
 
@@ -331,10 +340,59 @@ def tote_stages(
         if name != "raise":
             quat[2] = torso_orientation
         stages.append(ToteStage(name, KeypointPoses(positions.copy(), quat), duration, opening))
+    if candidate.walk is not None:
+        if destination_orientation is None:
+            raise ValueError("Walking to the counter requires its target orientation")
+        destination = KeypointPoses(
+            (origin + destination_offset)[None], destination_orientation[None]
+        )
+        return _walking_stages(candidate.walk, tuple(stages), object_pose, destination)
     if candidate.transport is not None:
         return _transport_stages(
             candidate.transport, tuple(stages), origin, origin + destination_offset
         )
+    return tuple(stages)
+
+
+def _walking_stages(
+    walk: ToteWalk,
+    base: tuple[ToteStage, ...],
+    pickup: KeypointPoses,
+    destination: KeypointPoses,
+) -> tuple[ToteStage, ...]:
+    """Rotate the calibrated grasp into the destination frame for final approach."""
+    keypoint_arrays(destination.positions, destination.orientations, (1,), "destination")
+    end = destination.positions[0]
+    turn = (
+        Rotation.from_quat(destination.orientations[0], scalar_first=True)
+        * Rotation.from_quat(pickup.orientations[0], scalar_first=True).inv()
+    )
+    lower = base[3].target
+    wrists = turn.apply(lower.positions[:2] - pickup.positions[0]) + end
+    torso = end + np.array([0.0, -0.465, 0.0])
+    torso[2] = lower.positions[2, 2] + 0.012
+    rotations = (turn * Rotation.from_quat(lower.orientations, scalar_first=True)).as_quat(
+        scalar_first=True
+    )
+    stages = list(base[:6])
+    approach: tuple[tuple[StageName, float, float, float], ...] = (
+        ("walk", walk.hover_clearance, walk.duration, 0.0),
+        ("carry", walk.hover_clearance, 2.5, 0.0),
+        ("place", 0.0, 2.0, 0.0),
+        ("release", 0.0, base[8].duration, 1.0),
+        ("retract", 0.15, 3.0, 1.0),
+        ("settle", 0.15, 1.5, 1.0),
+    )
+    for name, height, duration, opening in approach:
+        shift = np.array([0.0, 0.0, height])
+        body = torso if name == "walk" else torso + np.array([0.0, walk.torso_advance, 0.0])
+        goal = KeypointPoses(np.vstack((wrists + shift, body)), rotations)
+        object_goal = (
+            KeypointPoses((end + shift)[None], destination.orientations)
+            if name in ("carry", "place")
+            else None
+        )
+        stages.append(ToteStage(name, goal, duration, opening, object_goal))
     return tuple(stages)
 
 
@@ -420,6 +478,7 @@ class ToteReferenceUpdate:
     target: KeypointPoses
     duration: float
     correction: bool = False
+    walk: ToteWalk | None = None
 
 
 class ToteProgram:
@@ -504,22 +563,13 @@ class ToteProgram:
             and self.corrections < self.candidate.max_corrections
             and now >= self.reference_end + 0.3
             and settled
-            and np.max(np.linalg.norm(observed_wrists.positions - self.goal.positions[:2], axis=1))
-            > 0.01
         ):
-            self.endpoint = refine_wrist_poses(
-                self.goal,
-                self.endpoint,
-                observed_wrists,
-                gain=self.candidate.feedback_gain,
-                max_position_offset=self.candidate.max_offset,
-                max_orientation_offset=self.candidate.max_angle_offset,
-            )
-            self.corrections += 1
-            # A correction starts when accepted, not at a nominal phase offset.
-            # A late settling observation must not truncate the new trajectory.
-            self.reference_end = now + self.candidate.correction_seconds
-            return ToteReferenceUpdate(self.endpoint, self.candidate.correction_seconds, True)
+            correction = self._correct(observed_wrists, observation)
+            if correction is not None:
+                self.endpoint = correction
+                self.corrections += 1
+                self.reference_end = now + self.candidate.correction_seconds
+                return ToteReferenceUpdate(correction, self.candidate.correction_seconds, True)
         settle_seconds = (
             self.candidate.transport.carry_settle_seconds
             if self.phase == "carry" and self.candidate.transport is not None
@@ -538,6 +588,15 @@ class ToteProgram:
             return None
         stage = self.stages[self.index]
         target = stage.target
+        if stage.name == "walk":
+            if self.candidate.walk is None:
+                raise ValueError("Missing walking reference")
+            # The task starts from the last issued poses and measured feet.
+            # Pickup wrist biases are in the old frame and end with the walk.
+            self.goal = stage.target
+            self.endpoint = None
+            self.reference_end = now + stage.duration
+            return ToteReferenceUpdate(target, stage.duration, walk=self.candidate.walk)
         if (
             self.candidate.persistent_feedback
             and self.goal is not None
@@ -560,6 +619,63 @@ class ToteProgram:
         self.reference_end = now + stage.duration
         return ToteReferenceUpdate(target, stage.duration)
 
+    def _correct(
+        self, wrists: KeypointPoses, observation: ToteObservation | None
+    ) -> KeypointPoses | None:
+        assert self.goal is not None and self.endpoint is not None
+        obj = self.stages[self.index].object_goal
+        gain = self.candidate.feedback_gain
+        if obj is None:
+            if np.max(np.linalg.norm(wrists.positions - self.goal.positions[:2], axis=1)) <= 0.01:
+                return None
+            return refine_wrist_poses(
+                self.goal,
+                self.endpoint,
+                wrists,
+                gain=gain,
+                max_position_offset=self.candidate.max_offset,
+                max_orientation_offset=self.candidate.max_angle_offset,
+            )
+        # While holding the tote, use the observed object error. Correcting
+        # each wrist independently can pry the grippers off opposite rims.
+        assert observation is not None
+        if self.phase == "place" and observation.support_force >= 1.0:
+            return None
+        delta, rotation = self._object_error(obj, observation)
+        if np.linalg.norm(delta) <= 0.006 and rotation.magnitude() <= 0.05:
+            return None
+        change = Rotation.from_rotvec(gain * rotation.as_rotvec())
+        pos = self.endpoint.positions.copy()
+        pivot = obj.positions[0]
+        pos[:2] = pivot + gain * delta + change.apply(pos[:2] - pivot)
+        quat = self.endpoint.orientations.copy()
+        proposed = change * Rotation.from_quat(quat[:2], scalar_first=True)
+        desired = Rotation.from_quat(self.goal.orientations[:2], scalar_first=True)
+        if (
+            np.max(np.linalg.norm(pos[:2] - self.goal.positions[:2], axis=1))
+            > self.candidate.max_offset
+            or np.max((proposed * desired.inv()).magnitude()) > self.candidate.max_angle_offset
+        ):
+            raise ValueError("Placement correction exceeds configured grasp bounds")
+        quat[:2] = proposed.as_quat(scalar_first=True)
+        return KeypointPoses(pos, quat)
+
+    @staticmethod
+    def _object_error(
+        goal: KeypointPoses, observed: ToteObservation
+    ) -> tuple[NDArray[np.float64], Rotation]:
+        if observed.object_orientation is None:
+            raise ValueError("Counter placement requires an observed object orientation")
+        _, quat = keypoint_arrays(
+            np.asarray(observed.object_position)[None],
+            np.asarray(observed.object_orientation)[None],
+            (1,),
+            "observed tote",
+        )
+        target = Rotation.from_quat(goal.orientations[0], scalar_first=True)
+        measured = Rotation.from_quat(quat[0], scalar_first=True)
+        return goal.positions[0] - observed.object_position, target * measured.inv()
+
     def _observe(self, now: float, observation: ToteObservation | None) -> None:
         config = self.candidate.feedback
         assert config is not None
@@ -577,7 +693,9 @@ class ToteProgram:
         self._holding_since = (
             (now if self._holding_since is None else self._holding_since) if holding else None
         )
-        if self.phase == "carry" or (self.phase == "place" and observation.support_force < 1.0):
+        if self.phase in ("walk", "carry") or (
+            self.phase == "place" and observation.support_force < 1.0
+        ):
             self._lost_since = (
                 None if holding else now if self._lost_since is None else self._lost_since
             )
@@ -606,6 +724,14 @@ class ToteProgram:
                 and observation.clearance >= config.lift_clearance
                 and observation.support_force <= 0.5
             )
+        if self.phase == "walk":
+            return holding and observation.support_force <= 0.5
+        if self.index >= 0 and (goal := self.stages[self.index].object_goal) is not None:
+            error, rotation = self._object_error(goal, observation)
+            if np.linalg.norm(error[:2]) > 0.025 or rotation.magnitude() > 0.14:
+                return False
+            if self.phase == "carry":
+                return holding and observation.support_force <= 0.5 and abs(error[2]) <= 0.025
         if self.phase == "place":
             return observation.support_force >= 1.0
         return True

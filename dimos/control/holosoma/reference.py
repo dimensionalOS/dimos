@@ -94,6 +94,34 @@ class GlobalReference:
         return SparseReference("three_point", np.asarray(positions), np.asarray(orientations))
 
 
+class FivePointTrajectory:
+    """World-aligned 50 Hz torso, wrist and ankle targets in native body order.
+
+    Like a motion clip, repeated queries are deterministic, including the
+    future slots after the end. Unlike a new clip, the tracker stays in the
+    current world frame and retains its observation and action history.
+    """
+
+    def __init__(self, positions: FloatArray, orientations: FloatArray) -> None:
+        if positions.ndim != 3 or len(positions) < 2:
+            raise ValueError("A five-point trajectory requires at least two frames")
+        pos, quat = keypoint_arrays(
+            positions, orientations, (len(positions), 6), "five-point trajectory"
+        )
+        self.positions = pos.copy()
+        self.orientations = quat.copy()
+        self.positions.flags.writeable = False
+        self.orientations.flags.writeable = False
+        self.duration = (len(pos) - 1) / CONTROL_RATE
+
+    def window(self, elapsed: float, offsets: Sequence[int]) -> SparseReference:
+        if not math.isfinite(elapsed) or len(offsets) == 0 or min(offsets) < 0:
+            raise ValueError("Expected finite time and a nonnegative lookahead")
+        current = round(np.clip(elapsed, 0, self.duration) * CONTROL_RATE)
+        frames = np.minimum(current + np.asarray(offsets, dtype=np.int64), len(self.positions) - 1)
+        return SparseReference("five_point", self.positions[frames], self.orientations[frames])
+
+
 class WorldTrajectory:
     """A finite, smooth world-frame wrist/torso reference, not a motion planner.
 
