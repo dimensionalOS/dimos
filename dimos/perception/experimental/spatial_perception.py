@@ -169,17 +169,13 @@ class SpatialMemory(Module):
 
     @rpc
     def start(self) -> None:
-        import cv2
-
         super().start()
 
         # Subscribe to LCM streams
         def set_video(image_msg: Image) -> None:
             # Convert Image message to numpy array
             if hasattr(image_msg, "data"):
-                frame = image_msg.data
-                frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-                self._latest_video_frame = frame
+                self._latest_video_frame = image_msg.to_bgr().data
             else:
                 logger.warning("Received image message without data attribute")
 

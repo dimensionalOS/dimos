@@ -15,6 +15,7 @@
 import os
 import shutil
 import tempfile
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -22,8 +23,24 @@ import pytest
 from reactivex import from_iterable, of, operators as ops
 
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.experimental.spatial_perception import SpatialMemory
 from dimos.utils.data import get_data
+
+
+def test_camera_subscription_preserves_bgr_colors() -> None:
+    memory = Mock(spec=SpatialMemory)
+    memory.color_image = Mock()
+    memory._process_interval = 1
+    with (
+        patch("dimos.core.module.Module.start"),
+        patch("dimos.perception.experimental.spatial_perception.interval"),
+    ):
+        SpatialMemory.start(memory)
+    on_frame = memory.color_image.subscribe.call_args.args[0]
+    red = np.array([[[0, 0, 255]]], dtype=np.uint8)
+    on_frame(Image(red, format=ImageFormat.BGR))
+    np.testing.assert_array_equal(memory._latest_video_frame, red)
 
 
 @pytest.mark.self_hosted
