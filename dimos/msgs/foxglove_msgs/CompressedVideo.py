@@ -23,6 +23,7 @@ decode in-viewer.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -196,7 +197,8 @@ class _FrameDecoder:
         self._last_frame_id = packet.frame_id
         # PTS carries the source packet's timestamp as integer nanoseconds.
         encoded = av.Packet(packet.data.tobytes())
-        encoded.pts = round(packet.ts * 1e9)
+        # Scaling epoch seconds as a float can shift an exact frame boundary by 256 ns.
+        encoded.pts = round(Decimal(str(packet.ts)) * 1_000_000_000)
         return images + self._publishable(self._context, encoded, packet.frame_id)
 
     def flush(self) -> list[Image]:
@@ -229,7 +231,7 @@ class _FrameDecoder:
                 if 0 <= elapsed < self._min_interval:
                     continue
             self._published_pts = frame.pts
-            ts = frame.pts / 1e9
+            ts = frame.pts / 1_000_000_000
             images.append(
                 Image.from_numpy(
                     frame.to_ndarray(format=_PIXEL_FORMATS[self._image_format]),
