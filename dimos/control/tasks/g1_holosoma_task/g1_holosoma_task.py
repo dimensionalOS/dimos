@@ -1031,6 +1031,10 @@ class G1HolosomaTask(BaseControlTask):
         self, state: CoordinatorState
     ) -> JointCommandOutput | list[JointCommandOutput] | None:
         with self.lock:
+            # Inputs can arrive after TickLoop timestamps its state and before
+            # this lock is acquired. Age the locked inputs at consumption time;
+            # retain state.t_now/dt for reference integration and recorded state.
+            observed_now = time.perf_counter()
             if not self.active or self.fault_reason or self.tracker is None:
                 return None
             try:
@@ -1054,7 +1058,7 @@ class G1HolosomaTask(BaseControlTask):
                 )
                 root = None
                 if self.config.variant != "local":
-                    problem = self._root_problem(state.t_now)
+                    problem = self._root_problem(observed_now)
                     if problem is not None:
                         if self.state_seen:
                             raise G1ControlError(problem)
@@ -1127,8 +1131,8 @@ class G1HolosomaTask(BaseControlTask):
                         assert self.learned is not None
                         if self.mode == "three_point" and not self.tracking_paused:
                             if (
-                                not self.points.fresh(state.t_now)
-                                or not 0 <= state.t_now - self.buttons_at <= THREE_POINT_TIMEOUT
+                                not self.points.fresh(observed_now)
+                                or not 0 <= observed_now - self.buttons_at <= THREE_POINT_TIMEOUT
                             ):
                                 self.tracking_paused = True
                                 self.reason = "Tracking lost; stopping locomotion and holding wrist targets. L3 recalibrates."
@@ -1138,7 +1142,7 @@ class G1HolosomaTask(BaseControlTask):
                             self.command
                             if self.mode in ("walk", "three_point")
                             and not self.tracking_paused
-                            and 0 <= state.t_now - self.command_at < self.config.command_timeout
+                            and 0 <= observed_now - self.command_at < self.config.command_timeout
                             else np.zeros(3)
                         )
                         window = self.learned.step(
@@ -1177,8 +1181,8 @@ class G1HolosomaTask(BaseControlTask):
                         assert self.kinematics is not None and root is not None
                         if self.mode == "three_point" and not self.tracking_paused:
                             if (
-                                not self.points.fresh(state.t_now)
-                                or not 0 <= state.t_now - self.buttons_at <= THREE_POINT_TIMEOUT
+                                not self.points.fresh(observed_now)
+                                or not 0 <= observed_now - self.buttons_at <= THREE_POINT_TIMEOUT
                             ):
                                 self.tracking_paused = True
                                 self.command[:] = 0
@@ -1193,7 +1197,7 @@ class G1HolosomaTask(BaseControlTask):
                         if (
                             self.mode not in ("walk", "three_point")
                             or self.tracking_paused
-                            or not 0 <= state.t_now - self.command_at < self.config.command_timeout
+                            or not 0 <= observed_now - self.command_at < self.config.command_timeout
                         ):
                             if drive.any() and not self.tracking_paused:
                                 self.reason = "Drive input expired; holding planar reference"
@@ -1297,10 +1301,10 @@ class G1HolosomaTask(BaseControlTask):
                     "feedback_age_ms": {
                         port: age * 1000 for port, age in self.connection.reading_ages().items()
                     },
-                    "root_age_ms": (state.t_now - self.odom_at) * 1000
+                    "root_age_ms": (observed_now - self.odom_at) * 1000
                     if self.odom is not None
                     else None,
-                    "root_capture_age_ms": self._root_capture_age_ms(state.t_now),
+                    "root_capture_age_ms": self._root_capture_age_ms(observed_now),
                     "root_innovation": self.root_innovation,
                     "last_targets": self.last_targets,
                 }

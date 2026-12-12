@@ -1271,3 +1271,45 @@ def test_local_drive_from_hold_needs_no_headset_and_expires_visibly(coordinator,
     assert status["command_velocity"] == [0, 0, 0]
     assert "expired" in status["reason"]
     assert status["fault_reason"] is None
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_root_received_after_tick_snapshot_is_not_expired(coordinator, mocker):
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    read_sensors = c._tick_loop._read_all_sensors
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02)
+
+    def receive_before_compute():
+        # A callback wins the task lock after TickLoop built CoordinatorState.
+        clock.return_value += 0.002
+        feedback(c, q, stamp=1.022)
+        assert task.odom_at > c._tick_loop._last_tick_time
+        return read_sensors()
+
+    mocker.patch.object(c._tick_loop, "_read_all_sensors", side_effect=receive_before_compute)
+    before = len(sent)
+    c._tick_loop._tick()
+    assert task.status()["fault_reason"] is None
+    assert len(sent) == before + 1
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
+def test_root_expiring_while_tick_waits_is_rejected(coordinator, mocker):
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    read_sensors = c._tick_loop._read_all_sensors
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02)
+
+    def wait_before_compute():
+        clock.return_value += task.config.root_timeout + 0.001
+        feedback(c, q, stamp=1.5, root=False)
+        return read_sensors()
+
+    mocker.patch.object(c._tick_loop, "_read_all_sensors", side_effect=wait_before_compute)
+    before = len(sent)
+    c._tick_loop._tick()
+    assert "root pose expired" in task.status()["fault_reason"]
+    assert len(sent) == before
