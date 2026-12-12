@@ -96,6 +96,23 @@ def planner():
     planner.stop()
 
 
+def test_aligned_start_follows_path_before_reporting_arrival(planner: GlobalPlanner) -> None:
+    planner.handle_global_costmap(OccupancyGrid(np.zeros((50, 50), dtype=np.int8), resolution=0.1))
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.0]))
+    planner.start()
+    result = Event()
+    with (
+        planner.cmd_vel.pipe(ops.filter(lambda cmd: cmd.linear.x > 0)).subscribe(
+            lambda _: result.set()
+        ),
+        planner.goal_reached.subscribe(lambda _: result.set()),
+    ):
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.0]))
+        assert result.wait(timeout=5)
+        assert not planner.is_goal_reached()
+        assert planner.get_state() == NavigationState.FOLLOWING_PATH
+
+
 @pytest.fixture
 def mapped_planner(planner: GlobalPlanner, mocker: MockerFixture) -> GlobalPlanner:
     planner.handle_global_costmap(
