@@ -32,6 +32,7 @@ from unittest.mock import PropertyMock, patch
 
 import mujoco
 import numpy as np
+from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.transform import Rotation
 
 from dimos.control._control_test_helpers import LocalTransport
@@ -59,6 +60,7 @@ from dimos.evals.environments.lib.gait import GaitObserver, GaitSample, measure_
 from dimos.evals.environments.lib.tote import ToteObserver, ToteSample, grade_tote
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -69,16 +71,76 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 from dimos.robot.unitree.g1.tote_artifact import open_tote_candidate
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
+    ToteFeedback,
     ToteObservation,
     ToteProgram,
+    placement_from_carry,
     tote_stages,
 )
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.sim2.sim import JointCommand, read_actions
 
 
+class ToteReferenceSegment(BaseModel):
+    """Explicit counterfactual from a measured carry state, not task acceptance."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    recording_directory: Path
+    start_time: float = Field(ge=0, allow_inf_nan=False)
+    motion: Path
+    hold_seconds: float = Field(default=1.0, ge=0, le=3, allow_inf_nan=False)
+    finish_placement: bool = False
+
+
+def recorded_segment_start(
+    segment: ToteReferenceSegment, model_sha256: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Require the identical physical model and an actually recorded start."""
+    manifest = json.loads((segment.recording_directory / "manifest.json").read_text())
+    if manifest["plant_sha256"] != model_sha256:
+        raise ValueError("Recorded carry state belongs to a different physical plant")
+    with SqliteStore(path=segment.recording_directory / "recording.db", read_only=True) as store:
+        rows = [row.data for row in store.streams["tote"]]
+    if not rows:
+        raise ValueError("Recorded carry state is empty")
+    calibration_rows = rows
+    ancestry = {segment.recording_directory.resolve()}
+    while manifest.get("reference_segment"):
+        parent = Path(manifest["reference_segment"]["recording_directory"])
+        if parent.resolve() in ancestry:
+            raise ValueError("Recorded carry provenance contains a cycle")
+        ancestry.add(parent.resolve())
+        if (
+            sha256(parent / "manifest.json") != manifest["source_manifest_sha256"]
+            or sha256(parent / "recording.db") != manifest["source_recording_sha256"]
+        ):
+            raise ValueError("Recorded carry parent evidence changed")
+        manifest = json.loads((parent / "manifest.json").read_text())
+        if manifest["plant_sha256"] != model_sha256:
+            raise ValueError("Recorded carry parent belongs to a different physical plant")
+        with SqliteStore(path=parent / "recording.db", read_only=True) as store:
+            calibration_rows = [row.data for row in store.streams["tote"]]
+    if not calibration_rows:
+        raise ValueError("Recorded carry support calibration is empty")
+    initial = min(calibration_rows, key=lambda row: abs(row["sim_time"] - 1.0))
+    state = min(rows, key=lambda row: abs(row["sim_time"] - segment.start_time))
+    if abs(initial["sim_time"] - 1.0) > 0.010001:
+        raise ValueError("Recorded carry is missing the settled support calibration")
+    if abs(state["sim_time"] - segment.start_time) > 0.010001:
+        raise ValueError("Requested carry start is outside the recorded samples")
+    if (
+        state["phase"] not in ("carry", "carry_reference")
+        or state["opening"] > 0.1
+        or state["failure"]
+    ):
+        raise ValueError("Reference segment requires a recorded closed-gripper carry state")
+    return initial, state
+
+
 class ToteSubjectConfig(SubjectConfig):
     candidate: Path
+    reference_segment: ToteReferenceSegment | None = None
 
 
 def _read_hand(hand: Dex1Sim, _: Any) -> None:
@@ -93,6 +155,12 @@ class ToteSubject(EvalSubject):
             raise ValueError("ToteSubject requires isolated ToteEnvironment without modules")
         with open_tote_candidate(self.config.candidate):
             pass
+        if self.config.reference_segment is not None:
+            segment = self.config.reference_segment
+            if not segment.motion.is_file():
+                raise ValueError(f"Reference segment motion is missing: {segment.motion}")
+            if not (segment.recording_directory / "manifest.json").is_file():
+                raise ValueError("Reference segment requires a recorded plant manifest")
 
     def run(
         self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
@@ -126,6 +194,12 @@ class ToteSubject(EvalSubject):
         plant = env.plant
         backend = plant.backend
         model, data = backend.model, backend.data
+        segment = self.config.reference_segment
+        recorded_start = (
+            recorded_segment_start(segment, sha256(env.artifacts["model"]))
+            if segment is not None
+            else None
+        )
         root = plant.body_ids[0]
         clock = resources.enter_context(patch("time.perf_counter", return_value=10.0))
         resources.enter_context(patch("time.monotonic", side_effect=lambda: clock.return_value))
@@ -156,6 +230,7 @@ class ToteSubject(EvalSubject):
                         "default_ramp_seconds": 0.0,
                         "root_frame": "episode",
                         "pelvis_frame": "pelvis",
+                        **({"motion_directory": segment.motion.parent} if segment else {}),
                     },
                 )
             ],
@@ -185,6 +260,9 @@ class ToteSubject(EvalSubject):
             "z", rng.uniform(-p["object_yaw_noise_rad"], p["object_yaw_noise_rad"])
         ).as_quat(scalar_first=True)
         data.qvel[:] = 0
+        if recorded_start is not None:
+            data.qpos[:] = recorded_start[1]["qpos"]
+            data.qvel[:] = recorded_start[1]["qvel"]
         mujoco.mj_forward(model, data)
         hands = []
         for side in ("left", "right"):
@@ -217,6 +295,15 @@ class ToteSubject(EvalSubject):
             pelvis_body="main/pelvis",
             joint_velocity_indices=np.asarray(plant.joint_v, dtype=np.int64),
         )
+        if recorded_start is not None:
+            # Clearance retains the source trial's settled support surface,
+            # rather than treating the airborne checkpoint as a new tabletop.
+            saved = data.qpos.copy()
+            data.qpos[:] = recorded_start[0]["qpos"]
+            mujoco.mj_forward(model, data)
+            observer.set_initial_support(data)
+            data.qpos[:] = saved
+            mujoco.mj_forward(model, data)
         manifest_path = env.artifacts["manifest"]
         manifest = json.loads(manifest_path.read_text())
         manifest.update(
@@ -230,6 +317,16 @@ class ToteSubject(EvalSubject):
             odometry="child-frame twist; valid native world velocity checked each tick",
             control_clock="manual physics clock; monotonic/perf_counter patched only in isolated evaluator",
         )
+        if segment is not None:
+            manifest.update(
+                track="recorded loaded segment diagnostic; not complete task or live input acceptance",
+                reference_segment=segment.model_dump(mode="json"),
+                reference_sha256=sha256(segment.motion),
+                source_recording_sha256=sha256(segment.recording_directory / "recording.db"),
+                source_manifest_sha256=sha256(segment.recording_directory / "manifest.json"),
+                checkpoint_controller_history="cold policy history; measured qpos/qvel restored; no contact solver warmstart",
+                checkpoint_initialization="coordinator initialization tick is completed without advancing physics; first applied body command is the selected clip",
+            )
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         trace = env.store.stream("tote", dict, codec="pickle")
         physical_trace = env.store.stream("tote_physics", ToteSample, codec="pickle")
@@ -242,6 +339,15 @@ class ToteSubject(EvalSubject):
         program: ToteProgram | None = None
         failure: str | None = None
         initial_tote, initial_rotation = data.xpos[tote].copy(), data.xquat[tote].copy()
+        if segment is not None:
+            manifest.update(
+                settled_initial_tote=initial_tote.tolist(),
+                initial_object_rotation=initial_rotation.tolist(),
+            )
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        segment_completed = False
+        lost_grasp_since: float | None = None
+        segment_hold_started: float | None = None
         frames = 0
         for frame in range(round(p["maximum_simulated_seconds_per_trial"] * 50)):
             if wall_clock() >= deadline:
@@ -272,7 +378,55 @@ class ToteSubject(EvalSubject):
                 data.xpos[list(plant.body_ids)[4:6]].copy(),
                 data.xquat[list(plant.body_ids)[4:6]].copy(),
             )
-            if frame == 50:
+            if (
+                segment is not None
+                and segment_completed
+                and segment.finish_placement
+                and program is None
+            ):
+                assert task.kinematics is not None
+                stages = placement_from_carry(
+                    task.kinematics.world(state.q, state.position, state.quat),
+                    KeypointPoses(data.xpos[tote][None].copy(), data.xquat[tote][None].copy()),
+                    KeypointPoses(
+                        np.asarray(p["destination_position"])[None],
+                        np.asarray(p["destination_quaternion"])[None],
+                    ),
+                )
+                finishing = candidate.model_copy(
+                    update={
+                        "feedback": ToteFeedback(),
+                        "feedback_gain": 0.0,
+                        "persistent_feedback": False,
+                    }
+                )
+                program = ToteProgram(finishing, stages, object_position=tuple(data.xpos[tote]))
+                manifest["placement_handoff"] = {
+                    "sim_time": float(data.time),
+                    "qpos": data.qpos.tolist(),
+                    "tote_pose": np.r_[data.xpos[tote], data.xquat[tote]].tolist(),
+                    "candidate": finishing.model_dump(mode="json"),
+                    "stages": [
+                        {
+                            "name": s.name,
+                            "positions": s.target.positions.tolist(),
+                            "orientations": s.target.orientations.tolist(),
+                            "duration": s.duration,
+                            "opening": s.opening,
+                        }
+                        for s in stages
+                    ],
+                }
+                manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+            if (
+                segment is not None
+                and frame == 1
+                and not coordinator.task_invoke(
+                    "global", "play_motion_clip", {"name": segment.motion.stem}
+                )
+            ):
+                failure = task.status()["reason"] or "dense carry reference rejected"
+            if frame == 50 and segment is None:
                 observer.set_initial_support(data)
                 initial_tote, initial_rotation = data.xpos[tote].copy(), data.xquat[tote].copy()
                 assert task.kinematics is not None
@@ -350,7 +504,7 @@ class ToteSubject(EvalSubject):
                     )
                     if not accepted:
                         failure = task.status()["reason"] or "world target rejected"
-            opening = program.opening if program else 1.0
+            opening = program.opening if program else 0.0 if segment is not None else 1.0
             observation = backend.frame()
             for hand in hands:
                 hand.world_observations.transport.publish(observation)
@@ -365,6 +519,12 @@ class ToteSubject(EvalSubject):
             before = len(commands)
             coordinator._tick_loop._tick()
             status = task.status()
+            if segment is not None and frame == 0:
+                # The ordinary activation tick targets the default standing
+                # posture. Finish that lifecycle transition before starting a
+                # recorded-state counterfactual, without applying it to the
+                # already loaded robot. The next tick executes the clip via RPC.
+                continue
             if (
                 task.current_root is not None
                 and not status["fault_reason"]
@@ -380,7 +540,7 @@ class ToteSubject(EvalSubject):
                 or max(abs(state.dq)) > p["joint_velocity_max_rad_s"]
             ):
                 failure = "physical cutoff"
-            if frame >= 50:
+            if frame >= 50 or segment is not None:
                 sample = observer.sample(data, opening=opening)
                 samples.append(sample)
                 physical_trace.append(sample, ts=float(data.time))
@@ -394,12 +554,28 @@ class ToteSubject(EvalSubject):
                 )
                 gait_samples.append(gait)
                 gait_trace.append(gait, ts=float(data.time))
+                if segment is not None and frame > 1 and program is None:
+                    holding = min(sample.left_finger_force, sample.right_finger_force) >= 1.0
+                    lost_grasp_since = (
+                        None if holding else now if lost_grasp_since is None else lost_grasp_since
+                    )
+                    if lost_grasp_since is not None and now - lost_grasp_since >= 0.15:
+                        failure = "loaded reference lost bilateral grasp"
+                    if task.mode == "hold" and task.clip_name == segment.motion.stem:
+                        segment_hold_started = (
+                            now if segment_hold_started is None else segment_hold_started
+                        )
+                        segment_completed = now - segment_hold_started >= segment.hold_seconds
             command = commands[-1] if len(commands) > before else None
             trace.append(
                 {
                     "frame": frame,
                     "sim_time": float(data.time),
-                    "phase": program.phase if program else "prepare",
+                    "phase": program.phase
+                    if program
+                    else "carry_reference"
+                    if segment is not None
+                    else "prepare",
                     "failure": failure,
                     "qpos": data.qpos.tolist(),
                     "qvel": data.qvel.tolist(),
@@ -428,7 +604,9 @@ class ToteSubject(EvalSubject):
                 ts=float(data.time),
             )
             frames += 1
-            if failure:
+            if failure or (
+                segment_completed and segment is not None and not segment.finish_placement
+            ):
                 break
             assert command is not None
             backend.advance(
@@ -445,7 +623,11 @@ class ToteSubject(EvalSubject):
                     )
                 ],
             )
-        completed = bool(program and program.done)
+        completed = (
+            segment_completed
+            if segment is not None and not segment.finish_placement
+            else bool(program and program.done)
+        )
         if not completed and failure is None:
             failure = "simulated task time limit"
         physical = grade_tote(samples, tote_limits(initial_tote, initial_rotation, settings=p))
@@ -458,7 +640,12 @@ class ToteSubject(EvalSubject):
             "frames": frames,
             "simulated_seconds": float(data.time),
             "human_interventions": 0,
-            "final_phase": program.phase if program else "prepare",
+            "final_phase": program.phase
+            if program
+            else "carry_reference"
+            if segment is not None
+            else "prepare",
+            "reference_segment_completed": segment_completed if segment is not None else None,
             "candidate_sha256": sha256(self.config.candidate),
             "artifacts": {k: str(v) for k, v in env.artifacts.items()},
         }

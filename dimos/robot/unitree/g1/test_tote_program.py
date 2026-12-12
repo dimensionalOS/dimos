@@ -24,8 +24,44 @@ from dimos.robot.unitree.g1.tote_program import (
     ToteObservation,
     ToteProgram,
     ToteStage,
+    placement_from_carry,
     tote_stages,
 )
+
+
+def test_loaded_placement_preserves_both_grasps_until_release() -> None:
+    object_position = np.array([-1.3, 1.4, 0.8])
+    object_rotation = Rotation.from_euler("xyz", [0.05, 0.12, 0.3])
+    local_positions = np.array([[0.1, -0.15, 0.3], [0.1, 0.15, 0.3]])
+    local_rotations = Rotation.from_euler("xyz", [[0.1, 0.9, 3.0], [-0.1, 1.0, 3.1]])
+    positions = np.zeros((6, 3))
+    positions[:2] = [[-0.8, 1.3, 0.76], [-0.8, 1.3, 0.81]]
+    positions[4:] = object_position + object_rotation.apply(local_positions)
+    orientations = np.tile(Rotation.from_euler("z", -2.9).as_quat(scalar_first=True), (6, 1))
+    orientations[4:] = (object_rotation * local_rotations).as_quat(scalar_first=True)
+    destination = KeypointPoses(
+        np.array([[-0.91, 2.56, 0.9125]]),
+        Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)[None],
+    )
+    stages = placement_from_carry(
+        KeypointPoses(positions, orientations),
+        KeypointPoses(object_position[None], object_rotation.as_quat(scalar_first=True)[None]),
+        destination,
+    )
+    for stage in stages:
+        wrists = Rotation.from_quat(stage.target.orientations[:2], scalar_first=True)
+        inferred = wrists * local_rotations.inv()
+        np.testing.assert_allclose((inferred[0].inv() * inferred[1]).magnitude(), 0, atol=1e-12)
+        objects = stage.target.positions[:2] - inferred.apply(local_positions)
+        np.testing.assert_allclose(objects[0], objects[1], atol=1e-12)
+        if stage.name == "place":
+            np.testing.assert_allclose(objects[0], destination.positions[0], atol=1e-12)
+            expected = Rotation.from_quat(destination.orientations[0], scalar_first=True)
+            assert (inferred[0].inv() * expected).magnitude() < 1e-12
+        assert stage.opening == (1.0 if stage.name in ("release", "retract", "settle") else 0.0)
+    np.testing.assert_allclose(
+        positions[4:], object_position + object_rotation.apply(local_positions)
+    )
 
 
 @pytest.mark.parametrize("field", ["mass", "friction", "seed", "spawn_xy", "lift_clearance_m"])

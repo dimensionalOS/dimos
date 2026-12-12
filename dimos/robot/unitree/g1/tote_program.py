@@ -162,6 +162,92 @@ class ToteStage:
     opening: float
 
 
+def placement_from_carry(
+    robot: KeypointPoses,
+    object_pose: KeypointPoses,
+    destination: KeypointPoses,
+) -> tuple[ToteStage, ...]:
+    """Apartment diagnostic: continue a measured grasp to the existing counter.
+
+    All inputs are simultaneous world poses; robot uses the native six-body
+    ordering. Both wrists retain their measured object-relative transforms.
+    This bounded task reference is not collision planning or a general skill.
+    The caller must enforce contact/support feedback through ToteProgram.
+    """
+    keypoint_arrays(robot.positions, robot.orientations, (6,), "carrying robot")
+    keypoint_arrays(object_pose.positions, object_pose.orientations, (1,), "carried object")
+    keypoint_arrays(destination.positions, destination.orientations, (1,), "destination")
+    origin = object_pose.positions[0]
+    if (
+        np.linalg.norm(destination.positions[0, :2] - origin[:2]) > 2.0
+        or not 0 <= destination.positions[0, 2] + 0.10 - origin[2] <= 0.35
+    ):
+        raise ValueError(
+            "Counter continuation requires a nearby destination and at most 35 cm lift"
+        )
+    rotation = Rotation.from_quat(object_pose.orientations[0], scalar_first=True)
+    local_wrists = rotation.inv().apply(robot.positions[4:6] - origin)
+    local_rotations = rotation.inv() * Rotation.from_quat(
+        robot.orientations[4:6], scalar_first=True
+    )
+    torso_position = robot.positions[1].copy()
+    torso_rotation = Rotation.from_quat(robot.orientations[1], scalar_first=True)
+    stages: list[ToteStage] = []
+
+    def stage(
+        name: StageName,
+        position: NDArray[np.float64],
+        attitude: Rotation,
+        duration: float,
+        opening: float = 0.0,
+    ) -> None:
+        target = KeypointPoses(
+            np.vstack((position + attitude.apply(local_wrists), torso_position)),
+            np.vstack(
+                (
+                    (attitude * local_rotations).as_quat(scalar_first=True),
+                    torso_rotation.as_quat(scalar_first=True),
+                )
+            ),
+        )
+        stages.append(ToteStage(name, target, duration, opening))
+
+    carried = origin.copy()
+    carried[2] = max(origin[2], destination.positions[0, 2] + 0.10)
+    torso_position[2] += 0.03
+    stage("carry", carried, rotation, 4.0)
+    # Counter is approached along +Y. Turn about the measured pelvis before
+    # translating, with the tote and both wrists as one rigid assembly.
+    root = robot.positions[0]
+    yaw = Rotation.from_quat(robot.orientations[0], scalar_first=True).as_euler("xyz")[2]
+    angle = float(np.arctan2(np.sin(np.pi / 2 - yaw), np.cos(np.pi / 2 - yaw)))
+    torso_initial = torso_position.copy()
+    torso_attitude = torso_rotation
+    pivot = np.r_[root[:2], 0.0]
+    turned = carried.copy()
+    turn = Rotation.identity()
+    count = max(1, int(np.ceil(abs(angle) / (np.pi / 8))))
+    for fraction in np.linspace(0, 1, count + 1)[1:]:
+        turn = Rotation.from_euler("z", fraction * angle)
+        turned = pivot + turn.apply(carried - pivot)
+        torso_position = pivot + turn.apply(torso_initial - pivot)
+        torso_rotation = turn * torso_attitude
+        stage("carry", turned, turn * rotation, 3.0)
+    shift = destination.positions[0] - turned
+    shift[2] = 0.0
+    torso_initial = torso_position.copy()
+    count = max(1, int(np.ceil(np.linalg.norm(shift[:2]) / 0.2)))
+    for fraction in np.linspace(0, 1, count + 1)[1:]:
+        torso_position = torso_initial + fraction * shift
+        stage("carry", turned + fraction * shift, turn * rotation, 3.0)
+    final_rotation = Rotation.from_quat(destination.orientations[0], scalar_first=True)
+    stage("place", destination.positions[0], final_rotation, 4.0)
+    stage("release", destination.positions[0], final_rotation, 2.0, 1.0)
+    stage("retract", destination.positions[0] + [0, 0, 0.15], final_rotation, 3.0, 1.0)
+    stage("settle", destination.positions[0] + [0, 0, 0.15], final_rotation, 1.5, 1.0)
+    return tuple(stages)
+
+
 def tote_stages(
     candidate: ToteCandidate,
     initial: KeypointPoses,

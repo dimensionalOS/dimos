@@ -1,0 +1,125 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dimos.evals.agents.g1_tote import ToteReferenceSegment, ToteSubject, recorded_segment_start
+from dimos.evals.environments.g1_tote import ToteEnvironment
+from dimos.evals.environments.g1_tracking import sha256
+from dimos.memory.store.sqlite import SqliteStore
+
+
+@pytest.fixture
+def carry_recording(tmp_path: Path) -> ToteReferenceSegment:
+    (tmp_path / "manifest.json").write_text(json.dumps({"plant_sha256": "physical-model"}))
+    with SqliteStore(path=tmp_path / "recording.db") as store:
+        stream = store.stream("tote", dict, codec="pickle")
+        for time, phase, opening in (
+            (1.0, "raise", 1.0),
+            (4.0, "carry", 0.0),
+            (4.02, "release", 1.0),
+        ):
+            stream.append(
+                {
+                    "sim_time": time,
+                    "phase": phase,
+                    "opening": opening,
+                    "failure": None,
+                    "qpos": [time],
+                },
+                ts=time,
+            )
+    return ToteReferenceSegment(
+        recording_directory=tmp_path, start_time=4.0, motion=tmp_path / "carry.npz"
+    )
+
+
+def test_recorded_carry_preserves_original_support_and_selected_state(
+    carry_recording: ToteReferenceSegment,
+) -> None:
+    support, state = recorded_segment_start(carry_recording, "physical-model")
+    assert support["qpos"] == [1.0]
+    assert state["qpos"] == [4.0]
+
+
+def test_recorded_carry_rejects_changed_physics(carry_recording: ToteReferenceSegment) -> None:
+    with pytest.raises(ValueError, match="different physical plant"):
+        recorded_segment_start(carry_recording, "other-model")
+
+
+def test_recorded_carry_rejects_unrecorded_start(carry_recording: ToteReferenceSegment) -> None:
+    segment = carry_recording.model_copy(update={"start_time": 5.0})
+    with pytest.raises(ValueError, match="outside the recorded samples"):
+        recorded_segment_start(segment, "physical-model")
+
+
+def test_recorded_carry_rejects_released_grasp(carry_recording: ToteReferenceSegment) -> None:
+    segment = carry_recording.model_copy(update={"start_time": 4.02})
+    with pytest.raises(ValueError, match="closed-gripper carry"):
+        recorded_segment_start(segment, "physical-model")
+
+
+def test_missing_generated_motion_is_rejected_before_start(
+    carry_recording: ToteReferenceSegment,
+) -> None:
+    candidate = carry_recording.recording_directory / "candidate.json"
+    candidate.write_text("{}")
+    subject = ToteSubject(candidate=candidate, reference_segment=carry_recording)
+    with pytest.raises(ValueError, match="motion is missing"):
+        subject.preflight(ToteEnvironment())
+
+
+@pytest.mark.parametrize("corrupt_parent", [False, True])
+def test_chained_carry_retains_original_support_calibration(
+    carry_recording: ToteReferenceSegment,
+    corrupt_parent: bool,
+) -> None:
+    parent = carry_recording.recording_directory
+    child = parent / "continuation"
+    child.mkdir()
+    with SqliteStore(path=child / "recording.db") as store:
+        stream = store.stream("tote", dict, codec="pickle")
+        stream.append({"sim_time": 1.0, "qpos": [999.0]}, ts=1.0)
+        stream.append(
+            {
+                "sim_time": 4.0,
+                "qpos": [123.0],
+                "phase": "carry_reference",
+                "opening": 0.0,
+                "failure": None,
+            },
+            ts=4.0,
+        )
+    (child / "manifest.json").write_text(
+        json.dumps(
+            {
+                "plant_sha256": "physical-model",
+                "reference_segment": carry_recording.model_dump(mode="json"),
+                "source_manifest_sha256": sha256(parent / "manifest.json"),
+                "source_recording_sha256": sha256(parent / "recording.db"),
+            }
+        )
+    )
+    segment = carry_recording.model_copy(update={"recording_directory": child})
+    if corrupt_parent:
+        (parent / "manifest.json").write_text("{}")
+        with pytest.raises(ValueError, match="parent evidence changed"):
+            recorded_segment_start(segment, "physical-model")
+    else:
+        support, state = recorded_segment_start(segment, "physical-model")
+        assert support["qpos"] == [1.0]
+        assert state["qpos"] == [123.0]
