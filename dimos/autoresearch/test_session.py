@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from dimos.autoresearch.artifact import RuntimeRequirements, open_candidate, pack_candidate
 from dimos.autoresearch.session import Budget, Evaluation, Session, SessionInfo, Trial
 
 
@@ -114,3 +115,36 @@ def test_library_note_survives_reopen(session: Session) -> None:
     note = session.note("Remove padding", "Keep trailing bytes only for partial blocks.")
     assert [note] == Session(session.dir).library()
     assert note.read_text().startswith("# Remove padding\n")
+
+
+def test_portable_bundle_uses_existing_freeze_and_trial_lifecycle(session, tmp_path):
+    payload = tmp_path / "program.txt"
+    payload.write_text("measured payload")
+    contract = tmp_path / "contract.json"
+    contract.write_text('{"period_s":0.02}')
+    expected = contract.read_bytes()
+    archive = tmp_path / "candidate.zip"
+    pack_candidate(
+        archive,
+        {"program.txt": payload, "contract.json": contract},
+        runtime="test/v1",
+        entrypoint="program.txt",
+        contract="contract.json",
+        requirements=RuntimeRequirements.installed("pydantic"),
+        source_revision="a" * 40,
+    )
+    candidate = session.submit(archive.name, archive.read_bytes(), "portable candidate")
+    payload.unlink()
+    contract.unlink()
+    archive.unlink()
+
+    def evaluate(trial):
+        with open_candidate(trial.artifact, runtime="test/v1", contract=expected) as resolved:
+            assert resolved.entrypoint.read_text() == "measured payload"
+            return Evaluation(score=1, evidence={"runtime": resolved.manifest.runtime})
+
+    session.evaluate(candidate, "dev", evaluate)
+    session.freeze(candidate)
+    Session(session.dir).evaluate(candidate, "heldout", evaluate)
+    assert session.info().heldout_score == 1
+    assert len(session.results(candidate)) == 5
