@@ -21,6 +21,7 @@
 [Docs](https://docs.dimensional.org) •
 [Research](https://research.dimensional.org/) •
 [Demos](https://demos.dimensional.org/archive) •
+[Desktop](https://github.com/dimensionalOS/dimos-desktop-releases) •
 [Hardware](#hardware) •
 [Installation](#installation) •
 [Agent CLI & MCP](#agent-cli-and-mcp) •
@@ -267,7 +268,9 @@ dimos stop                                # Shut down
 
 ## Use DimOS as a Library
 
-See below a simple robot connection module that sends streams of continuous `cmd_vel` to the robot and receives `color_image` to a simple `Listener` module. DimOS Modules are subsystems on a robot that communicate with other modules using standardized messages.
+Try two modules without a robot or camera. `RobotConnection` publishes synthetic images on `color_image`, and `Listener` prints their dimensions. The `cmd_vel` input is unused.
+
+Save the example as `listener.py` and run `python listener.py`. You should see `image 160x120` repeat. Press Ctrl+C to stop.
 
 ```py skip
 import threading, time, numpy as np

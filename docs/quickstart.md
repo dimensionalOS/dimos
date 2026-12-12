@@ -4,6 +4,8 @@ This quickstart gets dimOS running on your laptop. You install it, then play bac
 
 When you are ready for more, the same install works with physics simulation, a real robot, or an LLM agent you can talk to.
 
+Prefer a graphical interface? The [dimOS Desktop demo and installer](https://github.com/dimensionalOS/dimos-desktop-releases) show how to pick a robot and launch a simulation in your browser.
+
 ## Before you begin
 
 You need a machine running **Ubuntu 22.04 or newer** or **macOS 15 or newer**, with about **10 GB of free disk**, and **16 GB of RAM**. A GPU is only required later for perception and AI features, so any reasonably modern laptop can run this quickstart.
@@ -41,11 +43,15 @@ dimos --replay run unitree-go2
     On the first run, roughly **75 MB** of recorded session data is downloaded before anything appears, so the Rerun window may stay black for a minute or two. That is normal. If it stays black well beyond the download, check the terminal output for errors.
 
 
-Congratulations, you have a full dimOS navigation stack running on recorded data. Everything below is optional and independent, so pick whichever branch matches your goal.
+Congratulations, you have a full dimOS navigation stack running on recorded data. Press Ctrl+C in the terminal to stop the replay before trying another example.
+
+Everything below is optional and independent. To drive the simulated Go2 with the keyboard, skip to [Cockpit in the browser](#cockpit-in-the-browser).
 
 ## Next steps
 
 ### Simulation (MuJoCo)
+
+For a fresh setup with browser controls, use a new [developer checkout](/docs/installation/index.md#choose-a-mode). Pass `--mode dev --extras base,unitree,sim,web` to the installer and activate the new environment. This also avoids the `mjx_env` import error in Go2 simulation with dimOS 0.0.16 and `playground` 1.1.0.
 
 The installer's default extras include `sim`. To run a physics simulation, pass `--simulation`:
 
@@ -58,6 +64,8 @@ dimos --simulation run unitree-g1     # humanoid
 
     The first run downloads any missing simulation data, including the Unitree robot meshes
     (about 19 MB compressed). Once the data is cached, both simulations can start offline.
+
+To save your own Go2 run, stop the simulation with Ctrl+C and restart it with `dimos --record --simulation run unitree-go2`. Copy the `memory.db` path printed after `Recording to`. When you finish, press Ctrl+C and use that path to [inspect and replay the recording](/docs/usage/recording.md#inspecting-and-replaying).
 
 ### Real robot
 
@@ -75,13 +83,15 @@ dimos run unitree-go2
 
 ### LLM agent
 
-The agentic blueprints add an LLM agent that controls the robot through natural language. The default agent uses OpenAI's `gpt-4o`, so you need an `OPENAI_API_KEY` in your environment before starting it. Other providers and local models are covered in the [agents guide](/docs/capabilities/agents/index.md).
+The Go2 example below uses OpenAI and needs `OPENAI_API_KEY`. To check which model your installation uses, run `dimos --simulation run unitree-go2-agentic --help` and look for `--agent.model`. See the [agents guide](/docs/capabilities/agents/index.md) for other providers and local models.
 
 ```bash
 export OPENAI_API_KEY=<YOUR_KEY>
 dimos --simulation run unitree-go2-agentic --daemon   # run in the background
 dimos agent-send "explore the room"                   # talk to the agent
 ```
+
+`agent-send` confirms that the message was published. Follow the agent's tool calls with `dimos log -f` and check the simulated robot's position to see what happened.
 
 Every robot skill is also exposed over MCP, which means external tools and coding agents can call them directly:
 
@@ -96,14 +106,15 @@ Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`.
 
 ### Cockpit in the browser
 
-Add `--local-relay` to see the camera and the map in your browser and drive the robot with the keyboard. It needs the `web` extra:
+Use simulation to drive the Go2. Replay follows the recorded route even when you press the keys. You need the `sim` and `web` extras. See [Simulation](#simulation-mujoco) for setup and the dimOS 0.0.16 workaround.
 
 ```bash
-uv pip install 'dimos[base,unitree,web]'
-dimos --replay run unitree-go2 --local-relay
+dimos --simulation run unitree-go2 --local-relay
 ```
 
-The page opens at `http://127.0.0.1:7780/`. The [web guide](/docs/web/index.md) covers the cockpit, the web SDK for pages of your own, and hosting a relay so a robot can be reached from anywhere.
+At `http://127.0.0.1:7780/`, click the [teleop panel](/docs/web/cockpit.md#keyboard-teleop) to arm it. Hold **W** briefly and watch the robot move on the map. Release **W** to stop and press **Esc** to disarm.
+
+The [web guide](/docs/web/index.md) covers the cockpit, the web SDK for pages of your own, and hosting a relay so a robot can be reached from anywhere.
 
 ## More blueprints to try
 
