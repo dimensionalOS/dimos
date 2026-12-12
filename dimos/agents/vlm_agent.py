@@ -107,7 +107,17 @@ class VLMAgent(Module):
     ) -> AIMessage:
         content = [{"type": "text", "text": query}, *image.agent_encode()]
         kwargs: dict[str, Any] = {}
-        if response_format:
+        if response_format and self.config.model.startswith("ollama:"):
+            match response_format:
+                case {"type": "json_object"}:
+                    kwargs["format"] = "json"
+                case {"type": "json_schema", "json_schema": {"schema": dict() as schema}}:
+                    kwargs["format"] = schema
+                case {"type": "text"}:
+                    pass
+                case _:
+                    raise ValueError("Expected a json_object, json_schema or text response format")
+        elif response_format:
             kwargs["response_format"] = response_format
         return self._invoke(HumanMessage(content=content), **kwargs)
 
