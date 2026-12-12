@@ -192,18 +192,11 @@ class Transform(Timestamped):
             raise TypeError(f"Expected Pose or PoseStamped, got {type(pose).__name__}")
 
     def to_pose(self, **kwargs: Any) -> PoseStamped:
-        """Create a Transform from a Pose or PoseStamped.
-
-        Args:
-            pose: A Pose or PoseStamped object to convert
-
-        Returns:
-            A Transform with the same translation and rotation as the pose
-        """
+        """Return the child pose in the parent frame, keeping the timestamp unless overridden."""
         # Import locally to avoid circular imports
         from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped as _PoseStamped
 
-        # Handle both Pose and PoseStamped
+        kwargs.setdefault("ts", self.ts)
         fields: dict[str, Any] = {
             "position": self.translation,
             "orientation": self.rotation,
