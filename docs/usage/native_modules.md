@@ -238,6 +238,11 @@ The config is a plain aggregate struct. `config.parse<PongConfig>()` reflects ov
 A Rust module can serve its own RPCs. Callers use them like any `@rpc`. The Python wrapper declares each one as a typed stub with `@native_rpc`, which is the RPC's signature for callers and skills. The wrapper does not serve the stub. The process does, at the same address, over LCM or zenoh. Calling the stub from Python forwards the call to the process.
 
 ```python skip
+from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
+from dimos.core.stream import In
+from dimos.msgs.geometry_msgs.Twist import Twist
+
+
 class GainDemoConfig(NativeModuleConfig):
     executable: str = "result/bin/gain_demo"
     stdin_config: bool = True  # the rpc address reaches the process on stdin
