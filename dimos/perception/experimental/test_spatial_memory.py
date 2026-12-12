@@ -87,7 +87,9 @@ class TestSpatialMemory:
         """Test processing video frames and building spatial memory with CLIP embeddings."""
         # Exercise storage and retrieval without depending on playback timing.
         monkeypatch.setattr(spatial_memory, "min_time_threshold", 0.0)
-        video_path = get_data("assets") / "trimmed_video_office.mov"
+        video_path = (
+            get_data("7b14b01f5c907f117331213abfce9ef5/assets") / "trimmed_video_office.mov"
+        )
         capture = cv2.VideoCapture(str(video_path))
         target_frames = 100
 

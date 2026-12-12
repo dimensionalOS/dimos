@@ -53,7 +53,9 @@ def _mount() -> tuple[NDArray[np.float64], NDArray[np.float64]]:
 
 def _lidar(raycaster: Raycaster, seed: int) -> SimLidar:
     """The Mid-360 shadowed by the Go2 mount."""
-    occlusion = OcclusionMap.load(get_data("go2_sim") / "go2_mid360_occlusion.npz")
+    occlusion = OcclusionMap.load(
+        get_data("f4a154d8be7ba9855c8292fde5e051dd/go2_sim") / "go2_mid360_occlusion.npz"
+    )
     return sim_mid360(raycaster, seed, occlusion)
 
 

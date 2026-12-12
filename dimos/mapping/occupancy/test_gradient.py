@@ -21,9 +21,15 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.utils.data import get_data
 
 
-@pytest.mark.parametrize("method", ["simple", "voronoi"])
-def test_gradient(occupancy, method) -> None:
-    expected = Image.from_file(get_data(f"gradient_{method}.png"))
+@pytest.mark.parametrize(
+    ("method", "expected_image"),
+    [
+        ("simple", "e418f2a6858c757cb72bd25772749a16/gradient_simple.png"),
+        ("voronoi", "3867c0fb5b00f8cb5e0876e5120a70d6/gradient_voronoi.png"),
+    ],
+)
+def test_gradient(occupancy, method, expected_image) -> None:
+    expected = Image.from_file(get_data(expected_image))
 
     match method:
         case "simple":

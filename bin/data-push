@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Publish a dataset to the public data bucket and print its reference.
+
+    aws sso login --profile dev      # once a day
+    bin/data-push data/my_dataset    # a folder or a single file
+    # prints <hash>/my_dataset
+
+The dataset is packed into a .tar.gz and uploaded as <hash>.tar.gz. The hash is the
+first 32 hex digits of the SHA-256 of the archive. The reference that is printed is
+what the code passes to get_data().
+
+The bucket is public. An upload cannot be replaced, and only an admin can delete it.
+Do not push private data.
+
+  --rewrite        replace the references to older versions of the dataset in tracked files
+
+Stdlib only, so it runs on a bare `python3` like the other bin/ scripts. It calls the
+`aws` CLI with the `dev` profile, unless AWS_PROFILE or AWS_ACCESS_KEY_ID is set.
+"""
+
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+# get_data downloads from this bucket, see DATA_URL in dimos/utils/data.py.
+BUCKET = "dimos-data"
+REGION = "us-east-2"
+BUCKET_URL = f"https://{BUCKET}.s3.{REGION}.amazonaws.com"
+TIMEOUT = 60  # seconds without a byte, not the length of a transfer
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        while chunk := file.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def size_in_bucket(sha256: str) -> int | None:
+    """The size of the published archive, as the public sees it. None if it is not there."""
+    request = urllib.request.Request(f"{BUCKET_URL}/{sha256[:32]}.tar.gz", method="HEAD")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return int(response.headers["Content-Length"])
+    except urllib.error.HTTPError as error:
+        if error.code in (403, 404):  # the public cannot list, so a missing key is a 403
+            return None
+        raise
+
+
+def upload(archive: Path, name: str, sha256: str) -> None:
+    log(f"{name}: uploading {archive.stat().st_size:,} bytes")
+    env = dict(os.environ)
+    if "AWS_ACCESS_KEY_ID" not in env:
+        env.setdefault("AWS_PROFILE", "dev")
+    command = ["aws", "s3", "cp", str(archive), f"s3://{BUCKET}/{sha256[:32]}.tar.gz"]
+    # The bucket policy denies an upload without --no-overwrite.
+    command += ["--no-overwrite", "--region", REGION, "--content-type", "application/gzip"]
+    command += ["--metadata", json.dumps({"name": name, "sha256": sha256})]
+    if subprocess.run(command, env=env, stdout=sys.stderr).returncode:
+        raise SystemExit(
+            f"{name}: the upload failed. Run `aws sso login --profile dev` if the session expired."
+        )
+
+
+def check_name(name: str) -> None:
+    """Refuse a name that the tools which look for references in files would cut short."""
+    if not re.fullmatch(r"[\w.-]+", name, re.ASCII):
+        raise SystemExit(
+            f"'{name}': the name of a dataset may only have letters, digits, '_', '.' and '-'."
+        )
+
+
+def refuse_pending_wal(source: Path) -> None:
+    """Refuse a SQLite database whose last writes are still in its -wal file."""
+    for wal in [Path(f"{source}-wal"), *source.rglob("*-wal")]:
+        if wal.is_file() and wal.stat().st_size:
+            database = str(wal).removesuffix("-wal")
+            raise SystemExit(
+                f"{wal} is not empty, so {database} is incomplete without it. "
+                "Fold it into the database first:\n"
+                f"  sqlite3 {database} 'PRAGMA wal_checkpoint(TRUNCATE)'"
+            )
+
+
+def pack(source: Path, archive: Path) -> None:
+    """Write a .tar.gz with one top-level entry. The same tree gives the same bytes."""
+
+    def normalize(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        # get_data unpacks with this filter, and an upload cannot be taken back. So what the
+        # filter refuses, such as a link to an absolute path, is refused here.
+        try:
+            tarfile.data_filter(info, str(archive.parent))
+        except tarfile.FilterError as error:
+            raise SystemExit(f"{source.name}: get_data cannot unpack this. {error}") from None
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        info.mtime = 0
+        info.mode = 0o755 if info.isdir() or info.mode & 0o100 else 0o644
+        return info
+
+    # tarfile's own "w:gz" mode would put the archive's file name and the time in the header.
+    with (
+        open(archive, "wb") as raw,
+        gzip.GzipFile(filename="", mode="wb", compresslevel=6, fileobj=raw, mtime=0) as zipped,
+        tarfile.open(mode="w", fileobj=zipped) as tar,
+    ):
+        tar.add(source, arcname=source.name, filter=normalize)  # add() sorts a folder's entries
+
+
+def push_dataset(source: Path) -> tuple[str, str, int]:
+    source = source.resolve()
+    check_name(source.name)
+    refuse_pending_wal(source)
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / f"{source.name}.tar.gz"
+        log(f"{source.name}: packing")
+        pack(source, archive)
+        sha256, size = sha256_of(archive), archive.stat().st_size
+        if size_in_bucket(sha256) is None:
+            upload(archive, source.name, sha256)
+    return source.name, sha256, size
+
+
+def report_older_references(name: str, reference: str, rewrite: bool) -> None:
+    """List the tracked files that name another version of the dataset, or rewrite them."""
+    new = reference.encode()
+    # The lookahead keeps `foo` from matching in `<hash>/foo.db` and `<hash>/foo_2`.
+    pattern = re.compile(rb"(?<![0-9a-f])[0-9a-f]{32}/" + re.escape(name.encode()) + rb"(?![\w.-])")
+    listed = subprocess.run(
+        ["git", "grep", "-lIzE", "[0-9a-f]{32}/"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    stale = []
+    for file in filter(None, listed.stdout.split("\0")):
+        content = (REPO_ROOT / file).read_bytes()
+        if set(pattern.findall(content)) - {new}:
+            stale.append(file)
+            if rewrite:
+                (REPO_ROOT / file).write_bytes(pattern.sub(new, content))
+    if stale and rewrite:
+        log(f"Rewrote the references to older versions of {name} in:")
+    elif stale:
+        log(f"These files name an older version of {name}. --rewrite replaces it:")
+    for file in stale:
+        log(f"  {file}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("paths", nargs="+", type=Path, metavar="path")
+    parser.add_argument("--rewrite", action="store_true")
+    args = parser.parse_args()
+
+    for path in args.paths:
+        name, sha256, size = push_dataset(path)
+        # `aws s3 cp --no-overwrite` exits with 0 when it skips a key that exists, and an
+        # upload is only useful if the public can read it. So ask the bucket.
+        published = size_in_bucket(sha256)
+        if published != size:
+            raise SystemExit(
+                f"{name}: {BUCKET_URL}/{sha256[:32]}.tar.gz has {published} bytes, expected {size}"
+            )
+        reference = f"{sha256[:32]}/{name}"
+        log(f"{name}: SHA-256 {sha256}")  # a Nix flake or a Dockerfile pins all 64 digits
+        print(reference, flush=True)
+        report_older_references(name, reference, args.rewrite)
+
+
+if __name__ == "__main__":
+    main()

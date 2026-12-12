@@ -31,7 +31,9 @@ UPRIGHT = np.eye(3)
 
 @pytest.fixture(scope="module")
 def pattern() -> Mid360Pattern:
-    return Mid360Pattern.load(get_data("go2_sim") / "mid360_pattern.npz")
+    return Mid360Pattern.load(
+        get_data("f4a154d8be7ba9855c8292fde5e051dd/go2_sim") / "mid360_pattern.npz"
+    )
 
 
 class Sphere:

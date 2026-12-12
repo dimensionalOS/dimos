@@ -16,7 +16,7 @@
 
 These talk to the LFS batch API directly (no `git lfs` toolchain), so when CI
 fails the diagnostic is "the LFS server returned X" rather than the looser
-"git lfs pull failed". The end-to-end smudge test lives in test_data.py.
+"git lfs pull failed".
 """
 
 import hashlib
@@ -29,10 +29,10 @@ import requests
 
 LFS_URL = "https://lfs.dimensionalos.com/dimensionalOS/dimos"
 
-# Known fixture: cafe.jpg.tar.gz pointer in dev. SHA + size match the LFS
-# pointer file at data/.lfs/cafe.jpg.tar.gz.
-KNOWN_OID = "b8cf30439b41033ccb04b09b9fc8388d18fb544d55b85c155dbf85700b9e7603"
-KNOWN_SIZE = 136165
+# Known fixture: a robot mesh. SHA + size match the LFS pointer file at
+# dimos/robot/deeprobotics/m20/assets/meshes/fr_hipx.usdc.
+KNOWN_OID = "1e12308f38e748b701608dc3ca2896975488df5b234bd1b1fbb59124251ee628"
+KNOWN_SIZE = 382077
 
 
 def _batch(operation: str, oid: str, size: int, *, auth=None):
@@ -87,15 +87,17 @@ def test_known_object_roundtrip():
     assert len(body) == KNOWN_SIZE
 
 
-def test_the_rust_flake_fetches_the_current_usd_fixtures():
-    """native/rust/flake.nix names the USD fixture archive by its LFS object, since a nix build there can't see data/.lfs."""
+def test_rust_and_python_read_the_same_usd_fixtures():
+    """The Rust flake, the Rust test helpers and the Python golden test each name the fixture archive.
+
+    native/rust/flake.nix holds all 64 digits of its SHA-256, the others the first 32.
+    """
     root = Path(__file__).parents[2]
-    archive = (root / "data/.lfs/dimos_module_usd_fixtures.tar.gz").read_bytes()
-    if archive.startswith(b"version https://git-lfs"):
-        pointer = archive.decode()
-        oid = re.search(r"oid sha256:(\w+)", pointer).group(1)
-        size = int(re.search(r"size (\d+)", pointer).group(1))
-    else:
-        oid, size = hashlib.sha256(archive).hexdigest(), len(archive)
     flake = (root / "native/rust/flake.nix").read_text()
-    assert f'oid = "{oid}"; size = {size};' in flake
+    reference_hash = re.search(r'sha256 = "([0-9a-f]{64})";', flake).group(1)[:32]
+    helpers = sorted((root / "native/rust").glob("*/tests/common/fixtures.rs"))
+    assert len(helpers) == 3
+    for helper in helpers:
+        assert f'const HASH: &str = "{reference_hash}";' in helper.read_text()
+    golden = (root / "dimos/hardware/test_usd_hardware_golden.py").read_text()
+    assert f'"{reference_hash}/dimos_module_usd_fixtures/' in golden

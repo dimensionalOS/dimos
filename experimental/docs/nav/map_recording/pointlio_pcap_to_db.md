@@ -14,7 +14,7 @@
 ### Pcap to DB
 
 ```bash
-PCAP_EXAMPLE="mid360_shake_stairs/mid360_shake_stairs.pcap"
+PCAP_EXAMPLE="d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap"
 DB="mem2.db"
 
 python -m dimos.hardware.sensors.lidar.pointlio.scripts.pcap_to_db \

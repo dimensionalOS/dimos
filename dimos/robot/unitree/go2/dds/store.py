@@ -16,14 +16,14 @@
 
     from dimos.robot.unitree.go2.dds.store import Go2McapStore
 
-    store = Go2McapStore(path="go2_china_office_indoor.mcap")
+    store = Go2McapStore(path="569b8401f15745ef68663dc3ac5fba0d/go2_china_office_indoor.mcap")
     print(store.list_streams())
     for obs in store.streams.lidar.limit(5):
         print(obs.ts, obs.data)         # obs.data is a dimos PointCloud2
 
 Thin Go2 wiring over the generic :class:`dimos.memory.store.mcap.McapStore`:
 supplies the Go2 codec set and stream-name map, and resolves the path through
-the repo data dir / LFS.
+the data directory, or a data reference.
 """
 
 from __future__ import annotations

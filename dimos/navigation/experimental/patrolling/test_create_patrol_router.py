@@ -34,7 +34,7 @@ from dimos.utils.data import get_data
 
 @pytest.fixture
 def big_office() -> OccupancyGrid:
-    data = read_pointcloud(get_data("big_office.ply"))
+    data = read_pointcloud(get_data("7eabc682f75e1725a07df51bb009d395/big_office.ply"))
     cloud = PointCloud2.from_numpy(np.asarray(data.points), frame_id="")
     return height_cost_occupancy(cloud)
 

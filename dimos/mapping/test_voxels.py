@@ -70,7 +70,7 @@ def moment2(moment: MomentFactory) -> Go2MapperMoment:
 
 
 def test_ingest_a_few(grid: VoxelGrid) -> None:
-    data_dir = get_data("unitree_go2_office_walk2")
+    data_dir = get_data("d208cdf537ad01eed2068a4665e454ed/unitree_go2_office_walk2")
     lidar_store = LegacyPickleStore(f"{data_dir}/lidar")
 
     for i in [1, 4, 8]:
@@ -116,7 +116,7 @@ def test_roundtrip(moment1: Go2MapperMoment, voxel_size: float, expected_points:
 
 def test_roundtrip_range_preserved(grid: VoxelGrid) -> None:
     """Test that input coordinate ranges are preserved in output."""
-    data_dir = get_data("unitree_go2_office_walk2")
+    data_dir = get_data("d208cdf537ad01eed2068a4665e454ed/unitree_go2_office_walk2")
     lidar_store = LegacyPickleStore(f"{data_dir}/lidar")
 
     frame = lidar_store.find_closest_seek(1.0)

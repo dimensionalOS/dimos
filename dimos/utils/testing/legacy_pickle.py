@@ -26,7 +26,12 @@ from typing import Any, cast
 
 from reactivex.observable import Observable
 
-from dimos.utils.data import get_data, get_generated_data_dir, writable_data_path
+from dimos.utils.data import (
+    get_data,
+    get_generated_data_dir,
+    is_reference,
+    writable_data_path,
+)
 from dimos.utils.timeseries.base import T, TimeSeriesStore
 
 
@@ -52,8 +57,8 @@ class LegacyPickleStore(TimeSeriesStore[T]):
     No index is built - iteration is lazy and memory-efficient for large datasets.
 
     Usage:
-        # Load existing recording (auto-downloads from LFS if needed)
-        store = LegacyPickleStore("unitree_go2_bigoffice/lidar")
+        # Load a published recording (downloaded on first use)
+        store = LegacyPickleStore("3a009674153f7ee1f98219af69dc7a92/unitree_go2_bigoffice/lidar")
         data = store.find_closest_seek(10.0)
 
         # Create new recording (directory created on first save)
@@ -70,7 +75,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
     def __init__(self, name: str | Path, autocast: Callable[[Any], T] | None = None) -> None:
         """
         Args:
-            name: Data directory name (e.g. "unitree_go2_bigoffice/lidar") or absolute path.
+            name: A reference with the stream folder, a name below the data directory, or an absolute path.
             autocast: Optional function to transform data after loading (for replay).
                       E.g., `Odometry.from_msg`. Saving stores frames unchanged.
         """
@@ -82,6 +87,9 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         """Get root directory, creating on first write if needed."""
         path = Path(self._name)
         if not path.is_absolute():
+            # A published dataset is not generated here, and reading it needs no checkout.
+            if not for_write and is_reference(path):
+                return get_data(self._name)
             path = get_generated_data_dir(self._name)
             if not for_write and not path.is_dir():
                 return get_data(self._name)

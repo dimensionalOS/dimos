@@ -30,9 +30,9 @@ Given that we know coordinates from which lidar frame was pulled, when relocaliz
 
 The shipped pair was built like this.
 
-Both files are available in LFS so this is only for reproducing them:
+Both files are published datasets, so this is only for reproducing them:
 
-    dimos map global recording_go2_mid360_2026-05-29_4-45pm-PST_corrected \
+    dimos map global e913ca4c640c1bfcce523d67fffbac80/recording_go2_mid360_2026-05-29_4-45pm-PST_corrected \
       --lidar fastlio_lidar --voxel 0.005 --seek 400 --export-cloud --no-gui
 
 `--seek 400` does the split: the premap is the walk after 400 s, and probes
@@ -44,8 +44,8 @@ Register the pair in `DATASETS`:
 
 ```python skip
 "go2-sf-area1": Dataset(
-    recording="recording_go2_mid360_2026-05-29_4-45pm-PST_corrected.db",
-    premap="go2_mid360_sf_office_outdoors_2026-05-29_map.db",
+    recording="e913ca4c640c1bfcce523d67fffbac80/recording_go2_mid360_2026-05-29_4-45pm-PST_corrected.db",
+    premap="83d7343f2f87bf6a13bc9be10aad4a8a/go2_mid360_sf_office_outdoors_2026-05-29_map.db",
     window=(0.0, 400.0),   # premap was built from the scans after 400 s so we use lidar frames before then
 ),
 ```

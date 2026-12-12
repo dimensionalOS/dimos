@@ -93,8 +93,8 @@ class MujocoConnection:
             raise ImportError(SIM_INSTALL_HINT) from exc
 
         # Fetch the robot data before starting the simulator subprocess.
-        get_data("mujoco_sim")
-        get_data("mujoco_menagerie")
+        get_data("4232d61e4af19dee0c0e3a8f55f2c1b4/mujoco_sim")
+        get_data("5d19265c8aefb6e80b92b803ae164f18/mujoco_menagerie")
 
         self.config = config
         self.robot_model = robot_model

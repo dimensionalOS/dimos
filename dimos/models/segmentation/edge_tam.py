@@ -104,7 +104,7 @@ def _build_model() -> "SAM2VideoPredictor":
 
     _svp.tqdm = lambda iterable, *a, **kw: iterable
 
-    ckpt_path = str(get_data("models_edgetam") / "edgetam.pt")
+    ckpt_path = str(get_data("cd452096f91415ce7ca90548a06a8735/models_edgetam") / "edgetam.pt")
 
     sd = torch.load(ckpt_path, map_location="cpu", weights_only=True)["model"]
     missing_keys, unexpected_keys = predictor.load_state_dict(sd)

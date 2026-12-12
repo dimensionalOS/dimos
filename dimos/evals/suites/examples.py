@@ -39,7 +39,9 @@ from dimos.evals.types import EvalCase, Suite
 single_lidar_frame = EvalCase(
     id="example_single_lidar_frame",
     inputs="How many points does the shown pointcloud contain? Answer with just the number.",
-    environment=Dataset("go2_short", select=(lambda s: s.streams.lidar.limit(1),)),
+    environment=Dataset(
+        "8a19846a0adf5755815fd039492c0255/go2_short", select=(lambda s: s.streams.lidar.limit(1),)
+    ),
     grade=lambda o: within(5000.0)(20834.0, first_number(o.trajectory.final_answer)),
     tags=frozenset({"example", "encoding", "pointcloud"}),
 )
@@ -54,7 +56,8 @@ ten_image_range = EvalCase(
     id="example_ten_image_range",
     inputs="Is a person visible in any of these images? Answer yes or no.",
     environment=Dataset(
-        "go2_short", select=(lambda s: s.streams.color_image.range_time(58, 61).limit(10),)
+        "8a19846a0adf5755815fd039492c0255/go2_short",
+        select=(lambda s: s.streams.color_image.range_time(58, 61).limit(10),),
     ),
     grade=lambda o: exact("yes", yes_no(o.trajectory.final_answer)),
     tags=frozenset({"example", "encoding", "image"}),

@@ -365,7 +365,7 @@ uv run mypy dimos/
 
 ## Pre-commit & Code Style
 
-Pre-commit runs on `git commit`. Includes ruff format/check, license headers, LFS checks.
+Pre-commit runs on `git commit`. Includes ruff format/check, license headers, a check that `data/` holds no tracked files.
 
 **Always activate the venv before committing:** `source .venv/bin/activate`
 
@@ -408,5 +408,5 @@ CI asserts the file is current — if it's stale, CI fails. Externally packaged 
 - Testing: `docs/development/testing.md`
 - CLI / dimos run: `docs/usage/cli.md`
 - Web (cockpit, web SDK, relay): `docs/web/index.md`
-- LFS data: `docs/development/large_file_management.md`
+- Datasets: `docs/development/large_file_management.md`
 - Agent system: `docs/capabilities/agents/`

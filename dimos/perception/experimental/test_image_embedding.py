@@ -43,7 +43,7 @@ def test_embeddings_are_unit_vectors(provider: ImageEmbeddingProvider) -> None:
 
 
 def test_text_ranks_the_matching_image(provider: ImageEmbeddingProvider) -> None:
-    cafe = provider.get_embedding(str(get_data("cafe.jpg")))
+    cafe = provider.get_embedding(str(get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg")))
     scores = {
         text: float(cafe @ provider.get_text_embedding(text))
         for text in ("a photo of a cafe", "a photo of a submarine")
@@ -55,14 +55,14 @@ def test_preprocessing_matches_transformers(provider: ImageEmbeddingProvider) ->
     # transformers takes seconds to import; keep it out of test collection.
     from transformers import CLIPImageProcessor, CLIPTokenizerFast
 
-    model_dir = get_data("models_clip")
+    model_dir = get_data("102f11bb0aa952b3cebc4491c5ed3f21/models_clip")
     with open(model_dir / "preprocessor_config.json") as f:
         reference_images = CLIPImageProcessor(**json.load(f))
     reference_tokens = CLIPTokenizerFast(tokenizer_file=str(model_dir / "tokenizer.json"))
 
     rng = np.random.default_rng(0)
     images = (
-        str(get_data("cafe.jpg")),
+        str(get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg")),
         rng.integers(0, 256, (480, 640, 3), dtype=np.uint8),
         rng.integers(0, 256, (37, 100, 3), dtype=np.uint8),
     )

@@ -50,22 +50,10 @@
           ${addMessages "$out" inputs}
         '';
 
-        # The USD test fixtures (data/.lfs/dimos_module_usd_fixtures.tar.gz), fetched by their LFS object id: this flake sees nothing outside native/rust.
+        # The USD test fixtures, from the data bucket. The first 32 digits of the archive's sha256 are its name there, and the HASH of tests/common/fixtures.rs.
         usdFixtures = let
-          object = { oid = "0ed7b0e1aa3a0d37f5f3379b3279dafc721be4da1367186a9746d4ee987079d8"; size = 21575; };
-          archive = pkgs.runCommand "dimos_module_usd_fixtures.tar.gz" {
-            nativeBuildInputs = [ pkgs.curl pkgs.jq ];
-            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-            outputHashMode = "flat";
-            outputHashAlgo = "sha256";
-            outputHash = object.oid;
-          } ''
-            href=$(curl -sfS -X POST https://lfs.dimensionalos.com/dimensionalOS/dimos/objects/batch \
-              -H 'Accept: application/vnd.git-lfs+json' -H 'Content-Type: application/vnd.git-lfs+json' \
-              -d '${builtins.toJSON { operation = "download"; transfers = [ "basic" ]; objects = [ object ]; }}' \
-              | jq -r '.objects[0].actions.download.href')
-            curl -sfSL "$href" -o $out
-          '';
+          sha256 = "0ed7b0e1aa3a0d37f5f3379b3279dafc721be4da1367186a9746d4ee987079d8";
+          archive = pkgs.fetchurl { url = "https://dimos-data.s3.us-east-2.amazonaws.com/${builtins.substring 0 32 sha256}.tar.gz"; inherit sha256; };
         in pkgs.runCommand "dimos_module_usd_fixtures" { } ''
           mkdir $out && tar -xzf ${archive} -C $out --strip-components=1
         '';
@@ -114,7 +102,7 @@
               runTests = true;
               testCrateFlags = [ "--list" ];
             };
-            # Tests run from a fresh copy of the source; the USD fixtures come from the LFS fetch above.
+            # Tests run from a fresh copy of the source; the USD fixtures come from the fetch above.
             tests = (buildOf (callWith "test")).override {
               runTests = true;
               testPreRun = "export CARGO_MANIFEST_DIR=$PWD DIMOS_MODULE_FIXTURES=${usdFixtures}";

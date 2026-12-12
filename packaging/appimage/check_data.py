@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Check the AppImage archive list, including in a pointer-only checkout."""
+"""Check the AppImage archive list against the code."""
 
 import argparse
 import csv
@@ -21,56 +21,52 @@ import re
 import sys
 
 MANIFEST = Path(__file__).with_name("data.tsv")
-ARCHIVES = MANIFEST.resolve().parents[2] / "data" / ".lfs"
-
-
-def archive_size(path: Path, *, require_payload: bool) -> int:
-    with path.open("rb") as stream:
-        header = stream.read(256)
-    if header.startswith(b"\x1f\x8b"):
-        return path.stat().st_size
-    pointer = re.fullmatch(
-        rb"version https://git-lfs.github.com/spec/v1\noid sha256:[0-9a-f]{64}\nsize (\d+)\n",
-        header,
-    )
-    if pointer is None:
-        raise ValueError(f"Expected a gzip archive or Git LFS pointer in {path}")
-    if require_payload:
-        raise ValueError(f"Fetch the Git LFS payload for {path}")
-    return int(pointer[1])
+CODE = MANIFEST.resolve().parents[2] / "dimos"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--build-inputs", action="store_true", help="print reviewed archive paths for packaging"
+        "--build-inputs",
+        action="store_true",
+        help="print the SHA-256 of each reviewed archive for packaging",
     )
     args = parser.parse_args()
-    paths: dict[str, Path] = {}
-    total = 0
+    code = "".join(path.read_text(encoding="utf-8") for path in CODE.rglob("*.py"))
+    archives: dict[str, str] = {}
     with MANIFEST.open(newline="", encoding="utf-8") as stream:
         for row in csv.DictReader(stream, delimiter="\t"):
             if not all(
                 row.get(key)
-                for key in ("archive", "owner_area", "licence", "reviewed_by", "use_and_evidence")
+                for key in (
+                    "archive",
+                    "sha256",
+                    "owner_area",
+                    "licence",
+                    "reviewed_by",
+                    "use_and_evidence",
+                )
             ):
-                raise ValueError(f"Missing manifest field at row {len(paths) + 2}")
-            name = row["archive"]
-            if not re.fullmatch(r"[\w.-]+", name) or name in paths:
+                raise ValueError(f"Missing manifest field at row {len(archives) + 2}")
+            name, sha256 = row["archive"], row["sha256"]
+            if not re.fullmatch(r"[\w.-]+", name) or name in archives:
                 raise ValueError(f"Invalid or duplicate archive name: {name!r}")
+            if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+                raise ValueError(f"Invalid SHA-256 for {name}: {sha256!r}")
+            # The image holds this version of the archive, so the code has to ask for it.
+            # The first 32 digits are the hash in a reference, as in "<hash>/<name>".
+            if sha256[:32] not in code:
+                raise ValueError(f"No Python file below {CODE} names {sha256[:32]}/{name}")
             if args.build_inputs and (
                 row["reviewed_by"] == "pending" or "NOASSERTION" in row["licence"]
             ):
                 raise ValueError(f"Owner or licence review pending for {name}")
-            path = ARCHIVES / f"{name}.tar.gz"
-            total += archive_size(path, require_payload=args.build_inputs)
-            paths[name] = path
-    if not paths:
+            archives[name] = sha256
+    if not archives:
         raise ValueError(f"No archives in {MANIFEST}")
-    summary = f"{len(paths)} archives, {total:,} bytes ({total / 1_000_000:.2f} MB) compressed"
     if args.build_inputs:
-        print(*paths.values(), sep="\n")
-    print(summary, file=sys.stderr if args.build_inputs else sys.stdout)
+        print(*archives.values(), sep="\n")
+    print(f"{len(archives)} archives", file=sys.stderr if args.build_inputs else sys.stdout)
 
 
 if __name__ == "__main__":

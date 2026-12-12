@@ -22,7 +22,7 @@ packet can't be decoded on its own (unlike the single-frame jpeg
     from dimos.robot.unitree.go2.dds.store import Go2McapStore
     from dimos.robot.unitree.go2.dds.video import H264Decoder
 
-    store = Go2McapStore(path="go2_dds_stairs.mcap")
+    store = Go2McapStore(path="8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap")
     for obs in store.streams.color_image_h264.transform(H264Decoder()):
         obs.data  # a BGR dimos Image (1280x720)
 

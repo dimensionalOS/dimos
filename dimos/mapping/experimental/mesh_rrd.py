@@ -36,7 +36,10 @@ from dimos.utils.executable import find_executable
 
 
 def main(
-    dataset: str = typer.Argument("mid360_athens_stairs", help="recording name in data/ or a .db"),
+    dataset: str = typer.Argument(
+        "84f62447cdfa6cfd451a441dbc39ceb6/mid360_athens_stairs",
+        help="a recording reference without .db, or a .db path",
+    ),
     out: str | None = typer.Option(None, "--out", help=".rrd to write; without it a viewer opens"),
     live: bool = typer.Option(
         True, "--live/--no-live", help="open a viewer as well as writing --out"

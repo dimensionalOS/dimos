@@ -89,7 +89,9 @@ class OnnxGo2Policy:
 
     @classmethod
     def load(cls) -> OnnxGo2Policy:
-        return cls(get_data("go2_sim") / "go2_policy" / "policy.onnx")
+        return cls(
+            get_data("f4a154d8be7ba9855c8292fde5e051dd/go2_sim") / "go2_policy" / "policy.onnx"
+        )
 
     def reset(self) -> None:
         self._last_action = np.zeros(len(self.joint_names))

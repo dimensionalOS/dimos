@@ -23,10 +23,10 @@ from dimos.utils.data import LfsPath
 pytestmark = pytest.mark.self_hosted
 
 SCENES = [
-    "xarm6/scene.xml",
-    "xarm7/scene.xml",
-    "xarm_grasp_sim/scene.xml",
-    "robosuite/lift/scene.xml",
+    "b02fd4d287dac0382ab0e170f55dcd55/xarm6/scene.xml",
+    "a0b71cd27fee10127f52010b54628c55/xarm7/scene.xml",
+    "3df2ec2eb76c1e5c91e6473aea6ee616/xarm_grasp_sim/scene.xml",
+    "998a31316ebc2aff5501f771a30daccf/robosuite/lift/scene.xml",
 ]
 
 
@@ -44,7 +44,13 @@ def test_arm_gravity_compensation_is_force_limited(scene: str) -> None:
         np.testing.assert_allclose(model.jnt_actfrcrange[joint], model.actuator_forcerange[a])
 
 
-@pytest.mark.parametrize("scene", ["xarm6/scene.xml", "xarm7/scene.xml"])
+@pytest.mark.parametrize(
+    "scene",
+    [
+        "b02fd4d287dac0382ab0e170f55dcd55/xarm6/scene.xml",
+        "a0b71cd27fee10127f52010b54628c55/xarm7/scene.xml",
+    ],
+)
 def test_shapes_stay_on_the_table(scene: str) -> None:
     model = mujoco.MjModel.from_xml_path(str(LfsPath(scene)))
     data = mujoco.MjData(model)

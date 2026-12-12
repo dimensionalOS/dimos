@@ -24,7 +24,7 @@ the per-frame pose (Transform3D) and the accumulated trajectory (nav_msgs/Path):
 Standalone — not wired into the dimos CLI:
 
     uv run python -m dimos.robot.unitree.go2.dds.cli.render \
-        go2_china_office_indoor.mcap --seconds 120
+        569b8401f15745ef68663dc3ac5fba0d/go2_china_office_indoor.mcap --seconds 120
 """
 
 from __future__ import annotations

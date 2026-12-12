@@ -56,7 +56,7 @@ logger = setup_logger()
 
 
 class ReplayModuleConfig(ModuleConfig):
-    # A recording path, a dataset name (data/, LFS), or a directory: its newest recording.
+    # A recording path, a data reference or name, or a directory: its newest recording.
     dataset: str = ""
     topics: str = "*"
     speed: float = 1.0
@@ -74,12 +74,12 @@ class ReplayModuleConfig(ModuleConfig):
 
 
 def dataset_path(name: str, *, explicit: bool = True) -> str:
-    """``--replay-db`` as a file path: a path, or a bare dataset name resolved like
-    ``--replay`` does (cwd, data/, then LFS via ``get_data``).
+    """``--replay-db`` as a file path: a path, or a dataset reference or name resolved like
+    ``--replay`` does (cwd, then ``get_data``).
 
-    A bare name is only resolved when the user passed it (*explicit*), so importing the
-    blueprint with the config default (registry, tests) never opens a database or pulls
-    from LFS.
+    A reference or name is only resolved when the user passed it (*explicit*), so importing
+    the blueprint with the config default (registry, tests) never opens a database or
+    downloads one.
     """
     if not explicit and not Path(name).is_file():
         return ""

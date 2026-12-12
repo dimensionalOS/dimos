@@ -23,7 +23,9 @@ from dimos.utils.data import get_data
 
 
 def test_smooth_occupied(occupancy) -> None:
-    expected = cv2.imread(get_data("smooth_occupied.png"), cv2.IMREAD_COLOR)
+    expected = cv2.imread(
+        get_data("44c8988b8a7d954ee26a0a5f195b961c/smooth_occupied.png"), cv2.IMREAD_COLOR
+    )
 
     result = visualize_occupancy_grid(smooth_occupied(occupancy), "rainbow")
 
@@ -31,7 +33,9 @@ def test_smooth_occupied(occupancy) -> None:
 
 
 def test_overlay_occupied(occupancy) -> None:
-    expected = cv2.imread(get_data("overlay_occupied.png"), cv2.IMREAD_COLOR)
+    expected = cv2.imread(
+        get_data("0b55bcf7a2a7a5cbdfdfe8c6a75c53ff/overlay_occupied.png"), cv2.IMREAD_COLOR
+    )
     overlay = occupancy.copy()
     overlay.grid[50:100, 50:100] = 100
 

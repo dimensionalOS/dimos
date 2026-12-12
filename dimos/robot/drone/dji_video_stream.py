@@ -195,7 +195,7 @@ class FakeDJIVideoStream(DJIDroneVideoStream):
         from dimos.utils.data import get_data
 
         # Ensure data is available
-        get_data("drone")
+        get_data("dd73f988eee8fd7b99d6c0bf6a905c2f/drone")
 
     def start(self) -> bool:
         """Start replay of recorded video."""
@@ -222,7 +222,7 @@ class FakeDJIVideoStream(DJIDroneVideoStream):
             return img
 
         logger.info("Creating video replay stream")
-        video_store: Any = LegacyPickleStore("drone/video")
+        video_store: Any = LegacyPickleStore("dd73f988eee8fd7b99d6c0bf6a905c2f/drone/video")
         stream: Observable[Image] = video_store.stream().pipe(ops.map(_fix_format))
         return stream
 

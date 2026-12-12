@@ -29,7 +29,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
-REPLAY_DB = os.environ.get("DIMOS_BENCH_REPLAY_DB", "go2_short")
+REPLAY_DB = os.environ.get("DIMOS_BENCH_REPLAY_DB", "8a19846a0adf5755815fd039492c0255/go2_short")
 RUN_TIMEOUT = 420.0  # spawn -> exit deadline, inside the test timeout
 # GO2Connection source streams. camera_info is deliberately absent: it is
 # published by a 1 Hz forever-loop thread, so it never quiesces.
@@ -205,7 +205,7 @@ def test_go2_replay_realtime_load() -> None:
     """Run `dimos --replay run unitree-go2 --go2connection.replay-exit=true` to completion."""
     from dimos.memory.cli.dataset import resolve_db_path
 
-    db_path = str(resolve_db_path(REPLAY_DB))  # LFS pull/extract on miss
+    db_path = str(resolve_db_path(REPLAY_DB))  # downloaded on first use
     expected = _expected_counts(db_path)
     assert all(count > 0 for count in expected.values()), f"empty recording: {expected}"
     floors = {name: int(expected[name] * fraction) for name, fraction in FLOOR_FRACTION.items()}

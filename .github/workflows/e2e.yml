@@ -54,8 +54,7 @@ jobs:
       - name: Fetch DimSim LFS assets only
         # The checkout above doesn't fetch LFS, so the dimsim scene/embodiment
         # glbs are pointer stubs and the browser sim fails to load them. Pull
-        # ONLY misc/DimSim assets — a full `lfs: true` would also drag in main's
-        # multi-GB data/.lfs/* objects (some missing on the server → 404).
+        # ONLY misc/DimSim assets: the job needs no other LFS file.
         # persist-credentials is false above, so supply the token for this pull.
         run: |
           git config --local http.https://github.com/.extraheader \
@@ -172,6 +171,8 @@ jobs:
     env:
       # See self-hosted-large-tests above.
       PYTHONFAULTHANDLER: "1"
+      # The hash of the go2_short.db dataset that the replay reads, as in the code's reference.
+      GO2_SHORT_HASH: 8a19846a0adf5755815fd039492c0255
     permissions:
       contents: read  # For checkout
 
@@ -208,10 +209,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y portaudio19-dev libegl1
-      - name: Fetch the go2_short replay dataset
-        run: git lfs pull --include="data/.lfs/go2_short.db.tar.gz" --exclude=""
+      - name: Cache the go2_short replay dataset
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/dimos/data/${{ env.GO2_SHORT_HASH }}
+          key: dimos-data-${{ env.GO2_SHORT_HASH }}
       - name: Install dependencies
         run: uv sync --group tests --group browser-tests --frozen
+      # Up front: the first test would otherwise download it inside its timeout.
+      - name: Fetch the go2_short replay dataset
+        run: uv run python -c "from dimos.utils.data import get_data; get_data('$GO2_SHORT_HASH/go2_short.db')"
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install --with-deps chromium firefox
       - name: Cockpit + SDK browser e2e

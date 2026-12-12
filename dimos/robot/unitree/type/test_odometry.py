@@ -24,12 +24,22 @@ _EXPECTED_TOTAL_RAD = -4.05212
 
 def test_dataset_size() -> None:
     """Ensure the replay contains the expected number of messages."""
-    assert sum(1 for _ in SensorReplay(name="raw_odometry_rotate_walk").iterate()) == 179
+    assert (
+        sum(
+            1
+            for _ in SensorReplay(
+                name="396345f0cd7a94bb9d85540d4bbce01b/raw_odometry_rotate_walk"
+            ).iterate()
+        )
+        == 179
+    )
 
 
 def test_odometry_conversion_and_count() -> None:
     """Each replay entry converts to :class:`Odometry` and count is correct."""
-    for raw in SensorReplay(name="raw_odometry_rotate_walk").iterate():
+    for raw in SensorReplay(
+        name="396345f0cd7a94bb9d85540d4bbce01b/raw_odometry_rotate_walk"
+    ).iterate():
         odom = Odometry.from_msg(raw)
         assert isinstance(raw, dict)
         assert isinstance(odom, Odometry)
@@ -39,7 +49,9 @@ def test_total_rotation_travel_iterate() -> None:
     total_rad = 0.0
     prev_yaw: float | None = None
 
-    for odom in SensorReplay(name="raw_odometry_rotate_walk", autocast=Odometry.from_msg).iterate():
+    for odom in SensorReplay(
+        name="396345f0cd7a94bb9d85540d4bbce01b/raw_odometry_rotate_walk", autocast=Odometry.from_msg
+    ).iterate():
         yaw = odom.orientation.radians.z
         if prev_yaw is not None:
             diff = yaw - prev_yaw

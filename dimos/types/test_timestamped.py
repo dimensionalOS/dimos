@@ -291,8 +291,8 @@ def test_time_window_collection() -> None:
 def test_timestamp_alignment(test_scheduler) -> None:
     speed = 5.0
 
-    # ensure that lfs package is downloaded
-    get_data("unitree_office_walk")
+    # ensure that the dataset is downloaded
+    get_data("bee487130eb662bca73c7d84f14eaea0/unitree_office_walk")
 
     raw_frames = []
 
@@ -304,7 +304,8 @@ def test_timestamp_alignment(test_scheduler) -> None:
     # sensor reply of raw video frames
     video_raw = (
         LegacyPickleStore(
-            "unitree_office_walk/video", autocast=lambda x: Image.from_numpy(x).to_rgb()
+            "bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/video",
+            autocast=lambda x: Image.from_numpy(x).to_rgb(),
         )
         .stream(speed)
         # Long enough for several processed frames: with only ~2, losing the last one to completion fails >= 2.
