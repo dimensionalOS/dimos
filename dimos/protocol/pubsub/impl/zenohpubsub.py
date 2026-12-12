@@ -148,6 +148,11 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
         self._subscriber_lock = threading.Lock()
         self._stopped = False
 
+    def start(self) -> None:
+        super().start()
+        with self._subscriber_lock:
+            self._stopped = False
+
     def _get_publisher(self, key_expr: str, qos: ZenohQoS | None) -> zenoh.Publisher:
         """Get or declare the cached publisher for a key expression.
 

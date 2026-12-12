@@ -261,13 +261,21 @@ class TestZenohPubSubBase:
         topic = Topic("dimos/test/no_sub")
         pubsub.publish(topic, b"orphan message")  # should not raise
 
-    def test_stop_cleans_up_publishers_and_subscribers(self, pubsub) -> None:
+    def test_stop_cleans_up_publishers_and_subscribers(self, pubsub, retry_until) -> None:
         topic = Topic("dimos/test/cleanup")
         pubsub.subscribe(topic, lambda msg, t: None)
         pubsub.publish(topic, b"test")
         pubsub.stop()
         assert len(pubsub._publishers) == 0
         assert len(pubsub._subscribers) == 0
+
+        pubsub.start()
+        direct = threading.Event()
+        all_topics = threading.Event()
+        pubsub.subscribe(topic, lambda msg, t: direct.set())
+        pubsub.subscribe_all(lambda msg, t: all_topics.set())
+        retry_until(direct, lambda: pubsub.publish(topic, b"restarted"))
+        retry_until(all_topics, lambda: pubsub.publish(topic, b"restarted"))
 
     def test_stop_waits_for_in_flight_publish(self, pubsub) -> None:
         topic = Topic("dimos/test/stop_during_publish")
