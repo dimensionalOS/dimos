@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import json
 import os
 import signal
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint
-    from dimos.core.coordination.module_coordinator import ModuleCoordinator
+    from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
     from dimos.core.module import ModuleBase
 
 logger = setup_logger()
@@ -165,6 +165,8 @@ def run_coordinator(
     module_rpc_namespace: str | None = None,
     remote_module_refs: Mapping[tuple[str, str], tuple[type[ModuleBase] | frozenset[str], str]]
     | None = None,
+    remote_modules: Sequence[ModuleDescriptor] = (),
+    before_system_modules: Callable[[], None] | None = None,
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
 ) -> None:
@@ -184,6 +186,8 @@ def run_coordinator(
         reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
         module_rpc_namespace=module_rpc_namespace,
         remote_module_refs=remote_module_refs,
+        remote_modules=remote_modules,
+        before_system_modules=before_system_modules,
     )
     try:
         if not coordinator.health_check():

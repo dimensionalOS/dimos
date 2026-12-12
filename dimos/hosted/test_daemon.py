@@ -24,9 +24,10 @@ import psutil
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.core.module import Module, ModuleConfig
 from dimos.hosted.config import HostConfig
-from dimos.hosted.daemon import HostDaemon, _run_fragment, _terminate
+from dimos.hosted.daemon import HostDaemon, _other_hosts_wired, _run_fragment, _terminate
 from dimos.hosted.fragment import (
     HostFragment,
     PythonFragmentPayload,
@@ -338,6 +339,8 @@ def test_run_fragment_runs_the_payload_through_run_coordinator(
         == f"runs/{fragment.run_id}/hosts/host-1/modules"
     )
     assert run.call_args.kwargs["remote_module_refs"] == {}
+    assert run.call_args.kwargs["remote_modules"] == ()
+    assert run.call_args.kwargs["before_system_modules"] is None
     run.call_args.kwargs["on_ready"](None)
     ready.send.assert_called_once_with((True, None))
     ready.close.assert_called_once_with()
@@ -369,6 +372,13 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
 ) -> None:
     blueprint = RemoteConsumer.blueprint()
     rpc_name = "runs/run-1/hosts/host-a/modules/remoteprovider"
+    remote_provider = ModuleDescriptor(
+        class_name="RemoteProvider",
+        qualified_path=f"{__name__}.RemoteProvider",
+        rpc_names=list(RemoteProvider.rpcs),
+        rpc_name=rpc_name,
+        instance_name="remoteprovider",
+    )
     fragment = HostFragment.create(
         run_id="run-1",
         host_id="host-b",
@@ -385,6 +395,7 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
                     rpc_name=rpc_name,
                 ),
             ),
+            remote_modules=(remote_provider,),
         ),
     )
     run = mocker.patch("dimos.hosted.daemon.run_coordinator")
@@ -392,6 +403,7 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
 
     _run_fragment(fragment, tmp_path, mocker.MagicMock())
 
+    assert run.call_args.kwargs["remote_modules"] == (remote_provider,)
     assert [a.module for a in run.call_args.args[0].blueprints] == [RemoteConsumer]
     assert run.call_args.kwargs["remote_module_refs"] == {
         ("remoteconsumer", "provider"): (frozenset(RemoteProvider.rpcs), rpc_name),
@@ -658,3 +670,18 @@ def test_a_shutdown_during_a_start_in_flight_is_prompt_and_leaves_no_fragment(
     assert outcome["status"].state == "absent"
     root.stop()
     pool.close_all()
+
+
+def test_a_fragment_starts_its_discovery_only_once_the_other_host_is_wired() -> None:
+    wired: list[str] = []
+    with (
+        _other_hosts_wired("run-wired", "host-a", ("host-b",)) as host_a_barrier,
+        _other_hosts_wired("run-wired", "host-b", ("host-a",)) as host_b_barrier,
+    ):
+        assert host_a_barrier is not None and host_b_barrier is not None
+        host_a = threading.Thread(target=lambda: (host_a_barrier(), wired.append("host-a passed")))
+        host_a.start()
+        wired.append("host-b wired")
+        host_b_barrier()
+        host_a.join()
+    assert wired == ["host-b wired", "host-a passed"]
