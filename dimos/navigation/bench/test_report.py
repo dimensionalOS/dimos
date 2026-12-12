@@ -23,7 +23,9 @@ from pathlib import Path
 import shlex
 
 import pytest
+import typer
 
+from dimos.navigation.bench.cli import run_dirs
 from dimos.navigation.bench.ground_truth import Difficulty
 from dimos.navigation.bench.report import (
     CURVE_PX,
@@ -328,6 +330,9 @@ def test_one_report_covers_every_suite_run_under_the_directory(tmp_path: Path) -
     assert "<h3>Success against door width</h3>" in page
     assert "<h3>Success against leg width</h3>" in page
     assert page.count("<summary>Episodes") == 2 and page.count("<script>") == 1
+    assert run_dirs([str(tmp_path / "*")]) == [tmp_path / "door_width", tmp_path / "leg_width"]
+    with pytest.raises(typer.BadParameter, match="no run directory matches"):
+        run_dirs([str(tmp_path / "door*"), str(tmp_path / "*.json")])
 
 
 def test_a_case_run_again_keeps_the_attempt_that_started_last(tmp_path: Path) -> None:
