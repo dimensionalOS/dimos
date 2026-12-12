@@ -1,0 +1,1917 @@
+{
+  "schema_version": 1,
+  "scope": "Live simulation integration checks, separate from physical reserved evaluation; no real trials",
+  "date": "2026-12-12",
+  "evaluation_source_revision": "0e59ed807c308062881e0b26744eb0abd89682c1",
+  "runtime_source_revision": "0e08bb606d2eedc34fbb15ddf3faadedeece33e7",
+  "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+  "trials": [
+    {
+      "scope": "Live workers, observed poses and recorded commands; no solved contact-force grading",
+      "source_revision": "0e08bb606d2eedc34fbb15ddf3faadedeece33e7",
+      "journal": "outputs/g1-learning-loop-20261212/live-transfer-153418.jsonl",
+      "journal_sha256": "382f32663e3b6af9cb0a38f6c55f0ee99eab52807cef14153fbf7c5f6b272317",
+      "recording": "/Users/pimvandenbosch/.local/state/dimos/recordings/session_g1_sonic_20261212_153404.db",
+      "start_ts": 1797060858.9249299,
+      "end_ts": 1797060906.217046,
+      "execution": {
+        "execution_id": "037c7c29328741b89dc705d2350f402f",
+        "state": "completed",
+        "phase": "done",
+        "reason": "Reference program finished; physical success requires task observations",
+        "elapsed_s": 47.0887044579722,
+        "frame_id": "main/odom",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "opening": 1.0,
+        "physical_success": null
+      },
+      "final_position_error_m": [
+        0.009425326103013054,
+        -0.001039432366906623,
+        4.857326096896486e-09
+      ],
+      "final_angle_error_rad": 0.0034810493300397967,
+      "minimum_sampled_pelvis_z_m": 0.7604620446236883,
+      "final_tote_velocity": [
+        1.705854600582215e-10,
+        -2.8212666027955577e-10,
+        3.130908404805037e-08,
+        9.382511727751763e-07,
+        5.673075689611951e-07,
+        -1.60289939562279e-15
+      ],
+      "contact_grade": null,
+      "streams": {
+        "camera_info": {
+          "samples": 471,
+          "average_hz": 9.968162020593631,
+          "max_gap_s": 0.10400128364562988
+        },
+        "color_image": {
+          "samples": 471,
+          "average_hz": 9.968162020593631,
+          "max_gap_s": 0.10400128364562988
+        },
+        "estimated_odom": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "head_pose": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "joint_state": {
+          "samples": 14439,
+          "average_hz": 305.2940145367421,
+          "max_gap_s": 0.04600071907043457
+        },
+        "left_cartesian_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "left_dex1_position_command": {
+          "samples": 2357,
+          "average_hz": 49.97860094484517,
+          "max_gap_s": 0.044229984283447266
+        },
+        "left_gripper_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "left_joint_state": {
+          "samples": 2246,
+          "average_hz": 47.49321277484929,
+          "max_gap_s": 0.04174041748046875
+        },
+        "left_motor_state": {
+          "samples": 2246,
+          "average_hz": 47.49321277484929,
+          "max_gap_s": 0.04174041748046875
+        },
+        "left_wrist_camera_info": {
+          "samples": 471,
+          "average_hz": 9.968162020593631,
+          "max_gap_s": 0.10400128364562988
+        },
+        "left_wrist_image": {
+          "samples": 471,
+          "average_hz": 9.968162020593631,
+          "max_gap_s": 0.10400128364562988
+        },
+        "lio_sensor_odometry": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "motor_command": {
+          "samples": 2363,
+          "average_hz": 49.976245379807914,
+          "max_gap_s": 0.0441591739654541
+        },
+        "odom": {
+          "samples": 2325,
+          "average_hz": 49.15385538156583,
+          "max_gap_s": 0.024000883102416992
+        },
+        "policy_command_record": {
+          "samples": 2364,
+          "average_hz": 49.99740382408387,
+          "max_gap_s": 0.02881479263305664
+        },
+        "position_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "right_cartesian_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "right_dex1_position_command": {
+          "samples": 2357,
+          "average_hz": 49.9786848660696,
+          "max_gap_s": 0.04423093795776367
+        },
+        "right_gripper_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "right_joint_state": {
+          "samples": 2254,
+          "average_hz": 47.66246972885665,
+          "max_gap_s": 0.04203176498413086
+        },
+        "right_motor_state": {
+          "samples": 2254,
+          "average_hz": 47.66246972885665,
+          "max_gap_s": 0.04203176498413086
+        },
+        "right_wrist_camera_info": {
+          "samples": 471,
+          "average_hz": 9.968162020593631,
+          "max_gap_s": 0.10400128364562988
+        },
+        "right_wrist_image": {
+          "samples": 471,
+          "average_hz": 9.968162020593631,
+          "max_gap_s": 0.10400128364562988
+        },
+        "status": {
+          "samples": 1,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "support_state": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "teleop_buttons": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "tf": {
+          "samples": 91435,
+          "average_hz": 1933.5948390519309,
+          "max_gap_s": 0.024858474731445312
+        }
+      },
+      "videos": {
+        "color_image": {
+          "path": "outputs/g1-learning-loop-20261212/live-transfer-153418-color_image.mp4",
+          "sha256": "12ac686c9c83e5cd6135ee3bbaf9f6684c7c1510d8d9425430f900aa42c6efdc",
+          "encoding_fps": 10,
+          "note": "Recorded camera samples in timestamp order; see stream gaps above"
+        },
+        "left_wrist_image": {
+          "path": "outputs/g1-learning-loop-20261212/live-transfer-153418-left_wrist_image.mp4",
+          "sha256": "39acc97427a1013b01e29b32b15834f4803d690ce87243556f965efd705ac806",
+          "encoding_fps": 10,
+          "note": "Recorded camera samples in timestamp order; see stream gaps above"
+        },
+        "right_wrist_image": {
+          "path": "outputs/g1-learning-loop-20261212/live-transfer-153418-right_wrist_image.mp4",
+          "sha256": "61a70b148c3787fa258c71daaa12807e0f71e1908b2cabfd0d13dd1e1d6f6904",
+          "encoding_fps": 10,
+          "note": "Recorded camera samples in timestamp order; see stream gaps above"
+        }
+      },
+      "body_provenance": {
+        "recorded_commands": 2363,
+        "matching_hashes": 2363,
+        "metadata_without_recorded_command": 1,
+        "robot_counts": {
+          "g1": 2364
+        }
+      },
+      "root_input": "simulator_truth"
+    },
+    {
+      "scope": "Live workers, observed poses and recorded commands; no solved contact-force grading",
+      "source_revision": "0e08bb606d2eedc34fbb15ddf3faadedeece33e7",
+      "journal": "outputs/g1-learning-loop-20261212/live-transfer-153756.jsonl",
+      "journal_sha256": "692fcf54a4a5e9ac5294f303c4487972fa693f9e1b06abbaa844b80e7e6fb6ba",
+      "recording": "/Users/pimvandenbosch/.local/state/dimos/recordings/session_g1_sonic_20261212_153724.db",
+      "start_ts": 1797061076.8171012,
+      "end_ts": 1797061119.9906063,
+      "execution": {
+        "execution_id": "6f7950d998dc4052935a46dd55fe20c0",
+        "state": "completed",
+        "phase": "done",
+        "reason": "Reference program finished; physical success requires task observations",
+        "elapsed_s": 42.93953895801678,
+        "frame_id": "main/odom",
+        "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+        "opening": 1.0,
+        "physical_success": null
+      },
+      "final_position_error_m": [
+        0.009234922013907965,
+        -0.007400216335351845,
+        -6.69809097075813e-10
+      ],
+      "final_angle_error_rad": 0.017382336944453784,
+      "minimum_sampled_pelvis_z_m": 0.7580886325548785,
+      "final_tote_velocity": [
+        -2.8962483298600154e-10,
+        -9.174362832723295e-12,
+        1.7440191218648844e-07,
+        3.050813024141693e-08,
+        -9.631914571758277e-07,
+        -5.72229235460789e-16
+      ],
+      "contact_grade": null,
+      "streams": {
+        "camera_info": {
+          "samples": 431,
+          "average_hz": 9.96858582626458,
+          "max_gap_s": 0.10599827766418457
+        },
+        "color_image": {
+          "samples": 431,
+          "average_hz": 9.96858582626458,
+          "max_gap_s": 0.10599827766418457
+        },
+        "estimated_odom": {
+          "samples": 857,
+          "average_hz": 19.86838864847143,
+          "max_gap_s": 0.05399942398071289
+        },
+        "head_pose": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "joint_state": {
+          "samples": 13005,
+          "average_hz": 301.20324906608334,
+          "max_gap_s": 0.04999876022338867
+        },
+        "left_cartesian_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "left_dex1_position_command": {
+          "samples": 2153,
+          "average_hz": 50.003860518639115,
+          "max_gap_s": 0.028391122817993164
+        },
+        "left_gripper_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "left_joint_state": {
+          "samples": 2052,
+          "average_hz": 47.53433196540644,
+          "max_gap_s": 0.04153013229370117
+        },
+        "left_motor_state": {
+          "samples": 2052,
+          "average_hz": 47.53433196540644,
+          "max_gap_s": 0.04153013229370117
+        },
+        "left_wrist_camera_info": {
+          "samples": 431,
+          "average_hz": 9.96858582626458,
+          "max_gap_s": 0.10599827766418457
+        },
+        "left_wrist_image": {
+          "samples": 431,
+          "average_hz": 9.96858582626458,
+          "max_gap_s": 0.10599827766418457
+        },
+        "lio_sensor_odometry": {
+          "samples": 857,
+          "average_hz": 19.86838864847143,
+          "max_gap_s": 0.05399942398071289
+        },
+        "motor_command": {
+          "samples": 2158,
+          "average_hz": 49.97838327028266,
+          "max_gap_s": 0.04254007339477539
+        },
+        "odom": {
+          "samples": 2120,
+          "average_hz": 49.110601044534846,
+          "max_gap_s": 0.05999875068664551
+        },
+        "policy_command_record": {
+          "samples": 2158,
+          "average_hz": 49.97838327028266,
+          "max_gap_s": 0.04254007339477539
+        },
+        "position_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "right_cartesian_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "right_dex1_position_command": {
+          "samples": 2152,
+          "average_hz": 49.980702329427736,
+          "max_gap_s": 0.04268383979797363
+        },
+        "right_gripper_command": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "right_joint_state": {
+          "samples": 2053,
+          "average_hz": 47.53225764532564,
+          "max_gap_s": 0.04201698303222656
+        },
+        "right_motor_state": {
+          "samples": 2053,
+          "average_hz": 47.53225764532564,
+          "max_gap_s": 0.04201698303222656
+        },
+        "right_wrist_camera_info": {
+          "samples": 431,
+          "average_hz": 9.96858582626458,
+          "max_gap_s": 0.10599827766418457
+        },
+        "right_wrist_image": {
+          "samples": 431,
+          "average_hz": 9.96858582626458,
+          "max_gap_s": 0.10599827766418457
+        },
+        "status": {
+          "samples": 1,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "support_state": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "teleop_buttons": {
+          "samples": 0,
+          "average_hz": null,
+          "max_gap_s": null
+        },
+        "tf": {
+          "samples": 84302,
+          "average_hz": 1952.7372571922988,
+          "max_gap_s": 0.04599285125732422
+        }
+      },
+      "videos": {
+        "color_image": {
+          "path": "outputs/g1-learning-loop-20261212/live-transfer-153756-color_image.mp4",
+          "sha256": "66a4f5c6d2fe57c85595085623dd9d25cfbb96a52fadb26ba8519e616a2df5d9",
+          "encoding_fps": 10,
+          "note": "Recorded camera samples in timestamp order; see stream gaps above"
+        },
+        "left_wrist_image": {
+          "path": "outputs/g1-learning-loop-20261212/live-transfer-153756-left_wrist_image.mp4",
+          "sha256": "bdd801265519d7d4132ff76c56d61806bde50090ba022641b3d5b121d1602317",
+          "encoding_fps": 10,
+          "note": "Recorded camera samples in timestamp order; see stream gaps above"
+        },
+        "right_wrist_image": {
+          "path": "outputs/g1-learning-loop-20261212/live-transfer-153756-right_wrist_image.mp4",
+          "sha256": "6f62d48aab0635bfd0f7cbb5dc02d8f01e5b1141ad06808f5cc9cea34341d7b4",
+          "encoding_fps": 10,
+          "note": "Recorded camera samples in timestamp order; see stream gaps above"
+        }
+      },
+      "body_provenance": {
+        "recorded_commands": 2158,
+        "matching_hashes": 2158,
+        "metadata_without_recorded_command": 0,
+        "robot_counts": {
+          "g1": 2158
+        }
+      },
+      "root_input": "pointlio"
+    }
+  ],
+  "pointlio_comparison": {
+    "scope": "Point-LIO in simulation, initial truth alignment once; object pose still simulator truth",
+    "pairs": 857,
+    "unmatched_estimates": 0,
+    "maximum_capture_delta_s": 0.013999223709106445,
+    "position_error_m": {
+      "p50": 0.0038219668335883186,
+      "p95": 0.00578123818243238,
+      "max": 0.035424192272315844
+    },
+    "orientation_error_rad": {
+      "p50": 0.0006686589109129132,
+      "p95": 0.0020366869627287862,
+      "max": 0.004375787428536883
+    },
+    "aligned_pairs": 857
+  },
+  "cancellation": {
+    "execution_id": "48a53942501942829b250c1dde6a4cd8",
+    "scope": "Gateway RPC stop, not browser/headset input",
+    "start": {
+      "candidate": "tilted_transfer",
+      "object_pose": [
+        0.5805746738969861,
+        -0.1589605676331062,
+        0.7205999807540143,
+        0.001740523786218429,
+        -1.7182714433315312e-09,
+        2.8529395958088733e-09,
+        -0.9999984852873277
+      ],
+      "object_capture_time": 1797060980.3972275,
+      "destination_offset": [
+        1.959434878635765e-17,
+        -0.16,
+        0.0
+      ],
+      "frame_id": "main/odom"
+    },
+    "observations": [
+      {
+        "control_state": "control",
+        "armed": true,
+        "arming": false,
+        "reference_mode": "trajectory",
+        "dry_run": false,
+        "fault_reason": null,
+        "reason": null,
+        "tracker": "holosoma_global_mocap",
+        "inference_ms": 1.6649998724460602,
+        "pd_reparameterization": {
+          "joints": [],
+          "max_added_feedforward_nm": 0.0,
+          "max_velocity_target_change_rad_s": 0.0
+        },
+        "clip": null,
+        "frame": 0,
+        "tracking_paused": false,
+        "three_point": {
+          "calibrated": false,
+          "capture_time_s": null,
+          "pending_frames": 0,
+          "point_age_ms": {},
+          "reason": null,
+          "delivery": {
+            "scope": "since reference reset; ages use backend monotonic receipt time",
+            "received_messages": 0,
+            "ignored_old_messages": 0,
+            "invalid_poses": 0,
+            "completed_frames": 0,
+            "receipt_age_ms": {},
+            "received_capture_time_s": {},
+            "latest_pending_capture_time_s": null,
+            "latest_pending_missing": [],
+            "last_assembly_ms": 0.0,
+            "max_assembly_ms": 0.0,
+            "max_complete_gap_ms": 0.0
+          }
+        },
+        "reference_generation": null,
+        "world_reference": {
+          "frame_id": "main/odom",
+          "body_names": [
+            "left_wrist",
+            "right_wrist",
+            "torso"
+          ],
+          "positions": [
+            [
+              0.40259325080674474,
+              -0.03502348092481564,
+              1.1541268025733562
+            ],
+            [
+              0.39172107690413627,
+              -0.2860147142299768,
+              1.1484450761673728
+            ],
+            [
+              0.02307838828537354,
+              -0.1627069283534895,
+              0.8119323577300753
+            ]
+          ],
+          "orientations_wxyz": [
+            [
+              0.9354661419339593,
+              -0.005602622061909765,
+              0.35320672779648965,
+              -0.01080348834966639
+            ],
+            [
+              0.9240103110099268,
+              0.015139043276861957,
+              0.38205186556627285,
+              0.003482317235744917
+            ],
+            [
+              0.9999265029863759,
+              0.0003886559183499116,
+              -0.006431135844845802,
+              0.01027025139710109
+            ]
+          ],
+          "tracking_errors": {
+            "left_wrist": {
+              "position_m": 0.0753797136318384,
+              "orientation_rad": 0.06682185050855124
+            },
+            "right_wrist": {
+              "position_m": 0.07079271881325366,
+              "orientation_rad": 0.048415062266301184
+            },
+            "torso": {
+              "position_m": 0.018648348974390293,
+              "orientation_rad": 0.05813927962663996
+            }
+          }
+        },
+        "world_observation": {
+          "frame_id": "main/odom",
+          "pelvis_position": [
+            0.01881544235024113,
+            -0.16226149144171118,
+            0.7831746574968593
+          ],
+          "pelvis_orientation_wxyz": [
+            0.999387296122058,
+            -0.00929989792260517,
+            -0.03370293555227133,
+            0.0016298415967510767
+          ],
+          "keypoint_positions": [
+            [
+              0.01881544235024113,
+              -0.16226149144171118,
+              0.7831746574968593
+            ],
+            [
+              0.011895847937921167,
+              -0.16140715452204937,
+              0.8267991764494701
+            ],
+            [
+              -0.0048608388819276135,
+              -0.3141143879218067,
+              0.034765589913879236
+            ],
+            [
+              -0.018112263098591902,
+              0.022474299222874,
+              0.03496501836277688
+            ],
+            [
+              0.33799187619387955,
+              -0.011735680798123899,
+              1.1852144527033592
+            ],
+            [
+              0.33716524355815464,
+              -0.29952818255581926,
+              1.1914875698068488
+            ]
+          ],
+          "keypoint_orientations_wxyz": [
+            [
+              0.999387296122058,
+              -0.00929989792260517,
+              -0.03370293555227133,
+              0.0016298415967510767
+            ],
+            [
+              0.9995199417027535,
+              -0.007364698917345584,
+              -0.02958869847700374,
+              -0.005491472554616228
+            ],
+            [
+              0.9999386660281108,
+              -0.002434487142622145,
+              0.0007585740504914443,
+              -0.010777848564748371
+            ],
+            [
+              0.9979703338876768,
+              0.006665198676845883,
+              0.0019467969360931255,
+              0.0633008514034914
+            ],
+            [
+              0.9244039564878326,
+              -0.013210367433680268,
+              0.3811827967869166,
+              0.0015769767318244273
+            ],
+            [
+              0.9255673893045067,
+              -0.008750103691355949,
+              0.3784663111116223,
+              0.0034197799623710678
+            ]
+          ],
+          "root_source": "simulator_truth"
+        },
+        "tote_execution": {
+          "execution_id": "48a53942501942829b250c1dde6a4cd8",
+          "state": "running",
+          "phase": "raise",
+          "reason": null,
+          "elapsed_s": 0.5536742499098182,
+          "frame_id": "main/odom",
+          "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+          "opening": 1,
+          "physical_success": null
+        },
+        "reference_anchor": [
+          0.006347018574902594,
+          -0.0025629302507275964,
+          0.7675607407543459
+        ],
+        "torso_reference": "prescribed world-frame task target; not measured body tracking",
+        "world_trajectory": {
+          "frame_id": "main/odom",
+          "duration_s": 4,
+          "elapsed_s": 0.5399932907894254,
+          "reference_state": "advancing",
+          "tracking_errors": {
+            "left_wrist": {
+              "position_m": 0.0753797136318384,
+              "orientation_rad": 0.06682185050855124
+            },
+            "right_wrist": {
+              "position_m": 0.07079271881325366,
+              "orientation_rad": 0.048415062266301184
+            },
+            "torso": {
+              "position_m": 0.018648348974390293,
+              "orientation_rad": 0.05813927962663996
+            }
+          }
+        },
+        "command_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "command_limits": [
+          0.2,
+          0.2,
+          0.25
+        ],
+        "command_age_ms": null,
+        "fault_diagnostics": null,
+        "root_source": "simulator_truth",
+        "root_alignment_source": "simulator_truth",
+        "root_capture_age_ms": 11.75069808959961,
+        "root_innovation": null,
+        "root_orientation_capture_time_s": 1797060981.0592299,
+        "root_frame": "main/odom",
+        "root_capture_time_s": 1797060981.0592299,
+        "root_receipt_age_ms": 11.104666162282228,
+        "capabilities": {
+          "finite_tote_program": true,
+          "dense_reference": true,
+          "three_point": true,
+          "body_tracking": false,
+          "walk_while_tracking": true,
+          "world_targets": true,
+          "root_pose_fallback": false
+        }
+      },
+      {
+        "control_state": "control",
+        "armed": true,
+        "arming": false,
+        "reference_mode": "hold",
+        "dry_run": false,
+        "fault_reason": null,
+        "reason": "Holding the last sparse reference",
+        "tracker": "holosoma_global_mocap",
+        "inference_ms": 1.8880418501794338,
+        "pd_reparameterization": {
+          "joints": [],
+          "max_added_feedforward_nm": 0.0,
+          "max_velocity_target_change_rad_s": 0.0
+        },
+        "clip": null,
+        "frame": 0,
+        "tracking_paused": false,
+        "three_point": {
+          "calibrated": false,
+          "capture_time_s": null,
+          "pending_frames": 0,
+          "point_age_ms": {},
+          "reason": null,
+          "delivery": {
+            "scope": "since reference reset; ages use backend monotonic receipt time",
+            "received_messages": 0,
+            "ignored_old_messages": 0,
+            "invalid_poses": 0,
+            "completed_frames": 0,
+            "receipt_age_ms": {},
+            "received_capture_time_s": {},
+            "latest_pending_capture_time_s": null,
+            "latest_pending_missing": [],
+            "last_assembly_ms": 0.0,
+            "max_assembly_ms": 0.0,
+            "max_complete_gap_ms": 0.0
+          }
+        },
+        "reference_generation": null,
+        "world_reference": {
+          "frame_id": "main/odom",
+          "body_names": [
+            "left_wrist",
+            "right_wrist",
+            "torso"
+          ],
+          "positions": [
+            [
+              0.4031051461868131,
+              -0.03491585705391953,
+              1.1538886909811905
+            ],
+            [
+              0.39228030715404316,
+              -0.2860745603591104,
+              1.1482322394724416
+            ],
+            [
+              0.023027869629620824,
+              -0.1627009339339474,
+              0.8119977661995477
+            ]
+          ],
+          "orientations_wxyz": [
+            [
+              0.9354170310192972,
+              -0.005580672360637472,
+              0.3533388010939738,
+              -0.010748293656192032
+            ],
+            [
+              0.9240102421652838,
+              0.015068740507403998,
+              0.38205488727133186,
+              0.003473981183624959
+            ],
+            [
+              0.9999265442709036,
+              0.0003530848505556631,
+              -0.006533409257664117,
+              0.010202742621910487
+            ]
+          ],
+          "tracking_errors": {
+            "left_wrist": {
+              "position_m": 0.07579723065857397,
+              "orientation_rad": 0.06685439407221422
+            },
+            "right_wrist": {
+              "position_m": 0.07159590919447968,
+              "orientation_rad": 0.04886497474738685
+            },
+            "torso": {
+              "position_m": 0.018585733441775533,
+              "orientation_rad": 0.058218623553270295
+            }
+          }
+        },
+        "world_observation": {
+          "frame_id": "main/odom",
+          "pelvis_position": [
+            0.018875836730848444,
+            -0.16226323956339722,
+            0.7832409529245459
+          ],
+          "pelvis_orientation_wxyz": [
+            0.9993846988497215,
+            -0.00931314973566322,
+            -0.03378598921071596,
+            0.0014127562089906887
+          ],
+          "keypoint_positions": [
+            [
+              0.018875836730848444,
+              -0.16226323956339722,
+              0.7832409529245459
+            ],
+            [
+              0.011949189142860524,
+              -0.16140511469481147,
+              0.8268642781892679
+            ],
+            [
+              -0.004852469615222718,
+              -0.31411426230795225,
+              0.03476845973908094
+            ],
+            [
+              -0.01807844119778318,
+              0.02247588952651633,
+              0.034971561930274175
+            ],
+            [
+              0.3381374544471015,
+              -0.011851328314448711,
+              1.1853918133589645
+            ],
+            [
+              0.33706371675264446,
+              -0.2993296199245341,
+              1.1918373510276872
+            ]
+          ],
+          "keypoint_orientations_wxyz": [
+            [
+              0.9993846988497215,
+              -0.00931314973566322,
+              -0.03378598921071596,
+              0.0014127562089906887
+            ],
+            [
+              0.9995172076142552,
+              -0.0072971267552028795,
+              -0.029650354636020684,
+              -0.005741088231218685
+            ],
+            [
+              0.9999386110983581,
+              -0.002427441276615732,
+              0.0007563180993459511,
+              -0.01078469037421499
+            ],
+            [
+              0.9979720246470832,
+              0.0066753950938393,
+              0.0019555114039166,
+              0.06327284644531223
+            ],
+            [
+              0.9243413127937552,
+              -0.013233543858904791,
+              0.3813338067199689,
+              0.001593308541753915
+            ],
+            [
+              0.9256019371124508,
+              -0.009031877755937957,
+              0.37837474899780077,
+              0.003468215496721385
+            ]
+          ],
+          "root_source": "simulator_truth"
+        },
+        "tote_execution": {
+          "execution_id": "48a53942501942829b250c1dde6a4cd8",
+          "state": "cancelled",
+          "phase": "raise",
+          "reason": "Operator stopped motion",
+          "elapsed_s": 0.5971924168989062,
+          "frame_id": "main/odom",
+          "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+          "opening": 1,
+          "physical_success": null
+        },
+        "reference_anchor": [
+          0.006347018574902594,
+          -0.0025629302507275964,
+          0.7675607407543459
+        ],
+        "torso_reference": "prescribed world-frame task target; not measured body tracking",
+        "world_trajectory": null,
+        "command_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "command_limits": [
+          0.2,
+          0.2,
+          0.25
+        ],
+        "command_age_ms": null,
+        "fault_diagnostics": null,
+        "root_source": "simulator_truth",
+        "root_alignment_source": "simulator_truth",
+        "root_capture_age_ms": 3.0248165130615234,
+        "root_innovation": null,
+        "root_orientation_capture_time_s": 1797060981.1412303,
+        "root_frame": "main/odom",
+        "root_capture_time_s": 1797060981.1412303,
+        "root_receipt_age_ms": 5.020416807383299,
+        "capabilities": {
+          "finite_tote_program": true,
+          "dense_reference": true,
+          "three_point": true,
+          "body_tracking": false,
+          "walk_while_tracking": true,
+          "world_targets": true,
+          "root_pose_fallback": false
+        }
+      },
+      {
+        "control_state": "control",
+        "armed": true,
+        "arming": false,
+        "reference_mode": "hold",
+        "dry_run": false,
+        "fault_reason": null,
+        "reason": "Holding the last sparse reference",
+        "tracker": "holosoma_global_mocap",
+        "inference_ms": 1.9857920706272125,
+        "pd_reparameterization": {
+          "joints": [],
+          "max_added_feedforward_nm": 0.0,
+          "max_velocity_target_change_rad_s": 0.0
+        },
+        "clip": null,
+        "frame": 0,
+        "tracking_paused": false,
+        "three_point": {
+          "calibrated": false,
+          "capture_time_s": null,
+          "pending_frames": 0,
+          "point_age_ms": {},
+          "reason": null,
+          "delivery": {
+            "scope": "since reference reset; ages use backend monotonic receipt time",
+            "received_messages": 0,
+            "ignored_old_messages": 0,
+            "invalid_poses": 0,
+            "completed_frames": 0,
+            "receipt_age_ms": {},
+            "received_capture_time_s": {},
+            "latest_pending_capture_time_s": null,
+            "latest_pending_missing": [],
+            "last_assembly_ms": 0.0,
+            "max_assembly_ms": 0.0,
+            "max_complete_gap_ms": 0.0
+          }
+        },
+        "reference_generation": null,
+        "world_reference": {
+          "frame_id": "main/odom",
+          "body_names": [
+            "left_wrist",
+            "right_wrist",
+            "torso"
+          ],
+          "positions": [
+            [
+              0.4031051461868131,
+              -0.03491585705391953,
+              1.1538886909811905
+            ],
+            [
+              0.39228030715404316,
+              -0.2860745603591104,
+              1.1482322394724416
+            ],
+            [
+              0.023027869629620824,
+              -0.1627009339339474,
+              0.8119977661995477
+            ]
+          ],
+          "orientations_wxyz": [
+            [
+              0.9354170310192972,
+              -0.005580672360637472,
+              0.3533388010939738,
+              -0.010748293656192032
+            ],
+            [
+              0.9240102421652838,
+              0.015068740507403998,
+              0.38205488727133186,
+              0.003473981183624959
+            ],
+            [
+              0.9999265442709036,
+              0.0003530848505556631,
+              -0.006533409257664117,
+              0.010202742621910487
+            ]
+          ],
+          "tracking_errors": {
+            "left_wrist": {
+              "position_m": 0.07573489574366706,
+              "orientation_rad": 0.06625631992812474
+            },
+            "right_wrist": {
+              "position_m": 0.0708511594331704,
+              "orientation_rad": 0.04872224073674642
+            },
+            "torso": {
+              "position_m": 0.018691170583346736,
+              "orientation_rad": 0.05798845338241598
+            }
+          }
+        },
+        "world_observation": {
+          "frame_id": "main/odom",
+          "pelvis_position": [
+            0.018681699261910906,
+            -0.1620547134950193,
+            0.7832069388894031
+          ],
+          "pelvis_orientation_wxyz": [
+            0.9993837925858566,
+            -0.009249881524617141,
+            -0.03380772989250609,
+            0.001874088579911354
+          ],
+          "keypoint_positions": [
+            [
+              0.018681699261910906,
+              -0.1620547134950193,
+              0.7832069388894031
+            ],
+            [
+              0.011752755021873004,
+              -0.16120633859163888,
+              0.8268300901280717
+            ],
+            [
+              -0.0048620941043851056,
+              -0.31414052941800896,
+              0.034769479091683486
+            ],
+            [
+              -0.018055708805635465,
+              0.022492189416565334,
+              0.034964828946608795
+            ],
+            [
+              0.3380666145400594,
+              -0.011543685556277966,
+              1.1848645756985503
+            ],
+            [
+              0.33736537259403676,
+              -0.2993938923143358,
+              1.19097369653185
+            ]
+          ],
+          "keypoint_orientations_wxyz": [
+            [
+              0.9993837925858566,
+              -0.009249881524617141,
+              -0.03380772989250609,
+              0.001874088579911354
+            ],
+            [
+              0.9995171278937435,
+              -0.00756343322924686,
+              -0.02965097069690008,
+              -0.005396801048806277
+            ],
+            [
+              0.9999462280137849,
+              -0.0024219805053747245,
+              0.0007402212926621112,
+              -0.010056200270149617
+            ],
+            [
+              0.9980026277706721,
+              0.006572337137953695,
+              0.0019226888608466761,
+              0.06280018005486138
+            ],
+            [
+              0.9244172522167835,
+              -0.012906030271019279,
+              0.38116151088796085,
+              0.0014424992971650806
+            ],
+            [
+              0.9256684036638391,
+              -0.008929810180936732,
+              0.37821401365288887,
+              0.0035248865435241216
+            ]
+          ],
+          "root_source": "simulator_truth"
+        },
+        "tote_execution": {
+          "execution_id": "48a53942501942829b250c1dde6a4cd8",
+          "state": "cancelled",
+          "phase": "raise",
+          "reason": "Operator stopped motion",
+          "elapsed_s": 0.5971924168989062,
+          "frame_id": "main/odom",
+          "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+          "opening": 1,
+          "physical_success": null
+        },
+        "reference_anchor": [
+          0.006347018574902594,
+          -0.0025629302507275964,
+          0.7675607407543459
+        ],
+        "torso_reference": "prescribed world-frame task target; not measured body tracking",
+        "world_trajectory": null,
+        "command_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "command_limits": [
+          0.2,
+          0.2,
+          0.25
+        ],
+        "command_age_ms": null,
+        "fault_diagnostics": null,
+        "root_source": "simulator_truth",
+        "root_alignment_source": "simulator_truth",
+        "root_capture_age_ms": 12.668848037719727,
+        "root_innovation": null,
+        "root_orientation_capture_time_s": 1797060986.2252426,
+        "root_frame": "main/odom",
+        "root_capture_time_s": 1797060986.2252426,
+        "root_receipt_age_ms": 11.256208643317223,
+        "capabilities": {
+          "finite_tote_program": true,
+          "dense_reference": true,
+          "three_point": true,
+          "body_tracking": false,
+          "walk_while_tracking": true,
+          "world_targets": true,
+          "root_pose_fallback": false
+        }
+      }
+    ],
+    "snapshot": {
+      "ts": 1797060986275242125,
+      "frame": 42307,
+      "entities": {
+        "0": {
+          "path": "world",
+          "backend": "mujoco"
+        },
+        "1": {
+          "path": "main",
+          "robot": true,
+          "odom_frame": "main/odom",
+          "_body": [
+            [
+              0.10131787182192946,
+              0.242054866497593,
+              0.7832069323403423,
+              0.03380729570374311,
+              -0.009249696875987376,
+              0.9993838076574311,
+              -0.0018747951986611228
+            ],
+            [
+              -5.870150528297722e-06,
+              2.047612377018313e-06,
+              -1.6361223132703335e-07,
+              -3.856900051151381e-06,
+              -9.510093381715042e-06,
+              1.951239394253314e-05
+            ],
+            [
+              9.713124345905932e-06,
+              -6.2378144795719805e-06,
+              -6.925633682541843e-06,
+              3.304894567327873e-05,
+              0.0002777486785777074,
+              -6.414322590658829e-05
+            ]
+          ]
+        },
+        "2": {
+          "path": "main/waist_yaw_joint",
+          "_joint": [
+            -0.014583146965849725,
+            -8.388559818311796e-06,
+            -0.26061936149812226
+          ]
+        },
+        "3": {
+          "path": "main/waist_roll_joint",
+          "_joint": [
+            0.0028351216795750515,
+            -7.957507251060785e-06,
+            0.8266389690301772
+          ]
+        },
+        "4": {
+          "path": "main/waist_pitch_joint",
+          "_joint": [
+            0.008466051138293301,
+            -4.54350023825124e-06,
+            -12.166540840221991
+          ]
+        },
+        "5": {
+          "path": "main/right_shoulder_pitch_joint",
+          "_joint": [
+            -1.7470234099694846,
+            1.1312868242785393e-06,
+            -6.573321832457047
+          ]
+        },
+        "6": {
+          "path": "main/right_shoulder_roll_joint",
+          "_joint": [
+            -0.36497162637193875,
+            3.3287469846465955e-06,
+            -1.775411289564258
+          ]
+        },
+        "7": {
+          "path": "main/right_shoulder_yaw_joint",
+          "_joint": [
+            -0.08470843406763594,
+            -4.272815909076775e-05,
+            -0.17638734779520138
+          ]
+        },
+        "8": {
+          "path": "main/right_elbow_joint",
+          "_joint": [
+            1.2124243177404075,
+            -4.4976602092520445e-07,
+            -1.9854109398676343
+          ]
+        },
+        "9": {
+          "path": "main/right_wrist_roll_joint",
+          "_joint": [
+            0.28130450945015306,
+            -3.951538653231401e-05,
+            0.006953955316871152
+          ]
+        },
+        "10": {
+          "path": "main/right_wrist_pitch_joint",
+          "_joint": [
+            1.3785704892709605,
+            6.847894088362752e-06,
+            -0.49656124018473946
+          ]
+        },
+        "11": {
+          "path": "main/right_wrist_yaw_joint",
+          "_joint": [
+            -0.07785041407872399,
+            -2.259777998525159e-06,
+            -0.005708843485312309
+          ]
+        },
+        "12": {
+          "path": "main/right_hand/finger_1_joint",
+          "_joint": [
+            0.02275802414968593,
+            1.3642911596790645e-09,
+            0.01139703152250604
+          ]
+        },
+        "13": {
+          "path": "main/right_hand/finger_2_joint",
+          "_joint": [
+            0.022758595834395982,
+            -1.0388627278692944e-09,
+            -0.011397279751008682
+          ]
+        },
+        "14": {
+          "path": "main/left_shoulder_pitch_joint",
+          "_joint": [
+            -1.6888404044968923,
+            1.6015611026853143e-05,
+            -6.6314044906440905
+          ]
+        },
+        "15": {
+          "path": "main/left_shoulder_roll_joint",
+          "_joint": [
+            0.39044633695182307,
+            -4.943087263834948e-06,
+            1.5721355159957096
+          ]
+        },
+        "16": {
+          "path": "main/left_shoulder_yaw_joint",
+          "_joint": [
+            0.12563095051936118,
+            4.2137085925031315e-06,
+            0.1980581541574562
+          ]
+        },
+        "17": {
+          "path": "main/left_elbow_joint",
+          "_joint": [
+            1.1035600809873285,
+            -3.219516349264176e-05,
+            -1.9468766293969892
+          ]
+        },
+        "18": {
+          "path": "main/left_wrist_roll_joint",
+          "_joint": [
+            -0.3631549126852991,
+            -1.7962045319472781e-06,
+            -0.05722777927328959
+          ]
+        },
+        "19": {
+          "path": "main/left_wrist_pitch_joint",
+          "_joint": [
+            1.4441233439547998,
+            1.1447546567068647e-05,
+            -0.48860037949700086
+          ]
+        },
+        "20": {
+          "path": "main/left_wrist_yaw_joint",
+          "_joint": [
+            0.20367500615316275,
+            8.628361940811433e-06,
+            -0.008498819122715329
+          ]
+        },
+        "21": {
+          "path": "main/left_hand/finger_1_joint",
+          "_joint": [
+            0.022757840751957276,
+            6.638894244954139e-09,
+            0.01870817200563124
+          ]
+        },
+        "22": {
+          "path": "main/left_hand/finger_2_joint",
+          "_joint": [
+            0.02275877922476957,
+            -6.437600189209466e-09,
+            -0.018707986625599915
+          ]
+        },
+        "23": {
+          "path": "main/left_hip_pitch_joint",
+          "_joint": [
+            0.015547015960193507,
+            -1.6688289305427762e-05,
+            5.4505287496680594
+          ]
+        },
+        "24": {
+          "path": "main/left_hip_roll_joint",
+          "_joint": [
+            0.16585494932762193,
+            -5.116504162619218e-05,
+            -7.109531197782532
+          ]
+        },
+        "25": {
+          "path": "main/left_hip_yaw_joint",
+          "_joint": [
+            0.08628890397716174,
+            -0.00013482504417080808,
+            1.1289158898925171
+          ]
+        },
+        "26": {
+          "path": "main/left_knee_joint",
+          "_joint": [
+            0.25223123415016285,
+            -1.5545561399206506e-06,
+            4.877374800801107
+          ]
+        },
+        "27": {
+          "path": "main/left_ankle_pitch_joint",
+          "_joint": [
+            -0.183574078715503,
+            -1.206376056985983e-05,
+            12.89664635293412
+          ]
+        },
+        "28": {
+          "path": "main/left_ankle_roll_joint",
+          "_joint": [
+            -0.10950525560810319,
+            1.3015204199819244e-05,
+            3.5879741019905387
+          ]
+        },
+        "29": {
+          "path": "main/right_hip_pitch_joint",
+          "_joint": [
+            0.005809356195166381,
+            5.76212303353995e-06,
+            4.518620151487661
+          ]
+        },
+        "30": {
+          "path": "main/right_hip_roll_joint",
+          "_joint": [
+            -0.03790888457315265,
+            6.278908669742501e-05,
+            3.674703141610916
+          ]
+        },
+        "31": {
+          "path": "main/right_hip_yaw_joint",
+          "_joint": [
+            -0.014639778974584862,
+            0.000198161183355782,
+            -0.7005241826466938
+          ]
+        },
+        "32": {
+          "path": "main/right_knee_joint",
+          "_joint": [
+            0.2346298836713452,
+            4.706666182170393e-06,
+            2.7389697460429474
+          ]
+        },
+        "33": {
+          "path": "main/right_ankle_pitch_joint",
+          "_joint": [
+            -0.17030881331650793,
+            -3.00752718193907e-05,
+            11.117539954009736
+          ]
+        },
+        "34": {
+          "path": "main/right_ankle_roll_joint",
+          "_joint": [
+            0.04716509332861105,
+            -1.6325297691267576e-05,
+            -1.8180763001743552
+          ]
+        },
+        "35": {
+          "path": "main/left_hand",
+          "robot": true,
+          "_body": [
+            [
+              -0.24750831944126458,
+              0.09184116614391646,
+              1.1556174398475232,
+              -0.38116180234406677,
+              -0.012906741887724539,
+              0.9244171222053353,
+              -0.0014424358815419563
+            ],
+            [
+              -5.831974099693419e-06,
+              -1.872520662223898e-06,
+              -3.2152505136327754e-06,
+              -1.7638719116402904e-06,
+              -9.775046328585232e-07,
+              8.22123280838964e-06
+            ],
+            [
+              -3.899097379146848e-05,
+              -1.2247602665090683e-05,
+              -3.267796868655637e-06,
+              -0.00018033390842918907,
+              0.0005603051690309991,
+              4.5860642447910786e-05
+            ]
+          ]
+        },
+        "36": {
+          "path": "main/right_hand",
+          "robot": true,
+          "_body": [
+            [
+              -0.2469922681999167,
+              0.3794032233364575,
+              1.1619124819803512,
+              -0.3782144695166477,
+              -0.00892921261848505,
+              0.9256682204443917,
+              -0.0035256020149563236
+            ],
+            [
+              -8.747797778319693e-06,
+              -1.2167415852715695e-06,
+              -1.4653253905087828e-06,
+              -3.5121060330999376e-06,
+              -1.0954405773402418e-05,
+              6.437505442191376e-07
+            ],
+            [
+              -7.154880332615173e-06,
+              3.14580237205459e-05,
+              -1.2179595435313217e-05,
+              0.000397635385025082,
+              0.00048636753391804685,
+              -0.00012796198381567119
+            ]
+          ]
+        },
+        "37": {
+          "path": "tote_sage",
+          "_body": [
+            [
+              -1.9399999999999968,
+              0.08000000000001291,
+              0.7205999758966882,
+              1.6527139830221215e-16,
+              -1.471814802461238e-17,
+              -1.6685132190078801e-25,
+              1.0
+            ],
+            [
+              -3.581808498602069e-18,
+              -2.5700453494899464e-18,
+              8.308623985667662e-07,
+              -3.018598960863563e-17,
+              4.207961888984495e-17,
+              -3.7651752358212564e-28
+            ],
+            [
+              1.7926888707303927e-15,
+              1.2863019090471322e-15,
+              -0.00010289254122497482,
+              1.5131832418639864e-14,
+              -2.1087930166008654e-14,
+              1.8844586528016706e-25
+            ]
+          ]
+        },
+        "38": {
+          "path": "tote_sand",
+          "_body": [
+            [
+              -0.46057467389698614,
+              0.2389605676331063,
+              0.7205999807540143,
+              -2.8529395958088733e-09,
+              -1.718271443331531e-09,
+              0.0017405237862183679,
+              0.9999984852873277
+            ],
+            [
+              1.705854600582215e-10,
+              -2.8212666027955577e-10,
+              3.130908404805037e-08,
+              9.382511727751763e-07,
+              5.673075689611951e-07,
+              -1.60289939562279e-15
+            ],
+            [
+              -2.112512028628196e-08,
+              3.493822853319042e-08,
+              -3.8772598376368705e-06,
+              -0.00011619188057580593,
+              -7.025365049871232e-05,
+              9.047812346396951e-13
+            ]
+          ]
+        },
+        "39": {
+          "path": "tote_stack_lower",
+          "_body": [
+            [
+              -2.9499999999841897,
+              -0.6500000000181948,
+              0.0005999547396053545,
+              -2.6396869497615564e-15,
+              -2.1186226110824284e-15,
+              3.570102814085704e-21,
+              1.0
+            ],
+            [
+              2.0886934838097018e-16,
+              -2.5657699809940814e-16,
+              8.29197604873866e-07,
+              8.655219311167594e-13,
+              6.98115525066182e-13,
+              -8.536866288011624e-26
+            ],
+            [
+              -2.4924936340387432e-14,
+              2.9558352606016644e-14,
+              -0.00010273615540690173,
+              -1.0621405827745912e-10,
+              -8.607781229595707e-11,
+              4.2967743222818877e-23
+            ]
+          ]
+        },
+        "40": {
+          "path": "tote_stack_upper",
+          "_body": [
+            [
+              -2.949999999992352,
+              -0.6500000000094911,
+              0.18919992139764052,
+              -3.641724181289568e-17,
+              -1.200930645064389e-17,
+              6.350934188679764e-22,
+              1.0
+            ],
+            [
+              3.139279934199048e-15,
+              -4.642700403534283e-15,
+              2.3940747634600666e-07,
+              -1.4083694595502715e-15,
+              -7.976663202365772e-16,
+              -4.492226439425173e-26
+            ],
+            [
+              -3.774756937689368e-13,
+              9.160778029771072e-13,
+              -2.9650369052447445e-05,
+              1.4194314056167528e-12,
+              2.089941332484346e-12,
+              2.2489095915878705e-23
+            ]
+          ]
+        },
+        "41": {
+          "path": "apple",
+          "_body": [
+            [
+              -1.4,
+              -0.3,
+              0.7555984023021443,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              6.323297986314502e-08,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              -7.85682748549732e-06,
+              0.0,
+              0.0,
+              0.0
+            ]
+          ]
+        },
+        "42": {
+          "path": "orange",
+          "_body": [
+            [
+              -1.25,
+              -0.3,
+              0.7585984023021443,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              6.323297899909134e-08,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              -7.856827483720963e-06,
+              0.0,
+              0.0,
+              0.0
+            ]
+          ]
+        },
+        "43": {
+          "path": "lime",
+          "_body": [
+            [
+              -1.0999999999999999,
+              -0.3,
+              0.7515984023021443,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            [
+              0.0,
+              0.0,
+              6.323297986112522e-08,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              -7.85682748549732e-06,
+              0.0,
+              0.0,
+              0.0
+            ]
+          ]
+        },
+        "44": {
+          "path": "tin_1",
+          "_body": [
+            [
+              -1.390000021299664,
+              0.169999928924582,
+              0.7765995964574934,
+              6.264605379805679e-07,
+              -1.9176361607689482e-07,
+              5.800004120304267e-08,
+              0.999999999999783
+            ],
+            [
+              -4.899419265380053e-06,
+              -9.44733097406271e-06,
+              -4.849940766758054e-07,
+              0.00016796085993701958,
+              -8.708360185980141e-05,
+              4.351236108817396e-09
+            ],
+            [
+              0.0037126193824021003,
+              0.008913818381793033,
+              0.0005450682734888801,
+              -0.15848618752889831,
+              0.06600700471639363,
+              -2.17728162023605e-06
+            ]
+          ]
+        },
+        "45": {
+          "path": "tin_2",
+          "_body": [
+            [
+              -1.210000059122759,
+              0.1699998989801818,
+              0.7765995937509974,
+              8.925893636781663e-07,
+              -5.279202579060305e-07,
+              6.258413280400473e-08,
+              0.9999999999994605
+            ],
+            [
+              1.0324272415387783e-06,
+              -5.0458025327271375e-06,
+              -7.63855181793595e-08,
+              8.960901381287744e-05,
+              1.833894312822517e-05,
+              3.2501470761343286e-10
+            ],
+            [
+              0.003103212932386832,
+              0.008575791335199676,
+              0.0005084590781709863,
+              -0.1523931877754036,
+              0.05514681421294012,
+              -1.6221876647799983e-07
+            ]
+          ]
+        },
+        "46": {
+          "path": "carton_1",
+          "_body": [
+            [
+              -1.32,
+              -0.02,
+              0.7855995985856553,
+              -3.5509787473748657e-19,
+              -4.364428881144948e-19,
+              -8.440437077448501e-30,
+              1.0
+            ],
+            [
+              2.9687276397362425e-22,
+              1.410796485406366e-20,
+              6.363900384043599e-08,
+              -7.549220199087364e-18,
+              -7.41623463759152e-19,
+              5.914619737338334e-31
+            ],
+            [
+              3.2769761125430565e-18,
+              5.008194434758306e-18,
+              -7.887184006349912e-06,
+              3.5935216417696996e-15,
+              4.236672194681696e-16,
+              -2.955011402409797e-28
+            ]
+          ]
+        },
+        "47": {
+          "path": "carton_2",
+          "_body": [
+            [
+              -1.1500000000000001,
+              -0.02,
+              0.7855995985856553,
+              -3.5509787473748657e-19,
+              -4.364428881144948e-19,
+              -8.440437077448501e-30,
+              1.0
+            ],
+            [
+              2.9687276397362425e-22,
+              1.410796485406366e-20,
+              6.363900384043599e-08,
+              -7.549220199087364e-18,
+              -7.41623463759152e-19,
+              5.914619737338334e-31
+            ],
+            [
+              3.2769761125430565e-18,
+              5.008194434758306e-18,
+              -7.887184006349912e-06,
+              3.5935216417696996e-15,
+              4.236672194681696e-16,
+              -2.955011402409797e-28
+            ]
+          ]
+        },
+        "48": {
+          "path": "mug",
+          "_body": [
+            [
+              -0.7899999970221175,
+              -0.27999999941495485,
+              0.7205996015534203,
+              -1.0455161459554079e-07,
+              1.3503873558515339e-06,
+              -1.1478621003260089e-08,
+              0.9999999999990834
+            ],
+            [
+              2.2843078620149038e-08,
+              -1.0619042805379246e-08,
+              -3.289875211809816e-08,
+              3.4580450620622594e-05,
+              7.467427789510017e-05,
+              -9.804513860789855e-10
+            ],
+            [
+              -4.272756374872186e-05,
+              -2.5456547305630973e-05,
+              -5.730255167080145e-05,
+              0.09223367228427388,
+              -0.15355706774620323,
+              9.262074024518933e-06
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "limitations": [
+    "Object pose from simulator truth for both trials",
+    "Point-LIO initial world alignment uses simulator truth once",
+    "Live solved contact forces unavailable; physical_success unknown",
+    "Gateway/backend boundary checked, browser/headset input untested",
+    "Existing diagnostic native override and cached scene asset remain",
+    "Prototype 15:23 exact intermediate source not preserved, excluded from committed-version trial set"
+  ]
+}

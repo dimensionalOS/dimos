@@ -4,8 +4,10 @@
 not complete.** The frozen candidate completed grasp, lift, short carry, placement
 and release in all five reserved simulation trials. The original baseline passed
 none. This is an empty-tote transfer beside a table, using simulator-truth object
-and pelvis observations. It does not establish walking carry, stacking, live
-operator integration, perception or real-robot transfer.
+and pelvis observations. The same candidate subsequently completed two transfers
+in the normal live worker stack, including one using Point-LIO pelvis estimates.
+It does not establish walking carry, stacking, browser/headset acceptance,
+object perception or real-robot transfer.
 
 The machine-readable evidence is
 [`g1-tote-learning-loop-20261212.json`](/docs/benchmarks/g1-tote-learning-loop-20261212.json).
@@ -99,6 +101,21 @@ and uses synchronous local transports; this is explicitly separate from the live
 worker and operator-input acceptance path. No runtime core, Zenoh, worker or
 renderer source changed in this goal.
 
+The subsequent live integration runs `ToteExecution` inside the existing
+Holosoma task's 50 Hz control tick. Body references and both Dex1 hands use the
+coordinator's existing output-list contract and typed hardware connections. The
+`G1Dex1MotorCoordinator` subtype adds hand ports to the same coordinator instance
+and worker; it is not another control process. Each execution has an identity,
+candidate digest, terminal cancellation state and a 60-second deadline. Stop,
+mode changes, drive commands, changed manual gripper intent and faults interrupt
+the program. No client command-publishing loop or new blueprint is required.
+
+`start_tote_transfer` requires a fresh object observation in the root observation
+frame, both hands, an active controller and the evaluated approach geometry. The
+bounded frame adapter permits planar translation and yaw while rejecting a
+different support height, distant approach or destination outside this 16 cm
+transfer. The command is currently restricted to GlobalMocap in simulation.
+
 The experiment reused the team's autoresearch `Session`, `CommandEvaluator`,
 budget, candidate snapshots, freeze and skill export APIs from
 [PR #5513](https://github.com/dimensionalOS/dimos/pull/5513), pinned at
@@ -125,6 +142,11 @@ The G1-specific program, scenario and sensitivity suite are on
 `pim/feat/g1-tote-learning-loop`, above the existing tracker integration history.
 That branch remains an integration checkpoint, not a claim that the inherited
 whole stack is ready to merge. Existing unrelated dirty work was preserved.
+
+Live integration revision `0e08bb606d2eedc34fbb15ddf3faadedeece33e7` passed 210
+relevant tests spanning finite execution, Holosoma, coordinator composition,
+policy handover and SONIC, plus five registry tests, targeted mypy and pre-commit.
+These are deterministic/backend checks, not a substitute for headset testing.
 
 Holosoma is a declared, pinned dependency on `Nabla7/holosoma` revision
 `d23af9b89225f1d99ab758ba571a638b12dc6ae7`. Its native sparse interface and macOS
@@ -163,21 +185,68 @@ blueprint still uses the pre-existing `native-diagnostic` directory for
 Point-LIO and voxel-ray-tracing libraries. It contains no Holosoma replacement,
 but that live launch is not a clean-package deployment verification.
 
+## Live worker evidence
+
+The unchanged frozen candidate was exercised through the existing gateway and
+control coordinator. These checks are separate from the reserved evaluation;
+they do not increase its sample count. Detailed stream statistics and artifact
+hashes are in
+[`g1-tote-live-20261212.json`](/docs/benchmarks/g1-tote-live-20261212.json).
+
+| Root input | Program duration | Final tote X/Y error | Minimum sampled pelvis height |
+|---|---:|---:|---:|
+| Simulator truth | 47.09 s | +9.43 / -1.04 mm | 0.760 m |
+| Point-LIO | 42.94 s | +9.23 / -7.40 mm | 0.758 m |
+
+Both recorded executions reached release and finished without a control fault.
+The live snapshot lacks solved finger and table contact forces, so
+`physical_success` remains unknown. Observed placement and program completion
+are not presented as the full physical grade used by the frozen evaluation.
+An earlier prototype also completed, but its exact intermediate source was not
+preserved and it is not counted as a committed-version acceptance run.
+
+All three cameras recorded approximately 9.97 Hz, with maximum sample gaps of
+104 ms and 106 ms respectively; body commands averaged 49.98 Hz. Both hand
+position-command streams and all three camera calibration streams were recorded.
+The corrected truth run retained matching provenance for all 2,363 recorded body
+commands, with one additional metadata sample lacking its motor sample. Point-LIO
+retained 2,158 of 2,158 with no additional metadata. This does not claim lossless
+publication. The prototype exposed mixed hand/body metadata coalescing on a
+latest-value stream; the coordinator now keeps body provenance separate and
+records actual hand position commands independently.
+
+Point-LIO used simulator truth once for initial alignment, then estimated the
+pelvis throughout the transfer. Across 857 capture-aligned estimate/truth pairs,
+position error was 3.82 mm median, 5.78 mm at the 95th percentile and 35.42 mm
+maximum. Capture timestamps differed by up to 14 ms, so the comparison includes
+timing error. The tote observation still came from simulator truth. This is one
+synthetic-scene check, not qualification of real localization or object tracking.
+
+A separate cancellation check started a transfer, invoked the existing
+`stop_motion` RPC during its raise phase and observed the same execution remain
+cancelled without another segment for five seconds. This tests the gateway
+boundary, not a physical Desktop or headset input. Browser automation became
+unavailable during the final inspection, leaving that acceptance path untested.
+
+The committed truth and Point-LIO runs explicitly started and saved episodes in
+the existing recorder. The local evidence directory contains all three recorded
+camera videos for each run, raw mem2 databases, journals, cancellation evidence
+and the localization comparison. The original frozen archive is unchanged;
+the live supplement has a separate manifest and checksum. The official
+autoresearch export `skills/g1-empty-tote-transfer-sim-v2/` names both the frozen
+evaluation revision and live runtime revision, retaining the same candidate.
+
 ## Remaining work for the real-to-sim-to-real goal
 
-**Live execution is an engineering gap, independent of hardware availability.**
-The current finite world-target RPC interrupts on stop, mode change or driving,
-but it does not give a multi-step program one ownership contract over the body
-references and both grippers. A blind client loop could submit the next segment
-after an operator interruption. Extend the existing coordinator/task contracts
-with an execution identity, cancellation state and shared actuator ownership;
-do not hide that gap behind another daemon or robot blueprint. Reuse the current
-typed hardware connections and high-level task patterns. Validate cancellation
-at the Desktop/headset input boundary, including interruption between segments,
-stale observations, recording bindings and the shared emergency stop.
+**Live execution exists; operator acceptance remains incomplete.** Validate the
+same cancellation and ownership behavior at the Desktop/headset input boundary,
+including interruption between segments, stale observations, recording bindings
+and the shared emergency stop. Preserve the deterministic regressions and report
+which physical-input paths were actually exercised.
 
 **Observation qualification is also unfinished.** The GlobalMocap model requires
-world pelvis pose and velocity. This run supplied simulator truth. The existing
+world pelvis pose and velocity. The frozen evaluation supplied simulator truth;
+the live estimated-input check is described above. The existing
 Point-LIO Global configuration is explicitly restricted to simulation
 qualification with a truth-based initial alignment. It is not a qualified
 real-world localization path. The tote pose likewise came from simulation;
@@ -202,8 +271,10 @@ the frozen program, then evaluate plausible uncertain-property variations.
 Keep evidence-driven calibration separate from task changes and reserve new
 cases for any subsequent improvement cycle.
 
-The live Global blueprint was left as a separate hold session with all three
-cameras. The tote skill has not been run there. Browser inspection briefly
-started an idle episode through a keyboard-focus mistake; it was stopped and
-saved in `session_g1_sonic_20261212_134422.db`, outside task metrics. No real robot
-commands were sent by this goal.
+After the live checks, the same Global blueprint was restarted at the evaluated
+tote approach with truth localization. The actual snapshot confirmed an upright
+robot (pelvis 0.768 m), hold mode, no fault, an idle tote execution and all three
+cameras publishing from one renderer scene. No diagnostic command loop remains.
+An earlier browser keyboard-focus mistake briefly started an idle episode; it
+was stopped and saved in `session_g1_sonic_20261212_134422.db`, outside task
+metrics. No real robot commands were sent by this goal.
