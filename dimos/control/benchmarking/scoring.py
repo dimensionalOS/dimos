@@ -79,14 +79,14 @@ def _path_xy(path: Path) -> NDArray[np.float64]:
 
 
 def nearest_segment(
-    pt: NDArray[np.float64], path_xy: NDArray[np.float64]
+    pt: NDArray[np.float64], path_xy: NDArray[np.float64], previous: int = 0
 ) -> tuple[int, float, float]:
     """Find nearest path segment to ``pt``.
 
     Returns ``(seg_idx, perp_dist, t_along_seg)`` where ``seg_idx`` indexes
     the segment from ``path_xy[seg_idx]`` to ``path_xy[seg_idx+1]`` and
     ``t_along_seg`` is the parameter (clamped to [0, 1]) of the foot of
-    the perpendicular.
+    the perpendicular. Break ties by proximity to the previous segment.
     """
     if len(path_xy) < 2:
         d = float(np.linalg.norm(pt - path_xy[0]))
@@ -101,9 +101,16 @@ def nearest_segment(
     rel = pt[None, :] - starts
     t = np.clip(np.sum(rel * segs, axis=1) / seg_len_sq, 0.0, 1.0)
     foot = starts + t[:, None] * segs
+    # Reconstructing an endpoint as start + (end - start) can lose an exact tie.
+    at_end = t == 1.0
+    foot[at_end] = ends[at_end]
     dists = np.linalg.norm(pt[None, :] - foot, axis=1)
 
     idx = int(np.argmin(dists))
+    # At a crossing or a closed endpoint, argmin can jump back to the first visit.
+    if idx < previous:
+        tied = np.flatnonzero(dists == dists[idx])
+        idx = int(tied[np.argmin(np.abs(tied - previous))])
     return idx, float(dists[idx]), float(t[idx])
 
 
@@ -156,9 +163,10 @@ def score_run(reference_path: Path, executed: ExecutedTrajectory) -> ScoreResult
     lin_sq: list[float] = []
     ang_sq: list[float] = []
 
+    seg_idx = 0
     for tick in executed.ticks:
         pt = np.array([tick.pose.position.x, tick.pose.position.y], dtype=np.float64)
-        seg_idx, d, t_along = nearest_segment(pt, path_xy)
+        seg_idx, d, t_along = nearest_segment(pt, path_xy, seg_idx)
         cte_abs.append(d)
         cte_sq.append(d * d)
 
