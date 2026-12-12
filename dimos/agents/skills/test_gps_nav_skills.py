@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest.mock import Mock
+
 from langchain_core.messages import HumanMessage
 import pytest
 
@@ -38,6 +40,20 @@ class MockedGpsNavSkill(GpsNavSkillContainer):
     _latest_location = LatLon(lat=37.782654, lon=-122.413273)
     _started = True
     _max_valid_distance = 50000
+
+
+def test_empty_travel_points_leave_the_display_unchanged() -> None:
+    module = MockedGpsNavSkill()
+    display = Mock()
+    module._vis = display
+    try:
+        with pytest.raises(ValueError, match="at least one"):
+            module.set_gps_travel_points([])
+        display.set_gps_travel_goal_points.assert_not_called()
+        module.set_gps_travel_points([{"lat": 37.782654, "lon": -122.413273}])
+        display.set_gps_travel_goal_points.assert_called_once_with([module._latest_location])
+    finally:
+        module.stop()
 
 
 def test_set_gps_travel_points(agent_setup) -> None:
