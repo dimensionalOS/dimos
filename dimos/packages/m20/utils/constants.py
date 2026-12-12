@@ -11,8 +11,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The M20 as a USD, and the frames of it its other hardware mounts on: the real modules and their simulated twins share these."""
-
 """The M20's constants, read from m20/constants.yaml (the values and why each is what it is are there)."""
 
 import math

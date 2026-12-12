@@ -18,11 +18,16 @@
 from __future__ import annotations
 
 from dimos.navigation.embodiment.base import ControllerConfig, Embodiment
+from dimos.packages.m20.utils.constants import (
+    BASE_LINK_HEIGHT_M,
+    BODY_LENGTH_M,
+    BODY_WIDTH_M,
+    PLANNING_HEIGHT_M,
+)
 
 M20 = Embodiment(
-    # Vendor hardware guide body dimensions.
-    length=0.82,
-    width=0.506,
+    length=BODY_LENGTH_M,
+    width=BODY_WIDTH_M,
     center_off=0,  # body center relative to the pose point
     comfort=0.4,  # obstacles-we-care-about radius (m)
     precision=0.05,  # local control tracking accuracy, the clearance floor (m)
@@ -39,8 +44,8 @@ M20 = Embodiment(
     reverse=1.8,  # and backwards
     yaw_w=0.15,  # planner cost per rad of rotation
     steppable=0.25,  # the MLS planner's step threshold (m)
-    height=0.65,  # MLS planning height, body top plus margin (m)
-    base_height=0.48,  # the vendor SDK stand height (m)
+    height=PLANNING_HEIGHT_M,
+    base_height=BASE_LINK_HEIGHT_M,
     control=ControllerConfig(
         lookahead=0.35,  # carrot distance along the path (m)
         k_pos=2.0,  # body-frame position error gain (1/s)
