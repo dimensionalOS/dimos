@@ -1,0 +1,72 @@
+{
+  "version": 3,
+  "declared_before_search": "2026-12-12T10:47:00Z",
+  "task": "Carry tote_sand from SortingTable to the existing counter_right countertop and release stably",
+  "controller": "holosoma_global_mocap",
+  "training_seeds": [
+    1000,
+    1001,
+    1002
+  ],
+  "heldout_seeds": [
+    2000,
+    2001,
+    2002,
+    2003,
+    2004
+  ],
+  "maximum_candidates": 6,
+  "maximum_simulated_seconds_per_trial": 150,
+  "initial_joint_noise_rad": 0.003,
+  "object_xy_noise_m": 0.01,
+  "object_yaw_noise_rad": 0.035,
+  "lift_clearance_m": 0.05,
+  "lift_dwell_s": 0.5,
+  "transport_distance_m": 2.0,
+  "placement_position_tolerance_m": 0.03,
+  "placement_angle_tolerance_rad": 0.15,
+  "placement_linear_speed_m_s": 0.02,
+  "placement_angular_speed_rad_s": 0.1,
+  "release_dwell_s": 1.0,
+  "support_force_max_during_lift_n": 0.5,
+  "gripper_contact_force_max_after_release_n": 0.5,
+  "pelvis_height_min_m": 0.45,
+  "joint_velocity_max_rad_s": 35.0,
+  "acceptance": "Complete physical transfer AND all gait gates in at least4/5 reserved cases, no falls or interventions. Score is0 for incomplete physical transfer; otherwise the minimum capped gait attainment ratio. Partial score is improvement evidence, not acceptance.",
+  "allowed_candidate_changes": [
+    "grasp/reference poses",
+    "trajectory waypoints",
+    "timing",
+    "bounded feedback",
+    "task logic",
+    "retry strategy"
+  ],
+  "fixed": [
+    "task criteria",
+    "heldout cases",
+    "physics/collision geometry",
+    "model weights",
+    "trained gains",
+    "actuator limits"
+  ],
+  "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending",
+  "destination_position": [
+    -0.91,
+    2.56,
+    0.9125
+  ],
+  "destination_quaternion": [
+    0.7071067811865476,
+    0.0,
+    0.0,
+    -0.7071067811865475
+  ],
+  "scope": "Fresh development/reserved cases for DEC-188. Frozen scene, physics, task and model; raw contact chatter is not a step; real capture/deployment deferred.",
+  "gait": {
+    "minimum_loaded_steps_per_foot": 3,
+    "minimum_swing_seconds": 0.08,
+    "minimum_clearance_m": 0.015,
+    "maximum_loaded_seconds": 30.0,
+    "maximum_loaded_slip_distance_per_foot_m": 0.3
+  }
+}

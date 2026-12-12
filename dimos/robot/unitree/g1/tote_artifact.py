@@ -1,0 +1,155 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Portable tote candidates bound to the existing G1 controller and installed assets.
+
+The archive is the opaque file stored by autoresearch. Loading never imports
+candidate code, changes the installed controller, arms the robot or creates an
+execution. Source JSON remains a development input; deployment bundles declare
+and verify the controller model, input semantics and package environment.
+"""
+
+import argparse
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import tempfile
+
+from dimos.autoresearch.artifact import RuntimeRequirements, digest, open_candidate, pack_candidate
+from dimos.control.holosoma import models
+from dimos.control.holosoma.policy import CONTROL_RATE, JOINT_NAMES, KEYPOINT_NAMES
+from dimos.robot.unitree.g1.tote_program import ToteCandidate
+
+RUNTIME = "dimos.robot.unitree.g1.tote_program/v1"
+
+
+def tote_contract() -> bytes:
+    """Owner-generated semantics; a different binding requires a new candidate."""
+    assets = json.loads(models.MANIFEST.read_text())
+    contract = {
+        "schema": ToteCandidate.model_json_schema(),
+        "joint_names": JOINT_NAMES,
+        "keypoint_names": KEYPOINT_NAMES,
+        "control_rate_hz": CONTROL_RATE,
+        "frame": "one gravity-aligned odometry frame; task frame explicitly transformed",
+        "pose": "xyz metres, quaternion WXYZ",
+        "joint_position": "radians",
+        "joint_velocity": "radians/second",
+        "root_velocity": "world metres/second; odometry twist is child-frame",
+        "reference": "three_point torso and wrists; feet unconstrained",
+        "observations": ["joint state", "IMU", "root odometry", "both grippers", "fresh tote pose"],
+        "capabilities": ["GlobalMocap", "Dex1-1 left", "Dex1-1 right", "simulation"],
+        "gripper": "normalized opening: 0 closed, 1 open; existing Dex calibration",
+        "lifecycle": "explicit activation; one transfer; stop/drive/mode/gripper takeover cancels",
+        "reset": "new episode requires explicit robot/world reset; no automatic retry",
+        "privileged_inputs": ["simulator object pose", "simulator root odometry"],
+        "feedback_inputs": "when enabled: continuous object pose, solved opposing-finger forces, support force, clearance; simulator only",
+        "model": assets["models"]["global_mocap"],
+        "source_files": {
+            name: digest(Path(__file__).with_name(name))
+            for name in ("tote_program.py", "tote_execution.py")
+        },
+        "controller_sources": {
+            name: digest(Path(__file__).parents[3] / "control" / name)
+            for name in (
+                "holosoma/policy.py",
+                "holosoma/reference.py",
+                "tasks/g1_holosoma_task/g1_holosoma_task.py",
+            )
+        },
+    }
+    return json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
+
+
+def pack_tote_candidate(
+    source: Path, destination: Path, *, source_revision: str, lockfile: Path
+) -> None:
+    """Package validated parameters, owner contract and released learned weights."""
+    candidate = ToteCandidate.model_validate_json(source.read_bytes())
+    models.setup_models(variants=[candidate.variant], check=True)
+    model = models.model_path(candidate.variant)
+    with tempfile.TemporaryDirectory(prefix="dimos-tote-pack-") as temporary:
+        directory = Path(temporary)
+        config, contract = directory / "program.json", directory / "contract.json"
+        config.write_text(candidate.model_dump_json(indent=2))
+        contract.write_bytes(tote_contract())
+        pack_candidate(
+            destination,
+            {
+                "program.json": config,
+                "contract.json": contract,
+                model.name: model,
+                "environment.lock": lockfile,
+            },
+            runtime=RUNTIME,
+            entrypoint="program.json",
+            contract="contract.json",
+            requirements=RuntimeRequirements.installed(
+                "dimos", "pydantic", "numpy", "scipy", "holosoma-inference", "onnxruntime", "mujoco"
+            ),
+            source_revision=source_revision,
+        )
+
+
+@dataclass(frozen=True)
+class ToteArtifact:
+    candidate: ToteCandidate
+    model_directory: Path
+
+
+@contextmanager
+def open_tote_candidate(path: Path) -> Iterator[ToteArtifact]:
+    """Keep archive assets alive for the existing controller's execution lifetime."""
+    if path.suffix == ".json":
+        candidate = ToteCandidate.model_validate_json(path.read_bytes())
+        models.setup_models(variants=[candidate.variant], check=True)
+        yield ToteArtifact(candidate, models.MODEL_DIR)
+    elif path.suffix == ".zip":
+        with open_candidate(path, runtime=RUNTIME, contract=tote_contract()) as resolved:
+            candidate = ToteCandidate.model_validate_json(resolved.entrypoint.read_bytes())
+            models.setup_models(resolved.root, variants=[candidate.variant], check=True)
+            yield ToteArtifact(candidate, resolved.root)
+    else:
+        raise ValueError("Tote candidate must be a development JSON or validated ZIP bundle")
+
+
+def load_tote_candidate(path: Path, *, model_directory: Path = models.MODEL_DIR) -> ToteCandidate:
+    """Bind to an already loaded controller without replacing its model or state."""
+    if path.suffix == ".json":
+        return ToteCandidate.model_validate_json(path.read_bytes())
+    with open_tote_candidate(path) as artifact:
+        model = models.model_path(artifact.candidate.variant, model_directory)
+        packaged = models.model_path(artifact.candidate.variant, artifact.model_directory)
+        if digest(model) != digest(packaged):
+            raise ValueError("Candidate model differs from the installed controller model")
+        return artifact.candidate
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--source-revision", required=True)
+    parser.add_argument("--lockfile", type=Path, required=True)
+    args = parser.parse_args()
+    pack_tote_candidate(
+        args.source, args.destination, source_revision=args.source_revision, lockfile=args.lockfile
+    )
+    print(f"Validated candidate: {load_tote_candidate(args.destination).name}")
+
+
+if __name__ == "__main__":
+    main()

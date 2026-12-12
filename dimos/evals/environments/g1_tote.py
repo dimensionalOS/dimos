@@ -35,6 +35,7 @@ from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.g1_tracking import sha256
 from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
+from dimos.evals.environments.lib.gait import measure_gait
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.environments.lib.placement import PlacementLimits
 from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
@@ -179,4 +180,22 @@ def grade_tote_workflow(outcome: Outcome) -> float:
     metrics = json.loads(outcome.artifacts["metrics"].read_text())
     if metrics["failure"] or not metrics["program_completed"]:
         return 0.0
-    return float(recorded_tote_result(outcome).success)
+    if not recorded_tote_result(outcome).success:
+        return 0.0
+    manifest = json.loads(outcome.artifacts["manifest"].read_text())
+    gait_limits = manifest["protocol"].get("gait")
+    if gait_limits is None:
+        return 1.0
+    with recording(outcome) as store:
+        gait = measure_gait(
+            [row.data for row in store.streams["gait_physics"]],
+            minimum_swing_seconds=gait_limits["minimum_swing_seconds"],
+            minimum_clearance=gait_limits["minimum_clearance_m"],
+        )
+    return min(
+        1.0,
+        min(gait.loaded_steps) / gait_limits["minimum_loaded_steps_per_foot"],
+        gait_limits["maximum_loaded_seconds"] / max(gait.loaded_seconds, 1e-9),
+        gait_limits["maximum_loaded_slip_distance_per_foot_m"]
+        / max(*gait.loaded_slip_distance, 1e-9),
+    )

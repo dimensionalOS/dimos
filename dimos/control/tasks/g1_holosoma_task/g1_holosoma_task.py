@@ -41,7 +41,10 @@ from dimos.control.holosoma.policy import (
     finite,
     quaternion,
 )
-from dimos.control.holosoma.reference import GlobalReference, WorldTrajectory
+from dimos.control.holosoma.reference import (
+    GlobalReference,
+    WorldTrajectory,
+)
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
     GyroHistory,
@@ -74,13 +77,13 @@ from dimos.robot.unitree.g1.control_safety import (
 )
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
+from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import (
     COUNTER_DURATION,
     MAX_DURATION,
     ToteExecution,
     prepare_transfer,
 )
-from dimos.robot.unitree.g1.tote_program import ToteCandidate
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
@@ -603,7 +606,11 @@ class G1HolosomaTask(BaseControlTask):
 
     def list_tote_candidates(self) -> list[str]:
         """List bounded reference artifacts without starting control."""
-        return sorted(path.stem for path in self.config.tote_candidates.glob("*.json"))
+        paths = [p for p in self.config.tote_candidates.iterdir() if p.suffix in (".json", ".zip")]
+        names = [p.stem for p in paths]
+        if len(set(names)) != len(names):
+            raise ValueError("Duplicate tote candidate names: use distinct JSON and ZIP names")
+        return sorted(names)
 
     def start_tote_transfer(
         self,
@@ -621,6 +628,21 @@ class G1HolosomaTask(BaseControlTask):
         and the evaluated approach. It never arms, navigates into place or
         changes physics. Stop, drive, mode and gripper takeover cancel it.
         """
+        # Artifact I/O and checksums must not hold the 50 Hz control lock.
+        if candidate not in self.list_tote_candidates():
+            raise ValueError("Choose a declared tote candidate")
+        path = next(
+            p
+            for p in self.config.tote_candidates.iterdir()
+            if p.stem == candidate and p.suffix in (".json", ".zip")
+        )
+        content = path.read_bytes()
+        artifact = load_tote_candidate(path, model_directory=self.config.model_directory)
+        if artifact.feedback is not None:
+            raise ValueError(
+                "This candidate requires continuous object/contact observations; the live task has no qualified binding"
+            )
+        candidate_digest = hashlib.sha256(content).hexdigest()
         with self.lock:
             if (
                 not np.isfinite(object_capture_time)
@@ -648,8 +670,6 @@ class G1HolosomaTask(BaseControlTask):
                 raise ValueError("A transfer is already running; cancel it before starting another")
             if frame_id != self.odom.frame_id or candidate not in self.list_tote_candidates():
                 raise ValueError("Choose a declared candidate and the current observation frame")
-            content = (self.config.tote_candidates / f"{candidate}.json").read_bytes()
-            artifact = ToteCandidate.model_validate_json(content)
             initial = self.kinematics.world(
                 self.current_q, self.current_root.position, self.current_quat
             )
@@ -668,7 +688,7 @@ class G1HolosomaTask(BaseControlTask):
                 program,
                 frame_id,
                 now,
-                hashlib.sha256(content).hexdigest(),
+                candidate_digest,
                 maximum_duration=COUNTER_DURATION
                 if artifact.transport is not None
                 else MAX_DURATION,

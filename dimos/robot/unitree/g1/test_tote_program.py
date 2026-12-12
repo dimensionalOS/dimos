@@ -18,7 +18,14 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteProgram, ToteStage, tote_stages
+from dimos.robot.unitree.g1.tote_program import (
+    ToteCandidate,
+    ToteFeedback,
+    ToteObservation,
+    ToteProgram,
+    ToteStage,
+    tote_stages,
+)
 
 
 @pytest.mark.parametrize("field", ["mass", "friction", "seed", "spawn_xy", "lift_clearance_m"])
@@ -86,3 +93,88 @@ def test_tilt_preserves_grasp_transform_and_place_restores_orientation():
         stages["place"].target.orientations, stages["close"].target.orientations
     )
     np.testing.assert_array_equal(initial.positions, np.zeros((6, 3)))
+
+
+@pytest.fixture
+def feedback_program():
+    target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
+    program = ToteProgram(
+        ToteCandidate(feedback=ToteFeedback()),
+        tuple(ToteStage(name, target, 1.0, 0) for name in ("close", "lift", "carry")),
+        object_position=(0, 0, 0),
+    )
+    wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
+    return program, wrists
+
+
+def _observation(now, forces=(2.0, 2.0), clearance=0.1, support=0.0):
+    return ToteObservation(now, (0, 0, 0), forces, support, clearance)
+
+
+def test_clock_completion_cannot_advance_without_a_grasp(feedback_program):
+    program, wrists = feedback_program
+    for now in (0, 1, 1.5, 2.0):
+        program.step(now, wrists, settled=True, observation=_observation(now, forces=(0, 0)))
+    assert program.phase == "close"
+    with pytest.raises(ValueError, match="progress gate timed out"):
+        program.step(4.01, wrists, settled=True, observation=_observation(4.01, forces=(0, 0)))
+    assert program.opening == 0
+
+
+def test_lift_requires_clearance_and_lost_contact_stops_carry(feedback_program):
+    program, wrists = feedback_program
+    program.step(0, wrists, settled=True, observation=_observation(0))
+    program.step(1.6, wrists, settled=True, observation=_observation(1.6))
+    assert program.phase == "lift"
+    program.step(3.2, wrists, settled=True, observation=_observation(3.2, clearance=0, support=5))
+    assert program.phase == "lift"
+    program.step(3.3, wrists, settled=True, observation=_observation(3.3))
+    assert program.phase == "carry"
+    program.step(3.4, wrists, settled=True, observation=_observation(3.4, forces=(0, 0)))
+    with pytest.raises(ValueError, match="Lost bilateral grasp"):
+        program.step(3.6, wrists, settled=True, observation=_observation(3.6, forces=(0, 0)))
+    assert program.opening == 0
+
+
+def test_feedback_cannot_run_without_current_observations(feedback_program):
+    program, wrists = feedback_program
+    with pytest.raises(ValueError, match="fresh object/contact"):
+        program.step(1, wrists, settled=True)
+    with pytest.raises(ValueError, match="fresh object/contact"):
+        program.step(1, wrists, settled=True, observation=_observation(0))
+
+
+def test_placement_support_can_take_the_load_without_a_false_lost_grasp():
+    target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
+    program = ToteProgram(
+        ToteCandidate(feedback=ToteFeedback()),
+        (ToteStage("place", target, 1.0, 0), ToteStage("release", target, 1.0, 1)),
+        object_position=(0, 0, 0),
+    )
+    wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
+    for now in (0, 0.2, 0.4, 0.8):
+        program.step(
+            now, wrists, settled=True, observation=_observation(now, forces=(0, 0), support=10)
+        )
+    assert program.phase == "place"
+    program.step(
+        1.6, wrists, settled=True, observation=_observation(1.6, forces=(0, 0), support=10)
+    )
+    assert program.phase == "release"
+    assert program.opening == 1
+
+
+def test_displaced_object_requires_a_fresh_plan():
+    target = KeypointPoses(np.zeros((3, 3)), np.tile([1.0, 0, 0, 0], (3, 1)))
+    program = ToteProgram(
+        ToteCandidate(feedback=ToteFeedback()),
+        (ToteStage("lower", target, 2, 1),),
+        object_position=(0, 0, 0),
+    )
+    wrists = KeypointPoses(target.positions[:2], target.orientations[:2])
+    program.step(0, wrists, settled=True, observation=_observation(0))
+    with pytest.raises(ValueError, match="Object moved before grasp"):
+        program.step(
+            0.1, wrists, settled=True, observation=ToteObservation(0.1, (0.04, 0, 0), (0, 0), 10, 0)
+        )
+    assert program.phase == "lower"

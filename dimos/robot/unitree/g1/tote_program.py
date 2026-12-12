@@ -60,6 +60,8 @@ class ToteTransport(BaseModel):
     aisle_y: FiniteFloat = Field(default=1.3, ge=1.1, le=1.5)
     speed: FiniteFloat = Field(default=0.08, ge=0.02, le=0.15)
     segment_length: FiniteFloat = Field(default=0.25, ge=0.1, le=0.3)
+    minimum_segment_seconds: FiniteFloat = Field(default=3.0, ge=1.5, le=3.0)
+    carry_settle_seconds: FiniteFloat = Field(default=0.5, ge=0.0, le=1.5)
     wrist_raise: FiniteFloat = Field(default=0.26, ge=0.1, le=0.3)
     torso_raise: FiniteFloat = Field(default=0.06, ge=0, le=0.1)
     placement_wrist_offsets: tuple[Vector, Vector]
@@ -71,6 +73,34 @@ class ToteTransport(BaseModel):
         if any(np.linalg.norm(offset) > 0.6 for offset in self.placement_wrist_offsets):
             raise ValueError("Placement references must remain within 60 cm of the destination")
         return self
+
+
+class ToteFeedback(BaseModel):
+    """Required physical evidence for phase changes; presently a simulator binding."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    grasp_force: FiniteFloat = Field(default=1.0, gt=0, le=10)
+    grasp_dwell: FiniteFloat = Field(default=0.2, ge=0.1, le=1)
+    gate_timeout: FiniteFloat = Field(default=3.0, ge=1, le=5)
+    lost_grasp_timeout: FiniteFloat = Field(default=0.15, ge=0.1, le=0.5)
+    lift_clearance: FiniteFloat = Field(default=0.05, ge=0.03, le=0.1)
+    displaced_target: FiniteFloat = Field(default=0.03, ge=0.01, le=0.05)
+
+
+@dataclass(frozen=True)
+class ToteObservation:
+    """Current object/contact evidence in the program's clock and world frame.
+
+    Forces are measured opposing-finger forces in N, clearance is the lowest
+    collision point above initial support in m. These are privileged simulator
+    inputs until a real perception/contact binding is separately qualified.
+    """
+
+    time: float
+    object_position: tuple[float, float, float]
+    finger_forces: tuple[float, float]
+    support_force: float
+    clearance: float
 
 
 class ToteCandidate(BaseModel):
@@ -111,6 +141,7 @@ class ToteCandidate(BaseModel):
     correction_seconds: FiniteFloat = Field(default=1, ge=0.5, le=3)
     feedback_stages: tuple[StageName, ...] = ("lower", "lift", "carry", "place")
     transport: ToteTransport | None = None
+    feedback: ToteFeedback | None = None
 
     @model_validator(mode="after")
     def bounded_translations(self) -> Self:
@@ -242,7 +273,10 @@ def _transport_stages(
             target = start + (goal - start) * (index / count)
             stages.append(
                 ToteStage(
-                    "carry", KeypointPoses(target, orientation.copy()), max(3.0, seconds / count), 0
+                    "carry",
+                    KeypointPoses(target, orientation.copy()),
+                    max(config.minimum_segment_seconds, seconds / count),
+                    0,
                 )
             )
         current = goal.copy()
@@ -310,7 +344,13 @@ class ToteProgram:
     A completed program is not proof of physical task success.
     """
 
-    def __init__(self, candidate: ToteCandidate, stages: tuple[ToteStage, ...]) -> None:
+    def __init__(
+        self,
+        candidate: ToteCandidate,
+        stages: tuple[ToteStage, ...],
+        *,
+        object_position: tuple[float, float, float] | None = None,
+    ) -> None:
         if not stages:
             raise ValueError("A tote program requires stages")
         for stage in stages:
@@ -331,6 +371,11 @@ class ToteProgram:
         self.goal: KeypointPoses | None = None
         self.endpoint: KeypointPoses | None = None
         self._previous_time = -float("inf")
+        if candidate.feedback is not None and object_position is None:
+            raise ValueError("Feedback transfer requires its observed initial object position")
+        self.object_position = object_position
+        self._holding_since: float | None = None
+        self._lost_since: float | None = None
 
     @property
     def done(self) -> bool:
@@ -347,13 +392,20 @@ class ToteProgram:
         return 1.0 if self.index < 0 or self.done else self.stages[self.index].opening
 
     def step(
-        self, now: float, observed_wrists: KeypointPoses, *, settled: bool
+        self,
+        now: float,
+        observed_wrists: KeypointPoses,
+        *,
+        settled: bool,
+        observation: ToteObservation | None = None,
     ) -> ToteReferenceUpdate | None:
         if not np.isfinite(now) or now < self._previous_time:
             raise ValueError("Program clock must be finite and monotonic")
         keypoint_arrays(
             observed_wrists.positions, observed_wrists.orientations, (2,), "observed wrists"
         )
+        if self.candidate.feedback is not None:
+            self._observe(now, observation)
         self._previous_time = now
         if self.done:
             return None
@@ -381,7 +433,18 @@ class ToteProgram:
             # A late settling observation must not truncate the new trajectory.
             self.reference_end = now + self.candidate.correction_seconds
             return ToteReferenceUpdate(self.endpoint, self.candidate.correction_seconds, True)
-        if self.index >= 0 and now < self.reference_end + self.candidate.settle_seconds:
+        settle_seconds = (
+            self.candidate.transport.carry_settle_seconds
+            if self.phase == "carry" and self.candidate.transport is not None
+            else self.candidate.settle_seconds
+        )
+        if self.index >= 0 and now < self.reference_end + settle_seconds:
+            return None
+        if self.candidate.feedback is not None and not self._ready(now, observation):
+            if now > self.reference_end + self.candidate.feedback.gate_timeout:
+                raise ValueError(
+                    f"{self.phase}: physical progress gate timed out; holding current reference"
+                )
             return None
         self.index += 1
         if self.done:
@@ -409,3 +472,53 @@ class ToteProgram:
         self.corrections = 0
         self.reference_end = now + stage.duration
         return ToteReferenceUpdate(target, stage.duration)
+
+    def _observe(self, now: float, observation: ToteObservation | None) -> None:
+        config = self.candidate.feedback
+        assert config is not None
+        if observation is None or not 0 <= now - observation.time <= 0.1:
+            raise ValueError("Feedback transfer requires fresh object/contact observations")
+        values = (
+            *observation.object_position,
+            *observation.finger_forces,
+            observation.support_force,
+            observation.clearance,
+        )
+        if not np.isfinite(values).all() or min(observation.finger_forces) < 0:
+            raise ValueError("Invalid object/contact observation")
+        holding = min(observation.finger_forces) >= config.grasp_force
+        self._holding_since = (
+            (now if self._holding_since is None else self._holding_since) if holding else None
+        )
+        if self.phase == "carry" or (self.phase == "place" and observation.support_force < 1.0):
+            self._lost_since = (
+                None if holding else now if self._lost_since is None else self._lost_since
+            )
+            if self._lost_since is not None and now - self._lost_since >= config.lost_grasp_timeout:
+                raise ValueError("Lost bilateral grasp during transport; holding current reference")
+        else:
+            self._lost_since = None
+        if self.phase in ("raise", "approach", "reach", "lower"):
+            if (
+                np.linalg.norm(np.asarray(observation.object_position) - self.object_position)
+                > config.displaced_target
+            ):
+                raise ValueError("Object moved before grasp; re-observe and prepare a new transfer")
+
+    def _ready(self, now: float, observation: ToteObservation | None) -> bool:
+        config = self.candidate.feedback
+        assert config is not None and observation is not None
+        holding = (
+            self._holding_since is not None and now - self._holding_since >= config.grasp_dwell
+        )
+        if self.phase == "close":
+            return holding
+        if self.phase == "lift":
+            return (
+                holding
+                and observation.clearance >= config.lift_clearance
+                and observation.support_force <= 0.5
+            )
+        if self.phase == "place":
+            return observation.support_force >= 1.0
+        return True

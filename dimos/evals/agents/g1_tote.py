@@ -55,6 +55,7 @@ from dimos.evals.environments.g1_tote import (
     tote_limits,
 )
 from dimos.evals.environments.g1_tracking import sha256
+from dimos.evals.environments.lib.gait import GaitObserver, GaitSample, measure_gait
 from dimos.evals.environments.lib.tote import ToteObserver, ToteSample, grade_tote
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
@@ -65,7 +66,13 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
-from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteProgram, tote_stages
+from dimos.robot.unitree.g1.tote_artifact import open_tote_candidate
+from dimos.robot.unitree.g1.tote_program import (
+    ToteCandidate,
+    ToteObservation,
+    ToteProgram,
+    tote_stages,
+)
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.sim2.sim import JointCommand, read_actions
 
@@ -84,26 +91,24 @@ class ToteSubject(EvalSubject):
     def preflight(self, environment: Environment) -> None:
         if not isinstance(environment, ToteEnvironment) or self.config.modules:
             raise ValueError("ToteSubject requires isolated ToteEnvironment without modules")
-        candidate = ToteCandidate.model_validate_json(self.config.candidate.read_text())
-        models.setup_models(variants=[candidate.variant], check=True)
+        with open_tote_candidate(self.config.candidate):
+            pass
 
     def run(
         self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
     ) -> Trajectory:
         if not isinstance(env, ToteRun):
             raise TypeError("ToteSubject requires ToteRun")
-        candidate = ToteCandidate.model_validate_json(self.config.candidate.read_text())
         wall_clock = time.monotonic
         deadline = wall_clock() + timeout_s
         with ExitStack() as resources:
-            metrics = self._trial(env, candidate, resources, wall_clock, deadline)
+            artifact = resources.enter_context(open_tote_candidate(self.config.candidate))
+            metrics = self._trial(
+                env, artifact.candidate, resources, wall_clock, deadline, artifact.model_directory
+            )
         env.artifacts["metrics"].write_text(json.dumps(metrics, indent=2) + "\n")
-        result = TrajectoryBuilder(inputs, name="ToteSubject", model=candidate.variant)
-        result.step(
-            message=json.dumps(metrics),
-            request=env.artifacts["manifest"],
-            response=env.artifacts["metrics"],
-        )
+        result = TrajectoryBuilder(inputs, name="ToteSubject")
+        result.event(json.dumps(metrics))
         return result.build(
             "timeout" if metrics["failure"] == "evaluation wall-clock deadline" else "answer"
         )
@@ -115,6 +120,7 @@ class ToteSubject(EvalSubject):
         resources: ExitStack,
         wall_clock: Callable[[], float],
         deadline: float,
+        model_directory: Path,
     ) -> dict[str, Any]:
         p = protocol(env.settings.protocol_path)
         plant = env.plant
@@ -144,6 +150,7 @@ class ToteSubject(EvalSubject):
                     params={
                         "simulation": True,
                         "variant": candidate.variant,
+                        "model_directory": model_directory,
                         "auto_arm": True,
                         "auto_dry_run": False,
                         "default_ramp_seconds": 0.0,
@@ -217,7 +224,7 @@ class ToteSubject(EvalSubject):
             candidate_sha256=sha256(self.config.candidate),
             subject_sha256=sha256(Path(__file__)),
             controller=candidate.variant,
-            model_sha256=sha256(models.model_path(candidate.variant)),
+            model_sha256=sha256(models.model_path(candidate.variant, model_directory)),
             initial_qpos=data.qpos.tolist(),
             initial_qvel=data.qvel.tolist(),
             odometry="child-frame twist; valid native world velocity checked each tick",
@@ -227,6 +234,11 @@ class ToteSubject(EvalSubject):
         trace = env.store.stream("tote", dict, codec="pickle")
         physical_trace = env.store.stream("tote_physics", ToteSample, codec="pickle")
         samples: list[ToteSample] = []
+        gait_observer = GaitObserver(
+            model, ("main/left_ankle_roll_link", "main/right_ankle_roll_link"), floor_z=0.0
+        )
+        gait_samples: list[GaitSample] = []
+        gait_trace = env.store.stream("gait_physics", GaitSample, codec="pickle")
         program: ToteProgram | None = None
         failure: str | None = None
         initial_tote, initial_rotation = data.xpos[tote].copy(), data.xquat[tote].copy()
@@ -272,7 +284,7 @@ class ToteSubject(EvalSubject):
                     if "destination_position" in p
                     else np.asarray(DESTINATION_OFFSET),
                 )
-                program = ToteProgram(candidate, stages)
+                program = ToteProgram(candidate, stages, object_position=tuple(initial_tote))
                 manifest.update(
                     settled_initial_tote=initial_tote.tolist(),
                     initial_object_rotation=initial_rotation.tolist(),
@@ -301,7 +313,22 @@ class ToteSubject(EvalSubject):
                     np.linalg.norm(v[3:]) < 0.03 and np.linalg.norm(v[:3]) < 0.1 for v in velocities
                 )
                 try:
-                    update = program.step(now, wrists, settled=settled)
+                    physical_observation = observer.sample(data, opening=program.opening)
+                    update = program.step(
+                        now,
+                        wrists,
+                        settled=settled,
+                        observation=ToteObservation(
+                            time=now,
+                            object_position=tuple(data.xpos[tote]),
+                            finger_forces=(
+                                physical_observation.left_finger_force,
+                                physical_observation.right_finger_force,
+                            ),
+                            support_force=physical_observation.placement.support_force,
+                            clearance=physical_observation.clearance,
+                        ),
+                    )
                 except ValueError as exc:
                     failure = str(exc)
                 if program.done:
@@ -357,6 +384,16 @@ class ToteSubject(EvalSubject):
                 sample = observer.sample(data, opening=opening)
                 samples.append(sample)
                 physical_trace.append(sample, ts=float(data.time))
+                gait = gait_observer.sample(
+                    data,
+                    loaded=(
+                        min(sample.left_finger_force, sample.right_finger_force) >= 1.0
+                        and sample.clearance >= p["lift_clearance_m"]
+                        and sample.placement.support_force <= p["support_force_max_during_lift_n"]
+                    ),
+                )
+                gait_samples.append(gait)
+                gait_trace.append(gait, ts=float(data.time))
             command = commands[-1] if len(commands) > before else None
             trace.append(
                 {
@@ -416,6 +453,7 @@ class ToteSubject(EvalSubject):
             "failure": failure,
             "program_completed": completed,
             "physical_result": asdict(physical),
+            "gait": asdict(measure_gait(gait_samples)),
             "seed": env.settings.seed,
             "frames": frames,
             "simulated_seconds": float(data.time),
