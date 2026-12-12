@@ -38,7 +38,18 @@ def suffix(codec_id: str) -> str:
 
 
 def compress(codec_id: str, src: Path, dst: Path) -> None:
-    with src.open("rb") as i, _lib(codec_id).open(dst, "wb") as o:
+    lib = _lib(codec_id)
+    # The wire hash identifies the upload. A fixed member name keeps retries stable
+    # and distinguishes compressed content from an uploaded unnamed gzip archive.
+    with (
+        src.open("rb") as i,
+        dst.open("wb") as raw,
+        (
+            lib.GzipFile(filename="dimos", mode="wb", fileobj=raw, mtime=0)
+            if codec_id == "gzip"
+            else lib.open(raw, "wb")
+        ) as o,
+    ):
         shutil.copyfileobj(i, o)
 
 
