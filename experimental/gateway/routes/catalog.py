@@ -15,12 +15,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from http import HTTPStatus
 import json
+import mimetypes
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from experimental.gateway import catalog, composition, constants, introspect, launches, responses
 from experimental.gateway.names import check_name
@@ -300,7 +302,38 @@ async def modules(state: GatewayState, fields: str | None = None) -> dict[str, A
 async def module(state: GatewayState, name: str) -> dict[str, Any]:
     found = await importable_module(state, name)
     detail = await state.introspected(["module", found["class"]])
-    return {**found, **{key: detail[key] for key in ("rpcs", "file", "line")}}
+    return {
+        **found,
+        **{key: detail[key] for key in ("rpcs", "file", "line", "build") if key in detail},
+    }
+
+
+async def hardware_module(state: State, name: str) -> dict[str, Any]:
+    found = await importable_module(state, name)
+    if "hardware" not in found.get("traits", []):
+        raise ApiError(404, f"{name} is not a hardware module")
+    return found
+
+
+@router.get(
+    "/modules/{name}/base_usd", response_model=responses.BaseUsd, openapi_extra={"x-slow": True}
+)
+async def module_base_usd(state: GatewayState, name: str) -> Any:
+    found = await hardware_module(state, name)
+    return await state.introspected(["base_usd", found["class"]])
+
+
+@router.get("/modules/{name}/hardware_files/{path:path}", openapi_extra={"x-slow": True})
+async def module_hardware_file(state: GatewayState, name: str, path: str) -> Response:
+    """A file base_usd names, by that name; 404 for any other."""
+    found = await hardware_module(state, name)
+    answer = await state.introspected(["hardware_file", found["class"], path])
+    if answer["data"] is None:
+        raise ApiError(404, f"{name}'s USD names no file {path}")
+    return Response(
+        base64.b64decode(answer["data"]),
+        media_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
+    )
 
 
 @router.get(

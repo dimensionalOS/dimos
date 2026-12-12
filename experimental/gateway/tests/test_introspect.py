@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import asyncio
+import base64
 from io import StringIO
 import json
 from pathlib import Path
@@ -44,6 +45,7 @@ from dimos.hardware.hardware_module import (
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic
 from dimos.robot import get_all_blueprints
+from dimos.robot.assets.model import UsdModel
 from dimos.utils import data
 from experimental.gateway import introspect
 from experimental.gateway.introspect import (
@@ -433,3 +435,59 @@ class Lidar(TfModule):
 )
 def test_a_module_lists_its_traits(cls: type, traits: list[str]) -> None:
     assert introspect.module_record(cls.__name__, cls)["traits"] == traits
+
+
+def test_a_native_module_says_how_it_builds_and_whether_its_binary_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dimos.core.native_module.get_project_root", lambda: tmp_path)
+
+    class BuiltConfig(NativeModuleConfig):
+        executable: str = "result/bin/lidar"
+        source_dir: str | None = "native/lidar"
+        build_command: str | None = "nix build .#lidar"
+
+    class Built(NativeModule):
+        config: BuiltConfig
+
+    expected = {
+        "command": "nix build .#lidar",
+        "cwd": str(tmp_path / "native" / "lidar"),
+        "executable": str(tmp_path / "native" / "lidar" / "result" / "bin" / "lidar"),
+        "built": False,
+    }
+    assert introspect.native_build(Built) == expected
+    binary = Path(expected["executable"])
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\x7fELF")
+    assert introspect.native_build(Built) == {**expected, "built": True}
+    assert introspect.native_build(Dog) is None
+
+
+def test_a_hardware_module_serves_its_default_usd_and_only_the_files_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("pxr")
+    (tmp_path / "meshes").mkdir()
+    (tmp_path / "meshes" / "hull.obj").write_bytes(b"v 0 0 0\n")
+    (tmp_path / "secret.txt").write_text("not named by the USD")
+    robot = tmp_path / "robot.usda"
+    robot.write_text(
+        '#usda 1.0\n(\n    defaultPrim = "robot"\n)\n\ndef Xform "robot"\n{\n'
+        '    def Mesh "hull" (\n        assetInfo = {\n'
+        "            asset identifier = @meshes/hull.obj@\n        }\n    )\n    {\n    }\n}\n"
+    )
+
+    class RobotConfig(HardwareModuleConfig):
+        usd: UsdModel = UsdModel.from_file(robot)
+
+    class Robot(HardwareModule):
+        config: RobotConfig
+
+    monkeypatch.setattr(introspect, "module_class", lambda name: (name, Robot))
+    base = introspect.base_usd("robot")
+    assert base["filesDir"] == "files" and "@files/hull.obj@" in base["usd"]
+    served = introspect.hardware_file("robot", "files/hull.obj")["data"]
+    assert base64.b64decode(served) == b"v 0 0 0\n"
+    for outside in ("files/../secret.txt", "../secret.txt", str(tmp_path / "secret.txt")):
+        assert introspect.hardware_file("robot", outside) == {"data": None}

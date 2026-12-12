@@ -92,7 +92,8 @@ provides:
     /catalog/modules/{name}:
       get:
         description: >-
-          A module, the blueprints using it, and its RPCs (`name` is its registry name or class). (slow: imports
+          A module, the blueprints using it, and its RPCs (`name` is its registry name or class); a native module's
+          `build` too: its default build command, where it runs, its binary and whether that is built. (slow: imports
           python)
         parameters:
           - name: name
@@ -116,6 +117,33 @@ provides:
           (slow: imports python)
         parameters:
           - name: name
+            in: path
+            required: true
+            schema:
+              type: string
+    /catalog/modules/{name}/base_usd:
+      get:
+        description: >-
+          A hardware module's default USD as it provides it (root.usda), and `filesDir`, the folder its files are named
+          under; 404 for any other module. (slow: imports python)
+        parameters:
+          - name: name
+            in: path
+            required: true
+            schema:
+              type: string
+    /catalog/modules/{name}/hardware_files/{path}:
+      get:
+        description: >-
+          One file a hardware module's default USD names, by the name it has there (files/...); 404 for any other path
+          or module. (slow: imports python)
+        parameters:
+          - name: name
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: path
             in: path
             required: true
             schema:

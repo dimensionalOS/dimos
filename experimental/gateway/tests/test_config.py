@@ -123,6 +123,8 @@ def test_openapi_lists_the_routes(client: TestClient) -> None:
         "/catalog/blueprints/{name}/graph",
         "/catalog/modules/{name}",
         "/catalog/modules/{name}/config",
+        "/catalog/modules/{name}/base_usd",
+        "/catalog/modules/{name}/hardware_files/{path}",
     }
     assert not any(
         path.startswith(("/blueprints", "/skills", "/robots", "/global-config")) for path in routes

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 import contextlib
@@ -651,7 +652,63 @@ def blueprint_graph(name: str, request: Any) -> dict[str, Any]:
 def module(name: str) -> dict[str, Any]:
     registry, cls = module_class(name)
     record = module_record(registry, cls)
-    return {**{key: value for key, value in record.items() if key != "kind"}, **source_of(cls)}
+    build = native_build(cls)
+    return {
+        **{key: value for key, value in record.items() if key != "kind"},
+        **source_of(cls),
+        **({"build": build} if build is not None else {}),
+    }
+
+
+def config_defaults(cls: Any) -> Any:
+    """Its config class with only its defaults: for reading them, not validated (a required field stays unset)."""
+    return typing.get_type_hints(cls)["config"].model_construct()
+
+
+def native_build(cls: Any) -> dict[str, Any] | None:
+    """A NativeModule's default build command, the binary it runs (resolved as NativeModule does) and whether one is there."""
+    if not any(type_name(base) == "dimos.core.native_module.NativeModule" for base in cls.__mro__):
+        return None
+    config = config_defaults(cls)
+    # an install's prebuilt binary, which resolve_paths refuses while it's missing
+    prebuilt = config.prebuilt_executable()
+    cwd, executable = (
+        (str(prebuilt.parent), str(prebuilt)) if prebuilt is not None else config.resolve_paths()
+    )
+    return {
+        "command": config.build_command,
+        "cwd": cwd,
+        "executable": executable,
+        "built": Path(executable).is_file(),
+    }
+
+
+def base_hardware_files(cls: Any) -> Any:
+    """A HardwareModule's default USD (with its default usd_hashes) as it provides it: root.usda and files/<path>, un-namespaced."""
+    from dimos.hardware.hardware_files import HardwareFiles
+    from dimos.utils.usd_utils.assets import resolve_usd_assets
+
+    config = config_defaults(cls)
+    if getattr(config, "usd", None) is None:
+        raise ValueError(f"{type_name(cls)} has no default USD")
+    usd = config.usd.with_hashes(config.usd_hashes) if config.usd_hashes else config.usd
+    source = usd.source_path
+    return HardwareFiles(
+        resolve_usd_assets(usd.usd, str(source.absolute().parent) if source else "")
+    )
+
+
+def base_usd(name: str) -> dict[str, Any]:
+    from dimos.hardware.hardware_files import FILES, HARDWARE_USD
+
+    files = base_hardware_files(module_class(name)[1])
+    return {"usd": files.reply(HARDWARE_USD).data.decode(), "filesDir": FILES}
+
+
+def hardware_file(name: str, path: str) -> dict[str, Any]:
+    """One file the default USD names, by the name it has there; data None for any other (HardwareFiles serves only its own)."""
+    data = base_hardware_files(module_class(name)[1]).reply(path).data
+    return {"data": base64.b64encode(data).decode() if data else None}
 
 
 def module_config(name: str) -> dict[str, Any]:
@@ -864,6 +921,8 @@ def main(argv: list[str]) -> None:
         "validate_launch": validate_launch,
         "module": module,
         "module_config": module_config,
+        "base_usd": base_usd,
+        "hardware_file": hardware_file,
         "list": blueprint_list,
         "packages": packages,
         "scan": scan,
