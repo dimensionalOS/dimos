@@ -1348,6 +1348,9 @@ jobs:
           echo "acked=$acked" >> "$GITHUB_OUTPUT"
       - name: Track results
         uses: benchmark-action/github-action-benchmark@v1.22.2
+        # Returning from gh-pages only needs the source tree and benchmark metrics.
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
         with:
           # A new series: the arm runner's numbers don't continue the x86 ones.
           # bin/benchmark-analysis reads it by this name (SERIES).
