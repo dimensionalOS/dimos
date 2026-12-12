@@ -106,7 +106,7 @@ def upload(
         r"https://console.\1dimensional.org",
         cloud.config.url,
     )
-    targets = recordings(since_s) if since_s else [path] if path else recordings()[-1:]
+    targets = recordings(since_s) if since_s is not None else [path] if path else recordings()[-1:]
     if not targets:
         raise RuntimeError("nothing to upload — pass a path")
     failed = False

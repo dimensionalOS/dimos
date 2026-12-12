@@ -510,6 +510,17 @@ def test_upload_rejects_path_with_since(
     assert not transport.uploads
 
 
+def test_upload_with_zero_since_skips_older_recordings(
+    env: tuple[CloudData, FakeTransport, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud, transport, _ = env
+    monkeypatch.setattr(cli, "CloudData", lambda: cloud)
+    with pytest.raises(typer.Exit) as error:
+        cli.upload(None, None, None, 0, None)
+    assert error.value.exit_code == 1
+    assert not transport.uploads
+
+
 def test_explicit_path_uploads_fresh_file(env: tuple[CloudData, FakeTransport, Path]) -> None:
     cloud, _, db = env
     assert cloud.upload(db)["state"] == "complete"

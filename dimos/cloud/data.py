@@ -448,7 +448,7 @@ class CloudData:
 def recordings(newer_than_s: float | None = None) -> list[Path]:
     """Files under RECORDINGS_DIR (recursively: runs live in per-run subdirectories) by
     mtime, oldest first, any format; sidecars and staging dirs excluded."""
-    cutoff = time.time() - newer_than_s if newer_than_s else None
+    cutoff = time.time() - newer_than_s if newer_than_s is not None else None
     found = []
     for p in RECORDINGS_DIR.rglob("*"):
         try:
