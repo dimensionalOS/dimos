@@ -21,6 +21,7 @@ import os
 import signal
 import sys
 import threading
+import time
 import traceback
 from typing import TYPE_CHECKING, Any
 
@@ -323,11 +324,16 @@ class PythonWorker:
             pass
 
     def shutdown(self) -> None:
+        busy = False
         if self._conn is not None:
+            # A request holds the pipe lock until the child replies. Charge the lock
+            # wait to the shutdown request, not to the child's cleanup time.
+            deadline = time.monotonic() + WORKER_SHUTDOWN_TIMEOUT
+            busy = not self._lock.acquire(timeout=WORKER_SHUTDOWN_TIMEOUT)
             try:
-                with self._lock:
+                if not busy:
                     _send(self._conn, ShutdownRequest())
-                    if self._conn.poll(timeout=WORKER_SHUTDOWN_TIMEOUT):
+                    if self._conn.poll(timeout=max(0.0, deadline - time.monotonic())):
                         _recv(self._conn)
                     else:
                         logger.warning(
@@ -338,11 +344,14 @@ class PythonWorker:
             except (BrokenPipeError, EOFError, ConnectionResetError):
                 pass
             finally:
+                if not busy:
+                    self._lock.release()
                 self._conn.close()
                 self._conn = None
 
         if self._process is not None:
-            self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
+            if not busy:
+                self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
             if self._process.is_alive():
                 logger.warning(
                     "Worker still alive after shutdown timeout, terminating.",
