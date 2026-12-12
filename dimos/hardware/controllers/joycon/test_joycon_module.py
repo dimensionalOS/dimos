@@ -13,11 +13,14 @@
 # limitations under the License.
 
 import os
+from pathlib import Path
+import shlex
 import struct
 from typing import Any
 
 import pytest
 
+from dimos.hardware.controllers.joycon import joycon_module
 from dimos.hardware.controllers.joycon.joycon_module import JoyconConnectionModule, _JoyConDevices
 
 ZR = 313
@@ -68,3 +71,17 @@ def test_a_press_and_release_between_two_reads_is_still_seen() -> None:
 
     assert first == frozenset({PLUS})
     assert second == frozenset()
+
+
+def test_pairing_hints_point_to_the_installed_script(tmp_path: Path, mocker: Any) -> None:
+    module = tmp_path / "my project" / "joycon_module.py"
+    mocker.patch.object(joycon_module, "__file__", str(module))
+    mocker.patch.object(joycon_module, "_input_devices", return_value={})
+    warn = mocker.patch.object(joycon_module.logger, "warning")
+    _JoyConDevices().read()
+
+    script = module.with_name("pair_joycon.sh")
+    messages = [call.args[0] % call.args[1:] for call in warn.call_args_list]
+    assert [shlex.split(msg.split("run: ")[1]) for msg in messages] == [
+        ["bash", str(script), side] for side in ("L", "R")
+    ]

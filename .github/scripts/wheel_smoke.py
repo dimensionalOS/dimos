@@ -25,6 +25,7 @@ import json
 from pathlib import Path
 import urllib.request
 
+from dimos import DIMOS_PROJECT_ROOT
 from dimos.navigation.go2.replanning_a_star.min_cost_astar_ext import (
     min_cost_astar_cpp,  # noqa: F401
 )
@@ -56,6 +57,10 @@ def main() -> None:
     web_dir = locate.find_web_dir()
     if web_dir != dist:
         raise SystemExit(f"find_web_dir() resolved {web_dir}, not the packaged {dist}")
+
+    pairing = DIMOS_PROJECT_ROOT / "dimos/hardware/controllers/joycon/pair_joycon.sh"
+    if not pairing.is_file():
+        raise SystemExit(f"missing from installed wheel: {pairing}")
 
     with RelayProcess(timeout=RELAY_READY_TIMEOUT_S) as info:
         if not info.cockpit:

@@ -51,6 +51,7 @@ exclude = [
     "orchestration/**/*.toml",
     "robot/**/blueprints/**/*.toml",
     "**/*.pyi",
+    "hardware/controllers/joycon/pair_joycon.sh",
     "robot/galaxea/r1pro/vendor_setup.sh",
     "robot/manipulators/piper/can_setup.sh",
 ]

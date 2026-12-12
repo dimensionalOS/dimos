@@ -32,6 +32,7 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import shlex
 import struct
 import threading
 import time
@@ -83,7 +84,6 @@ _HELD_KEYS_BYTES = 96
 _EVIOCGKEY = (2 << 30) | (_HELD_KEYS_BYTES << 16) | (ord("E") << 8) | 0x18
 _RESCAN_PERIOD_S = 1.0
 _DEVICES_FILE = Path("/proc/bus/input/devices")
-_PAIR_SCRIPT = "dimos/hardware/controllers/joycon/pair_joycon.sh"
 
 # The keys held on each Joy-Con, or None for one that is not connected.
 Pressed = Mapping[JoyConSide, frozenset[int] | None]
@@ -235,12 +235,12 @@ class _JoyConDevices:
             if path is None:
                 if side not in self._hinted:
                     self._hinted.add(side)
+                    script = Path(__file__).with_name("pair_joycon.sh")
                     logger.warning(
                         "Joy-Con %s is not connected. Press any button on it; if it was never "
-                        "paired with this computer, run: %s %s",
+                        "paired with this computer, run: %s",
                         side,
-                        _PAIR_SCRIPT,
-                        side[0].upper(),
+                        shlex.join(["bash", str(script), side[0].upper()]),
                     )
                 continue
             try:
