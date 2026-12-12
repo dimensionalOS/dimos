@@ -63,6 +63,27 @@ class ToteLimits:
     pelvis_height_min: float = 0.45
     joint_speed_max: float = 35.0
 
+    def __post_init__(self) -> None:
+        positive = (
+            self.grasp_force,
+            self.grasp_dwell,
+            self.lift_clearance,
+            self.lift_dwell,
+            self.transport_distance,
+            self.pelvis_height_min,
+            self.joint_speed_max,
+        )
+        if not all(math.isfinite(value) and value > 0 for value in positive):
+            raise ValueError("Tote thresholds must be finite and positive")
+        if len(self.initial_position) != 3 or not all(
+            math.isfinite(value) for value in self.initial_position
+        ):
+            raise ValueError("Initial position must be a finite three-vector")
+        if not math.isfinite(self.support_max_during_lift) or self.support_max_during_lift < 0:
+            raise ValueError("Maximum support during lift must be finite and nonnegative")
+        if not math.isfinite(self.closed_opening) or not 0 <= self.closed_opening <= 1:
+            raise ValueError("Closed opening must be within 0..1")
+
 
 @dataclass(frozen=True)
 class ToteResult:

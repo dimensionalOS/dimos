@@ -14,9 +14,11 @@
 
 from dataclasses import replace
 
-import mujoco
 import numpy as np
 import pytest
+
+pytest.importorskip("mujoco")
+import mujoco
 
 from dimos.evals.environments.lib.placement import PlacementLimits, PlacementSample
 from dimos.evals.environments.lib.tote import ToteLimits, ToteObserver, ToteSample, grade_tote
@@ -35,6 +37,22 @@ def limits():
             dwell=1.0,
         ),
     )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"grasp_force": 0},
+        {"lift_dwell": -1},
+        {"transport_distance": float("nan")},
+        {"support_max_during_lift": -1},
+        {"closed_opening": 2},
+        {"initial_position": (0, 0, float("inf"))},
+    ],
+)
+def test_invalid_criteria_cannot_silently_change_success(limits, change):
+    with pytest.raises(ValueError):
+        replace(limits, **change)
 
 
 @pytest.fixture
