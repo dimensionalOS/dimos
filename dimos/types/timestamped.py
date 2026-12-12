@@ -218,7 +218,8 @@ def align_timestamped(
             # Add the secondary item to its collection
             secondary_collections[i].add(secondary_item)
 
-            # Check all stakeholders for this secondary stream
+            # Finish matching this sample before a subscriber can send the next one.
+            completed = []
             for stakeholder in secondary_stakeholders[i]:
                 # If the secondary stream has progressed past this primary,
                 # we won't be able to match it anymore
@@ -232,13 +233,15 @@ def align_timestamped(
                 if abs(stakeholder.ts - secondary_item.ts) <= match_tolerance:
                     stakeholder.message_received(i, secondary_item)
 
-                    # If all secondaries matched, emit result
                     if stakeholder.is_complete():
                         logger.debug(f"Emitting deferred match {stakeholder.ts}")
                         remove_stakeholder(stakeholder)
-                        observer.on_next(stakeholder.get_tuple())
+                        completed.append(stakeholder.get_tuple())
                     else:
                         secondary_stakeholders[i].discard(stakeholder)
+
+            for result in completed:
+                observer.on_next(result)
 
         for i, secondary_obs in enumerate(secondary_observables):
             secondary_subs.append(
