@@ -20,11 +20,13 @@ from langchain_core.messages import AIMessage, HumanMessage
 import numpy as np
 from numpy.typing import NDArray
 import pytest
+from pytest_mock import MockerFixture
 from typing_extensions import TypedDict  # pydantic refuses typing.TypedDict before 3.12
 
 from dimos.agents.agent import Agent
 from dimos.agents.base_agent import BaseAgent
 from dimos.agents.typesafe.types import SystemOneRequest
+from dimos.agents.vlm_agent import VLMAgent
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
@@ -218,3 +220,41 @@ def test_the_messages_an_agent_takes_and_returns_survive_the_wire() -> None:
     assert cbor.decode(cbor.encode(answer)).tool_calls == answer.tool_calls
     assert cbor.decode(cbor.encode(request)) == request
     assert Agent.accepts(cbor.decode(cbor.encode(human)))
+
+
+@pytest.mark.parametrize(
+    "response_format, expected",
+    [
+        ({"type": "json_object"}, {"format": "json"}),
+        (
+            {"type": "json_schema", "json_schema": {"schema": {"type": "object"}}},
+            {"format": {"type": "object"}},
+        ),
+        ({"type": "text"}, {}),
+        ({"type": "json_schema"}, None),
+    ],
+)
+def test_ollama_image_response_format(
+    mocker: MockerFixture, response_format: dict[str, Any], expected: dict[str, Any] | None
+) -> None:
+    mocker.patch("dimos.agents.ollama_agent.ensure_ollama_model")
+    model = mocker.patch("langchain.chat_models.init_chat_model").return_value
+    model.invoke.return_value = AIMessage(content="answer")
+    agent = VLMAgent(model="ollama:qwen3-vl:8b")
+    try:
+        if expected is None:
+            with pytest.raises(ValueError):
+                agent.query_image(_image(), "describe", response_format=response_format)
+            model.invoke.assert_not_called()
+            return
+        agent.query_image(_image(), "describe", response_format=response_format)
+        assert model.invoke.call_args.kwargs == expected
+    finally:
+        agent.stop()
+
+    other = VLMAgent(model="gpt-4o")
+    try:
+        other.query_image(_image(), "describe", response_format=response_format)
+        assert model.invoke.call_args.kwargs == {"response_format": response_format}
+    finally:
+        other.stop()
