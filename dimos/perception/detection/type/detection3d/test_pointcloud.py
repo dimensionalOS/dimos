@@ -239,3 +239,13 @@ def test_range_cluster() -> None:
     assert kept is not None
     np.testing.assert_allclose(np.sort(kept.as_numpy()[0][:, 2]), near[:, 2], rtol=1e-6)
     assert keep(np.empty((0, 3))) is None
+
+
+def test_distance_from_camera_in_world_frame() -> None:
+    detection = _sighting(1.0, 0.9, "cup", 4)
+    # Centre (1, 1, 1), camera at (1, 1, -3) with a quarter turn about z.
+    detection.transform = Transform.from_matrix(
+        np.array([[0, -1, 0, 1], [1, 0, 0, -1], [0, 0, 1, 3], [0, 0, 0, 1]], dtype=float)
+    )
+
+    assert detection.to_repr_dict()["dist"] == "4.00m"
