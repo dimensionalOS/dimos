@@ -1,0 +1,2743 @@
+{
+  "source": "e95c0dd9d601d18b2ab7fe5333f49b3fb532782f",
+  "protocol_sha256": "26736a1b4ba80b3d2f89d42154934d2b3ba191d84f6aa333e58f07ace28d16b9",
+  "candidates": {
+    "control": {
+      "sha256": "9155cb2fef63fc1ddef0ff179fd5bc1131d3f85d516b3045022d6465d41d1408",
+      "manifest": {
+        "schema_version": 1,
+        "runtime": "dimos.robot.unitree.g1.tote_program/v1",
+        "entrypoint": "program.json",
+        "contract": "contract.json",
+        "files": {
+          "program.json": "3eca88d9d4d074f04853069221b8e8a9d5d605a89b9caf6829a155bf1fa91a64",
+          "contract.json": "479593f605ff1de6353cee1025be1b23226dc61fb3d2b46ed558d90c0c46ce57",
+          "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+          "environment.lock": "730fb1d0c99e23fe35a42e1f764618237b0b591fff3abb8fec2c5f63cdbcde6e"
+        },
+        "requirements": {
+          "python": "3.12",
+          "distributions": {
+            "dimos": "0.0.16",
+            "pydantic": "2.12.5",
+            "numpy": "2.3.5",
+            "scipy": "1.17.0",
+            "holosoma-inference": "0.1.4",
+            "onnxruntime": "1.24.1",
+            "mujoco": "4.0.1"
+          },
+          "sources": {
+            "holosoma-inference": {
+              "repository": "https://github.com/Nabla7/holosoma",
+              "revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+              "subdirectory": "src/holosoma_inference"
+            }
+          }
+        },
+        "source_revision": "e95c0dd9d601d18b2ab7fe5333f49b3fb532782f",
+        "parents": []
+      }
+    },
+    "search": {
+      "sha256": "89a4bf0b2eaf62414d645e4faca82e4de97a842f6172598d5771edcba26ac4fd",
+      "manifest": {
+        "schema_version": 1,
+        "runtime": "dimos.robot.unitree.g1.tote_program/v1",
+        "entrypoint": "program.json",
+        "contract": "contract.json",
+        "files": {
+          "program.json": "56abdee1622786784cb45f1d9415171219b969f3aeeca2c90a2df25f37e5a586",
+          "contract.json": "479593f605ff1de6353cee1025be1b23226dc61fb3d2b46ed558d90c0c46ce57",
+          "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+          "environment.lock": "730fb1d0c99e23fe35a42e1f764618237b0b591fff3abb8fec2c5f63cdbcde6e"
+        },
+        "requirements": {
+          "python": "3.12",
+          "distributions": {
+            "dimos": "0.0.16",
+            "pydantic": "2.12.5",
+            "numpy": "2.3.5",
+            "scipy": "1.17.0",
+            "holosoma-inference": "0.1.4",
+            "onnxruntime": "1.24.1",
+            "mujoco": "4.0.1"
+          },
+          "sources": {
+            "holosoma-inference": {
+              "repository": "https://github.com/Nabla7/holosoma",
+              "revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+              "subdirectory": "src/holosoma_inference"
+            }
+          }
+        },
+        "source_revision": "e95c0dd9d601d18b2ab7fe5333f49b3fb532782f",
+        "parents": []
+      }
+    }
+  },
+  "trials": [
+    {
+      "candidate": "control",
+      "split": "dev",
+      "seed": 1126,
+      "trial": "g1-tote-th0jirwt",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.91809,
+        2.57373,
+        0.9131
+      ],
+      "angle_error_rad": 0.06874,
+      "xy_mm": 15.93,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        4,
+        4,
+        2,
+        10,
+        2,
+        6
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 352,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 160,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.800000000005497,
+        "loaded_steps": [
+          7,
+          4
+        ],
+        "swing_clearance": [
+          0.04226547501322769,
+          0.057892872675713435
+        ],
+        "loaded_slip_distance": [
+          0.14561518808962023,
+          0.199287566026088
+        ],
+        "peak_loaded_slip_speed": 0.8830284485159868
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "foot_error_mm": [
+          21.8,
+          29.7,
+          34.8,
+          60.6,
+          73.7,
+          78.6,
+          45.9,
+          80.9,
+          99.4,
+          36.5
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            179.74,
+            68.78
+          ],
+          "load": [
+            87.94,
+            50.47
+          ],
+          "torso_target": [
+            5.33,
+            5.29
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1382.66,
+          "load": 333.1
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 78.48,
+      "initial_state_sha256": "bb05ab03c40cd0d86440c7093e96ef19752efbc5f3625e3c191e82d09ce4dbb4",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "f60c3a8a9e72108ef3d2ecc24f08f701ab097bd3ee1d5b7f5d10e149b8f661f4",
+      "metrics_sha256": "bfbbcbfb09d76d98843ebf3501ba05c21699759809e4d928ade15698510b2c44"
+    },
+    {
+      "candidate": "control",
+      "split": "dev",
+      "seed": 1127,
+      "trial": "g1-tote-y5uytlf3",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.91824,
+        2.57663,
+        0.9131
+      ],
+      "angle_error_rad": 0.06379,
+      "xy_mm": 18.56,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        40,
+        4
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 392,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 88,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.840000000005546,
+        "loaded_steps": [
+          7,
+          6
+        ],
+        "swing_clearance": [
+          0.03864410796699322,
+          0.05665730379392894
+        ],
+        "loaded_slip_distance": [
+          0.22165784058152307,
+          0.21059608753026832
+        ],
+        "peak_loaded_slip_speed": 1.4104957117296981
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "foot_error_mm": [
+          35.0,
+          41.4,
+          33.9,
+          57.5,
+          69.5,
+          67.1,
+          52.2,
+          16.8,
+          88.9,
+          45.1
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            177.36,
+            71.19
+          ],
+          "load": [
+            84.07,
+            49.29
+          ],
+          "torso_target": [
+            5.34,
+            5.3
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1221.18,
+          "load": 359.33
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 77.42,
+      "initial_state_sha256": "750bc4441423c0319ef05058dbc834396835d2d6ceba406cd42b2c3ae1396f9e",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "1119fdef536456a8862c01ffd42a267d7fa664e4b96f07fe69bf7211d200317a",
+      "metrics_sha256": "5b6ba3377b93bcdb5ebc9dc167786a729da12aa57013d9752b38af8587af8d92"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1251,
+      "trial": "g1-tote-_6n84k27",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.91031,
+        2.57053,
+        0.9131
+      ],
+      "angle_error_rad": 0.06238,
+      "xy_mm": 10.53,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        10,
+        4,
+        4,
+        2,
+        4,
+        14,
+        4,
+        2
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 314,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 224,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 19.240000000006034,
+        "loaded_steps": [
+          8,
+          5
+        ],
+        "swing_clearance": [
+          0.0504067315339068,
+          0.07130708564714873
+        ],
+        "loaded_slip_distance": [
+          0.19223635208592943,
+          0.20223934889525563
+        ],
+        "peak_loaded_slip_speed": 0.5455989829387002
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "foot_error_mm": [
+          29.5,
+          38.8,
+          44.9,
+          70.2,
+          84.3,
+          99.3,
+          107.6,
+          85.9,
+          44.5,
+          39.3
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            169.85,
+            69.66
+          ],
+          "load": [
+            92.06,
+            59.17
+          ],
+          "torso_target": [
+            5.32,
+            5.29
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1134.31,
+          "load": 353.13
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 69.63,
+      "initial_state_sha256": "ed3e731d97d22b49f6f4b2fda0510ca637f1d01f066b65a5bfbc5cca423845f1",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "042d8f17a72aff73afe2123f83faeb9f11f2466da3967abf5a6e98ae0ee41ff5",
+      "metrics_sha256": "47ca49229c7f09513675eb3fc0ce102ee6683bfd6da137a1e8fa0067031a016f"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1252,
+      "trial": "g1-tote-5gpo9fzx",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92162,
+        2.57523,
+        0.9131
+      ],
+      "angle_error_rad": 0.0729,
+      "xy_mm": 19.16,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 22,
+      "pre_place_peak_n": 19.641,
+      "pinch_interruptions_ms": [
+        6,
+        28,
+        6,
+        10,
+        8,
+        22
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 374,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 126,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.640000000005408,
+        "loaded_steps": [
+          7,
+          6
+        ],
+        "swing_clearance": [
+          0.042006400644872655,
+          0.06154887108709154
+        ],
+        "loaded_slip_distance": [
+          0.26417015516430065,
+          0.22456802681505267
+        ],
+        "peak_loaded_slip_speed": 1.1418953113684571
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "foot_error_mm": [
+          30.9,
+          59.4,
+          43.1,
+          55.7,
+          63.3,
+          59.3,
+          50.7,
+          24.6,
+          105.8,
+          33.4
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            183.31,
+            71.28
+          ],
+          "load": [
+            84.37,
+            48.62
+          ],
+          "torso_target": [
+            5.35,
+            5.31
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1153.38,
+          "load": 374.32
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 68.83,
+      "initial_state_sha256": "c6fa168319c22af768dc6d502356b001c574dd15d07d77d8d844e0604b70488b",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "4b371c29b1160a02ce252ef0ce200e456d6af6de1be1483e749a2d3e84e58cda",
+      "metrics_sha256": "1af3a9e6379d6da9cece1172ede633c1b23a27040aafb0b0d209821f66af4920"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1253,
+      "trial": "g1-tote-w7v9c7cr",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.91813,
+        2.57305,
+        0.9131
+      ],
+      "angle_error_rad": 0.06937,
+      "xy_mm": 15.38,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        2,
+        10,
+        2,
+        2,
+        6
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 266,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 146,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 19.14000000000584,
+        "loaded_steps": [
+          8,
+          4
+        ],
+        "swing_clearance": [
+          0.04267456650130645,
+          0.05636848095433638
+        ],
+        "loaded_slip_distance": [
+          0.24890601770083198,
+          0.2459254093162833
+        ],
+        "peak_loaded_slip_speed": 1.0610339235762234
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "foot_error_mm": [
+          24.7,
+          24.4,
+          27.8,
+          61.8,
+          70.2,
+          82.4,
+          57.3,
+          108.0,
+          95.3,
+          42.3
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            162.73,
+            67.09
+          ],
+          "load": [
+            83.65,
+            48.01
+          ],
+          "torso_target": [
+            5.33,
+            5.29
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 924.77,
+          "load": 319.44
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 69.36,
+      "initial_state_sha256": "99bcb2ac44005db8ce8e73aad0c6159b2aaa2aed90bed14920ccb488c499b519",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "8ed76f6db303eb4acfa943888e1aa551d66b1e1c24ed7d0913155308022d0219",
+      "metrics_sha256": "f55c6155177b062bd3d252675c15ee0fed9cfe970b14fb77f7d17e3fd49572c9"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1254,
+      "trial": "g1-tote-828ao8dt",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.9183,
+        2.56514,
+        0.9131
+      ],
+      "angle_error_rad": 0.07151,
+      "xy_mm": 9.76,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        16,
+        6,
+        6
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 300,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 184,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.740000000005388,
+        "loaded_steps": [
+          7,
+          8
+        ],
+        "swing_clearance": [
+          0.03985537779319148,
+          0.06729396899147799
+        ],
+        "loaded_slip_distance": [
+          0.2364623789845372,
+          0.22315623908995277
+        ],
+        "peak_loaded_slip_speed": 1.0142140176431174
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 2,
+        "extra": 4,
+        "foot_error_mm": [
+          39.1,
+          25.4,
+          76.3,
+          82.5,
+          54.0,
+          116.6,
+          47.1,
+          66.7,
+          63.5,
+          27.0,
+          78.4
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            173.11,
+            69.01
+          ],
+          "load": [
+            92.23,
+            56.07
+          ],
+          "torso_target": [
+            5.32,
+            5.28
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1391.54,
+          "load": 402.73
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 72.07,
+      "initial_state_sha256": "c12f885e2246c05dca4c964f4b0085820adffae7106b8ea39f4c2548ea6f0955",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "fc1632e62871e85ca64c9faf0fe19da15fc49afb4485aad37fe9a1e49701e721",
+      "metrics_sha256": "b4d47a7c9e4a50ea5ce33c884760ff01250dbb704b043760985c6e530016a96e"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1255,
+      "trial": "g1-tote-34xkfbrd",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.9179,
+        2.5773,
+        0.9131
+      ],
+      "angle_error_rad": 0.06734,
+      "xy_mm": 19.02,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        6,
+        4
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 376,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 116,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.82000000000538,
+        "loaded_steps": [
+          7,
+          6
+        ],
+        "swing_clearance": [
+          0.03998808119145386,
+          0.05521413510693448
+        ],
+        "loaded_slip_distance": [
+          0.23438886351946572,
+          0.2189189271085452
+        ],
+        "peak_loaded_slip_speed": 1.0627678130787286
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "foot_error_mm": [
+          38.6,
+          59.2,
+          31.0,
+          65.1,
+          72.4,
+          60.0,
+          49.8,
+          20.6,
+          87.2,
+          44.4
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            179.13,
+            71.61
+          ],
+          "load": [
+            85.44,
+            49.42
+          ],
+          "torso_target": [
+            5.34,
+            5.3
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1079.22,
+          "load": 358.23
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 73.83,
+      "initial_state_sha256": "65cf1c312f78065566760050af4b1cb1aeb53f6aa5e7badd5ea4f32d41bace98",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "69a9e1558e7269be4ff5d568a96ff27ac96bf097a8f0a8762ddc1e5819752369",
+      "metrics_sha256": "b97dda6f8012a0d7f12185fb0d0511bf53b402624839015a8b1d1d52faed97d5"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1256,
+      "trial": "g1-tote-7y3prrmm",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.9184,
+        2.57534,
+        0.9131
+      ],
+      "angle_error_rad": 0.06929,
+      "xy_mm": 17.49,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        2,
+        2,
+        10,
+        2,
+        4
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 362,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 108,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.840000000005368,
+        "loaded_steps": [
+          8,
+          6
+        ],
+        "swing_clearance": [
+          0.04245934808072868,
+          0.057816744810655074
+        ],
+        "loaded_slip_distance": [
+          0.2609372294947796,
+          0.19500550636548702
+        ],
+        "peak_loaded_slip_speed": 1.0315709125013
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "foot_error_mm": [
+          32.0,
+          39.9,
+          37.8,
+          59.6,
+          66.2,
+          66.1,
+          57.7,
+          27.8,
+          98.2,
+          44.4
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            166.48,
+            68.74
+          ],
+          "load": [
+            82.57,
+            47.73
+          ],
+          "torso_target": [
+            5.32,
+            5.29
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1042.86,
+          "load": 325.8
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 72.98,
+      "initial_state_sha256": "fc2d726d863f9472e237d14f2b382d1fb3f8e1b70b7cf622112fdb6680308353",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "f257fe32680b8c9f3ce4af772da0e4992f523157e3de968396b35fd57657db8d",
+      "metrics_sha256": "297cb21f46fdfd27130f6e02ebe6a6f35ecdbfd42283059c0cfc83867d984422"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1257,
+      "trial": "g1-tote-69kbx3iv",
+      "passed": false,
+      "strict": false,
+      "reason": "object lost robot support while airborne",
+      "completed": true,
+      "falls": 0,
+      "drops": 1,
+      "interventions": 0,
+      "final_position_m": [
+        -0.91799,
+        2.57181,
+        0.9131
+      ],
+      "angle_error_rad": 0.05563,
+      "xy_mm": 14.26,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        8,
+        2,
+        10,
+        2,
+        2,
+        16,
+        2,
+        12
+      ],
+      "unsupported_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 280,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 140,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.800000000005603,
+        "loaded_steps": [
+          7,
+          5
+        ],
+        "swing_clearance": [
+          0.04329378706977733,
+          0.05559521797075815
+        ],
+        "loaded_slip_distance": [
+          0.19191527889201646,
+          0.20851488295834403
+        ],
+        "peak_loaded_slip_speed": 1.10669455337389
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "foot_error_mm": [
+          17.8,
+          28.6,
+          32.3,
+          56.9,
+          69.5,
+          98.3,
+          56.3,
+          101.9,
+          97.8,
+          41.9
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            170.42,
+            67.18
+          ],
+          "load": [
+            88.29,
+            50.85
+          ],
+          "torso_target": [
+            5.33,
+            5.29
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1195.39,
+          "load": 368.24
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 68.64,
+      "initial_state_sha256": "5041f43434ce29c998636d1258bfc23ec2172ff1a8b84f334751c6494d118c42",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "6ed9316b497c96b01ac556c8c74a0dacb033466615fb5bb4ce2fb4a8560e1ccd",
+      "metrics_sha256": "058b92ef00a5afd77e98202abb7fe0165c1e6e7db0aa35bdd77e1e1881b48556"
+    },
+    {
+      "candidate": "control",
+      "split": "heldout",
+      "seed": 1258,
+      "trial": "g1-tote-zbfshh3g",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92014,
+        2.57496,
+        0.9131
+      ],
+      "angle_error_rad": 0.06688,
+      "xy_mm": 18.07,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [
+        6,
+        30,
+        4,
+        10,
+        14,
+        14
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 360,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 116,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 18.740000000005494,
+        "loaded_steps": [
+          7,
+          6
+        ],
+        "swing_clearance": [
+          0.03923478907786995,
+          0.06238091925389933
+        ],
+        "loaded_slip_distance": [
+          0.18651510290348827,
+          0.1920920950110898
+        ],
+        "peak_loaded_slip_speed": 1.2591168957422472
+      },
+      "walk": {
+        "duration_s": 10.92,
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "foot_error_mm": [
+          28.3,
+          62.1,
+          40.8,
+          62.0,
+          67.7,
+          57.5,
+          51.8,
+          16.7,
+          81.8,
+          30.8
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            184.68,
+            71.46
+          ],
+          "load": [
+            86.15,
+            50.02
+          ],
+          "torso_target": [
+            5.36,
+            5.33
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 1145.09,
+          "load": 381.76
+        },
+        "minimum_swing_mm": 0.0
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 70.27,
+      "initial_state_sha256": "05f8befb12280cd2003d84ef6b85e6aeabadbde9991ac13329c5815db4a60d97",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "2968dcbc161aa84ce4c7191f158ae2e33413e517fd9edecb8fd557cd64e5040b",
+      "metrics_sha256": "98ff5d9aeb7b211466f7d610fb9b06660ea9a2a5708ed02725b78e61cbf0bcf7"
+    },
+    {
+      "candidate": "search",
+      "split": "dev",
+      "seed": 1126,
+      "trial": "g1-tote-_ifp5ixj",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "completed": false,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.90722,
+        2.56184,
+        0.98867
+      ],
+      "angle_error_rad": 0.01875,
+      "xy_mm": 3.34,
+      "final_support_n": 0.0,
+      "final_robot_contact": true,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 254,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 90,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 19.880000000009233,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04623751561907412,
+          0.04587652388681995
+        ],
+        "loaded_slip_distance": [
+          0.1542011956739427,
+          0.21031736347347532
+        ],
+        "peak_loaded_slip_speed": 0.8462301641668719
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          74.4,
+          16.3,
+          41.2,
+          44.2,
+          41.9,
+          51.0,
+          128.6,
+          134.6,
+          49.6,
+          44.6,
+          48.8,
+          59.6,
+          58.6,
+          66.7
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            129.8,
+            52.01
+          ],
+          "load": [
+            67.6,
+            44.37
+          ],
+          "torso_target": [
+            8.09,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 661.77,
+          "load": 221.99
+        },
+        "minimum_swing_mm": 12.8
+      },
+      "simulated_s": 43.4,
+      "elapsed_s": 71.37,
+      "initial_state_sha256": "bb05ab03c40cd0d86440c7093e96ef19752efbc5f3625e3c191e82d09ce4dbb4",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "a85a2b5ea0f16fa38005cc05bfdabdba1ef566c40a06721753d5ee32f5fcefa3",
+      "metrics_sha256": "a6057746827ab003082a7c8586713abed9e03a40056271e6500a85e55027bfb4"
+    },
+    {
+      "candidate": "search",
+      "split": "dev",
+      "seed": 1127,
+      "trial": "g1-tote-e9ii05eh",
+      "passed": false,
+      "strict": false,
+      "reason": "object lost robot support while airborne",
+      "completed": true,
+      "falls": 0,
+      "drops": 1,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92021,
+        2.57028,
+        0.9131
+      ],
+      "angle_error_rad": 0.03072,
+      "xy_mm": 14.49,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        4,
+        2,
+        2,
+        4,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        4,
+        4,
+        2,
+        4,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        4,
+        4,
+        2,
+        4,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 260,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 80,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 19.900000000009257,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.045731352117819014,
+          0.04471675626568207
+        ],
+        "loaded_slip_distance": [
+          0.12021079988277997,
+          0.230290304993121
+        ],
+        "peak_loaded_slip_speed": 0.5360316338067536
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          73.8,
+          13.7,
+          40.7,
+          43.2,
+          42.5,
+          68.4,
+          143.0,
+          131.8,
+          46.2,
+          41.1,
+          44.7,
+          56.7,
+          56.3,
+          74.7
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            131.86,
+            52.48
+          ],
+          "load": [
+            67.17,
+            44.72
+          ],
+          "torso_target": [
+            8.11,
+            8.08
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 646.49,
+          "load": 212.66
+        },
+        "minimum_swing_mm": 12.2
+      },
+      "simulated_s": 51.74,
+      "elapsed_s": 80.46,
+      "initial_state_sha256": "750bc4441423c0319ef05058dbc834396835d2d6ceba406cd42b2c3ae1396f9e",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "d755b9680def2ae2592ab10bcb79b66671f92ed4ac8ddff4a52ba65060328492",
+      "metrics_sha256": "c1cc401f180935d8921d2ab5aeb7db46011f0a841586ed2b99c91b49ba3f12aa"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1251,
+      "trial": "g1-tote-d8iwoeec",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92193,
+        2.56155,
+        0.9131
+      ],
+      "angle_error_rad": 0.02514,
+      "xy_mm": 12.03,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        6,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        6,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 282,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 80,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 21.24000000001093,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04621957140683752,
+          0.04678355351480107
+        ],
+        "loaded_slip_distance": [
+          0.16046908504789725,
+          0.22788030391165792
+        ],
+        "peak_loaded_slip_speed": 0.8493346772034804
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          73.9,
+          17.9,
+          39.8,
+          42.5,
+          40.5,
+          50.6,
+          131.3,
+          133.5,
+          47.5,
+          43.6,
+          46.9,
+          58.1,
+          58.4,
+          69.0
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            128.36,
+            51.94
+          ],
+          "load": [
+            68.53,
+            44.79
+          ],
+          "torso_target": [
+            8.09,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 643.5,
+          "load": 242.21
+        },
+        "minimum_swing_mm": 10.5
+      },
+      "simulated_s": 55.72,
+      "elapsed_s": 77.41,
+      "initial_state_sha256": "ed3e731d97d22b49f6f4b2fda0510ca637f1d01f066b65a5bfbc5cca423845f1",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "69548ca4e25198f2891c6f38673cdea4e4d385ee47cbeafbdd80ebccfafb7530",
+      "metrics_sha256": "52fd7d435ed4a3e4b19dbe9e787b4f551ec7d10a9dc31ca09ed0514dc3498207"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1252,
+      "trial": "g1-tote-_4twciwx",
+      "passed": false,
+      "strict": false,
+      "reason": "object lost robot support while airborne",
+      "completed": true,
+      "falls": 0,
+      "drops": 1,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92133,
+        2.57072,
+        0.9131
+      ],
+      "angle_error_rad": 0.03541,
+      "xy_mm": 15.6,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        6,
+        6,
+        2,
+        4,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        6,
+        6,
+        2,
+        4,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 260,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 80,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 19.980000000009355,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04570940921199323,
+          0.044984674964368664
+        ],
+        "loaded_slip_distance": [
+          0.12924317329039745,
+          0.25041481169845103
+        ],
+        "peak_loaded_slip_speed": 0.9033779975316213
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          62.1,
+          15.4,
+          42.5,
+          44.5,
+          43.8,
+          69.4,
+          140.9,
+          127.5,
+          49.9,
+          43.8,
+          46.6,
+          58.9,
+          58.0,
+          72.0
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            130.9,
+            52.36
+          ],
+          "load": [
+            66.87,
+            44.21
+          ],
+          "torso_target": [
+            8.09,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 606.95,
+          "load": 248.03
+        },
+        "minimum_swing_mm": 12.7
+      },
+      "simulated_s": 51.74,
+      "elapsed_s": 72.45,
+      "initial_state_sha256": "c6fa168319c22af768dc6d502356b001c574dd15d07d77d8d844e0604b70488b",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "751c6c4c12c8c5e989388fdb5d796946db79f384e48c9ed9e9628833f71771ef",
+      "metrics_sha256": "960ac9c4182ccc3a6119f07d4058abc27f0625a7de3fceccacc7296f6e5eaf0a"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1253,
+      "trial": "g1-tote-3rim6wvy",
+      "passed": false,
+      "strict": false,
+      "reason": "object lost robot support while airborne",
+      "completed": true,
+      "falls": 0,
+      "drops": 1,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92519,
+        2.56325,
+        0.9131
+      ],
+      "angle_error_rad": 0.037,
+      "xy_mm": 15.53,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 260,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 90,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 21.300000000011003,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04628663958917297,
+          0.04621890749493867
+        ],
+        "loaded_slip_distance": [
+          0.13398728688167255,
+          0.23541923927792452
+        ],
+        "peak_loaded_slip_speed": 0.8515973265212137
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          73.7,
+          18.6,
+          39.6,
+          42.8,
+          40.3,
+          49.8,
+          106.1,
+          133.6,
+          48.5,
+          44.3,
+          47.6,
+          58.7,
+          58.9,
+          68.5
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            128.61,
+            51.73
+          ],
+          "load": [
+            68.61,
+            44.71
+          ],
+          "torso_target": [
+            8.09,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 649.43,
+          "load": 253.86
+        },
+        "minimum_swing_mm": 10.7
+      },
+      "simulated_s": 54.36,
+      "elapsed_s": 75.88,
+      "initial_state_sha256": "99bcb2ac44005db8ce8e73aad0c6159b2aaa2aed90bed14920ccb488c499b519",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "394d09975ca8c95f788f37f81af441526923c3b4ea3aab44feb7d54c6e33a1c1",
+      "metrics_sha256": "8bf69deaf84dc481bcfb4bf1708fae805e756b3f694491b8f64475a0a2d58674"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1254,
+      "trial": "g1-tote-nc_5_n80",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92478,
+        2.56301,
+        0.9131
+      ],
+      "angle_error_rad": 0.03286,
+      "xy_mm": 15.09,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        4,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        4,
+        6,
+        4,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        4,
+        6,
+        4,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 280,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 80,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 21.260000000010955,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04633833695586875,
+          0.04603049389914419
+        ],
+        "loaded_slip_distance": [
+          0.1012664805998982,
+          0.23248918833331483
+        ],
+        "peak_loaded_slip_speed": 0.6636761468894711
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          76.1,
+          18.4,
+          39.5,
+          42.9,
+          40.4,
+          40.8,
+          104.6,
+          137.5,
+          47.7,
+          43.9,
+          47.6,
+          58.8,
+          58.5,
+          67.4
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            128.21,
+            51.88
+          ],
+          "load": [
+            68.64,
+            44.71
+          ],
+          "torso_target": [
+            8.1,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 650.99,
+          "load": 255.71
+        },
+        "minimum_swing_mm": 10.2
+      },
+      "simulated_s": 54.28,
+      "elapsed_s": 79.17,
+      "initial_state_sha256": "c12f885e2246c05dca4c964f4b0085820adffae7106b8ea39f4c2548ea6f0955",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "3ed47c9953fe34bf0ef0cd54ec07c8d2cffd52eca1b82d9165e78aa4b3075e5e",
+      "metrics_sha256": "663ee86ad630a63e935aa59537f01c210eb967c1627c2eee9fa27ea2c282c484"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1255,
+      "trial": "g1-tote-1m5cwnfi",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Target miss 28.5 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "completed": false,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.88953,
+        2.57977,
+        0.96889
+      ],
+      "angle_error_rad": 0.05555,
+      "xy_mm": 28.46,
+      "final_support_n": 0.0,
+      "final_robot_contact": true,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 280,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 80,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 21.500000000011212,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04540346165449631,
+          0.045194708750801796
+        ],
+        "loaded_slip_distance": [
+          0.11377378824171275,
+          0.2524961294260006
+        ],
+        "peak_loaded_slip_speed": 0.5741762587004436
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          62.9,
+          15.9,
+          42.8,
+          44.6,
+          44.4,
+          70.0,
+          142.3,
+          129.3,
+          51.1,
+          43.8,
+          45.9,
+          59.5,
+          57.8,
+          72.4
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            131.95,
+            53.27
+          ],
+          "load": [
+            70.39,
+            46.67
+          ],
+          "torso_target": [
+            8.09,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 578.78,
+          "load": 243.11
+        },
+        "minimum_swing_mm": 13.5
+      },
+      "simulated_s": 45.02,
+      "elapsed_s": 69.35,
+      "initial_state_sha256": "65cf1c312f78065566760050af4b1cb1aeb53f6aa5e7badd5ea4f32d41bace98",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "65f38359463a5f378866bf36adb269d534cb8c175f4c3e19c85892f2cd98bfd1",
+      "metrics_sha256": "3a437038811c48c76455e0e5531654025dce4ecddd1cebd9ca4559020efec7ab"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1256,
+      "trial": "g1-tote-9cdqmyzj",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92171,
+        2.57091,
+        0.9131
+      ],
+      "angle_error_rad": 0.03457,
+      "xy_mm": 16.0,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        6,
+        4,
+        2,
+        2,
+        2,
+        4,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        6,
+        4,
+        2,
+        2,
+        2,
+        4,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 284,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 92,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 19.900000000009257,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.046101987265182685,
+          0.0462254217312877
+        ],
+        "loaded_slip_distance": [
+          0.12695366088890944,
+          0.22247748519686544
+        ],
+        "peak_loaded_slip_speed": 0.5812231018307769
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          72.1,
+          16.2,
+          41.4,
+          43.3,
+          41.4,
+          51.6,
+          130.6,
+          132.3,
+          48.4,
+          42.7,
+          46.5,
+          58.5,
+          58.7,
+          70.5
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            128.52,
+            51.99
+          ],
+          "load": [
+            67.63,
+            44.65
+          ],
+          "torso_target": [
+            8.09,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 646.09,
+          "load": 204.61
+        },
+        "minimum_swing_mm": 13.9
+      },
+      "simulated_s": 51.74,
+      "elapsed_s": 74.4,
+      "initial_state_sha256": "fc2d726d863f9472e237d14f2b382d1fb3f8e1b70b7cf622112fdb6680308353",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "d2d9bd2d3e8dc3ad46bab0246c49cee517b606e3808905b342b37bac1da4e1fb",
+      "metrics_sha256": "b38f750754720165fd59d668f7ff635ecee44e944432c85c875a1ea875483564"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1257,
+      "trial": "g1-tote-y91_bnel",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.92271,
+        2.56177,
+        0.9131
+      ],
+      "angle_error_rad": 0.0231,
+      "xy_mm": 12.83,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 242,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 96,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 21.280000000010943,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04638560296971057,
+          0.0458708475334293
+        ],
+        "loaded_slip_distance": [
+          0.16439231739983298,
+          0.22361267946313315
+        ],
+        "peak_loaded_slip_speed": 0.8781966714530182
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 0,
+        "foot_error_mm": [
+          74.2,
+          16.5,
+          40.3,
+          43.7,
+          40.9,
+          50.9,
+          132.5,
+          133.7,
+          48.9,
+          44.9,
+          48.5,
+          58.9,
+          58.4,
+          66.9
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            129.13,
+            52.1
+          ],
+          "load": [
+            68.02,
+            44.57
+          ],
+          "torso_target": [
+            8.09,
+            8.06
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 649.07,
+          "load": 234.36
+        },
+        "minimum_swing_mm": 12.0
+      },
+      "simulated_s": 55.56,
+      "elapsed_s": 77.14,
+      "initial_state_sha256": "5041f43434ce29c998636d1258bfc23ec2172ff1a8b84f334751c6494d118c42",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "eb8670dbfe647ff49a8e59320b575f3fc9a0541588554c7837759dea2b65d037",
+      "metrics_sha256": "2819f941c7b7d842d2b1082f3d2f6622253ea5e1b1bb83538ab9c92a2f6ce638"
+    },
+    {
+      "candidate": "search",
+      "split": "heldout",
+      "seed": 1258,
+      "trial": "g1-tote-4fn6gaut",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.91861,
+        2.56763,
+        0.9131
+      ],
+      "angle_error_rad": 0.01795,
+      "xy_mm": 11.51,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "ankle_limit_ms": {
+        "left_ankle_pitch": 280,
+        "left_ankle_roll": 0,
+        "right_ankle_pitch": 80,
+        "right_ankle_roll": 0
+      },
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1.0,
+      "gait": {
+        "loaded_seconds": 19.940000000009306,
+        "loaded_steps": [
+          8,
+          7
+        ],
+        "swing_clearance": [
+          0.04527138664074203,
+          0.04549583863450462
+        ],
+        "loaded_slip_distance": [
+          0.15990879149480433,
+          0.2350191802091282
+        ],
+        "peak_loaded_slip_speed": 0.9115553793083746
+      },
+      "walk": {
+        "duration_s": 10.82,
+        "planned": 15,
+        "miss": 1,
+        "extra": 1,
+        "foot_error_mm": [
+          72.7,
+          13.9,
+          41.4,
+          45.6,
+          46.0,
+          74.2,
+          7.6,
+          127.1,
+          48.0,
+          41.0,
+          44.9,
+          57.1,
+          60.0,
+          79.1
+        ],
+        "jerk_rms_m_s3": {
+          "torso": [
+            130.14,
+            52.02
+          ],
+          "load": [
+            67.5,
+            44.8
+          ],
+          "torso_target": [
+            8.1,
+            8.07
+          ]
+        },
+        "peak_jerk_m_s3": {
+          "torso": 585.47,
+          "load": 241.57
+        },
+        "minimum_swing_mm": 13.8
+      },
+      "simulated_s": 53.12,
+      "elapsed_s": 77.88,
+      "initial_state_sha256": "05f8befb12280cd2003d84ef6b85e6aeabadbde9991ac13329c5815db4a60d97",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba",
+      "scene_sha256": "96a4780e357fc29a7090d2fe6f934778eadaa846cba2e17c1e409b056324614e",
+      "recording_sha256": "3b6da5866d540608f4cff93816163434ad676ae8a774a146bb62695f7c3781b1",
+      "metrics_sha256": "dad58229893f2b34aff8d27d7f9075b91617576eacde8e7183ebd329e4f84fdf"
+    }
+  ]
+}
