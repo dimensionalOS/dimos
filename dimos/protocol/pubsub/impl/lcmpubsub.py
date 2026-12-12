@@ -125,7 +125,7 @@ class LCMPubSubBase(LCMService, AllPubSub[Topic, Any]):
                     callback(msg, topic)
 
             handler = plain_handler
-            channel_str = str(topic)
+            channel_str = re.escape(str(topic))
 
         # lcm_subscribe grows the channel's handler array, which the loop
         # thread iterates without a lock while dispatching: a use-after-free
