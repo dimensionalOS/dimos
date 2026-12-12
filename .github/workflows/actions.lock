@@ -61,6 +61,7 @@ workflows:
         - 'astral-sh/setup-uv@v10.2.0'
         - 'codecov/codecov-action@v7.1.1'
         - 'denoland/setup-deno@v2.0.5'
+    '.github/workflows/gpu-health.yml': []
     '.github/workflows/install.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
