@@ -446,6 +446,12 @@ robots:
           title: G1
           description: 'Unitree''s walking controller (or direct joint control with --choice Controller=joints) and the Mid-360. Runs on the robot''s network.'
           starter: 7
+          choices: &choices_Controller
+            Controller:
+              label: Controller
+              options:
+                high_level: {label: high_level}
+                joints: {label: joints}
     r1pro:
       name: Galaxea R1 Pro
       description: Galaxea's wheeled two-arm robot, over ROS.
