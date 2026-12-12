@@ -953,6 +953,8 @@ class RelayBridgeModule(Module):
                 sender = session.senders.get(spec.ch)
                 if isinstance(sender, PacedSender):
                     session.senders[spec.ch] = sender.close()
+                    if spec.delivery == "latest":
+                        session.client.discard_pending(spec.ch)
                 logger.info(f"relay bridge: no viewers on {spec.ch}; encoding stopped")
         unknown = want - {spec.ch for spec in self._channel_specs}
         if unknown:

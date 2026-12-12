@@ -834,6 +834,7 @@ def test_map2d_path_replays_and_paces(map_bridge) -> None:
     path.publish(_NAV_PATH)
     push(module, clients[0], Subs(chs=[], n=2))
     assert wait_until(lambda: len(path.subscribers) == 1)
+    assert clients[0].discarded == ["path"]
     before = len(offers)
     path.publish(_nav_path())
     push(module, clients[0], Subs(chs=["path"], n=3))
