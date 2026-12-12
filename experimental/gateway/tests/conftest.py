@@ -53,7 +53,9 @@ entry = dict(run_id=run_id, pid=os.getpid(), blueprint=blueprint, started_at="20
 # atomically, like RunEntry.save: the gateway's polling deletes an entry it reads half written
 (registry / (run_id + ".tmp")).write_text(json.dumps(entry))
 (registry / (run_id + ".tmp")).replace(registry / (run_id + ".json"))
-time.sleep(60)
+# Stay registered through validation, even on a slow checkout.
+while os.getppid() == {test_pid}:
+    time.sleep(1)
 """
 
 
@@ -81,7 +83,7 @@ def checkout(home: Path) -> Path:
     (root / ".venv" / "bin").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "dimos"\nversion = "0.0.14"\n')
     program = root / ".venv" / "bin" / "dimos"
-    program.write_text(FAKE_DIMOS.format(python=sys.executable))
+    program.write_text(FAKE_DIMOS.format(python=sys.executable, test_pid=os.getpid()))
     program.chmod(0o755)
     return root
 
@@ -130,7 +132,7 @@ def client(
     monkeypatch.setattr(launches, "_spawn", remembered)
     with TestClient(create_app(state, background=False)) as test_client:
         yield test_client
-    # what a test launched dies with it (the fake dimos sleeps a minute), unless its pid now names another process
+    # what a test launched dies with it, unless its pid now names another process
     for pid, started in spawned:
         if launches.started_time(pid) == started:
             with suppress(ProcessLookupError, PermissionError):
