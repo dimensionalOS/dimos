@@ -1,0 +1,242 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Review multi-view landmarks in an arbitrary reconstruction, then set the scale."""
+
+from dataclasses import dataclass
+import hashlib
+from pathlib import Path
+from typing import Annotated
+
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from scipy.optimize import least_squares
+from typing_extensions import Self
+
+Point = NDArray[np.float64]
+Name = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,62}$")]
+
+Vec3 = tuple[float, float, float]
+Pixel = tuple[float, float]
+
+
+class CameraView(BaseModel):
+    """COLMAP optical convention, x right, y down, z forward. Pixels at the extracted resolution."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    center: Vec3
+    camera_from_world: tuple[Vec3, Vec3, Vec3]
+    intrinsics: tuple[float, float, float, float]  # SIMPLE_RADIAL f, cx, cy, k
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def check_pose(self) -> Self:
+        r = np.asarray(self.camera_from_world)
+        f, cx, cy, _ = self.intrinsics
+        if not np.allclose(r @ r.T, np.eye(3), atol=1e-6) or np.linalg.det(r) < 0:
+            raise ValueError("Invalid optical rotation")
+        if f <= 0 or not 0 < cx < self.width or not 0 < cy < self.height:
+            raise ValueError("Invalid camera intrinsics")
+        return self
+
+
+class Reconstruction(BaseModel):
+    """An indexed subset of a COLMAP model. Distances are still unscaled."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    video_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    clip_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    colmap: str
+    model_id: int = Field(ge=0)
+    total_views: int = Field(gt=0)
+    points: int = Field(ge=0)
+    rms_point_error_px: float | None = Field(ge=0)
+    views: dict[str, CameraView]
+
+    def check(self) -> None:
+        count = len(self.views)
+        if count < 6 or not 0.75 <= count / self.total_views <= 1:
+            raise ValueError(f"Only {count} of {self.total_views} views share one reconstruction")
+        if self.points < 100 or self.rms_point_error_px is None or self.rms_point_error_px > 2:
+            raise ValueError("Insufficient structure or high reprojection error. Inspect the views")
+
+
+class MetricLength(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    start: Name
+    end: Name
+    length_m: float = Field(gt=0)
+    source: str = Field(min_length=1)
+
+
+class Review(BaseModel):
+    """Confirmed correspondences on the extracted images. At least one real measurement."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    camera_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    observations: dict[Name, dict[str, Pixel]] = Field(min_length=2)
+    references: tuple[MetricLength, ...] = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class Triangulation:
+    position: Point
+    max_reprojection_px: float
+    max_parallax_deg: float
+    leave_one_out: float
+
+
+class Landmark(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    position_m: Vec3
+    max_reprojection_px: float = Field(ge=0)
+    max_parallax_deg: float = Field(gt=0)
+    leave_one_out_m: float = Field(ge=0)
+
+
+class MetricSurvey(BaseModel):
+    """Metric distances in COLMAP's arbitrary orientation. No asserted gravity direction."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    camera_sha256: str
+    review_sha256: str
+    video_sha256: str
+    metres_per_unit: float = Field(gt=0)
+    reference_errors_m: tuple[float, ...]
+    scale_sensitivity: float = Field(ge=0)
+    landmarks: dict[str, Landmark]
+
+
+def _intersect(centres: Point, rays: Point) -> Point:
+    # Each projector removes the unknown component along the optical ray.
+    projectors = np.eye(3) - rays[:, :, None] * rays[:, None, :]
+    if np.linalg.cond(projectors.sum(0)) > 1e4:
+        raise ValueError("Degenerate camera baseline")
+    return np.asarray(
+        np.linalg.solve(projectors.sum(0), np.einsum("ijk,ik->j", projectors, centres)),
+        dtype=np.float64,
+    )
+
+
+def triangulate(solution: Reconstruction, pixels: dict[str, Pixel]) -> Triangulation:
+    """Intersect bearings, refine in the distorted images, check each held-out view."""
+    if len(pixels) < 3:
+        raise ValueError("Mark the same feature in at least three registered views")
+    if missing := pixels.keys() - solution.views.keys():
+        raise ValueError(f"Unregistered views {sorted(missing)}")
+    views = [solution.views[name] for name in pixels]
+    positions = np.array([v.center for v in views], dtype=np.float64)
+    rotations = np.array([v.camera_from_world for v in views])
+    dimensions = np.array([(v.width, v.height) for v in views])
+    samples = np.array(list(pixels.values()), dtype=np.float64)
+    if not np.all((0 <= samples) & (samples < dimensions)):
+        raise ValueError("Landmark lies outside an extracted image")
+    focal, cx, cy, radial = np.array([v.intrinsics for v in views]).T
+    center = np.stack([cx, cy], axis=1)
+    distorted = (samples - center) / focal[:, None]
+    normal = distorted.copy()
+    for _ in range(12):
+        normal = distorted / (1 + radial[:, None] * np.sum(normal**2, axis=1, keepdims=True))
+    rays = np.column_stack((normal, np.ones(len(views))))
+    rays = np.einsum("ijk,ij->ik", rotations, rays)
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    parallax = float(np.degrees(np.arccos(np.clip(np.abs(rays @ rays.T).min(), 0, 1))))
+    if not parallax >= 8:
+        raise ValueError(
+            f"Insufficient parallax ({parallax:.1f} degrees). Move sideways and keep the feature in view"
+        )
+
+    def errors(x: Point) -> Point:
+        optical = np.einsum("ijk,ik->ij", rotations, x - positions)
+        normalized = optical[:, :2] / optical[:, 2:]
+        gain = focal * (1 + radial * np.sum(normalized**2, axis=1))
+        return np.asarray((center + normalized * gain[:, None] - samples).ravel(), dtype=np.float64)
+
+    estimate = least_squares(errors, _intersect(positions, rays), loss="soft_l1")
+    if not estimate.success or np.any(
+        np.sum((estimate.x - positions) * rotations[:, 2], axis=1) <= 0
+    ):
+        raise ValueError("Landmark does not project in front of every camera")
+    residuals = np.linalg.norm(errors(estimate.x).reshape(-1, 2), axis=1)
+    idx = int(np.argmax(residuals))
+    if residuals[idx] > 4:
+        raise ValueError(
+            f"Recheck {list(pixels)[idx]} ({residuals[idx]:.1f} px reprojection error)"
+        )
+    # This sensitivity measures agreement of the selected views. It cannot
+    # reveal a wrong length reference, a warped map or a moving object.
+    estimates = np.array(
+        [
+            _intersect(np.delete(positions, i, axis=0), np.delete(rays, i, axis=0))
+            for i in range(len(views))
+        ]
+    )
+    return Triangulation(
+        position=estimate.x,
+        max_reprojection_px=float(residuals[idx]),
+        max_parallax_deg=parallax,
+        leave_one_out=float(np.max(np.linalg.norm(estimates - estimate.x, axis=1))),
+    )
+
+
+def measure(folder: Path) -> MetricSurvey:
+    """Resolve reviewed correspondences to metric distances. Never infer scale from an object name."""
+    cameras = (folder / "cameras.json").read_bytes()
+    evidence = (folder / "review.json").read_bytes()
+    review = Review.model_validate_json(evidence)
+    if review.camera_sha256 != hashlib.sha256(cameras).hexdigest():
+        raise ValueError("Review was made against different cameras")
+    model = Reconstruction.model_validate_json(cameras)
+    model.check()
+    points: dict[str, Triangulation] = {}
+    for name, pixels in review.observations.items():
+        try:
+            points[name] = triangulate(model, pixels)
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from exc
+    distances = []
+    spread = []
+    for ref in review.references:
+        if ref.start not in points or ref.end not in points:
+            raise ValueError(f"Missing scale endpoints {ref.start}, {ref.end}")
+        left, right = points[ref.start], points[ref.end]
+        length = float(np.linalg.norm(left.position - right.position))
+        if length <= 0 or (left.leave_one_out + right.leave_one_out) / length > 0.08:
+            raise ValueError("Scale baseline is too short or landmarks are inconsistent")
+        distances.append(length)
+        spread.append((left.leave_one_out + right.leave_one_out) / length)
+    known = np.array([ref.length_m for ref in review.references])
+    scale = float(np.median(known / distances))
+    error = np.asarray(distances) * scale - known
+    if np.any(np.abs(error) / known > 0.03):
+        raise ValueError("Scale references disagree by more than 3 percent")
+    return MetricSurvey(
+        video_sha256=model.video_sha256,
+        camera_sha256=review.camera_sha256,
+        review_sha256=hashlib.sha256(evidence).hexdigest(),
+        metres_per_unit=scale,
+        reference_errors_m=tuple(error.tolist()),
+        scale_sensitivity=max(spread),
+        landmarks={
+            name: Landmark(
+                position_m=(p.position * scale).tolist(),
+                max_reprojection_px=p.max_reprojection_px,
+                max_parallax_deg=p.max_parallax_deg,
+                leave_one_out_m=p.leave_one_out * scale,
+            )
+            for name, p in points.items()
+        },
+    )

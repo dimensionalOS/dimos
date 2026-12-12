@@ -414,6 +414,9 @@ apriltag = [
     "manifold3d>=2.5.0",
 ]
 
+# Offline preparation only. Neither simulation nor live perception imports COLMAP.
+scene-video = ["av==16.1.0", "pycolmap==4.2.1"]
+
 # Offline scene-package cooking + loading: USD import (usd-core), convex
 # decomposition for collision (coacd), and mesh ops (trimesh). open3d is
 # already a core dependency. The Blender visual bake is an optional external
