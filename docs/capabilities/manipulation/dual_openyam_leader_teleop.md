@@ -33,7 +33,8 @@ arm in Viser before enabling the CAN connection.
 
 ## Run
 
-Mock leaders and mock follower, Viser on 127.0.0.1:8080:
+Run with mock leaders and a mock follower. Open the Viser URL printed in the
+terminal (default `http://127.0.0.1:8095`).
 
 ```bash
 dimos --simulation run dual-openyam-leader-teleop
