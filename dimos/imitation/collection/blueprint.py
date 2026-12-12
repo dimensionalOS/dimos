@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal, cast
@@ -35,7 +36,7 @@ from dimos.imitation.collection.episode_monitor import EpisodeCommand, EpisodeMo
 from dimos.imitation.collection.preset_buttons import PresetButtonsModule
 from dimos.imitation.collection.profile import CollectionProfile
 from dimos.imitation.collection.recorder import collect
-from dimos.imitation.dataprep.schema import FeatureSpec
+from dimos.imitation.dataprep.schema import DEFAULT_FPS, FeatureSpec
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.teleop.webxr.blueprints import (
@@ -125,6 +126,15 @@ def _collection_components(
         )
     )
     camera_config = cast("CameraConfig", module_config_cls(camera)(**camera.kwargs))
+    if global_config.simulation:
+        # Keep standalone teleop at its own rate. Collection needs a frame per sample.
+        recording_camera = replace(camera, kwargs={**camera.kwargs, "fps": int(DEFAULT_FPS)})
+        producers = replace(
+            producers,
+            blueprints=tuple(
+                recording_camera if atom is camera else atom for atom in producers.blueprints
+            ),
+        )
     state = FeatureSpec(
         stream="coordinator_joint_state",
         message_type=JointState,

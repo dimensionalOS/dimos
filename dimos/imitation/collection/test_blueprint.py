@@ -19,8 +19,10 @@ import pytest
 from dimos.control.contract.keys import SEPARATOR
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.global_config import global_config
 from dimos.imitation.collection.blueprint import (
+    _collection_components,
     learning_collect_webxr_piper,
     learning_collect_webxr_xarm7,
 )
@@ -32,6 +34,7 @@ from dimos.imitation.collection.recorder import CollectionModule
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.get_all_blueprints import get_by_name
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop import unitree_g1_teleop
+from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule, MujocoSimModuleConfig
 from dimos.teleop.webxr.extensions import ArmTeleopModule
 
 AGGREGATE = "coordinator_joint_state"
@@ -162,3 +165,21 @@ def test_collection_rejects_camera_dimensions_that_disagree_with_saved_schema(
 def test_profile_dependent_collection_module_is_not_a_standalone_command(name):
     with pytest.raises(ValueError, match="Unknown blueprint or module"):
         get_by_name(name)
+
+
+def test_sim_camera_matches_collection_without_changing_teleop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(global_config, "simulation", "mujoco")
+    coordinator = next(
+        atom
+        for atom in learning_collect_webxr_piper.solidify().active_blueprints
+        if atom.name == "ControlCoordinator"
+    )
+    sim = MujocoSimModule.blueprint(headless=True)
+    teleop = autoconnect(Blueprint(blueprints=(coordinator,)), sim)
+    recorder, _, producers = _collection_components("piper", teleop, task="pick")
+    camera = next(a for a in producers.active_blueprints if a.module is MujocoSimModule)
+    schema = recorder.blueprints[0].kwargs["recording_schema"]
+    assert MujocoSimModuleConfig(**camera.kwargs).fps == schema.sync.rate_hz
+    assert "fps" not in sim.blueprints[0].kwargs
