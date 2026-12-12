@@ -280,6 +280,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
 
     @rpc
     def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
+        # A restarted McpServer may have a new address.
+        self._mcp_url = None
         # McpServer must finish collecting skills before we fetch and bind its tools.
         if self._server_url() is None:
             logger.info("No MCP server; the agent runs without tools.")
