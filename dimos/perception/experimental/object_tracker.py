@@ -182,8 +182,8 @@ class ObjectTracking(Module):
             bbox: Bounding box in format [x1, y1, x2, y2]
 
         Returns:
-            Tracking status and bbox, or stop_timeout if the previous worker
-            cannot be joined safely.
+            tracking_started and the bbox on success, or no_frame, invalid_bbox,
+            init_failed or stop_timeout if tracking could not start.
         """
         # A worker callback cannot wait for its own thread to finish.
         if threading.current_thread() is self.tracking_thread:
@@ -194,12 +194,14 @@ class ObjectTracking(Module):
 
             if self._latest_rgb_frame is None:
                 logger.warning("No RGB frame available for tracking")
+                return {"status": "no_frame"}
 
             # Initialize tracking
             x1, y1, x2, y2 = map(int, bbox)
             w, h = x2 - x1, y2 - y1
             if w <= 0 or h <= 0:
                 logger.warning(f"Invalid initial bbox provided: {bbox}. Tracking not started.")
+                return {"status": "invalid_bbox"}
 
             if self.tracking_thread is not None and not self.stop_track():
                 return {"status": "stop_timeout"}
@@ -213,7 +215,7 @@ class ObjectTracking(Module):
             logger.info(f"Tracking target set with bbox: {self.tracking_bbox}")
 
             # Extract initial features
-            roi = self._latest_rgb_frame[y1:y2, x1:x2]  # type: ignore[index]
+            roi = self._latest_rgb_frame[y1:y2, x1:x2]
             if roi.size > 0:
                 self.original_kps, self.original_des = self.orb.detectAndCompute(roi, None)
                 if self.original_des is None:
@@ -230,9 +232,11 @@ class ObjectTracking(Module):
                 else:
                     logger.error("Tracker initialization failed.")
                     self.stop_track()
+                    return {"status": "init_failed"}
             else:
                 logger.error("Empty ROI during tracker initialization.")
                 self.stop_track()
+                return {"status": "invalid_bbox"}
 
             # Start tracking thread
             self._start_tracking_thread()
