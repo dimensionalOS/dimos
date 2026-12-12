@@ -37,8 +37,7 @@ those transports. Payloads must also be dimOS LCM message types.
 
 The engine automatically prepares `dimos-memory-recorder` through the shared
 [native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
-This works from pip installations and editable checkouts; a cache miss builds
-from source. Sources come from the shared `get_project_root()` checkout (initially `main`).
+A cache miss builds from the wheel’s bundled sources or the current editable checkout.
 With `DIMOS_NATIVE_DIR` set, the engine runs the
 [prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
