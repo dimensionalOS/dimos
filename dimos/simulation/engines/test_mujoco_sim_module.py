@@ -215,6 +215,7 @@ def test_tracked_bodies_are_published_on_body_poses_not_tf() -> None:
         module._publish_tf(10.0, frame)
         module._publish_tf(11.0, frame)
         children = [t.child_frame_id for t in messages[-1].transforms]
+        module._publish_body_poses()
         assert children == [
             "wrist_camera_color_optical_frame",
             "wrist_camera_depth_optical_frame",
