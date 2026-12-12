@@ -277,13 +277,23 @@ class WebsocketVisModule(Module):
         async def connect(sid, environ) -> None:  # type: ignore[no-untyped-def]
             with self.state_lock:
                 current_state = dict(self.vis_state)
+                grid = self.costmap_encoder.last_full_grid
+
+            # The new client has no previous grid to apply a delta to.
+            costmap = current_state.get("costmap")
+            if (
+                costmap is not None
+                and grid is not None
+                and costmap["grid"]["update_type"] == "delta"
+            ):
+                current_state["costmap"] = {
+                    **costmap,
+                    "grid": self.costmap_encoder.encode_snapshot(grid),
+                }
 
             # Include GPS goal points in the initial state
             if self.gps_goal_points:
                 current_state["gps_travel_goal_points"] = self.gps_goal_points
-
-            # Force full costmap update on new connection
-            self.costmap_encoder.last_full_grid = None
 
             await self.sio.emit("full_state", current_state, room=sid)  # type: ignore[union-attr]
             logger.info(
@@ -379,8 +389,9 @@ class WebsocketVisModule(Module):
         self._emit("path", path_data)
 
     def _on_global_costmap(self, msg: OccupancyGrid) -> None:
-        costmap_data = self._process_costmap(msg)
-        self.vis_state["costmap"] = costmap_data
+        with self.state_lock:
+            costmap_data = self._process_costmap(msg)
+            self.vis_state["costmap"] = costmap_data
         self._emit("costmap", costmap_data)
 
     def _process_costmap(self, costmap: OccupancyGrid) -> dict[str, Any]:

@@ -61,6 +61,15 @@ class OptimizedCostmapEncoder:
             return self._encode_delta(grid, current_time)
 
     def _encode_full(self, grid: np.ndarray, current_time: float) -> dict[str, Any]:
+        payload = self.encode_snapshot(grid)
+        self.last_full_grid = grid.copy()
+        self.last_full_sent_time = current_time
+        self._update_chunk_hashes(grid)
+        return payload
+
+    @staticmethod
+    def encode_snapshot(grid: np.ndarray) -> dict[str, Any]:
+        """Build a standalone snapshot without advancing the broadcast state."""
         height, width = grid.shape
 
         # Convert to uint8 for better compression (costmap values are -1 to 100)
@@ -74,11 +83,6 @@ class OptimizedCostmapEncoder:
 
         # Base64 encode
         encoded = base64.b64encode(compressed).decode("ascii")
-
-        # Update state
-        self.last_full_grid = grid.copy()
-        self.last_full_sent_time = current_time
-        self._update_chunk_hashes(grid)
 
         return {
             "update_type": "full",
