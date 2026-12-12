@@ -19,11 +19,11 @@ use dimos_module::{native_config, Input, Module, Output, Tf, Transform};
 
 /// The driver publishes linear acceleration in m/s^2; Point-LIO wants it in g.
 const GRAVITY_MS2: f64 = 9.80665;
-use lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Twist, TwistWithCovariance};
-use lcm_msgs::geometry_msgs::{Quaternion as QuatMsg, Vector3};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
+use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Twist, TwistWithCovariance};
+use crate::lcm_msgs::geometry_msgs::{Quaternion as QuatMsg, Vector3};
+use crate::lcm_msgs::nav_msgs::Odometry;
+use crate::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use pointlio_core::{LivoxPoint, PointLio, PointXYZI};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -115,7 +115,7 @@ fn core_config_parses(cfg: &Config) -> Result<(), ValidationError> {
 }
 
 #[derive(Module)]
-#[module(name = "pointlio", setup = start)]
+#[module(setup = start)]
 pub struct PointLioModule {
     #[input(decode = PointCloud2::decode)]
     lidar_raw: Input<PointCloud2>,

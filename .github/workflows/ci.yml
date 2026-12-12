@@ -458,10 +458,8 @@ jobs:
 
 
   rust:
-    timeout-minutes: 30
+    timeout-minutes: 20
     runs-on: ubuntu-latest
-    env:
-      CARGO_INCREMENTAL: "0"
     permissions:
       contents: read  # For checkout
 
@@ -480,44 +478,25 @@ jobs:
           done | sort -u | while read -r root; do
             cargo fmt --manifest-path "$root" --all -- --check
           done
-      - name: Restore cargo build cache
-        uses: actions/cache/restore@v4.3.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-            !target/debug/incremental
-          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-test-${{ runner.os }}-${{ runner.arch }}-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install dependency for pyaudio
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y portaudio19-dev
-      - name: Install dependencies
-        run: uv sync --group tests --frozen
-      # Needs Python and Rust: `dimos bake` is Python that writes a Rust program and compiles it, and the tests jobs have no Rust.
-      - name: Bake e2e tests
-        run: uv run pytest -m bake_e2e dimos/cli/bake/test_bake_e2e.py --no-cov
 
-      - name: Save cargo build cache
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4.3.0
+  messages:
+    # Every dimos/messages file must turn into valid Rust.
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # For checkout
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-            !target/debug/incremental
-          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
+          toolchain: stable
+          components: rustfmt
+      - name: Every message makes valid Rust
+        # Here, not in the shared crates' Nix checks: those see only the .lcm files the crates use.
+        run: python3 bin/rust-messages-check
 
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
@@ -529,7 +508,7 @@ jobs:
           - check_name: isolated-lerobot-tests
             project: native/python/lerobot
             tests: [dimos_lerobot]
-            system_packages: [portaudio19-dev, libturbojpeg0-dev, ffmpeg]
+            system_packages: [portaudio19-dev, ffmpeg]
     timeout-minutes: 30
     runs-on: ubuntu-latest
     permissions:
@@ -595,14 +574,11 @@ jobs:
           restore-keys: pyo3-${{ runner.os }}-${{ runner.arch }}-
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install dependency for pyaudio (Ubuntu)
+      - name: Install dependencies for pyaudio and open3d (Ubuntu)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y portaudio19-dev
+          sudo apt-get install -y portaudio19-dev libegl1
       - name: Install dependency for pyaudio (macOS)
         if: runner.os == 'macOS'
         run: brew install portaudio
@@ -634,11 +610,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Fetch LFS data needed by doc code blocks
         run: git lfs pull --include="data/.lfs/go2_bigoffice.db.tar.gz,data/.lfs/unitree_go2_bigoffice_map.pickle.tar.gz" --exclude=""
-      # Docs decode JPEG from SQLite via PyTurboJPEG; pyaudio needs portaudio.
+      # pyaudio needs portaudio.
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libturbojpeg0-dev portaudio19-dev
+          sudo apt-get install -y portaudio19-dev libegl1
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
@@ -792,15 +768,15 @@ jobs:
       contains(fromJSON('["success", "skipped"]'), needs.cachix-build-check.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.cachix-build.result)
     needs: [cachix-build-check, cachix-build]
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       matrix:
-        pyver: ['3.10', '3.11', '3.12']
+        pyver: ['3.10', '3.11', '3.12', '3.13', '3.14']
         os: ["macos-latest", "ubuntu-latest"]
         experimental: [false]
         include:
           - os: "ubuntu-26.04-arm"
-            pyver: "3.12"
+            pyver: "3.14"
             experimental: false
       fail-fast: true
     runs-on: ${{ matrix.os }}
@@ -838,7 +814,7 @@ jobs:
         uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: ${{ steps.deno-version.outputs.version }}
-      # pyaudio needs portaudio; relay tests need TurboJPEG.
+      # pyaudio needs portaudio.
       - name: Install system dependencies (Ubuntu)
         if: startsWith(matrix.os, 'ubuntu')
         run: |
@@ -847,7 +823,7 @@ jobs:
             sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
           fi
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends portaudio19-dev libturbojpeg0-dev
+          sudo apt-get install -y --no-install-recommends portaudio19-dev libegl1
       - name: Install dependency for pyaudio (macOS)
         if: startsWith(matrix.os, 'macos')
         run: brew install portaudio
@@ -899,7 +875,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --group tests --frozen
       - name: Run tests
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or bake_e2e or native_e2e)'
+        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
@@ -909,7 +885,7 @@ jobs:
         env:
           COLOR: yes
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf  -m 'not (self_hosted or self_hosted_large or web_browser or bake_e2e or native_e2e)' && exit 1
+          uv run pytest --no-cov -vvvvv --lf  -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)' && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()
@@ -975,6 +951,11 @@ jobs:
                 # provision step roots the live closure so GC keeps it.
                 - /var/cache/dimos-nix:/nix
             markers: "self_hosted or skipif_no_ros"
+            # Follows .python-version: the ros-dev image's ROS debs are built
+            # for its Ubuntu's Python and reach the venv through PYTHONPATH, so
+            # the two must match (see docker/ros/Dockerfile). On a mismatch the
+            # skipif_no_ros tests fail at import instead of skipping (conftest).
+            pyver: ""
             experimental: false
           - os: macOS
             container: null  # run on host — `container:` is Linux-only
@@ -1027,8 +1008,28 @@ jobs:
         with:
           # We persist on disk above, cache would clean some of this up.
           enable-cache: false
+          python-version: ${{ matrix.pyver }}
       - name: Install dependencies
         run: uv sync --group tests-self-hosted --frozen
+      - name: Start a PulseAudio server for PortAudio
+        # Ubuntu 26.04's PortAudio is built with the PulseAudio host API and
+        # Pa_Initialize fails outright when no server answers, which breaks
+        # `import sounddevice` (unitree_webrtc_connect imports it eagerly).
+        # A daemon with the null sink is enough; root needs --daemonize.
+        # HOME is /github/home, a bind mount owned by the runner's host user,
+        # and PulseAudio refuses a home directory it does not own ("Home
+        # directory not accessible"), daemon and client alike: keep its
+        # runtime and state directories in the container's /tmp instead, and
+        # hand the runtime path to every later step so clients find the socket.
+        if: matrix.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pulseaudio
+          echo "PULSE_RUNTIME_PATH=/tmp/pulse" >> "$GITHUB_ENV"
+          export PULSE_RUNTIME_PATH=/tmp/pulse PULSE_STATE_PATH=/tmp/pulse-state
+          pulseaudio --daemonize=yes --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log ||
+            { cat /tmp/pulseaudio.log; exit 1; }
+          uv run python -c "import sounddevice"
       - name: Install Node 24 for the Pi and dimcode CLIs
         uses: actions/setup-node@v7.1.0
         with:
@@ -1257,11 +1258,11 @@ jobs:
           else
             echo "archive already smudged"
           fi
-      # pyaudio build needs portaudio; the recording's JPEG frames need turbojpeg.
+      # pyaudio build needs portaudio.
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y portaudio19-dev libturbojpeg0-dev
+          sudo apt-get install -y portaudio19-dev libegl1
       # LCM lidar/image UDP fragments drop with small kernel buffers; the
       # in-process configurator (64MB) skips under pytest, so do it here.
       - name: Raise UDP receive buffers for LCM
@@ -1427,6 +1428,7 @@ jobs:
     - pr-description
     - lint
     - rust
+    - messages
     - pyo3
     - isolated-python-tests
     - md-babel

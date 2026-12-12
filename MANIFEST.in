@@ -10,6 +10,8 @@ global-exclude .DS_Store
 # loading a new data type — never go back to per-package globs.
 recursive-include dimos *.yaml *.yml *.json *.urdf *.html *.css *.js *.svg *.tcss
 recursive-include dimos/orchestration *.toml
+recursive-include dimos/messages *.lcm
+include dimos/messages/generate_python.py
 recursive-include dimos/robot/*/*/blueprints *.toml
 include dimos/robot/galaxea/r1pro/vendor_setup.sh
 

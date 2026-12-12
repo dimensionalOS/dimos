@@ -19,6 +19,7 @@ from __future__ import annotations
 import pytest
 
 from dimos.control.calibration._offline_models import require_model
+from dimos.control.calibration.blueprints import calibration_blueprint
 from dimos.control.calibration.module import CalibrationModule, CalibrationModuleConfig
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
@@ -27,7 +28,6 @@ from dimos.core.global_config import global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.get_all_blueprints import load_blueprint
-from dimos.robot.manipulators.damiao.connection import DamiaoConnection
 from dimos.robot.manipulators.damiao.damiao_blueprint import arm_connection
 from dimos.robot.manipulators.openyam.connection import OpenYamConnection
 
@@ -38,7 +38,7 @@ BENCH = {"floor_z_m": 0.0, "min_x_m": 0.1}
 def atoms(name: str) -> tuple[Blueprint, BlueprintAtom, BlueprintAtom]:
     """The solid blueprint, its connection and its calibration module."""
     blueprint = autoconnect(load_blueprint(name)).solidify()
-    [driver] = [atom for atom in blueprint.blueprints if issubclass(atom.module, DamiaoConnection)]
+    [driver] = [atom for atom in blueprint.blueprints if atom.module is not CalibrationModule]
     [calibration] = [atom for atom in blueprint.blueprints if atom.module is CalibrationModule]
     assert len(blueprint.blueprints) == 2
     return blueprint, driver, calibration
@@ -53,7 +53,7 @@ def test_the_calibration_module_is_registered() -> None:
 def test_the_module_commands_the_connection_directly(name: str) -> None:
     blueprint, driver, calibration = atoms(name)
 
-    assert driver.kwargs["config_writes"] is True and driver.kwargs["teach"] is False
+    assert driver.kwargs["config_writes"] is True and not driver.kwargs.get("teach")
     # The module's targets go to the connection's command port, its readings come back.
     streams = dict(stream_name_types(blueprint))
     assert {"position_command", "joint_state"} <= set(streams)
@@ -94,6 +94,6 @@ def test_calibration_never_runs_on_the_simulated_connection(
 ) -> None:
     monkeypatch.setattr(global_config, "simulation", "mujoco")
     with pytest.raises(ValueError, match="calibration drives the real arm"):
-        arm_connection(OpenYamConnection, config_writes=True)
+        calibration_blueprint(OpenYamConnection)
     [mock] = arm_connection(OpenYamConnection).blueprints
     assert mock.module is MockJointConnection
