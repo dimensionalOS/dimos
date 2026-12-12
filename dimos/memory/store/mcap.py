@@ -396,12 +396,14 @@ class McapObservationStore(ObservationStore[Any]):
         count: int,
         size_bytes: Callable[[], int],
         observation_uses_publish_time: bool,
+        indexed: bool,
     ) -> None:
         super().__init__(name=name)
         self._path = path
         self._topic = topic
         self._codec = codec
         self._count = count
+        self._indexed = indexed
         self._size_bytes = size_bytes
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
@@ -414,13 +416,12 @@ class McapObservationStore(ObservationStore[Any]):
     def _iter(
         self, reverse: bool = False, end_time: int | None = None
     ) -> Iterator[Observation[Any]]:
-        from mcap.reader import make_reader  # optional mcap dependency
+        from mcap.reader import NonSeekingReader, make_reader  # optional mcap dependency
 
         decode, dtype, n = self._codec.decode, self._codec.payload_type, self._count
         with open(self._path, "rb") as f:
-            msgs = make_reader(f).iter_messages(
-                topics=[self._topic], end_time=end_time, reverse=reverse
-            )
+            reader = make_reader(f) if self._indexed else NonSeekingReader(f)
+            msgs = reader.iter_messages(topics=[self._topic], end_time=end_time, reverse=reverse)
             for i, (_schema, _channel, message) in enumerate(msgs):
                 observation_time = (
                     message.publish_time
@@ -464,6 +465,9 @@ class McapObservationStore(ObservationStore[Any]):
 
     def query(self, q: StreamQuery) -> Iterator[Observation[Any]]:
         end_time = self._end_time(q)
+        # A linear scan assigns ids in forward order. Sort the observations, keeping those ids.
+        if q.order_desc and not self._indexed:
+            return q.apply(self._iter(end_time=end_time))
         # MCAP is natively log-time ordered, so id ordering never needs a sort.
         # Native DimOS recordings expose publish_time as observation ts; source
         # time can differ from log/reception order and must use the generic sort.
@@ -523,6 +527,11 @@ class McapStore(Store):
         self._codecs = dict(codecs or {})
         name_of = {topic: name for name, topic in (streams or {}).items()}  # topic -> override
         summary, statistics = read_summary(self.config.path)
+        # The seeking reader skips chunks without message indexes and loses reverse
+        # order when it falls back to a linear scan on files without chunk indexes.
+        self._indexed = bool(summary.chunk_indexes) and all(
+            chunk.message_index_offsets for chunk in summary.chunk_indexes
+        )
         self._stream_topic: dict[str, str] = {}  # stream name -> topic
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
@@ -693,6 +702,7 @@ class McapStore(Store):
             topic=topic,
             codec=codec,
             count=self._available[name],
+            indexed=self._indexed,
             size_bytes=lambda: self._topic_bytes.get(topic, 0),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
         )
