@@ -21,6 +21,8 @@ import threading
 import time
 from typing import Any
 
+from reactivex.disposable import Disposable
+
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module
@@ -97,6 +99,10 @@ class DroneCameraModule(Module):
             logger.warning("Camera module already running")
             return
 
+        if self.tf.transport is not None:
+            # Subscribe before the first frame so we retain its preceding transform.
+            _ = self.tfbuffer
+
         self._running = True
         self._stop_processing.clear()
         self._processing_thread = threading.Thread(target=self._processing_loop, daemon=True)
@@ -120,8 +126,8 @@ class DroneCameraModule(Module):
         subscribed = False
         while not subscribed and not self._stop_processing.is_set():
             try:
-                if self.video.connection is not None:
-                    self.video.subscribe(self._on_video_frame)
+                if self.video.transport is not None:
+                    self.register_disposable(Disposable(self.video.subscribe(self._on_video_frame)))
                     subscribed = True
                     logger.info("Subscribed to video input")
                 else:
@@ -205,13 +211,7 @@ class DroneCameraModule(Module):
             )
 
             if transform:
-                pose_msg = PoseStamped(
-                    ts=header.ts,
-                    frame_id=self.camera_frame_id,
-                    position=transform.translation,
-                    orientation=transform.rotation,
-                )
-                self.camera_pose.publish(pose_msg)
+                self.camera_pose.publish(transform.to_pose(ts=header.ts))
 
         except Exception as e:
             logger.error(f"Error publishing camera pose: {e}")
@@ -229,4 +229,5 @@ class DroneCameraModule(Module):
         if self._processing_thread and self._processing_thread.is_alive():
             self._processing_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
 
+        super().stop()
         logger.info("Camera module stopped")
