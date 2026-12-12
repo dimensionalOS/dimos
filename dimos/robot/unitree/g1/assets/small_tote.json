@@ -1,0 +1,55 @@
+{
+  "name": "center-touchdown",
+  "hypothesis": "Placements land 15\u201323 mm past the target. Increase the calibrated compensation along the approach direction and add a small lateral correction to unload the inner finger on exit.",
+  "variant": "global_mocap",
+  "grasp_x": 0.11631906550518706,
+  "half_width": 0.0925,
+  "grasp_height": 0.249319065505187,
+  "pitch": 45,
+  "clear_height": 1.1,
+  "clear_x_shift": -0.18,
+  "torso_shift": [
+    -0.12,
+    0,
+    0
+  ],
+  "torso_pitch": 0,
+  "lift_shift": [
+    0,
+    0,
+    0.131
+  ],
+  "feedback_gain": 0.7,
+  "max_corrections": 2,
+  "settle_seconds": 0.5,
+  "close_seconds": 2,
+  "release_seconds": 1,
+  "max_offset": 0.12,
+  "max_angle_offset": 0.4,
+  "persistent_feedback": true,
+  "feedback_stages": [
+    "lower",
+    "carry",
+    "place"
+  ],
+  "correction_seconds": 1,
+  "object_pitch_lift": 0,
+  "object_lift_z": 0.17,
+  "transport": null,
+  "lift_pivot_height": 0.075,
+  "feedback": {},
+  "walk": {
+    "step_seconds": 0.5,
+    "swing_height": 0.118,
+    "double_support": 0.14,
+    "hand_sway_fraction": 0.35,
+    "counter_rise": 0.16,
+    "hover_clearance": 0.078,
+    "torso_advance": 0.07,
+    "descent_drift_per_m": [
+      0.3,
+      0.9
+    ],
+    "torso_yaw_gain": 0.35
+  }
+}

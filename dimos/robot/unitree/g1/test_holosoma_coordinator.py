@@ -56,6 +56,7 @@ from dimos.robot.unitree.g1._test_reference_helpers import (
 )
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
+from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
     ToteFeedback,
@@ -66,6 +67,7 @@ from dimos.robot.unitree.g1.tote_program import (
 )
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
+from dimos.spec.actions import Action
 from dimos.teleop.webxr.controller_types import Buttons, Hand
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
@@ -1462,3 +1464,60 @@ def test_feedback_transfer_uses_current_tick_and_cancels_through_motor_owner(
     if takeover == "expired":
         assert "fresh object/contact" in status["reason"]
     assert len(sent) == count + int(takeover != "estop")
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "interactive_tote": True}], indirect=True
+)
+@pytest.mark.parametrize("interrupt", ["estop", "gripper", "expired", "cancel", "drive"])
+def test_operator_pick_requires_measured_object_and_yields_to_takeover(
+    coordinator: tuple[
+        G1Dex1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
+    ],
+    mocker: MockerFixture,
+    interrupt: str,
+) -> None:
+    c, sent, clock, native, q = coordinator
+    mocker.patch("time.time", return_value=100.0)
+    task = c._tasks["holosoma"]
+    assert isinstance(task, G1HolosomaTask) and task.kinematics is not None
+    assert c._tick_loop is not None
+    position = (0.0, 0.0, 0.77)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=clock.return_value, position=position)
+    c._tick_loop._tick()
+    pick = Action(verb="pick", target="tote_sand")
+    with pytest.raises(ValueError, match="Waiting"):
+        c.start_action(pick, c.action_context().revision)
+    assert task.tote_execution is None
+    c.object_contacts.transport.publish(tote_scene())
+    ctx = c.action_context()
+    assert ctx.offers[0].reason is None
+    with pytest.raises(ValueError, match="expired"):
+        c.start_action(pick, "another")
+    # Desktop's gateway supplies JSON-compatible dicts at the transport boundary.
+    result = c.start_action(pick.model_dump(), ctx.revision)  # type: ignore[arg-type]
+    assert result.state == "running"
+    with pytest.raises(ValueError, match="expired"):
+        c.start_action(pick, ctx.revision)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=clock.return_value, position=position)
+    c._tick_loop._tick()
+    assert c.action_context().current.phase == "raise"
+    with pytest.raises(ValueError, match="current"):
+        c.cancel_action("another")
+    count = len(sent)
+    if interrupt == "estop":
+        c.set_estop(True)
+    elif interrupt == "gripper":
+        c.left_gripper_command.transport.publish(Float32(0.5))
+    elif interrupt == "drive":
+        c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    elif interrupt == "cancel":
+        assert c.cancel_action(result.id).state == "cancelled"
+    clock.return_value += 0.12 if interrupt == "expired" else 0.02
+    feedback(c, q, stamp=clock.return_value, position=position)
+    c._tick_loop._tick()
+    assert c.action_context().current.state == "cancelled"
+    assert len(sent) == count + int(interrupt != "estop")

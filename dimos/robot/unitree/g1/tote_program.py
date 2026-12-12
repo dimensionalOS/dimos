@@ -533,6 +533,19 @@ class ToteProgram:
         self.object_position = object_position
         self._holding_since: float | None = None
         self._lost_since: float | None = None
+        self.stop_after: StageName | None = None
+        self.waiting = False
+
+    def resume(self, *, stop_after: StageName | None = None) -> None:
+        """Continue a verified boundary without discarding the active grasp or wrist corrections."""
+        if not self.waiting or self.done:
+            raise ValueError("No verified boundary is waiting for a choice")
+        if stop_after is not None and not any(
+            s.name == stop_after for s in self.stages[self.index + 1 :]
+        ):
+            raise ValueError("The requested boundary is not ahead of this phase")
+        self.stop_after = stop_after
+        self.waiting = False
 
     @property
     def done(self) -> bool:
@@ -564,7 +577,7 @@ class ToteProgram:
         if self.candidate.feedback is not None:
             self._observe(now, observation)
         self._previous_time = now
-        if self.done:
+        if self.done or self.waiting:
             return None
         if (
             self.goal is not None
@@ -593,6 +606,9 @@ class ToteProgram:
                 raise ValueError(
                     f"{self.phase}: physical progress gate timed out; holding current reference"
                 )
+            return None
+        if self.index >= 0 and self.stop_after == self.phase:
+            self.waiting = True
             return None
         self.index += 1
         if self.done:
@@ -737,8 +753,10 @@ class ToteProgram:
         self._holding_since = (
             (now if self._holding_since is None else self._holding_since) if holding else None
         )
-        if self.phase in ("walk", "carry") or (
-            self.phase == "place" and observation.support_force < 1.0
+        if (
+            (self.waiting and self.phase == "lift")
+            or self.phase in ("walk", "carry")
+            or (self.phase == "place" and observation.support_force < 1.0)
         ):
             self._lost_since = (
                 None if holding else now if self._lost_since is None else self._lost_since

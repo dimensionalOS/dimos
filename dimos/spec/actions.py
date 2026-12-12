@@ -1,0 +1,93 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""A robot's bounded, currently observed actions. No motor commands in this API."""
+
+from typing import Annotated, Literal, Protocol, runtime_checkable
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from dimos.spec.utils import Spec
+
+Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,95}$")]
+Position = tuple[float, float, float]
+
+
+class Action(BaseModel):
+    """The stable part of a choice, also suitable for a saved routine."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    verb: Identifier
+    target: Identifier
+
+
+class ActionOffer(Action):
+    """An unavailable choice carries a reason instead of disappearing."""
+
+    label: str
+    object_name: str
+    position: Position | None = None
+    distance_m: float | None = Field(default=None, ge=0)
+    reason: str | None = None
+    # Declared pre/postconditions are for authoring. Execution always rechecks
+    # the actual state, including evidence not represented by these labels.
+    requires: str
+    produces: str
+
+
+class ActionResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    id: Identifier
+    action: Action
+    state: Literal["running", "succeeded", "failed", "cancelled"]
+    phase: str
+    detail: str
+
+
+class ActionContext(BaseModel):
+    """A read-only observation. Anchor positions are in frame_id, in metres."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    revision: Identifier
+    frame_id: str
+    source: str
+    age_s: float | None = Field(default=None, ge=0)
+    state: str
+    detail: str
+    offers: tuple[ActionOffer, ...]
+    current: ActionResult | None = None
+
+    def resolve(self, action: Action, revision: str) -> ActionOffer:
+        """Check immediately before starting. Never retarget a stale request."""
+        if revision != self.revision:
+            raise ValueError("Selection expired. Check the current actions.")
+        if self.current and self.current.state == "running":
+            raise ValueError("An action is already running")
+        for offer in self.offers:
+            if (action.verb, action.target) == (offer.verb, offer.target):
+                if offer.reason:
+                    raise ValueError(offer.reason)
+                if self.state != offer.requires:
+                    raise ValueError(f"{offer.label} requires {offer.requires}")
+                return offer
+        raise ValueError("This action and target are unavailable")
+
+
+@runtime_checkable
+class ActionProvider(Spec, Protocol):
+    """The skill owner validates and starts, then reports observed outcomes."""
+
+    def action_context(self) -> ActionContext: ...
+    def start_action(self, action: Action, revision: str) -> ActionResult: ...
+    def cancel_action(self, action_id: str) -> ActionResult: ...

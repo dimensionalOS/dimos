@@ -14,6 +14,8 @@
 
 """A kitchen/living room with movable totes and sorting objects."""
 
+from collections.abc import AsyncIterator
+from functools import cached_property
 from typing import Annotated, Literal, Self
 
 import numpy as np
@@ -21,10 +23,16 @@ from numpy.typing import NDArray
 from pydantic import Field, model_validator
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial.transform import Rotation
 
+from dimos.core.stream import Out
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
+from dimos.sim2.sim import WorldMirror
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.utils.data import LfsPath
+from dimos.utils.usd_utils.frames import usd_frame_pose
 from dimos.utils.usd_utils.pxr import Prim, layer_from, load_pxr
 
 SCENE = LfsPath("kitchen_living_usd/apartment.usda")
@@ -33,6 +41,7 @@ ToteScale = tuple[
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
 ]
+TOTES = ("tote_sand", "tote_sage", "tote_stack_lower", "tote_stack_upper")
 ORIGINAL_TOTE_SCALE: ToteScale = (1.0, 1.0, 1.0)
 _SCALE_ATTRIBUTE = "dimos:toteScale"
 
@@ -88,7 +97,7 @@ def scaled_totes(usd: UsdModel, scale: ToteScale) -> UsdModel:
     factors = np.asarray(scale)
     geometry = pxr.Usd.Stage.CreateInMemory()
     point_references: list[tuple[Prim, str]] = []
-    for name in ("tote_sand", "tote_sage", "tote_stack_lower", "tote_stack_upper"):
+    for name in TOTES:
         body = stage.GetPrimAtPath(f"/apartment/{name}")
         if not body or not body.HasAPI(pxr.UsdPhysics.MassAPI):
             raise ValueError(f"Kitchen scene has no authored rigid tote {name}")
@@ -192,3 +201,44 @@ class KitchenLiving(SimScene):
 
     config: KitchenLivingConfig
     mounts = SpawnMounts(SCENE)
+    object_contacts: Out[KitchenObject]
+
+    @cached_property
+    def _main_pose(self) -> tuple[float, float, float, float, float, float, float]:
+        usd = self.config.usd
+        matrix = usd_frame_pose(usd.usd, self.mounts.main.frame, usd.asset_root)
+        x, y, z = matrix[:3, 3]
+        qx, qy, qz, qw = Rotation.from_matrix(matrix[:3, :3]).as_quat()
+        return x, y, z, qx, qy, qz, qw
+
+    async def main(self) -> AsyncIterator[None]:
+        async for _ in super().main():
+            if self.object_contacts.transport is not None:
+                self._world.on_frame(self._publish_objects)
+            yield
+
+    def _publish_objects(self, world: WorldMirror) -> None:
+        # Only explicitly requested object measurements have this metadata.
+        # Reusing the mirror keeps pose and forces on exactly the same solve.
+        with world.lock:
+            observed = [
+                (world.entities[index].path, payload)
+                for index, key, payload in world.received
+                if key == CONTACT_STATE
+                and index in world.entities
+                and world.entities[index].path in TOTES
+            ]
+        for name, payload in observed:
+            snapshot = ContactSnapshot.model_validate(payload)
+            if snapshot.entity != name:
+                continue
+            sx, sy, sz = self.config.tote_scale
+            self.object_contacts.publish(
+                KitchenObject(
+                    main_pose=self._main_pose,
+                    frame_id="apartment",
+                    body_path=f"/apartment/{name}",
+                    size=(0.4 * sx, 0.3 * sy, 0.2 * sz),
+                    snapshot=snapshot,
+                )
+            )

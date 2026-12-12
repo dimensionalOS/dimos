@@ -82,6 +82,7 @@ from dimos.sim2.mujoco.sim import MujocoSim
 from dimos.sim2.odom_tf import OdomTf
 from dimos.sim2.scene import SimScene
 from dimos.sim2.sim import on_mount
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
 from dimos.simulation.scenes.office_555.room import Office555
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
@@ -197,6 +198,7 @@ def _robot(
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
+    tote_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
     coordinator = G1Dex1MotorCoordinator if holosoma else G1MotorCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
@@ -375,6 +377,7 @@ def _robot(
                             "root_frame": f"{mounted}/{G1_ODOM_FRAME}",
                             "pelvis_frame": imu_frame,
                             "gripper_sources": ("left_dex1", "right_dex1"),
+                            "interactive_tote": tote_actions and not estimated_root,
                         }
                         if holosoma
                         else {
@@ -496,7 +499,7 @@ def _robot(
         assert spawn is not None
         robot = autoconnect(
             scene.blueprint(),
-            MujocoSim.blueprint(),
+            MujocoSim.blueprint(object_contact_rates={"tote_sand": 50.0} if tote_actions else {}),
             # Andrew's G1 mapper (#5640/#5641), registered to this scene's
             # actual TF root. Mapping does not require autonomous navigation.
             RayTracingVoxelMap.blueprint(
@@ -508,7 +511,14 @@ def _robot(
             on_mount(
                 robot,
                 spawn,
-                shared={"odom", "color_image", "camera_info", "lidar", "cmd_vel"},
+                shared={
+                    "odom",
+                    "color_image",
+                    "camera_info",
+                    "lidar",
+                    "cmd_vel",
+                    "object_contacts",
+                },
             ),
         )
     prefix = f"{mounted}/" if mounted else ""
@@ -522,6 +532,9 @@ def _robot(
             ),
             (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
             (f"{prefix}imu", Imu): _latest("g1/imu", Imu),
+            ("object_contacts", KitchenObject): pZenohTransport(
+                ZenohTopic("dimos/scene/object_contacts", queue_capacity=1, qos=QOS_LATEST_WINS)
+            ),
             (f"{prefix}support_state", G1SupportState): pZenohTransport(
                 ZenohTopic("dimos/g1/support", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),

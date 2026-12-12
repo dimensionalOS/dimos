@@ -78,6 +78,7 @@ from dimos.robot.unitree.g1.control_safety import (
 )
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
+from dimos.robot.unitree.g1.tote_actions import ApartmentFrame, ToteActions
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import (
     COUNTER_DURATION,
@@ -86,6 +87,8 @@ from dimos.robot.unitree.g1.tote_execution import (
     prepare_transfer,
 )
 from dimos.robot.unitree.g1.tote_program import ToteProgram, ToteReferenceUpdate
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.spec.actions import Action, ActionContext, ActionResult
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
@@ -133,10 +136,17 @@ class HolosomaConfig(BaseConfig):
     world_target_linear_speed: float = Field(default=0.25, gt=0.0)
     world_target_angular_speed: float = Field(default=1.0, gt=0.0)
     gripper_sources: tuple[str, str] | None = None
+    interactive_tote: bool = False
     tote_candidates: Path = Path(__file__).parents[3] / "evals/suites/g1_tote_candidates"
 
     @model_validator(mode="after")
     def root_contract(self) -> "HolosomaConfig":
+        if self.interactive_tote and not (
+            self.simulation
+            and self.variant == "global_mocap"
+            and self.root_source == "simulator_truth"
+        ):
+            raise ValueError("Measured tote actions require GlobalMocap simulator truth")
         expected = "simulator_truth_once" if self.root_source == "pointlio" else "simulator_truth"
         if self.root_alignment_source != expected:
             raise ValueError(f"{self.root_source} requires root_alignment_source={expected}")
@@ -167,6 +177,7 @@ class G1HolosomaTask(BaseControlTask):
         ]
         self.gripper_calibration = Dex1Calibration()
         self.tote_execution: ToteExecution | None = None
+        self.actions = ToteActions() if config.interactive_tote else None
         self.lock = threading.RLock()
         self.active = False
         self.phase = "stopped"
@@ -612,14 +623,17 @@ class G1HolosomaTask(BaseControlTask):
         self.reason = None
 
     def _apply_tote_reference(
-        self, update: ToteReferenceUpdate, actual: KeypointPoses, frame_id: str
+        self,
+        update: ToteReferenceUpdate,
+        actual: KeypointPoses,
+        frame_id: str,
+        apartment: ApartmentFrame | None = None,
     ) -> bool:
         """Apply a gated program step without exposing an arbitrary path RPC."""
         with self.lock:
             if update.walk is None:
-                poses = np.column_stack(
-                    (update.target.positions, update.target.orientations)
-                ).tolist()
+                target = apartment.odom(update.target) if apartment is not None else update.target
+                poses = np.column_stack((target.positions, target.orientations)).tolist()
                 return self._move_to_world_targets(
                     poses[0], poses[1], poses[2], frame_id, update.duration
                 )
@@ -650,7 +664,11 @@ class G1HolosomaTask(BaseControlTask):
             start.positions[[4, 5, 1]] = last.positions[0, [4, 5, 1]]
             start.orientations[[4, 5, 1]] = last.orientations[0, [4, 5, 1]]
             try:
+                if apartment is not None:
+                    start = apartment.world(start)
                 walk = update.walk.reference(start, update.target.positions[2, :2])
+                if apartment is not None:
+                    walk = apartment.local_walk(walk)
             except ValueError as exc:
                 self.reason = str(exc)
                 return False
@@ -720,7 +738,7 @@ class G1HolosomaTask(BaseControlTask):
                 time.perf_counter()
             )
 
-    def _require_tote_entry(self, frame_id: str) -> None:
+    def _require_tote_control(self) -> None:
         if (
             not self.config.simulation
             or self.config.variant != "global_mocap"
@@ -738,9 +756,12 @@ class G1HolosomaTask(BaseControlTask):
             raise ValueError(
                 "Transfer requires active GlobalMocap simulation and fresh body/both grippers"
             )
+
+    def _require_tote_entry(self, frame_id: str) -> None:
+        self._require_tote_control()
         if self.tote_execution is not None and self.tote_execution.state == "running":
             raise ValueError("A transfer is already running; cancel it before starting another")
-        if frame_id != self.odom.frame_id:
+        if self.odom is None or frame_id != self.odom.frame_id:
             raise ValueError("Choose the current observation frame for the tote transfer")
 
     def _begin_tote_program(
@@ -823,6 +844,71 @@ class G1HolosomaTask(BaseControlTask):
                     )
             return False
 
+    def on_object_contacts(self, message: KitchenObject, t_now: float) -> None:
+        with self.lock:
+            if self.actions is not None:
+                self.actions.observe(message, t_now, time.time())
+
+    def action_context(self) -> ActionContext:
+        with self.lock:
+            if self.actions is None:
+                raise ValueError("Contextual actions are disabled for this policy and scene")
+            reason = None
+            try:
+                self._require_tote_control()
+            except ValueError as exc:
+                reason = self.fault_reason or str(exc)
+            if (
+                self.tote_execution
+                and self.tote_execution.running
+                and self.actions.execution is not self.tote_execution
+            ):
+                reason = "Another transfer is running"
+            if self.mode == "three_point" or self.command.any():
+                reason = "Finish manual control and select Hold before starting an action"
+            return self.actions.context(
+                time.perf_counter(),
+                self.current_root.position if self.current_root else np.zeros(3),
+                self.current_quat,
+                reason,
+            )
+
+    def start_action(self, action: Action, revision: str) -> ActionResult:
+        """Bind one still-available action without changing activation or switching policies."""
+        with self.lock:
+            self.action_context().resolve(action, revision)
+            assert self.actions and self.kinematics and self.current_root and self.odom
+            if action.verb == "pick":
+                current = self.kinematics.world(
+                    self.current_q, self.current_root.position, self.current_quat
+                )
+                program = self.actions.prepare(current, time.perf_counter())
+                execution = self._begin_tote_program(
+                    program, self.odom.frame_id, self.actions.digest
+                )
+            elif self.tote_execution and self.actions.execution is self.tote_execution:
+                execution = self.tote_execution
+            else:
+                raise ValueError("The original grasp is no longer active")
+            return self.actions.start(action, execution)
+
+    def cancel_action(self, action_id: str) -> ActionResult:
+        with self.lock:
+            if (
+                self.actions is None
+                or self.actions.current is None
+                or self.actions.current.id != action_id
+            ):
+                raise ValueError("The selected action is no longer current")
+            if (
+                self.tote_execution
+                and self.actions.execution is self.tote_execution
+                and self.tote_execution.running
+            ):
+                self.stop_motion()
+            self.actions.refresh()
+            return self.actions.current
+
     def _advance_tote(self, now: float) -> None:
         execution = self.tote_execution
         if execution is None or not execution.running:
@@ -835,13 +921,24 @@ class G1HolosomaTask(BaseControlTask):
         actual = self.kinematics.world(
             self.current_q, self.current_root.position, self.current_quat
         )
-        update = execution.advance(now, actual)
+        apartment = None
+        if self.actions and self.actions.execution is execution:
+            try:
+                measurement = self.actions.fresh(now)
+            except ValueError as error:
+                execution.cancel(str(error), now)
+                self.stop_motion()
+                self.reason = execution.reason
+                return
+            apartment = measurement.frame
+            execution.observation = measurement.observation
+        update = execution.advance(now, apartment.world(actual) if apartment else actual)
         if execution.state == "cancelled":
             self.stop_motion()
             self.reason = execution.reason
             return
         if update is not None:
-            if not self._apply_tote_reference(update, actual, execution.frame_id):
+            if not self._apply_tote_reference(update, actual, execution.frame_id, apartment):
                 reason = self.reason or "Program world target rejected"
                 self.stop_motion()
                 execution.reason = reason

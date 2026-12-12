@@ -51,6 +51,8 @@ from dimos.robot.unitree.g1.policy_handover import (
     screen_command,
 )
 from dimos.robot.unitree.g1.support import G1SupportState
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.spec.actions import Action, ActionContext, ActionProvider, ActionResult
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 
@@ -106,6 +108,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     g1_imu: In[Imu]
     g1_odom: In[Odometry]
     g1_support_state: In[G1SupportState]
+    object_contacts: In[KitchenObject]
     policy_command_record: Out[PolicyCommandRecord]
     g1_fault: In[String]
     body_tracking: In[BodyTrackingSnapshot]
@@ -370,6 +373,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 or (isinstance(msg, Buttons) and msg.data == 0)
                 or stream
                 in {
+                    "object_contacts",
                     "head_pose",
                     "left_cartesian_command",
                     "right_cartesian_command",
@@ -694,6 +698,29 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
     right_dex1_position_command: Out[JointState]
     left_dex1_joint_state: In[JointState]
     right_dex1_joint_state: In[JointState]
+
+    def _action_owner(self) -> ActionProvider:
+        if not isinstance(self._whole_body_task, ActionProvider):
+            raise ValueError("This policy does not supply contextual actions")
+        return self._whole_body_task
+
+    @rpc
+    def action_context(self) -> ActionContext:
+        """Read the action offers and last measured outcome from the active policy."""
+        with self._intent_lock:
+            return self._action_owner().action_context()
+
+    @rpc
+    def start_action(self, action: Action, revision: str) -> ActionResult:
+        """Request a bound action from the active policy."""
+        with self._intent_lock:
+            return self._action_owner().start_action(Action.model_validate(action), revision)
+
+    @rpc
+    def cancel_action(self, action_id: str) -> ActionResult:
+        """Cancel only the identified action."""
+        with self._intent_lock:
+            return self._action_owner().cancel_action(action_id)
 
     def _command_published(self, robot: str, out: PortMessage) -> None:
         # This stream joins body-policy inference to body motor commands.
