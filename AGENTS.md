@@ -43,7 +43,7 @@ dimos restart          # stop + re-run with same original args
 | `unitree-g1` | G1 | real / sim | — | — | Onboard DDS + nav on G1; GR00T whole-body control with `--simulation` |
 | `xarm-grasp-agent` | xArm | real | gpt-5.6-luna | ✓ | Manipulation + perception + agent |
 | `xarm-perception-sim-agent` | xArm | sim | gpt-5.6-luna | ✓ | Manipulation + perception + agent, sim |
-| `xarm7-planner-coordinator` | xArm7 | real | — | — | Trajectory planner coordinator |
+| `xarm7-planner-coordinator` | xArm7 | real, mock or MuJoCo | — | — | Trajectory planner coordinator |
 | `teleop-webxr-xarm7` | xArm7 | real | — | — | WebXR teleop |
 | `dual-xarm6-planner-coordinator` | xArm6×2 | mock | — | — | Dual-arm motion planner |
 
