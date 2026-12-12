@@ -31,7 +31,12 @@ def test_decodes_external_track_ids(wire_id: str, expected: int) -> None:
 
 
 def test_name_score_and_track_survive_the_wire() -> None:
-    image = Image(data=np.zeros((48, 64, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=12.5)
+    image = Image(
+        data=np.zeros((48, 64, 3), dtype=np.uint8),
+        format=ImageFormat.RGB,
+        ts=12.5,
+        frame_id="left/camera_optical",
+    )
     detection = Detection2DBBox(
         bbox=(1.0, 2.0, 30.0, 40.0),
         track_id=-1,
@@ -41,10 +46,14 @@ def test_name_score_and_track_survive_the_wire() -> None:
         ts=12.5,
         image=image,
     )
-    message = ImageDetections2D(image=image, detections=[detection]).to_ros_detection2d_array()
+    detections = ImageDetections2D(image=image, detections=[detection])
 
-    decoded = Detection2DArray.lcm_decode(message.lcm_encode())
+    decoded = Detection2DArray.lcm_decode(detections.to_ros_detection2d_array().lcm_encode())
 
+    assert decoded.header.frame_id == image.frame_id
+    assert decoded.detections[0].header.frame_id == image.frame_id
+    assert detection.annotated_image().frame_id == image.frame_id
+    assert detections.annotated_image().frame_id == image.frame_id
     assert decoded.to_json() == [
         {"label": "chair", "score": 0.9, "bbox": {"cx": 15.5, "cy": 21.0, "w": 29.0, "h": 38.0}}
     ]

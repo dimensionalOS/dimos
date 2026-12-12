@@ -74,7 +74,7 @@ class Detection2DPoint(Detection2D):
         return ROSDetection2D(
             # Without the length the encoder writes no results.
             results_length=1,
-            header=Header(self.ts, "camera_link"),
+            header=Header(self.ts, self.image.frame_id or "camera_link"),
             bbox=BoundingBox2D(
                 center=Pose2D(
                     position=Point2D(x=self.x, y=self.y),

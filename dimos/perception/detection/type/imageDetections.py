@@ -80,7 +80,7 @@ class ImageDetections(Generic[T], TableStr):
     def to_ros_detection2d_array(self) -> Detection2DArray:
         return Detection2DArray(
             detections_length=len(self.detections),
-            header=Header(self.image.ts, "camera_optical"),
+            header=Header(self.image.ts, self.image.frame_id or "camera_optical"),
             detections=[det.to_ros_detection2d() for det in self.detections],
         )
 
@@ -93,4 +93,4 @@ class ImageDetections(Generic[T], TableStr):
 
         from dimos.msgs.sensor_msgs.Image import Image as ImageMsg
 
-        return ImageMsg.from_opencv(img, ts=self.image.ts)
+        return ImageMsg.from_opencv(img, frame_id=self.image.frame_id, ts=self.image.ts)
