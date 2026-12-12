@@ -875,7 +875,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --group tests --frozen
       - name: Run tests
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
+        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e or self_hosted_serial)'
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
@@ -885,7 +885,7 @@ jobs:
         env:
           COLOR: yes
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf  -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)' && exit 1
+          uv run pytest --no-cov -vvvvv --lf  -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e or self_hosted_serial)' && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()
@@ -951,6 +951,7 @@ jobs:
                 # provision step roots the live closure so GC keeps it.
                 - /var/cache/dimos-nix:/nix
             markers: "self_hosted or skipif_no_ros"
+            serial-markers: "self_hosted_serial"
             # Follows .python-version: the ros-dev image's ROS debs are built
             # for its Ubuntu's Python and reach the venv through PYTHONPATH, so
             # the two must match (see docker/ros/Dockerfile). On a mismatch the
@@ -961,6 +962,7 @@ jobs:
             container: null  # run on host — `container:` is Linux-only
             # native_e2e: livox live loopback; hosted macOS has no nix-built binaries, Linux runs it in tests.
             markers: "self_hosted or native_e2e"
+            serial-markers: "self_hosted_serial"
             experimental: false
     runs-on:
       - self-hosted
@@ -1175,14 +1177,19 @@ jobs:
           pkill -f "$GITHUB_WORKSPACE/" || true
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
-      - name: Run tests
-        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m '${{ matrix.markers }}'
+      - name: Run serial tests
+        # GPU/display-exclusive tests (see the `self_hosted_serial` marker in dimos/conftest.py).
+        run: uv run pytest --cov=dimos/ --junitxml=junit-serial.xml -m '${{ matrix.serial-markers }}'
+      - name: Run remaining tests in parallel
+        # No worker replacement: in pytest-xdist 3.8.0 a replaced worker hangs
+        # --dist=loadfile until the job timeout (fixed upstream, unreleased).
+        run: uv run pytest --numprocesses=logical --max-worker-restart=0 --cov=dimos/ --cov-append --junitxml=junit.xml -m '(${{ matrix.markers }}) and not (${{ matrix.serial-markers }})'
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
           COLOR: yes
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf  -m '${{ matrix.markers }}' && exit 1
+          uv run pytest --no-cov -vvvvv --lf  -m '${{ matrix.markers }} or ${{ matrix.serial-markers }}' && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()
