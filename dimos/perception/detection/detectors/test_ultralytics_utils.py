@@ -109,3 +109,24 @@ def test_interrupted_checkpoint_download_is_retried(
         assert archive.read("weights") == b"complete"
     assert ultralytics_utils.checkpoint_path(name) == cached
     assert download.call_count == 2
+
+
+@pytest.mark.self_hosted
+def test_segmentation_mask_excludes_letterbox_padding() -> None:
+    import numpy as np
+    import torch
+    from ultralytics.engine.results import Results
+
+    from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+
+    image = Image(np.zeros((360, 640, 3), dtype=np.uint8), format=ImageFormat.BGR)
+    # The input is padded to a multiple of 32, but boxes use source coordinates.
+    masks = torch.zeros((1, 384, 640), dtype=torch.uint8)
+    masks[0, 12:32, 40:60] = 1
+    boxes = torch.tensor([[40, 0, 60, 20, 0.9, 0]])
+    result = Results(image.data, "frame", {0: "cup"}, boxes=boxes, masks=masks)
+
+    det = ultralytics_utils.seg_from_result(result, 0, image)
+    expected = np.zeros((360, 640), dtype=np.uint8)
+    expected[:20, 40:60] = 255
+    np.testing.assert_array_equal(det.mask, expected)
