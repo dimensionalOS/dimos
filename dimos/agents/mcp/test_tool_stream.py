@@ -250,22 +250,18 @@ def test_tool_stream_agent(agent_setup) -> None:
 
 @pytest.fixture()
 def skill_context():
-    """Save/restore `_SKILL_CONTEXT.context` around a test.
+    """Save and restore the skill context around a test.
 
     On entry the context is set to `{}` so the body runs inside a simulated
     @skill call with no progress token (the most common case). The yielded
     setter lets tests override that. Pass `None` for "outside any skill" or a
     dict with a `progress_token` for the progress-notification path.
     """
-    previous = getattr(annotation_module._SKILL_CONTEXT, "context", None)
-    annotation_module._SKILL_CONTEXT.context = {}
-
-    def set_context(value):
-        annotation_module._SKILL_CONTEXT.context = value
-
-    yield set_context
-
-    annotation_module._SKILL_CONTEXT.context = previous
+    token = annotation_module._SKILL_CONTEXT.set({})
+    try:
+        yield annotation_module._SKILL_CONTEXT.set
+    finally:
+        annotation_module._SKILL_CONTEXT.reset(token)
 
 
 @pytest.fixture()
@@ -445,7 +441,7 @@ def test_send_without_progress_token_falls_back_to_message(
 
 
 def test_skill_wrapper_sets_and_restores_context() -> None:
-    """The @skill wrapper pops _mcp_context and save/restores the thread-local."""
+    """The @skill wrapper pops _mcp_context and restores the previous context."""
     observed: list[dict | None] = []
 
     @skill

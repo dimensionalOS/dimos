@@ -13,10 +13,10 @@
 # limitations under the License.
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import replace
 import functools
 import inspect
-import threading
 import time
 from typing import Any, Literal, TypeVar, cast, overload
 
@@ -27,7 +27,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 logger = setup_logger()
 
-_SKILL_CONTEXT = threading.local()
+_SKILL_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar("skill_context", default=None)
 
 SkillLifecycle = Literal["instant", "background"]
 _VALID_LIFECYCLES = ("instant", "background")
@@ -37,13 +37,13 @@ def current_skill_context() -> dict[str, Any] | None:
     """Return the per-call context for the currently executing `@skill`.
 
     Returns a (possibly empty) dict inside a `@skill` call and `None` when no
-    skill is currently on the stack in this thread. The MCP server populates
+    skill is active in the current context. The MCP server populates
     `{"progress_token": <token>}` when the caller supplied
     `params._meta.progressToken`. Otherwise the dict is empty. Downstream code
     uses the `None` vs. `{}` distinction to tell "outside any skill" from
     "inside a skill that didn't get a token."
     """
-    return getattr(_SKILL_CONTEXT, "context", None)
+    return _SKILL_CONTEXT.get()
 
 
 def _stamp_and_log(func_name: str, result: Any, elapsed_ms: float) -> Any:
@@ -76,8 +76,7 @@ def _make_skill(func: F, uses: list[str], lifecycle: SkillLifecycle) -> F:
         @functools.wraps(func)
         async def async_context_wrapper(*args: Any, **kwargs: Any) -> Any:
             context = kwargs.pop("_mcp_context", None) or {}
-            previous = getattr(_SKILL_CONTEXT, "context", None)
-            _SKILL_CONTEXT.context = context
+            token = _SKILL_CONTEXT.set(context)
             t0 = time.monotonic()
             try:
                 result = await func(*args, **kwargs)
@@ -86,7 +85,7 @@ def _make_skill(func: F, uses: list[str], lifecycle: SkillLifecycle) -> F:
                 logger.info("SKILL %s result=EXCEPTION duration_ms=%.1f", func.__name__, elapsed_ms)
                 raise
             finally:
-                _SKILL_CONTEXT.context = previous
+                _SKILL_CONTEXT.reset(token)
             return _stamp_and_log(func.__name__, result, (time.monotonic() - t0) * 1000.0)
 
         context_wrapper: Callable[..., Any] = async_context_wrapper
@@ -95,8 +94,7 @@ def _make_skill(func: F, uses: list[str], lifecycle: SkillLifecycle) -> F:
         @functools.wraps(func)
         def sync_context_wrapper(*args: Any, **kwargs: Any) -> Any:
             context = kwargs.pop("_mcp_context", None) or {}
-            previous = getattr(_SKILL_CONTEXT, "context", None)
-            _SKILL_CONTEXT.context = context
+            token = _SKILL_CONTEXT.set(context)
             t0 = time.monotonic()
             try:
                 result = func(*args, **kwargs)
@@ -105,7 +103,7 @@ def _make_skill(func: F, uses: list[str], lifecycle: SkillLifecycle) -> F:
                 logger.info("SKILL %s result=EXCEPTION duration_ms=%.1f", func.__name__, elapsed_ms)
                 raise
             finally:
-                _SKILL_CONTEXT.context = previous
+                _SKILL_CONTEXT.reset(token)
             return _stamp_and_log(func.__name__, result, (time.monotonic() - t0) * 1000.0)
 
         context_wrapper = sync_context_wrapper
