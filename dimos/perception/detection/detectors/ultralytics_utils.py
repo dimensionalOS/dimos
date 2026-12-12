@@ -340,8 +340,18 @@ def seg_from_result(result: Results, idx: int, image: Image) -> Detection2DSeg:
 
         # Resize mask to image size if needed
         if mask_np.shape != (image.height, image.width):
+            # Boxes are in source coordinates, but the mask can still be the size of the
+            # letterboxed model input. Keep only the image inside it: Ultralytics scales the
+            # image until one side fills the input and the other fits, rounds the resized size
+            # to whole pixels and puts an odd padding pixel at the bottom or right.
+            mask_h, mask_w = mask_np.shape
+            gain = max(mask_h / image.height, mask_w / image.width)
+            if round(image.height * gain) > mask_h or round(image.width * gain) > mask_w:
+                gain = min(mask_h / image.height, mask_w / image.width)
+            content_h, content_w = round(image.height * gain), round(image.width * gain)
+            top, left = (mask_h - content_h) // 2, (mask_w - content_w) // 2
             mask_np = cv2.resize(
-                mask_np.astype(np.float32),
+                mask_np[top : top + content_h, left : left + content_w].astype(np.float32),
                 (image.width, image.height),
                 interpolation=cv2.INTER_LINEAR,
             )

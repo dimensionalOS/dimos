@@ -18,9 +18,11 @@ import sys
 from typing import Any
 from zipfile import ZipFile
 
+import numpy as np
 import pytest
 
 from dimos.models.segmentation.yoloe import YoloeBoxSegmenter
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.detection.detectors import ultralytics_utils
 from dimos.perception.detection.detectors.person.yolo import YoloPersonDetector
 from dimos.perception.detection.detectors.yolo import Yolo2DDetector
@@ -109,3 +111,47 @@ def test_interrupted_checkpoint_download_is_retried(
         assert archive.read("weights") == b"complete"
     assert ultralytics_utils.checkpoint_path(name) == cached
     assert download.call_count == 2
+
+
+@pytest.mark.self_hosted
+@pytest.mark.parametrize(
+    ("image_shape", "mask_shape", "mask_box", "box"),
+    [
+        ((360, 640), (384, 640), (40, 12, 60, 32), (40, 0, 60, 20)),
+        # 1084 rows scale to 361.33, rounded to 361, with 11 padding rows above and 12 below.
+        ((1084, 1920), (384, 640), (100, 356, 180, 366), (300, 1036, 540, 1066)),
+        ((1920, 1084), (640, 384), (356, 100, 366, 180), (1036, 300, 1066, 540)),
+        # 705 rows scale to 352.5, rounded to 352: already a multiple of 32, so no padding.
+        ((705, 1280), (352, 640), (600, 100, 630, 140), (1200, 200, 1260, 280)),
+        # An exported model with a fixed 384x640 input: 64 padding columns on each side.
+        ((480, 640), (384, 640), (104, 200, 144, 240), (50, 250, 100, 300)),
+    ],
+    ids=[
+        "padded",
+        "resized-odd-padding",
+        "portrait",
+        "resized-without-padding",
+        "rectangular-input",
+    ],
+)
+def test_segmentation_mask_excludes_letterbox_padding(
+    image_shape: tuple[int, int],
+    mask_shape: tuple[int, int],
+    mask_box: tuple[int, int, int, int],
+    box: tuple[int, int, int, int],
+) -> None:
+    # The self-hosted job installs the optional yolo extra.
+    import torch
+    from ultralytics.engine.results import Results
+
+    image = Image(np.zeros((*image_shape, 3), dtype=np.uint8), format=ImageFormat.BGR)
+    # The mask has the size of the letterboxed model input, but boxes use source coordinates.
+    x1, y1, x2, y2 = mask_box
+    masks = torch.zeros((1, *mask_shape), dtype=torch.uint8)
+    masks[0, y1:y2, x1:x2] = 1
+    boxes = torch.tensor([[*box, 0.9, 0]])
+    result = Results(image.data, "frame", {0: "cup"}, boxes=boxes, masks=masks)
+
+    det = ultralytics_utils.seg_from_result(result, 0, image)
+    rows, cols = np.nonzero(det.mask)
+    assert (cols.min(), rows.min(), cols.max() + 1, rows.max() + 1) == box
