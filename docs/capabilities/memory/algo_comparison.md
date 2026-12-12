@@ -3,6 +3,7 @@ Example on how we can use memory to compare two algos on a real data.
 
 ```python
 import time
+from pathlib import Path
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.transform import throttle
@@ -12,6 +13,7 @@ from dimos.memory.vis.plot.plot import Plot
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.utils.data import get_data
 
+Path("assets").mkdir(exist_ok=True)
 store = SqliteStore(path=get_data("go2_bigoffice.db"), read_only=True)
 images = store.streams.color_image
 
@@ -94,6 +96,7 @@ Above example loads the same data and iterates it for each plot line, it's a bit
 
 ```python
 import time
+from pathlib import Path
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.transform import throttle
@@ -103,6 +106,7 @@ from dimos.memory.vis.plot.plot import Plot
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.utils.data import get_data
 
+Path("assets").mkdir(exist_ok=True)
 store = SqliteStore(path=get_data("go2_bigoffice.db"), read_only=True)
 images = store.streams.color_image
 

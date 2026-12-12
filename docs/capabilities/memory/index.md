@@ -5,6 +5,7 @@
 
 ```python title="Python" fold session=mem output=none
 import pickle
+from pathlib import Path
 from dimos.mapping.pointclouds.occupancy import general_occupancy, simple_occupancy, height_cost_occupancy
 from dimos.mapping.occupancy.inflation import simple_inflate
 from dimos.memory.store.sqlite import SqliteStore
@@ -38,6 +39,7 @@ Any stream is drawable
 ```python title="Python" session=mem output=none
 global_map = pickle.loads(get_data("unitree_go2_bigoffice_map.pickle").read_bytes())
 
+Path("assets").mkdir(exist_ok=True)
 drawing = Space()
 
 # this is not necessary but we use a global map as a nice base for a drawing

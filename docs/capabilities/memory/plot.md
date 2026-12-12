@@ -6,10 +6,12 @@ You add streams, system auto assigns colors
 ```python session=plot output=none
 import math
 import random
+from pathlib import Path
 
 from dimos.memory.vis.plot.elements import Series
 from dimos.memory.vis.plot.plot import Plot
 
+Path("assets").mkdir(exist_ok=True)
 rng = random.Random(42)
 xs = [i * 0.1 for i in range(120)]
 
@@ -55,6 +57,8 @@ p.to_svg("assets/plot_named.svg")
 you can assign different axes to different time series, label them etc
 
 ```python session=robotdata output=none
+from pathlib import Path
+
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.transform import smooth, speed, throttle
 from dimos.memory.vis import color
@@ -62,6 +66,7 @@ from dimos.memory.vis.plot.elements import Series
 from dimos.memory.vis.plot.plot import Plot
 from dimos.utils.data import get_data
 
+Path("assets").mkdir(exist_ok=True)
 store = SqliteStore(path=get_data("go2_bigoffice.db"), read_only=True)
 images = store.streams.color_image
 
