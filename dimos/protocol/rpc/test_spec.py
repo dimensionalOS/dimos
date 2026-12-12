@@ -126,12 +126,16 @@ async def test_call_async_cancellation_releases_callback(mocker, reply) -> None:
 
 def test_call_async_ignores_reply_after_loop_shutdown(mocker) -> None:
     client = mocker.Mock()
-    with asyncio.Runner() as runner:
-        task = runner.get_loop().create_task(RPCSpec.call_async(client, "delayed", ([], {})))
-        runner.run(asyncio.sleep(0))
 
-    # The transport took this callback before shutdown canceled the waiting task.
+    async def start_call() -> asyncio.Task[Any]:
+        task = asyncio.create_task(RPCSpec.call_async(client, "delayed", ([], {})))
+        await asyncio.sleep(0)
+        return task
+
+    task = asyncio.run(start_call())
     assert task.cancelled()
+    assert task.get_loop().is_closed()
+    # The transport took this callback before shutdown canceled the waiting task.
     client.call.call_args.args[2](7)
 
 
