@@ -49,10 +49,11 @@ def test_find_closest_seek_uses_earliest_source_timestamp(replay: MemoryReplayAd
     assert replay.find_closest_seek(0.005) == 0
 
 
+@pytest.mark.parametrize("absolute", [False, True])
 def test_replay_does_not_change_the_recording(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, absolute: bool
 ) -> None:
-    path = tmp_path / "recording.db"
+    path = tmp_path / "nested" / "recording.db"
     with SqliteStore(path=path) as store:
         store.stream("odom", int).append(17, ts=1.0)
     # Rollback mode: a writable open would switch the file to WAL.
@@ -63,7 +64,8 @@ def test_replay_does_not_change_the_recording(
     monkeypatch.setattr("dimos.utils.testing.replay._stores", {})
 
     try:
-        assert list(MemoryReplayAdapter("recording.db/odom").iterate_ts()) == [(1.0, 17)]
+        name = path / "odom" if absolute else "nested/recording.db/odom"
+        assert list(MemoryReplayAdapter(name).iterate_ts()) == [(1.0, 17)]
     finally:
         _close_all()
 

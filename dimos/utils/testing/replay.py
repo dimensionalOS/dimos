@@ -205,7 +205,7 @@ class MemoryReplayAdapter(Generic[T]):
     """
 
     def __init__(self, name: str | Path, autocast: Callable[[Any], T] | None = None) -> None:
-        parts = str(name).split("/", 1)
+        parts = str(name).rsplit("/", 1)
         if len(parts) != 2:
             raise ValueError(
                 f"Expected '<dataset>/<stream>' name, got {name!r}. "
