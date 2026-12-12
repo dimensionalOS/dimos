@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections import deque
+import math
 
 import numpy as np
 
@@ -95,7 +96,8 @@ def _find_safe_goal_bfs(
 
     # Convert distances to grid cells
     clearance_cells = int(np.ceil(min_clearance / costmap.resolution))
-    max_search_cells = int(np.ceil(max_search_distance / costmap.resolution))
+    # The start can round down one cell. The metric check still enforces the radius.
+    max_search_cells = math.ceil(max_search_distance / costmap.resolution) + 1
 
     # BFS queue and visited set
     queue = deque([(gx, gy, 0)])
@@ -113,7 +115,14 @@ def _find_safe_goal_bfs(
 
         # Check if position is valid
         if _is_position_safe(
-            costmap, x, y, cost_threshold, clearance_cells, connectivity_check_radius
+            costmap,
+            x,
+            y,
+            cost_threshold,
+            clearance_cells,
+            connectivity_check_radius,
+            goal_grid,
+            max_search_distance,
         ):
             # Convert back to world coordinates
             return costmap.grid_to_world((x, y))
@@ -160,7 +169,8 @@ def _find_safe_goal_bfs_contiguous(
 
     # Convert distances to grid cells
     clearance_cells = int(np.ceil(min_clearance / costmap.resolution))
-    max_search_cells = int(np.ceil(max_search_distance / costmap.resolution))
+    # The start can round down one cell. The metric check still enforces the radius.
+    max_search_cells = math.ceil(max_search_distance / costmap.resolution) + 1
 
     # BFS queue and visited set
     queue = deque([(gx, gy, 0)])
@@ -178,7 +188,14 @@ def _find_safe_goal_bfs_contiguous(
 
         # Check if position is valid
         if _is_position_safe(
-            costmap, x, y, cost_threshold, clearance_cells, connectivity_check_radius
+            costmap,
+            x,
+            y,
+            cost_threshold,
+            clearance_cells,
+            connectivity_check_radius,
+            goal_grid,
+            max_search_distance,
         ):
             # Convert back to world coordinates
             return costmap.grid_to_world((x, y))
@@ -205,6 +222,8 @@ def _is_position_safe(
     cost_threshold: int,
     clearance_cells: int,
     connectivity_check_radius: int,
+    goal_grid: Vector3,
+    max_search_distance: float,
 ) -> bool:
     """
     Check if a position is safe based on multiple criteria.
@@ -215,6 +234,8 @@ def _is_position_safe(
         cost_threshold: Maximum acceptable cost
         clearance_cells: Minimum clearance in cells
         connectivity_check_radius: Radius to check for connectivity
+        goal_grid: Original fractional grid coordinates
+        max_search_distance: Maximum displacement from the requested goal in meters
 
     Returns:
         True if position is safe, False otherwise
@@ -226,6 +247,13 @@ def _is_position_safe(
 
     # Check if position itself is free
     if costmap.grid[y, x] >= cost_threshold or costmap.grid[y, x] == CostValues.UNKNOWN:
+        return False
+
+    # A diagonal BFS step covers more than one cell width.
+    distance = math.hypot(x - goal_grid.x, y - goal_grid.y) * costmap.resolution
+    if distance > max_search_distance and not math.isclose(
+        distance, max_search_distance, abs_tol=1e-12
+    ):
         return False
 
     # Check clearance around position
