@@ -1,0 +1,246 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Asynchronous learned reference planning under the existing control-task clock.
+
+Only kinematic references cross this boundary. Tasks retain actuator ownership,
+policy history, input leases, freshness and emergency-stop handling.
+"""
+
+from concurrent.futures import Future, ThreadPoolExecutor
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from dimos.control.sonic.motion_planner import SonicMotionPlanner, quat_lerp
+from dimos.robot.unitree.g1.control_safety import G1ControlError
+from dimos.robot.unitree.g1.motion_reference import MotionWristRetargeter
+
+
+class LearnedMotionStream:
+    """One planner job at a time; step never waits for a future.
+
+    Call reset on reference entry, then step once per 50 Hz policy tick. Planner
+    results are aligned to their generation frame, not their arrival frame.
+    Wrist constraints use current targets and independent preview state, so a
+    future lookahead never advances the current-frame retargeting history.
+    """
+
+    def __init__(self, path: Path, *, cpu_simulation: bool) -> None:
+        self.planner = SonicMotionPlanner(path, cpu_simulation=cpu_simulation)
+        self.wrists = MotionWristRetargeter()
+        self.preview = MotionWristRetargeter()
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="g1-reference")
+        self.future: Future[NDArray[np.float32]] | None = None
+        self.epoch = 0
+        self.job_epoch = 0
+        self.job_start = 0
+        self.job_time = 0.0
+        self.job_moving = False
+        self.plan_moving = False
+        self.plan: NDArray[np.float64] | None = None
+        self.plan_start = 0
+        self.frame = 0
+        self.requested_at = -100
+        self.command = np.zeros(3)
+        self.heading = 0.0
+        self.needs_plan = True
+        self.wrist_targets: tuple[NDArray[Any], NDArray[Any]] | None = None
+        self.planner_ms = 0.0
+        self.closed = False
+
+    def close(self) -> None:
+        self.invalidate()
+        self.executor.shutdown(wait=True, cancel_futures=True)
+        self.closed = True
+
+    def invalidate(self) -> None:
+        """Reject pending results after mode/episode changes without starting another worker."""
+        self.epoch += 1
+        self.plan = None
+
+    def reset(self, qpos: NDArray[Any]) -> None:
+        qpos = np.asarray(qpos, dtype=np.float64)
+        if qpos.shape != (36,) or not np.isfinite(qpos).all():
+            raise ValueError("Reference entry needs one finite G1 root/joint pose")
+        if abs(np.linalg.norm(qpos[3:7]) - 1) > 1e-3:
+            raise ValueError("Reference entry needs a unit WXYZ root quaternion")
+        self.wrists.reset(qpos[7:])
+        self.preview.reset(qpos[7:])
+        self.epoch += 1
+        self.plan = np.tile(qpos, (64, 1))
+        self.plan_start = self.frame = 0
+        self.plan_moving = False
+        self.requested_at = -100
+        self.command[:] = 0
+        w, x, y, z = qpos[3:7]
+        self.heading = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+        self.needs_plan = True
+        self.wrist_targets = None
+
+    def set_wrists(self, positions: NDArray[Any], orientations: NDArray[Any]) -> None:
+        positions = np.asarray(positions, dtype=np.float64).reshape(-1, 3)[:2]
+        orientations = np.asarray(orientations, dtype=np.float64).reshape(-1, 4)[:2]
+        if (
+            positions.shape != (2, 3)
+            or orientations.shape != (2, 4)
+            or not np.isfinite(positions).all()
+            or not np.isfinite(orientations).all()
+            or not np.all(np.abs(np.linalg.norm(orientations, axis=1) - 1) <= 1e-3)
+        ):
+            raise ValueError("Wrist targets need two finite poses with unit WXYZ quaternions")
+        self.wrist_targets = positions.copy(), orientations.copy()
+
+    def _sample(self, frame: float) -> NDArray[np.float64]:
+        assert self.plan is not None
+        index = float(np.clip(frame - self.plan_start, 0, len(self.plan) - 1))
+        lo, hi = int(index), min(int(index) + 1, len(self.plan) - 1)
+        alpha = index - lo
+        result = (1 - alpha) * self.plan[lo] + alpha * self.plan[hi]
+        result[3:7] = quat_lerp(self.plan[lo, 3:7], self.plan[hi, 3:7], alpha)
+        return np.asarray(result, dtype=np.float64)
+
+    def _receive(self, now: float) -> None:
+        if self.future is None:
+            return
+        if now - self.job_time >= 1.0:
+            raise G1ControlError("Reference planner inference timeout")
+        if not self.future.done():
+            return
+        future, self.future = self.future, None
+        if self.job_epoch != self.epoch:
+            self.needs_plan = True
+            return
+        try:
+            poses = np.asarray(future.result(), dtype=np.float64)
+        except Exception as error:
+            raise G1ControlError("Reference planner inference failed") from error
+        if (
+            poses.ndim != 2
+            or poses.shape[1] != 36
+            or len(poses) < 2
+            or not np.isfinite(poses).all()
+        ):
+            raise G1ControlError("Reference planner returned an invalid dense trajectory")
+        if not np.all(np.abs(np.linalg.norm(poses[:, 3:7], axis=1) - 1) <= 1e-3):
+            raise G1ControlError("Reference planner returned invalid root orientations")
+        offset = self.job_start - self.frame
+        count = offset + len(poses)
+        if count <= 1:
+            raise G1ControlError("Reference planner returned an already expired trajectory")
+        merged = np.empty((count, 36))
+        for index in range(count):
+            old = self._sample(self.frame + index)
+            new = poses[max(0, min(index - offset, len(poses) - 1))]
+            alpha = float(np.clip((index - max(0, offset)) / 8, 0, 1))
+            merged[index] = (1 - alpha) * old + alpha * new
+            merged[index, 3:7] = quat_lerp(old[3:7], new[3:7], alpha)
+        self.plan, self.plan_start = merged, self.frame
+        self.plan_moving = self.job_moving
+        self.planner_ms = (now - self.job_time) * 1000
+
+    def _submit(self, now: float) -> None:
+        if self.future is not None:
+            return
+        self.job_start = self.frame + 2
+        context = np.asarray([self._sample(self.job_start + i * 50 / 30) for i in range(4)])
+        speed = float(np.linalg.norm(self.command[:2]))
+        cosine, sine = math.cos(self.heading), math.sin(self.heading)
+        vx, vy, _ = self.command
+        movement = (
+            np.array([cosine * vx - sine * vy, sine * vx + cosine * vy, 0]) / speed
+            if speed > 0.05
+            else np.zeros(3)
+        )
+        self.job_epoch, self.job_time = self.epoch, now
+        self.job_moving = bool(self.command.any())
+        self.future = self.executor.submit(
+            self.planner.generate,
+            context,
+            mode=1 if speed > 0.05 else 0,
+            movement=movement,
+            facing=np.array([cosine, sine, 0]),
+            speed=float(np.clip(speed, 0.1, 0.6)) if speed > 0.05 else 0.0,
+        )
+        self.requested_at = self.frame
+        self.needs_plan = False
+
+    def step(self, command: NDArray[Any], *, horizon: int, now: float) -> NDArray[np.float64]:
+        """Return current through horizon+1 reference frames, retaining held wrist goals.
+
+        An extra endpoint permits forward differences at the furthest requested
+        native lookahead. Stopping drive requests an idle motion; it does not
+        freeze a walking pose or reset either tracker's inference history.
+        """
+        if self.closed or self.plan is None:
+            raise G1ControlError("Learned reference stream has not been initialized")
+        command = np.asarray(command, dtype=np.float64)
+        if (
+            command.shape != (3,)
+            or not np.isfinite(command).all()
+            or not np.isfinite(now)
+            or horizon < 0
+        ):
+            raise ValueError("Reference command, horizon and timestamp must be valid")
+        changed = not np.array_equal(command, self.command)
+        if changed:
+            if self.command.any() and not command.any():
+                # A pending moving plan cannot overwrite an accepted stop request.
+                self.epoch += 1
+            self.command = command.copy()
+            self.needs_plan = True
+        self.heading += command[2] * 0.02
+        self._receive(now)
+        remaining = self.plan_start + len(self.plan) - 1 - self.frame
+        interval = 5 if command[2] else 50
+        if self.needs_plan or (
+            command.any()
+            and (self.frame - self.requested_at >= interval or remaining < horizon + 20)
+        ):
+            self._submit(now)
+        if self.plan_moving and remaining < horizon + 1:
+            raise G1ControlError("Moving reference horizon exhausted before replanning completed")
+        result = np.asarray([self._sample(self.frame + i) for i in range(horizon + 2)])
+        if self.wrist_targets is not None:
+            result[0, 7:] = self.wrists.solve(result[0, 7:], *self.wrist_targets)
+            self.preview.reset(result[0, 7:])
+            for index in range(1, len(result)):
+                result[index, 7:] = self.preview.solve(result[index, 7:], *self.wrist_targets)
+        else:
+            self.wrists.reset(result[0, 7:])
+        self.frame += 1
+        return result
+
+    def status(self, now: float) -> dict[str, Any]:
+        return {
+            "source": "learned SONIC locomotion + waist/arm wrist constraints",
+            "reference_frame": "planner chart; nominal entry height, not measured localization",
+            "frame": self.frame,
+            "epoch": self.epoch,
+            "planning": self.future is not None,
+            "planning_age_ms": (now - self.job_time) * 1000 if self.future is not None else None,
+            "last_plan_latency_ms": self.planner_ms,
+            "remaining_frames": self.plan_start + len(self.plan) - self.frame
+            if self.plan is not None
+            else 0,
+            "wrist_position_error_m": self.wrists.position_error_m.tolist()
+            if self.wrist_targets is not None
+            else None,
+            "wrist_orientation_error_rad": self.wrists.orientation_error_rad.tolist()
+            if self.wrist_targets is not None
+            else None,
+        }

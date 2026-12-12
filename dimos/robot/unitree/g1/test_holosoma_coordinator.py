@@ -41,6 +41,7 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.robot.unitree.g1._test_reference_helpers import learned_planner as learned_planner
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
@@ -87,7 +88,7 @@ def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
 
 
 @pytest.fixture
-def coordinator(tracker, mocker, tmp_path, request):
+def coordinator(tracker, mocker, tmp_path, request, learned_planner):
     overrides = dict(getattr(request, "param", {}))
     initial_root = overrides.pop("initial_root", True)
     clock = mocker.patch("time.perf_counter", return_value=10.0)
@@ -1031,3 +1032,31 @@ def test_controller_stop_still_suppresses_motors_during_sparse_tracking(coordina
     xr_frame(coordinator, webxr, face=True)
     assert len(sent) == count
     assert c.task_invoke("holosoma", "status")["control_state"] == "fault"
+
+
+@pytest.mark.parametrize("tracker", ["local"], indirect=True)
+@pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
+def test_local_webxr_drive_and_wrists_use_dense_reference_without_history_reset(
+    coordinator, webxr, mocker, learned_planner
+):
+    c, sent, _, native, _ = coordinator
+    reset = mocker.spy(native, "reset")
+    assert c.task_invoke("holosoma", "list_modes") == ["hold", "walk", "three_point"]
+    xr_frame(coordinator, webxr, l3=1)
+    for _ in range(8):
+        xr_frame(coordinator, webxr, reach=0.04, forward=0.4)
+    state = c.task_invoke("holosoma", "status")
+    assert state["reference_mode"] == "three_point"
+    assert state["fault_reason"] is None
+    assert state["reference_generation"]["frame"] >= 8
+    assert sent[-1].kp == pytest.approx(native.native.joint_kp)
+    assert learned_planner.generate.call_args.kwargs["mode"] == 1
+    reset.assert_not_called()
+    assert c.task_invoke("holosoma", "stop_motion") is None
+    xr_frame(coordinator, webxr)
+    assert learned_planner.generate.call_args.kwargs["mode"] == 0
+    reset.assert_not_called()
+    before = len(sent)
+    c.set_estop(True)
+    c._tick_loop._tick()
+    assert len(sent) == before

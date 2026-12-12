@@ -32,6 +32,7 @@ from dimos.control.humanoid_gpt.motion import prepare_clip
 from dimos.control.humanoid_gpt.policy import Provider, Reference, Tracker, Walker, rotation
 from dimos.control.humanoid_gpt.reference import BodyRetargeter, WristRetargeter
 from dimos.control.humanoid_gpt.transition import WalkPostureTransition
+from dimos.control.sonic.models import sonic_model_directory
 from dimos.control.task import (
     BaseControlTask,
     ControlMode,
@@ -50,6 +51,7 @@ from dimos.robot.unitree.g1.control_safety import (
     G1ControlError,
     check_joint_velocities,
 )
+from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_handover import MAX_EVIDENCE_AGE
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
@@ -66,6 +68,10 @@ class HumanoidGPTConfig(BaseConfig):
     provider: Provider = "CPUExecutionProvider"
     simulation: bool = False
     source: str = "g1"
+    learned_reference: bool = False
+    reference_planner_path: Path = Field(
+        default_factory=lambda: sonic_model_directory() / "planner_sonic.onnx"
+    )
     tick_rate: float = Field(default=50.0, gt=0.0)
     auto_arm: bool = False
     auto_dry_run: bool = True
@@ -93,6 +99,8 @@ class G1HumanoidGPTTask(BaseControlTask):
         self.walker: Walker | None = None
         self.retargeter: WristRetargeter | None = None
         self.points = ThreePointReference()
+        self.learned: LearnedMotionStream | None = None
+        self.learned_active = False
         self.body_retargeter: BodyRetargeter | None = None
         self.body: BodyTrackingSnapshot | None = None
         self.body_at = -float("inf")
@@ -149,6 +157,14 @@ class G1HumanoidGPTTask(BaseControlTask):
             self.walker = Walker(self.config.model_directory / WALK_MODEL, self.config.provider)
             self.retargeter = WristRetargeter()
             self.body_retargeter = BodyRetargeter()
+            if self.config.learned_reference:
+                if not self.config.simulation:
+                    raise G1ControlError(
+                        "Learned reference generation is currently simulation-only"
+                    )
+                self.learned = LearnedMotionStream(
+                    self.config.reference_planner_path, cpu_simulation=True
+                )
             self.phase = "initializing" if self.config.auto_arm else "unarmed"
             self.active = True
             return True
@@ -161,6 +177,10 @@ class G1HumanoidGPTTask(BaseControlTask):
             self.tracker = None
             self.walker = None
             self.retargeter = None
+            if self.learned is not None:
+                self.learned.close()
+                self.learned = None
+            self.learned_active = False
 
     def is_active(self) -> bool:
         with self.lock:
@@ -211,6 +231,9 @@ class G1HumanoidGPTTask(BaseControlTask):
             # Normal operator activation follows its ordinary startup path;
             # a prepared transfer must never leak history into that path.
             self._discard_prepared_handover()
+            self.learned_active = False
+            if self.learned is not None:
+                self.learned.invalidate()
             self.ramp_seconds = duration
             self.ramp_at = None
             self.mode = "hold"
@@ -376,6 +399,12 @@ class G1HumanoidGPTTask(BaseControlTask):
     def stop_motion(self) -> None:
         """Stop operator reference movement while retaining policy balance."""
         with self.lock:
+            if self.learned_active:
+                self.mode = "hold"
+                self.command[:] = 0
+                self.command_at = -float("inf")
+                self.reason = "Stopping learned locomotion while retaining wrist targets"
+                return
             if self.mode == "walk":
                 self.set_mode("hold")
             else:
@@ -416,6 +445,31 @@ class G1HumanoidGPTTask(BaseControlTask):
                 except ValueError as error:
                     self.reason = str(error)
                     return False
+            if (
+                self.learned is not None
+                and mode in ("hold", "walk", "three_point")
+                and (mode != "hold" or self.learned_active)
+            ):
+                if not self.learned_active:
+                    initial = self.reference_qpos.copy()
+                    initial[7:], initial[3:7] = self.current_q, self.current_quat
+                    initial[:2] = 0
+                    self.learned.reset(initial)
+                    self.previous_reference = None
+                if mode == "three_point":
+                    self.learned.set_wrists(*self.points.targets())
+                self.learned_active = True
+                self.mode = mode
+                self.command[:] = 0
+                self.command_at = -float("inf")
+                self.clip = self.clip_name = None
+                self.walk_transition = None
+                self.tracking_paused = False
+                self.reason = None
+                return True
+            self.learned_active = False
+            if self.learned is not None:
+                self.learned.invalidate()
             if mode == "walk" and self.mode != "walk":
                 self.walk_transition = WalkPostureTransition(
                     np.asarray(self.last_targets)
@@ -462,9 +516,16 @@ class G1HumanoidGPTTask(BaseControlTask):
             # Desktop keys, pads, WebXR sticks and navigation all use this inlet.
             # The operator's movement command owns the reference, just as selecting
             # tracking owns it. Do not require a separate policy-specific RPC.
-            if values.any() and self.mode != "walk" and not self.set_mode("walk"):
+            tracking_drive = self.learned_active and self.mode == "three_point"
+            if (
+                values.any()
+                and self.mode != "walk"
+                and not tracking_drive
+                and not self.set_mode("walk")
+            ):
                 return
-            self.command = np.clip(values, [-0.5, -0.3, -0.5], [0.5, 0.3, 0.5])
+            limits = np.array([0.2, 0.2, 0.25] if self.learned is not None else [0.5, 0.3, 0.5])
+            self.command = np.clip(values, -limits, limits)
             self.command_at = t_now
 
     def on_three_point_pose(self, pose: PoseStamped, t_now: float) -> None:
@@ -521,6 +582,9 @@ class G1HumanoidGPTTask(BaseControlTask):
                 or not np.isfinite(qpos).all()
             ):
                 raise ValueError("Motion needs finite root and 29-joint poses")
+            self.learned_active = False
+            if self.learned is not None:
+                self.learned.invalidate()
             self.clip = prepare_clip(qpos, self.current_quat)
             self.reference_qpos = self.clip[0].copy()
             self.clip_step = 0
@@ -579,7 +643,33 @@ class G1HumanoidGPTTask(BaseControlTask):
                 else:
                     started = time.perf_counter()
                     cpu_started = time.thread_time()
-                    if self.mode == "walk":
+                    if self.learned_active:
+                        assert self.learned is not None and self.tracker is not None
+                        if self.mode == "three_point" and not self.tracking_paused:
+                            if (
+                                not self.points.fresh(state.t_now)
+                                or not 0 <= state.t_now - self.buttons_at <= THREE_POINT_TIMEOUT
+                            ):
+                                self.tracking_paused = True
+                                self.reason = "Tracking lost; stopping locomotion and holding wrist targets. Re-enter with L3."
+                            else:
+                                self.learned.set_wrists(*self.points.targets())
+                        drive = (
+                            self.command
+                            if self.mode in ("walk", "three_point")
+                            and not self.tracking_paused
+                            and 0 <= state.t_now - self.command_at < self.config.timeout
+                            else np.zeros(3)
+                        )
+                        window = self.learned.step(drive, horizon=1, now=state.t_now)
+                        current = Reference.from_qpos(window[0], self.reference_qpos)
+                        next_reference = Reference.from_qpos(window[1], window[0])
+                        target = self.tracker.step(
+                            self.current_q, dq, self.current_quat, gyro, current, next_reference
+                        )
+                        self.reference_qpos = window[0].copy()
+                        self.previous_reference = next_reference
+                    elif self.mode == "walk":
                         assert self.walker is not None
                         command = (
                             self.command
@@ -696,10 +786,13 @@ class G1HumanoidGPTTask(BaseControlTask):
                     else None
                 ),
                 "three_point": self.points.status(time.perf_counter()),
+                "reference_generation": self.learned.status(time.perf_counter())
+                if self.learned_active and self.learned is not None
+                else None,
                 "capabilities": {
                     "three_point": True,
                     "body_tracking": True,
-                    "walk_while_tracking": False,
+                    "walk_while_tracking": self.learned is not None,
                 },
             }
 

@@ -30,6 +30,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.robot.unitree.g1._test_reference_helpers import learned_planner as learned_planner
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
@@ -39,7 +40,8 @@ from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
 
 @pytest.fixture
-def coordinator(mocker, tmp_path):
+def coordinator(mocker, tmp_path, request, learned_planner):
+    overrides = dict(getattr(request, "param", {}))
     clock = mocker.patch("time.perf_counter", return_value=10.0)
     mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
     mocker.patch.object(TickLoop, "start")
@@ -67,6 +69,7 @@ def coordinator(mocker, tmp_path):
                     "auto_arm": True,
                     "auto_dry_run": False,
                     "default_ramp_seconds": 0.0,
+                    **overrides,
                 },
             )
         ],
@@ -470,3 +473,43 @@ def test_drive_from_extended_arm_preserves_target_then_returns_at_bounded_speed(
     np.testing.assert_allclose(targets[-1], DEFAULT_QPOS[7:])
     assert sent[-1].kp == pytest.approx(WALK_KP)
     assert c.task_invoke("humanoid_gpt", "status")["transition"] is None
+
+
+@pytest.mark.parametrize("coordinator", [{"learned_reference": True}], indirect=True)
+def test_learned_drive_keeps_three_point_tracker_gains_and_holds_wrists_on_expiry(
+    coordinator, learned_planner
+):
+    c, sent, clock, tracker, walker = coordinator
+    poses(c, 1.0)
+    assert mode(c, "three_point")
+    for frame in range(1, 8):
+        clock.return_value = 10 + frame * 0.02
+        poses(c, 1 + frame * 0.02, 0.04)
+        c.g1_joint_state.transport.publish(
+            JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+        )
+        c.g1_imu.transport.publish(Imu())
+        c.twist_command.transport.publish(Twist(linear=(0.2, 0, 0)))
+        c._tick_loop._tick()
+    status = c.task_invoke("humanoid_gpt", "status")
+    assert status["reference_mode"] == "three_point"
+    assert status["fault_reason"] is None
+    assert status["capabilities"]["walk_while_tracking"]
+    walker.run.assert_not_called()
+    assert sent[-1].kp == pytest.approx(TRACK_KP)
+    assert learned_planner.generate.call_args.kwargs["mode"] == 1
+    task = c._tasks["humanoid_gpt"]
+    held = task.learned.wrist_targets[0].copy()
+    clock.return_value += 0.16
+    c.g1_joint_state.transport.publish(
+        JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
+    )
+    c.g1_imu.transport.publish(Imu())
+    c._tick_loop._tick()
+    assert c.task_invoke("humanoid_gpt", "status")["tracking_paused"]
+    assert learned_planner.generate.call_args.kwargs["mode"] == 0
+    np.testing.assert_array_equal(task.learned.wrist_targets[0], held)
+    before = len(sent)
+    c.set_estop(True)
+    c._tick_loop._tick()
+    assert len(sent) == before

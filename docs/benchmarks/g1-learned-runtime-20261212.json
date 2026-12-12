@@ -1,0 +1,245 @@
+{
+  "scope": "bounded real-model coordinator physics; serialized synthetic WebXR, not browser or headset acceptance",
+  "results": [
+    {
+      "policy": "holosoma_local",
+      "failure": null,
+      "frames": 240,
+      "activated": true,
+      "estop_stopped_output": true,
+      "tick_p95_ms": 6.308341410476714,
+      "tick_p99_ms": 6.9672119361348415,
+      "max_lag_ms": 6.282666930928826,
+      "travel_m": 0.13665623468720114,
+      "min_height_m": 0.7467306060021683,
+      "modes": [
+        "hold",
+        "three_point"
+      ],
+      "tracking_paused_frames": [
+        149,
+        150,
+        151,
+        152,
+        153,
+        154,
+        155,
+        156,
+        157
+      ],
+      "final_status": {
+        "control_state": "control",
+        "armed": true,
+        "arming": false,
+        "reference_mode": "hold",
+        "dry_run": false,
+        "fault_reason": null,
+        "reason": "Stopping learned locomotion while retaining wrist targets",
+        "tracker": "holosoma_local",
+        "inference_ms": 5.02070807851851,
+        "pd_reparameterization": {
+          "joints": [],
+          "max_added_feedforward_nm": 0.0,
+          "max_velocity_target_change_rad_s": 0.0
+        },
+        "clip": null,
+        "frame": 0,
+        "tracking_paused": false,
+        "three_point": {
+          "calibrated": true,
+          "capture_time_s": 1797037841.784703,
+          "pending_frames": 0,
+          "point_age_ms": {
+            "left": 5.615125177428126,
+            "right": 5.573958158493042,
+            "head": 5.541958147659898
+          },
+          "reason": null,
+          "delivery": {
+            "scope": "since reference reset; ages use backend monotonic receipt time",
+            "received_messages": 669,
+            "ignored_old_messages": 0,
+            "invalid_poses": 0,
+            "completed_frames": 223,
+            "receipt_age_ms": {
+              "left": 5.615125177428126,
+              "right": 5.573958158493042,
+              "head": 5.541958147659898
+            },
+            "received_capture_time_s": {
+              "left": 1797037841.784703,
+              "right": 1797037841.784703,
+              "head": 1797037841.784703
+            },
+            "latest_pending_capture_time_s": null,
+            "latest_pending_missing": [],
+            "last_assembly_ms": 0.07316702976822853,
+            "max_assembly_ms": 0.18708291463553905,
+            "max_complete_gap_ms": 342.406417010352
+          }
+        },
+        "reference_generation": {
+          "source": "learned SONIC locomotion + waist/arm wrist constraints",
+          "reference_frame": "planner chart; nominal entry height, not measured localization",
+          "frame": 200,
+          "epoch": 3,
+          "planning": false,
+          "planning_age_ms": null,
+          "last_plan_latency_ms": 39.11449993029237,
+          "remaining_frames": -25,
+          "wrist_position_error_m": [
+            9.614813431917819e-17,
+            4.4022346672339675e-17
+          ],
+          "wrist_orientation_error_rad": [
+            2.2206989729418633e-16,
+            7.69732520529864e-17
+          ]
+        },
+        "world_reference": null,
+        "reference_anchor": null,
+        "torso_reference": null,
+        "world_trajectory": null,
+        "command_velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "command_limits": [
+          0.2,
+          0.2,
+          0.25
+        ],
+        "command_age_ms": null,
+        "fault_diagnostics": null,
+        "root_source": null,
+        "root_alignment_source": null,
+        "root_capture_age_ms": 5.84101676940918,
+        "root_innovation": null,
+        "root_orientation_capture_time_s": 1797037841.784703,
+        "root_frame": "episode",
+        "root_capture_time_s": 1797037841.784703,
+        "root_receipt_age_ms": 5.6975409388542175,
+        "capabilities": {
+          "dense_reference": true,
+          "three_point": true,
+          "body_tracking": false,
+          "walk_while_tracking": true,
+          "world_targets": false,
+          "root_pose_fallback": false
+        }
+      },
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-z91fx4er/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-z91fx4er/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-z91fx4er/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-z91fx4er/metrics.json"
+      }
+    },
+    {
+      "policy": "humanoid_gpt",
+      "failure": null,
+      "frames": 240,
+      "activated": true,
+      "estop_stopped_output": true,
+      "tick_p95_ms": 4.277991922572254,
+      "tick_p99_ms": 4.900390403345227,
+      "max_lag_ms": 7.930083898827434,
+      "travel_m": 0.21127532473463445,
+      "min_height_m": 0.7644872445773635,
+      "modes": [
+        "hold",
+        "three_point"
+      ],
+      "tracking_paused_frames": [
+        149,
+        150,
+        151,
+        152,
+        153,
+        154,
+        155,
+        156,
+        157
+      ],
+      "final_status": {
+        "control_state": "control",
+        "armed": true,
+        "arming": false,
+        "reference_mode": "hold",
+        "dry_run": false,
+        "fault_reason": null,
+        "reason": "Stopping learned locomotion while retaining wrist targets",
+        "tracker": "transformer",
+        "inference_ms": 3.1544999219477177,
+        "inference_cpu_ms": 3.1558750000009184,
+        "fault_diagnostics": null,
+        "clip": null,
+        "tracking_paused": false,
+        "transition": null,
+        "three_point": {
+          "calibrated": true,
+          "capture_time_s": 1797037854.2064378,
+          "pending_frames": 0,
+          "point_age_ms": {
+            "left": 3.7180830258876085,
+            "right": 3.6684160586446524,
+            "head": 3.6381250247359276
+          },
+          "reason": "Head or controller tracking timed out",
+          "delivery": {
+            "scope": "since reference reset; ages use backend monotonic receipt time",
+            "received_messages": 672,
+            "ignored_old_messages": 0,
+            "invalid_poses": 0,
+            "completed_frames": 224,
+            "receipt_age_ms": {
+              "left": 3.7180830258876085,
+              "right": 3.6684160586446524,
+              "head": 3.6381250247359276
+            },
+            "received_capture_time_s": {
+              "left": 1797037854.2064378,
+              "right": 1797037854.2064378,
+              "head": 1797037854.2064378
+            },
+            "latest_pending_capture_time_s": null,
+            "latest_pending_missing": [],
+            "last_assembly_ms": 0.07995800115168095,
+            "max_assembly_ms": 0.19379216246306896,
+            "max_complete_gap_ms": 342.41808322258294
+          }
+        },
+        "reference_generation": {
+          "source": "learned SONIC locomotion + waist/arm wrist constraints",
+          "reference_frame": "planner chart; nominal entry height, not measured localization",
+          "frame": 200,
+          "epoch": 3,
+          "planning": false,
+          "planning_age_ms": null,
+          "last_plan_latency_ms": 38.21283392608166,
+          "remaining_frames": -25,
+          "wrist_position_error_m": [
+            5.763878168445254e-17,
+            8.441528768080324e-17
+          ],
+          "wrist_orientation_error_rad": [
+            1.4289197357529916e-16,
+            1.7662447310434765e-16
+          ]
+        },
+        "capabilities": {
+          "three_point": true,
+          "body_tracking": true,
+          "walk_while_tracking": true
+        }
+      },
+      "artifacts": {
+        "recording": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-6agqauh9/recording.db",
+        "manifest": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-6agqauh9/manifest.json",
+        "model": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-6agqauh9/plant.mjb",
+        "metrics": "/Users/pimvandenbosch/.local/state/dimos/evals/tracker-artifacts/g1-dense-6agqauh9/metrics.json"
+      }
+    }
+  ]
+}
