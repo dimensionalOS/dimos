@@ -19,7 +19,14 @@ import numpy as np
 import pytest
 
 from dimos.evals.environments.lib.placement import PlacementLimits, PlacementSample
-from dimos.evals.environments.lib.tote import ToteLimits, ToteObserver, ToteSample, grade_tote
+from dimos.evals.environments.lib.tote import (
+    ToteLimits,
+    ToteObserver,
+    ToteSample,
+    ToteSubstep,
+    grade_tote,
+    measure_tote_dynamics,
+)
 
 
 @pytest.fixture
@@ -193,3 +200,48 @@ def test_translated_tote_reports_actual_bottom_clearance(observed_tote):
     assert observer.sample(data, opening=1).clearance == pytest.approx(0.06)
     with pytest.raises(RuntimeError, match="fixed for the trial"):
         observer.set_initial_support(data)
+
+
+def test_substeps_distinguish_pinch_and_support_gaps_from_airborne_motion(
+    limits: ToteLimits,
+) -> None:
+    base = ToteSubstep(0, 0.06, (3, 4), 0, True, 0, np.zeros(2))
+    rows = [replace(base, time=0.002 * i) for i in range(10)]
+    rows[0] = replace(rows[0], clearance=0, support_force=8.3, opening=1)
+    rows[2] = replace(rows[2], finger_forces=(0, 4), torque=np.array([-5.0, 12.0]))
+    rows[3] = replace(rows[3], finger_forces=(0, 4), torque=np.array([-5.0, 0.0]))
+    rows[5] = replace(rows[5], support_force=8.3)
+    for i in range(6, 10):
+        rows[i] = replace(
+            rows[i], opening=1, finger_forces=(0, 0), robot_contact=False, support_force=8.3
+        )
+    rows[6] = replace(rows[6], robot_contact=True, support_force=0)
+    rows[7] = replace(rows[7], support_force=0)
+    rows[9] = replace(rows[9], torque=np.array([9.0, 0.0]))
+    result = measure_tote_dynamics(
+        rows, timestep=0.002, torque_limits=np.array([[-5.0, 9.0], [-13.0, 10.0]]), limits=limits
+    )
+    assert result.first_lift_s == 0.002
+    assert result.first_support_s == 0.010
+    assert result.last_robot_contact_s == result.opening_s == 0.012
+    assert result.pinch_interruptions_s == (0.004,)
+    assert result.support_interruptions_after_opening_s == (0.004,)
+    assert result.unsupported_s == (0.002,)
+    assert result.seconds_at_limit == (0.006, 0.002)
+    assert result.longest_limit_seconds == (0.004, 0.002)
+    assert result.peak_torque_ratio == 1.2
+    assert result.over_limit_joint_steps == 1
+
+
+def test_substeps_do_not_invent_progress_without_a_lift(limits: ToteLimits) -> None:
+    start = ToteSubstep(0, 0, (0, 0), 8.3, False, 1, np.zeros(1))
+    torques = np.array([[-4.0, 3.0]])
+    result = measure_tote_dynamics([start], timestep=0.002, torque_limits=torques, limits=limits)
+    assert result.first_lift_s is None and result.first_support_s is None
+    assert result.opening_s is None and result.unsupported_s == ()
+    with pytest.raises(ValueError, match="irregular"):
+        measure_tote_dynamics([start, start], timestep=0.002, torque_limits=torques, limits=limits)
+    with pytest.raises(ValueError, match="signed limits"):
+        measure_tote_dynamics(
+            [start], timestep=0.002, torque_limits=np.zeros((1, 2)), limits=limits
+        )

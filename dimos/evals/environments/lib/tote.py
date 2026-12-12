@@ -16,7 +16,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import product
+from itertools import groupby, product
 import math
 
 import mujoco
@@ -62,6 +62,113 @@ class ToteLimits:
     closed_opening: float = 0.1
     pelvis_height_min: float = 0.45
     joint_speed_max: float = 35.0
+
+
+@dataclass(frozen=True)
+class ToteSubstep:
+    """One solver interval, keyed by its start time. Forces in N, hinge torques in Nm."""
+
+    time: float
+    clearance: float
+    finger_forces: tuple[float, float]
+    support_force: float
+    robot_contact: bool
+    opening: float
+    torque: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class ToteDynamics:
+    """Physics-rate diagnostics, independent of the control-rate task grade."""
+
+    substeps: int
+    peak_torque_ratio: float
+    over_limit_joint_steps: int
+    seconds_at_limit: tuple[float, ...]
+    longest_limit_seconds: tuple[float, ...]
+    first_lift_s: float | None
+    first_support_s: float | None
+    opening_s: float | None
+    last_robot_contact_s: float | None
+    pinch_interruptions_s: tuple[float, ...]
+    unsupported_s: tuple[float, ...]
+    support_interruptions_after_opening_s: tuple[float, ...]
+
+
+def measure_tote_dynamics(
+    steps: Sequence[ToteSubstep],
+    *,
+    timestep: float,
+    torque_limits: NDArray[np.float64],
+    limits: ToteLimits,
+) -> ToteDynamics:
+    """Identify short grip, support and torque events that fall between control ticks.
+
+    A pinch interruption means at least one pair is below the grip threshold
+    before touchdown. Unsupported means neither robot contact nor support,
+    from the first lifted sample to the end of the observation.
+    """
+    t = np.asarray([s.time for s in steps])
+    if (
+        not steps
+        or not math.isfinite(timestep)
+        or timestep <= 0
+        or not np.isfinite(t).all()
+        or not np.allclose(np.diff(t), timestep, rtol=0, atol=1e-9)
+    ):
+        raise ValueError("Missing or irregular physics substeps")
+    torque = np.stack([s.torque for s in steps])
+    if (
+        torque.ndim != 2
+        or not torque.shape[1]
+        or torque_limits.shape != (torque.shape[1], 2)
+        or not np.isfinite(torque_limits).all()
+        or not np.isfinite(torque).all()
+        or np.any(torque_limits[:, 0] >= 0)
+        or np.any(torque_limits[:, 1] <= 0)
+    ):
+        raise ValueError("Need finite applied torques and signed limits for each hinge")
+    ratio = np.where(torque >= 0, torque / torque_limits[:, 1], torque / torque_limits[:, 0])
+    at_limit = ratio >= 1 - 1e-8
+
+    def durations(mask: NDArray[np.bool_]) -> tuple[float, ...]:
+        return tuple(sum(1 for _ in group) * timestep for flag, group in groupby(mask) if flag)
+
+    def first(mask: NDArray[np.bool_]) -> int:
+        indices = np.flatnonzero(mask)
+        return int(indices[0]) if indices.size else len(steps)
+
+    def timestamp(index: int) -> float | None:
+        return float(t[index]) if index < len(steps) else None
+
+    force = np.array([s.finger_forces for s in steps])
+    support = np.array([s.support_force for s in steps])
+    clearance = np.array([s.clearance for s in steps])
+    opening = np.array([s.opening for s in steps])
+    if not all(np.isfinite(v).all() for v in (force, support, clearance, opening)):
+        raise ValueError("Nonfinite physics observation")
+    pinch = np.min(force, axis=1) >= limits.grasp_force
+    free = support <= limits.support_max_during_lift
+    contact = np.array([s.robot_contact for s in steps], dtype=bool)
+    lift = first(pinch & free & (clearance >= limits.lift_clearance))
+    after_lift = np.arange(len(steps)) >= lift
+    land = first(after_lift & (support >= 1.0))
+    release = first(after_lift & (opening >= 0.9))
+    touching = np.flatnonzero(after_lift & contact)
+    return ToteDynamics(
+        substeps=len(steps),
+        peak_torque_ratio=float(ratio.max()),
+        over_limit_joint_steps=int(np.count_nonzero(ratio > 1 + 1e-8)),
+        seconds_at_limit=tuple(float(x) * timestep for x in at_limit.sum(axis=0)),
+        longest_limit_seconds=tuple(max(durations(joint), default=0.0) for joint in at_limit.T),
+        first_lift_s=timestamp(lift),
+        first_support_s=timestamp(land),
+        opening_s=timestamp(release),
+        last_robot_contact_s=timestamp(int(touching[-1])) if touching.size else None,
+        pinch_interruptions_s=durations(~pinch[lift:land]),
+        unsupported_s=durations(free[lift:] & ~contact[lift:]),
+        support_interruptions_after_opening_s=durations(free[release:]),
+    )
 
 
 @dataclass(frozen=True)
@@ -251,6 +358,19 @@ class ToteObserver:
         if self._support_height is not None:
             raise RuntimeError("The support height is fixed for the trial")
         self._support_height = self.lowest_height(data)
+
+    def substep(self, start: float, data: mujoco.MjData, *, opening: float) -> ToteSubstep:
+        """Read solved contacts, geometry and joint effort before the next solve."""
+        sample = self.sample(data, opening=opening)
+        return ToteSubstep(
+            time=start,
+            clearance=sample.clearance,
+            finger_forces=(sample.left_finger_force, sample.right_finger_force),
+            support_force=sample.placement.support_force,
+            robot_contact=sample.placement.robot_contact,
+            opening=opening,
+            torque=data.qfrc_actuator[self._joints].copy(),
+        )
 
     def sample(self, data: mujoco.MjData, *, opening: float) -> ToteSample:
         if self._support_height is None:

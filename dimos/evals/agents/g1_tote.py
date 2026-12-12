@@ -57,7 +57,13 @@ from dimos.evals.environments.g1_tote import (
 )
 from dimos.evals.environments.g1_tracking import sha256
 from dimos.evals.environments.lib.gait import GaitObserver, GaitSample, measure_gait
-from dimos.evals.environments.lib.tote import ToteObserver, ToteSample, grade_tote
+from dimos.evals.environments.lib.tote import (
+    ToteObserver,
+    ToteSample,
+    ToteSubstep,
+    grade_tote,
+    measure_tote_dynamics,
+)
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.end_effectors.unitree.dex1.model import FINGER_NAMES
@@ -369,6 +375,18 @@ class ToteSubject(EvalSubject):
             control_clock="manual physics clock; monotonic/perf_counter patched only in isolated evaluator",
             gripper_control="G1Dex1MotorCoordinator position commands to Dex1Sim.write through Sim2 world actions; synchronous measured finger feedback",
         )
+        record_substeps = bool(p.get("record_substeps", False))
+        torque_limits = model.jnt_actfrcrange[model.dof_jntid[plant.joint_v]]
+        if record_substeps:
+            if not np.all(model.jnt_actfrclimited[model.dof_jntid[plant.joint_v]]):
+                raise ValueError("Physics diagnostics require limited G1 joint actuators")
+            manifest.update(
+                dynamics_stream="tote_substeps",
+                dynamics_start="settled initial support",
+                substep_seconds=float(model.opt.timestep),
+                torque_joint_names=JOINT_NAMES,
+                torque_limits_nm=torque_limits.tolist(),
+            )
         if segment is not None:
             manifest.update(
                 track="recorded loaded segment diagnostic; not complete task or live input acceptance",
@@ -383,6 +401,14 @@ class ToteSubject(EvalSubject):
         trace = env.store.stream("tote", dict, codec="pickle")
         physical_trace = env.store.stream("tote_physics", ToteSample, codec="pickle")
         samples: list[ToteSample] = []
+        substeps: list[ToteSubstep] = []
+        substep_trace = (
+            env.store.stream("tote_substeps", tuple, codec="pickle") if record_substeps else None
+        )
+
+        def observe_solve(start: float, state: mujoco.MjData) -> None:
+            substeps.append(observer.substep(start, state, opening=opening))
+
         gait_observer = GaitObserver(
             model, ("main/left_ankle_roll_link", "main/right_ankle_roll_link"), floor_z=0.0
         )
@@ -654,6 +680,8 @@ class ToteSubject(EvalSubject):
             ):
                 break
             assert command is not None
+            observe = substep_trace is not None and (frame >= 50 or segment is not None)
+            offset = len(substeps)
             backend.advance(
                 10,
                 [
@@ -667,7 +695,10 @@ class ToteSubject(EvalSubject):
                         kd=tuple(command.kd),
                     )
                 ],
+                on_substep=observe_solve if observe else None,
             )
+            if substep_trace is not None and observe:
+                substep_trace.append(tuple(substeps[offset:]), ts=substeps[offset].time)
         completed = (
             segment_completed
             if segment is not None and not segment.finish_placement
@@ -675,11 +706,23 @@ class ToteSubject(EvalSubject):
         )
         if not completed and failure is None:
             failure = "simulated task time limit"
-        physical = grade_tote(samples, tote_limits(initial_tote, initial_rotation, settings=p))
+        limits = tote_limits(initial_tote, initial_rotation, settings=p)
+        physical = grade_tote(samples, limits)
+        dynamics = (
+            measure_tote_dynamics(
+                substeps,
+                timestep=float(model.opt.timestep),
+                torque_limits=torque_limits,
+                limits=limits,
+            )
+            if substeps
+            else None
+        )
         return {
             "failure": failure,
             "program_completed": completed,
             "physical_result": asdict(physical),
+            "dynamics": asdict(dynamics) if dynamics is not None else None,
             "gait": asdict(measure_gait(gait_samples)),
             "seed": env.settings.seed,
             "frames": frames,
