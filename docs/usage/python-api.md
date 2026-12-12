@@ -144,8 +144,9 @@ cv2.waitKey(0)
 
 ## Subscribing to streams
 
-Connect to a running system, list its wired streams, and subscribe through a
-module proxy:
+Use `Dimos.connect()` to subscribe through a module proxy. Both modes
+support `list_streams()`, but a local `Dimos()` module handle has no stream
+lookup. Use `app.peek_stream(name, timeout)` for a single message in local mode.
 
 ```python skip
 app = Dimos.connect()
@@ -178,7 +179,7 @@ from dimos import Dimos
 
 app = Dimos.connect()
 
-# Everything works the same as local mode
+# Inspect the running system and call a skill.
 print(app)                     # <Dimos(remote=True, modules=[...])>
 print(app.skills)              # list all skills
 app.skills.move_to(x=2.0, relative=True)
