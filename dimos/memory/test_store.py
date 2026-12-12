@@ -175,6 +175,15 @@ class TestStoreBasic:
         assert [o.data for o in a] == ["in_a"]
         assert [o.data for o in b] == ["in_b"]
 
+    def test_sqlite_stream_names_cannot_alias(self, sqlite_store: Store) -> None:
+        stream = sqlite_store.stream("camera", int)
+        stream.append(17)
+        with pytest.raises(ValueError):
+            sqlite_store.stream("Camera", int)
+        sqlite_store.delete_stream("CAMERA")
+        assert sqlite_store.list_streams() == ["camera"]
+        assert stream.first().data == 17
+
     def test_same_stream_on_repeated_calls(self, session: Store) -> None:
         s1 = session.stream("reuse", str)
         s2 = session.stream("reuse", str)

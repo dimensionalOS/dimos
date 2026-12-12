@@ -136,11 +136,12 @@ def main(
     kept = {name: rename_map.get(name, name) for name in payload_types if name not in drop_set}
     seen: dict[str, str] = {}
     for src_name, dst_name in kept.items():
-        if dst_name in seen:
+        key = dst_name.lower()  # SQLite table names ignore ASCII case.
+        if key in seen:
             raise typer.BadParameter(
-                f"name collision: {seen[dst_name]!r} and {src_name!r} both map to {dst_name!r}"
+                f"name collision: {seen[key]!r} and {src_name!r} map to the same SQLite table {dst_name!r}"
             )
-        seen[dst_name] = src_name
+        seen[key] = src_name
 
     print("rename plan:")
     for src_name in payload_types:

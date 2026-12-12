@@ -187,6 +187,11 @@ class SqliteStore(Store):
         if payload_type is None:
             raise TypeError(f"Stream {name!r} does not exist yet — payload_type is required")
 
+        # SQLite table names ignore ASCII case, but registry keys are exact.
+        for existing in self._registry.list_streams():
+            if existing.lower() == name.lower():
+                raise ValueError(f"Stream {name!r} would share a table with {existing!r}")
+
         backend_conn = self._open_connection()
 
         # Inject conn-shared instances unless user provided overrides
@@ -245,7 +250,7 @@ class SqliteStore(Store):
     def delete_stream(self, name: str) -> None:
         super().delete_stream(name)
         with self._registry_lock:
-            if self._stopped:
+            if self._stopped or name not in self._registry.list_streams():
                 return
             self._registry_conn.execute(f'DROP TABLE IF EXISTS "{name}"')
             self._registry_conn.execute(f'DROP TABLE IF EXISTS "{name}_blob"')
