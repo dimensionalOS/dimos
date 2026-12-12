@@ -277,7 +277,8 @@ class Dimos:
     def list_streams(self, module: str | ModuleHandle | None = None) -> list[StreamInfo]:
         """Return the wired streams of deployed modules and the channel carrying each.
 
-        Subscribe via its module, e.g. ``app.Detector.get_stream("detections").subscribe(cb)``.
+        Use ``app.Detector.get_stream("detections").subscribe(cb)`` with ``Dimos.connect()``
+        or ``app.peek_stream("detections")`` for one message with a local ``Dimos()``.
 
         Args:
             module: Optional exact instance name, unique class name, or module proxy.
