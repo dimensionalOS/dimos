@@ -430,12 +430,18 @@ def test_timestamp_alignment_multiple_secondaries() -> None:
         match_tolerance=0.05,
     )
 
-    # Subscribe to collect results
-    aligned.subscribe(lambda x: results.append(x))
+    def receive(row: tuple[SimpleTimestamped, ...]) -> None:
+        results.append(row)
+        if len(results) == 1:
+            # Both frames must already be matched when the first callback advances the stream.
+            secondary2_subject.on_next(SimpleTimestamped(1.03, "next"))
 
-    # Send a primary message
+    aligned.subscribe(receive)
+
     primary1 = SimpleTimestamped(1.0, "primary1")
+    nearby = SimpleTimestamped(1.005, "nearby")
     primary_subject.on_next(primary1)
+    primary_subject.on_next(nearby)
 
     # No results yet (waiting for both secondaries)
     assert len(results) == 0
@@ -443,6 +449,8 @@ def test_timestamp_alignment_multiple_secondaries() -> None:
     # Send first secondary
     sec1_msg1 = SimpleTimestamped(1.01, "sec1_msg1")
     secondary1_subject.on_next(sec1_msg1)
+    # Once matched, this faster stream can advance while the other is still pending.
+    secondary1_subject.on_next(SimpleTimestamped(1.1, "next"))
 
     # Still no results (waiting for secondary2)
     assert len(results) == 0
@@ -451,11 +459,7 @@ def test_timestamp_alignment_multiple_secondaries() -> None:
     sec2_msg1 = SimpleTimestamped(1.02, "sec2_msg1")
     secondary2_subject.on_next(sec2_msg1)
 
-    # Now we should have a result
-    assert len(results) == 1
-    assert results[0][0].data == "primary1"
-    assert results[0][1].data == "sec1_msg1"
-    assert results[0][2].data == "sec2_msg1"
+    assert results == [(primary1, sec1_msg1, sec2_msg1), (nearby, sec1_msg1, sec2_msg1)]
 
     # Test partial match (one secondary missing)
     primary2 = SimpleTimestamped(2.0, "primary2")
@@ -466,14 +470,14 @@ def test_timestamp_alignment_multiple_secondaries() -> None:
     secondary1_subject.on_next(sec1_msg2)
 
     # No result yet
-    assert len(results) == 1
+    assert len(results) == 2
 
     # Send a secondary2 that's too far
     sec2_far = SimpleTimestamped(2.1, "sec2_far")  # Outside tolerance
     secondary2_subject.on_next(sec2_far)
 
     # Still no result (secondary2 is outside tolerance)
-    assert len(results) == 1
+    assert len(results) == 2
 
     # Complete the streams
     primary_subject.on_completed()
