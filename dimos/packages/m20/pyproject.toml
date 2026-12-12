@@ -16,6 +16,10 @@ dependencies = [
     "dimos-m20-rockchip-h264",
     "mujoco>=3.3.4",
     "onnxruntime>=1.21",
+    # The real modules read their joints and frames from m20.usda.
+    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
+    "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
 [tool.setuptools]
