@@ -138,6 +138,7 @@ def test_global_config_is_its_schema_defaults_and_secret_names(client: TestClien
     shown = client.get("/catalog/config").json()
     assert set(shown) == {"schema", "defaults", "secrets"}
     assert "robot_ip" in shown["schema"]["properties"]
+    assert set(shown["schema"]["properties"]) == launches.flag_fields()
     assert all(launches.is_secret_name(key) for key in shown["secrets"])
 
 
