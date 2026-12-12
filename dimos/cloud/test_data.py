@@ -593,6 +593,13 @@ def test_pull_with_cross_filesystem_staging(
         return real(self, target)
 
     monkeypatch.setattr(Path, "replace", exdev_from_staging)
+    directory = tmp_path / "session"
+    directory.mkdir()
+    before = set(tmp_path.iterdir())
+    with pytest.raises(IsADirectoryError):
+        cloud.pull(r["upload_id"], dest=directory)
+    assert set(tmp_path.iterdir()) == before
+
     dest = tmp_path / "back.db"
     dest.write_bytes(b"old")
     out = cloud.pull(r["upload_id"], dest=dest)
