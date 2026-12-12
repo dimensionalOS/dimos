@@ -188,7 +188,13 @@ class ToteExecution:
             ).magnitude() / elapsed
             settled = bool(np.all(linear < 0.03) and np.all(angular < 0.1))
         self.last_tick, self.last_wrists = now, wrists
-        update = self.program.step(now, wrists, settled=settled)
+        try:
+            update = self.program.step(now, wrists, settled=settled)
+        except ValueError as error:
+            # An infeasible task reference cancels this program. The caller
+            # retains its normal policy hold instead of latching a motor fault.
+            self.cancel(str(error), now)
+            return None
         if self.program.done:
             self.state = "completed"
             self.finished_at = now

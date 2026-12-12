@@ -194,3 +194,26 @@ def test_counter_duration_is_longer_but_still_bounded(execution, initial):
         ToteExecution(
             execution.program, "odom", 0.0, "candidate-digest", maximum_duration=float("inf")
         )
+
+
+def test_unreachable_wrist_reference_cancels_without_raising_or_releasing(initial):
+    target = KeypointPoses(
+        initial.positions[[4, 5, 1]].copy(), initial.orientations[[4, 5, 1]].copy()
+    )
+    target.positions[:2, 0] += 0.3
+    program = ToteProgram(
+        ToteCandidate(
+            feedback_stages=("place",), feedback_gain=1.0, max_offset=0.1, max_corrections=1
+        ),
+        (ToteStage("place", target, 1.0, 0), ToteStage("release", target, 1.0, 1)),
+    )
+    execution = ToteExecution(program, "odom", 0.0, "unreachable-reference")
+
+    for tick in range(80):
+        execution.advance(tick / 50, initial)
+
+    assert execution.state == "cancelled"
+    assert execution.reason == "Cumulative world-reference correction bound exceeded"
+    assert execution.program.phase == "place"
+    assert execution.program.opening == 0
+    assert execution.advance(2.0, initial) is None
