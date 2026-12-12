@@ -664,9 +664,9 @@ prompt_extras() {
 
     prompt_multi \
         "Which features do you need?" \
-        "AI Agents (LangChain, voice control)" "Perception (object detection, VLMs)" \
+        "AI Agents (LangChain, voice control)" "Perception (object detection, VLMs, EdgeTAM)" \
         "Visualization (Rerun 3D viewer)" "Simulation (MuJoCo)" \
-        "Web Interface (FastAPI dashboard)" "Misc (extra ML models)"
+        "Web Interface (FastAPI dashboard)" "Misc (ipykernel, googlemaps, portal)"
     _features="$PROMPT_RESULT"
     while IFS= read -r line; do [[ -n "$line" ]] && feature_sel+=("$line"); done <<< "$_features"
 
