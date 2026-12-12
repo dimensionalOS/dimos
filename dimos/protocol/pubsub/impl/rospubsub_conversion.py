@@ -38,15 +38,12 @@ _dimos_type_cache: dict[str, type[DimosMsg] | None] = {}
 # Cache for LCM type derivation
 _lcm_type_cache: dict[str, type[Any]] = {}
 
-# Field name mappings between ROS and LCM (ROS name -> LCM name)
-# This is some mixup in dimos/messages having ROS1 and ROS2 message definitions?
-# Would be good to clarify later, but this works for now
-_ROS_TO_LCM_FIELD_MAP: dict[str, str] = {
-    "nanosec": "nsec",  # ROS2 Time.nanosec -> LCM Time.nsec
-}
 
-# Reverse mapping (LCM name -> ROS name)
-_LCM_TO_ROS_FIELD_MAP: dict[str, str] = {v: k for k, v in _ROS_TO_LCM_FIELD_MAP.items()}
+def _lcm_field_name(lcm_msg: Any, ros_name: str) -> str:
+    # builtin_interfaces keeps nanosec, while std_msgs uses nsec.
+    if ros_name == "nanosec" and not hasattr(lcm_msg, ros_name):
+        return "nsec"
+    return ros_name
 
 
 def get_dimos_type(msg_name: str) -> type[DimosMsg] | None:
@@ -137,8 +134,7 @@ def _copy_ros_to_lcm_recursive(ros_msg: Any, lcm_msg: Any) -> None:
 
     field_types = ros_msg.get_fields_and_field_types()
     for ros_field_name in field_types:
-        # Map ROS field name to LCM field name
-        lcm_field_name = _ROS_TO_LCM_FIELD_MAP.get(ros_field_name, ros_field_name)
+        lcm_field_name = _lcm_field_name(lcm_msg, ros_field_name)
 
         if not hasattr(lcm_msg, lcm_field_name):
             continue
@@ -205,8 +201,7 @@ def _copy_lcm_to_ros_recursive(lcm_msg: Any, ros_msg: Any) -> None:
 
     field_types = ros_msg.get_fields_and_field_types()
     for ros_field_name in field_types:
-        # Map ROS field name to LCM field name
-        lcm_field_name = _ROS_TO_LCM_FIELD_MAP.get(ros_field_name, ros_field_name)
+        lcm_field_name = _lcm_field_name(lcm_msg, ros_field_name)
 
         if not hasattr(lcm_msg, lcm_field_name):
             continue

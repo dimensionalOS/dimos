@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.PoseArray import PoseArray
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -51,6 +52,20 @@ def test_imu_conversion() -> None:
     result = ros_to_dimos(imu, Imu)
     assert isinstance(result, Imu)
     assert (result.frame_id, result.ts, result.orientation_covariance[3]) == ("sensor", 77.25, 1.25)
+
+
+def test_video_timestamp() -> None:
+    class RosVideo(_RosFields):
+        def __init__(self) -> None:
+            super().__init__(timestamp=_RosFields(sec=0, nanosec=0), data=b"")
+
+    video = CompressedVideo(b"\x00\x00\x00\x01\x09\xf0", ts=12.25)
+    ros = dimos_to_ros(video, RosVideo)
+    assert isinstance(ros, RosVideo)
+    assert ros.timestamp.nanosec == 250_000_000
+    result = ros_to_dimos(ros, CompressedVideo)
+    assert isinstance(result, CompressedVideo)
+    assert result.ts == video.ts
 
 
 def test_pose_array_positions() -> None:
