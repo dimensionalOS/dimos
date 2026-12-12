@@ -26,6 +26,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.robot.unitree.motion_timer import MotionTimer
 from dimos.simulation.dimsim.config import DimSimConfig
 from dimos.simulation.dimsim.dimsim_process import DimSimProcess
 from dimos.utils.logging_config import setup_logger
@@ -73,7 +74,7 @@ class DimSimConnection:
         self._lifecycle_lock = threading.Lock()
         # Held by stop() while it shuts things down; start() waits for it.
         self._stop_lock = threading.Lock()
-        self._command_lock = threading.Lock()
+        self._motion_timer = MotionTimer()
         self._command_ready = False
 
     def start(self) -> None:
@@ -108,7 +109,7 @@ class DimSimConnection:
                         return
                     raise
                 # Under the lock stop() takes, so a stop lands before or after, not between.
-                with self._command_lock:
+                with self._motion_timer.command():
                     if self._stopping.is_set():
                         # stop() came during the start: leaving the block closes it all.
                         return
@@ -127,7 +128,8 @@ class DimSimConnection:
         it opened; a running simulator is stopped here.
         """
         with self._stop_lock:
-            with self._command_lock:
+            with self._motion_timer.command() as timeout:
+                timeout.cancel()
                 self._command_ready = False
                 self._stopping.set()
                 self._first_odom.set()
@@ -149,10 +151,21 @@ class DimSimConnection:
         return self._lowstate
 
     def move(self, twist: Twist, duration: float = 0.0) -> bool:
-        with self._command_lock:
+        with self._motion_timer.command() as timeout:
             if not self._command_ready:
                 return False
             self._cmd_transport.publish(twist)
+            if duration <= 0:
+                timeout.cancel()
+                return True
+            timer = timeout.arm(duration, lambda: self._cmd_transport.publish(Twist()))
+
+        # DimSim drops the velocity after 500 ms without a fresh command.
+        while not timer.finished.wait(0.1):
+            with self._motion_timer.command() as timeout:
+                if not timeout.is_current(timer):
+                    break
+                self._cmd_transport.publish(twist)
         return True
 
     def standup(self) -> bool:
