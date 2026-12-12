@@ -107,6 +107,23 @@ def test_call_sync_unsubscribes_timed_out_callback(mocker) -> None:
     unsubscribe.assert_called_once_with()
 
 
+@pytest.mark.parametrize("reply", [7, ValueError("late reply")])
+async def test_call_async_cancellation_releases_callback(mocker, reply) -> None:
+    client = mocker.Mock()
+    errors = mocker.patch.object(asyncio.get_running_loop(), "call_exception_handler")
+    task = asyncio.create_task(RPCSpec.call_async(client, "delayed", ([], {})))
+    await asyncio.sleep(0)
+
+    # The reply is queued on the loop but cancellation happens before it runs.
+    client.call.call_args.args[2](reply)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    client.call.return_value.assert_called_once_with()
+    errors.assert_not_called()
+
+
 # Test functions that will be served
 def add_function(a: int, b: int) -> int:
     """Simple addition function for testing."""

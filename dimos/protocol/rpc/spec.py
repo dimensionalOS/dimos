@@ -94,15 +94,24 @@ class RPCClient(Protocol):
         loop = asyncio.get_running_loop()
         future = loop.create_future()
 
-        def receive_value(val) -> None:  # type: ignore[no-untyped-def]
+        def receive_value(val: Any) -> None:
+            # A reply can already be queued when the waiting task is canceled.
+            if future.done():
+                return
             if isinstance(val, BaseException):
-                loop.call_soon_threadsafe(future.set_exception, val)
+                future.set_exception(val)
             else:
-                loop.call_soon_threadsafe(future.set_result, val)
+                future.set_result(val)
 
-        self.call(name, arguments, receive_value)
+        def schedule_reply(val: Any) -> None:
+            loop.call_soon_threadsafe(receive_value, val)
 
-        return await future
+        unsubscribe = self.call(name, arguments, schedule_reply)
+        try:
+            return await future
+        except asyncio.CancelledError:
+            unsubscribe()
+            raise
 
 
 class RPCServer(Protocol):
