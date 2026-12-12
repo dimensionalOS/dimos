@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import fnmatch
+import importlib.util
 import os
 from pathlib import Path
 import struct
@@ -82,6 +83,22 @@ RELAY_DIST_SOURCES = (
 RELAY_DIST_TARGET = os.path.join("dimos", "web", "relay_bridge", "_relay_dist")
 
 
+def generate_lcm_messages():
+    """Write dimos.msgs.raw.<package>.<Type> from dimos/messages/<package>/<Type>.lcm (gitignored output)."""
+    # Loaded by path: importing dimos here would need its dependencies, which a build does not have.
+    here = Path(__file__).parent
+    spec = importlib.util.spec_from_file_location(
+        "generate_python", here / "dimos" / "messages" / "generate_python.py"
+    )
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    generator.generate(here / "dimos" / "msgs" / "raw")
+
+
+# Before find_packages(), so the generated packages ship in the wheel.
+generate_lcm_messages()
+
+
 class build_py(_build_py):
     def find_package_modules(self, package, package_dir):
         return [
@@ -114,9 +131,9 @@ class build_py(_build_py):
             # explicit env-var opt-out, which covers both products.
             if os.environ.get("DIMOS_ALLOW_MISSING_COCKPIT") != "1":
                 raise RuntimeError(
-                    f"web dist missing ({', '.join(missing)}); run `deno task build` "
-                    "in web/sdk and web/cockpit (or `dimos run --local-relay` from a "
-                    "checkout builds them), or set DIMOS_ALLOW_MISSING_COCKPIT=1 to "
+                    f"web dist missing ({', '.join(missing)}). From the checkout root, "
+                    "run `(cd web && deno task -r build)` (a blueprint run with --local-relay "
+                    "also builds the bundles), or set DIMOS_ALLOW_MISSING_COCKPIT=1 to "
                     "build a UI-less wheel anyway"
                 )
             self.warn(

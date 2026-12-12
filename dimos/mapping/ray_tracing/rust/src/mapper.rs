@@ -197,7 +197,7 @@ impl Mapper {
         bounds
     }
 
-    /// All healthy voxel centers plus this frame's live voxels, flat triples.
+    /// Every healthy voxel plus this frame's live voxels, one point each, flat triples.
     pub fn global_points(&self) -> Vec<f32> {
         self.pool
             .install(|| emit_points_ungated(&self.map, self.config.voxel_size, &self.live.coarse))
@@ -210,7 +210,7 @@ impl Mapper {
         })
     }
 
-    /// Support-gated healthy voxel centers within `bounds`, plus live voxels,
+    /// Support-gated healthy voxels within `bounds`, plus live voxels, one point each,
     /// flat triples.
     pub fn local_points(&self, bounds: &LocalBounds) -> Vec<f32> {
         self.pool.install(|| {
@@ -318,6 +318,7 @@ mod tests {
             global_emit_every: 1,
             region_percentile: 95.0,
             world_frame: "world".to_string(),
+            odom_frame: String::new(),
             tf_match_tolerance_s: 0.1,
             max_cloud_age_s: 0.0,
             tf_wait_timeout_s: 0.05,
@@ -338,12 +339,35 @@ mod tests {
             position: (10.0, 0.0, 0.0),
             orientation: (0.0, 0.0, half, half),
         };
-        mapper.add_frame(vec![(3.5, 0.0, 0.5)], pose);
+        mapper.add_frame(vec![(3.5, -0.5, 0.5)], pose);
         let world = mapper.registered_points();
-        assert!((world[0].0 - 10.0).abs() < 1e-5);
+        assert!((world[0].0 - 10.5).abs() < 1e-5);
         assert!((world[0].1 - 3.5).abs() < 1e-5);
         let global = mapper.global_points();
-        assert_eq!(global, vec![10.5, 3.5, 0.5]);
+        assert_eq!(global.len(), 3);
+        for (got, want) in global.iter().zip([10.5, 3.5, 0.5]) {
+            assert!((got - want).abs() < 1e-5, "{global:?}");
+        }
+    }
+
+    #[test]
+    fn each_cloud_is_traced_from_its_own_sensor_origin() {
+        // Clouds from two sensors interleave on one input; each pose is that cloud's frame at its stamp.
+        let at = |x: f32| Pose {
+            position: (x, 0.0, 0.0),
+            orientation: IDENTITY,
+        };
+        let wall = (5.5, 0.5, 0.5);
+        for (origin, cleared) in [(10.0, true), (0.0, false)] {
+            let mut mapper = Mapper::new(config());
+            mapper.add_frame(vec![wall], at(0.0));
+            // a return at world (2.5, 0.5, 0.5): from x = 10 the ray crosses the wall's voxel, from x = 0 it does not
+            mapper.add_frame(vec![(2.5 - origin, 0.5, 0.5)], at(origin));
+            assert_eq!(mapper.last_origin(), (origin, 0.0, 0.0));
+            let global = mapper.global_points();
+            let has_wall = global.chunks(3).any(|p| (p[0], p[1], p[2]) == wall);
+            assert_eq!(has_wall, !cleared, "sensor at x = {origin}: {global:?}");
+        }
     }
 
     #[test]

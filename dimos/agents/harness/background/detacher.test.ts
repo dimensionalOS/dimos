@@ -111,6 +111,7 @@ async function open(name: string, model: ReturnType<typeof scriptedModel>, repor
   });
   const inputs = new InputGate({
     harness,
+    skills: [],
     observer: new RuntimeObserver({
       harness,
       runtime: new RuntimeClient(connection),
@@ -139,6 +140,7 @@ async function open(name: string, model: ReturnType<typeof scriptedModel>, repor
         stream_get: null,
         agent_module: null,
         job: null,
+        profile: null,
         background: null,
       },
       limiter,
