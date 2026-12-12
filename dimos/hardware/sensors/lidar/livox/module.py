@@ -32,7 +32,13 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field, field_validator
 
-from dimos.core.native_module import NativeModule, NativeModuleConfig
+from dimos.core.core import rpc
+from dimos.core.native_module import (
+    NativeInputPath,
+    NativeModule,
+    NativeModuleConfig,
+    require_readable_input,
+)
 from dimos.core.stream import Out
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_CMD_DATA_PORT,
@@ -64,7 +70,7 @@ class Mid360Config(NativeModuleConfig):
     frequency: float = 10.0
     enable_imu: bool = True
     # Replay this capture instead of a live sensor. host_ip/lidar_ip are unused.
-    pcap: str | None = None
+    pcap: NativeInputPath | None = None
     # Replay speed relative to capture time. None runs flat-out.
     replay_rate: float | None = Field(default=1.0, gt=0)
     # Seconds a replay holds its first packet, so consumers can subscribe first.
@@ -92,7 +98,7 @@ class Mid360Config(NativeModuleConfig):
     host_point_data_port: int = SDK_HOST_POINT_DATA_PORT
     host_imu_data_port: int = SDK_HOST_IMU_DATA_PORT
 
-    @field_validator("pcap")
+    @field_validator("pcap", mode="before")
     @classmethod
     def _pcap_path_present(cls, value: str | None) -> str | None:
         if value == "":
@@ -112,6 +118,16 @@ class Mid360(NativeModule, perception.Lidar, perception.IMU):
 
     lidar: Out[PointCloud2]
     imu: Out[Imu]
+
+    @rpc
+    def build(self) -> None:
+        require_readable_input(self.config.pcap)
+        super().build()
+
+    @rpc
+    def start(self) -> None:
+        require_readable_input(self.config.pcap)
+        super().start()
 
 
 # Verify protocol port compliance (mypy will flag missing ports)

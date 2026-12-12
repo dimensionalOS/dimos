@@ -19,9 +19,11 @@ from pathlib import Path
 
 from pydantic import ValidationError
 import pytest
+from pytest_mock import MockerFixture
 
-from dimos.core.native_module import NativeModuleConfig
-from dimos.hardware.sensors.lidar.livox.module import Mid360Config
+from dimos.core.native_module import NativeModule, NativeModuleConfig
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
+from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360, VirtualMid360Config
 
 _RUST_SRC = Path(__file__).parent / "rust" / "src"
 
@@ -58,3 +60,44 @@ def test_rust_struct_has_every_config_key() -> None:
 def test_empty_pcap_is_rejected() -> None:
     with pytest.raises(ValidationError, match="DIMOS_MID360_PCAP"):
         Mid360Config(pcap="")
+
+
+@pytest.mark.parametrize("config_type", [Mid360Config, VirtualMid360Config])
+def test_native_replay_opens_caller_relative_capture(
+    config_type: type[Mid360Config] | type[VirtualMid360Config],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("capture.pcap").touch()
+    config = config_type(pcap="capture.pcap", host_ip="127.0.0.1")
+    driver_dir = tmp_path / "driver"
+    driver_dir.mkdir()
+    monkeypatch.chdir(driver_dir)
+    assert Path(config.to_config_dict()["pcap"]).samefile(tmp_path / "capture.pcap")
+
+
+@pytest.mark.parametrize("module_cls", [Mid360, VirtualMid360])
+@pytest.mark.parametrize("phase", ["build", "start"])
+def test_unavailable_capture_stops_before_preparation(
+    tmp_path: Path,
+    module_cls: type[Mid360] | type[VirtualMid360],
+    phase: str,
+    mocker: MockerFixture,
+) -> None:
+    path = tmp_path / "missing capture.pcap"
+    module = module_cls(pcap=str(path), host_ip="127.0.0.1")
+    native = mocker.patch.object(NativeModule, "_prepare_native", side_effect=AssertionError)
+    sudo = mocker.patch.object(VirtualMid360, "_check_sudo", side_effect=AssertionError)
+    network = mocker.patch.object(VirtualMid360, "_setup_virtual_nic", side_effect=AssertionError)
+    # The controller can serialize this path before the worker provisions it.
+    try:
+        for _ in range(2):
+            with pytest.raises(OSError, match="missing capture"):
+                getattr(module, phase)()
+            path.mkdir(exist_ok=True)  # Try a directory on the second call.
+    finally:
+        module.stop()
+    native.assert_not_called()
+    sudo.assert_not_called()
+    network.assert_not_called()

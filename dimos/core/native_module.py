@@ -54,9 +54,9 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, TYPE_CHECKING, Any, ParamSpec, cast
+from typing import IO, TYPE_CHECKING, Annotated, Any, ParamSpec, cast
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTRATION_KIND, REGISTER_CHANNEL
 from dimos.core.core import rpc
@@ -153,6 +153,23 @@ def _check_legacy_cwd(values: Any) -> Any:
             "from their executable directory. Pass absolute resource paths or use a launcher."
         )
     return values
+
+
+# A native child opens input files from its own working directory.
+NativeInputPath = Annotated[
+    str, Field(min_length=1), AfterValidator(lambda p: str(Path(p).absolute()))
+]
+
+
+def require_readable_input(path: str | None) -> None:
+    """Check a configured input on the worker before preparing its native process."""
+    if path is None:
+        return
+    source = Path(path)
+    if not source.is_file():
+        raise OSError(f"Native input is not a regular file: {source}")
+    with source.open("rb"):
+        pass
 
 
 class NativeModuleConfig(ModuleConfig):
