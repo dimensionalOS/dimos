@@ -356,7 +356,10 @@ def test_a_baseline_comparison_is_written_with_its_numbers(tmp_path: Path) -> No
     _run(tmp_path / "new", cases, [_result(c, o) for c, o in zip(cases, new_outcomes, strict=True)])
     alias = tmp_path / "latest"
     alias.symlink_to(tmp_path / "base", target_is_directory=True)
-    base = load_side("main", [tmp_path / "base", alias])
+    paths = [tmp_path / "base", alias]
+    if (tmp_path / "BASE").is_dir():  # A second spelling on case-insensitive volumes.
+        paths.append(tmp_path / "BASE")
+    base = load_side("main", paths)
     new = load_side("pr", [tmp_path / "new"])
     out = write(new, tmp_path / "page" / "report.html", base)
     numbers = json.loads((tmp_path / "page" / "report.html.json").read_text())
