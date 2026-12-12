@@ -24,7 +24,7 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import GlobalConfig
 from dimos.core.run_registry import RunEntry
 from dimos.robot.all_blueprints import all_blueprints
-from experimental.gateway import annotations as annotation_file, catalog, constants, launches
+from experimental.gateway import annotations as annotation_file, catalog, constants, launches, store
 from experimental.gateway.__main__ import serve
 from experimental.gateway.state import API_VERSION, ApiError, State
 
@@ -350,7 +350,8 @@ def test_every_registered_blueprint_is_annotated() -> None:
 
 
 def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> None:
-    manifest = yaml.safe_load((Path(__file__).parents[3] / "dimos.yaml").read_text())
+    manifest = yaml.safe_load((DIMOS_PROJECT_ROOT / "dimos.yaml").read_text())
+    assert manifest["version"] == store.checkout_version(DIMOS_PROJECT_ROOT)[1]
     assert manifest["provides"]["info"]["version"] == API_VERSION
     routes = client.get("/openapi.json").json()["paths"]
     served = {

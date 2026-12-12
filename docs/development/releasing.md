@@ -7,7 +7,7 @@ Throughout this document, replace `X.Y.Z` with the version you are releasing (e.
 ## 1. Preparing for a release
 
 1. Check for an existing `release/*` branch on the remote (`git ls-remote --heads origin 'release/*'`, or the Branches page). If one is still around from a previous release, complete section 3 for that branch before continuing.
-2. Bump the version on `main`. `uv version --bump patch` (or `minor` / `major`). Open a PR, squash-merge.
+2. Bump the version on `main`. `uv version --bump patch` (or `minor` / `major`). Set the top-level `version` in `dimos.yaml` to the same value. The nested `provides.info.version` tracks the gateway API. Open a PR, squash-merge.
 3. Create the temporary release branch from the version-bump commit (need CI to complete on main before push will succeed):
 
    ```bash
@@ -55,7 +55,7 @@ When you need to ship a patch fix:
    git push -u origin release/X.Y.Z
    ```
 
-2. Apply a patch version bump: `uv version --bump patch`
+2. Run `uv version --bump patch` and set the top-level `version` in `dimos.yaml` to the same value.
 3. Apply any fixes and follow sections 2 and 3 as before.
 
 ### Verifying a release tag
