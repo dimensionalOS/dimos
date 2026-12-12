@@ -22,6 +22,7 @@ import pytest
 
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.trajectory_task.trajectory_task import (
+    JOINT_TRAJECTORY_TASK_NAME,
     JointTrajectoryTask,
     JointTrajectoryTaskConfig,
 )
@@ -74,10 +75,18 @@ def test_stop_after_coordinator_rpc_shutdown(remote_coordinator, module_factory,
     module._state = OperationStatus.EXECUTING if active else OperationStatus.IDLE
     coordinator.stop()
 
-    started = time.monotonic()
+    call = mocker.spy(client.rpc, "call_sync")
     module.stop()
 
-    assert time.monotonic() - started < 2.0
+    if active:
+        call.assert_called_once_with(
+            f"{client.remote_name}/task_invoke",
+            ((JOINT_TRAJECTORY_TASK_NAME, "cancel", {}), {}),
+            rpc_timeout=1.0,
+        )
+        assert isinstance(call.spy_exception, TimeoutError)
+    else:
+        call.assert_not_called()
     monitor.stop_all_monitors.assert_called_once_with()
     assert module.rpc is None
     assert module._state is (OperationStatus.EXECUTING if active else OperationStatus.IDLE)
