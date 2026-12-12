@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest.mock import Mock
+
 import pytest
 
-from dimos.perception.experimental.moduleDB import Object3D
+from dimos.perception.experimental.moduleDB import Object3D, ObjectDBModule
 
 pytestmark = pytest.mark.self_hosted
 
@@ -117,6 +119,18 @@ def test_all_objeects(all_objects) -> None:
         assert hasattr(obj, "best_detection")
         assert hasattr(obj, "center")
         assert obj.detections >= 1
+
+
+def test_agent_summary_filters_by_detection_count() -> None:
+    detection = Mock(ts=1.0)
+    detection.name = "cup"
+    obj = Object3D("cup-1", detection)
+    module = Mock(objects={"cup-1": obj})
+
+    obj.detections = 3
+    assert ObjectDBModule.agent_encode(module) == "No objects detected yet."
+    obj.detections = 4
+    assert "cup-1" in ObjectDBModule.agent_encode(module)
 
 
 def test_objectdb_module(object_db_module) -> None:
