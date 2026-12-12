@@ -88,10 +88,12 @@ class ToteDynamics:
     longest_limit_seconds: tuple[float, ...]
     first_lift_s: float | None
     first_support_s: float | None
+    release_start_s: float | None
     opening_s: float | None
     last_robot_contact_s: float | None
     pinch_interruptions_s: tuple[float, ...]
     unsupported_s: tuple[float, ...]
+    support_interruptions_from_release_s: tuple[float, ...]
     support_interruptions_after_opening_s: tuple[float, ...]
 
 
@@ -153,6 +155,9 @@ def measure_tote_dynamics(
     lift = first(pinch & free & (clearance >= limits.lift_clearance))
     after_lift = np.arange(len(steps)) >= lift
     land = first(after_lift & (support >= 1.0))
+    # Count the entire withdrawal even if the command ramps from closed to
+    # open. Keep the 90% timestamp and interval for historical comparisons.
+    start = first(after_lift & (opening > 0))
     release = first(after_lift & (opening >= 0.9))
     touching = np.flatnonzero(after_lift & contact)
     return ToteDynamics(
@@ -163,10 +168,12 @@ def measure_tote_dynamics(
         longest_limit_seconds=tuple(max(durations(joint), default=0.0) for joint in at_limit.T),
         first_lift_s=timestamp(lift),
         first_support_s=timestamp(land),
+        release_start_s=timestamp(start),
         opening_s=timestamp(release),
         last_robot_contact_s=timestamp(int(touching[-1])) if touching.size else None,
         pinch_interruptions_s=durations(~pinch[lift:land]),
         unsupported_s=durations(free[lift:] & ~contact[lift:]),
+        support_interruptions_from_release_s=durations(free[start:]),
         support_interruptions_after_opening_s=durations(free[release:]),
     )
 

@@ -245,3 +245,20 @@ def test_substeps_do_not_invent_progress_without_a_lift(limits: ToteLimits) -> N
         measure_tote_dynamics(
             [start], timestep=0.002, torque_limits=np.zeros((1, 2)), limits=limits
         )
+
+
+def test_a_gradual_release_still_counts_gaps_before_the_jaws_are_open(limits: ToteLimits) -> None:
+    base = ToteSubstep(0, 0.06, (3, 4), 0, True, 0, np.zeros(2))
+    rows = [base, replace(base, time=0.002, support_force=8.3)]
+    rows.extend(
+        replace(base, time=0.004 + i * 0.002, opening=value, support_force=0 if i < 2 else 8.3)
+        for i, value in enumerate((0.05, 0.5, 0.92, 1.0))
+    )
+    result = measure_tote_dynamics(
+        rows, timestep=0.002, torque_limits=np.array([[-5.0, 5.0], [-5.0, 5.0]]), limits=limits
+    )
+    assert result.release_start_s == 0.004
+    assert result.opening_s == 0.008
+    assert result.support_interruptions_from_release_s == (0.004,)
+    assert result.support_interruptions_after_opening_s == ()
+    assert result.unsupported_s == ()
