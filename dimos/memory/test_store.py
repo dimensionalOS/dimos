@@ -88,6 +88,13 @@ class TestStoreBasic:
         assert s.first().data == 10
         assert s.last().data == 30
 
+        s.append(5, ts=0.5)  # late arrival
+        assert s.get_time_range() == (0.5, 3.0)
+        assert s.to_seek(1).get_time_range() == (1.0, 1.0)
+        assert s.from_seek(1).get_time_range() == (0.5, 3.0)
+        with pytest.raises(LookupError):
+            s.to_seek(0).get_time_range()
+
     def test_first_empty_raises(self, session: Store) -> None:
         s = session.stream("empty", int)
         with pytest.raises(LookupError):

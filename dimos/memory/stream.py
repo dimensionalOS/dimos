@@ -537,7 +537,19 @@ class Stream(CompositeResource, Generic[T, O]):
 
     def get_time_range(self) -> tuple[float, float]:
         """Return (min_ts, max_ts) for matching observations."""
-        first = self.first()
+        # Ordering before a limit or offset would select different observations.
+        if (self._query.limit_val is not None or self._query.offset_val) and not self.is_live():
+            times = (obs.ts for obs in self)
+            try:
+                lo = hi = next(times)
+            except StopIteration:
+                raise LookupError("No matching observation") from None
+            for ts in times:
+                lo = min(lo, ts)
+                hi = max(hi, ts)
+            return lo, hi
+
+        first = self.order_by("ts").first()
         last = self.last()
         return (first.ts, last.ts)
 
