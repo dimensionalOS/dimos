@@ -487,7 +487,7 @@ def test_a_hardware_module_serves_its_default_usd_and_only_the_files_it_names(
     monkeypatch.setattr(introspect, "module_class", lambda name: (name, Robot))
     base = introspect.base_usd("robot")
     assert base["filesDir"] == "files" and "@files/hull.obj@" in base["usd"]
-    served = introspect.hardware_file("robot", "files/hull.obj")["data"]
-    assert base64.b64decode(served) == b"v 0 0 0\n"
-    for outside in ("files/../secret.txt", "../secret.txt", str(tmp_path / "secret.txt")):
-        assert introspect.hardware_file("robot", outside) == {"data": None}
+    outside = ("files/../secret.txt", "../secret.txt", str(tmp_path / "secret.txt"))
+    served = introspect.hardware_files("robot", "files/hull.obj", *outside)["files"]
+    assert base64.b64decode(served.pop("files/hull.obj")) == b"v 0 0 0\n"
+    assert served == dict.fromkeys(outside)

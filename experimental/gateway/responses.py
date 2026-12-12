@@ -323,6 +323,12 @@ class BaseUsd(Body):
     filesDir: str
 
 
+class HardwareFiles(Body):
+    """Each asked-for file base_usd names, base64; null for a name it doesn't have."""
+
+    files: dict[str, str | None]
+
+
 class ModuleList(Body, total=False):
     modules: list[CatalogModule]
     scan: ScanStatus

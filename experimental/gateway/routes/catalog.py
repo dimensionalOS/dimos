@@ -324,6 +324,19 @@ async def module_base_usd(state: GatewayState, name: str) -> Any:
 
 
 @router.get(
+    "/modules/{name}/hardware_files",
+    response_model=responses.HardwareFiles,
+    openapi_extra={"x-slow": True},
+)
+async def module_hardware_files(
+    state: GatewayState, name: str, path: Annotated[list[str], Query()]
+) -> Any:
+    """Several files base_usd names, base64, from one introspection; null for a name it doesn't have."""
+    found = await hardware_module(state, name)
+    return await state.introspected(["hardware_files", found["class"], *path])
+
+
+@router.get(
     "/modules/{name}/hardware_files/{path:path}",
     response_class=Response,
     responses={200: {"content": {"application/octet-stream": {}}}},
@@ -332,11 +345,11 @@ async def module_base_usd(state: GatewayState, name: str) -> Any:
 async def module_hardware_file(state: GatewayState, name: str, path: str) -> Response:
     """A file base_usd names, by that name; 404 for any other."""
     found = await hardware_module(state, name)
-    answer = await state.introspected(["hardware_file", found["class"], path])
-    if answer["data"] is None:
+    data = (await state.introspected(["hardware_files", found["class"], path]))["files"][path]
+    if data is None:
         raise ApiError(404, f"{name}'s USD names no file {path}")
     return Response(
-        base64.b64decode(answer["data"]),
+        base64.b64decode(data),
         media_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
     )
 

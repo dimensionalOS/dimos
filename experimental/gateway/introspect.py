@@ -705,10 +705,16 @@ def base_usd(name: str) -> dict[str, Any]:
     return {"usd": files.reply(HARDWARE_USD).data.decode(), "filesDir": FILES}
 
 
-def hardware_file(name: str, path: str) -> dict[str, Any]:
-    """One file the default USD names, by the name it has there; data None for any other (HardwareFiles serves only its own)."""
-    data = base_hardware_files(module_class(name)[1]).reply(path).data
-    return {"data": base64.b64encode(data).decode() if data else None}
+def hardware_files(name: str, *paths: str) -> dict[str, Any]:
+    """Files the default USD names, by the names they have there; None for any other (HardwareFiles serves only its own)."""
+    files = base_hardware_files(module_class(name)[1])
+    replies = {path: files.reply(path).data for path in paths}
+    return {
+        "files": {
+            path: base64.b64encode(data).decode() if data else None
+            for path, data in replies.items()
+        }
+    }
 
 
 def module_config(name: str) -> dict[str, Any]:
@@ -922,7 +928,7 @@ def main(argv: list[str]) -> None:
         "module": module,
         "module_config": module_config,
         "base_usd": base_usd,
-        "hardware_file": hardware_file,
+        "hardware_files": hardware_files,
         "list": blueprint_list,
         "packages": packages,
         "scan": scan,

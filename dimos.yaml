@@ -289,6 +289,37 @@ provides:
               application/json:
                 schema:
                   $ref: '#/components/schemas/HTTPValidationError'
+    /catalog/modules/{name}/hardware_files:
+      get:
+        description: >-
+          Several files a hardware module's default USD names, asked for as repeated `path` (files/...), in one call:
+          {"files": {path: base64}}, null for a path it doesn't name; 404 for any other module. (slow: imports python)
+        parameters:
+          - name: name
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: path
+            in: query
+            required: true
+            schema:
+              type: array
+              items:
+                type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HardwareFiles'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/modules/{name}/hardware_files/{path}:
       get:
         description: >-
@@ -2012,6 +2043,21 @@ provides:
             title: Detail
         type: object
         title: HTTPValidationError
+      HardwareFiles:
+        properties:
+          files:
+            additionalProperties:
+              anyOf:
+              - type: string
+              - type: 'null'
+            type: object
+            title: Files
+        additionalProperties: true
+        type: object
+        required:
+        - files
+        title: HardwareFiles
+        description: Each asked-for file base_usd names, base64; null for a name it doesn't have.
       History:
         properties:
           runs:

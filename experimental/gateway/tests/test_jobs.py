@@ -404,7 +404,10 @@ def test_only_a_hardware_module_serves_its_usd_and_files(
         if args[0] == "base_usd":
             return {"usd": "#usda 1.0", "filesDir": "files"}
         return {
-            "data": base64.b64encode(b"v 0 0 0").decode() if args[2] == "files/hull.obj" else None
+            "files": {
+                path: base64.b64encode(b"v 0 0 0").decode() if path == "files/hull.obj" else None
+                for path in args[2:]
+            }
         }
 
     monkeypatch.setattr(scanned, "introspected", fake)
@@ -419,6 +422,13 @@ def test_only_a_hardware_module_serves_its_usd_and_files(
     }
     assert client.get("/catalog/modules/cam/hardware_files/files/hull.obj").content == b"v 0 0 0"
     assert client.get("/catalog/modules/cam/hardware_files/files/other.obj").status_code == 404
+    both = client.get(
+        "/catalog/modules/cam/hardware_files",
+        params={"path": ["files/hull.obj", "files/other.obj"]},
+    ).json()
+    assert both == {
+        "files": {"files/hull.obj": base64.b64encode(b"v 0 0 0").decode(), "files/other.obj": None}
+    }
 
 
 def test_only_the_latest_finished_job_of_each_kind_is_kept() -> None:
