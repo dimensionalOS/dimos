@@ -43,6 +43,7 @@ from dimos.robot.unitree.g1.tote_program import (
     tote_stages,
 )
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE, TableFixture
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Position
 
 TOTE = "tote_sand"
@@ -100,6 +101,7 @@ class Measurement:
     speed: float
     spin: float
     frame: ApartmentFrame
+    table_fixture: TableFixture | None = None
 
     @classmethod
     def read(cls, message: KitchenObject, captured_at: float) -> "Measurement":
@@ -111,7 +113,7 @@ class Measurement:
             or message.frame_id != "apartment"
         ):
             raise ValueError("Expected the sand tote in the simulated apartment")
-        if not np.allclose(message.size, (0.30, 0.20, 0.15), atol=1e-5, rtol=0):
+        if not np.allclose(message.size, SMALL_SIZE, atol=1e-5, rtol=0):
             raise ValueError("This grasp needs the 30 x 20 x 15 cm tote")
         if (
             abs(np.linalg.norm(sample.pose[3:]) - 1) > 1e-5
@@ -149,13 +151,21 @@ class Measurement:
                 object_orientation=(qw, qx, qy, qz),
                 finger_forces=(min(l1, l2), min(r1, r2)),
                 support_force=support,
-                clearance=float(low - TASK_OBJECT[2]),
+                clearance=float(
+                    low
+                    - (
+                        message.table_fixture.table_m[2]
+                        if message.table_fixture
+                        else TASK_OBJECT[2]
+                    )
+                ),
                 robot_force=robot,
             ),
             robot,
             float(np.linalg.norm(sample.velocity[:3])),
             float(np.linalg.norm(sample.velocity[3:])),
             ApartmentFrame.from_object(message),
+            message.table_fixture,
         )
 
     def released_at(
@@ -324,6 +334,10 @@ class ToteActions:
             if not -0.005 <= age <= MAX_AGE:
                 raise ValueError("Object capture clock is stale or ahead of the host")
             measurement = Measurement.read(message, now - max(age, 0.0))
+            if self.latest is not None and measurement.table_fixture != self.latest.table_fixture:
+                raise ValueError(
+                    "Measured workspace changed. Restart the simulation for this layout."
+                )
             if self.latest is not None and self.execution and self.execution.running:
                 frame, old = measurement.frame, self.latest.frame
                 if (
@@ -363,6 +377,15 @@ class ToteActions:
         obs = evidence.observation
         assert obs.object_orientation is not None
         x, y, z = obs.object_position
+        if layout := evidence.table_fixture:
+            if (
+                abs(layout.table_m[2] - TASK_OBJECT[2]) > 0.03
+                or abs(layout.table_m[0] / 2 - layout.pickup_m[0] - 0.29) > 0.035
+            ):
+                return "This grasp needs the reviewed table height and edge distance"
+            low, high = layout.clear_interval_m
+            if not low - 0.03 <= y - TASK_OBJECT[1] <= high + 0.03:
+                return "Tote outside the reviewed strip"
         if (
             max(abs(x - TASK_OBJECT[0]), abs(z - TASK_OBJECT[2])) > 0.03
             or not TABLE_LEFT[1] - 0.03 <= y <= TASK_OBJECT[1] + 0.03
@@ -372,6 +395,17 @@ class ToteActions:
         if obs.support_force < 1 or evidence.speed > 0.02 or evidence.spin > 0.1:
             return "Wait for the tote to settle on the table"
         return None
+
+    def _marks(self) -> dict[str, FloatArray]:
+        if not self.latest or not self.latest.table_fixture:
+            return TABLE_MARKS
+        layout = self.latest.table_fixture
+        low, high = layout.clear_interval_m
+        return {
+            key: np.array([goal[0], goal[1], layout.table_m[2]])
+            for key, goal in TABLE_MARKS.items()
+            if low - 1e-8 <= goal[1] - TASK_OBJECT[1] <= high + 1e-8
+        }
 
     def context(
         self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
@@ -467,7 +501,7 @@ class ToteActions:
                 "ready",
                 "Already at this mark" if np.linalg.norm(source[:2] - goal[:2]) < 0.045 else None,
             )
-            for key, goal in TABLE_MARKS.items()
+            for key, goal in self._marks().items()
         )
         recovery: tuple[ActionOffer, ...] = ()
         if self.state == "interrupted":
@@ -493,6 +527,54 @@ class ToteActions:
                     back_reason,
                 ),
             )
+        offers = (
+            offer("pick", TOTE, "Pick up", "Sand tote", position, "ready", "lifted", pickup_reason),
+            offer(
+                "carry",
+                "counter",
+                "Carry to counter",
+                "Kitchen counter",
+                TASK_COUNTER,
+                "lifted",
+                "at_counter",
+                carry_reason,
+            ),
+            offer(
+                "place",
+                "counter",
+                "Place here",
+                "Kitchen counter",
+                TASK_COUNTER,
+                "at_counter",
+                "placed",
+            ),
+            offer("place", "source", "Put back", "Pickup table", source, "lifted", "ready"),
+            offer(
+                "approach",
+                "table",
+                "Step back" if self.needs_stow else "Walk to table",
+                "Pickup stance",
+                station.root,
+                "ready",
+                "ready",
+                approach_reason,
+            ),
+            offer(
+                "step_back",
+                "counter",
+                "Step back",
+                "Kitchen counter",
+                retreat.root,
+                "placed",
+                "delivered",
+                back_reason,
+            ),
+            *table_offers,
+            *recovery,
+        )
+        if obj and obj.table_fixture:
+            # No counter, validated aisle or counter recovery in a local survey.
+            offers = tuple(item for item in offers if item.target != "counter")
         return ActionContext(
             revision=self.revision,
             frame_id="apartment",
@@ -501,53 +583,7 @@ class ToteActions:
             state=self.state,
             detail=reading,
             current=self.current,
-            offers=(
-                offer(
-                    "pick", TOTE, "Pick up", "Sand tote", position, "ready", "lifted", pickup_reason
-                ),
-                offer(
-                    "carry",
-                    "counter",
-                    "Carry to counter",
-                    "Kitchen counter",
-                    TASK_COUNTER,
-                    "lifted",
-                    "at_counter",
-                    carry_reason,
-                ),
-                offer(
-                    "place",
-                    "counter",
-                    "Place here",
-                    "Kitchen counter",
-                    TASK_COUNTER,
-                    "at_counter",
-                    "placed",
-                ),
-                offer("place", "source", "Put back", "Pickup table", source, "lifted", "ready"),
-                offer(
-                    "approach",
-                    "table",
-                    "Step back" if self.needs_stow else "Walk to table",
-                    "Pickup stance",
-                    station.root,
-                    "ready",
-                    "ready",
-                    approach_reason,
-                ),
-                offer(
-                    "step_back",
-                    "counter",
-                    "Step back",
-                    "Kitchen counter",
-                    retreat.root,
-                    "placed",
-                    "delivered",
-                    back_reason,
-                ),
-                *table_offers,
-                *recovery,
-            ),
+            offers=offers,
         )
 
     def prepare_move(
@@ -590,16 +626,21 @@ class ToteActions:
         self.pickup = KeypointPoses(
             np.array([obj.object_position]), np.array([obj.object_orientation])
         )
+        candidate = self.candidate
         self.destination = TASK_COUNTER
         self.destination_quat = COUNTER_QUAT
+        if measured.table_fixture:
+            candidate = candidate.for_table()
+            self.destination = self.pickup.positions[0]
+            self.destination_quat = self.pickup.orientations[0]
         stages = tote_stages(
-            self.candidate,
+            candidate,
             self.entry,
             self.pickup,
             self.destination - self.pickup.positions[0],
             destination_orientation=self.destination_quat,
         )
-        program = ToteProgram(self.candidate, stages, object_position=obj.object_position)
+        program = ToteProgram(candidate, stages, object_position=obj.object_position)
         program.stop_after = "lift"
         return program
 
@@ -612,11 +653,15 @@ class ToteActions:
             or not execution.program.waiting
         ):
             raise ValueError("No matching verified load is waiting")
+        elif action.target == "counter" and self.latest and self.latest.table_fixture:
+            raise ValueError("No counter in the measured workspace")
         elif action.verb == "carry":
             execution.program.resume(stop_after="carry")
         elif action.target == "source" or action.target in TABLE_MARKS:
             assert self.entry is not None and self.pickup is not None
-            self.destination = TABLE_MARKS.get(action.target, self.pickup.positions[0])
+            if action.target != "source" and action.target not in self._marks():
+                raise ValueError("Placement outside the reviewed area")
+            self.destination = self._marks().get(action.target, self.pickup.positions[0])
             self.destination_quat = self.pickup.orientations[0]
             self._table_return(execution.program)
         else:
@@ -636,7 +681,7 @@ class ToteActions:
         assert self.entry is not None and self.pickup is not None
         # Continue from the existing grasp, carrying its corrections through
         # release. Do not replay pickup or install a second control task.
-        candidate = self.candidate.model_copy(update={"walk": None})
+        candidate = self.candidate.for_table()
         stages = tote_stages(
             candidate,
             self.entry,

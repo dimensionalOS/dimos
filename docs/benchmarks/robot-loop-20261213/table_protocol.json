@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "declared_before_search": "2026-12-12T19:56:09.601184+00:00",
+  "task": "Lift the small tote from the surveyed tabletop and place it 145 mm left of the nominal pickup. Release with one second of stable, hands-free support.",
+  "controller": "holosoma_global_mocap",
+  "training_seeds": [
+    672,
+    673,
+    674
+  ],
+  "heldout_seeds": [
+    890,
+    891,
+    892,
+    893,
+    894
+  ],
+  "maximum_candidates": 4,
+  "maximum_simulated_seconds_per_trial": 60,
+  "initial_joint_noise_rad": 0.003,
+  "object_xy_noise_m": 0.01,
+  "object_yaw_noise_rad": 0.035,
+  "lift_clearance_m": 0.05,
+  "lift_dwell_s": 0.5,
+  "transport_distance_m": 0.11,
+  "placement_position_tolerance_m": 0.03,
+  "placement_angle_tolerance_rad": 0.15,
+  "placement_linear_speed_m_s": 0.02,
+  "placement_angular_speed_rad_s": 0.1,
+  "release_dwell_s": 1,
+  "support_force_max_during_lift_n": 0.5,
+  "gripper_contact_force_max_after_release_n": 0.5,
+  "pelvis_height_min_m": 0.45,
+  "joint_velocity_max_rad_s": 35,
+  "acceptance": "Full physical workflow including a 110 mm minimum displacement, final position within 30 mm per axis, stable support for 1 s. Separately report support and grip interruptions at 500 Hz.",
+  "allowed_candidate_changes": [
+    "grasp/reference poses",
+    "trajectory waypoints",
+    "timing",
+    "bounded feedback",
+    "task logic",
+    "retry strategy"
+  ],
+  "fixed": [
+    "task criteria",
+    "heldout cases",
+    "physics/collision geometry",
+    "model weights",
+    "trained gains",
+    "actuator limits"
+  ],
+  "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending",
+  "destination_position": [
+    -0.47,
+    -0.065,
+    0.7292244939437265
+  ],
+  "scope": "Synthetic survey, five manually marked views. A level table with floor, proxy tote and known 940 mm front edge. No counter, no physical rollout.",
+  "tote_scale": [
+    0.75,
+    0.6666666666666666,
+    0.75
+  ],
+  "baseline": "Pick and place parameters from DimOS 89c791e6bf. Candidate 2 is the interactive stance from 538156c0a7. Table actions omit the long walk in both modes.",
+  "selection": "Most full task passes on the three fixed development starts. Break ties by more incident-free passes at physics rate, then lower median XY error of passes, then earlier submission. At most two further candidates, no changes to world or grading. Compare frozen winner with baseline on the same five unseen starts.",
+  "variant": "holosoma_global_mocap",
+  "record_substeps": true,
+  "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately.",
+  "name": "surveyed-table-01",
+  "table_fixture": {
+    "schema_version": 1,
+    "video_sha256": "b00e8f29a95d64f396c287b4d50413473991e207083e7d7e14c5254eb5e8741e",
+    "survey_sha256": "46338e4d575126fcbb00309ea7be88194e8500fbd82d4860dddd5e93dcaa7998",
+    "table_m": [
+      2.107254195008229,
+      0.9383552620167661,
+      0.7292244939437265
+    ],
+    "rim_envelope_m": [
+      0.293716988430282,
+      0.19870943004284564,
+      0.1575791554115396
+    ],
+    "pickup_m": [
+      0.7645086349121797,
+      0.1321208418354594
+    ],
+    "yaw_rad": 0.011539418570582178,
+    "clear_interval_m": [
+      -0.15,
+      0.06
+    ],
+    "review": "Synthetic tabletop. Checked empty front aisle and outer strip to left. Use small rim proxy. Remaining room, extra objects, under-table geometry and material properties not reconstructed.",
+    "scale_sensitivity": 0.01181268202913755,
+    "landmark_sensitivity_m": 0.007402166086636704,
+    "fit_error_m": 0.0025783827055132183
+  }
+}

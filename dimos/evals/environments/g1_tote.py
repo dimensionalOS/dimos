@@ -42,6 +42,7 @@ from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.simulation.scenes.kitchen_living.room import ORIGINAL_TOTE_SCALE, ToteScale
+from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, TableFixture
 
 PROTOCOL_PATH = Path(__file__).parents[1] / "suites" / "g1_tote_protocol.json"
 DESTINATION_OFFSET = (0.0, 0.16, 0.0)
@@ -51,6 +52,25 @@ OBJECT_BODY = "/apartment/tote_sand"
 
 def protocol(path: Path = PROTOCOL_PATH) -> dict[str, Any]:
     return dict(json.loads(path.read_text()))
+
+
+def table_fixture(settings: dict[str, Any]) -> TableFixture | None:
+    """Reject an apartment route or an unreviewed surface before creating a plant."""
+    if "table_fixture" not in settings:
+        return None
+    layout = TableFixture.model_validate(settings["table_fixture"])
+    destination = np.asarray(settings.get("destination_position", []), dtype=float)
+    low, high = layout.clear_interval_m
+    if (
+        destination.shape != (3,)
+        or not np.isfinite(destination).all()
+        or abs(destination[0] - PICKUP_XY[0]) > 1e-6
+        or not low <= destination[1] - PICKUP_XY[1] <= high
+        or abs(destination[2] - layout.table_m[2]) > 1e-6
+        or "gait" in settings
+    ):
+        raise ValueError("Declare a placement on the surveyed table within the reviewed strip")
+    return layout
 
 
 def tote_limits(
@@ -90,6 +110,7 @@ class ToteRun(RunningEnvironment):
     plant: G1Plant
     store: SqliteStore
     settings: ToteConfig
+    task: dict[str, Any]
 
 
 class ToteEnvironment(Environment):
@@ -102,16 +123,22 @@ class ToteEnvironment(Environment):
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> ToteRun:
         if modules or requires_mcp:
             raise ValueError("Tote trials do not expose live modules or MCP")
-        declared_scale = tuple(
-            protocol(self.config.protocol_path).get("tote_scale", ORIGINAL_TOTE_SCALE)
-        )
+        task = protocol(self.config.protocol_path)
+        fixture = table_fixture(task)
+        declared_scale = tuple(task.get("tote_scale", ORIGINAL_TOTE_SCALE))
         if self.config.tote_scale != declared_scale:
             raise ValueError(
                 "Tote geometry differs from the protocol; declare a new geometry experiment"
             )
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-tote-", dir=self.config.output_root))
-        plant = apartment_plant(self._resources, tote_scale=self.config.tote_scale)
+        fixture_path = None
+        if fixture is not None:
+            fixture_path = directory / "fixture.json"
+            fixture_path.write_text(fixture.model_dump_json(indent=2))
+        plant = apartment_plant(
+            self._resources, tote_scale=self.config.tote_scale, table_fixture=fixture_path
+        )
         model_path = directory / "plant.mjb"
         model_hash = save_model_snapshot(
             plant.backend.model, model_path, self.config.output_root / "models"
@@ -128,18 +155,22 @@ class ToteEnvironment(Environment):
                     "schema_version": 1,
                     "track": "isolated world-target coordinator and Dex1Sim execution; not live workers, UI, perception or real robot",
                     "composition": "unitree-g1-sonic-wbc",
-                    "scene": "kitchen_living",
+                    "scene": "kitchen_living"
+                    if fixture is None
+                    else "kitchen_living/table_fixture",
                     "plant": "model15",
                     "scene_sha256": plant.scene_sha256,
                     "plant_sha256": model_hash,
-                    "protocol": protocol(self.config.protocol_path),
+                    "protocol": task,
                     "protocol_sha256": sha256(self.config.protocol_path),
                     "config": self.config.model_dump(mode="json"),
                     "root_measurement_source": "simulator_truth",
                     "object_measurement_source": "simulator_truth: initial task pose and continuous object/contact feedback",
                     "recording_stream": "tote",
                     "physical_observations_stream": "tote_physics",
-                    "destination_offset": DESTINATION_OFFSET,
+                    "destination_offset": None
+                    if "destination_position" in task
+                    else DESTINATION_OFFSET,
                     "initial_root_position": INITIAL_ROOT_POSITION,
                     "initial_root_heading_rad": float(np.pi),
                     "gripper_control": "rate-limited Dex1Sim.write through sim2 world actions; not operator button validation",
@@ -167,6 +198,7 @@ class ToteEnvironment(Environment):
             plant=plant,
             store=store,
             settings=self.config,
+            task=task,
         )
 
 

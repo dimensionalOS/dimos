@@ -25,6 +25,7 @@ from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT, ToteExecution
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.table import TableFixture
 from dimos.spec.actions import Action
 
 BODY = "/apartment/tote_sand"
@@ -270,3 +271,33 @@ def test_second_table_mark_shares_reach_with_torso_and_measures_target() -> None
         atol=0.001,
     )
     np.testing.assert_allclose(place.target.positions[:2, 1] - lift.target.positions[:2, 1], -0.145)
+
+
+def test_measured_table_limits_destinations_and_uses_actual_height() -> None:
+    fixture = TableFixture(
+        video_sha256="0" * 64,
+        survey_sha256="a" * 64,
+        table_m=(2, 0.94, 0.736),
+        rim_envelope_m=(0.296, 0.204, 0.149),
+        pickup_m=(0.71, 0.13),
+        yaw_rad=0,
+        clear_interval_m=(-0.08, 0.04),
+        review="Clear outer strip only",
+        scale_sensitivity=0.01,
+        landmark_sensitivity_m=0.002,
+        fit_error_m=0.002,
+    )
+    actions = ToteActions()
+    root, quat = np.array([0.0, 0.0, 0.77]), np.array([1.0, 0.0, 0.0, 0.0])
+    actions.observe(scene(height=0.736).model_copy(update={"table_fixture": fixture}), 1, 100)
+    ctx = actions.context(1, root, quat, None)
+    assert ctx.resolve(Action(verb="pick", target="tote_sand"), ctx.revision)
+    assert actions.fresh(1).observation.clearance == pytest.approx(0)
+    assert not any(o.target in {"counter", "table_left"} for o in ctx.offers)
+    goal = next(o for o in ctx.offers if o.target == "table_center")
+    assert goal.position == pytest.approx((-0.47, 0.08, 0.736))
+    with pytest.raises(ValueError, match="unavailable"):
+        ctx.resolve(Action(verb="carry", target="counter"), ctx.revision)
+    actions.observe(scene(stamp=100.02), 1.02, 100.02)
+    with pytest.raises(ValueError, match="workspace changed"):
+        actions.fresh(1.02)

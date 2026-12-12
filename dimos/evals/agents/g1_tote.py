@@ -54,6 +54,7 @@ from dimos.evals.environments.g1_tote import (
     ToteRun,
     protocol,
     recorded_walk_diagnostics,
+    table_fixture,
     tote_limits,
 )
 from dimos.evals.environments.g1_tracking import sha256
@@ -193,8 +194,12 @@ class ToteSubject(EvalSubject):
         if not isinstance(environment, ToteEnvironment) or self.config.modules:
             raise ValueError("ToteSubject requires isolated ToteEnvironment without modules")
         with open_tote_candidate(self.config.candidate) as artifact:
-            if artifact.candidate.walk is not None:
-                settings = protocol(environment.config.protocol_path)
+            settings = protocol(environment.config.protocol_path)
+            if table_fixture(settings) is not None:
+                if self.config.reference_segment is not None:
+                    raise ValueError("A measured table requires a fresh pickup")
+                artifact.candidate.for_table()
+            elif artifact.candidate.walk is not None:
                 if (
                     self.config.reference_segment is not None
                     or environment.config.tote_scale != (0.75, 2 / 3, 0.75)
@@ -223,7 +228,7 @@ class ToteSubject(EvalSubject):
             metrics = self._trial(
                 env, artifact.candidate, resources, wall_clock, deadline, artifact.model_directory
             )
-        if artifact.candidate.walk is not None:
+        if artifact.candidate.walk is not None and "table_fixture" not in env.task:
             metrics["walking_motion"] = recorded_walk_diagnostics(env.store)
         env.artifacts["metrics"].write_text(json.dumps(metrics, indent=2) + "\n")
         result = TrajectoryBuilder(inputs, name="ToteSubject")
@@ -241,7 +246,10 @@ class ToteSubject(EvalSubject):
         deadline: float,
         model_directory: Path,
     ) -> dict[str, Any]:
-        p = protocol(env.settings.protocol_path)
+        p = env.task
+        fixture = table_fixture(p)
+        if fixture is not None:
+            candidate = candidate.for_table()
         plant = env.plant
         backend = plant.backend
         model, data = backend.model, backend.data
@@ -311,7 +319,9 @@ class ToteSubject(EvalSubject):
             -p["object_xy_noise_m"], p["object_xy_noise_m"], 2
         )
         data.qpos[address + 3 : address + 7] = Rotation.from_euler(
-            "z", rng.uniform(-p["object_yaw_noise_rad"], p["object_yaw_noise_rad"])
+            "z",
+            (fixture.yaw_rad if fixture else 0.0)
+            + rng.uniform(-p["object_yaw_noise_rad"], p["object_yaw_noise_rad"]),
         ).as_quat(scalar_first=True)
         data.qvel[:] = 0
         if recorded_start is not None:

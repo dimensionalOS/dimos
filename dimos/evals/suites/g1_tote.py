@@ -14,21 +14,41 @@
 
 """Frozen empty-tote task; reserve heldout tags until candidate selection ends."""
 
-from dimos.evals.environments.g1_tote import ToteEnvironment, grade_tote_workflow, protocol
-from dimos.evals.types import EvalCase
+from pathlib import Path
 
-SUITE = [
-    EvalCase(
-        id=f"tote_{split}_seed_{seed}",
-        inputs="Grasp the empty tote, lift its entire collision surface clear of the table, carry at least 15 cm, place at the declared destination and release into a stable final state.",
-        environment=ToteEnvironment(seed=seed),
-        grade=grade_tote_workflow,
-        tags=frozenset({"g1", "tote", split, f"seed_{seed}"}),
-        timeout_s=120,
-    )
-    for split, seeds in (
-        ("dev", protocol()["training_seeds"]),
-        ("heldout", protocol()["heldout_seeds"]),
-    )
-    for seed in seeds
-]
+from dimos.evals.environments.g1_tote import (
+    PROTOCOL_PATH,
+    ToteEnvironment,
+    grade_tote_workflow,
+    protocol,
+    table_fixture,
+)
+from dimos.evals.types import EvalCase
+from dimos.simulation.scenes.kitchen_living.room import ORIGINAL_TOTE_SCALE
+
+
+def table_cases(path: Path = PROTOCOL_PATH) -> list[EvalCase]:
+    """Build the same tabletop suite for a versioned, surveyed work area."""
+    settings = protocol(path)
+    measured = table_fixture(settings) is not None
+    scale = settings.get("tote_scale", ORIGINAL_TOTE_SCALE)
+    return [
+        EvalCase(
+            id=f"tote_{split}_seed_{seed}",
+            inputs=settings["task"]
+            if measured
+            else "Grasp the empty tote, lift its entire collision surface clear of the table, carry at least 15 cm, place at the declared destination and release into a stable final state.",
+            environment=ToteEnvironment(seed=seed, protocol_path=path, tote_scale=scale),
+            grade=grade_tote_workflow,
+            tags=frozenset({"g1", "tote", split, f"seed_{seed}"}),
+            timeout_s=120,
+        )
+        for split, seeds in (
+            ("dev", settings["training_seeds"]),
+            ("heldout", settings["heldout_seeds"]),
+        )
+        for seed in seeds
+    ]
+
+
+SUITE = table_cases()

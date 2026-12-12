@@ -153,6 +153,12 @@ class ToteCandidate(BaseModel):
     walk: ToteWalk | None = None
     feedback: ToteFeedback | None = None
 
+    def for_table(self) -> Self:
+        """Use this artifact for a local transfer without its route to the counter."""
+        if self.transport is not None or self.feedback is None:
+            raise ValueError("A local table transfer requires feedback and no waypoint transport")
+        return self.model_copy(update={"walk": None})
+
     @model_validator(mode="after")
     def bounded_translations(self) -> Self:
         if np.linalg.norm(self.torso_shift) > 0.3 or np.linalg.norm(self.lift_shift) > 0.3:

@@ -17,6 +17,7 @@
 from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
+from pathlib import Path
 from typing import Any, Literal
 
 import mujoco
@@ -263,6 +264,7 @@ def apartment_plant(
     contact_rate_hz: float = 0.0,
     policy: Literal["holosoma_local", "humanoid_gpt"] = "holosoma_local",
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE,
+    table_fixture: Path | None = None,
 ) -> G1Plant:
     """Compose declared hardware, including Dex/camera masses, without workers.
 
@@ -281,6 +283,8 @@ def apartment_plant(
             )
             if issubclass(atom.module, KitchenLiving):
                 overrides["tote_scale"] = tote_scale
+                if table_fixture is not None:
+                    overrides.update(main_spawn="tote_approach", table_fixture=table_fixture)
             part = atom.module(**{**atom.kwargs, **overrides})
             resources.callback(part.stop)
             parts.append(part)
