@@ -10,10 +10,11 @@ Its implementation lives in
 `dimos/experimental/world_belief/` while the shared detector,
 embedding, and 3D object primitives remain in their standard packages.
 
-Run the hardware blueprint:
+Install the `yolo` extra for WorldBelief's text prompts, then run the hardware blueprint.
 
 ```bash
-dimos run xarm6-worldbelief --controlcoordinator.addresses '{"arm": "<ROBOT_IP>"}'
+uv sync --extra yolo --inexact
+dimos run xarm6-worldbelief --xarmconnection.ip <ROBOT_IP>
 ```
 
 Then request a scan or recall from another terminal:

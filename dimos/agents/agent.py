@@ -30,7 +30,7 @@ warnings.filterwarnings("ignore", category=LangChainPendingDeprecationWarning)
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.base import BaseMessage
-from langchain_core.tools import StructuredTool
+from langchain_core.tools import StructuredTool, ToolException
 from langgraph.graph.state import CompiledStateGraph
 from reactivex.disposable import Disposable
 import requests
@@ -40,6 +40,7 @@ from dimos.agents.llm_trace import tracing_http_client
 from dimos.agents.mcp import tool_stream
 from dimos.agents.mcp.arguments import require_tool_arguments
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
+from dimos.agents.mcp.mcp_adapter import McpError, checked_tool_content, tool_content_text
 from dimos.agents.mcp.spec import McpServerSpec
 from dimos.agents.system_prompt import SYSTEM_PROMPT
 from dimos.agents.utils import pretty_print_langchain_message
@@ -99,7 +100,7 @@ class AgentConfig(ModuleConfig):
     trace_dir: Path | None = None
 
 
-class Agent(BaseAgent):
+class Agent(BaseAgent[HumanMessage, AIMessage]):
     config: AgentConfig
 
     # Injected when the blueprint has an McpServer.
@@ -113,6 +114,7 @@ class Agent(BaseAgent):
     _history: list[BaseMessage]
     _thread: Thread
     _stop_event: Event
+    _artifacts: list[BaseMessage]
     _http_client: requests.Session
     _seq_ids: SequentialIds
     _tool_stream_cleanup: Callable[[], None] | None
@@ -131,7 +133,11 @@ class Agent(BaseAgent):
             daemon=True,
         )
         self._stop_event = Event()
+        self._artifacts = []  # images the tools of the turn in progress returned
         self._http_client = requests.Session()
+        # Reduce errors caused by POST requests failing as the server closes
+        # a keep-alive connection by never reusing the connection.
+        self._http_client.headers["Connection"] = "close"
         self._seq_ids = SequentialIds()
         self._tool_stream_cleanup = None
         self._mcp_url: str | None = None
@@ -168,9 +174,9 @@ class Agent(BaseAgent):
         result: dict[str, Any] = data.get("result")
         return result
 
-    def _mcp_tool_call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def _mcp_tool_call(self, name: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
         progress_token = str(uuid.uuid4())
-        return self._mcp_request(
+        result = self._mcp_request(
             "tools/call",
             {
                 "name": name,
@@ -178,6 +184,7 @@ class Agent(BaseAgent):
                 "_meta": {"progressToken": progress_token},
             },
         )
+        return checked_tool_content(name, result)
 
     def _on_tool_stream_message(self, msg: dict[str, Any]) -> None:
         method = msg.get("method")
@@ -231,10 +238,11 @@ class Agent(BaseAgent):
         input_schema = mcp_tool.get("inputSchema", {"type": "object", "properties": {}})
 
         def call_tool(**kwargs: Any) -> str:
-            result = self._mcp_tool_call(name, kwargs)
-            content = result.get("content", [])
-            parts = [c.get("text", "") for c in content if c.get("type") == "text"]
-            text = "\n".join(parts)
+            try:
+                content = self._mcp_tool_call(name, kwargs)
+            except McpError as exc:
+                raise ToolException(str(exc)) from exc
+            text = tool_content_text(content)
 
             # Images need to be added to the history separately because they
             # cannot be included in the tool response for OpenAI models and
@@ -252,6 +260,7 @@ class Agent(BaseAgent):
             description=description,
             func=call_tool,
             args_schema=input_schema,
+            handle_tool_error=True,
         )
 
     @rpc
@@ -271,7 +280,8 @@ class Agent(BaseAgent):
         self._tool_stream_cleanup = tool_stream.subscribe(self._on_tool_stream_message)
 
     @rpc
-    def on_system_modules(self, _modules: list[RPCClient]) -> None:
+    def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
+        # McpServer must finish collecting skills before we fetch and bind its tools.
         if self._server_url() is None:
             logger.info("No MCP server; the agent runs without tools.")
             self._agent_tools = []
@@ -338,6 +348,21 @@ class Agent(BaseAgent):
         self._message_queue.put(message)
 
     @rpc
+    def infer(self, x: HumanMessage) -> AIMessage:
+        """Run one turn on x, under the lock the message loop takes, and return its answer."""
+        with self._lock:
+            if self._state_graph is None or self._stop_event.is_set():
+                raise RuntimeError("Agent is not running; it starts with the blueprint")
+            turn = self._process_message(self._state_graph, x)
+            if self._stop_event.is_set():
+                raise RuntimeError("Agent stopped before it answered")
+        answers = [m for m in turn if isinstance(m, AIMessage)]
+        failed = [m for m in answers if TURN_FAILED_KEY in m.additional_kwargs]
+        if failed or not answers:
+            raise RuntimeError(str(failed[0].text) if failed else "The turn produced no answer")
+        return answers[-1]
+
+    @rpc
     def dispatch_continuation(
         self, continuation: dict[str, Any], continuation_context: dict[str, Any]
     ) -> None:
@@ -382,10 +407,7 @@ class Agent(BaseAgent):
                     tool_args[key] = continuation_context[context_key]
 
         try:
-            result = self._mcp_tool_call(tool_name, tool_args)
-            content = result.get("content", [])
-            parts = [c.get("text", "") for c in content if c.get("type") == "text"]
-            text = "\n".join(parts)
+            text = tool_content_text(self._mcp_tool_call(tool_name, tool_args))
         except Exception as e:
             self._message_queue.put(
                 HumanMessage(f"Continuation '{tool_name}' failed with error: {e}")
@@ -414,8 +436,22 @@ class Agent(BaseAgent):
 
     def _process_message(
         self, state_graph: CompiledStateGraph[Any, Any, Any, Any], message: BaseMessage
-    ) -> None:
+    ) -> list[BaseMessage]:
+        """Run one turn on message and return every message the turn added to the history."""
         self.agent_idle.publish(False)
+        turn_start = len(self._history)
+        self._call_model(state_graph, message)
+        # The model sees an image a tool returned as the next message, before the turn ends.
+        while self._artifacts and not self._stop_event.is_set():
+            self._call_model(state_graph, self._artifacts.pop(0))
+        self._artifacts.clear()  # images left unseen when the agent stopped mid-turn
+        if self._message_queue.empty():
+            self.agent_idle.publish(True)
+        return self._history[turn_start:]
+
+    def _call_model(
+        self, state_graph: CompiledStateGraph[Any, Any, Any, Any], message: BaseMessage
+    ) -> None:
         turn_start = len(self._history)
         self._record(message)
 
@@ -450,9 +486,6 @@ class Agent(BaseAgent):
                 )
             )
 
-        if self._message_queue.empty():
-            self.agent_idle.publish(True)
-
     def _record(self, message: BaseMessage) -> None:
         self._history.append(message)
         pretty_print_langchain_message(message)
@@ -472,7 +505,7 @@ def _unanswered_tool_calls(messages: list[BaseMessage]) -> Iterator[str]:
 
 def _append_image_to_history(agent: Agent, func_name: str, uuid_: str, result: Any) -> None:
     # Tagged with its tool, or chat UIs would show this user turn as typed input.
-    agent.add_message(
+    agent._artifacts.append(
         HumanMessage(
             content=[
                 {

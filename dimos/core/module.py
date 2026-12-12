@@ -99,6 +99,14 @@ class PeekNotFound:
         return "<PeekNotFound>"
 
 
+def _run_loop(loop: asyncio.AbstractEventLoop) -> None:
+    try:
+        loop.run_forever()
+    finally:
+        # A stopped loop that is never closed warns (ResourceWarning) when it is collected.
+        loop.close()
+
+
 def get_loop() -> tuple[asyncio.AbstractEventLoop, threading.Thread | None]:
     try:
         running_loop = asyncio.get_running_loop()
@@ -108,7 +116,7 @@ def get_loop() -> tuple[asyncio.AbstractEventLoop, threading.Thread | None]:
         asyncio.set_event_loop(loop)
         loop.set_task_factory(_logging_task_factory)
 
-        thr = threading.Thread(target=loop.run_forever, daemon=True)
+        thr = threading.Thread(target=_run_loop, args=(loop,), daemon=True)
         thr.start()
         return loop, thr
 
@@ -186,6 +194,7 @@ class ModuleBase(Configurable, CompositeResource):
             self.rpc.serve_module_rpc(
                 self,
                 name=self.config.rpc_name or self.config.instance_name,
+                skip=self.rpcs_served_by_process,
             )
         except ValueError:
             ...
@@ -196,11 +205,19 @@ class ModuleBase(Configurable, CompositeResource):
         return self.__name__.lower()  # type: ignore[attr-defined,no-any-return]
 
     @property
+    def namespace(self) -> str:
+        """The ``Blueprint.namespace`` levels in the instance name: ``fleet/robot0`` for ``fleet/robot0/odom``."""
+        return (self.config.instance_name or "").rpartition("/")[0]
+
+    @property
+    def frame_id_prefix(self) -> str:
+        """The namespace, then the config's own frame_id_prefix: ``robot0/custom``."""
+        return "/".join(part for part in (self.namespace, self.config.frame_id_prefix) if part)
+
+    @property
     def frame_id(self) -> str:
         base = self.config.frame_id or self.__class__.__name__
-        if self.config.frame_id_prefix:
-            return f"{self.config.frame_id_prefix}/{base}"
-        return base
+        return f"{self.frame_id_prefix}/{base}" if self.frame_id_prefix else base
 
     @rpc
     def build(self) -> None:
@@ -327,6 +344,11 @@ class ModuleBase(Configurable, CompositeResource):
 
     def _create_tfbuffer(self, port: Any) -> TF:
         return TF(port)
+
+    @property
+    def rpcs_served_by_process(self) -> frozenset[str]:
+        """Rpcs this module's own process serves at its address, so Python must not."""
+        return frozenset()
 
     @classproperty
     def rpcs(self) -> dict[str, Callable[..., Any]]:
