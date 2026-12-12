@@ -101,5 +101,5 @@ def cameracalibrate(
     )
     if out is not None:
         typer.echo(f"Wrote camera info YAML to {out}")
-    if preview_out is not None:
-        typer.echo(f"Wrote preview overlay PNG to {preview_out}")
+    if "preview_path" in result:
+        typer.echo(f"Wrote preview overlay PNG to {result['preview_path']}")
