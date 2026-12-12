@@ -124,6 +124,20 @@ def test_the_stop_rpc_runs_the_rust_stop_and_replies(counter: Counter, stop_mark
     assert stop_marker.read_text() == "stopped at 3"
 
 
+def test_an_exited_counter_rejects_calls_before_watchdog_cleanup(counter: Counter) -> None:
+    watchdog = counter._watchdog
+    assert watchdog is not None
+    # The child has exited, but the watchdog has not closed the Python wrapper yet.
+    with patch.object(counter, "stop") as cleanup:
+        counter.rpc.call_sync("counter/stop", ((), {}))
+        watchdog.join(timeout=counter.config.shutdown_timeout)
+        cleanup.assert_called_once_with()
+    with patch.object(counter.rpc, "call_sync", return_value=(None, None)) as dispatch:
+        with pytest.raises(RuntimeError, match="stopped"):
+            counter.add(1)
+        dispatch.assert_not_called()
+
+
 def test_a_stopped_counter_rejects_native_calls(counter: Counter) -> None:
     counter.stop()
     with pytest.raises(RuntimeError, match="stopped"):

@@ -284,7 +284,10 @@ def _require_native_open(
 
     @functools.wraps(fn)
     def checked(self: NativeModule, /, *args: P.args, **kwargs: P.kwargs) -> R:
-        if self._module_closed and self._serves_rpcs:
+        # The watchdog observes exit before draining the readers and closing the wrapper.
+        proc = self._process
+        exited = self._registered and (proc is None or proc.returncode is not None)
+        if exited or (self._module_closed and self._serves_rpcs):
             raise RuntimeError(f"[{self._module_label}] the module has stopped")
         return fn(self, *args, **kwargs)
 
