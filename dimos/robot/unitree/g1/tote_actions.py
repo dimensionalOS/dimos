@@ -198,6 +198,21 @@ class Measurement:
                 return f"Path blocked by {body.name.replace('_', ' ')}"
         return None
 
+    def resting_on_counter(self) -> bool:
+        """Local withdrawal only. A tote at rest can still miss the delivery goal."""
+        obs = self.observation
+        position = np.asarray(obs.object_position)
+        # Keep the entire footprint inside the clear patch of the right-hand
+        # counter, away from the sink and jars. Do not reuse the delivery test
+        # for this decision, or use these bounds to declare a delivery.
+        return bool(
+            self.table_fixture is None
+            and np.all(np.abs(position - TASK_COUNTER) <= (0.08, 0.06, 0.012))
+            and obs.support_force >= 6.0
+            and self.released_at(position, COUNTER_QUAT, hands_clear=False)
+            and not self.blocked(position, position)
+        )
+
     def released_at(
         self, goal: FloatArray, orientation: FloatArray, *, hands_clear: bool = True
     ) -> bool:
@@ -379,6 +394,7 @@ class ToteActions:
         self.station: Station | None = None
         self.destination = TASK_COUNTER
         self.destination_quat = COUNTER_QUAT
+        self._resting_since: float | None = None
         self._released_since: float | None = None
         self._last_sample: float | None = None
 
@@ -406,13 +422,18 @@ class ToteActions:
                     raise ValueError("Apartment spawn changed during execution")
         except ValueError as exc:
             self.problem = str(exc)
-            self._released_since = None
+            self._resting_since = self._released_since = None
             return
         self.latest, self.last_capture, self.problem = measurement, capture, None
         # A dropped sample cannot extend the measured release dwell.
         if self._last_sample is None or capture - self._last_sample > 0.04 + 1e-6:
-            self._released_since = None
+            self._resting_since = self._released_since = None
         self._last_sample = capture
+        if self.state == "interrupted" and measurement.resting_on_counter():
+            if self._resting_since is None:
+                self._resting_since = capture
+        else:
+            self._resting_since = None
         if (
             self.execution
             and self.execution.running
@@ -423,6 +444,11 @@ class ToteActions:
                 self._released_since = capture
         else:
             self._released_since = None
+
+    def _counter_recovery(self) -> str | None:
+        if self._resting_since is None or self.last_capture - self._resting_since < 0.5:
+            return "Wait for steady support on the clear counter"
+        return None
 
     def fresh(self, now: float) -> Measurement:
         if self.problem or self.latest is None:
@@ -497,7 +523,9 @@ class ToteActions:
             )
             pickup_reason = approach_reason or station.alignment(robot, rotation)
             back_reason = retreat.admission(robot, rotation, obj, releasing=releasing)
-            if not obj.released_at(TASK_COUNTER, COUNTER_QUAT, hands_clear=not releasing):
+            if self.state == "interrupted":
+                back_reason = back_reason or self._counter_recovery()
+            elif not obj.released_at(TASK_COUNTER, COUNTER_QUAT):
                 back_reason = back_reason or "Need a stable, released tote at the counter"
             left, right = obs.finger_forces
             detail = f"Grip L {left:.1f} N · R {right:.1f} N · Support {obs.support_force:.1f} N"
@@ -598,10 +626,16 @@ class ToteActions:
                     "Kitchen counter",
                     retreat.root,
                     ("interrupted",),
-                    "delivered",
+                    "retreated",
                     back_reason,
                 ),
             )
+            # When all options are blocked, explain the one closest to the
+            # operator. A suspended load at the counter is not a table error.
+            if robot is not None and np.linalg.norm(robot[:2] - retreat.root[:2]) < np.linalg.norm(
+                robot[:2] - station.root[:2]
+            ):
+                recovery = recovery[::-1]
         offers = (
             offer(
                 "pick", TOTE, "Pick up", "Sand tote", position, ("ready",), "lifted", pickup_reason
@@ -694,7 +728,10 @@ class ToteActions:
         self.station = station
         start = measurement.frame.world(previous)
         stages = station.move(start, neutral, linear, angular)
-        if action.verb == "recover" and measurement.robot_force > 0.5:
+        if action.verb == "recover" and station.counter:
+            if reason := self._counter_recovery():
+                raise ValueError(reason)
+        if action.verb == "recover" and (station.counter or measurement.robot_force > 0.5):
             if measurement.observation.support_force < 6:
                 raise ValueError("A suspended tote cannot be released")
             previous_target = KeypointPoses(
@@ -811,16 +848,18 @@ class ToteActions:
                 hand_error = np.max(
                     np.linalg.norm(pose.positions[4:6] - goal.positions[:2], axis=1)
                 )
+                if self.station.counter and current.action.verb == "recover":
+                    if not self.latest.resting_on_counter():
+                        blocked = blocked or "Counter support changed during withdrawal"
                 if hand_error > 0.11:
                     blocked = blocked or f"Hands {hand_error * 100:.0f} cm from rest"
                 if blocked:
                     self.finish("failed", blocked, "interrupted")
                 else:
-                    self.finish(
-                        "succeeded",
-                        "Stance and hand clearance verified",
-                        "delivered" if self.station.counter else "ready",
-                    )
+                    state = "ready"
+                    if self.station.counter:
+                        state = "retreated" if current.action.verb == "recover" else "delivered"
+                    self.finish("succeeded", "Stance and hand clearance verified", state)
                 return
             if self._released_since is None or self.last_capture - self._released_since < 1.0:
                 self.finish(

@@ -374,3 +374,75 @@ def test_a_moved_object_can_block_an_existing_choice_even_with_the_same_revision
             ctx.resolve(target, revision)
         if other:
             ctx.resolve(Action(verb="place", target="table_l80"), revision)
+
+
+def at_counter(
+    stamp: float, *, x: float = -0.849, support: float = 8.3, grip: float = 0.0
+) -> KitchenObject:
+    obj = scene(stamp, support=support, grip=grip, height=0.913)
+    pose = (x, 2.547, 0.913, *Rotation.from_euler("z", -np.pi / 2).as_quat())
+    return obj.model_copy(update={"snapshot": obj.snapshot.model_copy(update={"pose": pose})})
+
+
+def test_retreat_after_a_slip_needs_continuous_support_and_never_awards_a_delivery() -> None:
+    actions = ToteActions()
+    actions.state = "interrupted"
+    root = np.array([1.021, -2.066, 0.785])
+    quat = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+    choice = Action(verb="recover", target="counter")
+
+    def record(stamp: float, **kwargs: float) -> None:
+        actions.observe(at_counter(stamp, **kwargs), stamp, stamp)
+
+    def blocked(t: float) -> str | None:
+        return next(
+            o.reason
+            for o in actions.context(t, root, quat, None).offers
+            if o.verb == "recover" and o.target == "counter"
+        )
+
+    record(1.0, support=0, grip=15)
+    ctx = actions.context(1, root, quat, None)
+    nearest = next(o for o in ctx.offers if o.verb == "recover")
+    assert nearest.target == "counter"
+    with pytest.raises(ValueError, match="release"):
+        ctx.resolve(choice, ctx.revision)
+    for i in range(35):
+        record(1.02 + i / 50, x=-0.705)
+    assert blocked(1.70)
+    for i in range(20):
+        record(2 + i / 50)
+    # A missing interval and a dip in the measured support each reset the dwell.
+    for i in range(16):
+        record(2.6 + i / 50)
+    assert blocked(2.91)
+    record(2.92, support=1.5)
+    for i in range(21):
+        record(2.94 + i / 50)
+    assert blocked(3.35)
+    for i in range(6):
+        record(3.36 + i / 50)
+    ctx = actions.context(3.47, root, quat, None)
+    assert ctx.resolve(choice, ctx.revision).produces == "retreated"
+    actions.state = "placed"
+    ctx = actions.context(3.47, root, quat, None)
+    with pytest.raises(ValueError, match="stable, released"):
+        ctx.resolve(Action(verb="step_back", target="counter"), ctx.revision)
+    actions.state = "interrupted"
+    start, neutral = standing(), standing()
+    start.positions[0], start.orientations[0] = root, quat
+    neutral.positions[:, 2] -= 0.77
+    program = actions.prepare_move(choice, start, neutral, 3.47, 0.25, 1)
+    assert program.stages[0].name == "open_grip"
+    run = ToteExecution(program, "odom", 3.47, actions.digest)
+    actions.start(choice, run)
+    run.state = "completed"
+    assert actions.station is not None
+    target = program.stages[-1].target
+    measured = standing()
+    measured.positions[0] = actions.station.root
+    measured.orientations[0] = Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True)
+    measured.positions[4:6] = target.positions[:2]
+    actions.refresh(ApartmentFrame.from_object(scene()).odom(measured))
+    assert actions.state == "retreated"
+    assert actions.current is not None and actions.current.state == "succeeded"
