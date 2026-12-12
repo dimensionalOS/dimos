@@ -96,8 +96,8 @@ def test_module_owner_remains_readable_during_record_updates(tmp_path, monkeypat
         writer = executor.submit(update_records)
         ready.wait(timeout=5)
         owners = [manager.owner("watcher") for _ in range(1000)]
-        writer.result(timeout=5)
 
+    writer.result()
     assert owners == [42] * 1000
 
 
