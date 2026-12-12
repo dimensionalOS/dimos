@@ -184,15 +184,8 @@ class LocalPlanner(Resource):
             robot_yaw = current_odom.orientation.euler[2]
             initial_yaw_error = angle_diff(first_yaw, robot_yaw)
             self._controller.reset_yaw_error(initial_yaw_error)
-            angle_in_tolerance = abs(initial_yaw_error) < self._orientation_tolerance
-            if angle_in_tolerance:
-                position_in_tolerance = (
-                    path.poses[0].position.distance(current_odom.position) < 0.01
-                )
-                if position_in_tolerance:
-                    new_state = "final_rotation"
-                else:
-                    new_state = "path_following"
+            if abs(initial_yaw_error) < self._orientation_tolerance:
+                new_state = "path_following"
 
         with self._lock:
             self._change_state(new_state)
