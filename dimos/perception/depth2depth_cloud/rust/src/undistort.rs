@@ -57,7 +57,7 @@ impl Lens {
     /// or for a distortion model this cannot undistort.
     pub fn from_info(info: &CameraInfo, scale: f64) -> Option<Self> {
         let (fx, fy) = (info.K[0], info.K[4]);
-        if !(fx > 0.0 && fy > 0.0 && fx.is_finite() && fy.is_finite()) {
+        if !(fx > 0.0 && fy > 0.0 && info.K.iter().chain(&info.D).all(|v| v.is_finite())) {
             return None;
         }
         let model = Model::from_name(&info.distortion_model)?;
@@ -189,6 +189,18 @@ mod tests {
             D: coefficients.to_vec(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn non_finite_depth_calibration_is_refused() {
+        for index in [2, 5] {
+            let mut camera = info(&[0.0; 5]);
+            camera.K[index] = f64::NAN;
+            assert!(Lens::from_info(&camera, 1.0).is_none());
+        }
+        let mut camera = info(&[0.0; 5]);
+        camera.D[0] = f64::INFINITY;
+        assert!(Lens::from_info(&camera, 1.0).is_none());
     }
 
     #[test]
