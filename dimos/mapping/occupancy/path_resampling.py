@@ -164,17 +164,7 @@ def smooth_resample_path(
         A new Path with smoothly resampled poses
     """
 
-    if len(path.poses) == 1:
-        p = path.poses[0].position
-        o = goal_pose.orientation
-        new_pose = PoseStamped(
-            frame_id=path.frame_id,
-            position=[p.x, p.y, p.z],
-            orientation=[o.x, o.y, o.z, o.w],
-        )
-        return Path(frame_id=path.frame_id, poses=[new_pose])
-
-    if len(path) < 2 or spacing <= 0:
+    if not path or (len(path) > 1 and spacing <= 0):
         return path
 
     # Extract x, y coordinates from path
@@ -187,17 +177,22 @@ def smooth_resample_path(
     xs = xs[valid_mask]
     ys = ys[valid_mask]
 
-    if len(xs) < 2:
-        return path
-
     # Calculate total path length
     dx = np.diff(xs)
     dy = np.diff(ys)
     segment_lengths = np.sqrt(dx**2 + dy**2)
     total_length = np.sum(segment_lengths)
 
-    if total_length < spacing:
-        return path
+    if len(xs) < 2 or total_length < spacing:
+        # No interpolation needed, but the planner still needs the requested heading.
+        last = path.poses[-1]
+        end = PoseStamped(
+            ts=last.ts,
+            frame_id=path.frame_id,
+            position=last.position,
+            orientation=goal_pose.orientation,
+        )
+        return path.slice(0, -1).push(end)
 
     # Upsample: create many points along the original path using linear interpolation
     # This gives us enough points for effective smoothing
