@@ -112,6 +112,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     _chunks_accepted: int
     _last_error: str | None
     _active: bool
+    _task: str
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -126,6 +127,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         self._last_error = None
         self._active = False
         self._manual_control = False
+        self._task = self.config.task
 
     @rpc
     def start(self) -> None:
@@ -225,6 +227,19 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         with self._lock:
             return self._status_locked()
 
+    @rpc
+    def set_task(self, task: str) -> RolloutStatus:
+        """Replace the language instruction for the next rollout; refused while one runs."""
+        with self._lock:
+            if self._active:
+                self._last_error = "cannot change the task while a policy rollout is active"
+            elif not task.strip():
+                self._last_error = "task must not be blank"
+            else:
+                self._task = task
+                self._last_error = None
+            return self._status_locked()
+
     def _status_locked(self) -> RolloutStatus:
         try:
             self._snapshot_observation(time.time())
@@ -234,7 +249,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         return {
             "active": self._active,
             "policy_path": self.config.policy_path,
-            "task": self.config.task,
+            "task": self._task,
             "device": self.config.device,
             "policy_ready": self._loaded_policy is not None,
             "observations_ready": observations_ready,
@@ -423,7 +438,8 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             while not self._stop_event.is_set():
                 with self._lock:
                     image, state, state_ts = self._snapshot_observation(time.time())
-                action_chunk = self._predict(loaded_policy, image, state, task=self.config.task)
+                    task = self._task
+                action_chunk = self._predict(loaded_policy, image, state, task=task)
                 expected_width = len(self.config.joint_names)
                 if action_chunk.ndim != 3 or action_chunk.shape[0] != 1:
                     raise RuntimeError(

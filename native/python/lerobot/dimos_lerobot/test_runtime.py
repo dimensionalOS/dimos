@@ -274,6 +274,29 @@ def test_policy_predicts_and_executes_one_native_joint_chunk(make_runtime: Runti
     assert module.rollout_status()["chunks_accepted"] >= 1
 
 
+def test_set_task_changes_the_instruction_of_the_next_rollout(
+    make_runtime: RuntimeFactory,
+) -> None:
+    policy = FakePolicy(_action_chunk(), n_action_steps=2)
+    module, control = make_runtime(policy)
+    _provide_observation(module)
+
+    status = module.set_task("put the cube in the bowl")
+    assert (status["task"], status["last_error"]) == ("put the cube in the bowl", None)
+
+    _preflight(module)
+    assert module.start_rollout()["active"] is True
+    wait_until(lambda: control.execute_trajectory.call_count >= 1, timeout=1.0)
+    refused = module.set_task("another task")
+    module.stop_rollout()
+
+    assert policy.batch is not None
+    assert policy.batch["task"] == "put the cube in the bowl"
+    assert refused["task"] == "put the cube in the bowl"
+    assert refused["last_error"] == "cannot change the task while a policy rollout is active"
+    assert module.set_task("  ")["last_error"] == "task must not be blank"
+
+
 def test_policy_actions_are_clipped_to_checkpoint_range(make_runtime: RuntimeFactory) -> None:
     actions = np.zeros((3, len(JOINTS)), dtype=np.float32)
     actions[:, -1] = 1.016
