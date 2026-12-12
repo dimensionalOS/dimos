@@ -49,8 +49,15 @@ def seeds_of(text: str) -> tuple[int, ...]:
     """Seeds from a list like 1,3,5-8."""
     seeds: list[int] = []
     for part in text.split(","):
-        lo, _, hi = part.strip().partition("-")
-        seeds.extend(range(int(lo), int(hi or lo) + 1))
+        lo, sep, hi = part.strip().partition("-")
+        try:
+            start = int(lo)
+            end = int(hi) if sep else start
+        except ValueError as exc:
+            raise typer.BadParameter("expected seeds like 1,3,5-8", param_hint="--seeds") from exc
+        if end < start:
+            raise typer.BadParameter(f"descending seed range {part!r}", param_hint="--seeds")
+        seeds.extend(range(start, end + 1))
     return tuple(dict.fromkeys(seeds))
 
 
