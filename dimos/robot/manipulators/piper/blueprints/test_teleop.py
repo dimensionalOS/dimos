@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import runpy
 from typing import Any, cast, get_type_hints
 
 import pytest
@@ -22,11 +23,13 @@ from dimos.control.contract.limits import limits
 from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint
+from dimos.robot.manipulators.piper.blueprints import basic, teleop
 from dimos.robot.manipulators.piper.blueprints.teleop import (
     coordinator_teleop_piper,
     keyboard_teleop_piper,
 )
 from dimos.robot.manipulators.piper.connection import PiperConnection
+from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
 
 
 def _coordinator_tasks(blueprint: Blueprint) -> list[TaskConfig]:
@@ -78,3 +81,20 @@ def test_trajectory_accepts_gripper_and_gripper_has_dedicated_task(
 
     assert "arm/gripper" in trajectory.joint_names
     assert (gripper.name, gripper.joint_names) == ("arm_gripper", ["arm/gripper"])
+
+
+@pytest.mark.parametrize("name", ["piper_teleop", "coordinator_cartesian_ik_piper"])
+def test_simulation_uses_the_piper_scene_without_can(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(basic, "SIMULATED", True)
+    monkeypatch.setattr(basic, "PIPER_SIM_PATH", "piper/scene.xml")
+    assert teleop.__file__ is not None
+    blueprint = runpy.run_path(teleop.__file__, run_name=teleop.__name__)[name].solidify()
+    (arm,) = [
+        atom for atom in blueprint.active_blueprints if issubclass(atom.module, ConnectionModule)
+    ]
+    assert arm.module is MujocoArmConnection
+    assert blueprint.remapping_map[(arm.name, "position_command")] == "arm_position_command"
+    assert blueprint.remapping_map[("ControlCoordinator", "arm_joint_state")] == "joint_state"
+    BlueprintConfigParser(blueprint).parse(environ={})

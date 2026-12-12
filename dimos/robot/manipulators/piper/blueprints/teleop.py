@@ -196,20 +196,19 @@ coordinator_teleop_piper = autoconnect(
     piper_arm(simulated=SIMULATED),
 ).remappings(piper_remaps(PiperWebXRCoordinator))
 
-# On the Piper at CAN port can0, unless given another (--piperconnection.can-port).
+# Outside simulation, keep the Cartesian coordinator's default CAN port.
 coordinator_cartesian_ik_piper = autoconnect(
     PiperPoseCoordinator.blueprint(
         instance_name="ControlCoordinator",
         connections=[piper_declaration()],
         tasks=[_cartesian_ik_task()],
     ),
-    PiperConnection.blueprint(gripper=True, can_port="can0"),
-).remappings(
-    [
-        (PiperConnection, "position_command", "arm_position_command"),
-        *piper_remaps(PiperPoseCoordinator),
-    ]
-)
+    piper_arm(simulated=True)
+    if SIMULATED
+    else PiperConnection.blueprint(gripper=True, can_port="can0").remappings(
+        [(PiperConnection, "position_command", "arm_position_command")]
+    ),
+).remappings(piper_remaps(PiperPoseCoordinator))
 
 
 class PiperTwistCoordinator(ArmTwistCoordinator):
@@ -260,7 +259,7 @@ def _teleop() -> MetaBlueprint:
                 _gripper_task("right_gripper_command"),
             ],
         ),
-        piper_arm(simulated=False),
+        piper_arm(simulated=SIMULATED),
         UrdfManager.blueprint(model=model),
     )
 
