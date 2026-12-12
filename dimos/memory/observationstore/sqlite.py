@@ -463,6 +463,37 @@ class SqliteObservationStore(ObservationStore[T]):
             n = min(n, q.limit_val)
         return n
 
+    def first_ts(self) -> float | None:
+        with self._lock:
+            row = self._conn.execute(f'SELECT MIN(ts) FROM "{self._name}"').fetchone()
+        return None if row is None or row[0] is None else float(row[0])
+
+    def time_bounds(self, q: StreamQuery) -> tuple[float, float] | None:
+        if (
+            q.search_vec is not None
+            or q.search_text is not None
+            or q.limit_val is not None
+            or q.offset_val
+        ):
+            return super().time_bounds(q)
+        where, params, python_filters = _compile_where(q, self._name)
+        if python_filters:
+            return super().time_bounds(q)
+        sql = f'SELECT MIN(ts), MAX(ts) FROM "{self._name}"' + where
+        with self._lock:
+            row = self._conn.execute(sql, params).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return (float(row[0]), float(row[1]))
+
+    def has_timestamp_outside(self, ts: float) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                f'SELECT EXISTS(SELECT 1 FROM "{self._name}" WHERE ts != ? LIMIT 1)',
+                (ts,),
+            ).fetchone()
+        return bool(row and row[0])
+
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[T]]:
         if not ids:
             return []
