@@ -57,6 +57,15 @@ def test_rgb_bgr_conversion(img: Image) -> None:
     assert rgb.to_bgr() == img
 
 
+@pytest.mark.parametrize("image_format", [ImageFormat.RGBA, ImageFormat.BGRA])
+def test_brightness_ignores_alpha(image_format: ImageFormat) -> None:
+    pixels = np.array([[[0, 0, 0, 255]]], dtype=np.uint8)
+    assert Image(pixels, format=image_format).brightness == 0.0
+
+    pixels[0, 0] = [30, 60, 90, 128]
+    assert Image(pixels, format=image_format).brightness == pytest.approx(60 / 255)
+
+
 def test_opencv_conversion(img: Image) -> None:
     ocv = img.to_opencv()
     decoded_img = Image.from_opencv(ocv)
