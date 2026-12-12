@@ -278,3 +278,53 @@ def test_feedback_execution_cancels_and_cannot_restart_without_a_new_program(
     assert not execution.running and not execution.corrected
     assert execution.status(15)["elapsed_s"] == pytest.approx(0.02)
     assert execution.status(15)["physical_success"] is None
+
+
+def test_withdraw_both_wrists_only_while_opening_after_counter_contact(
+    pickup: KeypointPoses,
+) -> None:
+    shift = (-0.015, 0.0, 0.06)
+    walk = ToteWalk(release_offset=shift)
+    candidate = ToteCandidate(
+        walk=walk, feedback=ToteFeedback(), release_seconds=1.4, persistent_feedback=True
+    )
+    source = np.array([[-0.47, 0.08, 0.721]])
+    destination = np.array([-0.91, 2.56, 0.9125])
+    rotation = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+    stages = tote_stages(
+        candidate,
+        pickup,
+        KeypointPoses(source, np.array([[1.0, 0, 0, 0]])),
+        destination - source[0],
+        destination_orientation=rotation,
+    )
+    place, release, retract, settle = stages[-4:]
+    assert place.object_goal is not None
+    np.testing.assert_allclose(place.object_goal.positions[0], destination)
+    assert release.object_goal is None and release.duration == 1.4
+    np.testing.assert_allclose(
+        release.target.positions - place.target.positions, np.asarray([shift, shift, (0, 0, 0)])
+    )
+    np.testing.assert_array_equal(release.target.orientations, place.target.orientations)
+    np.testing.assert_allclose(
+        retract.target.positions - place.target.positions,
+        np.array([[0, 0, 0.15], [0, 0, 0.15], [0, 0, 0]]),
+    )
+    np.testing.assert_array_equal(settle.target.positions, retract.target.positions)
+    program = ToteProgram(candidate, stages[-4:], object_position=tuple(source[0]))
+    wrists = KeypointPoses(place.target.positions[:2], place.target.orientations[:2])
+    sample = ToteObservation(0, tuple(destination), (14, 14), 0.0, 0.2, tuple(rotation))
+    program.step(0, wrists, settled=True, observation=sample)
+    assert program.step(2.6, wrists, settled=True, observation=replace(sample, time=2.6)) is None
+    assert program.phase == "place" and program.opening == 0
+    update = program.step(
+        2.7, wrists, settled=True, observation=replace(sample, time=2.7, support_force=7)
+    )
+    assert update is not None and program.opening == 1
+    np.testing.assert_array_equal(update.target.positions, release.target.positions)
+
+
+@pytest.mark.parametrize("offset", [(0, 0, 0.10), (0, 0, -0.01), (0.03, 0.03, 0.08)])
+def test_release_cannot_drag_the_tote(offset: tuple[float, float, float]) -> None:
+    with pytest.raises(ValueError, match="Withdraw"):
+        ToteWalk(release_offset=offset)

@@ -390,7 +390,12 @@ def _walking_stages(
         ("settle", 0.15, 1.5, 1.0),
     )
     for name, height, duration, opening in approach:
-        shift = np.array([0.0, 0.0, height])
+        # The place gate must confirm support before the fingers start to
+        # open. Move both wrists up together as the pads separate so that
+        # the hand bases and the inner pads can clear the lip.
+        shift = (
+            np.asarray(walk.release_offset) if name == "release" else np.array([0.0, 0.0, height])
+        )
         body = torso if name == "walk" else torso + np.array([0.0, walk.torso_advance, 0.0])
         goal = KeypointPoses(np.vstack((wrists + shift, body)), rotations)
         object_goal = (

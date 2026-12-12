@@ -78,6 +78,18 @@ class ToteWalk(BaseModel):
     # None preserves the original straight down reference.
     descent_drift_per_m: tuple[FiniteFloat, FiniteFloat] | None = None
 
+    # Task-frame wrist displacement in metres during the gripper opening
+    # interval. Zero keeps the original fixed-hand release. The subsequent
+    # retraction still ends 15 cm above the placed grasp.
+    release_offset: tuple[FiniteFloat, FiniteFloat, FiniteFloat] = (0, 0, 0)
+
+    @field_validator("release_offset")
+    @classmethod
+    def bounded_release(cls, value: tuple[float, float, float]) -> tuple[float, float, float]:
+        if not 0 <= value[2] <= 0.09 or np.linalg.norm(value[:2]) > value[2] / 2:
+            raise ValueError("Withdraw up to 9 cm while opening, with at most half that sideways")
+        return value
+
     @field_validator("descent_drift_per_m")
     @classmethod
     def bounded_drift(cls, value: tuple[float, float] | None) -> tuple[float, float] | None:
