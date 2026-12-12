@@ -14,6 +14,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -404,11 +405,13 @@ def test_constructor_only_blueprint_kwargs_are_not_treated_as_module_config() ->
     assert blueprint.blueprints[0].kwargs["resource_name"] == "camera"
 
 
-def test_discriminated_union_exposes_one_logical_nested_path() -> None:
+@pytest.mark.parametrize("source", ["cli", "override"])
+def test_discriminated_union_exposes_one_logical_nested_path(source: str) -> None:
     class DisabledConfig(BaseModel):
+        reason: str = "offline"
         backend: Literal["disabled"] = "disabled"
 
-    class EnabledConfig(BaseModel):
+    class EnabledConfig(BaseModel, extra="forbid"):
         backend: Literal["enabled"] = "enabled"
         level: int = 1
 
@@ -423,13 +426,14 @@ def test_discriminated_union_exposes_one_logical_nested_path() -> None:
     class UnionModule(Module):
         config: UnionConfig
 
-    parsed = BlueprintConfigParser(UnionModule.blueprint()).parse(
-        [
-            "--backend-config.backend",
-            "enabled",
-            "--backend-config.level",
-            "4",
-        ],
+    parser = BlueprintConfigParser(UnionModule.blueprint(backend_config=DisabledConfig()))
+    parsed = parser.parse(
+        ["--backend-config.level", "4", "--backend-config.backend", "enabled"]
+        if source == "cli"
+        else [],
+        overrides={"unionmodule": {"backend_config": {"backend": "enabled", "level": 4}}}
+        if source == "override"
+        else None,
         environ={},
     )
 
@@ -438,8 +442,11 @@ def test_discriminated_union_exposes_one_logical_nested_path() -> None:
     }
 
 
-def test_discriminated_union_leaf_override_preserves_default_backend() -> None:
-    class FirstConfig(BaseModel):
+@pytest.mark.parametrize("lower", ["default", "pin", "optional"])
+def test_discriminated_union_leaf_override_preserves_default_backend(
+    tmp_path: Path, lower: str
+) -> None:
+    class FirstConfig(BaseModel, extra="forbid"):
         backend: Literal["first"] = "first"
 
     class SecondConfig(BaseModel):
@@ -453,18 +460,38 @@ def test_discriminated_union_leaf_override_preserves_default_backend() -> None:
 
     class UnionConfig(ModuleConfig):
         backend_config: BackendConfig = Field(default_factory=SecondConfig)
+        pinned: BackendConfig = Field(default_factory=FirstConfig)
+        optional: BackendConfig | None = None
 
     class UnionModule(Module):
         config: UnionConfig
 
-    parsed = BlueprintConfigParser(UnionModule.blueprint()).parse(
-        ["--backend-config.level", "4"],
-        environ={},
-    )
-
-    assert parsed.module_kwargs("unionmodule") == {
-        "backend_config": {"backend": "second", "level": 4}
+    parser = BlueprintConfigParser(UnionModule.blueprint(pinned=SecondConfig()))
+    parsed = parser.parse(["--backend-config.level", "4"], environ={})
+    assert parsed.module_kwargs("unionmodule")["backend_config"] == {
+        "backend": "second",
+        "level": 4,
     }
+
+    field = {"default": "backend_config", "pin": "pinned", "optional": "optional"}[lower]
+    config = tmp_path / "config.json"
+    previous: dict[str, Any] = {"level": 4}
+    if lower == "optional":
+        previous["backend"] = "second"
+    config.write_text(json.dumps({"unionmodule": {field: previous}}))
+    first = {"backend": "first"}
+    if lower == "optional":
+        parsed = parser.parse(
+            config_path=config, overrides={"unionmodule": {field: first}}, environ={}
+        )
+    else:
+        parsed = parser.parse(
+            [f"--{field.replace('_', '-')}.backend", "first"], config_path=config, environ={}
+        )
+        assert parsed.file_and_cli == {"unionmodule": {field: first}}
+        hosted = parser.parse(overrides=parsed.file_and_cli, environ={})
+        assert hosted.module_kwargs("unionmodule")[field] == first
+    assert parsed.module_kwargs("unionmodule")[field] == first
 
 
 @pytest.mark.parametrize(

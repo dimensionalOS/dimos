@@ -167,6 +167,61 @@ def _member_is_cli_settable(member: Any) -> bool:
     return True
 
 
+def _model_variant(
+    info: FieldInfo, values: Mapping[str, Any], pin: Any = None
+) -> tuple[tuple[type[BaseModel], ...], str | None, Any]:
+    """Resolve a sparse discriminator without adding the pin to the hosted overrides."""
+    field = info
+    # In Optional[Annotated[A | B, Field(discriminator=...)]], the tag belongs
+    # to the inner union. Keep the outer field for its default.
+    args = get_args(info.annotation)
+    if len(args) == 2 and type(None) in args:
+        member = next(arg for arg in args if arg is not type(None))
+        if get_origin(member) is Annotated:
+            field = FieldInfo.from_annotation(member)
+    models = _base_model_types(field.annotation)
+    tag = field.discriminator
+    if not isinstance(tag, str):
+        return models, None, PydanticUndefined
+    value = values.get(tag, PydanticUndefined)
+    if value is PydanticUndefined and isinstance(pin, Mapping):
+        value = pin.get(tag, PydanticUndefined)
+    if value is PydanticUndefined:
+        default = _parse_field_default(info)
+        if isinstance(default, BaseModel):
+            value = getattr(default, tag, PydanticUndefined)
+        elif isinstance(default, Mapping):
+            value = default.get(tag, PydanticUndefined)
+    return models, tag, value
+
+
+def discard_replaced_variants(
+    model: type[BaseModel],
+    current: dict[str, Any],
+    incoming: Mapping[str, Any],
+    pins: Mapping[str, Any] | None = None,
+) -> None:
+    """Drop lower-precedence union members before applying a new source."""
+    for name, value in incoming.items():
+        previous = current.get(name)
+        info = model.model_fields.get(name)
+        if info is None or not isinstance(previous, dict) or not isinstance(value, Mapping):
+            continue
+
+        pin = plain(pins.get(name)) if pins is not None else None
+        nested, tag, old = _model_variant(info, previous, pin)
+        selected = nested[0] if len(nested) == 1 else None
+        if tag is not None:
+            if tag in value and old is not PydanticUndefined and value[tag] != old:
+                del current[name]
+                continue
+            selected = _select_discriminated_model(nested, tag, old)
+        if selected is not None:
+            discard_replaced_variants(
+                selected, previous, value, pin if isinstance(pin, Mapping) else None
+            )
+
+
 def prepare_model_input(
     model: type[BaseModel],
     values: Mapping[str, Any],
@@ -182,7 +237,7 @@ def prepare_model_input(
         raw_value = prepared.get(name)
         if not isinstance(raw_value, Mapping):
             continue
-        nested_models = _base_model_types(info.annotation)
+        nested_models, discriminator, discriminator_value = _model_variant(info, raw_value)
         if not nested_models:
             # A dataclass field has no per-field defaults to fall back on, so a
             # sparse override is completed from the field's default instance.
@@ -192,27 +247,12 @@ def prepare_model_input(
             continue
 
         selected: type[BaseModel] | None = None
-        discriminator = info.discriminator if isinstance(info.discriminator, str) else None
         nested_values = plain_mapping(raw_value)
         if discriminator is not None:
-            discriminator_value = nested_values.get(discriminator, PydanticUndefined)
-            if discriminator_value is PydanticUndefined:
-                default = _parse_field_default(info)
-                if isinstance(default, BaseModel):
-                    discriminator_value = getattr(
-                        default,
-                        discriminator,
-                        PydanticUndefined,
-                    )
-                elif isinstance(default, Mapping):
-                    discriminator_value = default.get(discriminator, PydanticUndefined)
-                if discriminator_value is not PydanticUndefined:
-                    nested_values[discriminator] = plain(discriminator_value)
             if discriminator_value is not PydanticUndefined:
+                nested_values[discriminator] = plain(discriminator_value)
                 selected = _select_discriminated_model(
-                    nested_models,
-                    discriminator,
-                    discriminator_value,
+                    nested_models, discriminator, discriminator_value
                 )
         elif len(nested_models) == 1:
             selected = nested_models[0]
