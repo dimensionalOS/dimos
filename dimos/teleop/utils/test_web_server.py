@@ -17,7 +17,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from dimos.teleop.phone.phone_teleop_module import PhoneTeleopModule
 from dimos.teleop.utils.web_server import TeleopWebServer
+from dimos.teleop.webxr.module import WebXRTeleopModule
 
 
 @pytest.mark.parametrize(
@@ -56,3 +58,32 @@ def test_browser_urls_respect_bind_address_and_include_page(host, expected, mock
     assert server.get_urls("/teleop", ssl=True) == [
         f"https://{address}:9443/teleop" for address in expected
     ]
+
+
+@pytest.mark.parametrize("module_type", [WebXRTeleopModule, PhoneTeleopModule])
+def test_server_exit_before_startup_prevents_control_loop(module_type, mocker):
+    mocker.patch.object(TeleopWebServer, "_ensure_certs", return_value=(None, None))
+    mocker.patch("uvicorn.Server.run", return_value=None)
+    urls = mocker.patch.object(TeleopWebServer, "get_urls", return_value=[])
+    module = module_type(server_port=9443)
+    control = mocker.patch.object(module, "_start_control_loop")
+    try:
+        with pytest.raises(RuntimeError, match="9443"):
+            module.start()
+        urls.assert_not_called()
+        control.assert_not_called()
+    finally:
+        module.stop()
+
+
+def test_https_startup_timeout_requests_shutdown(tmp_path, mocker):
+    server = TeleopWebServer(host="127.0.0.1", port=9443)
+    mocker.patch.object(server, "_ensure_certs", return_value=(None, None))
+    worker = mocker.patch("dimos.teleop.utils.web_server.threading").Thread.return_value
+    worker.is_alive.return_value = True
+    mocker.patch("dimos.teleop.utils.web_server.time").monotonic.side_effect = [0, 9, 10]
+
+    with pytest.raises(TimeoutError, match="9443"):
+        server.start_https("unready", tmp_path)
+
+    assert server._server is not None and server._server.should_exit

@@ -528,13 +528,9 @@ class WebXRTeleopModule(Module):
         if self._web_server is None:
             return
 
-        self._web_server_thread = threading.Thread(
-            target=self._web_server.run,
-            kwargs={"ssl": True, "ssl_certs_dir": WRITE_ROOT / "assets" / "teleop_certs"},
-            daemon=True,
-            name="WebXRTeleopWebServer",
+        self._web_server_thread = self._web_server.start_https(
+            "WebXRTeleopWebServer", WRITE_ROOT / "assets" / "teleop_certs"
         )
-        self._web_server_thread.start()
         for url in self._web_server.get_urls("/teleop", ssl=True):
             logger.info("WebXR teleop web server started", url=url)
 

@@ -84,7 +84,7 @@ class PhoneTeleopModule(Module):
         self._control_loop_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
 
-        # Embedded web server — TeleopWebServer provides FastAPI app + run()/shutdown()
+        # Embedded web server — TeleopWebServer provides the FastAPI app and HTTPS lifecycle
         self._web_server = TeleopWebServer(port=self.config.server_port)
         self._web_server_thread: threading.Thread | None = None
 
@@ -173,13 +173,9 @@ class PhoneTeleopModule(Module):
             logger.warning("Web server already running")
             return
 
-        self._web_server_thread = threading.Thread(
-            target=self._web_server.run,
-            kwargs={"ssl": True, "ssl_certs_dir": WRITE_ROOT / "assets" / "teleop_certs"},
-            daemon=True,
-            name="PhoneTeleopWebServer",
+        self._web_server_thread = self._web_server.start_https(
+            "PhoneTeleopWebServer", WRITE_ROOT / "assets" / "teleop_certs"
         )
-        self._web_server_thread.start()
         for url in self._web_server.get_urls("/teleop", ssl=True):
             logger.info("Phone teleop web server started", url=url)
 
