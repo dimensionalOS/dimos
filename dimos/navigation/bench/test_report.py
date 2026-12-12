@@ -342,6 +342,14 @@ def test_a_case_run_again_keeps_the_attempt_that_started_last(tmp_path: Path) ->
     assert report.invalid == [] and report.run_dir == tmp_path / "older"
     assert (side.cases, side.replaced) == (2, 3)
 
+    # A differently named suite can rerun just one of the same cases.
+    _run(tmp_path / "a-smoke", [b], [_result(b, None)], "smoke", started=300.0)
+    side = load_side("runs", [tmp_path])
+    assert (side.cases, side.replaced) == (2, 4)
+    smoke, doors = side.reports
+    assert [r.case.id for r in smoke.invalid] == [b.id]
+    assert [(r.case.id, r.outcome) for r in doors.rows] == [(a.id, "fall")]
+
 
 def test_a_baseline_comparison_is_written_with_its_numbers(tmp_path: Path) -> None:
     cases = [
