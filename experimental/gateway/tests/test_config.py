@@ -14,6 +14,8 @@
 
 import os
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -24,7 +26,12 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import GlobalConfig
 from dimos.core.run_registry import RunEntry
 from dimos.robot.all_blueprints import all_blueprints
-from experimental.gateway import annotations as annotation_file, catalog, constants, launches
+from experimental.gateway import (
+    annotations as annotation_file,
+    catalog,
+    constants,
+    launches,
+)
 from experimental.gateway.__main__ import serve
 from experimental.gateway.state import API_VERSION, ApiError, State
 
@@ -364,6 +371,13 @@ def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> N
         for method in ops
     }
     assert declared == served
+    # each operation's responses and the schemas they name are the app's own, as a running gateway (not pytest's) answers
+    environment = {key: value for key, value in os.environ.items() if key != "PYTEST_VERSION"}
+    check = [sys.executable, "-m", "experimental.gateway.provides", "--check"]
+    rewrite = "python -m experimental.gateway.provides"
+    assert subprocess.run(check, env=environment, cwd=Path(__file__).parents[3]).returncode == 0, (
+        rewrite
+    )
 
 
 def test_serve_refuses_a_socket_path_too_long_to_bind(tmp_path: Path) -> None:

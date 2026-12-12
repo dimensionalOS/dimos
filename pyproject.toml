@@ -920,6 +920,8 @@ ignore = [
     "uv.lock",
     # an evolved planner: one generated rust file, not hand-edited source
     "dimos/navigation/local_planner/rust/src/planner.rs",
+    # its provides' response schemas are generated from the gateway's OpenAPI (experimental/gateway/provides.py)
+    "dimos.yaml",
     "*/uv.lock",
     "*/package-lock.json",
     "Cargo.lock",

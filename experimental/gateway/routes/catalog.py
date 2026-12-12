@@ -323,7 +323,12 @@ async def module_base_usd(state: GatewayState, name: str) -> Any:
     return await state.introspected(["base_usd", found["class"]])
 
 
-@router.get("/modules/{name}/hardware_files/{path:path}", openapi_extra={"x-slow": True})
+@router.get(
+    "/modules/{name}/hardware_files/{path:path}",
+    response_class=Response,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+    openapi_extra={"x-slow": True},
+)
 async def module_hardware_file(state: GatewayState, name: str, path: str) -> Response:
     """A file base_usd names, by that name; 404 for any other."""
     found = await hardware_module(state, name)

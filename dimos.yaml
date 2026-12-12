@@ -24,18 +24,58 @@ provides:
           Whether dimos is found and installed, its version, the gateway API version, the checkout's commit and desktop-gateway
           tag, its python, its checkout, runs, log and recordings directories, and this process (with its own code's directory,
           commit and tag: a copy apart from the checkout it serves when Desktop runs one)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Info'
     /server/stop:
       post:
         summary: Stop this gateway (a running blueprint keeps running)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Stopping'
     /catalog:
       get:
         description: >-
           Every blueprint, module, RPC and robot from the last scan (cached on disk), and the abilities (relocalization,
           loop closure, arm control, …) its modules and blueprints list by id, with how stale it is (scan: finished_at,
           age_seconds, stale); ?module= (name or class) or ?blueprint= narrows it; ?fields= keeps only those (dot paths)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Catalog'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/blueprints:
       get:
         summary: Every blueprint, including external ones and ones that don't import, with what the last scan found.
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/BlueprintList'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/blueprints/{name}:
       get:
         description: >-
@@ -47,6 +87,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/BlueprintDetail'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/blueprints/{name}/source:
       get:
         summary: '{name, file, line, text}: the blueprint''s .py file, from the checkout its live run came from (slow: imports python)'
@@ -56,6 +109,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/SourceFile'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/blueprints/{name}/config:
       get:
         description: >-
@@ -67,6 +133,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/BlueprintSchema'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/blueprints/{name}/graph:
       get:
         description: >-
@@ -84,11 +163,37 @@ provides:
               type: array
               items:
                 type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/BlueprintGraph'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/modules:
       get:
         description: >-
           Every module the last scan found, with its streams, robots, RPCs and the blueprints using it; ?fields= keeps only
           those (dot paths)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ModuleList'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/modules/{name}:
       get:
         description: >-
@@ -101,6 +206,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ModuleDetail'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/modules/{name}/source:
       get:
         summary: '{name, file, line, text}: the module''s .py file; ?blueprint= reads it as that blueprint runs it, from its live run''s checkout (slow: imports python)'
@@ -110,6 +228,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/SourceFile'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/modules/{name}/config:
       get:
         description: >-
@@ -121,6 +252,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ModuleSchema'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/modules/{name}/base_usd:
       get:
         description: >-
@@ -132,6 +276,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/BaseUsd'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/modules/{name}/hardware_files/{path}:
       get:
         description: >-
@@ -148,6 +305,17 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/octet-stream: {}
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/msgs/{name}:
       get:
         description: >-
@@ -158,14 +326,53 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/MessageType'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/robots:
       get:
         summary: Every robot dimos supports, by type, with its blueprints by name.
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Robots'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/scan:
       post:
         description: >-
           202 {job}: scan every blueprint and module again (or join the running scan); the catalog changes when it finishes;
           follow it at jobs/{job}. A scan that cannot start reading the checkout fails the job and keeps the previous catalog.
+        responses:
+          '202':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ScanStarted'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/scan/blueprints/{name}:
       post:
         description: >-
@@ -177,11 +384,37 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '202':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ScanStarted'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/rpcs:
       get:
         description: >-
           Every module's RPCs the last scan found (`skill` says which are also skills); ?namespace= names them as that
           namespace would. The running ones are at /active/modules.
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/CatalogRpcs'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/rpcs/{module}/{name}:
       get:
         description: >-
@@ -197,41 +430,148 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/CatalogRpc'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /catalog/config:
       get:
         summary: "dimos's GlobalConfig: the keys a launch's config.global can set, their defaults, and which are secret"
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/GlobalConfig'
     /active:
       get:
         summary: The running blueprint, however it was started (running false when idle), and the gateway's last launch
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Active'
     /active/id:
       get:
         summary: The running run's id, for /history/{runId}
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ActiveId'
     /active/log:
       get:
         summary: The running run's structured log records from ?after= on (?level=, ?q=, ?limit=)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/RunLog'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/launch:
       post:
         description: >-
           Launch {blueprint} or {module} with all of its config {global, modules, secrets?, choices?} (the gateway saves
           none; choices: {<id>: <value>}, as `dimos run --choice <id>=<value>`); 409 if something runs
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Launch'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/exec:
       post:
         summary: Run exactly `dimos run <args>` (args[0] is the blueprint or module)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Launch'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/relaunch:
       post:
         description: >-
           Stop the running blueprint and start the same launch again, or the {blueprint|module, config} body in its place
           (one started elsewhere repeats as a copy of its command). A structured launch is first checked by the checkout's
           own `dimos run`: 400 if it refuses, and the current run keeps running; 409 if what runs changes during the check
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Launch'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/stop:
       post:
         summary: Exactly `dimos stop`
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Stopped'
     /active/blueprint:
       get:
         summary: What was launched, the config it got (secrets shown as •••) and its module instances
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ActiveBlueprint'
     /active/modules:
       get:
         summary: The running module instances (id = namespace:module), their RPCs (doc, params, skill flag) and streams
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Instances'
     /active/modules/{id}:
       get:
         summary: One running instance
@@ -241,6 +581,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Instance'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/modules/{id}/config:
       get:
         description: >-
@@ -253,6 +606,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ModuleConfig'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/modules/{id}/restart:
       post:
         description: >-
@@ -265,6 +631,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ModuleAction'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/modules/{id}/stop:
       post:
         summary: Unload that one instance (not every copy of its class); the rest keep running
@@ -274,6 +653,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ModuleAction'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/modules/{id}/rpcs:
       get:
         summary: That instance's RPCs
@@ -283,6 +675,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/LiveRpcs'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/modules/{id}/rpcs/{name}:
       post:
         description: >-
@@ -300,6 +705,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/CallResult'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/modules/{id}/streams:
       get:
         summary: That instance's streams
@@ -309,12 +727,39 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/LiveStreams'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/skills:
       get:
         summary: Every skill (RPC with skill true) across the running instances
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Skills'
     /active/streams:
       get:
         summary: Every stream across the running instances, with its module
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/LiveStreams'
     /active/streams/{name}/peek:
       get:
         summary: One message from the stream (?timeout= s; 504 if none comes)
@@ -324,17 +769,51 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Peeked'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /active/stats:
       get:
         description: >-
           dtop for the running blueprint: cpu, memory, threads, fds and io per process (coordinator, workers, their children),
           with a minute of cpu history; up false until its /resource_stats is heard (launches from here run with dtop)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/ProcessStats'
     /history:
       get:
         summary: Every run with a log, newest first (runId, blueprint, startedAt, endedAt, running)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/History'
     /history/recordings:
       get:
         summary: The standard directory dimos writes recordings (mcap and db files) to
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Recordings'
     /history/{runId}:
       get:
         summary: One run's entry and log directory; latest is the newest
@@ -344,6 +823,19 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/PastRunDetail'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /history/{runId}/logs:
       get:
         summary: A run's structured log records from ?after= on (?level=, ?q=, ?limit=); latest is the newest; watched false = no log event says when it grows
@@ -353,36 +845,142 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/RunLog'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /cloud/account:
       get:
         description: >-
           The Dimensional cloud account (loggedIn, email, source) and the device login in progress; ?fresh= rechecks
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Account'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /cloud/login:
       get:
         summary: The device login in progress; ?after= (a login state) answers only once its state isn't that one, so a page waits instead of polling
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Login'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
       post:
         summary: 'Start a device login: open the answer''s url and enter its code (cloud-login events follow it)'
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Login'
       delete:
         summary: Cancel the device login in progress; with none in progress, log out (a cloud-account event follows)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Account'
     /cloud/uploads:
       get:
         description: >-
           The cloud upload queue: each upload's state, progress, speed, time left and error, waitingForLogin, and every file
           already in the cloud, by path, with a console link
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Uploads'
       post:
         description: >-
           Queue a recording ({path}, robotId, kind) for upload to the Dimensional cloud, or a finished upload again ({retry:
           id}); httpTimeout, uploadRetries and uploadChunkMb set this upload's own transfer, kept through its retries
           (null puts one back to the default; a file already queued takes them, one already uploading answers 409)
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Upload'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
       delete:
         description: >-
           Cancel a queued or running upload, or remove a finished one (?id=); with no id, clear the finished uploads
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Uploads'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /extras:
       get:
         summary: 'dimos''s optional extras: installed, applicable, missing, download size'
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Extras'
     /extras/install:
       post:
         summary: '202 {job, command}: install extras with uv; follow it at jobs/{job}'
+        responses:
+          '202':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/JobStarted'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /jobs/{job}:
       get:
         description: >-
@@ -393,18 +991,2484 @@ provides:
             required: true
             schema:
               type: string
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/JobLog'
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /docs/search:
       get:
         summary: Redirects to the docs site with its search open on ?q= (for a new tab or an iframe)
+        responses:
+          '307':
+            description: Successful Response
+          '422':
+            description: Validation Error
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/HTTPValidationError'
     /msgs.js:
       get:
         summary: The LCM message decoders for the browser
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema: {}
     /msgs.d.ts:
       get:
         summary: TypeScript types for msgs.js (one interface per message), which its X-TypeScript-Types header names
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              application/json:
+                schema: {}
     /cloud/login/page:
       get:
         summary: The cloud login page apps embed
+        responses:
+          '200':
+            description: Successful Response
+            content:
+              text/html:
+                schema:
+                  type: string
+  components:
+    schemas:
+      Account:
+        properties:
+          loggedIn:
+            type: boolean
+            title: Loggedin
+          email:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Email
+          scopes:
+            anyOf:
+            - type: string
+            - items:
+                type: string
+              type: array
+            - type: 'null'
+            title: Scopes
+          source:
+            anyOf:
+            - type: string
+              enum:
+              - env
+              - stored
+            - type: 'null'
+            title: Source
+          cloudUrl:
+            type: string
+            title: Cloudurl
+          error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Error
+          login:
+            $ref: '#/components/schemas/Login'
+        additionalProperties: true
+        type: object
+        required:
+        - loggedIn
+        - email
+        - scopes
+        - source
+        - cloudUrl
+        - error
+        title: Account
+        description: Whether this machine is logged in to Dimensional cloud, and as whom.
+      Active:
+        properties:
+          running:
+            type: boolean
+            title: Running
+          runId:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Runid
+          pid:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Pid
+          blueprint:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Blueprint
+          startedAt:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Startedat
+          logDir:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Logdir
+          launch:
+            anyOf:
+            - $ref: '#/components/schemas/Launch'
+            - type: 'null'
+        additionalProperties: true
+        type: object
+        required:
+        - running
+        - runId
+        - pid
+        - blueprint
+        - startedAt
+        - logDir
+        - launch
+        title: Active
+        description: The running blueprint (however it was started), and the gateway's last launch.
+      ActiveBlueprint:
+        properties:
+          name:
+            type: string
+            title: Name
+          config:
+            $ref: '#/components/schemas/LaunchConfigShown'
+          modules:
+            items:
+              type: string
+            type: array
+            title: Modules
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - config
+        - modules
+        title: ActiveBlueprint
+        description: What was launched and the config it got (secrets shown as •••), and its running instances.
+      ActiveId:
+        properties:
+          runId:
+            type: string
+            title: Runid
+        additionalProperties: true
+        type: object
+        required:
+        - runId
+        title: ActiveId
+      Arg:
+        properties:
+          type:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Type
+          default:
+            title: Default
+          description:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Description
+          required:
+            type: boolean
+            title: Required
+          secret:
+            type: boolean
+            title: Secret
+          base:
+            type: boolean
+            title: Base
+          json_compatible:
+            type: boolean
+            title: Json Compatible
+          choices:
+            items: {}
+            type: array
+            title: Choices
+          schema:
+            additionalProperties: true
+            type: object
+            title: Schema
+          value:
+            title: Value
+        additionalProperties: true
+        type: object
+        required:
+        - type
+        - default
+        - description
+        - required
+        - secret
+        - base
+        - json_compatible
+        title: Arg
+        description: 'One config field: its type, default and description, and whether it''s secret.'
+      BaseUsd:
+        properties:
+          usd:
+            type: string
+            title: Usd
+          filesDir:
+            type: string
+            title: Filesdir
+        additionalProperties: true
+        type: object
+        required:
+        - usd
+        - filesDir
+        title: BaseUsd
+        description: 'A hardware module''s default USD, as it provides it: its files are named under `filesDir`, at /hardware_files/<that name>.'
+      BlueprintDetail:
+        properties:
+          name:
+            type: string
+            title: Name
+          kind:
+            type: string
+            enum:
+            - builtin
+            - external
+            title: Kind
+          ref:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Ref
+          robot:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Robot
+          doc:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Doc
+          title:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Title
+          description:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Description
+          starter:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Starter
+          hidden:
+            type: boolean
+            title: Hidden
+          recommended_config:
+            items:
+              additionalProperties: true
+              type: object
+            type: array
+            title: Recommended Config
+          importable:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+            title: Importable
+          import_error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Import Error
+          missing_module:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Missing Module
+          optional_dependency:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+            title: Optional Dependency
+          suggested_extras:
+            items:
+              type: string
+            type: array
+            title: Suggested Extras
+          scanned_at:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Scanned At
+          abilities:
+            items:
+              type: string
+            type: array
+            title: Abilities
+          choices:
+            items:
+              $ref: '#/components/schemas/Choice'
+            type: array
+            title: Choices
+          file:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: File
+          line:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Line
+          modules:
+            items:
+              $ref: '#/components/schemas/BlueprintModule'
+            type: array
+            title: Modules
+          composition_yaml:
+            type: string
+            title: Composition Yaml
+          composition:
+            additionalProperties: true
+            type: object
+            title: Composition
+          checkout:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Checkout
+          checkoutError:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Checkouterror
+        additionalProperties: true
+        type: object
+        title: BlueprintDetail
+        description: A blueprint with its file and line, and its modules' streams and RPCs.
+      BlueprintGraph:
+        properties:
+          name:
+            type: string
+            title: Name
+          picks:
+            additionalProperties:
+              type: string
+            type: object
+            title: Picks
+          modules:
+            items:
+              $ref: '#/components/schemas/GraphModule'
+            type: array
+            title: Modules
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - picks
+        - modules
+        title: BlueprintGraph
+        description: 'The modules some picks resolve to (picks: every active choice''s option).'
+      BlueprintList:
+        properties:
+          blueprints:
+            items:
+              $ref: '#/components/schemas/CatalogBlueprint'
+            type: array
+            title: Blueprints
+          scan:
+            $ref: '#/components/schemas/ScanStatus'
+        additionalProperties: true
+        type: object
+        title: BlueprintList
+      BlueprintModule:
+        properties:
+          name:
+            type: string
+            title: Name
+          class:
+            type: string
+            title: Class
+          doc:
+            type: string
+            title: Doc
+          summary:
+            type: string
+            title: Summary
+          streams:
+            items:
+              $ref: '#/components/schemas/Stream'
+            type: array
+            title: Streams
+          rpcs:
+            items:
+              $ref: '#/components/schemas/Method'
+            type: array
+            title: Rpcs
+          file:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: File
+          line:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Line
+        additionalProperties: true
+        type: object
+        title: BlueprintModule
+      BlueprintSchema:
+        properties:
+          name:
+            type: string
+            title: Name
+          global:
+            additionalProperties:
+              $ref: '#/components/schemas/Arg'
+            type: object
+            title: Global
+          modules:
+            additionalProperties:
+              $ref: '#/components/schemas/ModuleArgs'
+            type: object
+            title: Modules
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - global
+        - modules
+        title: BlueprintSchema
+      CallRequest:
+        properties:
+          args:
+            items:
+              $ref: '#/components/schemas/JsonValue'
+            type: array
+            title: Args
+            default: []
+          kwargs:
+            additionalProperties:
+              $ref: '#/components/schemas/JsonValue'
+            type: object
+            title: Kwargs
+            default: {}
+        type: object
+        title: CallRequest
+      CallResult:
+        properties:
+          ok:
+            type: boolean
+            title: Ok
+          result:
+            title: Result
+          error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Error
+        additionalProperties: true
+        type: object
+        required:
+        - ok
+        - result
+        - error
+        title: CallResult
+        description: What the RPC returned (as JSON, or its text if it isn't JSON-able), or the error it raised.
+      Catalog:
+        properties:
+          blueprints:
+            items:
+              $ref: '#/components/schemas/CatalogBlueprint'
+            type: array
+            title: Blueprints
+          modules:
+            items:
+              $ref: '#/components/schemas/CatalogModule'
+            type: array
+            title: Modules
+          rpcs:
+            items:
+              $ref: '#/components/schemas/CatalogRpc'
+            type: array
+            title: Rpcs
+          robots:
+            additionalProperties:
+              $ref: '#/components/schemas/CatalogRobot'
+            type: object
+            title: Robots
+          types:
+            additionalProperties:
+              additionalProperties: true
+              type: object
+            type: object
+            title: Types
+          abilities:
+            additionalProperties:
+              additionalProperties: true
+              type: object
+            type: object
+            title: Abilities
+          errors:
+            items:
+              type: string
+            type: array
+            title: Errors
+          scan:
+            $ref: '#/components/schemas/ScanStatus'
+        additionalProperties: true
+        type: object
+        title: Catalog
+        description: Every blueprint, module, RPC and robot the last scan found.
+      CatalogBlueprint:
+        properties:
+          name:
+            type: string
+            title: Name
+          kind:
+            type: string
+            enum:
+            - builtin
+            - external
+            title: Kind
+          ref:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Ref
+          robot:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Robot
+          doc:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Doc
+          title:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Title
+          description:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Description
+          starter:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Starter
+          hidden:
+            type: boolean
+            title: Hidden
+          recommended_config:
+            items:
+              additionalProperties: true
+              type: object
+            type: array
+            title: Recommended Config
+          importable:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+            title: Importable
+          import_error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Import Error
+          missing_module:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Missing Module
+          optional_dependency:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+            title: Optional Dependency
+          suggested_extras:
+            items:
+              type: string
+            type: array
+            title: Suggested Extras
+          scanned_at:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Scanned At
+          abilities:
+            items:
+              type: string
+            type: array
+            title: Abilities
+          choices:
+            items:
+              $ref: '#/components/schemas/Choice'
+            type: array
+            title: Choices
+          modules:
+            items:
+              type: string
+            type: array
+            title: Modules
+        additionalProperties: true
+        type: object
+        title: CatalogBlueprint
+        description: 'A blueprint: what annotations.yaml says of it, and what the last scan found (null before one).'
+      CatalogModule:
+        properties:
+          name:
+            type: string
+            title: Name
+          class:
+            type: string
+            title: Class
+          doc:
+            type: string
+            title: Doc
+          traits:
+            items:
+              type: string
+            type: array
+            title: Traits
+          inputs:
+            items:
+              $ref: '#/components/schemas/PortType'
+            type: array
+            title: Inputs
+          outputs:
+            items:
+              $ref: '#/components/schemas/PortType'
+            type: array
+            title: Outputs
+          robots:
+            items:
+              type: string
+            type: array
+            title: Robots
+          blueprints:
+            items:
+              type: string
+            type: array
+            title: Blueprints
+          abilities:
+            items:
+              type: string
+            type: array
+            title: Abilities
+          rpcs:
+            items:
+              type: string
+            type: array
+            title: Rpcs
+        additionalProperties: true
+        type: object
+        title: CatalogModule
+      CatalogRobot:
+        properties:
+          name:
+            type: string
+            title: Name
+          description:
+            type: string
+            title: Description
+          type:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Type
+          manufacturer:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Manufacturer
+          dirs:
+            items:
+              type: string
+            type: array
+            title: Dirs
+          recommended:
+            items:
+              type: string
+            type: array
+            title: Recommended
+          blueprints:
+            items:
+              type: string
+            type: array
+            title: Blueprints
+        additionalProperties: true
+        type: object
+        title: CatalogRobot
+      CatalogRpc:
+        properties:
+          name:
+            type: string
+            title: Name
+          params:
+            items:
+              $ref: '#/components/schemas/Param'
+            type: array
+            title: Params
+          return_type:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Return Type
+          doc:
+            type: string
+            title: Doc
+          skill:
+            type: boolean
+            title: Skill
+          module:
+            type: string
+            title: Module
+          robots:
+            items:
+              type: string
+            type: array
+            title: Robots
+          rpc:
+            type: string
+            title: Rpc
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - params
+        - return_type
+        - doc
+        - skill
+        title: CatalogRpc
+      CatalogRpcs:
+        properties:
+          rpcs:
+            items:
+              $ref: '#/components/schemas/CatalogRpc'
+            type: array
+            title: Rpcs
+          scan:
+            $ref: '#/components/schemas/ScanStatus'
+        additionalProperties: true
+        type: object
+        title: CatalogRpcs
+      Choice:
+        properties:
+          id:
+            type: string
+            title: Id
+          label:
+            type: string
+            title: Label
+          description:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Description
+          display:
+            type: string
+            enum:
+            - checkbox
+            - buttons
+            - dropdown
+            title: Display
+          default:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Default
+          options:
+            items:
+              $ref: '#/components/schemas/ChoiceOption'
+            type: array
+            title: Options
+        additionalProperties: true
+        type: object
+        required:
+        - id
+        - label
+        - description
+        - display
+        - default
+        - options
+        title: Choice
+        description: 'A ChoiceAtom (dimos run --choice <id>=<value>), with annotations.yaml''s labels; display: checkbox for off/on, buttons for 2-4 options, dropdown for more, unless annotations.yaml says otherwise.'
+      ChoiceModule:
+        properties:
+          name:
+            type: string
+            title: Name
+          class:
+            type: string
+            title: Class
+          module:
+            type: string
+            title: Module
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - class
+        - module
+        title: ChoiceModule
+      ChoiceOption:
+        properties:
+          value:
+            type: string
+            title: Value
+          label:
+            type: string
+            title: Label
+          description:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Description
+          modules:
+            items:
+              $ref: '#/components/schemas/ChoiceModule'
+            type: array
+            title: Modules
+          choices:
+            items:
+              $ref: '#/components/schemas/Choice'
+            type: array
+            title: Choices
+        additionalProperties: true
+        type: object
+        required:
+        - value
+        - label
+        - description
+        - modules
+        - choices
+        title: ChoiceOption
+        description: 'One option of a choice: the modules it adds, and the choices that apply only while it''s picked.'
+      ExecRequest:
+        properties:
+          args:
+            items:
+              type: string
+            type: array
+            title: Args
+        type: object
+        required:
+        - args
+        title: ExecRequest
+      Extra:
+        properties:
+          name:
+            type: string
+            title: Name
+          installed:
+            type: boolean
+            title: Installed
+          applicable:
+            type: boolean
+            title: Applicable
+          requires:
+            items:
+              type: string
+            type: array
+            title: Requires
+          includes:
+            items:
+              type: string
+            type: array
+            title: Includes
+          missing:
+            items:
+              type: string
+            type: array
+            title: Missing
+          download_bytes:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Download Bytes
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - installed
+        - applicable
+        - requires
+        - includes
+        - missing
+        - download_bytes
+        title: Extra
+      Extras:
+        properties:
+          mode:
+            type: string
+            enum:
+            - checkout
+            - library
+            title: Mode
+          python:
+            type: string
+            title: Python
+          extras:
+            items:
+              $ref: '#/components/schemas/Extra'
+            type: array
+            title: Extras
+        additionalProperties: true
+        type: object
+        required:
+        - mode
+        - python
+        - extras
+        title: Extras
+        description: dimos's optional extras, and which this python has installed.
+      ExtrasInstall:
+        properties:
+          extras:
+            items:
+              type: string
+            type: array
+            minItems: 1
+            title: Extras
+          app:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: App
+        type: object
+        required:
+        - extras
+        title: ExtrasInstall
+      GlobalConfig:
+        properties:
+          schema:
+            additionalProperties: true
+            type: object
+            title: Schema
+          defaults:
+            additionalProperties: true
+            type: object
+            title: Defaults
+          secrets:
+            items:
+              type: string
+            type: array
+            title: Secrets
+        additionalProperties: true
+        type: object
+        required:
+        - schema
+        - defaults
+        - secrets
+        title: GlobalConfig
+        description: 'dimos''s GlobalConfig: its JSON schema, defaults and which keys are secret.'
+      GraphModule:
+        properties:
+          name:
+            type: string
+            title: Name
+          class:
+            type: string
+            title: Class
+          module:
+            type: string
+            title: Module
+          streams:
+            items:
+              $ref: '#/components/schemas/Stream'
+            type: array
+            title: Streams
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - class
+        - module
+        - streams
+        title: GraphModule
+      HTTPValidationError:
+        properties:
+          detail:
+            items:
+              $ref: '#/components/schemas/ValidationError'
+            type: array
+            title: Detail
+        type: object
+        title: HTTPValidationError
+      History:
+        properties:
+          runs:
+            items:
+              $ref: '#/components/schemas/PastRun'
+            type: array
+            title: Runs
+        additionalProperties: true
+        type: object
+        required:
+        - runs
+        title: History
+        description: Every run with a log, newest first.
+      Info:
+        properties:
+          dir:
+            type: string
+            title: Dir
+          found:
+            type: boolean
+            title: Found
+          installed:
+            type: boolean
+            title: Installed
+          version:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Version
+          api:
+            type: string
+            title: Api
+          commit:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Commit
+          tag:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Tag
+          python:
+            type: string
+            title: Python
+          paths:
+            $ref: '#/components/schemas/Paths'
+          server:
+            $ref: '#/components/schemas/ServerInfo'
+        additionalProperties: true
+        type: object
+        required:
+        - dir
+        - found
+        - installed
+        - version
+        - api
+        - commit
+        - tag
+        - python
+        - paths
+        - server
+        title: Info
+        description: The dimos checkout this gateway drives, the python that runs it, its directories and this process.
+      Instance:
+        properties:
+          id:
+            type: string
+            title: Id
+          class:
+            type: string
+            title: Class
+          catalogId:
+            type: string
+            title: Catalogid
+          namespace:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Namespace
+          doc:
+            type: string
+            title: Doc
+          rpcs:
+            items:
+              $ref: '#/components/schemas/LiveRpc'
+            type: array
+            title: Rpcs
+          streams:
+            items:
+              $ref: '#/components/schemas/LiveStream'
+            type: array
+            title: Streams
+        additionalProperties: true
+        type: object
+        required:
+        - id
+        - class
+        - catalogId
+        - namespace
+        - doc
+        - rpcs
+        - streams
+        title: Instance
+      Instances:
+        properties:
+          modules:
+            items:
+              $ref: '#/components/schemas/Instance'
+            type: array
+            title: Modules
+        additionalProperties: true
+        type: object
+        required:
+        - modules
+        title: Instances
+      JobLog:
+        properties:
+          job:
+            type: string
+            title: Job
+          title:
+            type: string
+            title: Title
+          kind:
+            type: string
+            title: Kind
+          done:
+            type: boolean
+            title: Done
+          ok:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+            title: Ok
+          progress:
+            anyOf:
+            - $ref: '#/components/schemas/JobProgress'
+            - type: 'null'
+          error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Error
+          started_at:
+            type: string
+            title: Started At
+          finished_at:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Finished At
+          command:
+            items:
+              type: string
+            type: array
+            title: Command
+          lines:
+            items:
+              type: string
+            type: array
+            title: Lines
+          next:
+            type: integer
+            title: Next
+          failure:
+            items:
+              type: string
+            type: array
+            title: Failure
+        additionalProperties: true
+        type: object
+        required:
+        - job
+        - title
+        - kind
+        - done
+        - ok
+        - progress
+        - error
+        - started_at
+        - finished_at
+        - command
+        - lines
+        - next
+        - failure
+        title: JobLog
+        description: A job, whether it finished, its progress, and its output from line `after` on.
+      JobProgress:
+        properties:
+          done:
+            type: integer
+            title: Done
+          total:
+            type: integer
+            title: Total
+          current:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Current
+        additionalProperties: true
+        type: object
+        required:
+        - done
+        - total
+        - current
+        title: JobProgress
+      JobStarted:
+        properties:
+          shell:
+            type: 'null'
+            title: Shell
+          job:
+            type: string
+            title: Job
+          command:
+            items:
+              type: string
+            type: array
+            title: Command
+        additionalProperties: true
+        type: object
+        required:
+        - shell
+        - job
+        - command
+        title: JobStarted
+        description: 'The job running the install: follow it at /jobs/{job}?after=.'
+      JsonValue: {}
+      Launch:
+        properties:
+          blueprint:
+            type: string
+            title: Blueprint
+          phase:
+            type: string
+            enum:
+            - starting
+            - running
+            - stopping
+            - stopped
+            - failed
+            title: Phase
+          startedAt:
+            type: string
+            title: Startedat
+          pid:
+            type: integer
+            title: Pid
+          output:
+            type: string
+            title: Output
+          runId:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Runid
+          logDir:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Logdir
+          error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Error
+          config:
+            $ref: '#/components/schemas/LaunchConfigShown'
+          args:
+            items:
+              type: string
+            type: array
+            title: Args
+        additionalProperties: true
+        type: object
+        required:
+        - blueprint
+        - phase
+        - startedAt
+        - pid
+        - output
+        - runId
+        - logDir
+        - error
+        - config
+        title: Launch
+        description: 'The blueprint this gateway launched last: its phase, output so far and the config it ran with. `runId` is
+
+          the run registry''s, null until the run registers.'
+      LaunchConfigShown:
+        properties:
+          global:
+            additionalProperties: true
+            type: object
+            title: Global
+          modules:
+            additionalProperties:
+              additionalProperties: true
+              type: object
+            type: object
+            title: Modules
+          choices:
+            additionalProperties:
+              type: string
+            type: object
+            title: Choices
+        additionalProperties: true
+        type: object
+        required:
+        - global
+        - modules
+        title: LaunchConfigShown
+      LaunchRequest:
+        properties:
+          blueprint:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Blueprint
+          module:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Module
+          config:
+            $ref: '#/components/schemas/JsonValue'
+        type: object
+        title: LaunchRequest
+        description: 'A blueprint or a module to launch, with all of its `config`: `{global, modules, secrets?}`.'
+      LiveRpc:
+        properties:
+          name:
+            type: string
+            title: Name
+          module:
+            type: string
+            title: Module
+          doc:
+            type: string
+            title: Doc
+          params:
+            anyOf:
+            - items:
+                $ref: '#/components/schemas/Param'
+              type: array
+            - type: 'null'
+            title: Params
+          return_type:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Return Type
+          skill:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+            title: Skill
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - module
+        - doc
+        - params
+        - return_type
+        - skill
+        title: LiveRpc
+        description: A running instance's RPC; params, return_type and skill come from the last scan (null if it hasn't seen it).
+      LiveRpcs:
+        properties:
+          rpcs:
+            items:
+              $ref: '#/components/schemas/LiveRpc'
+            type: array
+            title: Rpcs
+        additionalProperties: true
+        type: object
+        required:
+        - rpcs
+        title: LiveRpcs
+      LiveStream:
+        properties:
+          name:
+            type: string
+            title: Name
+          type:
+            type: string
+            title: Type
+          direction:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Direction
+          channel:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Channel
+          module:
+            type: string
+            title: Module
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - type
+        - direction
+        - channel
+        - module
+        title: LiveStream
+      LiveStreams:
+        properties:
+          streams:
+            items:
+              $ref: '#/components/schemas/LiveStream'
+            type: array
+            title: Streams
+        additionalProperties: true
+        type: object
+        required:
+        - streams
+        title: LiveStreams
+      LogRecord:
+        properties:
+          timestamp:
+            type: string
+            title: Timestamp
+          level:
+            type: string
+            title: Level
+          logger:
+            type: string
+            title: Logger
+          event:
+            type: string
+            title: Event
+          extra:
+            additionalProperties: true
+            type: object
+            title: Extra
+          raw:
+            type: string
+            title: Raw
+        additionalProperties: true
+        type: object
+        required:
+        - timestamp
+        - level
+        - logger
+        - event
+        - extra
+        - raw
+        title: LogRecord
+      Login:
+        properties:
+          state:
+            type: string
+            title: State
+          url:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Url
+          urlComplete:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Urlcomplete
+          code:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Code
+          expiresAt:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Expiresat
+          email:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Email
+          error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Error
+        additionalProperties: true
+        type: object
+        required:
+        - state
+        - url
+        - urlComplete
+        - code
+        - expiresAt
+        - email
+        - error
+        title: Login
+        description: 'The device login: the URL and code to open, until it''s done, expired or cancelled.'
+      MessageType:
+        properties:
+          name:
+            type: string
+            title: Name
+          definition:
+            anyOf:
+            - additionalProperties: true
+              type: object
+            - type: 'null'
+            title: Definition
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - definition
+        title: MessageType
+        description: A message type's definition (not filled in yet).
+      Method:
+        properties:
+          name:
+            type: string
+            title: Name
+          params:
+            items:
+              $ref: '#/components/schemas/Param'
+            type: array
+            title: Params
+          return_type:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Return Type
+          doc:
+            type: string
+            title: Doc
+          skill:
+            type: boolean
+            title: Skill
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - params
+        - return_type
+        - doc
+        - skill
+        title: Method
+        description: An RPC; `skill` says whether it's also a skill.
+      ModuleAction:
+        properties:
+          ok:
+            type: boolean
+            title: Ok
+          error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Error
+        additionalProperties: true
+        type: object
+        required:
+        - ok
+        - error
+        title: ModuleAction
+      ModuleArgs:
+        properties:
+          class:
+            type: string
+            title: Class
+          args:
+            additionalProperties:
+              $ref: '#/components/schemas/Arg'
+            type: object
+            title: Args
+          error:
+            type: string
+            title: Error
+        additionalProperties: true
+        type: object
+        required:
+        - class
+        - args
+        title: ModuleArgs
+      ModuleConfig:
+        properties:
+          config:
+            additionalProperties: true
+            type: object
+            title: Config
+          readonly:
+            items:
+              type: string
+            type: array
+            title: Readonly
+        additionalProperties: true
+        type: object
+        required:
+        - config
+        - readonly
+        title: ModuleConfig
+        description: A running instance's config fields; a `readonly` one is a secret (sent as •••) or not JSON-able (its text).
+      ModuleDetail:
+        properties:
+          name:
+            type: string
+            title: Name
+          class:
+            type: string
+            title: Class
+          doc:
+            type: string
+            title: Doc
+          traits:
+            items:
+              type: string
+            type: array
+            title: Traits
+          inputs:
+            items:
+              $ref: '#/components/schemas/PortType'
+            type: array
+            title: Inputs
+          outputs:
+            items:
+              $ref: '#/components/schemas/PortType'
+            type: array
+            title: Outputs
+          robots:
+            items:
+              type: string
+            type: array
+            title: Robots
+          blueprints:
+            items:
+              type: string
+            type: array
+            title: Blueprints
+          abilities:
+            items:
+              type: string
+            type: array
+            title: Abilities
+          rpcs:
+            items:
+              $ref: '#/components/schemas/Method'
+            type: array
+            title: Rpcs
+          file:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: File
+          line:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Line
+          build:
+            $ref: '#/components/schemas/NativeBuild'
+        additionalProperties: true
+        type: object
+        title: ModuleDetail
+        description: A module, the blueprints using it, and its RPCs; `build` for a native module.
+      ModuleList:
+        properties:
+          modules:
+            items:
+              $ref: '#/components/schemas/CatalogModule'
+            type: array
+            title: Modules
+          scan:
+            $ref: '#/components/schemas/ScanStatus'
+        additionalProperties: true
+        type: object
+        title: ModuleList
+      ModuleSchema:
+        properties:
+          name:
+            type: string
+            title: Name
+          class:
+            type: string
+            title: Class
+          args:
+            additionalProperties:
+              $ref: '#/components/schemas/Arg'
+            type: object
+            title: Args
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - class
+        - args
+        title: ModuleSchema
+      NativeBuild:
+        properties:
+          command:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Command
+          cwd:
+            type: string
+            title: Cwd
+          executable:
+            type: string
+            title: Executable
+          built:
+            type: boolean
+            title: Built
+        additionalProperties: true
+        type: object
+        required:
+        - command
+        - cwd
+        - executable
+        - built
+        title: NativeBuild
+        description: 'A native module''s default build: its command (None to fetch a prebuilt), where it runs, the binary it makes and whether that binary is there (maybe stale).'
+      Param:
+        properties:
+          name:
+            type: string
+            title: Name
+          type:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Type
+          default:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Default
+          required:
+            type: boolean
+            title: Required
+          choices:
+            anyOf:
+            - items: {}
+              type: array
+            - type: 'null'
+            title: Choices
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - type
+        - default
+        - required
+        - choices
+        title: Param
+        description: 'A parameter: its type''s name, its default as python source, and its choices (a Literal''s or an Enum''s values).'
+      PastRun:
+        properties:
+          runId:
+            type: string
+            title: Runid
+          blueprint:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Blueprint
+          startedAt:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Startedat
+          endedAt:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Endedat
+          running:
+            type: boolean
+            title: Running
+        additionalProperties: true
+        type: object
+        required:
+        - runId
+        - blueprint
+        - startedAt
+        - endedAt
+        - running
+        title: PastRun
+        description: 'A run with a log: `endedAt` is its log''s last record''s time (null while it runs).'
+      PastRunDetail:
+        properties:
+          runId:
+            type: string
+            title: Runid
+          blueprint:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Blueprint
+          startedAt:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Startedat
+          endedAt:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Endedat
+          running:
+            type: boolean
+            title: Running
+          logDir:
+            type: string
+            title: Logdir
+        additionalProperties: true
+        type: object
+        required:
+        - runId
+        - blueprint
+        - startedAt
+        - endedAt
+        - running
+        - logDir
+        title: PastRunDetail
+      Paths:
+        properties:
+          dimosDir:
+            type: string
+            title: Dimosdir
+          runsDir:
+            type: string
+            title: Runsdir
+          logsDirs:
+            items:
+              type: string
+            type: array
+            title: Logsdirs
+          recordingsDir:
+            type: string
+            title: Recordingsdir
+        additionalProperties: true
+        type: object
+        required:
+        - dimosDir
+        - runsDir
+        - logsDirs
+        - recordingsDir
+        title: Paths
+        description: Where dimos keeps its runs, logs and recordings.
+      Peeked:
+        properties:
+          name:
+            type: string
+            title: Name
+          type:
+            type: string
+            title: Type
+          value:
+            title: Value
+          ts:
+            anyOf:
+            - type: number
+            - type: 'null'
+            title: Ts
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - type
+        - value
+        - ts
+        title: Peeked
+      PortType:
+        properties:
+          name:
+            type: string
+            title: Name
+          type:
+            type: string
+            title: Type
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - type
+        title: PortType
+      ProcessStats:
+        properties:
+          up:
+            type: boolean
+            title: Up
+          age:
+            anyOf:
+            - type: number
+            - type: 'null'
+            title: Age
+          stale:
+            type: boolean
+            title: Stale
+          coordinator:
+            anyOf:
+            - additionalProperties: true
+              type: object
+            - type: 'null'
+            title: Coordinator
+          workers:
+            items:
+              additionalProperties: true
+              type: object
+            type: array
+            title: Workers
+          cpuHistory:
+            additionalProperties:
+              items:
+                type: number
+              type: array
+            type: object
+            title: Cpuhistory
+        additionalProperties: true
+        type: object
+        required:
+        - up
+        - age
+        - stale
+        - coordinator
+        - workers
+        - cpuHistory
+        title: ProcessStats
+        description: 'dtop''s numbers for the running blueprint (its /resource_stats, sent when it runs with `dtop`): `up` false until heard.'
+      Recordings:
+        properties:
+          path:
+            type: string
+            title: Path
+        additionalProperties: true
+        type: object
+        required:
+        - path
+        title: Recordings
+        description: Where dimos writes recordings (mcap and db files).
+      RestartRequest:
+        properties:
+          config:
+            anyOf:
+            - additionalProperties:
+                $ref: '#/components/schemas/JsonValue'
+              type: object
+            - type: 'null'
+            title: Config
+          reloadSource:
+            type: boolean
+            title: Reloadsource
+            default: true
+        type: object
+        title: RestartRequest
+      Robots:
+        properties:
+          types:
+            additionalProperties:
+              additionalProperties: true
+              type: object
+            type: object
+            title: Types
+          robots:
+            additionalProperties:
+              $ref: '#/components/schemas/CatalogRobot'
+            type: object
+            title: Robots
+        additionalProperties: true
+        type: object
+        title: Robots
+        description: Every robot dimos supports, by type, with its blueprints by name.
+      RunLog:
+        properties:
+          runId:
+            type: string
+            title: Runid
+          records:
+            items:
+              $ref: '#/components/schemas/LogRecord'
+            type: array
+            title: Records
+          offset:
+            type: integer
+            title: Offset
+          loggers:
+            items:
+              type: string
+            type: array
+            title: Loggers
+          watched:
+            type: boolean
+            title: Watched
+        additionalProperties: true
+        type: object
+        required:
+        - runId
+        - records
+        - offset
+        - loggers
+        - watched
+        title: RunLog
+        description: A run's structured log records, from offset `after` on.
+      ScanStarted:
+        properties:
+          job:
+            type: string
+            title: Job
+        additionalProperties: true
+        type: object
+        required:
+        - job
+        title: ScanStarted
+        description: 'The scan''s job: follow it at /jobs/{job}.'
+      ScanStatus:
+        properties:
+          job:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Job
+          state:
+            type: string
+            enum:
+            - idle
+            - scanning
+            - failed
+            title: State
+          scanned:
+            type: boolean
+            title: Scanned
+          finished_at:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Finished At
+          age_seconds:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Age Seconds
+          stale:
+            type: boolean
+            title: Stale
+        additionalProperties: true
+        type: object
+        required:
+        - job
+        - state
+        - scanned
+        - finished_at
+        - age_seconds
+        - stale
+        title: ScanStatus
+        description: 'The blueprint scan''s cache and how stale it is: when it finished, how long ago, and whether the checkout or
+
+          venv changed since (stale); and the running or last scan''s job.'
+      ServerInfo:
+        properties:
+          exe:
+            type: string
+            title: Exe
+          exeModified:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Exemodified
+          kind:
+            type: string
+            const: dimos
+            title: Kind
+          startedAt:
+            type: integer
+            title: Startedat
+          zenohNamespace:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Zenohnamespace
+          gatewayDir:
+            type: string
+            title: Gatewaydir
+          gatewayCommit:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Gatewaycommit
+          gatewayTag:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Gatewaytag
+        additionalProperties: true
+        type: object
+        required:
+        - exe
+        - exeModified
+        - kind
+        - startedAt
+        - zenohNamespace
+        - gatewayDir
+        - gatewayCommit
+        - gatewayTag
+        title: ServerInfo
+      Skills:
+        properties:
+          skills:
+            items:
+              $ref: '#/components/schemas/LiveRpc'
+            type: array
+            title: Skills
+        additionalProperties: true
+        type: object
+        required:
+        - skills
+        title: Skills
+      SourceFile:
+        properties:
+          name:
+            type: string
+            title: Name
+          file:
+            type: string
+            title: File
+          line:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Line
+          text:
+            type: string
+            title: Text
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - file
+        - line
+        - text
+        title: SourceFile
+        description: A blueprint's or module's .py file, from the checkout it's read from, and the line it starts on.
+      Stopped:
+        properties:
+          output:
+            type: string
+            title: Output
+        additionalProperties: true
+        type: object
+        required:
+        - output
+        title: Stopped
+        description: What `dimos stop` said.
+      Stopping:
+        properties:
+          stopping:
+            type: boolean
+            title: Stopping
+        additionalProperties: true
+        type: object
+        required:
+        - stopping
+        title: Stopping
+      Stream:
+        properties:
+          name:
+            type: string
+            title: Name
+          type:
+            type: string
+            title: Type
+          direction:
+            type: string
+            title: Direction
+          wire:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Wire
+          topic:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Topic
+        additionalProperties: true
+        type: object
+        required:
+        - name
+        - type
+        - direction
+        - wire
+        - topic
+        title: Stream
+      Upload:
+        properties:
+          id:
+            type: string
+            title: Id
+          path:
+            type: string
+            title: Path
+          name:
+            type: string
+            title: Name
+          size:
+            type: integer
+            title: Size
+          robotId:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Robotid
+          kind:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Kind
+          state:
+            type: string
+            title: State
+          phase:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Phase
+          bytesDone:
+            type: integer
+            title: Bytesdone
+          bytesTotal:
+            type: integer
+            title: Bytestotal
+          rateBps:
+            anyOf:
+            - type: number
+            - type: 'null'
+            title: Ratebps
+          etaSeconds:
+            anyOf:
+            - type: number
+            - type: 'null'
+            title: Etaseconds
+          uploadId:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Uploadid
+          skipped:
+            type: boolean
+            title: Skipped
+          notice:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Notice
+          error:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Error
+          errorCode:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Errorcode
+          createdAt:
+            type: integer
+            title: Createdat
+          startedAt:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Startedat
+          finishedAt:
+            anyOf:
+            - type: integer
+            - type: 'null'
+            title: Finishedat
+          link:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Link
+          settings:
+            anyOf:
+            - $ref: '#/components/schemas/UploadSettings'
+            - type: 'null'
+        additionalProperties: true
+        type: object
+        required:
+        - id
+        - path
+        - name
+        - size
+        - robotId
+        - kind
+        - state
+        - phase
+        - bytesDone
+        - bytesTotal
+        - rateBps
+        - etaSeconds
+        - uploadId
+        - skipped
+        - notice
+        - error
+        - errorCode
+        - createdAt
+        - startedAt
+        - finishedAt
+        - link
+        - settings
+        title: Upload
+        description: 'One upload in the queue: its progress, and its link once done.'
+      UploadRequest:
+        properties:
+          path:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Path
+          robotId:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Robotid
+          kind:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Kind
+          retry:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Retry
+          httpTimeout:
+            anyOf:
+            - type: number
+              exclusiveMinimum: 0.0
+            - type: 'null'
+            title: Httptimeout
+          uploadRetries:
+            anyOf:
+            - type: integer
+              minimum: 0.0
+            - type: 'null'
+            title: Uploadretries
+          uploadChunkMb:
+            anyOf:
+            - type: integer
+              minimum: 5.0
+            - type: 'null'
+            title: Uploadchunkmb
+        type: object
+        title: UploadRequest
+      UploadSettings:
+        properties:
+          httpTimeout:
+            type: number
+            title: Httptimeout
+          uploadRetries:
+            type: integer
+            title: Uploadretries
+          uploadChunkMb:
+            type: integer
+            title: Uploadchunkmb
+        additionalProperties: true
+        type: object
+        title: UploadSettings
+        description: An upload's own transfer settings, each over its DIMOS_CLOUD_* default.
+      Uploaded:
+        properties:
+          path:
+            type: string
+            title: Path
+          uploadId:
+            type: string
+            title: Uploadid
+          size:
+            type: integer
+            title: Size
+          mtimeMs:
+            type: integer
+            title: Mtimems
+          uploadedAt:
+            type: integer
+            title: Uploadedat
+          link:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Link
+          changed:
+            type: boolean
+            title: Changed
+        additionalProperties: true
+        type: object
+        required:
+        - path
+        - uploadId
+        - size
+        - mtimeMs
+        - uploadedAt
+        - link
+        - changed
+        title: Uploaded
+        description: A file uploaded before, and whether it changed since.
+      Uploads:
+        properties:
+          uploads:
+            items:
+              $ref: '#/components/schemas/Upload'
+            type: array
+            title: Uploads
+          waitingForLogin:
+            type: boolean
+            title: Waitingforlogin
+          byPath:
+            additionalProperties:
+              $ref: '#/components/schemas/Uploaded'
+            type: object
+            title: Bypath
+        additionalProperties: true
+        type: object
+        required:
+        - uploads
+        - waitingForLogin
+        - byPath
+        title: Uploads
+        description: The upload queue, whether it waits for a login, and every file uploaded before, by path.
+      ValidationError:
+        properties:
+          loc:
+            items:
+              anyOf:
+              - type: string
+              - type: integer
+            type: array
+            title: Location
+          msg:
+            type: string
+            title: Message
+          type:
+            type: string
+            title: Error Type
+          input:
+            title: Input
+          ctx:
+            type: object
+            title: Context
+        type: object
+        required:
+        - loc
+        - msg
+        - type
+        title: ValidationError
 # Run in the copy of this tag Desktop keeps for itself (~/.dimos/desktop/dimos-gateway), apart from the user's checkout:
 # `setup:` makes the copy's own .venv with only what the gateway imports (dimos's base dependencies and the web extra,
 # not dimos itself nor the heavy extras), and `start:` serves DIMOS_DIR, the user's checkout, whose blueprints, venv and
