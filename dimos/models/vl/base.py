@@ -252,7 +252,9 @@ class VlModel(Captioner, Resource, Configurable):
     def start(self) -> None:
         """Start the model by running a simple query (Resource interface)."""
         try:
-            image = Image.from_file(get_data("dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg")).to_rgb()
+            image = Image.from_file(
+                get_data("dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg")
+            ).to_rgb()
             self.query(image, "What is this?")
         except Exception:
             pass
