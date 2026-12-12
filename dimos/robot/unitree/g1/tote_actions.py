@@ -40,6 +40,7 @@ from dimos.robot.unitree.g1.tote_program import (
     ToteObservation,
     ToteProgram,
     ToteStage,
+    table_stages,
     tote_stages,
 )
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
@@ -633,13 +634,15 @@ class ToteActions:
             candidate = candidate.for_table()
             self.destination = self.pickup.positions[0]
             self.destination_quat = self.pickup.orientations[0]
-        stages = tote_stages(
-            candidate,
-            self.entry,
-            self.pickup,
-            self.destination - self.pickup.positions[0],
-            destination_orientation=self.destination_quat,
-        )
+            stages = table_stages(candidate, self.entry, self.pickup, self.destination)
+        else:
+            stages = tote_stages(
+                candidate,
+                self.entry,
+                self.pickup,
+                self.destination - self.pickup.positions[0],
+                destination_orientation=self.destination_quat,
+            )
         program = ToteProgram(candidate, stages, object_position=obj.object_position)
         program.stop_after = "lift"
         return program
@@ -682,13 +685,7 @@ class ToteActions:
         # Continue from the existing grasp, carrying its corrections through
         # release. Do not replay pickup or install a second control task.
         candidate = self.candidate.for_table()
-        stages = tote_stages(
-            candidate,
-            self.entry,
-            self.pickup,
-            self.destination - self.pickup.positions[0],
-            destination_orientation=self.destination_quat,
-        )
+        stages = table_stages(candidate, self.entry, self.pickup, self.destination)
         program.candidate = candidate
         program.stages = stages
         program.resume()

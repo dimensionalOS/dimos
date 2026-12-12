@@ -15,18 +15,22 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from dimos.control.holosoma.policy import KeypointPoses
 from dimos.evals.agents.g1_tote import (
     ToteReferenceSegment,
     ToteSubject,
     _finger_targets,
+    _trial_stages,
     recorded_segment_start,
 )
 from dimos.evals.environments.g1_tote import ToteEnvironment
 from dimos.evals.environments.g1_tracking import sha256
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteFeedback
 
 
 @pytest.fixture
@@ -152,3 +156,40 @@ def test_swapped_grippers_cannot_drive_the_wrong_hand() -> None:
     right = JointState(name=["right_dex1/finger_1"], position=[0.0])
     with pytest.raises(ValueError, match="left_dex1"):
         _finger_targets({"left": [right], "right": [left]})
+
+
+def test_surveyed_trial_observes_the_same_placement_goal_as_the_live_action() -> None:
+    initial = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    source = KeypointPoses(np.array([[-0.47, 0.075, 0.729]]), np.array([[1.0, 0, 0, 0]]))
+    destination = [-0.47, -0.065, 0.729]
+    settings = {
+        "table_fixture": {
+            "table_m": [1.50, 0.90, 0.729],
+            "rim_envelope_m": [0.30, 0.20, 0.15],
+            "pickup_m": [0.46, 0.0],
+            "yaw_rad": 0.01,
+            "clear_interval_m": [-0.16, 0.05],
+            "review": "Front strip checked",
+            "video_sha256": "a" * 64,
+            "survey_sha256": "b" * 64,
+            "scale_sensitivity": 0.01,
+            "landmark_sensitivity_m": 0.004,
+            "fit_error_m": 0.002,
+        },
+        "destination_position": destination,
+    }
+    candidate = ToteCandidate(feedback=ToteFeedback())
+    stages = {s.name: s for s in _trial_stages(candidate, initial, source, settings)}
+    place = stages["place"]
+    hover = stages["carry"]
+    assert place.object_goal is not None
+    assert hover.object_goal is not None
+    np.testing.assert_allclose(place.object_goal.positions[0], destination)
+    np.testing.assert_allclose(hover.object_goal.positions[0], [-0.47, -0.065, 0.814])
+    np.testing.assert_allclose(
+        place.target.positions[2] - stages["lift"].target.positions[2], [0, -0.07, 0]
+    )
+    with pytest.raises(ValueError, match="reviewed strip"):
+        _trial_stages(
+            candidate, initial, source, {**settings, "destination_quaternion": [1, 0, 0, 0]}
+        )

@@ -67,6 +67,7 @@ def table_fixture(settings: dict[str, Any]) -> TableFixture | None:
         or abs(destination[0] - PICKUP_XY[0]) > 1e-6
         or not low <= destination[1] - PICKUP_XY[1] <= high
         or abs(destination[2] - layout.table_m[2]) > 1e-6
+        or "destination_quaternion" in settings
         or "gait" in settings
     ):
         raise ValueError("Declare a placement on the surveyed table within the reviewed strip")

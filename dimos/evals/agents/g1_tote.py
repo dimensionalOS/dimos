@@ -86,7 +86,9 @@ from dimos.robot.unitree.g1.tote_program import (
     ToteFeedback,
     ToteObservation,
     ToteProgram,
+    ToteStage,
     placement_from_carry,
+    table_stages,
     tote_stages,
 )
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
@@ -169,6 +171,29 @@ def _hand_state(hand: Dex1Sim, stamp: float) -> JointState:
         name=[f"{hand.config.source}/{name}" for name in FINGER_NAMES],
         position=[float(row[0]) for row in fingers],
         velocity=[float(row[1]) for row in fingers],
+    )
+
+
+def _trial_stages(
+    candidate: ToteCandidate,
+    initial: KeypointPoses,
+    source: KeypointPoses,
+    settings: dict[str, Any],
+) -> tuple[ToteStage, ...]:
+    if table_fixture(settings) is not None:
+        return table_stages(
+            candidate, initial, source, np.asarray(settings["destination_position"])
+        )
+    return tote_stages(
+        candidate,
+        initial,
+        source,
+        np.asarray(settings["destination_position"]) - source.positions[0]
+        if "destination_position" in settings
+        else np.asarray(DESTINATION_OFFSET),
+        destination_orientation=np.asarray(settings["destination_quaternion"])
+        if "destination_quaternion" in settings
+        else None,
     )
 
 
@@ -522,16 +547,11 @@ class ToteSubject(EvalSubject):
                 observer.set_initial_support(data)
                 initial_tote, initial_rotation = data.xpos[tote].copy(), data.xquat[tote].copy()
                 assert task.kinematics is not None
-                stages = tote_stages(
+                stages = _trial_stages(
                     candidate,
                     task.kinematics.world(state.q, state.position, state.quat),
                     KeypointPoses(initial_tote[None], initial_rotation[None]),
-                    np.asarray(p["destination_position"]) - initial_tote
-                    if "destination_position" in p
-                    else np.asarray(DESTINATION_OFFSET),
-                    destination_orientation=np.asarray(p["destination_quaternion"])
-                    if "destination_quaternion" in p
-                    else None,
+                    p,
                 )
                 program = ToteProgram(candidate, stages, object_position=tuple(initial_tote))
                 manifest.update(
@@ -544,6 +564,9 @@ class ToteSubject(EvalSubject):
                             "orientations": s.target.orientations.tolist(),
                             "duration": s.duration,
                             "opening": s.opening,
+                            "object_goal": s.object_goal.positions[0].tolist()
+                            if s.object_goal is not None
+                            else None,
                         }
                         for s in stages
                     ],

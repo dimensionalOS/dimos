@@ -378,23 +378,28 @@ def tote_stages(
         return _transport_stages(
             candidate.transport, tuple(stages), origin, origin + destination_offset
         )
-    if (
-        destination_orientation is not None
-        and candidate.feedback is not None
-        and np.linalg.norm(destination_offset) > 0.035
-    ):
-        return _table_stages(tuple(stages), object_pose, destination_offset)
     return tuple(stages)
 
 
-def _table_stages(
-    base: tuple[ToteStage, ...], source: KeypointPoses, offset: NDArray[np.float64]
+def table_stages(
+    candidate: ToteCandidate,
+    initial: KeypointPoses,
+    source: KeypointPoses,
+    destination: NDArray[np.float64],
 ) -> tuple[ToteStage, ...]:
-    """Shift the grasp across the free strip of the sorting table.
+    """Plan a local transfer in the observed orientation, including its release gates.
 
-    The table and counter variants both align the object before descent.
-    Move the torso part of the lateral reach to keep both wrists in range.
+    Use the same torso reach and object feedback for a saved action and a
+    scored trial. An optional goal quaternion must never select the controller.
     """
+    if candidate.walk is not None or candidate.transport is not None or candidate.feedback is None:
+        raise ValueError("Use a local table candidate with contact feedback")
+    if destination.shape != (3,):
+        raise ValueError("Table destination must be one point")
+    offset = destination - source.positions[0]
+    base = tote_stages(candidate, initial, source, offset)
+    if np.linalg.norm(offset) <= 0.035:
+        return base
     if np.linalg.norm(offset[:2]) > 0.19 or abs(offset[2]) > 0.015:
         raise ValueError("Placement falls outside the pickup table strip")
     lift = base[5].target
