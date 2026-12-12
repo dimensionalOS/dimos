@@ -46,6 +46,7 @@ from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.timeseries.base import ReplaySpeed
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -59,7 +60,7 @@ class ReplayModuleConfig(ModuleConfig):
     # A recording path, a dataset name (data/, LFS), or a directory: its newest recording.
     dataset: str = ""
     topics: str = "*"
-    speed: float = 1.0
+    speed: ReplaySpeed = 1.0
     loop: bool = False
     # Shut the run down once every replayed stream has ended.
     exit_on_end: bool = False

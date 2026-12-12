@@ -112,6 +112,47 @@ class BlueprintConfigParser:
         self._schema: ParserSchema | None = None
 
     @classmethod
+    def preparse_global_sources(
+        cls,
+        cli_tokens: Iterable[str] = (),
+        *,
+        config_path: Path | str | None = None,
+        environ: Mapping[str, str] | None = None,
+        global_overrides: Mapping[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], set[str]]:
+        """Resolve GlobalConfig and the set of fields explicitly supplied by sources."""
+        configured: dict[str, Any] = {}
+        if config_path is not None:
+            config_values = read_config_file(Path(config_path))
+            raw_global = config_values.get("g")
+            if raw_global is not None:
+                if not isinstance(raw_global, Mapping):
+                    raise BlueprintConfigError(
+                        "config file section 'g' must be an object, not "
+                        f"{type(raw_global).__name__}."
+                    )
+                deep_merge(configured, normalize_mapping_keys(raw_global))
+
+        merge_global_environment(
+            configured,
+            configuration_environment(environ),
+        )
+        merge_global_cli(configured, tuple(cli_tokens))
+        if global_overrides is not None:
+            deep_merge(configured, normalize_mapping_keys(global_overrides))
+
+        values = global_schema_defaults()
+        deep_merge(values, configured)
+        validated = validate_global_values(values)
+        field_names = global_environment_names()
+        explicit_fields = {
+            field_names.get(key.lower(), key)
+            for key in configured
+            if field_names.get(key.lower(), key) in GlobalConfig.model_fields
+        }
+        return validated, explicit_fields
+
+    @classmethod
     def preparse_global_config(
         cls,
         cli_tokens: Iterable[str] = (),
@@ -127,26 +168,13 @@ class BlueprintConfigParser:
         sources and ignores blueprint-specific CLI tokens; the regular
         :meth:`parse` call still performs complete validation afterward.
         """
-        values = global_schema_defaults()
-        if config_path is not None:
-            config_values = read_config_file(Path(config_path))
-            raw_global = config_values.get("g")
-            if raw_global is not None:
-                if not isinstance(raw_global, Mapping):
-                    raise BlueprintConfigError(
-                        "config file section 'g' must be an object, not "
-                        f"{type(raw_global).__name__}."
-                    )
-                deep_merge(values, normalize_mapping_keys(raw_global))
-
-        merge_global_environment(
-            values,
-            configuration_environment(environ),
+        validated, _ = cls.preparse_global_sources(
+            cli_tokens,
+            config_path=config_path,
+            environ=environ,
+            global_overrides=global_overrides,
         )
-        merge_global_cli(values, tuple(cli_tokens))
-        if global_overrides is not None:
-            deep_merge(values, normalize_mapping_keys(global_overrides))
-        return validate_global_values(values)
+        return validated
 
     def parse(
         self,

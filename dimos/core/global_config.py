@@ -17,9 +17,10 @@
 Module and subsystem settings belong to their owners' configuration classes.
 """
 
+from collections.abc import Mapping, Set as AbstractSet
 import importlib.util
 import os
-from typing import Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 
 from pydantic import AliasChoices, Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -137,6 +138,12 @@ class GlobalConfig(BaseSettings):
             if key not in type(self).model_fields:
                 raise AttributeError(f"GlobalConfig has no field '{key}'")
             setattr(self, key, value)
+
+    def apply_resolved(self, values: Mapping[str, Any], fields_set: AbstractSet[str]) -> None:
+        """Update all fields in place while keeping only explicitly supplied fields marked set."""
+        self.update(**values)
+        self.model_fields_set.clear()
+        self.model_fields_set.update(fields_set & type(self).model_fields.keys())
 
     @property
     def parsed_robot_ips(self) -> tuple[str, ...]:

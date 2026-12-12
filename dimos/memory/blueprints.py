@@ -15,16 +15,15 @@
 """``dimos --replay-db <memory.db> run replay``: every recorded stream back on the bus, with the viewer.
 
 ``--replay-db`` is a recording path or a bare dataset name (data/, LFS), like ``--replay``.
-The ports are read from it when this module is imported by ``dimos run replay``. Elsewhere
-(the blueprint registry, workers, tests) ``Replay`` has no class-level ports; instances add
-them from ``dataset``.
+``dimos run replay`` populates the class-level ports after configuration is validated.
+Python callers accessing ``replay`` resolve ports when ``replay_db`` names an existing file;
+with the default bare dataset name (registry, workers, tests), no recording is opened.
 """
 
 import os
-import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.memory.replay_module import (
     dataset_path,
@@ -35,17 +34,8 @@ from dimos.memory.replay_module import (
 )
 from dimos.visualization.vis_module import vis_module
 
-# Resolve a bare dataset name only when this process is `dimos ... run replay`. Importing
-# the module anywhere else (blueprint registry, tests, forkserver workers) must not touch a
-# database or pull from LFS; workers get the resolved path through the blueprint kwargs.
-_DATASET = dataset_path(global_config.replay_db, explicit="replay" in sys.argv[1:])
-if _DATASET:
-    # Workers import this module with the default global config (CLI overrides are applied
-    # after the fork), so they would build the ports from `go2_short`; the environment is
-    # what crosses the fork.
-    os.environ["REPLAY_DB"] = _DATASET
-
-Replay = replay_module(_DATASET)
+if TYPE_CHECKING:
+    replay: MetaBlueprint
 
 
 def _layout() -> Any:
@@ -54,10 +44,47 @@ def _layout() -> Any:
     return rerun_layout(stream_types_of(global_config.replay_db))
 
 
-replay = autoconnect(
-    vis_module(
-        global_config.viewer,
-        rerun_config={"blueprint": _layout, **recorded_rerun_config(_DATASET)},
-    ),
-    Replay.blueprint(dataset=_DATASET),
-)
+def build_replay(
+    *,
+    discover: bool = True,
+    explicit: bool = True,
+    dataset: str = "",
+    topics: str = "*",
+    export_env: bool = False,
+) -> MetaBlueprint:
+    """Compose the dynamic replay blueprint, opening the dataset only when *discover* is True."""
+    global Replay
+    resolved = ""
+    if discover:
+        resolved = dataset_path(dataset, explicit=explicit)
+        if resolved and export_env:
+            # Workers import this module with the default global config (CLI overrides are
+            # applied after the fork), so they would build the ports from `go2_short`; the
+            # environment is what crosses the fork.
+            os.environ["REPLAY_DB"] = resolved
+    Replay = replay_module(resolved, topics=topics)
+    return autoconnect(
+        vis_module(
+            global_config.viewer,
+            rerun_config={"blueprint": _layout, **recorded_rerun_config(resolved)},
+        ),
+        Replay.blueprint(dataset=resolved),
+    )
+
+
+Replay = replay_module("")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "replay":
+        source = (
+            global_config.replay_db
+            if "replay_db" in global_config.model_fields_set
+            else os.environ.get("REPLAY_DB") or global_config.replay_db
+        )
+        return build_replay(discover=True, explicit=False, dataset=source)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted([*globals(), "replay"])
