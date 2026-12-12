@@ -21,6 +21,7 @@ not preinstalled in the manylinux test containers: ensure_deno() downloads the
 pinned DENO_VERSION there, exactly as it does on a customer machine.
 """
 
+from importlib.resources import files
 import json
 from pathlib import Path
 import urllib.request
@@ -46,6 +47,9 @@ RELAY_READY_TIMEOUT_S = 120.0
 
 
 def main() -> None:
+    mjcf = files("dimos.robot.unitree.g1") / "assets" / "g1_29dof.xml"
+    if not mjcf.is_file():
+        raise SystemExit(f"missing from installed wheel: {mjcf}")
     dist = Path(locate.__file__).resolve().parent / "_relay_dist"
     for rel in REQUIRED:
         if not (dist / rel).is_file():
