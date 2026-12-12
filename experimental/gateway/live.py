@@ -22,13 +22,37 @@ import typing
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
+import numpy as np
 import psutil
 
 from dimos.core.run_registry import RunEntry
+from dimos.msgs.protocol import DimosMsg
 from experimental.gateway.errors import ApiError
 
 # ModuleConfig fields the coordinator sets for its own wiring, not for editing
 INFRASTRUCTURE_FIELDS = frozenset({"rpc_transport", "g", "instance_name", "rpc_name"})
+
+
+@typing.runtime_checkable
+class _GeneratedMessage(DimosMsg, typing.Protocol):
+    __typenames__: typing.ClassVar[list[str]]
+
+
+def _encode(value: Any) -> Any:
+    # FastAPI reads vars(), which misses the generated base's slots on message wrappers.
+    if isinstance(value, _GeneratedMessage):
+        fields = dict(getattr(value, "__dict__", {}))
+        for cls in type(value).__mro__:
+            for name in vars(cls).get("__slots__", ()):
+                if not name.startswith("_") and hasattr(value, name):
+                    field = getattr(value, name)
+                    if isinstance(field, np.ndarray):
+                        field = field.tolist()
+                    elif isinstance(field, bytes):
+                        field = f"<{len(field)} bytes>"
+                    fields[name] = field
+        value = fields
+    return jsonable_encoder(value, custom_encoder={_GeneratedMessage: _encode})
 
 
 class NothingRunningError(ApiError):
@@ -241,7 +265,7 @@ class Live:
         except Exception as error:
             return {"ok": False, "result": None, "error": f"{type(error).__name__}: {error}"}
         try:
-            encoded = jsonable_encoder(result)
+            encoded = _encode(result)
         except ValueError:  # jsonable_encoder's error for a value with no fields it can read (no __dict__, not iterable)
             encoded = str(result)
         return {"ok": True, "result": encoded, "error": None}
@@ -283,7 +307,7 @@ class Live:
                 readonly.append(field)
                 continue
             try:
-                config[field] = jsonable_encoder(value)
+                config[field] = _encode(value)
             except ValueError:  # jsonable_encoder's error for a value with no fields it can read
                 config[field] = str(value)
                 readonly.append(field)
@@ -350,7 +374,7 @@ class Live:
         if value is None:
             raise ApiError(504, f"{name} sent nothing within {timeout} s")
         try:
-            encoded = jsonable_encoder(value)
+            encoded = _encode(value)
         except ValueError:  # jsonable_encoder's error for a value with no fields it can read (no __dict__, not iterable)
             encoded = str(value)
         return {
