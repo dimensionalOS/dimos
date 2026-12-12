@@ -116,6 +116,8 @@ jobs:
       attestations: write  # For uploading the SLSA build-provenance attestation
     env:
       CIBW_ARCHS: ${{ matrix.arch }}
+      # Match smoke-wheels below. lcm has no free-threaded wheels and Open3D lacks cp315.
+      CIBW_BUILD: "cp31[0-4]-*"
       # Skip musllinux (Alpine) — Pinocchio's build ecosystem (pin/coal/cmeel-*)
       # is glibc-only; cmeel-assimp >= 6.0.5 has no musllinux wheels.
       CIBW_SKIP: "*-musllinux_*"
