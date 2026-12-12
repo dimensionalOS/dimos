@@ -30,6 +30,7 @@ import requests
 
 from dimos.agents.agent import Agent, _append_image_to_history
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
+from dimos.agents.ollama_agent import ensure_ollama_model
 from dimos.agents.testing.mock_model import MockModel
 from dimos.utils.testing.waiting import wait_until
 
@@ -343,6 +344,16 @@ def test_on_system_modules_ready_uses_responses_api_model(
     assert model.model_name == "gpt-5.6-luna"
     assert model.use_responses_api is True
     assert model.reasoning == {"effort": "medium", "summary": "auto"}
+
+
+@pytest.mark.parametrize("name", ["llama3.1", "localhost:5000/vision"])
+def test_ollama_reuses_the_default_tag_but_pulls_a_missing_variant(name: str) -> None:
+    installed = SimpleNamespace(models=[SimpleNamespace(model=f"{name}:latest")])
+    with patch("ollama.list", return_value=installed), patch("ollama.pull") as pull:
+        ensure_ollama_model(name)
+        pull.assert_not_called()
+        ensure_ollama_model(f"{name}:8b")
+        pull.assert_called_once_with(f"{name}:8b")
 
 
 @pytest.mark.parametrize("model_name", ["gpt-4o", "ollama:qwen3:8b", "huggingface:Qwen/Qwen3-8B"])
