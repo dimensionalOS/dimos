@@ -317,18 +317,27 @@ def scene_usd(path: Path) -> UsdModel:
 
 
 class SpawnMounts(Mounts):
-    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for."""
+    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for; the ``spawns`` frames are mounts before it is read (no Git LFS fetch), and reading it refuses one that is not its spawn point."""
 
-    def __init__(self, path: Path, **named: str) -> None:
-        self._path, self._named = path, named
+    def __init__(self, path: Path, *spawns: str, **named: str) -> None:
+        self._path, self._spawns, self._named = path, spawns, named
+        self._declared = Mounts(*spawns)
 
     def _read(self) -> None:
         if "_frames" not in vars(self):
-            Mounts.__init__(self, *spawn_frames_in_file(self._path), **self._named)
+            found = spawn_frames_in_file(self._path)
+            missing = [frame for frame in self._spawns if frame not in found]
+            if missing:
+                raise ValueError(
+                    f"{self._path} has no spawn points {missing}; its spawn points: {found}"
+                )
+            Mounts.__init__(self, *found, **self._named)
 
     def __getattr__(self, name: str) -> Mount:
         if name.startswith("_"):
             raise AttributeError(name)
+        if "_frames" not in vars(self) and name in self._declared._frames:
+            return getattr(self._declared, name)
         self._read()
         return super().__getattr__(name)
 

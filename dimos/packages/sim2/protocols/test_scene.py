@@ -122,6 +122,17 @@ def test_a_scenes_spawn_points_are_its_mounts_and_its_only_published_frames(
     assert [{t.ts for t in edges} for edges in stamps] == [{0.0}, {1.0}, {2.0}]
 
 
+def test_a_declared_spawn_point_is_a_mount_before_the_file_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "room.usda"
+    mounts = SpawnMounts(path, "room/aisle/spot", "room/aisle/gone")
+    # No file yet: a declared spawn point is a mount without reading it.
+    assert mounts.spot.frame == "room/aisle/spot"
+    path.write_text(_room(_spot("spot", "0, 3, 0")))
+    # Reading it refuses a declared frame that is not one of its spawn points.
+    with pytest.raises(ValueError, match="room/aisle/gone"):
+        list(mounts)
+
+
 @pytest.mark.parametrize(
     "spawns, refusal",
     [

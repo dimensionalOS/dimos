@@ -33,4 +33,5 @@ class Office555(SimScene):
     """Office 555. Robots spawn on its floor spots (``ground_*``, ``upper_*``, ``main``, ``left``, ``right``), objects on its ``*_on_*`` slots, and a room camera on ``overview``."""
 
     config: Office555Config
-    mounts = SpawnMounts(SCENE)
+    # main is known before the scene is fetched: a blueprint that only might run here (m20's sim mode) imports without it.
+    mounts = SpawnMounts(SCENE, "office_555/spawns/main")
