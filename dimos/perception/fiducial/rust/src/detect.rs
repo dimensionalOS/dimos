@@ -83,7 +83,10 @@ const LOCUS_PIXEL_OFFSET: f64 = 0.5;
 /// The intrinsics `info` describes, in locus-core's pixel convention.
 pub fn intrinsics(info: &CameraInfo) -> Result<CameraIntrinsics, String> {
     let (fx, fy) = (info.K[0], info.K[4]);
-    if !(fx > 0.0 && fy > 0.0 && fx.is_finite() && fy.is_finite()) {
+    if !info.K.iter().chain(&info.D).all(|v| v.is_finite()) {
+        return Err("CameraInfo K or D contains non-finite values".into());
+    }
+    if !(fx > 0.0 && fy > 0.0) {
         return Err(format!("CameraInfo K has no focal length: {:?}", info.K));
     }
     let (cx, cy) = (
@@ -225,7 +228,7 @@ impl TagDetector {
                 .sum::<f64>()
                 / 4.0)
                 .sqrt();
-            if reprojection_px > settings.max_reprojection_px {
+            if !reprojection_px.is_finite() || reprojection_px > settings.max_reprojection_px {
                 rejected.reprojection += 1;
                 continue;
             }
@@ -391,6 +394,18 @@ pub(crate) mod tests {
             min_side_px: 10.0,
             max_reprojection_px: 1.0,
         }
+    }
+
+    #[test]
+    fn non_finite_tag_calibration_is_refused() {
+        for index in [2, 5] {
+            let mut camera = pinhole();
+            camera.K[index] = f64::NAN;
+            assert!(intrinsics(&camera).is_err());
+        }
+        let mut camera = pinhole();
+        camera.D[0] = f64::INFINITY;
+        assert!(intrinsics(&camera).is_err());
     }
 
     #[test]
