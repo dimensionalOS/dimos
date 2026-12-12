@@ -57,7 +57,7 @@ class Topic:
         """Create Topic from channel string.
 
         Channel format: /topic#module.ClassName
-        Falls back to default_lcm_type if type cannot be parsed.
+        Keep the full channel if the type is unknown and no default was supplied.
         """
         from dimos.msgs.helpers import resolve_msg_type
 
@@ -65,8 +65,10 @@ class Topic:
             return Topic(topic=channel, lcm_type=default_lcm_type)
 
         topic_str, type_name = channel.rsplit("#", 1)
-        lcm_type = resolve_msg_type(type_name)
-        return Topic(topic=topic_str, lcm_type=lcm_type or default_lcm_type)
+        lcm_type = resolve_msg_type(type_name) or default_lcm_type
+        if lcm_type is None:
+            return Topic(channel)
+        return Topic(topic=topic_str, lcm_type=lcm_type)
 
 
 class LCMPubSubBase(LCMService, AllPubSub[Topic, Any]):

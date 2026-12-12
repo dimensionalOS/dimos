@@ -142,13 +142,15 @@ def test_subscribe_new_topics_reports_each_typed_channel_once() -> None:
     seen: list[Topic] = []
     position = Topic("/sensor", Vector3)
     pose = Topic("/sensor", Pose)
+    plain = Topic("/sensor")
+    external = Topic("/sensor#custom_msgs.Range")
     try:
         assert bus.l is not None
         bus.subscribe_new_topics(seen.append)
-        for topic in (position, position, pose):
+        for topic in (position, position, pose, plain, external, external):
             bus.publish(topic, b"sample")
             assert bus.l.handle_timeout(1000) == 1
-        assert seen == [position, pose]
+        assert seen == [position, pose, plain, external]
     finally:
         bus.stop()
 
