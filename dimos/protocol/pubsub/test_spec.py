@@ -329,6 +329,26 @@ def test_multiple_messages(
         assert received_messages == messages_to_send
 
 
+async def test_async_subscribers_enqueue_on_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = threading.get_ident()
+    writers: list[int] = []
+    put = asyncio.Queue.put_nowait
+
+    def record_put(queue: asyncio.Queue[Any], value: Any) -> None:
+        writers.append(threading.get_ident())
+        put(queue, value)
+
+    monkeypatch.setattr(asyncio.Queue, "put_nowait", record_put)
+    bus = Memory()
+    async with bus.queue("frames") as queue:
+        first = asyncio.ensure_future(anext(bus.aiter("frames")))
+        await asyncio.sleep(0)  # Let the iterator subscribe before publishing.
+        await asyncio.to_thread(bus.publish, "frames", "sample")
+        assert await asyncio.wait_for(first, timeout=2) == "sample"
+        assert queue.get_nowait() == "sample"
+        assert writers == [owner, owner]
+
+
 @pytest.mark.parametrize("pubsub_context, topic, values", testdata)
 async def test_async_iterator(
     pubsub_context: Callable[[], Any], topic: Any, values: list[Any]
