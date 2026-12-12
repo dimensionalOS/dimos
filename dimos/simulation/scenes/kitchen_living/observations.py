@@ -20,6 +20,15 @@ from dimos.sim2.contacts import ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
 
 
+class NearbyBody(BaseModel):
+    """The sphere enclosing a movable object about its tracked origin."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    name: str = Field(min_length=1)
+    position: tuple[float, float, float]
+    radius_m: float = Field(gt=0)
+
+
 class KitchenObject(BaseModel):
     """Privileged simulation measurement with authored dimensions in metres.
 
@@ -35,6 +44,9 @@ class KitchenObject(BaseModel):
     body_path: str = Field(min_length=1)
     size: tuple[float, float, float]
     snapshot: ContactSnapshot
+    # None means that at least one expected body is unobserved. An empty
+    # tuple is evidence that the scene contains no other movable bodies.
+    neighbors: tuple[NearbyBody, ...] | None
     table_fixture: TableFixture | None = None
 
     @field_validator("size")

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from itertools import product
+from pathlib import Path
 
 import numpy as np
 from pydantic import ValidationError
@@ -20,12 +21,18 @@ import pytest
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene as scene_module
-from dimos.simulation.scenes.kitchen_living.room import KitchenLivingConfig, scaled_totes
+from dimos.sim2.sim import Entity, WorldMirror
+from dimos.simulation.scenes.kitchen_living.room import (
+    KitchenLivingConfig,
+    body_radii,
+    neighbors,
+    scaled_totes,
+)
 from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 
 @pytest.fixture
-def scene(monkeypatch, tmp_path):
+def scene(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> UsdModel:
     monkeypatch.setattr(scene_module, "_CACHE", tmp_path)
     pxr = load_pxr()
     stage = pxr.Usd.Stage.CreateInMemory()
@@ -58,7 +65,24 @@ def scene(monkeypatch, tmp_path):
     return UsdModel.from_layer(stage.GetRootLayer().ExportToString())
 
 
-def test_scaled_totes_keep_mass_properties_and_stack_spacing_consistent(scene):
+def test_bounds_include_authored_offsets_and_require_a_complete_mirror(scene: UsdModel) -> None:
+    radii = body_radii(scaled_totes(scene, (0.75, 2 / 3, 0.75)))
+    # Origin is on the bottom, not in the middle of the tote.
+    assert radii["tote_sand"] == pytest.approx(np.linalg.norm([0.15, 0.1, 0.15]))
+    world = WorldMirror()
+    assert neighbors(world, radii, "tote_sand") is None
+    for i, name in enumerate(radii):
+        if name != "tote_sand":
+            world.ids[name] = i
+            world.entities[i] = Entity(name, pose=np.array([i, 0, 0, 0, 0, 0, 1]))
+    other = neighbors(world, radii, "tote_sand")
+    assert other is not None
+    assert {body.name for body in other} == radii.keys() - {"tote_sand"}
+    assert other[0].position == (world.ids[other[0].name], 0, 0)
+    assert neighbors(world, {"tote_sand": 0.2}, "tote_sand") == ()
+
+
+def test_scaled_totes_keep_mass_properties_and_stack_spacing_consistent(scene: UsdModel) -> None:
     pxr = load_pxr()
     original = scene.usd
     result = scaled_totes(scene, (0.75, 2 / 3, 0.75))
@@ -93,6 +117,8 @@ def test_scaled_totes_keep_mass_properties_and_stack_spacing_consistent(scene):
 
 
 @pytest.mark.parametrize("scale", [(0, 1, 1), (1, 1, 2), (float("nan"), 1, 1)])
-def test_invalid_scale_is_rejected_before_scene_edit(scene, scale):
+def test_invalid_scale_is_rejected_before_scene_edit(
+    scene: UsdModel, scale: tuple[float, float, float]
+) -> None:
     with pytest.raises(ValidationError):
         KitchenLivingConfig(usd=scene, tote_scale=scale)

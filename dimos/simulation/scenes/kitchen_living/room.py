@@ -32,7 +32,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
 from dimos.sim2.sim import WorldMirror
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, SMALL_SIZE, TableFixture
 from dimos.utils.data import LfsPath
 from dimos.utils.usd_utils.frames import usd_frame_pose
@@ -307,6 +307,49 @@ class KitchenLivingConfig(SimSceneConfig):
         return self
 
 
+def body_radii(usd: UsdModel) -> dict[str, float]:
+    """Conservative bounds in metres, including the authored scale and offset."""
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "kitchen movable objects", usd.asset_root))
+    time = pxr.Usd.TimeCode.Default()
+    tokens = pxr.UsdGeom.Tokens
+    cache = pxr.UsdGeom.BBoxCache(
+        time, [tokens.default_, tokens.proxy, tokens.render, tokens.guide]
+    )
+    result = {}
+    for body in stage.GetDefaultPrim().GetChildren():
+        if not body.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
+            continue
+        box = cache.ComputeWorldBound(body).ComputeAlignedRange()
+        transform = pxr.UsdGeom.Xformable(body).ComputeLocalToWorldTransform(time)
+        origin = np.asarray(transform.ExtractTranslation())
+        extent = np.maximum(origin - np.asarray(box.GetMin()), np.asarray(box.GetMax()) - origin)
+        radius = float(np.linalg.norm(extent))
+        if box.IsEmpty() or not np.isfinite(radius) or radius <= 0:
+            raise ValueError(f"No usable bounds for {body.GetName()}")
+        result[body.GetName()] = radius
+    return result
+
+
+def neighbors(
+    world: WorldMirror, radii: dict[str, float], exclude: str
+) -> tuple[NearbyBody, ...] | None:
+    """Read the other dynamic roots from the same locked mirror as the contact.
+
+    Body streams are deltas. A stationary body retains its last position.
+    """
+    result = []
+    for name, radius in radii.items():
+        if name == exclude:
+            continue
+        body = world.entity(name)
+        if body is None or body.pose is None:
+            return None
+        x, y, z = body.pose[:3]
+        result.append(NearbyBody(name=name, position=(x, y, z), radius_m=radius))
+    return tuple(result)
+
+
 class KitchenLiving(SimScene):
     """Apartment with floor spawns and four independent, stackable totes."""
 
@@ -325,6 +368,8 @@ class KitchenLiving(SimScene):
     async def main(self) -> AsyncIterator[None]:
         async for _ in super().main():
             if self.object_contacts.transport is not None:
+                self._radii = body_radii(self.config.usd)
+                _ = self._main_pose
                 self._world.on_frame(self._publish_objects)
             yield
 
@@ -333,13 +378,17 @@ class KitchenLiving(SimScene):
         # Reusing the mirror keeps pose and forces on exactly the same solve.
         with world.lock:
             observed = [
-                (world.entities[index].path, payload)
+                (
+                    world.entities[index].path,
+                    payload,
+                    neighbors(world, self._radii, world.entities[index].path),
+                )
                 for index, key, payload in world.received
                 if key == CONTACT_STATE
                 and index in world.entities
                 and world.entities[index].path in TOTES
             ]
-        for name, payload in observed:
+        for name, payload, nearby in observed:
             snapshot = ContactSnapshot.model_validate(payload)
             if snapshot.entity != name:
                 continue
@@ -351,6 +400,7 @@ class KitchenLiving(SimScene):
                     body_path=f"/apartment/{name}",
                     size=(0.4 * sx, 0.3 * sy, 0.2 * sz),
                     snapshot=snapshot,
+                    neighbors=nearby,
                     table_fixture=self.config.layout,
                 )
             )

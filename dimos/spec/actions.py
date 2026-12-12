@@ -38,6 +38,13 @@ class ActionOffer(Action):
     label: str
     object_name: str
     position: Position | None = None
+    # Ordered samples of one region share a verb, region and pre/postconditions.
+    # Each remains an explicit target, including when its use is blocked.
+    region: Identifier | None = None
+    # Polygon offsets from position in frame_id XY, in metres.
+    footprint: tuple[tuple[float, float], ...] | None = Field(
+        default=None, min_length=3, max_length=32
+    )
     distance_m: float | None = Field(default=None, ge=0)
     reason: str | None = None
     # Declared pre/postconditions are for authoring. Execution always rechecks

@@ -19,6 +19,7 @@ policy and all of its manual inputs keep using spawn-relative odometry.
 """
 
 from dataclasses import dataclass
+from math import hypot
 from pathlib import Path
 import uuid
 
@@ -44,7 +45,7 @@ from dimos.robot.unitree.g1.tote_program import (
     table_stages,
     tote_stages,
 )
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE, TableFixture
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Position
 
@@ -103,6 +104,7 @@ class Measurement:
     speed: float
     spin: float
     frame: ApartmentFrame
+    neighbors: tuple[NearbyBody, ...] | None
     table_fixture: TableFixture | None = None
 
     @classmethod
@@ -167,8 +169,34 @@ class Measurement:
             float(np.linalg.norm(sample.velocity[:3])),
             float(np.linalg.norm(sample.velocity[3:])),
             ApartmentFrame.from_object(message),
+            message.neighbors,
             message.table_fixture,
         )
+
+    def blocked(self, source: FloatArray, goal: FloatArray) -> str | None:
+        """Check dynamic clutter over the local swept tote and gripper volume.
+
+        The static aisle, reach and support are independently qualified. This
+        check applies to short table moves only, never the walk to the counter.
+        """
+        if self.neighbors is None:
+            return "Waiting for all movable objects"
+        # Allow ±0.1 rad yaw, the grippers outside both rims, and 2 cm of
+        # tracking margin. The local grasp raises the tote about 8 cm.
+        dx, dy, _ = SMALL_SIZE
+        x0, x1 = sorted((source[0], goal[0]))
+        y0, y1 = sorted((source[1], goal[1]))
+        base = min(source[2], goal[2])
+        for body in self.neighbors:
+            x, y, z = body.position
+            gap = hypot(
+                max(0, x0 - x - dx / 2 - 0.035, x - x1 - dx / 2 - 0.035),
+                max(0, y0 - y - dy / 2 - 0.065, y - y1 - dy / 2 - 0.065),
+                max(0, base - z - 0.02, z - base - 0.38),
+            )
+            if gap <= body.radius_m:
+                return f"Path blocked by {body.name.replace('_', ' ')}"
+        return None
 
     def released_at(
         self, goal: FloatArray, orientation: FloatArray, *, hands_clear: bool = True
@@ -193,8 +221,34 @@ def _point(vector: FloatArray) -> Position:
 
 # Only the clear outer strip on the sorting table has been checked for this
 # tote, wrist reach and posture. The long loaded walk still starts at centre.
-TABLE_LEFT = TASK_OBJECT + np.array([0.0, -0.145, 0.0])
-TABLE_MARKS = {"table_left": TABLE_LEFT, "table_center": TASK_OBJECT}
+TABLE_OFFSETS_MM = {
+    "table_left": 145,
+    **{f"table_l{mm}": mm for mm in range(130, 0, -10)},
+    "table_center": 0,
+}
+TABLE_MARKS = {
+    key: TASK_OBJECT - np.array([0.0, mm * 0.001, 0.0]) for key, mm in TABLE_OFFSETS_MM.items()
+}
+TABLE_LABELS = {"table_left": "Place left", "table_center": "Place at centre"}
+
+
+def _footprint(quat: FloatArray) -> tuple[tuple[float, float], ...]:
+    dx, dy, _ = SMALL_SIZE
+    corners = Rotation.from_quat(quat, scalar_first=True).apply(
+        [[x * dx / 2, y * dy / 2, 0] for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    )
+    return tuple((float(x), float(y)) for x, y, _ in corners)
+
+
+def _placement_reason(measured: Measurement, source: FloatArray, goal: FloatArray) -> str | None:
+    distance = np.linalg.norm(source[:2] - goal[:2])
+    if distance < 0.045:
+        return "Too close to the pickup. Use Put back"
+    if distance > 0.19:
+        return "Outside the short transfer range"
+    return measured.blocked(source, goal)
+
+
 FREE_MOVES = frozenset({"approach", "step_back", "recover"})
 COUNTER_STAND = TASK_COUNTER + np.array([0.0, -0.70, TASK_ROOT[2] - TASK_COUNTER[2]])
 
@@ -393,13 +447,14 @@ class ToteActions:
                 return "Tote outside the reviewed strip"
         if (
             max(abs(x - TASK_OBJECT[0]), abs(z - TASK_OBJECT[2])) > 0.03
-            or not TABLE_LEFT[1] - 0.03 <= y <= TASK_OBJECT[1] + 0.03
+            or not TABLE_MARKS["table_left"][1] - 0.03 <= y <= TASK_OBJECT[1] + 0.03
             or Rotation.from_quat(obs.object_orientation, scalar_first=True).magnitude() > 0.10
         ):
             return "The tote is outside the evaluated pickup region"
         if obs.support_force < 1 or evidence.speed > 0.02 or evidence.spin > 0.1:
             return "Wait for the tote to settle on the table"
-        return None
+        position = np.asarray(obs.object_position)
+        return evidence.blocked(position, position)
 
     def _marks(self) -> dict[str, FloatArray]:
         if not self.latest or not self.latest.table_fixture:
@@ -469,6 +524,9 @@ class ToteActions:
             requires: tuple[str, ...],
             produces: str,
             blocked: str | None = None,
+            *,
+            region: str | None = None,
+            footprint: tuple[tuple[float, float], ...] | None = None,
         ) -> ActionOffer:
             return ActionOffer(
                 verb=verb,
@@ -476,6 +534,8 @@ class ToteActions:
                 label=label,
                 object_name=name,
                 position=_point(anchor),
+                region=region,
+                footprint=footprint,
                 distance_m=None if robot is None else float(np.linalg.norm(robot[:2] - anchor[:2])),
                 requires=requires,
                 produces=produces,
@@ -495,16 +555,26 @@ class ToteActions:
         carry_reason = None
         if abs(source[1] - TASK_OBJECT[1]) > 0.035:
             carry_reason = "Return the tote to table centre before the long carry"
+        footprint = None
+        if obj:
+            assert obj.observation.object_orientation is not None
+            footprint = _footprint(
+                self.pickup.orientations[0]
+                if self.pickup is not None and self.state == "lifted"
+                else np.asarray(obj.observation.object_orientation)
+            )
         table_offers = tuple(
             offer(
                 "place",
                 key,
-                "Place left" if key == "table_left" else "Place at centre",
+                TABLE_LABELS.get(key, f"Place · {TABLE_OFFSETS_MM[key] // 10} cm left"),
                 "Pickup table",
                 goal,
                 ("lifted",),
                 "set_down",
-                "Already at this mark" if np.linalg.norm(source[:2] - goal[:2]) < 0.045 else None,
+                _placement_reason(obj, source, goal) if obj else None,
+                region="pickup_table",
+                footprint=footprint,
             )
             for key, goal in self._marks().items()
         )
@@ -555,7 +625,17 @@ class ToteActions:
                 ("at_counter",),
                 "placed",
             ),
-            offer("place", "source", "Put back", "Pickup table", source, ("lifted",), "set_down"),
+            offer(
+                "place",
+                "source",
+                "Put back",
+                "Pickup table",
+                source,
+                ("lifted",),
+                "set_down",
+                obj.blocked(source, source) if obj else None,
+                footprint=footprint,
+            ),
             offer(
                 "approach",
                 "table",
@@ -675,8 +755,10 @@ class ToteActions:
             self.destination = self._marks().get(action.target, self.pickup.positions[0])
             self.destination_quat = self.pickup.orientations[0]
             self._table_return(execution.program)
-        else:
+        elif action.verb == "place" and action.target == "counter":
             execution.program.resume()
+        else:
+            raise ValueError("Unknown placement target")
         self._released_since = None
         self.revision = uuid.uuid4().hex
         self.current = ActionResult(

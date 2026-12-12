@@ -24,7 +24,7 @@ from dimos.robot.unitree.g1.tote_actions import ApartmentFrame, Measurement, Tot
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT, ToteExecution
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
 from dimos.spec.actions import Action
 
@@ -48,6 +48,7 @@ def scene(
         frame_id="apartment",
         main_pose=(0.12, 0.08, 0, 0, 0, 1, 0),
         body_path=BODY,
+        neighbors=(),
         size=(0.30, 0.20, 0.15),
         snapshot=ContactSnapshot(
             ts=stamp,
@@ -307,8 +308,69 @@ def test_measured_table_limits_destinations_and_uses_actual_height() -> None:
     assert not any(o.target in {"counter", "table_left"} for o in ctx.offers)
     goal = next(o for o in ctx.offers if o.target == "table_center")
     assert goal.position == pytest.approx((-0.47, 0.08, 0.736))
+    assert {o.target for o in ctx.offers if o.region} == {
+        "table_center",
+        *(f"table_l{i}" for i in range(10, 81, 10)),
+    }
     with pytest.raises(ValueError, match="unavailable"):
         ctx.resolve(Action(verb="carry", target="counter"), ctx.revision)
     actions.observe(scene(stamp=100.02), 1.02, 100.02)
     with pytest.raises(ValueError, match="workspace changed"):
         actions.fresh(1.02)
+
+
+def test_placement_samples_are_stable_across_observations_and_resolve_to_the_exact_goal() -> None:
+    actions = ToteActions()
+    actions.observe(scene(), 1, 100)
+    program = actions.prepare(standing(), 1)
+    run = ToteExecution(program, "odom", 1, actions.digest)
+    actions.start(Action(verb="pick", target="tote_sand"), run)
+    program.index = 5
+    program.waiting = True
+    actions.refresh()
+    actions.observe(scene(100.02, height=0.80, support=0, grip=15), 1.02, 100.02)
+    root, quat = np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0])
+    ctx = actions.context(1.02, root, quat, None)
+    marks = [o for o in ctx.offers if o.region == "pickup_table"]
+    assert len(marks) == 15
+    assert (marks[0].target, marks[-1].target) == ("table_left", "table_center")
+    assert marks[0].footprint and len(marks[0].footprint) == 4
+    np.testing.assert_allclose(np.ptp(marks[0].footprint, axis=0), [0.30, 0.20])
+    requested = Action(verb="place", target="table_l90")
+    assert ctx.resolve(requested, ctx.revision).position == pytest.approx((-0.47, -0.01, 0.72))
+    with pytest.raises(ValueError, match="Too close"):
+        ctx.resolve(Action(verb="place", target="table_l20"), ctx.revision)
+    with pytest.raises(ValueError, match="unavailable"):
+        ctx.resolve(Action(verb="place", target="table_l190"), ctx.revision)
+    with pytest.raises(ValueError, match="Unknown"):
+        actions.start(Action(verb="place", target="table_l190"), run)
+    assert program.waiting
+    actions.start(requested, run)
+    place = next(s for s in program.stages if s.name == "place")
+    assert place.object_goal is not None
+    np.testing.assert_allclose(place.object_goal.positions[0], [-0.47, -0.01, 0.72])
+
+
+def test_a_moved_object_can_block_an_existing_choice_even_with_the_same_revision() -> None:
+    actions = ToteActions()
+    root, quat = np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0])
+    actions.observe(scene(), 1, 100)
+    actions.prepare(standing(), 1)
+    actions.state = "lifted"
+    target = Action(verb="place", target="table_left")
+    actions.observe(scene(100.02, height=0.8, support=0, grip=15), 1.02, 100.02)
+    revision = actions.revision
+    actions.context(1.02, root, quat, None).resolve(target, revision)
+    body = NearbyBody(name="mug", position=(-0.47, -0.232, 0.78), radius_m=0.045)
+    for i, (other, reason) in enumerate((((body,), "blocked by mug"), (None, "Waiting for all"))):
+        t = 0.04 + i * 0.02
+        view = scene(100 + t, height=0.80, support=0, grip=15).model_copy(
+            update={"neighbors": other}
+        )
+        actions.observe(view, 1 + t, 100 + t)
+        ctx = actions.context(1 + t, root, quat, None)
+        assert revision == ctx.revision
+        with pytest.raises(ValueError, match=reason):
+            ctx.resolve(target, revision)
+        if other:
+            ctx.resolve(Action(verb="place", target="table_l80"), revision)
