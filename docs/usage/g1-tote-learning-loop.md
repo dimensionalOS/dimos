@@ -183,7 +183,12 @@ recordings; it does not substitute for reproducible source asset publication.
 The formal offline evaluations ran without a native-library override. The live
 blueprint still uses the pre-existing `native-diagnostic` directory for
 Point-LIO and voxel-ray-tracing libraries. It contains no Holosoma replacement,
-but that live launch is not a clean-package deployment verification.
+but that live launch is not a clean-package deployment verification. A later
+audit hashed both diagnostic executables and confirmed that the normal native
+`result` paths were absent. The canonical Nix dry-run preflights fetched
+dependency inputs but did not return a complete plan within ten minutes; the
+agent cancelled those checks without changing the running binaries. This is an
+unfinished verification, not evidence that the declared build is broken.
 
 ## Live worker evidence
 
@@ -274,7 +279,17 @@ cases for any subsequent improvement cycle.
 After the live checks, the same Global blueprint was restarted at the evaluated
 tote approach with truth localization. The actual snapshot confirmed an upright
 robot (pelvis 0.768 m), hold mode, no fault, an idle tote execution and all three
-cameras publishing from one renderer scene. No diagnostic command loop remains.
+cameras publishing from one renderer scene. A later browser refresh visibly
+showed the robot, map and camera, but native pointer automation rejected the
+Control-panel click with `windowNotFoundAtPosition`. No diagnostic command loop
+remains.
 An earlier browser keyboard-focus mistake briefly started an idle episode; it
 was stopped and saved in `session_g1_sonic_20261212_134422.db`, outside task
 metrics. No real robot commands were sent by this goal.
+
+A later read-only availability check connected the Mac's existing Dimensional
+Tailscale profile. Both named G1 peers were offline: `g1-edu` was last seen at
+08:42 CST on December 12, and `g1-china` on December 7. The Mac's original personal
+profile and stopped state were restored. This establishes a hardware-availability
+block beyond the earlier observation that the local VPN was stopped; it does not
+remove the separate observation, calibration and deployment engineering gaps.
