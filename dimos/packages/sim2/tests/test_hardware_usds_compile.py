@@ -29,7 +29,7 @@ HARDWARE_USDS = [
     "dimos/packages/m20/modules/airy/assets/airy.usda",
     "dimos/packages/m20/modules/yesense/assets/yesense.usda",
     "dimos/packages/m20/modules/rockchip_h264/assets/rockchip_h264_cameras.usda",
-    "dimos/packages/sim2/modules/livox/assets/mid360.usda",
+    "dimos/packages/livox/modules/mid360/assets/mid360.usda",
 ]
 
 
@@ -62,7 +62,7 @@ def test_no_m20_mount_is_a_mujoco_site() -> None:
     "usd",
     [
         "dimos/packages/m20/modules/airy/assets/airy.usda",
-        "dimos/packages/sim2/modules/livox/assets/mid360.usda",
+        "dimos/packages/livox/modules/mid360/assets/mid360.usda",
     ],
 )
 def test_a_lidar_s_frame_carries_no_geometry(usd: str) -> None:

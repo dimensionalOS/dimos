@@ -24,6 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.core.core import rpc
+from dimos.packages.livox.modules.mid360.sim_lidar import HOUSING_HALF_EXTENTS, sim_mid360
 from dimos.protocol.tf.static_tf_publisher import frames_to_edge_transforms
 from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT, ROBOT_WIDTH
 from dimos.robot.unitree.go2.go2_mid360_static_transforms import FRAMES
@@ -31,7 +32,6 @@ from dimos.simulation.go2_legged.policy import load_policy
 from dimos.simulation.go2_legged.robot import LeggedGo2, apply_fitted_physics, go2_spec
 from dimos.simulation.scenes.procedural import Scene
 from dimos.simulation.sensors.lidar import OcclusionMap, Raycaster, SimLidar
-from dimos.simulation.sensors.mid360.lidar import HOUSING_HALF_EXTENTS, sim_mid360
 from dimos.simulation.sim_world.body import BodyShape, Rig, Sensor
 from dimos.simulation.sim_world.world import Sim, SimWorld, SimWorldConfig
 from dimos.utils.data import get_data

@@ -21,7 +21,7 @@ from pydantic import ValidationError
 import pytest
 
 from dimos.core.native_module import NativeModuleConfig
-from dimos.hardware.sensors.lidar.livox.module import Mid360Config
+from dimos.packages.livox.modules.mid360.module import Mid360Config
 
 _RUST_SRC = Path(__file__).parent / "rust" / "src"
 

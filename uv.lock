@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-05T01:26:14.176373Z"
+exclude-newer = "2026-12-05T02:20:57.545302Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -68,6 +68,8 @@ mjcf-to-urdf = false
 [manifest]
 members = [
     "dimos",
+    "dimos-livox",
+    "dimos-livox-mid360",
     "dimos-m20",
     "dimos-m20-airy",
     "dimos-m20-rockchip-h264",
@@ -79,7 +81,6 @@ members = [
     "dimos-sim2-dimsim-room",
     "dimos-sim2-imu",
     "dimos-sim2-l1",
-    "dimos-sim2-livox",
     "dimos-sim2-logistics",
     "dimos-sim2-messages",
     "dimos-sim2-mujoco",
@@ -3076,6 +3077,7 @@ tests = [
     { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "mapping", "visualization", "web", "webrtc"] },
     { name = "dimos-cdrgen" },
+    { name = "dimos-livox" },
     { name = "dimos-m20" },
     { name = "dimos-sim2" },
     { name = "einops" },
@@ -3138,6 +3140,7 @@ tests-self-hosted = [
     { name = "dim-odom" },
     { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "manipulation", "mapping", "misc", "unitree", "visualization", "web", "webrtc", "yolo"] },
     { name = "dimos-cdrgen" },
+    { name = "dimos-livox" },
     { name = "dimos-m20" },
     { name = "dimos-sim2" },
     { name = "einops" },
@@ -3443,6 +3446,7 @@ tests = [
     { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"], editable = "." },
     { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
+    { name = "dimos-livox", editable = "dimos/packages/livox" },
     { name = "dimos-m20", editable = "dimos/packages/m20" },
     { name = "dimos-sim2", editable = "dimos/packages/sim2" },
     { name = "einops", specifier = ">=0.8.1" },
@@ -3507,6 +3511,7 @@ tests-self-hosted = [
     { name = "dimos", extras = ["manipulation", "misc", "unitree", "yolo"], editable = "." },
     { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
+    { name = "dimos-livox", editable = "dimos/packages/livox" },
     { name = "dimos-m20", editable = "dimos/packages/m20" },
     { name = "dimos-sim2", editable = "dimos/packages/sim2" },
     { name = "einops", specifier = ">=0.8.1" },
@@ -3581,6 +3586,41 @@ wheels = [
 ]
 
 [[package]]
+name = "dimos-livox"
+version = "0.0.17"
+source = { editable = "dimos/packages/livox" }
+dependencies = [
+    { name = "dimos" },
+    { name = "dimos-livox-mid360", extra = ["sim"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", editable = "." },
+    { name = "dimos-livox-mid360", extras = ["sim"], editable = "dimos/packages/livox/modules/mid360" },
+]
+
+[[package]]
+name = "dimos-livox-mid360"
+version = "0.0.17"
+source = { editable = "dimos/packages/livox/modules/mid360" }
+dependencies = [
+    { name = "dimos" },
+]
+
+[package.optional-dependencies]
+sim = [
+    { name = "dimos-sim2-view-sensor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos", specifier = "==0.0.17" },
+    { name = "dimos-sim2-view-sensor", marker = "extra == 'sim'" },
+]
+provides-extras = ["sim"]
+
+[[package]]
 name = "dimos-m20"
 version = "0.0.17"
 source = { editable = "dimos/packages/m20" }
@@ -3617,13 +3657,13 @@ dependencies = [
 
 [package.optional-dependencies]
 sim = [
-    { name = "dimos-sim2-livox" },
+    { name = "dimos-livox-mid360", extra = ["sim"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dimos", specifier = "==0.0.17" },
-    { name = "dimos-sim2-livox", marker = "extra == 'sim'" },
+    { name = "dimos-livox-mid360", extras = ["sim"], marker = "extra == 'sim'" },
 ]
 provides-extras = ["sim"]
 
@@ -3679,7 +3719,6 @@ dependencies = [
     { name = "dimos-sim2-dimsim-room" },
     { name = "dimos-sim2-imu" },
     { name = "dimos-sim2-l1" },
-    { name = "dimos-sim2-livox" },
     { name = "dimos-sim2-logistics" },
     { name = "dimos-sim2-messages" },
     { name = "dimos-sim2-mujoco" },
@@ -3699,7 +3738,6 @@ requires-dist = [
     { name = "dimos-sim2-dimsim-room", editable = "dimos/packages/sim2/environments/dimsim_room" },
     { name = "dimos-sim2-imu", editable = "dimos/packages/sim2/modules/imu" },
     { name = "dimos-sim2-l1", editable = "dimos/packages/sim2/modules/l1" },
-    { name = "dimos-sim2-livox", editable = "dimos/packages/sim2/modules/livox" },
     { name = "dimos-sim2-logistics", editable = "dimos/packages/sim2/environments/logistics" },
     { name = "dimos-sim2-messages", editable = "dimos/packages/sim2/messages" },
     { name = "dimos-sim2-mujoco", editable = "dimos/packages/sim2/modules/mujoco" },
@@ -3789,21 +3827,6 @@ requires-dist = [
 name = "dimos-sim2-l1"
 version = "0.0.17"
 source = { editable = "dimos/packages/sim2/modules/l1" }
-dependencies = [
-    { name = "dimos" },
-    { name = "dimos-sim2-view-sensor" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dimos", specifier = "==0.0.17" },
-    { name = "dimos-sim2-view-sensor" },
-]
-
-[[package]]
-name = "dimos-sim2-livox"
-version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/livox" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2-view-sensor" },

@@ -132,7 +132,7 @@ Dimensional is the open-source operating system for general robotics. We are a r
   <tr>
     <td><b>Sensors&nbsp;&amp;&nbsp;teleop</b></td>
     <td>
-      <a href="dimos/hardware/sensors/lidar/livox"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
+      <a href="dimos/packages/livox/modules/mid360"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
       <a href="dimos/hardware/sensors/camera/realsense/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Intel&nbsp;RealSense</a>&nbsp;·
       <a href="dimos/teleop/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Meta&nbsp;Quest&nbsp;/&nbsp;PICO</a>&nbsp;·
       <a href="https://github.com/dimensionalOS/openFT-sensor"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Force&nbsp;Torque&nbsp;Sensor</a>

@@ -17,8 +17,8 @@
 
 Usage::
 
-    from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360
-    from dimos.hardware.sensors.lidar.livox.module import Mid360
+    from dimos.packages.livox.modules.mid360.virtual.module import VirtualMid360
+    from dimos.packages.livox.modules.mid360.module import Mid360
     from dimos.core.coordination.blueprints import autoconnect
 
     autoconnect(
@@ -54,7 +54,7 @@ _MACOS_IFACE = "lo0"
 
 
 class VirtualMid360Config(NativeModuleConfig):
-    source_dir: str | None = "dimos/hardware/sensors/lidar/virtual_mid360"
+    source_dir: str | None = "dimos/packages/livox/modules/mid360/virtual"
     executable: str = "result/bin/virtual_mid360"
     build_command: str | None = "nix build -L path:."
     # The rust binary reads its config as a JSON object on stdin (required).

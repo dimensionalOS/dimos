@@ -26,8 +26,8 @@ from __future__ import annotations
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.camera.realsense.constants import IMU_BMI055
-from dimos.hardware.sensors.lidar.livox.module import Mid360
 from dimos.mapping.dim_slam.dim_slam import ImuConfig
+from dimos.packages.livox.modules.mid360.module import Mid360
 from dimos.robot.diy.alfred.blueprints.alfred_mls_nav import alfred_mls_nav
 from dimos.robot.diy.alfred.blueprints.alfred_nav import MID360_MAX_RANGE_METERS
 from dimos.robot.diy.alfred.blueprints.vis_nav import vis_nav

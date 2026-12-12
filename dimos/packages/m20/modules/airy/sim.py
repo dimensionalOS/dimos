@@ -16,9 +16,9 @@
 from pathlib import Path
 from typing import ClassVar
 
+from dimos.packages.livox.modules.mid360.sim import LivoxSim, LivoxSimConfig
 from dimos.packages.m20.modules.airy.pattern import POINT_RATE
 from dimos.packages.m20.modules.airy.sim_lidar import sim_airy
-from dimos.packages.sim2.modules.livox.module import LivoxSim, LivoxSimConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.sensors.lidar import Raycaster, SimLidar
 

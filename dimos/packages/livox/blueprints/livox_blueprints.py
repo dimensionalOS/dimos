@@ -12,23 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Demos: a SLAM consumer fed by a VirtualMid360 replaying a pcap (live SDK path).
-
-Each module has its own lidar/host IP config (VIRTUALMID360__LIDAR_IP=... in the
-environment for the fake sensor, MID360__ for the receiving end). Set them so the two
-ends agree.
-"""
+import os
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.global_config import global_config
-from dimos.hardware.sensors.lidar.pointlio.module import PointLio
-from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
-from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360, VirtualMid360Config
+from dimos.packages.livox.modules.mid360.module import Mid360
 from dimos.visualization.vis_module import vis_module
 
-demo_virtual_mid360_pointlio = autoconnect(
-    VirtualMid360.blueprint(),
-    mid360_for_pointlio(lidar_ip=VirtualMid360Config.model_fields["lidar_ip"].default),
-    PointLio.blueprint(),
+mid360 = autoconnect(
+    Mid360.blueprint(),
     vis_module(global_config.viewer),
-).global_config(n_workers=4, robot_model="virtual_mid360_pointlio")
+).global_config(n_workers=2, robot_model="mid360")
+
+# Replays the capture named by DIMOS_MID360_PCAP (required) through the
+# same driver pipeline as the live sensor.
+demo_mid360_pcap_replay = autoconnect(
+    Mid360.blueprint(pcap=os.environ.get("DIMOS_MID360_PCAP", "")),
+    vis_module(global_config.viewer),
+).global_config(n_workers=2, robot_model="mid360_pcap_replay")

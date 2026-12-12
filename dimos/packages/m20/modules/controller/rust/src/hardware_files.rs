@@ -108,7 +108,7 @@ mod tests {
 
     /// The assets folder when it holds real meshes: a checkout without Git LFS has pointers, which are not served.
     fn pulled_assets() -> Option<PathBuf> {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets");
         let mesh = std::fs::read(assets.join("meshes/base_link.usdc")).ok()?;
         (!mesh.starts_with(LFS_POINTER)).then_some(assets)
     }

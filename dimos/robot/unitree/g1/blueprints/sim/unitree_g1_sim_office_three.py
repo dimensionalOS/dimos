@@ -21,9 +21,9 @@ Only ``main`` takes ``cmd_vel`` from outside its namespace, so what drives one G
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
+from dimos.packages.livox.modules.mid360.sim import LivoxSim
 from dimos.packages.sim2.environments.office_555.module import SCENE, Office555
 from dimos.packages.sim2.modules.camera.module import SimCamera
-from dimos.packages.sim2.modules.livox.module import LivoxSim
 from dimos.packages.sim2.modules.mujoco.module import MujocoSim
 from dimos.packages.sim2.modules.odom_tf.module import OdomTf
 from dimos.packages.sim2.protocols.scene import SpawnMounts

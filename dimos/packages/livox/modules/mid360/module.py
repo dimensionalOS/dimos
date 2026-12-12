@@ -15,7 +15,7 @@
 """Python NativeModule wrapper for the Rust Livox Mid-360 driver.
 
 Usage::
-    from dimos.hardware.sensors.lidar.livox.module import Mid360
+    from dimos.packages.livox.modules.mid360.module import Mid360
     from dimos.core.coordination.blueprints import autoconnect
 
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
@@ -34,7 +34,9 @@ from pydantic import Field, field_validator
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
-from dimos.hardware.sensors.lidar.livox.ports import (
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.packages.livox.modules.mid360.ports import (
     SDK_CMD_DATA_PORT,
     SDK_HOST_CMD_DATA_PORT,
     SDK_HOST_IMU_DATA_PORT,
@@ -45,13 +47,11 @@ from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_POINT_DATA_PORT,
     SDK_PUSH_MSG_PORT,
 )
-from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.spec import perception
 
 
 class Mid360Config(NativeModuleConfig):
-    source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
+    source_dir: str | None = "dimos/packages/livox/modules/mid360/rust"
     executable: str = "result/bin/mid360_native"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True

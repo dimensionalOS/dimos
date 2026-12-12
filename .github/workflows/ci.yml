@@ -879,7 +879,7 @@ jobs:
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
-        run: uv run pytest -m native_e2e dimos/hardware/sensors/lidar/livox/test_e2e.py --no-cov
+        run: uv run pytest -m native_e2e dimos/packages/livox/modules/mid360/test_e2e.py --no-cov
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:

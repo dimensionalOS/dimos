@@ -18,9 +18,9 @@ import numpy as np
 from numpy.typing import NDArray
 import pytest
 
+from dimos.packages.livox.modules.mid360.sim_lidar import RETURNS
+from dimos.packages.livox.modules.mid360.sim_pattern import Mid360Pattern
 from dimos.simulation.sensors.lidar import OcclusionMap, SimLidar
-from dimos.simulation.sensors.mid360.lidar import RETURNS
-from dimos.simulation.sensors.mid360.pattern import Mid360Pattern
 from dimos.utils.data import get_data
 
 pytestmark = pytest.mark.self_hosted

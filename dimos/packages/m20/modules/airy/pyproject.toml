@@ -11,7 +11,7 @@ license = "Apache-2.0"
 dependencies = ["dimos==0.0.17"]
 
 [project.optional-dependencies]
-sim = ["dimos-sim2-livox"]
+sim = ["dimos-livox-mid360[sim]"]
 
 [tool.setuptools]
 include-package-data = false

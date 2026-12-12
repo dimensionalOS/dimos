@@ -35,22 +35,22 @@ import lcm as lcm_module
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.hardware.sensors.lidar.livox.module import Mid360Config
-from dimos.hardware.sensors.lidar.livox.ports import (
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.packages.livox.modules.mid360.module import Mid360Config
+from dimos.packages.livox.modules.mid360.ports import (
     SDK_HOST_POINT_DATA_PORT,
     SDK_IMU_DATA_PORT,
     SDK_MULTICAST_GROUP,
     SDK_POINT_DATA_PORT,
 )
-from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360Config
-from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.packages.livox.modules.mid360.virtual.module import VirtualMid360Config
 from dimos.utils.data import get_data
 
-_LIDAR = DIMOS_PROJECT_ROOT / "dimos" / "hardware" / "sensors" / "lidar"
+_MID360 = DIMOS_PROJECT_ROOT / "dimos" / "packages" / "livox" / "modules" / "mid360"
 _MODULE_OF = {
-    "mid360_native": (_LIDAR / "livox" / "rust", "dimos-livox"),
-    "virtual_mid360": (_LIDAR / "virtual_mid360", "dimos-virtual-mid360"),
+    "mid360_native": (_MID360 / "rust", "dimos-livox"),
+    "virtual_mid360": (_MID360 / "virtual", "dimos-virtual-mid360"),
 }
 
 GRAVITY_MS2 = 9.80665

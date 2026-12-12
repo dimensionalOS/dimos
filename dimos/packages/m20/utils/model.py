@@ -14,7 +14,7 @@
 
 """The M20's walking policy, from the vendor's deploy repo."""
 
-from dimos.packages.m20.assets.description import SparseDescriptionSource
+from dimos.packages.m20.utils.description import SparseDescriptionSource
 
 _SDK = "src/M20_sdk_deploy"
 # The vendor's deploy repo, of which only the policy is fetched.

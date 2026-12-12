@@ -20,8 +20,8 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.core.native_module import NativeModule
-from dimos.hardware.sensors.lidar.virtual_mid360 import module as virtual_mid360
-from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360
+from dimos.packages.livox.modules.mid360.virtual import module as virtual_mid360
+from dimos.packages.livox.modules.mid360.virtual.module import VirtualMid360
 
 
 def test_build_without_a_way_to_sudo_fails_before_any_privileged_command(

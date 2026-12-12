@@ -24,14 +24,14 @@ import numpy as np
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.packages.livox.modules.mid360.sim_lidar import sim_mid360
+from dimos.packages.livox.modules.mid360.sim_pattern import POINT_RATE
 from dimos.packages.sim2.modules.view_sensor.module import ViewSensor, imu_message
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
 from dimos.packages.sim2.modules.view_sensor.sensor_world import WorldView, rotation_matrix
 from dimos.packages.sim2.protocols.sim import SimSensorConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.sensors.lidar import Raycaster, SimLidar
-from dimos.simulation.sensors.mid360.lidar import sim_mid360
-from dimos.simulation.sensors.mid360.pattern import POINT_RATE
 from dimos.spec import perception
 
 

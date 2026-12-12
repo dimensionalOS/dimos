@@ -23,7 +23,7 @@
           let parts = pkgs.lib.splitString "-" input;
           in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
           (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
-        here = "dimos/hardware/sensors/lidar/livox/rust";
+        here = "dimos/packages/livox/modules/mid360/rust";
         # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here}

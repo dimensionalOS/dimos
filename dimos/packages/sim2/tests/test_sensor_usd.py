@@ -32,9 +32,9 @@ _SENSORS = [
 
 
 def _sensor(kind: str) -> Any:
+    from dimos.packages.livox.modules.mid360.sim import LivoxSim
     from dimos.packages.sim2.modules.camera.module import SimCamera
     from dimos.packages.sim2.modules.imu.module import SimImu
-    from dimos.packages.sim2.modules.livox.module import LivoxSim
 
     sensor = {"camera": SimCamera, "imu": SimImu, "livox": LivoxSim}[kind]
     return sensor(instance_name=f"left/{kind}")
@@ -57,8 +57,8 @@ def _streams(module: type, *, direction: type) -> dict[str, type]:
 
 
 def test_a_livox_is_hardware_sending_what_a_real_mid360_sends() -> None:
-    from dimos.hardware.sensors.lidar.livox.module import Mid360
-    from dimos.packages.sim2.modules.livox.module import LivoxSim
+    from dimos.packages.livox.modules.mid360.module import Mid360
+    from dimos.packages.livox.modules.mid360.sim import LivoxSim
     from dimos.packages.sim2.protocols.sim import SimSensor
 
     assert issubclass(LivoxSim, HardwareModule)

@@ -16,8 +16,8 @@
 
 from __future__ import annotations
 
+from dimos.packages.livox.modules.mid360.sim_pattern import Mid360Pattern
 from dimos.simulation.sensors.lidar import OcclusionMap, Raycaster, ReturnModel, SimLidar
-from dimos.simulation.sensors.mid360.pattern import Mid360Pattern
 from dimos.utils.data import get_data
 
 HOUSING_HALF_EXTENTS = (0.0325, 0.0325, 0.03)
