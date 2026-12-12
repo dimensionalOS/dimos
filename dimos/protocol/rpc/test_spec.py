@@ -124,6 +124,17 @@ async def test_call_async_cancellation_releases_callback(mocker, reply) -> None:
     errors.assert_not_called()
 
 
+def test_call_async_ignores_reply_after_loop_shutdown(mocker) -> None:
+    client = mocker.Mock()
+    with asyncio.Runner() as runner:
+        task = runner.get_loop().create_task(RPCSpec.call_async(client, "delayed", ([], {})))
+        runner.run(asyncio.sleep(0))
+
+    # The transport took this callback before shutdown canceled the waiting task.
+    assert task.cancelled()
+    client.call.call_args.args[2](7)
+
+
 # Test functions that will be served
 def add_function(a: int, b: int) -> int:
     """Simple addition function for testing."""

@@ -104,7 +104,12 @@ class RPCClient(Protocol):
                 future.set_result(val)
 
         def schedule_reply(val: Any) -> None:
-            loop.call_soon_threadsafe(receive_value, val)
+            try:
+                loop.call_soon_threadsafe(receive_value, val)
+            except RuntimeError:
+                # The transport may finish decoding after the caller shut down its loop.
+                if not loop.is_closed():
+                    raise
 
         unsubscribe = self.call(name, arguments, schedule_reply)
         try:
