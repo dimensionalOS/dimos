@@ -36,7 +36,8 @@ from dimos.packages.sim2.protocols.drives import usd_drives
 from dimos.packages.sim2.protocols.scene import scene_usd
 from dimos.packages.sim2.protocols.sim import JointCommand, SimulatedRobot, compose_usds
 from dimos.robot.unitree.go2 import webrtc_sim
-from dimos.robot.unitree.go2.webrtc_sim import BODY, SERVOS, Go2WebRtcSim, Go2WebRtcSimConfig
+from dimos.robot.unitree.go2.body_sim import BODY
+from dimos.robot.unitree.go2.webrtc_sim import SERVOS, Go2WebRtcSim, Go2WebRtcSimConfig
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
