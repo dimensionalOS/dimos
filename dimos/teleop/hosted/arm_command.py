@@ -34,7 +34,6 @@ from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.raw.geometry_msgs.TwistStamped import TwistStamped as LCMTwistStamped
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.teleop.hosted.command_executor import SerializedCommandExecutor
-from dimos.teleop.utils.teleop_transforms import webxr_to_robot
 from dimos.teleop.webxr.controller_types import Hand
 from dimos.teleop.webxr.extensions import ArmTeleopModule
 from dimos.teleop.webxr.module import WebXRTeleopConfig
@@ -140,9 +139,7 @@ class ArmCommandModule(ArmTeleopModule):
         if ts <= self._last_pose_ts[hand]:
             return
         self._last_pose_ts[hand] = ts
-        robot_pose = webxr_to_robot(msg, is_left_controller=(hand == Hand.LEFT))
-        with self._lock:
-            self._current_poses[hand] = robot_pose
+        self._on_pose(msg)
 
     def _on_twist_bytes(self, data: bytes) -> None:
         """Browser keyboard EE-twist → coordinator's eef_twist task."""
