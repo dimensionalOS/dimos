@@ -13,6 +13,9 @@
 # limitations under the License.
 
 from contextlib import nullcontext
+import subprocess
+import sys
+from textwrap import dedent
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -550,8 +553,9 @@ class WarmedModule(Module):
         return "waved"
 
     def _build_skills(self):
+        skills = super()._build_skills()
         self.skills_built_on = threading.current_thread().name
-        return super()._build_skills()
+        return skills
 
     @rpc
     def warmed_on(self) -> tuple[str | None, str | None]:
@@ -571,6 +575,22 @@ def _wait_for_warm_up(module) -> tuple[str | None, str | None]:
 
 
 def test_deploy_warms_up_inputs_and_skills_on_a_background_thread(create_worker_manager):
+    # A cold Agent must not take a warning submodule lock before the package.
+    # A skill importing the package on its warm-up thread needs that same lock.
+    cold_import = dedent(
+        """
+        import sys
+
+        def check_order(event, args):
+            if event == "import" and args[0].startswith("langchain_core._api"):
+                assert "langchain_core" in sys.modules, args[0]
+
+        sys.addaudithook(check_order)
+        from dimos.agents.agent import Agent
+        """
+    )
+    subprocess.run([sys.executable, "-c", cold_import], check=True, timeout=30)
+
     worker_manager = create_worker_manager(n_workers=1)
     module = worker_manager.deploy(WarmedModule, global_config, {})
     module.start()
