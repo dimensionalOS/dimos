@@ -289,6 +289,46 @@ Listening on /camera/rgb (inferring from typed Zenoh keys like 'dimos/camera/rgb
 Image(shape=(480, 640, 3), format=RGB, dtype=uint8, dev=cpu, ts=2026-01-24 20:28:59)
 ```
 
+### Why is my Zenoh topic silent?
+
+Use two terminals on the same machine with the default loopback settings
+and the same Zenoh domain. This example uses dimOS main (`389692364c`,
+Python 3.14). PyPI 0.0.16 also scopes stream names by domain.
+
+In the first terminal, wait for `Listening on /check`:
+
+```bash skip
+dimos --transport zenoh topic echo /check
+```
+
+In the second, publish three strings. Only the middle message changes domain.
+
+```bash skip
+env DIMOS_TRANSPORT=zenoh python - <<'PY'
+from time import sleep
+from dimos.core.global_config import global_config
+from dimos.core.transport_factory import make_transport
+from dimos.msgs.std_msgs.String import String
+
+other = global_config.model_copy(update={"zenoh_domain": global_config.zenoh_domain + "-other"})
+with make_transport("/check", String) as here, make_transport("/check", String, g=other) as away:
+    print(here.channel, away.channel)
+    sleep(1)  # allow time for peer discovery
+    here.publish(String("first"))
+    away.publish(String("other"))
+    here.publish(String("last"))
+    sleep(0.5)
+PY
+```
+
+The publisher prints two keys ending in `/check/std_msgs.String`.
+Expect two messages at the listener, `first` and `last`. To see all three,
+change `away.publish` to `here.publish` and rerun the publisher.
+If nothing arrives, compare the key prefixes and check that both processes
+use the same scout address. Stop the listener with Ctrl+C.
+
+This checks Zenoh. ROS 2 transport requires `rclpy`.
+
 ## Implementing a transport
 
 At the stream layer, a transport is implemented by subclassing `Transport` (see [`core/stream.py`](/dimos/core/stream.py#L92)) and implementing:
