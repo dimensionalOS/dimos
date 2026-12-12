@@ -26,7 +26,7 @@ if importlib.util.find_spec("holosoma_inference") is None:
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
 
-from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES, MotorTargets
+from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES, KeypointPoses, MotorTargets
 from dimos.control.sonic import models as sonic_models
 from dimos.control.sonic.sonic_pipeline import ONNX_TO_DDS
 from dimos.evals.agents import g1_tracker
@@ -486,8 +486,12 @@ def test_contact_cutoff_and_joint_limits_control_actual_motor_writes(
     policy.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize(
+    "response,sparse,kinematic_calls",
+    [("latched_joint_hold", False, 1), ("latched_sparse_hold", True, 4)],
+)
 def test_root_loss_hold_captures_measured_joints_and_stays_latched_when_pose_returns(
-    tmp_path, mocker
+    tmp_path, mocker, response, sparse, kinematic_calls
 ):
     motion = DenseMotion(
         tmp_path / "unused.npz",
@@ -508,11 +512,12 @@ def test_root_loss_hold_captures_measured_joints_and_stays_latched_when_pose_ret
     tracker.native.lookahead_offsets = [0]
     tracker.load_reference.return_value.joint_vel.return_value = np.zeros(29)
     kinematics = mocker.patch.object(g1_tracker, "KeypointKinematics").return_value
+    kinematics.world.return_value = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     policy = g1_tracker.load_policy(
         "holosoma_global_superodom",
         env,
         reference_mode="three_point",
-        root_loss_response="latched_joint_hold",
+        root_loss_response=response,
     )
     state = State(
         np.full(29, 0.1),
@@ -530,18 +535,20 @@ def test_root_loss_hold_captures_measured_joints_and_stays_latched_when_pose_ret
     np.testing.assert_array_equal(held.joint_pos(100), np.full(29, 0.1))
     np.testing.assert_array_equal(held.joint_vel(100), np.zeros(29))
     assert tracker.step.call_args.kwargs["root"] is None
-    assert "keypoints" not in tracker.step.call_args.kwargs
+    assert ("keypoints" in tracker.step.call_args.kwargs) == sparse
+    assert (tracker.set_reference.call_args.kwargs["sparse"] is not None) == sparse
 
     state.q[:] = 0.5
-    policy.step(2, state, state)
+    policy.step(2, state, g1_tracker.replace(state, position=np.array([100.0, 200.0, 0.8])))
     assert tracker.set_reference.call_args.args[0] is held
     np.testing.assert_array_equal(held.joint_pos(100), np.full(29, 0.1))
     assert tracker.step.call_args.kwargs["root"] is None
     tracker.reset.assert_not_called()
-    assert kinematics.world.call_count == 1
+    assert kinematics.world.call_count == kinematic_calls
+    np.testing.assert_array_equal(kinematics.world.call_args.args[1], [2.0, 3.0, 0.8])
     assert policy.status() == {
         "phase": "root_hold",
-        "root_loss_response": "latched_joint_hold",
+        "root_loss_response": response,
         "entered_frame": 1,
         "root_pose_used": False,
         "root_measurement_available": True,

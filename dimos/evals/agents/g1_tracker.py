@@ -37,6 +37,7 @@ from dimos.control.holosoma.policy import (
     KEYPOINT_NAMES,
     MotorTargets,
     RootState,
+    SparseReference,
     Tracker as Holosoma,
 )
 from dimos.control.humanoid_gpt import models as hgpt_models
@@ -70,7 +71,7 @@ PolicyName = Literal[
     "sonic", "humanoid_gpt", "holosoma_local", "holosoma_global_mocap", "holosoma_global_superodom"
 ]
 ReferenceMode = Literal["dense", "three_point"]
-RootLossResponse = Literal["continue_reference", "latched_joint_hold"]
+RootLossResponse = Literal["continue_reference", "latched_joint_hold", "latched_sparse_hold"]
 
 
 class TrackerSubjectConfig(SubjectConfig):
@@ -280,6 +281,8 @@ def load_policy(
     validate_reference_mode(name, reference_mode)
     if root_loss_response != "continue_reference" and name != "holosoma_global_superodom":
         raise ValueError("Root-loss hold requires the SuperOdom pose-validity input")
+    if root_loss_response == "latched_sparse_hold" and reference_mode != "three_point":
+        raise ValueError("Sparse root-loss hold requires an existing three-point encoder")
     motion = env.motion
     if not 0 <= start_frame < len(motion.joints):
         raise ValueError("Policy start must lie within the declared reference")
@@ -300,15 +303,16 @@ def load_policy(
         )
         kinematics = KeypointKinematics() if reference_mode == "three_point" else None
         held_reference: ReferenceMotion | None = None
+        held_sparse: SparseReference | None = None
         reference_status: dict[str, Any] = {
             "phase": "tracking",
             "root_loss_response": root_loss_response,
         }
 
         def holosoma_step(frame: int, state: State, root: State) -> MotorTargets:
-            nonlocal held_reference
+            nonlocal held_reference, held_sparse
             if (
-                root_loss_response == "latched_joint_hold"
+                root_loss_response != "continue_reference"
                 and not root.root_valid
                 and held_reference is None
             ):
@@ -323,11 +327,33 @@ def load_policy(
                     fps=50.0,
                 )
                 reference_status.update(phase="root_hold", entered_frame=frame)
+                if root_loss_response == "latched_sparse_hold":
+                    assert kinematics is not None
+                    captured = kinematics.world(state.q, root.position, root.quat)
+                    slots = len(tracker.native.lookahead_offsets)
+                    held_sparse = SparseReference(
+                        mode=motion.three_point(frame, tracker.native.lookahead_offsets).mode,
+                        positions=np.repeat(captured.positions[None], slots, axis=0),
+                        orientations=np.repeat(captured.orientations[None], slots, axis=0),
+                    )
             if held_reference is not None:
                 reference_status.update(
                     root_pose_used=False, root_measurement_available=root.root_valid
                 )
-                tracker.set_reference(held_reference, 0)
+                tracker.set_reference(held_reference, 0, sparse=held_sparse)
+                if held_sparse is not None:
+                    assert kinematics is not None
+                    return tracker.step(
+                        state.q,
+                        state.dq,
+                        root.quat,
+                        state.gyro,
+                        elapsed_seconds=(frame - start_frame) * 0.02,
+                        root=None,
+                        keypoints=kinematics.world(
+                            state.q, held_reference.anchor_pos_w(0), root.quat
+                        ),
+                    )
                 return tracker.step(
                     state.q,
                     state.dq,
@@ -844,7 +870,7 @@ class TrackerSubject(EvalSubject):
                     "active_policy": self.config.handover_to
                     if owner is candidate
                     else self.config.policy,
-                    "reference_mode": "joint_hold"
+                    "reference_mode": reference_control["root_loss_response"]
                     if reference_control.get("phase") == "root_hold"
                     else "walk"
                     if walker is not None and frame >= cast("int", self.config.walk_frame)
