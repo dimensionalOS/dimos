@@ -33,6 +33,15 @@ from dimos.utils.data import get_data, get_generated_data_dir, writable_data_pat
 from dimos.utils.timeseries.base import T, TimeSeriesStore
 
 
+class _LegacyUnpickler(pickle.Unpickler):
+    """Loads old recordings that name classes by the deleted dimos.robot.unitree_webrtc path."""
+
+    def find_class(self, module: str, name: str) -> Any:
+        if module.startswith("dimos.robot.unitree_webrtc."):
+            module = "dimos.robot.unitree." + module.removeprefix("dimos.robot.unitree_webrtc.")
+        return super().find_class(module, name)
+
+
 class LegacyPickleStore(TimeSeriesStore[T]):
     """Legacy pickle backend compatible with TimedSensorReplay/TimedSensorStorage.
 
@@ -137,7 +146,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         raise NotImplementedError("LegacyPickleStore does not support deletion")
 
     def _decode_pickle_bytes(self, blob: bytes) -> T:
-        raw = pickle.load(io.BytesIO(blob))
+        raw = _LegacyUnpickler(io.BytesIO(blob)).load()
         data = raw[1] if isinstance(raw, tuple) and len(raw) == 2 else raw
         if self._autocast is not None:
             data = self._autocast(data)
@@ -150,7 +159,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
             try:
                 with open(filepath, "rb") as f:
                     blob = f.read()
-                raw = pickle.load(io.BytesIO(blob))
+                raw = _LegacyUnpickler(io.BytesIO(blob)).load()
 
                 # Handle both timed (timestamp, data) and non-timed (just data) formats
                 if isinstance(raw, tuple) and len(raw) == 2:
@@ -257,7 +266,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
             full_path = root_dir / Path(f"{name}.pickle")
 
         with open(full_path, "rb") as f:
-            data = pickle.load(f)
+            data = _LegacyUnpickler(f).load()
 
         # Legacy format: (timestamp, data) tuple
         if isinstance(data, tuple) and len(data) == 2:

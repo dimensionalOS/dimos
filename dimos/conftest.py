@@ -118,16 +118,6 @@ def _is_macos() -> bool:
     return platform.system() == "Darwin"
 
 
-def _has_turbojpeg() -> bool:
-    try:
-        from turbojpeg import TurboJPEG
-
-        TurboJPEG()
-        return True
-    except Exception:
-        return False
-
-
 # A segfault in a C extension leaves NO kernel log line: faulthandler installs a
 # SIGSEGV handler, and the kernel only prints "segfault at ..." for *unhandled*
 # signals. The Python traceback is therefore the only evidence, and it has two
@@ -228,22 +218,13 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "bake_e2e: dimos bake e2e (builds rust); runs in the CI rust job",
-    )
-    config.addinivalue_line(
-        "markers",
         "native_e2e: native module e2e (builds rust); "
-        "runs in the CI rust job and the macOS self-hosted-tests job",
+        "runs in the CI tests job and the macOS self-hosted-tests job",
     )
     config.addinivalue_line(
         "markers", "skipif_no_typesafe: skip when TYPESAFENAVIGATIONAGENT__API_KEY is not set"
     )
     config.addinivalue_line("markers", "skipif_no_ros: skip when ROS dependencies are not present")
-    config.addinivalue_line(
-        "markers",
-        "skipif_no_turbojpeg: skip when native libturbojpeg is missing — "
-        "except in CI, where it runs anyway so a missing dep fails loudly",
-    )
     config.addinivalue_line("markers", "skipif_macos_bug: skip known-buggy tests on macOS")
     config.addinivalue_line("markers", "skipif_macos: skip tests not intended to run on macOS")
     config.addinivalue_line(
@@ -329,10 +310,9 @@ def pytest_collection_modifyitems(config, items):
             not os.getenv("TYPESAFENAVIGATIONAGENT__API_KEY"),
             "TYPESAFENAVIGATIONAGENT__API_KEY not set",
         ),
-        "skipif_no_ros": (not _has_ros(), "ROS dependencies are not present"),
-        "skipif_no_turbojpeg": (
-            not _has_turbojpeg() and not os.getenv("CI"),
-            "native libturbojpeg unavailable",
+        "skipif_no_ros": (
+            not _has_ros() and not (os.getenv("CI") and os.getenv("ROS_DISTRO")),
+            "ROS dependencies are not present",
         ),
         "skipif_macos_bug": (_is_macos(), "Some tests are buggy on Mac OS"),
         "skipif_macos": (_is_macos(), "Not intended to run on macOS"),
