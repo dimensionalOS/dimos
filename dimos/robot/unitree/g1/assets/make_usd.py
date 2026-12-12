@@ -49,7 +49,6 @@ _AXIS_TOKENS: dict[tuple[float, ...], str] = {
     (0.0, 1.0, 0.0): "Y",
     (0.0, 0.0, 1.0): "Z",
 }
-_FREE = int(mujoco.mjtJoint.mjJNT_FREE)  # type: ignore[attr-defined]
 
 
 def fetch_upstream(into: Path) -> Path:
@@ -65,17 +64,6 @@ def fetch_upstream(into: Path) -> Path:
     ):
         subprocess.run(["git", *args], cwd=into, check=True)
     return into / UPSTREAM_MJCF
-
-
-def is_visual(geom: Any) -> bool:
-    """A geom drawn but never collided: Unitree's visual meshes."""
-    return bool(
-        geom.type == mujoco.mjtGeom.mjGEOM_MESH and geom.contype == 0 and geom.conaffinity == 0
-    )
-
-
-def unit_quat(wxyz: np.ndarray) -> np.ndarray:
-    return np.asarray(wxyz, dtype=np.float64) / np.linalg.norm(wxyz)
 
 
 def write_mesh(pxr: Pxr, stl: Path, name: str) -> Path:
@@ -102,7 +90,7 @@ def write_mesh(pxr: Pxr, stl: Path, name: str) -> Path:
 def set_pose(pxr: Pxr, prim: Any, pos: np.ndarray, quat: np.ndarray) -> None:
     xform = pxr.UsdGeom.Xformable(prim)
     xform.AddTranslateOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Vec3d(*map(float, pos)))
-    w, x, y, z = map(float, unit_quat(quat))
+    w, x, y, z = map(float, quat / np.linalg.norm(quat))
     xform.AddOrientOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Quatd(w, x, y, z))
 
 
@@ -147,7 +135,14 @@ def write_skeleton(pxr: Pxr, spec: mujoco.MjSpec, model: mujoco.MjModel, mjcf: P
         ):
             write_joint(pxr, stage, model, joint_id, joints_scope, paths[parent_id], path)
 
-        visuals = [geom for geom in spec.body(name).geoms if is_visual(geom)]
+        # Unitree's visual meshes: drawn but never collided.
+        visuals = [
+            geom
+            for geom in spec.body(name).geoms
+            if geom.type == mujoco.mjtGeom.mjGEOM_MESH
+            and geom.contype == 0
+            and geom.conaffinity == 0
+        ]
         taken: set[str] = set()
         for geom in visuals:
             if geom.meshname not in mesh_files:
@@ -185,7 +180,7 @@ def write_joint(
     """A MuJoCo hinge as a RevoluteJoint at the child's origin, its free joint as an unlocked PhysicsJoint off the world."""
     joint = model.joint(joint_id)
     path = scope.AppendChild(joint.name)
-    if model.jnt_type[joint_id] == _FREE:
+    if model.jnt_type[joint_id] == mujoco.mjtJoint.mjJNT_FREE:
         free = pxr.UsdPhysics.Joint.Define(stage, path)
         free.CreateBody1Rel().SetTargets([child])
         return
@@ -208,7 +203,7 @@ def write_joint(
     hinge.CreateBody0Rel().SetTargets([parent])
     hinge.CreateBody1Rel().SetTargets([child])
     hinge.CreateLocalPos0Attr(pxr.Gf.Vec3f(*map(float, model.body_pos[body_id])))
-    w, x, y, z = map(float, unit_quat(model.body_quat[body_id]))
+    w, x, y, z = map(float, model.body_quat[body_id] / np.linalg.norm(model.body_quat[body_id]))
     hinge.CreateLocalRot0Attr(pxr.Gf.Quatf(w, x, y, z))
     hinge.CreateLocalPos1Attr(pxr.Gf.Vec3f(0.0, 0.0, 0.0))
     hinge.CreateLocalRot1Attr(pxr.Gf.Quatf(1.0, 0.0, 0.0, 0.0))
@@ -219,7 +214,7 @@ def zero_pose_world_poses(model: mujoco.MjModel) -> dict[str, tuple[np.ndarray, 
     data = mujoco.MjData(model)
     data.qpos[:] = 0.0
     for joint_id in range(model.njnt):
-        if model.jnt_type[joint_id] == _FREE:
+        if model.jnt_type[joint_id] == mujoco.mjtJoint.mjJNT_FREE:
             # Identity orientation: a zero quaternion is no rotation.
             data.qpos[model.jnt_qposadr[joint_id] + 3] = 1.0
     mujoco.mj_forward(model, data)
