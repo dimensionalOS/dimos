@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -138,6 +140,88 @@ def test_tin_focus_returns_to_totes_when_leaving_and_never_revives_old_choices()
     kitchen.observe(tin_sample(RIGHT, 1.0), 1.0, 1.0, EDGE.root)
     kitchen.observe(tin_sample(RIGHT, 1.02), 1.02, 1.02, np.zeros(3))
     assert kitchen.active is kitchen.totes and kitchen.active.revision != rev
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize(
+    ("pad_depth", "expected"), [(-0.028, 0.030), (0.014, 0), (0.024, -0.015), (0.04, -0.019)]
+)
+def test_pre_slide_depth_alignment_is_measured_once_and_bounded(
+    tin: Tin, pad_depth: float, expected: float
+) -> None:
+    area = ready()
+    obs = area.latest[tin.name].observation
+    program = tin.slide(_neutral(), obs.object_position)
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    wrists.positions[tin.hand, 1] = obs.object_position[1] + pad_depth
+    # Change the observation after contact to expose an accidental feedback loop.
+    for index, stage in enumerate(program.stages):
+        now = 0.5 + 6 * index
+        original = stage.target.positions.copy()
+        update = program.step(now, wrists, settled=True, observation=replace(obs, time=now))
+        assert update is not None
+        if stage.name == "slide" and expected:
+            assert update.correction
+            aligned = program.stages[index - 1].target.positions.copy()
+            aligned[tin.hand, 1] += expected
+            aligned[tin.hand, 2] += 0.75 * min(expected, 0)
+            np.testing.assert_allclose(update.target.positions, aligned)
+            now += 1.1
+            wrists.positions[tin.hand, 1] = obs.object_position[1]
+            update = program.step(now, wrists, settled=True, observation=replace(obs, time=now))
+            assert update is not None
+        assert not update.correction
+        planned = original.copy()
+        if stage.name in ("slide", "unload", "retract"):
+            planned[tin.hand, 1] += expected
+            if stage.name == "slide":
+                planned[tin.hand, 2] += 0.28 * min(expected, 0)
+            wrists.positions[tin.hand, 1] = 0.02
+        np.testing.assert_array_equal(stage.target.positions, original)
+        np.testing.assert_allclose(update.target.positions, planned, atol=1e-10)
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_slide_stops_before_a_blind_correction(stale: bool) -> None:
+    area = ready()
+    obs = area.latest[RIGHT.name].observation
+    program = RIGHT.slide(_neutral(), obs.object_position)
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    for i in range(3):
+        program.step(0.5 + 6 * i, wrists, settled=True, observation=obs)
+    with pytest.raises(ValueError, match="fresh tin" if stale else "corridor"):
+        program.step(
+            18.5, wrists, settled=True, observation=obs if stale else replace(obs, time=18.5)
+        )
+
+
+def test_never_correct_depth_in_contact() -> None:
+    obs = ready().latest[RIGHT.name].observation
+    program = RIGHT.slide(_neutral(), obs.object_position)
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    wrists.positions[1, 1] = obs.object_position[1] + 0.03
+    for i in range(3):
+        program.step(i * 6, wrists, settled=True, observation=obs)
+    with pytest.raises(ValueError, match="after contact"):
+        program.step(18, wrists, settled=True, observation=replace(obs, time=18, robot_force=1.0))
+
+
+def test_partial_slide_requires_a_new_request_and_clear_geometry() -> None:
+    area = ready()
+    area.observe(tin_sample(RIGHT, 100.52, shift=0.040), 0.52, 100.52)
+    area.observe(tin_sample(LEFT, 100.52, shift=0.080), 0.52, 100.52)
+    ctx = area.context(0.52, EDGE.root, QUAT, None)
+    assert ctx.resolve(RIGHT_ACTION, ctx.revision)
+    assert area.execution is None
+    area.observe(tin_sample(RIGHT, 100.54, shift=0.04, clutter=True), 0.54, 100.54)
+    ctx = area.context(0.54, EDGE.root, QUAT, None)
+    with pytest.raises(ValueError, match="blocked"):
+        ctx.resolve(RIGHT_ACTION, ctx.revision)
+    area.observe(tin_sample(RIGHT, 100.56, shift=-0.041), 0.56, 100.56)
+    ctx = area.context(0.56, AWAY.root, QUAT, None)
+    assert "outside the starting strip" in ctx.detail
+    assert "Tins apart" not in ctx.detail
+    assert all(offer.reason for offer in ctx.offers)
 
 
 def test_finished_tins_offer_an_exit_and_recheck_the_world_after_withdrawal() -> None:
