@@ -27,6 +27,17 @@ The earlier seed-20 baseline completes 2.573 m of supported transport and releas
 
 The current program interpolates wrist/torso waypoints. It does not generate a coordinated human/object/foot trajectory. At seed-2000 contact loss, wrist tracking errors are approximately 9.2 cm and 6.2 cm. These describe the failure; they do not prove one controller defect or predict how properly retargeted loaded motion would perform.
 
+[Recorded stage localization](/docs/benchmarks/robot-loop-20261212/failure-stage.json) narrows the contact failures:
+one occurs in the second half of the extra 0.26 m wrist raise before turning,
+three occur in the first turn segment and one in the last turn segment. These
+are program stages 19, 20, 20, 23 and 20 for seeds 2000–2004. The finite program's
+wrist goals are about 1.44 m high, versus measured heights of 1.32–1.36 m when
+contact is lost. These are nominal program endpoints; the trace separately
+retains streaming references and executed poses. This localizes an excessive
+reach/turn transition to investigate. No ablation was run, so it does not prove
+a single cause or resolve the separate loaded-gait failure. The frozen search
+budget and scores remain unchanged.
+
 [PD-demand diagnostics](/docs/benchmarks/robot-loop-20261212/pd-demand.json) are a post-hoc calculation from recorded joint state and issued targets, gains and feedforward at 50 Hz. The old baseline peaks at 165% of the saved plant's ankle torque limit; candidate 6's held-out runs peak at 118–131%. This is commanded PD demand, not measured hardware torque or substep applied simulation torque. It is not a new grading criterion or proof that saturation alone caused contact loss.
 
 ## Source qualification and the missing reference generator

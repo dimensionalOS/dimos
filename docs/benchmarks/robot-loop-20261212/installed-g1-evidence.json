@@ -51,13 +51,14 @@
   "extracted_assets_removed_after_scope": true,
   "full_installation": {
     "requirements": "dimos[holosoma,sim,unitree-dds] at the same revision; pinned uv.lock export plus existing pyproject overrides",
-    "installed_distributions": 326,
     "suite_import": "failed",
     "failure": "Missing legacy office_555_usd.tar.gz during eager construction of all scene choices",
     "cause_location": "unitree_g1_sonic_wbc.py:_policy/_robot -> scene.mounts.main -> SpawnMounts -> LfsPath",
     "log": "installed-g1-eval-import-v3.log",
     "full_eval_started": false,
     "restored_lfs": false,
-    "used_checkout_data_override": false
+    "used_checkout_data_override": false,
+    "resolved_distributions": 326,
+    "installed_distributions": 327
   }
 }
