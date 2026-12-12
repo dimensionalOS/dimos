@@ -267,7 +267,6 @@ class ToteActions:
     def context(
         self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
     ) -> ActionContext:
-        self.refresh()
         obj = self.latest
         age = None if obj is None else max(0.0, now - obj.observation.time)
         try:
@@ -288,6 +287,7 @@ class ToteActions:
             pickup_reason = self._pickup_reason(robot, rotation, obj)
             left, right = obs.finger_forces
             detail = f"Grip L {left:.1f} N · R {right:.1f} N · Support {obs.support_force:.1f} N"
+        reading = reason or detail
         if self.current and self.current.state == "running":
             reason = reason or "An action is running"
         if self.state in ("lifted", "at_counter") and obj is not None:
@@ -330,7 +330,7 @@ class ToteActions:
             source="simulator_truth",
             age_s=age,
             state=self.state,
-            detail=reason or detail,
+            detail=reading,
             current=self.current,
             offers=(
                 offer(
@@ -423,6 +423,7 @@ class ToteActions:
         program.resume()
 
     def refresh(self) -> None:
+        """Latch the physical outcome on the control tick, independent of status readers."""
         run, current = self.execution, self.current
         if run is None or current is None:
             return
@@ -441,7 +442,7 @@ class ToteActions:
             if self._released_since is None or self.last_capture - self._released_since < 1.0:
                 self.finish(
                     "failed",
-                    "Release did not achieve one second of stable, hands-free support",
+                    f"Stable, hands-free support lasted {0.0 if self._released_since is None else self.last_capture - self._released_since:.2f} s of the required 1.00 s",
                     "interrupted",
                 )
             else:

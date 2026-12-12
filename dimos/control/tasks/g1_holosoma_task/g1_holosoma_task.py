@@ -804,6 +804,8 @@ class G1HolosomaTask(BaseControlTask):
     def _cancel_tote(self, reason: str) -> None:
         if self.tote_execution is not None:
             self.tote_execution.cancel(reason, time.perf_counter())
+            if self.actions and self.actions.execution is self.tote_execution:
+                self.actions.refresh()
 
     def _gripper_input(self, index: int, message: Float32, now: float) -> None:
         with self.lock:
@@ -906,7 +908,6 @@ class G1HolosomaTask(BaseControlTask):
                 and self.tote_execution.running
             ):
                 self.stop_motion()
-            self.actions.refresh()
             return self.actions.current
 
     def _advance_tote(self, now: float) -> None:
@@ -933,6 +934,8 @@ class G1HolosomaTask(BaseControlTask):
             apartment = measurement.frame
             execution.observation = measurement.observation
         update = execution.advance(now, apartment.world(actual) if apartment else actual)
+        if self.actions and self.actions.execution is execution:
+            self.actions.refresh()
         if execution.state == "cancelled":
             self.stop_motion()
             self.reason = execution.reason

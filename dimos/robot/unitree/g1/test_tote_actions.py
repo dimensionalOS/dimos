@@ -137,3 +137,34 @@ def test_hand_choice_waits_for_evidence_and_does_not_open_on_loss() -> None:
     with pytest.raises(ValueError, match="Lost bilateral"):
         program.step(3.0, wrists, settled=True, observation=Measurement.read(lost, 3.0).observation)
     assert not program.opening
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_release_verdict_is_latched_before_the_next_observation(gap: bool) -> None:
+    actions = ToteActions()
+    actions.observe(scene(), 1, 100)
+    start = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    program = actions.prepare(start, 1)
+    run = ToteExecution(program, "odom", 1, actions.digest)
+    actions.start(Action(verb="pick", target="tote_sand"), run)
+    program.index = 5
+    program.waiting = True
+    actions.refresh()
+    actions.start(Action(verb="place", target="source"), run)
+    program.index = len(program.stages) - 1
+    assert program.phase == "settle"
+    for i in range(1, 62):
+        if gap and i in (38, 39, 40):
+            continue
+        stamp = 100 + i * 0.02
+        actions.observe(scene(stamp), stamp - 99, stamp)
+    run.state = "completed"
+    actions.refresh()
+    # Additional sensor frames after completion have no bearing on the
+    # already measured placement, regardless of UI or agent polling rate.
+    for i in range(1, 60):
+        stamp = 102 + i * 0.02
+        actions.observe(scene(stamp), stamp - 99, stamp)
+    ctx = actions.context(4.18, np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0]), None)
+    assert ctx.current is not None
+    assert ctx.current.state == ("failed" if gap else "succeeded")
