@@ -21,7 +21,7 @@ from reactivex import Subject
 from dimos.agents.annotation import skill
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
-from dimos.core.module import Module
+from dimos.core.module import Module, SkillInfo
 from dimos.stream.audio.node_output import SounddeviceAudioOutput
 from dimos.stream.audio.tts.node_openai import OpenAITTSNode, Voice
 from dimos.utils.logging_config import setup_logger
@@ -59,6 +59,11 @@ class SpeakSkill(Module):
             self._audio_output.stop()
             self._audio_output = None
         super().stop()
+
+    @rpc
+    def get_skills(self) -> list[SkillInfo]:
+        skills = super().get_skills()
+        return skills if self._tts_node is not None else []
 
     @skill
     def speak(self, text: str, blocking: bool = True) -> str:
