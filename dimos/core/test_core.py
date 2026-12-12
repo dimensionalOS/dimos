@@ -14,6 +14,7 @@
 
 from pathlib import Path
 import runpy
+import sys
 import time
 
 import pytest
@@ -101,6 +102,20 @@ def test_class_local_bare_stream_shadows_global(monkeypatch: pytest.MonkeyPatch,
             Port = Out
             frames: "Port"
             other: peer
+
+
+if sys.version_info >= (3, 14):
+
+    def test_stream_with_a_deferred_peer() -> None:
+        class Writer(Module):
+            peer: Later
+            frames: Out[int]
+
+        class Later:
+            pass
+
+        (port,) = Writer.blueprint().blueprints[0].streams
+        assert (port.name, port.type) == ("frames", int)
 
 
 class DelayedWriter(Module):

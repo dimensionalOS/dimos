@@ -67,6 +67,9 @@ if TYPE_CHECKING:
     from dimos.core.introspection.module.info import ModuleInfo
     from dimos.core.rpc_client import RPCClient
 
+if sys.version_info >= (3, 14):
+    from annotationlib import Format
+
 if sys.version_info >= (3, 13):
     from typing import TypeVar
 else:
@@ -846,7 +849,11 @@ class Module(ModuleBase):
         for base in reversed(cls.__mro__):
             class_vars = vars(base)
             module_vars = getattr(sys.modules.get(base.__module__), "__dict__", {})
-            for name, raw in inspect.get_annotations(base).items():
+            if sys.version_info >= (3, 14):
+                annotations = inspect.get_annotations(base, format=Format.FORWARDREF)
+            else:
+                annotations = inspect.get_annotations(base)
+            for name, raw in annotations.items():
                 hint = resolved.get(name, raw)
                 if isinstance(raw, str):
                     root, *path = raw.strip().strip("'\"").split(".")
