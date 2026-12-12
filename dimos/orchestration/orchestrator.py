@@ -109,7 +109,9 @@ def _state(checked: CheckedDefinition, runtime: Runtime, now: float) -> dict[str
 
 
 class OrchestratorConfig(ModuleConfig):
-    file: Path
+    # A subclass may provide a checked definition at the point of use.
+    # A file is still required in ordinary blueprint configuration.
+    file: Path | None
     cancel_deadline_s: float = DEFAULT_LIMITS.cancel_deadline_s
     transition_cap: int = DEFAULT_LIMITS.transition_cap
 
@@ -148,10 +150,15 @@ class Orchestrator(Module):
         self._latest: tuple[CheckedDefinition, Runtime] | None = None
         self._publishing = threading.Lock()
 
+    def _load_definition(self) -> OrchestratorDefinition | None:
+        if self.config.file is None:
+            raise ValueError("An orchestrator file is required")
+        return load_and_check(self.config.file)
+
     @rpc
     def start(self) -> None:
         super().start()
-        self._definition = load_and_check(self.config.file)
+        self._definition = self._load_definition()
         if self.orchestrator_state_request.transport is not None:
             self.register_disposable(
                 Disposable(self.orchestrator_state_request.subscribe(self._on_state_request))
@@ -170,6 +177,7 @@ class Orchestrator(Module):
         deployed, descriptors = self._describe(definition, modules)
         checked = bind(definition, deployed)
         if checked.problems:
+            assert self.config.file is not None
             raise LoadError(self.config.file, checked.problems)
 
         self._checked = checked
@@ -196,6 +204,18 @@ class Orchestrator(Module):
             self._transports.append(transport)
             received = partial(self._on_message, stream, values)
             self._unsubscribes.append(transport.subscribe(received))
+        self._start_engine(checked)
+
+    def _start_engine(self, checked: CheckedDefinition) -> None:
+        """Run an already checked, bound definition through the normal event queue."""
+        if checked.problems:
+            raise ValueError("; ".join(checked.problems))
+        if self._thread is not None and self._thread.is_alive():
+            raise RuntimeError("The previous orchestrator is still running")
+        with self._wake:
+            self._checked = checked
+            self._timers.clear()
+            self._running = True
         self._thread = threading.Thread(
             target=self._run, args=(checked,), name="orchestrator-engine", daemon=True
         )

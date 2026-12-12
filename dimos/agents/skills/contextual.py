@@ -1,0 +1,329 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Bind observed actions to the normal orchestrator and agent tool lifecycle.
+
+The provider owns all motion and all evidence. An activity returns when that
+provider reports the outcome for its specific action ID. The orchestrator owns
+step transitions, timeouts, resource arbitration, cancellation and state.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import threading
+from typing import Any
+import uuid
+
+from dimos.agents.annotation import skill
+from dimos.agents.capabilities import CAP_MOVEMENT
+from dimos.constants import CONFIG_DIR
+from dimos.core.core import rpc
+from dimos.core.stream import Out
+from dimos.msgs.std_msgs.String import String
+from dimos.orchestration.action_routine import CANCEL, Routine
+from dimos.orchestration.checks import CheckedDefinition
+from dimos.orchestration.engine import Call, Effect, FaultReport, ReturnItem, Runtime, StreamItem
+from dimos.orchestration.orchestrator import Orchestrator, OrchestratorConfig
+from dimos.spec.actions import Action, ActionContext, ActionProvider
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+
+class ContextualSkillsConfig(OrchestratorConfig):
+    file: None = None
+    routines: Path = CONFIG_DIR / "routines"
+
+
+@dataclass
+class _Run:
+    id: str
+    routine: Routine
+    tool: str
+    revision: str
+    state: str = "running"
+    step: int = 0
+    detail: str = "Starting"
+    pending: tuple[Call, str] | None = None
+    cancelling: bool = False
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.routine.name,
+            "state": self.state,
+            "step": self.step,
+            "total": len(self.routine.steps),
+            "detail": self.detail,
+            "steps": self.routine.model_dump(mode="json")["steps"],
+        }
+
+
+class ContextualSkills(Orchestrator):
+    """Offer, run and compose a robot's contextual actions. Starts idle."""
+
+    config: ContextualSkillsConfig
+    _provider: ActionProvider
+    action_menu: Out[String]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._guard = threading.RLock()
+        self._job: _Run | None = None
+        self._saved: dict[str, Routine] = {}
+
+    def _load_definition(self) -> None:
+        # The operator supplies a routine when starting a run.
+        return None
+
+    async def main(self) -> AsyncIterator[None]:
+        for path in sorted(self.config.routines.glob("*.json")):
+            try:
+                routine = Routine.model_validate_json(path.read_bytes())
+                if path.stem != routine.digest:
+                    raise ValueError("Routine content has changed")
+                self._saved[routine.digest] = routine
+            except (OSError, ValueError) as error:
+                logger.warning("Cannot read saved routine", file=str(path), error=str(error))
+        # The module owns this executor. Do not retain threads on the shared
+        # asyncio loop after a blueprint is stopped or this skill is restarted.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="action-observer") as executor:
+            monitor = asyncio.create_task(self._observe(executor))
+            try:
+                yield
+            finally:
+                monitor.cancel()
+                await asyncio.gather(monitor, return_exceptions=True)
+
+    @rpc
+    def interaction_state(self) -> dict[str, Any]:
+        """Read-only action menu, current progress and saved routine revisions."""
+        return self._menu(self._provider.action_context())
+
+    def _menu(self, context: ActionContext) -> dict[str, Any]:
+        with self._guard:
+            return {
+                "version": 1,
+                "context": context.model_dump(mode="json"),
+                "run": self._job.summary() if self._job else None,
+                "routines": [
+                    {"id": key, **routine.model_dump(mode="json")}
+                    for key, routine in self._saved.items()
+                ],
+            }
+
+    @skill
+    def list_actions(self) -> str:
+        """List observed actions, required states, targets, saved routines and the current run. Use the current revision when requesting an action. A reason means unavailable."""
+        return json.dumps(self.interaction_state(), ensure_ascii=False)
+
+    @rpc
+    def save_routine(self, name: str, steps: list[dict[str, str]]) -> dict[str, Any]:
+        """Validate an ordered sequence of verb and target pairs and save a new immutable version. Does not move the robot."""
+        routine = Routine.model_validate({"name": name.strip(), "steps": steps})
+        routine.compile(self._provider.action_context())
+        with self._guard:
+            key = routine.digest
+            if key not in self._saved:
+                directory = self.config.routines
+                directory.mkdir(parents=True, exist_ok=True)
+                path = directory / f"{key}.json"
+                temp = directory / f".{key}-{uuid.uuid4().hex}.tmp"
+                try:
+                    temp.write_text(routine.model_dump_json(indent=2) + "\n")
+                    temp.replace(path)
+                finally:
+                    temp.unlink(missing_ok=True)
+                self._saved[key] = routine
+            return {"id": key, **routine.model_dump(mode="json")}
+
+    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
+    def run_action(self, verb: str, target: str, revision: str) -> str:
+        """Start one available action using the verb, target and revision from list_actions. Returns a run ID. Check list_actions for measured completion."""
+        return self._begin(
+            "run_action",
+            Routine(name="Single action", steps=(Action(verb=verb, target=target),)),
+            revision,
+        )
+
+    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
+    def run_routine(self, routine_id: str, revision: str, targets: list[str] | None = None) -> str:
+        """Start a saved routine by its immutable ID and current scene revision from list_actions. Optionally replace its targets in step order. Check list_actions for progress."""
+        with self._guard:
+            saved = self._saved.get(routine_id)
+        if saved is None:
+            raise ValueError("Unknown routine version. Check list_actions.")
+        return self._begin("run_routine", saved.bind(targets), revision)
+
+    def _begin(self, tool: str, routine: Routine, revision: str) -> str:
+        context = self._provider.action_context()
+        context.resolve(routine.steps[0], revision)
+        checked = routine.compile(context)
+        with self._guard:
+            if self._job and self._job.state == "running":
+                raise ValueError("A routine is already running")
+            if self._job and self._job.pending:
+                if context.current is None or context.current.state == "running":
+                    raise ValueError("Waiting for confirmation that the previous action stopped")
+            if self._thread is not None and self._thread.is_alive():
+                raise ValueError("The previous routine is finishing")
+            job = _Run(uuid.uuid4().hex, routine, tool, revision)
+            self.start_tool(tool)
+            try:
+                self._job = job
+                self._start_engine(checked)
+            except Exception:
+                self._job = None
+                self.stop_tool(tool)
+                raise
+            return job.id
+
+    @skill
+    def cancel_run(self, run_id: str) -> str:
+        """Cancel the matching action or routine and hold the current reference. Use the run ID from list_actions. This does not release a grasp or clear an emergency stop."""
+        with self._guard:
+            job = self._job
+            if job is None or job.id != run_id:
+                raise ValueError("Run ID does not match the current run")
+            if job.state == "running" and not job.cancelling:
+                job.cancelling = True
+                self._add(StreamItem(CANCEL))
+                return "Cancellation requested"
+            return (
+                "Cancellation requested" if job.cancelling and job.state == "running" else job.state
+            )
+
+    def _send(self, call: Call) -> None:
+        """Bind only the two operations declared by ActionProvider.
+
+        A start returning an ID acknowledges the request. The orchestrator's
+        ReturnItem is deferred until the corresponding observation arrives.
+        """
+        with self._guard:
+            job = self._job
+            assert job is not None
+            try:
+                if call.kind == "cancel":
+                    self._cancel_pending(job)
+                    self._add(ReturnItem(call))
+                    return
+                if not self._running or job.cancelling:
+                    return  # The queued cancel transition owns this start.
+                action = Action.model_validate(call.args)
+                if job.pending or action != job.routine.steps[job.step]:
+                    raise RuntimeError("Unexpected action from orchestrator")
+                result = self._provider.start_action(action, job.revision)
+                job.pending = (call, result.id)
+                job.step += 1
+                job.detail = result.detail
+                self.tool_update(
+                    job.tool, f"{job.step}/{len(job.routine.steps)} {action.verb} {action.target}"
+                )
+            except Exception as error:
+                job.detail = str(error)
+                self._add(ReturnItem(call, raised=True))
+
+    def _cancel_pending(self, job: _Run) -> None:
+        if job.pending:
+            _, action_id = job.pending
+            self._provider.cancel_action(action_id)
+            job.pending = None
+
+    def _cancel_all(self) -> None:
+        with self._guard:
+            if self._job:
+                self._cancel_pending(self._job)
+
+    async def _observe(self, executor: ThreadPoolExecutor) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(0.1 if self._running else 0.25)
+            with self._guard:
+                job = self._job
+                pending = job.pending if job else None
+            try:
+                context = await loop.run_in_executor(executor, self._provider.action_context)
+            except Exception as error:
+                # Missing evidence is a failure, never permission to proceed.
+                with self._guard:
+                    if job and pending and job is self._job and job.pending == pending:
+                        job.detail = f"Cannot observe the action: {error}"
+                        try:
+                            self._cancel_pending(job)
+                        except Exception as cancel_error:
+                            job.detail += f". Cancellation unconfirmed: {cancel_error}"
+                        self._add(ReturnItem(pending[0], raised=True))
+                menu: dict[str, Any] = {"version": 1, "error": str(error)}
+            else:
+                if job and pending:
+                    self._outcome(job, pending, context)
+                menu = self._menu(context)
+            # Observers do not poll a motor worker or need command permission.
+            if self.action_menu.transport is not None:
+                self.action_menu.publish(String(json.dumps(menu, ensure_ascii=False)))
+
+    def _outcome(self, job: _Run, pending: tuple[Call, str], context: ActionContext) -> None:
+        with self._guard:
+            if job is not self._job or job.pending != pending or job.cancelling:
+                return
+            call, action_id = pending
+            result = context.current
+            if result is None or result.id != action_id:
+                job.detail = "The action was replaced by another operator"
+                job.pending = None
+                self._add(ReturnItem(call, raised=True))
+                return
+            if result.state == "running":
+                job.detail = result.phase
+                return
+            job.detail = result.detail
+            job.pending = None
+            job.revision = context.revision
+            self._add(ReturnItem(call, raised=result.state != "succeeded"))
+
+    def _publish(
+        self,
+        checked: CheckedDefinition,
+        runtime: Runtime,
+        now: float,
+        handled: str,
+        effects: list[Effect],
+        error: str | None = None,
+    ) -> None:
+        super()._publish(checked, runtime, now, handled, effects, error)
+        if handled == "state request":
+            return
+        state = runtime.blackboard.get("state")
+        fault = error or next(
+            (effect.rule for effect in effects if isinstance(effect, FaultReport)), None
+        )
+        if not fault and (state == "running" or runtime.calls):
+            return
+        with self._guard:
+            job = self._job
+            if job and job.state == "running":
+                self._halt()
+                job.state = "failed" if fault else str(state)
+                if fault:
+                    job.detail = fault
+                elif state == "timeout":
+                    job.detail = "The current action exceeded its time limit"
+                elif state == "cancelled":
+                    job.detail = "Operator cancelled the routine"
+                self.tool_update(job.tool, f"{job.state}. {job.detail}")
+                self.stop_tool(job.tool)

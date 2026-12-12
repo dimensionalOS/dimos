@@ -1,0 +1,236 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""A robot-independent provider whose motion finishes only on measured events."""
+
+from collections.abc import Iterator
+import json
+from pathlib import Path
+import time
+from typing import Any
+
+import pytest
+
+from dimos.agents.skills.contextual import ContextualSkills
+from dimos.control._control_test_helpers import LocalTransport
+from dimos.orchestration.action_routine import Routine
+from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult
+from dimos.utils.testing.waiting import wait_until
+
+STEPS = [{"verb": "grasp", "target": "part"}, {"verb": "place", "target": "bin"}]
+
+
+class FixtureArm:
+    def __init__(self) -> None:
+        self.state = "empty"
+        self.last: ActionResult | None = None
+        self.calls: list[Action] = []
+        self.cancels: list[str] = []
+        self.blocked: str | None = None
+        self.offline = False
+
+    def action_context(self) -> ActionContext:
+        if self.offline:
+            raise RuntimeError("offline")
+        return ActionContext(
+            revision=f"r{len(self.calls)}",
+            frame_id="table",
+            source="fixture",
+            state=self.state,
+            detail="observation",
+            current=self.last,
+            offers=(
+                ActionOffer(
+                    verb="grasp",
+                    target="part",
+                    label="Pick",
+                    object_name="Part",
+                    requires="empty",
+                    produces="loaded",
+                ),
+                ActionOffer(
+                    verb="place",
+                    target="bin",
+                    label="Drop",
+                    object_name="Bin",
+                    requires="loaded",
+                    produces="empty",
+                    reason=self.blocked,
+                ),
+                ActionOffer(
+                    verb="place",
+                    target="shelf",
+                    label="Drop",
+                    object_name="Shelf",
+                    requires="loaded",
+                    produces="empty",
+                    reason=self.blocked,
+                ),
+            ),
+        )
+
+    def start_action(self, action: Action, revision: str) -> ActionResult:
+        self.action_context().resolve(action, revision)
+        self.calls.append(action)
+        self.last = ActionResult(
+            id=str(len(self.calls)),
+            action=action,
+            state="running",
+            phase="moving",
+            detail="waiting",
+        )
+        return self.last
+
+    def cancel_action(self, action_id: str) -> ActionResult:
+        assert self.last and self.last.id == action_id
+        self.cancels.append(action_id)
+        self.last = self.last.model_copy(update={"state": "cancelled"})
+        return self.last
+
+    def observe(self, success: bool = True) -> None:
+        assert self.last
+        if success:
+            self.state = "loaded" if self.state == "empty" else "empty"
+        self.last = self.last.model_copy(
+            update={"state": "succeeded" if success else "failed", "detail": "measured"}
+        )
+
+
+@pytest.fixture
+def owner(tmp_path: Path) -> Iterator[tuple[ContextualSkills, FixtureArm]]:
+    arm = FixtureArm()
+    skills = ContextualSkills(routines=tmp_path)
+    skills._provider = arm
+    for port in [*skills.inputs, *skills.outputs]:
+        skills.set_transport(port, LocalTransport())
+    try:
+        skills.start()
+        yield skills, arm
+    finally:
+        skills.stop()
+
+
+def state(skills: ContextualSkills) -> dict[str, Any]:
+    run = skills.interaction_state()["run"]
+    assert isinstance(run, dict)
+    return run
+
+
+def test_order_validation_and_persistence_without_starting(
+    owner: tuple[ContextualSkills, FixtureArm], tmp_path: Path
+) -> None:
+    skills, arm = owner
+    with pytest.raises(ValueError, match="Step 2 requires"):
+        skills.save_routine("Wrong", [STEPS[0], STEPS[0]])
+    with pytest.raises(ValueError, match="unavailable"):
+        skills.save_routine("Unknown", [{"verb": "reset", "target": "all"}])
+    with pytest.raises(ValueError):
+        skills.save_routine("../../wrong", STEPS)
+    with pytest.raises(ValueError):
+        skills.save_routine("Arbitrary", [dict(STEPS[0], rpc="other.halt")])
+    saved = skills.save_routine("Move part", STEPS)
+    assert saved == skills.save_routine("Move part", STEPS)
+    assert (
+        Routine.model_validate_json((tmp_path / f"{saved['id']}.json").read_bytes()).digest
+        == saved["id"]
+    )
+    assert arm.calls == [] and skills.interaction_state()["run"] is None
+
+
+def test_waits_for_each_observed_success_and_rebinds_targets(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = owner
+    key = skills.save_routine("Store", STEPS)["id"]
+    with pytest.raises(ValueError, match="target"):
+        skills.run_routine(key, "r0", ["part"])
+    run = skills.run_routine(key, "r0", ["part", "shelf"])
+    wait_until(lambda: len(arm.calls) == 1, timeout=2)
+    assert state(skills)["id"] == run
+    assert state(skills)["state"] == "running"
+    time.sleep(0.2)
+    assert len(arm.calls) == 1
+    arm.observe()
+    wait_until(lambda: len(arm.calls) == 2, timeout=2)
+    assert arm.calls[-1] == Action(verb="place", target="shelf")
+    arm.observe()
+    wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
+    assert not arm.cancels
+
+
+@pytest.mark.parametrize("reason", ["unavailable", "failed", "cancel"])
+def test_failed_precondition_outcome_or_cancel_stops_chain(
+    owner: tuple[ContextualSkills, FixtureArm], reason: str
+) -> None:
+    skills, arm = owner
+    key = skills.save_routine("Store", STEPS)["id"]
+    run = skills.run_routine(key, "r0")
+    wait_until(lambda: len(arm.calls) == 1, timeout=2)
+    if reason == "cancel":
+        with pytest.raises(ValueError, match="Run ID"):
+            skills.cancel_run("old")
+        skills.cancel_run(run)
+    else:
+        if reason == "unavailable":
+            arm.blocked = "bin occupied"
+        arm.observe(success=reason != "failed")
+    wait_until(lambda: state(skills)["state"] != "running", timeout=2)
+    assert state(skills)["state"] == ("cancelled" if reason == "cancel" else "failed")
+    assert len(arm.calls) == 1
+    assert arm.cancels == (["1"] if reason == "cancel" else [])
+    if reason == "unavailable":
+        assert "bin occupied" in state(skills)["detail"]
+
+
+def test_old_cancel_and_stale_trigger_cannot_take_over_next_run(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = owner
+    first = skills.run_action("grasp", "part", "r0")
+    wait_until(lambda: len(arm.calls) == 1, timeout=2)
+    arm.observe()
+    wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
+    with pytest.raises(ValueError, match="expired"):
+        skills.run_action("place", "bin", "r0")
+    second = skills.run_action("place", "bin", "r1")
+    assert second != first
+    wait_until(lambda: len(arm.calls) == 2, timeout=2)
+    with pytest.raises(ValueError, match="Run ID"):
+        skills.cancel_run(first)
+    assert arm.cancels == []
+    skills.cancel_run(second)
+    wait_until(lambda: state(skills)["state"] == "cancelled", timeout=2)
+    assert arm.cancels == ["2"]
+
+
+def test_public_menu_is_passive_and_loss_of_observation_cancels_pending(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = owner
+    messages: list[dict[str, Any]] = []
+    dispose = skills.action_menu.subscribe(lambda msg: messages.append(json.loads(msg.data)))
+    try:
+        wait_until(lambda: bool(messages), timeout=2)
+        assert messages[-1] == skills.interaction_state()
+        assert arm.calls == []
+        skills.run_action("grasp", "part", "r0")
+        wait_until(lambda: len(arm.calls) == 1, timeout=2)
+        arm.offline = True
+        wait_until(lambda: bool(arm.cancels) and "error" in messages[-1], timeout=2)
+        assert arm.cancels == ["1"]
+        arm.offline = False
+        wait_until(lambda: state(skills)["state"] == "failed", timeout=2)
+        assert "offline" in state(skills)["detail"]
+    finally:
+        dispose()

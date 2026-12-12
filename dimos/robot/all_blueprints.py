@@ -249,6 +249,7 @@ all_modules = {
     "camera-mux-module": "dimos.teleop.hosted.camera_mux.CameraMuxModule",
     "camera-render-module": "dimos.sim2.camera_renderer.CameraRenderModule",
     "cartesian-motion-controller": "dimos.manipulation.control.servo_control.cartesian_motion_controller.CartesianMotionController",
+    "contextual-skills": "dimos.agents.skills.contextual.ContextualSkills",
     "control-coordinator": "dimos.control.coordinator.ControlCoordinator",
     "cost-mapper": "dimos.mapping.costmapper.CostMapper",
     "damiao-coordinator": "dimos.robot.manipulators.damiao.damiao_blueprint.DamiaoCoordinator",

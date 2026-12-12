@@ -31,6 +31,7 @@ from typing import Any
 
 from pydantic import Field
 
+from dimos.agents.skills.contextual import ContextualSkills
 from dimos.constants import STATE_DIR
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.contract.limits import PD_INTERFACES
@@ -331,6 +332,7 @@ def _robot(
 
     def control(estimated_root: bool = False) -> MetaBlueprint:
         return autoconnect(
+            *([ContextualSkills.blueprint()] if tote_actions and not estimated_root else []),
             coordinator.blueprint(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
