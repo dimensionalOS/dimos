@@ -46,16 +46,16 @@ import reactivex as rx
 video_replay = TimedSensorReplay("go2_bigoffice/color_image")
 lidar_replay = TimedSensorReplay("go2_bigoffice/lidar")
 
-# This is a bit tricky. We find the first video frame timestamp, then add 2 seconds to it.
+# Start both streams two seconds after the first recorded video observation.
 seek_ts = video_replay.first_timestamp() + 2
 
 # Lists to collect items as they flow through streams
 video_frames = []
 lidar_scans = []
 
-# We are using from_timestamp=... and not seek=... because seek seeks through recording
-# timestamps, from_timestamp matches actual message timestamp.
-# It's possible for sensor data to come in late, but with correct capture time timestamps
+# from_timestamp sets an absolute recording time. seek is relative to each
+# stream's first observation. Both use recording timestamps. The alignment
+# below compares the messages' own .ts values, which can differ.
 video_stream = video_replay.stream(from_timestamp=seek_ts, duration=2.0).pipe(
     ops.do_action(lambda x: video_frames.append(x))
 )
