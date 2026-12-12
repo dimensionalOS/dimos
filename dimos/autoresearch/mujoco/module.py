@@ -374,7 +374,9 @@ class AutoresearchModule(Module):
     @skill
     def stop_run(self) -> str:
         """Stop the trial loop: the running program is killed, the arm stops and
-        the interrupted trial is discarded, so it can run again."""
+        interrupted episode is discarded but its attempt evidence is retained.
+        Before retrying, reconcile the stop/reset and record that evidence with
+        `dimos autoresearch recover`; stopping alone does not clear the gate."""
         return "stopped" if self._halt() else "no run in progress"
 
     @skill
@@ -396,6 +398,9 @@ class AutoresearchModule(Module):
                 "dev": _tally(self._session, candidate),
                 "running": status.busy and status.candidate == candidate,
                 "error": status.error,
+                "attempts": [
+                    attempt.model_dump(mode="json") for attempt in self._session.attempts(candidate)
+                ],
                 "trials": [
                     {
                         **record.model_dump(

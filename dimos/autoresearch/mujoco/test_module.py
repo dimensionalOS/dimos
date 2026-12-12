@@ -330,7 +330,7 @@ def test_run_returns_at_once_then_records_every_dev_trial_and_releases_the_tool(
 
 
 @pytest.mark.parametrize("stopper", ["stop_run", "stop"])
-def test_stopping_kills_the_program_cancels_the_arm_and_discards_the_trial(
+def test_stopping_retains_attempt_evidence_and_requires_recovery(
     autoresearch: Autoresearch, stopper: str
 ) -> None:
     candidate = autoresearch.module.submit(ENDLESS, "never ends")
@@ -344,6 +344,16 @@ def test_stopping_kills_the_program_cancels_the_arm_and_discards_the_trial(
     assert autoresearch.module._thread is None
     assert autoresearch.bench.cancels > cancels
     assert autoresearch.session.results(candidate) == []
+    [attempt] = autoresearch.session.attempts(candidate)
+    assert attempt.status == "failed"
+    assert attempt.error is not None
+    assert trace.is_file()
+    result = json.loads(autoresearch.module.results(candidate))
+    assert result["attempts"][0]["status"] == "failed"
+    with pytest.raises(RuntimeError, match="recovery"):
+        autoresearch.session.evaluate(
+            candidate, "dev", lambda trial: pytest.fail("must not execute")
+        )
     assert autoresearch.monitor.events == ["start", "discard"]
     assert autoresearch.session.info().status == "idle"
     assert autoresearch.module.stop_tool.call_args_list[0] == call("run")  # type: ignore[attr-defined]
