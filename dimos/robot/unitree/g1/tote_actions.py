@@ -350,7 +350,10 @@ class Station:
 
         # A horizontal return from the rim at grasp height would hook a pad.
         world_to_body = rotation.inv()
-        forward = world_to_body.apply(positions[4:6] - self.root)[:, 0]
+        # Measure extension from the work edge. A backward step moves the
+        # destination root farther from that edge even with relaxed arms.
+        approach = self.root if self.counter else TASK_ROOT
+        forward = world_to_body.apply(positions[4:6] - approach)[:, 0]
         if float(np.max(forward)) > 0.24:
             raised = positions[indices].copy()
             raised[:2, 2] = np.maximum(

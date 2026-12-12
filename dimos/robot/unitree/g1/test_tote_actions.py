@@ -458,6 +458,7 @@ def test_step_back_is_a_measured_move_and_an_unsupported_drop_follows_the_object
     offer = ctx.resolve(step, ctx.revision)
     assert offer.position == pytest.approx((0.44, 0.08, 0.77))
     program = actions.prepare_move(step, start, neutral, 1, 0.25, 1)
+    assert [s.name for s in program.stages] == ["align"]
     run = ToteExecution(program, "odom", 1, actions.digest)
     actions.start(step, run)
     run.state = "completed"
