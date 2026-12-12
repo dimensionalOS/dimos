@@ -1,0 +1,1029 @@
+{
+  "schema_version": 1,
+  "scope": "simulation only; G1 isolated manual50Hz coordinator/physics and privileged contact/object truth; xArm live ordinary workers/raw bridge, privileged object pose, physics-only cameras disabled",
+  "g1_protocol": "dimos/evals/suites/g1_tote_improvement_protocol.json",
+  "g1_source_revision": "102bcc01a4bb645bbfc2fb3817a1bc27bb39ebd3",
+  "g1": [
+    {
+      "candidate": 1,
+      "split": "dev",
+      "index": 0,
+      "score": 0.0,
+      "seed": 1000,
+      "candidate_sha256": "9fd42bbc7246b9ee7488d19b6e6553ebb10b7015e1b2517ad06816e537f1479f",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.093392291792952e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 19.222618124913424,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 1,
+      "split": "dev",
+      "index": 1,
+      "score": 0.0,
+      "seed": 1001,
+      "candidate_sha256": "9fd42bbc7246b9ee7488d19b6e6553ebb10b7015e1b2517ad06816e537f1479f",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 1.1538547894929252e-12,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 18.21763337496668,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 1,
+      "split": "dev",
+      "index": 2,
+      "score": 0.0,
+      "seed": 1002,
+      "candidate_sha256": "9fd42bbc7246b9ee7488d19b6e6553ebb10b7015e1b2517ad06816e537f1479f",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.480860127387132e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 18.853875208180398,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 2,
+      "split": "dev",
+      "index": 0,
+      "score": 0.0,
+      "seed": 1000,
+      "candidate_sha256": "14909ea0297adccb61b44116438f34d83875baebd5cfaf8d4c4661384c4756cc",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.093392291792952e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 18.708775457926095,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 2,
+      "split": "dev",
+      "index": 1,
+      "score": 0.0,
+      "seed": 1001,
+      "candidate_sha256": "14909ea0297adccb61b44116438f34d83875baebd5cfaf8d4c4661384c4756cc",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 1.1538547894929252e-12,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 19.712248000316322,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 2,
+      "split": "dev",
+      "index": 2,
+      "score": 0.0,
+      "seed": 1002,
+      "candidate_sha256": "14909ea0297adccb61b44116438f34d83875baebd5cfaf8d4c4661384c4756cc",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.480860127387132e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 24.349585582967848,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 3,
+      "split": "dev",
+      "index": 0,
+      "score": 0.0,
+      "seed": 1000,
+      "candidate_sha256": "1436141e2d81a1db4e88c52466313d5e5451bcbb3a952199e61161700c5d1cf4",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.093392291792952e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 26.300199457909912,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 3,
+      "split": "dev",
+      "index": 1,
+      "score": 0.0,
+      "seed": 1001,
+      "candidate_sha256": "1436141e2d81a1db4e88c52466313d5e5451bcbb3a952199e61161700c5d1cf4",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 1.1538547894929252e-12,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 25.852144292090088,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 3,
+      "split": "dev",
+      "index": 2,
+      "score": 0.0,
+      "seed": 1002,
+      "candidate_sha256": "1436141e2d81a1db4e88c52466313d5e5451bcbb3a952199e61161700c5d1cf4",
+      "failure": "Cumulative world-reference correction bound exceeded",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained bilateral finger grasp",
+        "grasp": false,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 4.480860127387132e-13,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 17.400000000001235,
+      "frames": 871,
+      "wall_seconds": 25.96590141672641,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 4,
+      "split": "dev",
+      "index": 0,
+      "score": 0.0,
+      "seed": 1000,
+      "candidate_sha256": "d376c7b7a871e32c859ad39b72a36bd0cb3c12442bb3a580760662f553a0c0e0",
+      "failure": "lift: physical progress gate timed out; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.026832958665834794,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 26.119999999996402,
+      "frames": 1307,
+      "wall_seconds": 32.09384625032544,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 4,
+      "split": "dev",
+      "index": 1,
+      "score": 0.0,
+      "seed": 1001,
+      "candidate_sha256": "d376c7b7a871e32c859ad39b72a36bd0cb3c12442bb3a580760662f553a0c0e0",
+      "failure": "lift: physical progress gate timed out; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.025523536453980422,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 26.119999999996402,
+      "frames": 1307,
+      "wall_seconds": 29.262824916746467,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 4,
+      "split": "dev",
+      "index": 2,
+      "score": 0.0,
+      "seed": 1002,
+      "candidate_sha256": "d376c7b7a871e32c859ad39b72a36bd0cb3c12442bb3a580760662f553a0c0e0",
+      "failure": "lift: physical progress gate timed out; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.03323885841937857,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 26.119999999996402,
+      "frames": 1307,
+      "wall_seconds": 25.645106874872,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 5,
+      "split": "dev",
+      "index": 0,
+      "score": 0.0,
+      "seed": 1000,
+      "candidate_sha256": "3a56e2fc280286899a9d20c7f6b5af4548698923dea28ec690fadd63bc08421d",
+      "failure": "lift: physical progress gate timed out; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.009345789834332652,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 27.41999999999568,
+      "frames": 1372,
+      "wall_seconds": 27.428607083391398,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 5,
+      "split": "dev",
+      "index": 1,
+      "score": 0.0,
+      "seed": 1001,
+      "candidate_sha256": "3a56e2fc280286899a9d20c7f6b5af4548698923dea28ec690fadd63bc08421d",
+      "failure": "lift: physical progress gate timed out; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.007874411888537991,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 27.41999999999568,
+      "frames": 1372,
+      "wall_seconds": 27.614779875148088,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 5,
+      "split": "dev",
+      "index": 2,
+      "score": 0.0,
+      "seed": 1002,
+      "candidate_sha256": "3a56e2fc280286899a9d20c7f6b5af4548698923dea28ec690fadd63bc08421d",
+      "failure": "lift: physical progress gate timed out; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no sustained unsupported clearance",
+        "grasp": true,
+        "lift": false,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.01582983720074682,
+        "maximum_supported_transport": 0.0
+      },
+      "gait": {
+        "loaded_seconds": 0.0,
+        "loaded_steps": [
+          0,
+          0
+        ],
+        "swing_clearance": [
+          0.0,
+          0.0
+        ],
+        "loaded_slip_distance": [
+          0.0,
+          0.0
+        ],
+        "peak_loaded_slip_speed": 0.0
+      },
+      "simulated_seconds": 27.41999999999568,
+      "frames": 1372,
+      "wall_seconds": 27.211106833070517,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "dev",
+      "index": 0,
+      "score": 0.0,
+      "seed": 1000,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.3348639152976518,
+        "maximum_supported_transport": 1.5126116948062742
+      },
+      "gait": {
+        "loaded_seconds": 50.90000000001232,
+        "loaded_steps": [
+          0,
+          8
+        ],
+        "swing_clearance": [
+          0.012013069092353466,
+          0.02873393192874907
+        ],
+        "loaded_slip_distance": [
+          0.8805218398022471,
+          0.3724429455879181
+        ],
+        "peak_loaded_slip_speed": 1.054365061857628
+      },
+      "simulated_seconds": 73.36000000001043,
+      "frames": 3669,
+      "wall_seconds": 54.08086483273655,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "dev",
+      "index": 1,
+      "score": 0.0,
+      "seed": 1001,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.31573273414784186,
+        "maximum_supported_transport": 1.5249708328726883
+      },
+      "gait": {
+        "loaded_seconds": 49.94000000001445,
+        "loaded_steps": [
+          0,
+          10
+        ],
+        "swing_clearance": [
+          0.010315775962043944,
+          0.035501001564284304
+        ],
+        "loaded_slip_distance": [
+          1.0740145227700328,
+          0.2954721207954479
+        ],
+        "peak_loaded_slip_speed": 1.4764099351960511
+      },
+      "simulated_seconds": 72.46000000001253,
+      "frames": 3624,
+      "wall_seconds": 58.726700459141284,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "dev",
+      "index": 2,
+      "score": 0.0,
+      "seed": 1002,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.3354243717183122,
+        "maximum_supported_transport": 1.531706386408036
+      },
+      "gait": {
+        "loaded_seconds": 53.58000000000625,
+        "loaded_steps": [
+          1,
+          9
+        ],
+        "swing_clearance": [
+          0.01572311508841449,
+          0.0343720361116644
+        ],
+        "loaded_slip_distance": [
+          0.9496460624045485,
+          0.25874805986521443
+        ],
+        "peak_loaded_slip_speed": 1.2989607136599164
+      },
+      "simulated_seconds": 75.94000000000442,
+      "frames": 3798,
+      "wall_seconds": 61.82189479190856,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 0,
+      "score": 0.0,
+      "seed": 2000,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.3045938919203487,
+        "maximum_supported_transport": 1.5350231176558569
+      },
+      "gait": {
+        "loaded_seconds": 49.94000000001466,
+        "loaded_steps": [
+          0,
+          10
+        ],
+        "swing_clearance": [
+          0.013645503606340372,
+          0.03064400685328722
+        ],
+        "loaded_slip_distance": [
+          1.05574710537184,
+          0.29104188467973596
+        ],
+        "peak_loaded_slip_speed": 1.580691762054575
+      },
+      "simulated_seconds": 72.34000000001281,
+      "frames": 3618,
+      "wall_seconds": 61.471950583159924,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 1,
+      "score": 0.0,
+      "seed": 2001,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.3203708776208579,
+        "maximum_supported_transport": 1.5507372182538066
+      },
+      "gait": {
+        "loaded_seconds": 51.120000000012375,
+        "loaded_steps": [
+          0,
+          7
+        ],
+        "swing_clearance": [
+          0.01375842420166969,
+          0.024582683175833724
+        ],
+        "loaded_slip_distance": [
+          0.9163320214552481,
+          0.2900588051732346
+        ],
+        "peak_loaded_slip_speed": 1.5125025676817114
+      },
+      "simulated_seconds": 73.26000000001066,
+      "frames": 3664,
+      "wall_seconds": 58.74398320913315,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 2,
+      "score": 0.0,
+      "seed": 2002,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no supported transport to the required distance",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.3407905438119728,
+        "maximum_supported_transport": 1.5292084933280639
+      },
+      "gait": {
+        "loaded_seconds": 50.70000000001286,
+        "loaded_steps": [
+          0,
+          10
+        ],
+        "swing_clearance": [
+          0.014134746967950612,
+          0.03259422154586862
+        ],
+        "loaded_slip_distance": [
+          0.8968007333783782,
+          0.35813435616709743
+        ],
+        "peak_loaded_slip_speed": 0.9185208120955267
+      },
+      "simulated_seconds": 73.12000000001099,
+      "frames": 3657,
+      "wall_seconds": 58.34421775024384,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 3,
+      "score": 0.0,
+      "seed": 2003,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "no supported transport to the required distance",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 0,
+        "maximum_clearance": 0.35361536580660846,
+        "maximum_supported_transport": 1.7424095040395646
+      },
+      "gait": {
+        "loaded_seconds": 62.59999999998576,
+        "loaded_steps": [
+          0,
+          6
+        ],
+        "swing_clearance": [
+          0.014282030003195865,
+          0.020662432595957087
+        ],
+        "loaded_slip_distance": [
+          0.8814108781030211,
+          0.3224242860765957
+        ],
+        "peak_loaded_slip_speed": 0.9344969110429666
+      },
+      "simulated_seconds": 84.699999999984,
+      "frames": 4236,
+      "wall_seconds": 67.72512345900759,
+      "human_interventions": 0
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 4,
+      "score": 0.0,
+      "seed": 2004,
+      "candidate_sha256": "907564449df1ec633f8a1479d75857768480776102e5239213a19c1b02595252",
+      "failure": "Lost bilateral grasp during transport; holding current reference",
+      "program_completed": false,
+      "physical_result": {
+        "success": false,
+        "reason": "object lost robot support while airborne",
+        "grasp": true,
+        "lift": true,
+        "transport": false,
+        "released_placement": false,
+        "falls": 0,
+        "drops": 1,
+        "maximum_clearance": 0.3321876495985696,
+        "maximum_supported_transport": 1.5376707337835027
+      },
+      "gait": {
+        "loaded_seconds": 53.34000000000663,
+        "loaded_steps": [
+          0,
+          8
+        ],
+        "swing_clearance": [
+          0.011501179113741582,
+          0.03421742976250762
+        ],
+        "loaded_slip_distance": [
+          1.0235188611673167,
+          0.29993544252533383
+        ],
+        "peak_loaded_slip_speed": 1.5098575414022855
+      },
+      "simulated_seconds": 75.80000000000474,
+      "frames": 3791,
+      "wall_seconds": 51.28452974976972,
+      "human_interventions": 0
+    }
+  ],
+  "xarm_source_revision": "13d5c10a5e85d80b42e646d574f38588b867b5f3",
+  "xarm": [
+    {
+      "split": "dev",
+      "index": 0,
+      "score": 1.0,
+      "wall_seconds": 45.04010075004771,
+      "failure": null,
+      "stop_verified": true,
+      "stop_error": null,
+      "candidate_sha256": "bbbd13c8a7f4ded2eecdc9fd4f6b081c9d97c75f37a195ea6b0a8660ed50919d"
+    },
+    {
+      "split": "dev",
+      "index": 1,
+      "score": 0.0,
+      "wall_seconds": 53.58146374998614,
+      "failure": "place: measured TCP did not reach target before deadline",
+      "stop_verified": true,
+      "stop_error": null,
+      "candidate_sha256": "bbbd13c8a7f4ded2eecdc9fd4f6b081c9d97c75f37a195ea6b0a8660ed50919d"
+    },
+    {
+      "split": "heldout",
+      "index": 0,
+      "score": 1.0,
+      "wall_seconds": 46.50711854081601,
+      "failure": null,
+      "stop_verified": true,
+      "stop_error": null,
+      "candidate_sha256": "bbbd13c8a7f4ded2eecdc9fd4f6b081c9d97c75f37a195ea6b0a8660ed50919d"
+    },
+    {
+      "split": "heldout",
+      "index": 1,
+      "score": 0.0,
+      "wall_seconds": 54.58216758305207,
+      "failure": "place: measured TCP did not reach target before deadline",
+      "stop_verified": true,
+      "stop_error": null,
+      "candidate_sha256": "bbbd13c8a7f4ded2eecdc9fd4f6b081c9d97c75f37a195ea6b0a8660ed50919d"
+    }
+  ],
+  "xarm_recovery": "Initial attempt failed before launch because dimos was absent from PATH; process inventory confirmed no owned robot stack; explicit recovery recorded before retry with activated venv",
+  "dataset": {
+    "rate_hz": 50,
+    "samples": 5675,
+    "episodes": 1,
+    "scope": "executed baseline proprioception and issued29jointPDpositiontargets; noRGB, noS1student, poorwalking teacher"
+  },
+  "qualified_teacher": false,
+  "accepted_g1_candidate": null,
+  "model_calls_in_evaluations": 0,
+  "resource_limit": "Wall time measured; child CPU/GPU and research-agent token cost not fully captured",
+  "packaging_limit": "Experiments used source checkouts and unmerged owner Session via subprocess. Later origin-validation hardening detects a shadowed editable DimOS installation; original G1bundles need a normally installed pinned runtime before rerunning under the hardened validator."
+}

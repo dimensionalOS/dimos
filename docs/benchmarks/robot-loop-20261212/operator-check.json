@@ -1,0 +1,54 @@
+{
+  "desktop-estop-status.log": {
+    "control_state": "fault",
+    "armed": false,
+    "reference_mode": "hold",
+    "fault_reason": "Operator stop; restart stack",
+    "command_velocity": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "root_receipt_age_ms": 32617.98191582784,
+    "inference_ms": 2.4429168552160263,
+    "pelvis_position": [
+      0.12200898811707446,
+      -0.004649654059401237,
+      0.7490251084328532
+    ]
+  },
+  "live-final-status.log": {
+    "control_state": "control",
+    "armed": true,
+    "reference_mode": "hold",
+    "fault_reason": null,
+    "command_velocity": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "root_receipt_age_ms": 15.775749925523996,
+    "inference_ms": 1.1572078801691532,
+    "pelvis_position": [
+      0.00677892749586749,
+      -0.0029787736327219483,
+      0.7675839955066546
+    ]
+  },
+  "ui_inputs": {
+    "desktop_arm": true,
+    "w_hold_seconds": 0.7,
+    "observed_command_m_s": 0.2,
+    "measured_displacement_m": 0.11,
+    "release_observed_zero_command": true,
+    "stop_motion_observed_hold": true,
+    "recording_started_and_saved": true,
+    "estop_acknowledged_backends": 3,
+    "headset_tested": false,
+    "hardware_tested": false,
+    "gripper_motion_tested_this_ui_pass": false,
+    "desktop_activation_tested": false,
+    "activation_note": "Existing simulation auto-arm configuration; actual Desktop input arming exercised."
+  },
+  "scope": "Manual native Chrome input through Spatial Desktop; backend RPC status observed separately; not a new simulator grading criterion."
+}

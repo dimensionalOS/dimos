@@ -1,0 +1,623 @@
+{
+  "method": "Post-hoc 50 Hz PD demand from actual issued targets/gains and recorded q/dq; limits from exact saved plant; not substep actual applied torque or a new frozen grading criterion",
+  "trials": [
+    {
+      "candidate": "old seed20 baseline",
+      "samples": 5675,
+      "peak_demand_ratio": 1.6534375802814987,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3623026443379305,
+        "approach": 0.604443592172016,
+        "reach": 0.5905206271407502,
+        "lower": 0.835010743939036,
+        "close": 1.1039625784428961,
+        "lift": 0.5171668296741123,
+        "carry": 1.6534375802814987,
+        "place": 0.6331446055359145,
+        "release": 0.25168886164941784,
+        "retract": 0.3096853635829106,
+        "settle": 0.29024356830089265
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.6534375802814987,
+          "samples_above_limit": 54,
+          "fraction_above_limit": 0.009515418502202643
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.3550247144082783,
+          "samples_above_limit": 38,
+          "fraction_above_limit": 0.006696035242290749
+        }
+      ]
+    },
+    {
+      "candidate": 1,
+      "split": "dev",
+      "index": 0,
+      "seed": 1000,
+      "samples": 821,
+      "peak_demand_ratio": 0.9862953483579454,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3638464652271166,
+        "approach": 0.6042835210381794,
+        "reach": 0.731919055296492,
+        "lower": 0.9862953483579454
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 1,
+      "split": "dev",
+      "index": 1,
+      "seed": 1001,
+      "samples": 821,
+      "peak_demand_ratio": 0.9822614174953472,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3619082485582287,
+        "approach": 0.6028736254241172,
+        "reach": 0.8426267806722069,
+        "lower": 0.9822614174953472
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 1,
+      "split": "dev",
+      "index": 2,
+      "seed": 1002,
+      "samples": 821,
+      "peak_demand_ratio": 0.9679382456698047,
+      "peak_joint": "right_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36203356556640215,
+        "approach": 0.6071379800191679,
+        "reach": 0.9679382456698047,
+        "lower": 0.37739982266279914
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 2,
+      "split": "dev",
+      "index": 0,
+      "seed": 1000,
+      "samples": 821,
+      "peak_demand_ratio": 0.9862953483579454,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3638464652271166,
+        "approach": 0.6042835210381794,
+        "reach": 0.731919055296492,
+        "lower": 0.9862953483579454
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 2,
+      "split": "dev",
+      "index": 1,
+      "seed": 1001,
+      "samples": 821,
+      "peak_demand_ratio": 0.9822614174953472,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3619082485582287,
+        "approach": 0.6028736254241172,
+        "reach": 0.8426267806722069,
+        "lower": 0.9822614174953472
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 2,
+      "split": "dev",
+      "index": 2,
+      "seed": 1002,
+      "samples": 821,
+      "peak_demand_ratio": 0.9679382456698047,
+      "peak_joint": "right_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36203356556640215,
+        "approach": 0.6071379800191679,
+        "reach": 0.9679382456698047,
+        "lower": 0.37739982266279914
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 3,
+      "split": "dev",
+      "index": 0,
+      "seed": 1000,
+      "samples": 821,
+      "peak_demand_ratio": 0.9862953483579454,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3638464652271166,
+        "approach": 0.6042835210381794,
+        "reach": 0.731919055296492,
+        "lower": 0.9862953483579454
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 3,
+      "split": "dev",
+      "index": 1,
+      "seed": 1001,
+      "samples": 821,
+      "peak_demand_ratio": 0.9822614174953472,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3619082485582287,
+        "approach": 0.6028736254241172,
+        "reach": 0.8426267806722069,
+        "lower": 0.9822614174953472
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 3,
+      "split": "dev",
+      "index": 2,
+      "seed": 1002,
+      "samples": 821,
+      "peak_demand_ratio": 0.9679382456698047,
+      "peak_joint": "right_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36203356556640215,
+        "approach": 0.6071379800191679,
+        "reach": 0.9679382456698047,
+        "lower": 0.37739982266279914
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 4,
+      "split": "dev",
+      "index": 0,
+      "seed": 1000,
+      "samples": 1257,
+      "peak_demand_ratio": 0.9862953483579454,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3638464652271166,
+        "approach": 0.6042835210381794,
+        "reach": 0.731919055296492,
+        "lower": 0.9862953483579454,
+        "close": 0.272418207584866,
+        "lift": 0.489267099887969
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 4,
+      "split": "dev",
+      "index": 1,
+      "seed": 1001,
+      "samples": 1257,
+      "peak_demand_ratio": 0.9822614174953472,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3619082485582287,
+        "approach": 0.6028736254241172,
+        "reach": 0.8426267806722069,
+        "lower": 0.9822614174953472,
+        "close": 0.2645092885436073,
+        "lift": 0.4697269745406759
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 4,
+      "split": "dev",
+      "index": 2,
+      "seed": 1002,
+      "samples": 1257,
+      "peak_demand_ratio": 0.9679382456698047,
+      "peak_joint": "right_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36203356556640215,
+        "approach": 0.6071379800191679,
+        "reach": 0.9679382456698047,
+        "lower": 0.37739982266279914,
+        "close": 0.2740253295817291,
+        "lift": 0.4813900061395452
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 5,
+      "split": "dev",
+      "index": 0,
+      "seed": 1000,
+      "samples": 1322,
+      "peak_demand_ratio": 0.9862953483579454,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3638464652271166,
+        "approach": 0.6042835210381794,
+        "reach": 0.731919055296492,
+        "lower": 0.9862953483579454,
+        "close": 0.26836375513857197,
+        "lift": 0.43816501070781955
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 5,
+      "split": "dev",
+      "index": 1,
+      "seed": 1001,
+      "samples": 1322,
+      "peak_demand_ratio": 0.9822614174953472,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3619082485582287,
+        "approach": 0.6028736254241172,
+        "reach": 0.8426267806722069,
+        "lower": 0.9822614174953472,
+        "close": 0.2646873364990227,
+        "lift": 0.42224057572015283
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 5,
+      "split": "dev",
+      "index": 2,
+      "seed": 1002,
+      "samples": 1322,
+      "peak_demand_ratio": 0.9679382456698047,
+      "peak_joint": "right_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36203356556640215,
+        "approach": 0.6071379800191679,
+        "reach": 0.9679382456698047,
+        "lower": 0.37739982266279914,
+        "close": 0.2660597963485084,
+        "lift": 0.4469411495880015
+      },
+      "joints_exceeding_limit": []
+    },
+    {
+      "candidate": 6,
+      "split": "dev",
+      "index": 0,
+      "seed": 1000,
+      "samples": 3619,
+      "peak_demand_ratio": 1.175332516460283,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3638464652271166,
+        "approach": 0.6042835210381794,
+        "reach": 0.731919055296492,
+        "lower": 0.9862953483579454,
+        "close": 0.272418207584866,
+        "lift": 0.4720062377085786,
+        "carry": 1.175332516460283
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.175332516460283,
+          "samples_above_limit": 23,
+          "fraction_above_limit": 0.0063553467808786955
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.076518182069738,
+          "samples_above_limit": 5,
+          "fraction_above_limit": 0.0013815971262779773
+        }
+      ]
+    },
+    {
+      "candidate": 6,
+      "split": "dev",
+      "index": 1,
+      "seed": 1001,
+      "samples": 3574,
+      "peak_demand_ratio": 1.2020570680931693,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3619082485582287,
+        "approach": 0.6028736254241172,
+        "reach": 0.8426267806722069,
+        "lower": 0.9822614174953472,
+        "close": 0.2645092885436073,
+        "lift": 0.465433189448638,
+        "carry": 1.2020570680931693
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.2020570680931693,
+          "samples_above_limit": 24,
+          "fraction_above_limit": 0.006715165081141578
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.1205089811588627,
+          "samples_above_limit": 8,
+          "fraction_above_limit": 0.002238388360380526
+        }
+      ]
+    },
+    {
+      "candidate": 6,
+      "split": "dev",
+      "index": 2,
+      "seed": 1002,
+      "samples": 3748,
+      "peak_demand_ratio": 1.212616274081161,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36203356556640215,
+        "approach": 0.6071379800191679,
+        "reach": 0.9679382456698047,
+        "lower": 0.37739982266279914,
+        "close": 0.2740253295817291,
+        "lift": 0.4795277721294981,
+        "carry": 1.212616274081161
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.212616274081161,
+          "samples_above_limit": 22,
+          "fraction_above_limit": 0.005869797225186766
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.1093902819054173,
+          "samples_above_limit": 6,
+          "fraction_above_limit": 0.0016008537886872999
+        }
+      ]
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 0,
+      "seed": 2000,
+      "samples": 3568,
+      "peak_demand_ratio": 1.225811961356984,
+      "peak_joint": "right_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36310536667427296,
+        "approach": 0.6032215995099386,
+        "reach": 0.9538218825922962,
+        "lower": 0.5428136872380916,
+        "close": 0.2760332043128602,
+        "lift": 0.47334118384763846,
+        "carry": 1.225811961356984
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.1513391952037024,
+          "samples_above_limit": 15,
+          "fraction_above_limit": 0.004204035874439462
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.225811961356984,
+          "samples_above_limit": 8,
+          "fraction_above_limit": 0.002242152466367713
+        }
+      ]
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 1,
+      "seed": 2001,
+      "samples": 3614,
+      "peak_demand_ratio": 1.3127140626746587,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.3622465843574294,
+        "approach": 0.6000795089039279,
+        "reach": 0.58973762909975,
+        "lower": 0.584589244594552,
+        "close": 0.5294747260012508,
+        "lift": 1.1757352489710955,
+        "carry": 1.3127140626746587
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.3127140626746587,
+          "samples_above_limit": 25,
+          "fraction_above_limit": 0.00691754288876591
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.1757352489710955,
+          "samples_above_limit": 16,
+          "fraction_above_limit": 0.004427227448810182
+        }
+      ]
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 2,
+      "seed": 2002,
+      "samples": 3607,
+      "peak_demand_ratio": 1.1792553377639194,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36291693859696056,
+        "approach": 0.604575125392784,
+        "reach": 0.9315961943537345,
+        "lower": 0.38338622547927087,
+        "close": 0.27161360753663166,
+        "lift": 0.4726084183007232,
+        "carry": 1.1792553377639194
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.1792553377639194,
+          "samples_above_limit": 15,
+          "fraction_above_limit": 0.004158580537843083
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.0800339339233702,
+          "samples_above_limit": 12,
+          "fraction_above_limit": 0.0033268644302744664
+        }
+      ]
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 3,
+      "seed": 2003,
+      "samples": 4186,
+      "peak_demand_ratio": 1.314966237217424,
+      "peak_joint": "right_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36456453268412936,
+        "approach": 0.6020021756171706,
+        "reach": 0.5907155933552828,
+        "lower": 0.8624958574411098,
+        "close": 1.0636830242132262,
+        "lift": 0.5265994985025081,
+        "carry": 1.314966237217424
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.2095773973966935,
+          "samples_above_limit": 18,
+          "fraction_above_limit": 0.004300047778308648
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.314966237217424,
+          "samples_above_limit": 26,
+          "fraction_above_limit": 0.006211180124223602
+        }
+      ]
+    },
+    {
+      "candidate": 6,
+      "split": "heldout",
+      "index": 4,
+      "seed": 2004,
+      "samples": 3741,
+      "peak_demand_ratio": 1.2970238311579843,
+      "peak_joint": "left_ankle_pitch_joint",
+      "phase_peaks": {
+        "raise": 0.36215622265338976,
+        "approach": 0.6084059495986254,
+        "reach": 0.931216522817402,
+        "lower": 0.37258858480098994,
+        "close": 0.26084763647763576,
+        "lift": 0.4664892191115291,
+        "carry": 1.2970238311579843
+      },
+      "joints_exceeding_limit": [
+        {
+          "name": "left_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.2970238311579843,
+          "samples_above_limit": 29,
+          "fraction_above_limit": 0.007751937984496124
+        },
+        {
+          "name": "right_ankle_pitch_joint",
+          "limits_nm": [
+            -35.0,
+            35.0
+          ],
+          "peak_ratio": 1.1985928026098442,
+          "samples_above_limit": 8,
+          "fraction_above_limit": 0.0021384656508954825
+        }
+      ]
+    }
+  ],
+  "full_evidence": {
+    "relative_to_state_directory": "pd-demand.json",
+    "sha256": "7723bba29271cb2bda34bf6e51f4065c66a3798be740de1d8b44277cbf2b3d3c",
+    "summary": "All trial peaks and all joints exceeding their limits are retained here; full per-joint measurements are in local evidence."
+  }
+}

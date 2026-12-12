@@ -1,0 +1,51 @@
+{
+  "name": "improvement-06",
+  "hypothesis": "Two lowering corrections establish bilateral grasp but the lift remains supported; increase the bounded object lift from17cm to25cm without changing physics or success gates.",
+  "variant": "global_mocap",
+  "grasp_x": 0.14,
+  "half_width": 0.143,
+  "grasp_height": 0.29,
+  "pitch": 45,
+  "clear_height": 1.1,
+  "clear_x_shift": -0.18,
+  "torso_shift": [
+    -0.12,
+    0,
+    0
+  ],
+  "torso_pitch": 0,
+  "lift_shift": [
+    0.03,
+    0,
+    0.12
+  ],
+  "feedback_gain": 0.7,
+  "max_corrections": 2,
+  "settle_seconds": 0.5,
+  "close_seconds": 2.0,
+  "release_seconds": 2.0,
+  "max_offset": 0.1,
+  "max_angle_offset": 0.2,
+  "persistent_feedback": true,
+  "feedback_stages": [
+    "lower"
+  ],
+  "correction_seconds": 1.0,
+  "object_pitch_lift": 25,
+  "object_lift_z": 0.25,
+  "transport": {
+    "placement_wrist_offsets": [
+      [
+        -0.10488478682001301,
+        -0.14352881145066254,
+        0.2996716353316081
+      ],
+      [
+        0.18214320629596847,
+        -0.1722155496335982,
+        0.3168696792748059
+      ]
+    ]
+  },
+  "feedback": {}
+}
