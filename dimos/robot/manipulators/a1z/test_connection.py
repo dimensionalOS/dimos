@@ -23,9 +23,12 @@ touches a CAN bus.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+import math
 from pathlib import Path
+import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -196,9 +199,13 @@ class Rig:
     def move(self, **positions: float) -> None:
         """Send targets in rad (m for the gripper) on ``position_command``, e.g. ``move(arm_joint1=0.2)``."""
         names = [f"arm/{joint}" for joint in positions]
-        self.ports["position_command"].publish(
-            JointState(name=names, position=list(positions.values()))
-        )
+        msg = JointState(name=names, position=list(positions.values()))
+        # Send the target at the latest sample's time, even if the reader thread was delayed.
+        assert math.isfinite(self.module._measured_at)
+        clock = Mock(wraps=time)
+        clock.monotonic.return_value = self.module._measured_at
+        with patch.object(connection, "time", clock):
+            self.ports["position_command"].publish(msg)
 
     def readings(self) -> list[JointState]:
         return list(self.ports["joint_state"].sent)
