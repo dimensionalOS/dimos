@@ -20,6 +20,7 @@ driven against the FOPDT sim plant -> benchmark records odom -> completion fires
 from __future__ import annotations
 
 from itertools import count
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -279,6 +280,19 @@ def test_battery_registry_selects_fullpose_paths():
     assert max(p.position.y for p in crab.poses) > 1.0
     # "all" = tangent-heading battery + full-pose battery.
     assert set(BATTERIES["all"]()) == set(path_set()) | set(fullpose)
+
+
+@pytest.mark.parametrize("start", [_pose(), _pose(0.01, 0.01, 0.2)])
+def test_square_scores_the_arrival_heading_at_the_shared_endpoint(start):
+    from dimos.control.benchmarking.scoring import ExecutedTrajectory, TrajectoryTick, score_run
+
+    path = shift_path_to_start_at_pose(path_set()["square"], start)
+    executed = ExecutedTrajectory(
+        ticks=[TrajectoryTick(i * 0.1, pose, Twist(), Twist()) for i, pose in enumerate(path.poses)]
+    )
+    assert score_run(path, executed).heading_err_max == pytest.approx(0.0)
+    executed.ticks[-1].pose = path.poses[0]
+    assert score_run(path, executed).heading_err_max == pytest.approx(math.pi / 2)
 
 
 def test_anchor_shifts_path_to_pose():
