@@ -274,8 +274,8 @@ class EvalRunner(Configurable):
         return path
 
     def _write_artifacts(self, results: list[EvalResult]) -> None:
-        lines = [json.dumps(asdict(r)) for r in results]
-        (self.run_dir / "results.jsonl").write_text("\n".join(lines) + "\n")
+        lines = (json.dumps(asdict(r)) + "\n" for r in results)
+        (self.run_dir / "results.jsonl").write_text("".join(lines))
         summary: dict[str, Any] = asdict(summarize(results))
         summary["manifest"] = "manifest.json"
         (self.run_dir / "summary.json").write_text(json.dumps(summary, indent=2))
