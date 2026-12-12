@@ -300,6 +300,20 @@ def test_a_video_camera_makes_a_timelapse(tmp_path: Path, format: str) -> None:
     assert meta["speed"] == 1.0
 
 
+@pytest.mark.parametrize(("format", "alias"), [("h264", "H264"), ("h265", "hevc")])
+def test_preview_keeps_reference_frames_across_aliases(format: str, alias: str) -> None:
+    packets = video_frames(8, format)
+    for _, packet, _ in packets[1::2]:
+        packet.format = alias
+    _, pictures = preview._camera(store(front_camera=packets))
+    assert [p.ts for p in pictures] == [ts for ts, _, _ in packets]
+
+
+def test_go2_hevc_matches_h265_in_rerun() -> None:
+    packet = video_frames(1, "h265")[0][1]
+    assert Go2CompressedVideo(packet.data, "hevc", "front").to_rerun() == packet.to_rerun()
+
+
 def test_a_go2_h264_camera_is_decoded_too() -> None:
     """The Go2's DDS front camera has its own CompressedVideo (no timestamp of its own)."""
     packets = [

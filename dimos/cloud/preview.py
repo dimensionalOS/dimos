@@ -109,16 +109,14 @@ def _decoded(packets: Iterator[Observation[Any]]) -> Iterator[Observation[Image]
     ended: list[None] = [None]  # drains what the decoder still holds
     for obs in itertools.chain(packets, ended):
         packet = None if obs is None else obs.data
-        if context is not None and (packet is None or packet.format != codec):
+        name = VIDEO_DECODERS.get(packet.format.lower()) if packet is not None else None
+        if context is not None and name != codec:
             yield from _pictures(context, None, sent)
             context = None
-        if obs is None or packet is None:
+        if obs is None or packet is None or name is None:
             continue
         if context is None:
-            name = VIDEO_DECODERS.get(packet.format.lower())
-            if name is None:
-                continue
-            codec, context = packet.format, av.CodecContext.create(name, "r")
+            codec, context = name, av.CodecContext.create(name, "r")
             if name == "libdav1d":  # else dav1d holds each frame back several packets
                 context.options = {"max_frame_delay": "1"}
         encoded = av.Packet(packet.data.tobytes())
