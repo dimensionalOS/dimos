@@ -124,6 +124,23 @@ def test_server_url_is_configured_else_the_blueprints_server_else_none() -> None
         client.stop()
 
 
+def test_agent_refetches_tools_from_the_restarted_server() -> None:
+    client = Agent()
+    session = _mock_session(_mock_payload)
+    client._http_client = session
+    try:
+        with patch.object(client, "_rebuild_agent"):
+            for port in (9992, 9993):
+                url = f"http://127.0.0.1:{port}/mcp"
+                server = MagicMock()
+                server.mcp_url.return_value = url
+                client.set_module_ref("_mcp_server", server)
+                client.on_system_modules_ready([])
+                assert session.post.call_args.args[0] == url
+    finally:
+        client.stop()
+
+
 def test_agent_without_an_mcp_server_runs_with_no_tools() -> None:
     client = Agent(model="gpt-4o")
     client._thread = MagicMock()
