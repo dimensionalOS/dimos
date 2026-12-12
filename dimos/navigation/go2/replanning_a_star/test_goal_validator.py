@@ -15,6 +15,7 @@
 import numpy as np
 import pytest
 
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.navigation.go2.replanning_a_star.goal_validator import find_safe_goal
@@ -51,3 +52,43 @@ def test_find_safe_goal(costmap, input_pos, expected_pos) -> None:
     )
 
     assert safe_goal == Vector3(expected_pos[0], expected_pos[1], 0.0)
+
+
+@pytest.mark.parametrize("algorithm", ["bfs", "bfs_contiguous"])
+@pytest.mark.parametrize(
+    "goal,radius,expected",
+    [
+        ((0.75, 0.25, 0.0), 0.25, None),
+        ((0.4375, 0.4375, 0.3), 0.125, Vector3(0.5, 0.5, 0.0)),
+    ],
+)
+def test_safe_goal_stays_within_radius_of_request(
+    algorithm: str, goal: tuple[float, float, float], radius: float, expected: Vector3 | None
+) -> None:
+    cells = np.full((4, 4), 100, dtype=np.int8)
+    cells[2, 1:3] = 0
+
+    result = find_safe_goal(
+        OccupancyGrid(cells, resolution=0.25),
+        goal,
+        algorithm=algorithm,
+        min_clearance=0.0,
+        max_search_distance=radius,
+        connectivity_check_radius=0,
+    )
+
+    assert result == expected
+
+
+@pytest.mark.parametrize("algorithm", ["bfs", "bfs_contiguous"])
+@pytest.mark.parametrize("y", [0.4, 2.0])
+def test_zero_radius_requires_exact_goal(algorithm: str, y: float) -> None:
+    grid = OccupancyGrid(
+        np.zeros((24, 24), dtype=np.int8), resolution=0.1, origin=Pose(0.1, 0.1, 0.0)
+    )
+
+    exact = find_safe_goal(grid, (0.4, y), algorithm=algorithm, max_search_distance=0.0)
+    nearby = find_safe_goal(grid, (0.41, y), algorithm=algorithm, max_search_distance=0.0)
+
+    assert exact == Vector3(0.4, y, 0.0)
+    assert nearby is None
