@@ -21,12 +21,18 @@ from dimos.perception.detection.type.detection2d.point import Detection2DPoint
 
 
 def test_name_and_score_survive_the_wire() -> None:
-    image = Image(data=np.zeros((48, 64, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=12.5)
+    image = Image(
+        data=np.zeros((48, 64, 3), dtype=np.uint8),
+        format=ImageFormat.RGB,
+        ts=12.5,
+        frame_id="left/camera_optical",
+    )
     point = Detection2DPoint(x=20.0, y=30.0, name="door handle", ts=12.5, image=image)
     message = ImageDetections2D(image=image, detections=[point]).to_ros_detection2d_array()
 
     decoded = Detection2DArray.lcm_decode(message.lcm_encode())
 
+    assert decoded.detections[0].header.frame_id == image.frame_id
     assert decoded.to_json() == [
         {"label": "door handle", "score": 1.0, "bbox": {"cx": 20.0, "cy": 30.0, "w": 0.0, "h": 0.0}}
     ]

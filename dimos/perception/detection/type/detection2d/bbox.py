@@ -128,7 +128,7 @@ class Detection2DBBox(Detection2D):
         self.draw_on(img, scale=scale)
         from dimos.msgs.sensor_msgs.Image import Image
 
-        return Image.from_opencv(img, ts=self.ts)
+        return Image.from_opencv(img, frame_id=self.image.frame_id, ts=self.ts)
 
     # return focused image, only on the bbox
     def cropped_image(self, padding: int = 20) -> Image:
@@ -275,7 +275,7 @@ class Detection2DBBox(Detection2D):
         return ROSDetection2D(
             # Without the length the encoder writes no results.
             results_length=1,
-            header=Header(self.ts, "camera_link"),
+            header=Header(self.ts, self.image.frame_id or "camera_link"),
             bbox=self.to_ros_bbox(),
             results=[
                 ObjectHypothesisWithPose(
