@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
 
-from dimos_lcm.nav_msgs import Odometry as LCMOdometry
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -28,6 +27,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
+from dimos.msgs.raw.nav_msgs.Odometry import Odometry as LCMOdometry
 from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:

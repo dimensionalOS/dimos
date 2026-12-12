@@ -117,7 +117,6 @@ class MentionAutocomplete extends CombinedAutocompleteProvider {
  * to a disposable ChatInput. Moved from dimcode input.ts.
  */
 export class PromptEditor extends Editor {
-  private readonly commands: readonly string[];
   private readonly streams: () => readonly StreamRef[];
   private readonly credential = new ChatInput();
   secret = false;
@@ -125,14 +124,13 @@ export class PromptEditor extends Editor {
 
   constructor(tui: TUI, commands: readonly string[], cwd: string, streams: () => readonly StreamRef[] = () => []) {
     super(tui, { selectList: getSelectListTheme(), borderColor: accent }, { paddingX: 1 });
-    this.commands = commands;
     this.streams = streams;
-    this.setWorkspace(cwd);
+    this.setCompletions(cwd, commands);
   }
 
-  /** File completion follows the attached conversation's directory. */
-  setWorkspace(cwd: string): void {
-    this.setAutocompleteProvider(new MentionAutocomplete(this.commands, cwd, this.streams));
+  /** Completion follows the attached conversation's directory and the gateway's current skills. */
+  setCompletions(cwd: string, commands: readonly string[]): void {
+    this.setAutocompleteProvider(new MentionAutocomplete(commands, cwd, this.streams));
   }
 
   getValue(): string {

@@ -22,7 +22,7 @@ import numpy as np
 import pinocchio
 import pytest
 
-from dimos.robot.manipulators.damiao.arm import PhysicalModel
+from dimos.control.mit.arm import PhysicalModel
 from dimos.robot.manipulators.makermods_metal.config import METAL
 
 
