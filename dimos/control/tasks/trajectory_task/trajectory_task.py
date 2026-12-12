@@ -284,6 +284,13 @@ class JointTrajectoryTask(BaseControlTask):
         all_complete = bool(self._motions)
         self._last_elapsed = 0.0  # Match get_status over the runs active on this tick.
         for joint_name, (run, index) in list(self._motions.items()):
+            if run.start_time is None:
+                run.start_time = state.t_now
+                if run.trajectory is self._trajectory:
+                    self._start_time = state.t_now
+                    self._pending_start = False
+            elapsed = max(0.0, state.t_now - run.start_time)
+            self._last_elapsed = max(self._last_elapsed, elapsed)
             deadline = self._stream_deadlines.get(joint_name)
             if deadline is not None and state.t_now >= deadline:
                 # Hold the current reading, never the old jog's future target.
@@ -293,13 +300,6 @@ class JointTrajectoryTask(BaseControlTask):
                 del self._motions[joint_name]
                 del self._stream_deadlines[joint_name]
                 continue
-            if run.start_time is None:
-                run.start_time = state.t_now
-                if run.trajectory is self._trajectory:
-                    self._start_time = state.t_now
-                    self._pending_start = False
-            elapsed = max(0.0, state.t_now - run.start_time)
-            self._last_elapsed = max(self._last_elapsed, elapsed)
             desired = run.trajectory.sample(elapsed)[0][index]
             current = self._commanded_positions.get(joint_name)
             if current is None:

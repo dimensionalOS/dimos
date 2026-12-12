@@ -54,6 +54,7 @@ def test_guarded_jog_holds_measured_position_on_expiry_or_stop(
     assert stopped.positions == [0.1]
     assert not task.is_active()
     assert task.compute(state(2.0)) is None
+    assert task.get_status(2.0).time_elapsed == pytest.approx(0.1 if explicit_stop else 0.3)
 
 
 def test_guarded_stop_does_not_cancel_an_ordinary_position_goal(task: JointTrajectoryTask) -> None:
