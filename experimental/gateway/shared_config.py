@@ -18,16 +18,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import functools
-import json
-import os
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from dimos.utils.logging_config import setup_logger
-
-logger = setup_logger()
+from dimos.utils import desktop_settings
 
 
 @dataclass(frozen=True)
@@ -41,40 +35,15 @@ class SharedConfig:
     topics_enabled: bool | None
 
 
-def _app_env() -> dict[str, Any]:
-    """`DIMOS_APP` as JSON; an unusable one is warned about and ignored, since every field has a fallback."""
-    text = os.environ.get("DIMOS_APP")
-    if not text:
-        return {}
-    try:
-        loaded = json.loads(text)
-    except ValueError as error:
-        logger.warning("DIMOS_APP is not JSON, so it is ignored", error=str(error))
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _config_yaml(home: Path) -> dict[str, Any]:
-    try:
-        loaded = yaml.safe_load((home / "config.yaml").read_text()) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
 @functools.cache
 def shared_config() -> SharedConfig:
     """Read on first use and kept: Desktop restarts the gateway when any of these change."""
-    app = _app_env()
-    home = Path(app["home"]) if app.get("home") else Path.home() / ".dimos"
-    on_disk = _config_yaml(home)
+    app = desktop_settings.app_env()
+    home = desktop_settings.home(app)
+    on_disk = desktop_settings.config_yaml(home)
 
     def pick(field: str | None, section: str, key: str) -> Any:
-        """`DIMOS_APP`'s field, else config.yaml's; None when neither has it (empty counts as unset)."""
-        if field and app.get(field) not in (None, ""):
-            return app[field]
-        value = (on_disk.get(section) or {}).get(key)
-        return None if value == "" else value
+        return desktop_settings.setting(app, on_disk, field, section, key)
 
     return SharedConfig(
         home=home,

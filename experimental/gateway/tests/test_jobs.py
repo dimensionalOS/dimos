@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import base64
 from collections.abc import Callable
 from pathlib import Path
 import subprocess
@@ -390,6 +391,44 @@ def test_a_module_answers_with_its_methods_and_config(
         "class": "x.f.<locals>.Cam",
     }
     assert client.get("/catalog/modules/Cam").status_code == 404
+
+
+def test_only_a_hardware_module_serves_its_usd_and_files(
+    client: TestClient, scanned: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    job = client.post("/catalog/scan/blueprints/good").json()["job"]
+    until(lambda: client.get(f"/jobs/{job}").json()["done"])
+
+    async def fake(args: list[str], stdin: Any = None) -> Any:
+        if args[0] == "base_usd":
+            return {"usd": "#usda 1.0", "filesDir": "files"}
+        return {
+            "files": {
+                path: base64.b64encode(b"v 0 0 0").decode() if path == "files/hull.obj" else None
+                for path in args[2:]
+            }
+        }
+
+    monkeypatch.setattr(scanned, "introspected", fake)
+    assert client.get("/catalog/modules/cam/base_usd").status_code == 404
+    assert client.get("/catalog/modules/cam/hardware_files/files/hull.obj").status_code == 404
+    cache = scanned.scanner.cache()
+    assert cache is not None
+    cache["modules"]["x.Cam"]["traits"] = ["tf", "hardware"]
+    assert client.get("/catalog/modules/cam/base_usd").json() == {
+        "usd": "#usda 1.0",
+        "filesDir": "files",
+    }
+    assert client.get("/catalog/modules/cam/hardware_files/files/hull.obj").content == b"v 0 0 0"
+    assert client.get("/catalog/modules/cam/hardware_files/files/other.obj").status_code == 404
+    both = client.get(
+        "/catalog/modules/cam/hardware_files",
+        params={"path": ["files/hull.obj", "files/other.obj"]},
+    ).json()
+    assert both == {
+        "files": {"files/hull.obj": base64.b64encode(b"v 0 0 0").decode(), "files/other.obj": None}
+    }
 
 
 def test_only_the_latest_finished_job_of_each_kind_is_kept() -> None:

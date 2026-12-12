@@ -15,14 +15,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from http import HTTPStatus
 import json
+import mimetypes
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
-from experimental.gateway import catalog, constants, introspect, launches, responses
+from experimental.gateway import catalog, composition, constants, introspect, launches, responses
 from experimental.gateway.names import check_name
 from experimental.gateway.state import ApiError, GatewayState, State
 
@@ -161,14 +163,36 @@ async def blueprints(state: GatewayState, fields: str | None = None) -> dict[str
 @router.get(
     "/blueprints/{name}", response_model=responses.BlueprintDetail, openapi_extra={"x-slow": True}
 )
-async def blueprint(state: GatewayState, name: str, fields: str | None = None) -> dict[str, Any]:
+async def blueprint(
+    state: GatewayState,
+    name: str,
+    fields: str | None = None,
+    format: Literal["yaml", "json"] = "yaml",
+) -> dict[str, Any]:
+    """`composition_yaml`: the blueprint as its code wrote it, a repeated part written once; `?format=json`: `composition`."""
     found = await find_blueprint(state, name)
     wanted = {field.strip().split(".")[0] for field in fields.split(",")} if fields else None
-    if wanted is None or wanted & {"file", "line", "modules", "checkout", "checkoutError"}:
+    if wanted is None or wanted & {
+        "file",
+        "line",
+        "modules",
+        "composition",
+        "composition_yaml",
+        "checkout",
+        "checkoutError",
+    }:
         found.update(
             await from_run_checkout(state, ["blueprint", name], await has_locally(state, name))
         )
         found.pop("config", None)
+        tree = found.pop("composition", None)
+        if tree is not None:
+            # its choices are in the tree, where they're written; the catalog list keeps the labelled ones
+            found.pop("choices", None)
+            if format == "json":
+                found["composition"] = tree
+            else:
+                found["composition_yaml"] = await asyncio.to_thread(composition.to_yaml, tree)
     return picked(found, fields)
 
 
@@ -278,7 +302,56 @@ async def modules(state: GatewayState, fields: str | None = None) -> dict[str, A
 async def module(state: GatewayState, name: str) -> dict[str, Any]:
     found = await importable_module(state, name)
     detail = await state.introspected(["module", found["class"]])
-    return {**found, **{key: detail[key] for key in ("rpcs", "file", "line")}}
+    return {
+        **found,
+        **{key: detail[key] for key in ("rpcs", "file", "line", "build") if key in detail},
+    }
+
+
+async def hardware_module(state: State, name: str) -> dict[str, Any]:
+    found = await importable_module(state, name)
+    if "hardware" not in found.get("traits", []):
+        raise ApiError(404, f"{name} is not a hardware module")
+    return found
+
+
+@router.get(
+    "/modules/{name}/base_usd", response_model=responses.BaseUsd, openapi_extra={"x-slow": True}
+)
+async def module_base_usd(state: GatewayState, name: str) -> Any:
+    found = await hardware_module(state, name)
+    return await state.introspected(["base_usd", found["class"]])
+
+
+@router.get(
+    "/modules/{name}/hardware_files",
+    response_model=responses.HardwareFiles,
+    openapi_extra={"x-slow": True},
+)
+async def module_hardware_files(
+    state: GatewayState, name: str, path: Annotated[list[str], Query()]
+) -> Any:
+    """Several files base_usd names, base64, from one introspection; null for a name it doesn't have."""
+    found = await hardware_module(state, name)
+    return await state.introspected(["hardware_files", found["class"], *path])
+
+
+@router.get(
+    "/modules/{name}/hardware_files/{path:path}",
+    response_class=Response,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+    openapi_extra={"x-slow": True},
+)
+async def module_hardware_file(state: GatewayState, name: str, path: str) -> Response:
+    """A file base_usd names, by that name; 404 for any other."""
+    found = await hardware_module(state, name)
+    data = (await state.introspected(["hardware_files", found["class"], path]))["files"][path]
+    if data is None:
+        raise ApiError(404, f"{name}'s USD names no file {path}")
+    return Response(
+        base64.b64decode(data),
+        media_type=mimetypes.guess_type(path)[0] or "application/octet-stream",
+    )
 
 
 @router.get(

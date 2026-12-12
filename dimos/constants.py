@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 
 from dimos import DIMOS_PROJECT_ROOT as DIMOS_PROJECT_ROOT, IS_CHECKOUT as IS_CHECKOUT
+from dimos.utils import desktop_settings
 
 try:
     # Not a dependency, just the best way to get config path if available.
@@ -54,7 +55,7 @@ HARNESS_STATE_DIR = STATE_DIR / "harness"
 WRITE_ROOT = DIMOS_PROJECT_ROOT if IS_CHECKOUT else STATE_DIR
 
 LOG_DIR = WRITE_ROOT / "logs"
-RECORDINGS_DIR = WRITE_ROOT / "recordings"
+RECORDINGS_DIR = desktop_settings.recordings_dir(WRITE_ROOT / "recordings")
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
