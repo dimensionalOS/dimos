@@ -41,6 +41,7 @@ from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
@@ -372,6 +373,27 @@ def _listening(module: HardwareModule) -> tuple[list[TFMessage], list[TFMessage]
     tf = _Wire()
     module.set_transport("tf", tf)
     return on_static, tf.sent
+
+
+def test_dynamic_tf_poses_joints_from_a_bidirectional_port() -> None:
+    from dimos.core.stream import IO
+
+    class DuplexArm(Arm):
+        joint_state: IO[JointState]
+
+    arm = DuplexArm()
+    try:
+        wire = _Wire()
+        arm.set_transport("joint_state", wire)
+        _, sent = _listening(arm)
+        assert arm.native_launch_section()["hardware"]["dynamic_tf_joints"] == ["elbow"]
+        arm.publish_dynamic_tf()
+        wire.send(JointState(ts=1.0, name=["elbow"], position=[0.5]))
+        (message,) = sent
+        (elbow,) = message.transforms
+        assert (elbow.child_frame_id, elbow.ts) == ("arm/base/forearm", 1.0)
+    finally:
+        arm.stop()
 
 
 # The mount "wrist" is the arm's frame left/wrist, and the namespace of the camera on it.
