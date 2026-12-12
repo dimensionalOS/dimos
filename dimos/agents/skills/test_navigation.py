@@ -345,6 +345,18 @@ def test_no_match_releases_the_tool_at_once(container) -> None:
     container.stop_tool.assert_called_once_with("navigate_with_text")
 
 
+def test_weak_match_is_distinct_from_a_missing_position(container) -> None:
+    container._spatial_memory.query_tagged_location.return_value = None
+    query = container._spatial_memory.query_by_text
+    query.return_value = [{"distance": 0.84, "metadata": [{"pos_x": 1, "pos_y": 2}]}]
+    assert "No matching location" in container.navigate_with_text("sofa")
+
+    query.return_value = [{"distance": 0.2, "metadata": []}]
+    assert "valid position" in container.navigate_with_text("sofa")
+    container._navigation.set_goal.assert_not_called()
+    assert container.stop_tool.call_count == 2
+
+
 def test_stop_navigation_cancels_the_goal_and_closes_the_tool(container) -> None:
     container.navigate_with_text("bed")
 
