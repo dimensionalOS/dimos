@@ -114,8 +114,7 @@ class Image(Timestamped):
         self.ts = state.get("ts", time.time())
 
     def cbor_encode(self) -> dict[str, Any]:
-        # Not the LCM form: that fixes the dtype per format (a float RGB image would come
-        # back as uint8) and decodes into read-only arrays.
+        # Keep arbitrary NumPy dtypes and writable arrays across a CBOR round trip.
         return self.__getstate__()
 
     @classmethod
@@ -697,14 +696,17 @@ def _get_lcm_encoding(fmt: ImageFormat, dtype: np.dtype) -> str:
             return "mono16"
     if fmt == ImageFormat.GRAY16:
         return "mono16"
-    if fmt == ImageFormat.RGB:
-        return "rgb8"
-    if fmt == ImageFormat.RGBA:
-        return "rgba8"
-    if fmt == ImageFormat.BGR:
-        return "bgr8"
-    if fmt == ImageFormat.BGRA:
-        return "bgra8"
+    if fmt == ImageFormat.RGB and dtype == np.float32:
+        return "32FC3"
+    if dtype == np.uint8:
+        if fmt == ImageFormat.RGB:
+            return "rgb8"
+        if fmt == ImageFormat.RGBA:
+            return "rgba8"
+        if fmt == ImageFormat.BGR:
+            return "bgr8"
+        if fmt == ImageFormat.BGRA:
+            return "bgra8"
     if fmt == ImageFormat.DEPTH:
         if dtype == np.float32:
             return "32FC1"

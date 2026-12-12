@@ -42,16 +42,30 @@ def test_file_load(img: Image) -> None:
     assert img.data.flags["C_CONTIGUOUS"]
 
 
-def test_lcm_decode_skips_row_padding() -> None:
+@pytest.mark.parametrize(("dtype", "encoding"), [(np.uint8, "rgb8"), (np.float32, "32FC3")])
+def test_lcm_decode_skips_row_padding(dtype: type, encoding: str) -> None:
     from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
 
-    rgb = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
+    rgb = np.arange(18, dtype=dtype).reshape(2, 3, 3)
     msg = LCMImage.lcm_decode(Image(rgb, format=ImageFormat.RGB).lcm_encode())
-    msg.step = 12
+    msg.encoding = encoding
+    msg.step = 12 * rgb.itemsize
     msg.data = b"".join(row.tobytes().ljust(msg.step, b"\0") for row in rgb)
     msg.data_length = len(msg.data)
 
-    np.testing.assert_array_equal(Image.lcm_decode(msg.lcm_encode()).data, rgb)
+    decoded = Image.lcm_decode(msg.lcm_encode())
+    np.testing.assert_array_equal(decoded.data, rgb)
+    np.testing.assert_array_equal(Image.lcm_decode(decoded.lcm_encode()).data, rgb)
+
+
+@pytest.mark.parametrize(
+    "fmt", [ImageFormat.RGB, ImageFormat.BGR, ImageFormat.RGBA, ImageFormat.BGRA]
+)
+def test_lcm_encode_requires_a_matching_color_encoding(fmt: ImageFormat) -> None:
+    channels = 4 if fmt in (ImageFormat.RGBA, ImageFormat.BGRA) else 3
+    image = Image(np.ones((2, 3, channels), dtype=np.uint16), format=fmt)
+    with pytest.raises(ValueError, match="Unsupported LCM encoding"):
+        image.lcm_encode()
 
 
 def test_lcm_encode_decode(img: Image) -> None:
