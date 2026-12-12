@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -68,13 +68,7 @@ class Dataset(Environment):
             for select in self.config.select:
                 select(store)
 
-    def start(
-        self,
-        modules: Sequence[str],
-        *,
-        requires_mcp: bool = False,
-        module_env: Mapping[str, str] | None = None,
-    ) -> RunningEnvironment:
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         mcp_url = self.config.mcp_url
         if modules:
             proc = DimosCliCall()

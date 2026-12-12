@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any
 
@@ -62,18 +62,10 @@ class Environment(Configurable, ABC):
         return None
 
     @abstractmethod
-    def start(
-        self,
-        modules: Sequence[str],
-        *,
-        requires_mcp: bool = False,
-        module_env: Mapping[str, str] | None = None,
-    ) -> RunningEnvironment:
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         """Start the environment with the agent's additional blueprint names.
 
         ``requires_mcp`` asks for an McpServer, for an agent that drives the robot through one.
-        ``module_env`` configures the agent's modules (``MODULE__FIELD`` variables); an
-        environment that adds no modules ignores it.
         """
 
     def settle(self, budget_s: float) -> None:

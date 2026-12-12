@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 import contextlib
 import math
 import os
@@ -108,6 +108,8 @@ class LiveEnvironment(Environment):
         super().__init__(**kwargs)
         self._recording: Store | None = None
         self._raw_endpoint = RAW_ENDPOINT  # an attached dimos runs its bridge on the default
+        # Settings for the agent's modules, taken in preflight and applied at launch.
+        self._module_env: dict[str, str] = {}
 
     def _launch_modules(self, modules: Sequence[str], requires_mcp: bool) -> tuple[str, ...]:
         """``modules``, plus McpServer for an agent that needs one the blueprint leaves out."""
@@ -151,14 +153,9 @@ class LiveEnvironment(Environment):
             return
         modules = self._launch_modules(agent.config.modules, agent.requires_mcp)
         validate_blueprints((*self.config.blueprint, *modules, *self.config.disable))
+        self._module_env = dict(agent.module_env())
 
-    def start(
-        self,
-        modules: Sequence[str],
-        *,
-        requires_mcp: bool = False,
-        module_env: Mapping[str, str] | None = None,
-    ) -> RunningEnvironment:
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         deadline = time.monotonic() + self.config.launch_timeout_s
         pid = None
         proc = None
@@ -170,6 +167,7 @@ class LiveEnvironment(Environment):
             modules = self._launch_modules(modules, requires_mcp)
             proc = DimosCliCall()
             self.configure_launch(proc)
+            proc.extra_env.update(self._module_env)
             proc.global_args.append("--record")
             disabled = [arg for name in self.config.disable for arg in ("--disable", name)]
             if self.config.raw_bridge:

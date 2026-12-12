@@ -20,7 +20,7 @@ stub, and runner environments implement the same lifecycle as real environments.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 import json
 import math
@@ -140,13 +140,7 @@ class FakeEnvironment(Environment):
     def preflight(self, agent: Any) -> None:
         self.calls.append("preflight")
 
-    def start(
-        self,
-        modules: Sequence[str],
-        *,
-        requires_mcp: bool = False,
-        module_env: Mapping[str, str] | None = None,
-    ) -> RunningEnvironment:
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         self.calls.append("start")
         return RunningEnvironment(mcp_url="", streams=(), artifacts={"recording": self.path})
 
@@ -769,11 +763,7 @@ def test_runner_gives_the_agent_only_agent_artifacts(tmp_path: Path) -> None:
 
     class WithAnswers(FakeEnvironment):
         def start(
-            self,
-            modules: Sequence[str],
-            *,
-            requires_mcp: bool = False,
-            module_env: Mapping[str, str] | None = None,
+            self, modules: Sequence[str], *, requires_mcp: bool = False
         ) -> RunningEnvironment:
             return RunningEnvironment(
                 mcp_url="", streams=(), artifacts={"recording": self.path, "answers": self.path}
