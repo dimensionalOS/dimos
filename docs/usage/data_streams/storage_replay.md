@@ -1,46 +1,50 @@
 # Sensor Storage and Replay
 
-Record sensor streams to disk and replay them with original timing. Useful for testing, debugging, and creating reproducible datasets.
-
-`TimedSensorStorage` writes pickle files, which `LegacyPickleStore` reads back (they are the same class). This is the legacy format, and `TimedSensorReplay` cannot read it. `TimedSensorReplay` reads one stream of a dataset in the memory store (`data/<dataset>.db`). To record into the memory store, run a blueprint with `--record`; see [Recording](/docs/usage/recording.md).
+Record robot sensor data in SQLite and replay it in Python with the original timing.
+For a running blueprint, see [Recording](/docs/usage/recording.md).
 
 ## Quick Start
 
-### Recording
+With [dimOS installed](/docs/installation/index.md), try three simulated gyroscope readings without a robot, ROS or a dataset.
+This records the angular velocity about the z axis in radians per second, then reopens the
+database and plays the samples back 0.25 seconds apart.
 
-```python skip
-from dimos.utils.testing.replay import TimedSensorStorage
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-# Create storage (directory in data folder)
-storage = TimedSensorStorage("my_recording")
-
-# Save frames from a stream (each frame needs a .ts timestamp)
-storage.consume_stream(camera_stream)
-
-# Or save manually
-storage.save(frame1, frame2, frame3)
-```
-
-### Replaying
-
-```python skip
-from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 from reactivex import operators as ops
 
-# Load recording
-replay = LegacyPickleStore("my_recording")
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.utils.testing.replay import timed_playback
 
-# Iterate at original speed
-for frame in replay.iterate_realtime():
-    process(frame)
+with TemporaryDirectory() as directory:
+    path = str(Path(directory) / "memory.db")
+    with SqliteStore(path=path) as store:
+        imu = store.stream("imu", Imu)
+        for ts, rate in [(1.0, 0.0), (1.25, 0.5), (1.5, 0.0)]:
+            imu.append(Imu(ts=ts, angular_velocity=Vector3(0, 0, rate)), ts=ts)
 
-# Or as an Observable stream, waiting until playback finishes
-replay.stream(speed=1.0).pipe(ops.do_action(process)).run()
+    with SqliteStore(path=path, must_exist=True) as store:
+        samples = store.stream("imu", Imu)
+        replay = timed_playback(lambda: ((row.ts, row.data) for row in samples))
+        replay.pipe(ops.do_action(lambda msg: print(msg.ts, msg.angular_velocity.z))).run()
 ```
+
+```results
+1.0 0.0
+1.25 0.5
+1.5 0.0
+```
+
+`.run()` waits for the last sample before the store closes and the temporary directory is removed.
+For an existing dimOS dataset, see [TimedSensorReplay](#timedsensorreplay).
 
 ## TimedSensorStorage
 
-Stores sensor data with timestamps as pickle files. Each frame is saved as `000.pickle`, `001.pickle`, etc.
+This legacy format stores sensor data with timestamps as pickle files. Read them with `LegacyPickleStore` (the same class). `TimedSensorReplay` cannot read them. Each frame is saved as `000.pickle`, `001.pickle`, etc.
 
 ```python skip
 from dimos.utils.testing.replay import TimedSensorStorage
@@ -66,6 +70,7 @@ lidar_stream.pipe(storage.pipe_save).subscribe()
 
 ```python skip
 from dimos.robot.unitree.type.odometry import Odometry
+from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 
 # Convert raw recorded messages to typed ones on read
 replay = LegacyPickleStore(
