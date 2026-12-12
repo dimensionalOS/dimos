@@ -26,7 +26,7 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import CONTROL_RATE, FloatArray, KeypointPoses, keypoint_arrays
-from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
+from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory, minimum_jerk
 
 # One centreline pose per footfall (x, y in metres, heading in degrees).
 # Step right first, round the north-east table corner, then approach head on.
@@ -49,12 +49,6 @@ _SETTLE_S = 1.25
 _ANKLE_HEIGHT_M = 0.035
 _STANCE_WIDTH_M = 0.205
 _TORSO_RISE_M = 0.012
-
-
-def _blend(progress: FloatArray) -> FloatArray:
-    """Minimum-jerk interpolation, constant outside the segment."""
-    u = np.clip(progress, 0, 1)
-    return u**3 * (10 + u * (-15 + u * 6))
 
 
 class PickupSteps(BaseModel):
@@ -120,7 +114,7 @@ class PickupSteps(BaseModel):
             pos[:, :2, 2] += 0.009 * (4 * u * (1 - u))[:, None] ** 3
             swing = np.clip((phase - 0.22) / 0.68, 0, 1)
             height = (4 * swing * (1 - swing)) ** 3
-            blend = _blend(swing)[:, None]
+            blend = minimum_jerk(swing)[:, None]
             pos[:, foot] += blend * (landing - pos[:, foot])
             pos[:, foot, 2] += self.height * height
             old = Rotation.from_quat(rot[:, foot], scalar_first=True)
@@ -183,7 +177,7 @@ class SupportPreview(BaseModel):
         knots = np.vstack((feet[:2].mean(0), feet[1:-1], feet[-2:].mean(0)))
         progress = phase + double_support / 2
         index = np.clip(np.floor(progress).astype(int), 0, count)
-        weight = _blend((progress - index) / double_support)[:, None]
+        weight = minimum_jerk((progress - index) / double_support)[:, None]
         pressure = knots[index] + weight * (knots[index + 1] - knots[index])
         n = len(phase)
         gain = self.com_height * CONTROL_RATE**2 / 9.81
@@ -195,7 +189,7 @@ class SupportPreview(BaseModel):
         if smooth_s:
             center = gaussian_filter1d(center, smooth_s * CONTROL_RATE, axis=0, mode="nearest")
         # No initial/final velocity when handing off to or from a held target.
-        taper = _blend(np.arange(n) / (0.6 * CONTROL_RATE))[:, None]
+        taper = minimum_jerk(np.arange(n) / (0.6 * CONTROL_RATE))[:, None]
         center = knots[0] + taper * (center - knots[0])
         return np.asarray(knots[-1] + taper[::-1] * (center - knots[-1]), dtype=np.float64)
 
@@ -354,7 +348,7 @@ class ToteWalk(BaseModel):
             contacts.append(landing[:2])
             toe_out = Rotation.from_euler("z", heading_at_contact)
             swing = np.clip((phase - i - self.double_support / 2) / (1 - self.double_support), 0, 1)
-            alpha = _blend(swing)[:, None]
+            alpha = minimum_jerk(swing)[:, None]
             poses[:, foot] += alpha * (landing - poses[:, foot])
             height = 0.145 if i < 2 else self.swing_height
             # A cubic zero at each end gives zero height, velocity and
@@ -370,11 +364,11 @@ class ToteWalk(BaseModel):
             rotations[:, foot] = (old * delta).as_quat(scalar_first=True)
 
         root = path(phase)
-        departure = 1 - _blend((phase - 1) / 2)
+        departure = 1 - minimum_jerk((phase - 1) / 2)
         weight_phase = np.clip(phase_clock + 0.16 * departure, 0, steps)
         sway = (self.sway + 0.024 * departure) * np.sin(np.pi * weight_phase)
         lateral = np.column_stack((-np.sin(root[:, 2]), np.cos(root[:, 2]))) * sway[:, None]
-        rise = _blend(time / _PREPARE_S)
+        rise = minimum_jerk(time / _PREPARE_S)
         bob = _TORSO_RISE_M * (rise + np.sin(np.pi * phase) ** 2)
         if self.smoothing_seconds:
             # Offline and zero-phase. Smooth the shared rigid transform,
@@ -402,7 +396,7 @@ class ToteWalk(BaseModel):
         # Clear the table, then raise the load before its leading edge reaches
         # the counter. Both wrists undergo exactly the same world transform.
         poses[:, 4:6, :2] -= (1 - self.hand_sway_fraction) * lateral[:, None, :]
-        lift = (0.065 - _TORSO_RISE_M) * rise + self.counter_rise * _blend(
+        lift = (0.065 - _TORSO_RISE_M) * rise + self.counter_rise * minimum_jerk(
             (phase - (steps - 8)) / 4
         )
         poses[:, 4:6, 2] += lift[:, None]

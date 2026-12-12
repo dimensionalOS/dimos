@@ -1573,3 +1573,60 @@ def test_drive_after_world_motion_uses_new_heading_and_origin(coordinator):
     np.testing.assert_allclose(
         ahead.positions[1, indices], held.positions[0, indices] + [0, 0.1, 0], atol=1e-8
     )
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "interactive_kitchen": True}], indirect=True
+)
+@pytest.mark.parametrize("reason", ["release", "timeout", "hold", "estop", "interrupted"])
+def test_walking_preview_never_outlives_the_drive_input(
+    coordinator: tuple[
+        G1Dex1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
+    ],
+    mocker: MockerFixture,
+    reason: str,
+) -> None:
+    c, sent, clock, native, q = coordinator
+    task = c._tasks["holosoma"]
+    assert isinstance(task, G1HolosomaTask) and task.kitchen is not None
+    assert c._tick_loop is not None
+    reset = mocker.spy(native, "reset")
+    reference = mocker.spy(native, "set_reference")
+
+    def tick(dt: float = 0.02) -> None:
+        clock.return_value += dt
+        feedback(c, q, stamp=clock.return_value)
+        assert c._tick_loop is not None
+        c._tick_loop._tick()
+
+    for _ in range(13):
+        c.twist_command.transport.publish(Twist(linear=[0.3, 0, 0]))
+        tick()
+    step = reference.call_args.kwargs["sparse"]
+    assert step.mode == "five_point"
+    report = task.status()["world_reference"]
+    assert report["body_names"][-2:] == ["right_ankle", "left_ankle"]
+    np.testing.assert_array_equal(report["positions"][-2:], step.positions[0, 2:4])
+    assert task.global_reference is not None
+    anchor = task.global_reference.position.copy()
+    if reason == "estop":
+        count = len(sent)
+        c.set_estop(True)
+        tick()
+        assert len(sent) == count and task.status()["control_state"] == "fault"
+        assert task.status()["world_reference"]["reference_mode"] == "three_point"
+        return
+    if reason == "release":
+        c.twist_command.transport.publish(Twist())
+    elif reason == "hold":
+        task.stop_motion()
+    elif reason == "interrupted":
+        task.kitchen.active.state = "interrupted"
+    tick(0.16 if reason == "timeout" else 0.02)
+    assert reference.call_args.kwargs["sparse"].mode == "three_point"
+    assert task.status()["world_reference"]["body_names"] == ["left_wrist", "right_wrist", "torso"]
+    if reason != "interrupted":
+        np.testing.assert_array_equal(task.global_reference.position, anchor)
+        assert task.status()["command_velocity"] == [0, 0, 0]
+    reset.assert_not_called()

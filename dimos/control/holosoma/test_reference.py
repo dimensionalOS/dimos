@@ -280,3 +280,91 @@ def test_pose_refinement_rejects_invalid_rotation_bound(pose_refinement, bound):
         refine_wrist_poses(
             *pose_refinement, gain=0.7, max_position_offset=0.08, max_orientation_offset=bound
         )
+
+
+def _stance(reference: GlobalReference) -> KeypointPoses:
+    held = reference.window(np.zeros(3), [0])
+    stance = KeypointPoses(held.positions[0], held.orientations[0])
+    stance.positions[2:4, 2] = 0.035
+    return stance
+
+
+@pytest.mark.parametrize(
+    "command", [(0.2, 0, 0), (0, 0.2, 0), (-0.2, 0, 0), (0, 0, -0.25), (0.18, 0, 0.1)]
+)
+def test_steps_overlap_and_planted_ankles_stay_in_world(
+    reference: GlobalReference, command: tuple[float, float, float]
+) -> None:
+    stance = _stance(reference)
+    velocity = np.array(command, dtype=np.float64)
+    offsets = [0, 1, 2, 4, 8]
+    peak = np.zeros(2)
+    last = None
+    for _ in range(110):
+        now = reference.drive(velocity, 0.02, offsets, stance=stance)
+        if now.mode == "five_point":
+            if last is not None and last.mode == "five_point":
+                np.testing.assert_allclose(now.positions[0], last.positions[1], atol=1e-12)
+                np.testing.assert_allclose(now.orientations[0], last.orientations[1], atol=1e-12)
+            heels = now.positions[0, 2:4, 2]
+            assert min(heels) == pytest.approx(0.035)
+            peak = np.maximum(peak, heels)
+        last = now
+    assert min(peak) > 0.10
+    assert last is not None
+    before = reference.position.copy()
+    described = reference.describe(stance, "episode")
+    assert described["body_names"][-2:] == ["right_ankle", "left_ankle"]
+    np.testing.assert_allclose(described["positions"][-2:], last.positions[0, 2:4])
+    np.testing.assert_array_equal(reference.position, before)
+
+
+def test_steady_stick_variation_preserves_both_ankle_plans(reference: GlobalReference) -> None:
+    stance = _stance(reference)
+    for _ in range(14):
+        issued = reference.drive(np.array([0.20, 0.0, 0.0]), 0.02, [0, 1, 7], stance=stance)
+    assert issued.mode == "five_point"
+    stance.positions[2, 0] += 0.04
+    moved = reference.drive(np.array([0.19, 0.008, 0.0]), 0.02, [0, 6], stance=stance)
+    assert moved.mode == "five_point"
+    np.testing.assert_allclose(moved.positions[:, 2:4], issued.positions[[1, 2], 2:4])
+    np.testing.assert_allclose(moved.orientations[:, 2:4], issued.orientations[[1, 2], 2:4])
+
+
+def test_reversal_keeps_input_and_drops_incompatible_steps(reference: GlobalReference) -> None:
+    stance = _stance(reference)
+    forward = np.array([0.2, 0.0, 0.0])
+    for _ in range(16):
+        issued = reference.drive(forward, 0.02, [0, 3, 8], stance=stance)
+    assert issued.mode == "five_point"
+    original = reference.position.copy()
+    for _ in range(32):
+        assert reference.drive(-forward, 0.02, [0, 3, 8], stance=stance).mode == "three_point"
+    np.testing.assert_allclose(reference.position, original - [0, 0.128, 0])
+    # A short release never reintroduces the discarded foot plan.
+    reference.drive(np.zeros(3), 0.02, [0], stance=stance)
+    for _ in range(6):
+        assert reference.drive(forward, 0.02, [0], stance=stance).mode == "three_point"
+    stopped = reference.position.copy()
+    for _ in range(28):
+        assert reference.drive(np.zeros(3), 0.02, [0], stance=stance).mode == "three_point"
+    np.testing.assert_array_equal(reference.position, stopped)
+    stance.positions[3, 0] += 0.04
+    for _ in range(4):
+        again = reference.drive(forward, 0.02, [0], stance=stance)
+    assert again.mode == "five_point"
+    np.testing.assert_allclose(again.positions[0, 2:4], stance.positions[2:4])
+
+
+@pytest.mark.parametrize("command", [(0.02, 0, 0), (0.2, 0.2, 0), (0.18, 0, -0.25)])
+def test_small_or_mixed_inputs_keep_original_integration(
+    reference: GlobalReference, command: tuple[float, float, float]
+) -> None:
+    stance = _stance(reference)
+    velocity = np.array(command, dtype=np.float64)
+    target = reference.window(velocity, [20])
+    for _ in range(20):
+        issued = reference.drive(velocity, 0.02, [0], stance=stance)
+        assert issued.mode == "three_point"
+    np.testing.assert_allclose(issued.positions, target.positions)
+    np.testing.assert_allclose(issued.orientations, target.orientations, atol=1e-12)

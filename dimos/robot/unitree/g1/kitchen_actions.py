@@ -34,6 +34,13 @@ class KitchenActions:
         self.tins = TinActions()
         self.active: WorkArea = self.totes
 
+    @property
+    def unloaded(self) -> bool:
+        """The operator is free to walk away without carrying or recovering an object."""
+        return self.active.state in ("ready", "retreated", "delivered") and not (
+            self.active.execution and self.active.execution.running
+        )
+
     def observe_frame(
         self, frame: KitchenFrame, now: float, wall: float, root: FloatArray | None
     ) -> None:
@@ -50,12 +57,7 @@ class KitchenActions:
         self.tins.observe(message, now, wall)
         # One decision per object frame. Derive position from the measured
         # spawn, never from the identity of the last object to move.
-        if (
-            name != RIGHT.name
-            or root is None
-            or self.active.state not in ("ready", "retreated", "delivered")
-            or (self.active.execution and self.active.execution.running)
-        ):
+        if name != RIGHT.name or root is None or not self.unloaded:
             return
         sample = self.tins.latest.get(name)
         if sample is None or self.tins.invalid or not 0 <= now - sample.observation.time <= MAX_AGE:

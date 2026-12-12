@@ -15,7 +15,9 @@
 """World-aligned sparse targets for Global tracking, without inverse kinematics."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import math
+from typing import Any
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -31,9 +33,17 @@ from dimos.control.holosoma.policy import (
 )
 
 
+def _controlled(desired: SparseReference) -> dict[str, int]:
+    bodies = {"left_wrist": 4, "right_wrist": 5, "torso": 1}
+    if desired.mode == "five_point":
+        bodies.update(right_ankle=2, left_ankle=3)
+    return bodies
+
+
 def tracking_errors(actual: KeypointPoses, desired: SparseReference) -> dict[str, dict[str, float]]:
-    """Position and angular errors for the controlled wrists and torso."""
-    indices = [4, 5, 1]
+    """Position and angular errors for controlled keypoints, in report order."""
+    bodies = _controlled(desired)
+    indices = list(bodies.values())
     position_errors = np.linalg.norm(
         actual.positions[indices] - desired.positions[0, indices], axis=1
     )
@@ -44,7 +54,7 @@ def tracking_errors(actual: KeypointPoses, desired: SparseReference) -> dict[str
     return {
         name: {"position_m": float(p), "orientation_rad": float(r)}
         for name, p, r in zip(
-            ("left_wrist", "right_wrist", "torso"),
+            bodies,
             position_errors,
             orientation_errors,
             strict=True,
@@ -73,9 +83,15 @@ class GlobalReference:
             quaternion(root_orientation, "reference root orientation"), scalar_first=True
         )
 
+        self._steps: _WalkingSteps | None = None
+        self._issued: SparseReference | None = None
+        self._steady_command: FloatArray | None = None
+        self._idle = _WalkingSteps.PERIOD
+
     def set_three_point(self, positions: FloatArray, orientations: FloatArray) -> None:
         """Set calibrated pelvis-relative left wrist, right wrist and torso poses."""
         pos, quat = keypoint_arrays(positions, orientations, (3,), "three-point targets")
+        self.clear_drive()
         self.local_positions[[4, 5, 1]] = pos
         self.local_orientations[[4, 5, 1]] = quat
 
@@ -105,6 +121,7 @@ class GlobalReference:
         self.local_orientations = (
             inverse * Rotation.from_quat(held.orientations[0], scalar_first=True)
         ).as_quat(scalar_first=True)
+        self.clear_drive()
         self.position, self.rotation = origin, rotation
 
     def _project(self, command: FloatArray, duration: float) -> tuple[FloatArray, Rotation]:
@@ -132,6 +149,179 @@ class GlobalReference:
             positions.append(rotation.apply(self.local_positions) + position)
             orientations.append((rotation * local_rotation).as_quat(scalar_first=True))
         return SparseReference("three_point", np.asarray(positions), np.asarray(orientations))
+
+    def clear_drive(self) -> None:
+        self._steps = None
+        self._issued = None
+        self._steady_command = None
+        self._idle = _WalkingSteps.PERIOD
+
+    def drive(
+        self,
+        command: FloatArray,
+        dt: float,
+        offsets: Sequence[int],
+        *,
+        stance: KeypointPoses | None = None,
+    ) -> SparseReference:
+        """Always integrate the current input. Add ankle targets for steady strides.
+
+        A turn, reversal or release can invalidate a committed foothold. In
+        that case let the tracker choose its feet until the next movement
+        from rest. The anchor retains the exact velocity and expiry contract.
+        """
+        self.advance(command, dt)
+        sparse = self.window(command, offsets)
+        if stance is None:
+            self.clear_drive()
+            return sparse
+
+        # Confirm a sustained input across two ticks before sampling stance.
+        settled = self._idle >= _WalkingSteps.PERIOD
+        self._idle = self._idle + dt if not command.any() else 0.0
+        if settled and command.any():
+            self._steady_command = command.copy()
+            return sparse
+        if self._steady_command is None or not _WalkingSteps.steady(self._steady_command, command):
+            self._steps = None
+            self._issued = None
+            self._steady_command = None
+            return sparse
+        if self._steps is None:
+            self._steps = _WalkingSteps(stance, command, dt)
+            return sparse
+        self._issued = self._steps.window(self, sparse, command, dt, offsets)
+        return self._issued
+
+    def describe(self, actual: KeypointPoses, frame_id: str | None) -> dict[str, Any]:
+        """Report the current reference without changing the walking plan or anchor."""
+        issued = self._issued or self.window(np.zeros(3), [0])
+        indices = list(_controlled(issued).values())
+        errors = tracking_errors(actual, issued)
+        return {
+            "frame_id": frame_id,
+            "body_names": list(errors),
+            "positions": issued.positions[0, indices].tolist(),
+            "orientations_wxyz": issued.orientations[0, indices].tolist(),
+            "tracking_errors": errors,
+            "reference_mode": issued.mode,
+        }
+
+
+def minimum_jerk(progress: FloatArray) -> FloatArray:
+    """Quintic interpolation with zero endpoint velocity and acceleration."""
+    u = np.clip(progress, 0, 1)
+    return u**3 * (10 + u * (-15 + u * 6))
+
+
+@dataclass(frozen=True)
+class _Footstep:
+    begin: float
+    foot: int  # Right then left, matching keypoints 2 and 3.
+    position: FloatArray
+    orientation: FloatArray
+    height: float
+
+
+class _WalkingSteps:
+    """Short flat-floor preview for an unloaded G1 in GlobalMocap.
+
+    Only plan a swing when it enters the network's lookahead. Once shown,
+    its landing stays fixed during small steering corrections. A new
+    direction or release ends ankle tracking on the same tick.
+    """
+
+    PERIOD = 0.52  # seconds per step
+    PREPARE = 0.105  # seconds before the first weight transfer
+    DOUBLE_SUPPORT = 0.14  # fraction of a step split across its ends
+
+    @staticmethod
+    def steady(initial: FloatArray, command: FloatArray) -> bool:
+        """Only use landings in the tested speed range on a steady heading."""
+        velocity = float(np.linalg.norm(command[:2]))
+        yaw = abs(float(command[2]))
+        return (
+            float(np.linalg.norm(initial[:2] - command[:2])) <= 0.025
+            and abs(float(initial[2] - command[2])) <= 0.025
+            and (
+                (0.125 <= velocity <= 0.216 and yaw <= 0.105)
+                or (velocity <= 0.05 and 0.18 <= yaw <= 0.25)
+            )
+        )
+
+    def __init__(self, stance: KeypointPoses, command: FloatArray, dt: float) -> None:
+        pos, quat = keypoint_arrays(stance.positions, stance.orientations, (6,), "walking stance")
+        self.positions = pos[2:4].copy()
+        self.orientations = quat[2:4].copy()
+        self.elapsed = dt
+        self.first = int(command[1] > 0 or (command[1] == 0 and command[2] > 0))
+        self.next_step = 0
+        self.preview: list[_Footstep] = []
+
+    def window(
+        self,
+        anchor: GlobalReference,
+        sparse: SparseReference,
+        command: FloatArray,
+        dt: float,
+        offsets: Sequence[int],
+    ) -> SparseReference:
+        intensity = min(
+            1.0, max(float(np.linalg.norm(command[:2])) / 0.13, abs(float(command[2])) / 0.21)
+        )
+        self.elapsed += dt
+        times = self.elapsed + np.asarray(offsets, dtype=np.float64) / CONTROL_RATE
+        while self.preview and self.preview[0].begin + self.PERIOD <= self.elapsed:
+            done = self.preview.pop(0)
+            self.positions[done.foot] = done.position
+            self.orientations[done.foot] = done.orientation
+
+        while (begin := self.PREPARE + self.next_step * self.PERIOD) <= times.max():
+            # Aim for the centre of the following support phase. Keep the
+            # 23 cm stance and small toe-out in the projected heading frame.
+            middle = begin + 1.5 * self.PERIOD
+            centre, orientation = anchor._project(command, max(0.0, middle - self.elapsed))
+            matrix = orientation.as_matrix()
+            yaw = math.atan2(matrix[1, 0], matrix[0, 0])
+            foot = (self.first + self.next_step) % 2
+            side = 2 * foot - 1
+            target = centre + Rotation.from_euler("z", yaw).apply([-0.023, side * 0.115, 0.0])
+            target[2] = 0.035  # G1 ankle roll frame above the level floor.
+            toe = Rotation.from_euler("z", yaw + side * 0.06).as_quat(scalar_first=True)
+            self.preview.append(_Footstep(begin, foot, target, toe, 0.092 * intensity))
+            self.next_step += 1
+
+        pos, quat = sparse.positions.copy(), sparse.orientations.copy()
+        pos[:, 2:4], quat[:, 2:4] = self.positions, self.orientations
+        for step in self.preview:
+            phase = (times - step.begin) / self.PERIOD
+            u = np.clip((phase - self.DOUBLE_SUPPORT / 2) / (1 - self.DOUBLE_SUPPORT), 0, 1)
+            alpha = minimum_jerk(u)[:, None]
+            i = step.foot + 2
+            pos[:, i] += (step.position - pos[:, i]) * alpha
+            pos[:, i, 2] += step.height * (4 * u * (1 - u)) ** 2.25
+            start = Rotation.from_quat(quat[:, i], scalar_first=True)
+            end = Rotation.from_quat(step.orientation, scalar_first=True)
+            delta = Rotation.from_rotvec((start.inv() * end).as_rotvec() * alpha)
+            quat[:, i] = (start * delta).as_quat(scalar_first=True)
+
+        # Move the wrists and torso together over the supporting foot.
+        # Lead the swing by 7% of a step to begin unloading the foot.
+        cycle = (times - self.PREPARE) / self.PERIOD
+        weight = (
+            (1 - 2 * self.first)
+            * 0.041
+            * intensity
+            * np.sin(np.pi * (cycle + 0.07))
+            * minimum_jerk(times / 0.12)
+        )
+        weight += command[1] * 0.08 * minimum_jerk(times / 0.30)
+        matrix = anchor.rotation.as_matrix()
+        heading = math.atan2(matrix[1, 0], matrix[0, 0]) + command[2] * (times - self.elapsed)
+        rise = 0.007 * intensity * np.sin(np.pi * cycle) ** 2
+        shift = np.column_stack((-np.sin(heading) * weight, np.cos(heading) * weight, rise))
+        pos[:, [1, 4, 5]] += shift[:, None]
+        return SparseReference("five_point", pos, quat)
 
 
 class FivePointTrajectory:

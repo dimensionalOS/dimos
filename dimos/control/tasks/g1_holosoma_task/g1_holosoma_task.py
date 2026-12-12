@@ -45,7 +45,6 @@ from dimos.control.holosoma.reference import (
     FivePointTrajectory,
     GlobalReference,
     WorldTrajectory,
-    tracking_errors,
 )
 from dimos.control.holosoma.root_pose import (
     CaptureClock,
@@ -307,6 +306,8 @@ class G1HolosomaTask(BaseControlTask):
     def latch_fault(self, reason: str) -> None:
         with self.lock:
             self._cancel_program(reason)
+            if self.global_reference:
+                self.global_reference.clear_drive()
             self.fault_reason = self.fault_reason or reason
             self.phase = "fault"
             self.command[:] = 0
@@ -382,6 +383,8 @@ class G1HolosomaTask(BaseControlTask):
         """Freeze reference progress without changing alignment or clearing policy history."""
         with self.lock:
             self._cancel_program("Operator stopped motion")
+            if self.global_reference is not None:
+                self.global_reference.clear_drive()
             if self.learned_active:
                 self.mode = "hold"
                 self.command[:] = 0
@@ -476,6 +479,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.global_reference.reanchor(self.current_root.position, self.current_quat)
             # Mode changes preserve native history and the current wrist target.
             # Only explicit three-point calibration establishes a new target frame.
+            self.global_reference.clear_drive()
             self._cancel_program(f"Operator selected {mode}")
             self.mode = mode
             self.world_trajectory = None
@@ -702,9 +706,8 @@ class G1HolosomaTask(BaseControlTask):
         """Start one finite simulation transfer; return its identity and status.
 
         Supply a fresh observed tote pose [xyz,qw,qx,qy,qz] in the selected
-        gravity-aligned frame. This artifact expects an empty 40x30x20 cm tote
-        and the evaluated approach. It never arms, navigates into place or
-        changes physics. Stop, drive, mode and gripper takeover cancel it.
+        gravity-aligned frame and the evaluated empty tote and stance.
+        Stop, drive, mode and gripper takeover cancel the transfer.
         """
         # Artifact I/O and checksums must not hold the 50 Hz control lock.
         if candidate not in self.list_tote_candidates():
@@ -1396,11 +1399,18 @@ class G1HolosomaTask(BaseControlTask):
                                 self.reason = "Drive input expired; holding planar reference"
                             drive[:] = 0
                             self.command[:] = 0
-                        self.global_reference.advance(drive, state.dt)
-                        sparse = self.global_reference.window(
-                            drive, self.tracker.native.lookahead_offsets
-                        )
                         keypoints = self.kinematics.world(self.current_q, root.position, quat)
+                        unloaded = (
+                            self.mode == "walk"
+                            and self.kitchen is not None
+                            and self.kitchen.unloaded
+                        )
+                        sparse = self.global_reference.drive(
+                            drive,
+                            state.dt,
+                            self.tracker.native.lookahead_offsets,
+                            stance=keypoints if unloaded else None,
+                        )
                     self.tracker.set_reference(self.reference, self.frame, sparse=sparse)
                     self.last_reference_frame = self.frame
                     command = self.tracker.step(
@@ -1528,16 +1538,10 @@ class G1HolosomaTask(BaseControlTask):
                     "root_source": self.config.root_source,
                 }
             if self.global_reference is not None and actual is not None:
-                desired = self.global_reference.window(np.zeros(3), [0])
-                indices = [4, 5, 1]
-                world_errors = tracking_errors(actual, desired)
-                world_reference = {
-                    "frame_id": self.odom.frame_id if self.odom else None,
-                    "body_names": ["left_wrist", "right_wrist", "torso"],
-                    "positions": desired.positions[0, indices].tolist(),
-                    "orientations_wxyz": desired.orientations[0, indices].tolist(),
-                    "tracking_errors": world_errors,
-                }
+                world_reference = self.global_reference.describe(
+                    actual, self.odom.frame_id if self.odom else None
+                )
+                world_errors = world_reference["tracking_errors"]
             return {
                 "control_state": self.phase,
                 "armed": self.phase == "control",
