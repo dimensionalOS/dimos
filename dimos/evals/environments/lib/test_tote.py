@@ -177,6 +177,9 @@ def observed_tote():
     )
     data = mujoco.MjData(model)
     mujoco.mj_step(model, data, nstep=500)
+    # The analytic rocking check starts upright. Contact settling can leave a
+    # tiny rotation whose lowest corner differs across MuJoCo versions.
+    data.qpos[3:7] = [1, 0, 0, 0]
     mujoco.mj_forward(model, data)
     observer = ToteObserver(
         model,
