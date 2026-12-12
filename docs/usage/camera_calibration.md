@@ -2,6 +2,35 @@
 
 Operator workflow for chessboard targets and `dimos cameracalibrate` (ROS-style CameraInfo YAML). The square size you pass to the CLI must match the board you actually print and measure.
 
+## Try folder calibration without a camera
+
+Use the test images from a dimOS developer checkout (main `389692364c`,
+Python 3.14, test dependencies installed). PyPI 0.0.16 has folder calibration.
+The generator below uses the checkout's test helper. Run in an empty directory.
+
+```bash skip
+python - <<'PY'
+from pathlib import Path
+import cv2
+from dimos.cli.cameracalibrate.test_cameracalibrate import _synthetic_calibration_frames
+
+Path("boards").mkdir()
+frames, _ = _synthetic_calibration_frames()
+for i, frame in enumerate(frames):
+    if not cv2.imwrite(f"boards/{i:02}.png", frame):
+        raise OSError(f"Could not write frame {i}")
+PY
+dimos cameracalibrate --source folder --images boards --cols 9 --rows 6 --square-size-m 0.025 --out intrinsic.yaml --no-display
+```
+
+This run printed `RMS: 0.116413 px (12 frame(s) used)`. Check `intrinsic.yaml`
+for `image_width: 640`, `image_height: 480` and `distortion_model: plumb_bob`.
+If the chessboard isn't found, check the inner corner counts. These images
+use 9 by 6. The RMS describes reprojection on these views only.
+
+Check mount drift and clock offsets separately. For a missing frame in a
+demonstration, [compare camera gaps before training](/docs/capabilities/manipulation/learning/guides/prepare-and-inspect-data.md).
+
 ## Print and measure the chessboard
 
 `dimos cameracalibrate` uses `--cols` and `--rows` as the number of **inner** corner points along each axis, the same convention as `cv2.findChessboardCorners` `patternSize=(cols, rows)`.
