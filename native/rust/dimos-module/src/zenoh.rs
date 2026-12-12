@@ -19,17 +19,19 @@ use std::time::{Duration, Instant};
 
 use ::zenoh::pubsub::Publisher;
 use ::zenoh::qos::{CongestionControl, Reliability};
-use ::zenoh::sample::Locality;
 use ::zenoh::Session;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::transport::{Dispatch, Transport};
 
-pub(crate) const SESSION_KEY: &str = "session";
+const SESSION_KEY: &str = "session";
 
 /// Poll interval while waiting for the dialed endpoints to link.
 const CONNECT_POLL: Duration = Duration::from_millis(50);
+
+/// Shared-memory pool for large messages. A message larger than the pool goes over TCP.
+const SHM_POOL_BYTES: usize = 56 * 1024 * 1024;
 
 /// How this session joins the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +43,7 @@ enum Mode {
 }
 
 /// The session settings python sends on the launch line. It owns every value
-/// and resolves every derived one, so no field here has a default.
+/// and resolves every derived one, so only shm has a default.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionSettings {
@@ -53,6 +55,13 @@ struct SessionSettings {
     gossip: bool,
     interface: String,
     connect_timeout_ms: u64,
+    // Sent only when off, so it defaults to on.
+    #[serde(default = "shm_on")]
+    shm: bool,
+}
+
+fn shm_on() -> bool {
+    true
 }
 
 /// A setting as the JSON text zenoh's config setter takes.
@@ -86,6 +95,11 @@ impl SessionSettings {
             ("scouting/multicast/enabled", json_text(&self.multicast)),
             ("scouting/multicast/interface", json_text(&self.interface)),
             ("scouting/gossip/enabled", json_text(&self.gossip)),
+            (
+                "transport/shared_memory/transport_optimization/pool_size",
+                json_text(&SHM_POOL_BYTES),
+            ),
+            ("transport/shared_memory/enabled", json_text(&self.shm)),
         ];
         // Empty means the stock multicast group. A moved group is a private
         // discovery bus, which is how parallel sessions on one host stay apart.
@@ -121,10 +135,6 @@ impl SessionSettings {
 struct ChannelQos {
     reliability: Option<Reliability>,
     congestion_control: Option<CongestionControl>,
-    /// Where the publisher is allowed to deliver. `SessionLocal` keeps a topic
-    /// inside the process that publishes it, which is how a baked host hides
-    /// its internal hops without changing the modules.
-    locality: Option<Locality>,
 }
 
 /// Parse the coordinator's `qos` object (channel -> {reliability,
@@ -144,12 +154,6 @@ fn parse_channel_qos(value: &serde_json::Value) -> HashMap<String, ChannelQos> {
         match entry.get("congestion_control").and_then(|v| v.as_str()) {
             Some("drop") => qos.congestion_control = Some(CongestionControl::Drop),
             Some("block") => qos.congestion_control = Some(CongestionControl::Block),
-            _ => {}
-        }
-        match entry.get("locality").and_then(|v| v.as_str()) {
-            Some("session_local") => qos.locality = Some(Locality::SessionLocal),
-            Some("remote") => qos.locality = Some(Locality::Remote),
-            Some("any") => qos.locality = Some(Locality::Any),
             _ => {}
         }
         map.insert(channel.clone(), qos);
@@ -289,9 +293,6 @@ impl ZenohTransport {
         if let Some(reliability) = qos.reliability {
             builder = builder.reliability(reliability);
         }
-        if let Some(locality) = qos.locality {
-            builder = builder.allowed_destination(locality);
-        }
         builder.await.map_err(to_io)
     }
 }
@@ -353,6 +354,7 @@ mod tests {
             "gossip": false,
             "interface": "lo",
             "connect_timeout_ms": 1000,
+            "shm": true,
         });
         let session_map = session.as_object_mut().unwrap();
         for (key, value) in overrides.as_object().expect("an object of overrides") {
@@ -390,6 +392,7 @@ mod tests {
         assert!(!settings.gossip);
         assert_eq!(settings.interface, "lo");
         assert_eq!(settings.connect_timeout_ms, 2000);
+        assert!(settings.shm);
     }
 
     #[test]
@@ -403,6 +406,7 @@ mod tests {
         assert!(settings.gossip);
         assert_eq!(settings.interface, "auto");
         assert_eq!(settings.connect_timeout_ms, 0);
+        assert!(!settings.shm);
     }
 
     #[test]
@@ -591,6 +595,39 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shm_switch_decides_whether_a_link_uses_shared_memory() {
+        for shm in [true, false] {
+            let endpoint = free_endpoint();
+            let open = |mode, connect: &[&str], listen: &[&str]| {
+                let mut session = topology(mode, connect, listen);
+                session["shm"] = serde_json::json!(shm);
+                let config = settings(session)
+                    .zenoh_config()
+                    .expect("valid settings apply");
+                ::zenoh::open(config)
+            };
+            let _router = open("router", &[], &[&endpoint])
+                .await
+                .expect("open router");
+            let peer = open("peer", &[&endpoint], &[]).await.expect("open peer");
+            let events = peer
+                .info()
+                .transport_events_listener()
+                .history(true)
+                .await
+                .expect("listen for transports");
+            let linked = loop {
+                let event = events.recv_async().await.expect("transport event");
+                if event.kind() == ::zenoh::sample::SampleKind::Put {
+                    break event;
+                }
+            };
+
+            assert_eq!(linked.transport().is_shm(), shm, "shm setting {shm}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn await_connect_gives_up_after_the_timeout() {
         // Nothing listens here, so the endpoint never links.
         let endpoint = free_endpoint();
@@ -704,57 +741,6 @@ mod tests {
         let unknown = &map["unknown_values"];
         assert_eq!(unknown.reliability, None);
         assert_eq!(unknown.congestion_control, None);
-    }
-
-    #[test]
-    fn parse_channel_qos_reads_locality() {
-        let value = serde_json::json!({
-            "suppressed": {"locality": "session_local"},
-            "explicit_any": {"locality": "any"},
-            "plain": {"reliability": "reliable"},
-        });
-        let map = parse_channel_qos(&value);
-        assert_eq!(map["suppressed"].locality, Some(Locality::SessionLocal));
-        assert_eq!(map["explicit_any"].locality, Some(Locality::Any));
-        assert_eq!(map["plain"].locality, None);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_session_local_publisher_still_reaches_its_own_session() {
-        // Siblings share the session, so a session-local publisher must still
-        // deliver in-process.
-        let transport = ZenohTransport::new().await.expect("open session");
-        transport.set_publisher_qos(&serde_json::json!({
-            "dimos_test/suppressed": {"locality": "session_local"},
-        }));
-
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
-        let sink: Dispatch = Arc::new(move |bytes: &[u8]| {
-            let _ = tx.try_send(bytes.to_vec());
-        });
-        transport
-            .subscribe("dimos_test/suppressed", sink)
-            .await
-            .expect("subscribe");
-
-        let payload = b"internal hop";
-        let received = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                transport
-                    .publish("dimos_test/suppressed", payload.to_vec())
-                    .await
-                    .expect("publish");
-                if let Ok(Some(got)) =
-                    tokio::time::timeout(Duration::from_millis(100), rx.recv()).await
-                {
-                    break got;
-                }
-            }
-        })
-        .await
-        .expect("a session-local publisher must still deliver in-session");
-
-        assert_eq!(received, payload);
     }
 
     #[test]

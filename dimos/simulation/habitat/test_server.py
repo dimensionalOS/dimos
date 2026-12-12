@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The native encodes with dimos_lcm; dimos decodes. These pin that contract.
+"""The native encodes with the generated messages; dimos decodes. These pin that contract.
 
-server.py runs under python 3.9 in nix/env, but its encoders are pure dimos_lcm
-and import fine here, so the wire format is testable without habitat installed.
+server.py runs under python 3.9 in nix/env, but its encoders are pure-python generated
+messages and import fine here, so the wire format is testable without habitat installed.
 """
 
 import ast
@@ -224,19 +224,24 @@ def test_unproject_drops_invalid_depth():
 
 
 def test_server_is_standalone():
-    """server.py runs under python 3.9 in the conda env: no dimos imports allowed."""
+    """server.py runs under python 3.9 in the conda env: no dimos imports allowed, except the lcm-gen messages."""
     tree = ast.parse(SERVER_PY.read_text())
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
+            imported.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            imported.add(node.module.split(".")[0])
-    assert "dimos" not in imported, f"server.py must not import dimos, got {sorted(imported)}"
+            imported.add(node.module)
+    dimos_imports = sorted(
+        name
+        for name in imported
+        if name.split(".")[0] == "dimos" and not name.startswith("dimos.msgs.raw.")
+    )
+    assert not dimos_imports, f"server.py must not import dimos, got {dimos_imports}"
 
 
-def test_server_is_py39_compatible():
-    """No 3.10+ syntax: the habitat env has no newer interpreter."""
+def test_server_is_py39_compatible() -> None:
+    """No 3.10+ syntax in the server: the habitat env has no newer interpreter."""
     src = SERVER_PY.read_text()
     tree = ast.parse(src)
     for node in ast.walk(tree):

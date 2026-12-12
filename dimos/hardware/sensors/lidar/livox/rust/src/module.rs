@@ -14,14 +14,14 @@
 
 //! Mid-360 native module: packet source -> pipeline -> PointCloud2/Imu.
 
+use crate::lcm_msgs::geometry_msgs::{Quaternion, Vector3};
+use crate::lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::live::{LiveConfig, LiveSource, Ports};
 use crate::pcap::PcapSource;
 use crate::pipeline::{Frame, ImuRecord, PacketSource, Pipeline};
 use crate::wire::{DataPacket, DataType};
 use dimos_module::{native_config, Module, Output};
-use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
-use lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -122,7 +122,7 @@ impl Config {
 }
 
 #[derive(Module)]
-#[module(name = "mid360", setup = start, handle = wait, teardown = stop)]
+#[module(setup = start, handle = wait, teardown = stop)]
 pub struct Mid360 {
     #[output(encode = PointCloud2::encode)]
     lidar: Output<PointCloud2>,
