@@ -51,6 +51,12 @@ from dimos.cli.environment import load_cli_dotenv
 # later status/stop commands resolve the same registry. Keep tests isolated.
 if "PYTEST_VERSION" not in os.environ:
     load_cli_dotenv()
+    from dimos.core.global_config import normalize_global_aliases
+
+    # Native children read DIMOS_TRANSPORT directly.
+    transport = normalize_global_aliases(os.environ, qualified=True).get("transport")
+    if transport is not None:
+        os.environ["DIMOS_TRANSPORT"] = transport
 
 from dimos.cli.cache import app as cache_app
 from dimos.cli.can import app as can_app
