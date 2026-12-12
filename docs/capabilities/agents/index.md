@@ -1,6 +1,7 @@
 # Agents
 
 Use `McpServer` to expose `@skill` methods on dimOS modules as Model Context Protocol (MCP) tools, with or without the built-in `Agent`.
+[Call a skill without a robot](/docs/usage/cli.md#call-a-skill-without-a-robot) with a local Python client.
 
 To run the built-in agent, see [The on-robot agent](/docs/usage/agent.md).
 To integrate with a running system, see the [Python agent runtime](/docs/usage/agent/runtime.md) and
@@ -58,28 +59,46 @@ When an MCP skill reports failure, its LangChain tool message has status `error`
 
 Every agent subclasses `BaseAgent[Input, Output]` and answers `infer(x: Input) -> Output`, which is also an RPC. The types are kept on the class:
 
-```python skip
+```python
+from langchain_core.messages import AIMessage, HumanMessage
+
 from dimos.agents.agent import Agent
 
-Agent.input_type, Agent.output_type            # (HumanMessage, AIMessage)
-Agent.accepts(HumanMessage("walk to the door"))  # True
-app.get_module("Agent").infer(HumanMessage("what do you see?")).text
+assert (Agent.input_type, Agent.output_type) == (HumanMessage, AIMessage)
+assert Agent.accepts(HumanMessage("walk to the door"))
 ```
+
+With a `Dimos` instance named `app` connected to a running `Agent`, call
+`app.get_module("Agent").infer(HumanMessage("what do you see?")).text` to read the reply.
 
 `infer` runs one turn and returns its answer. It shares its history with messages that arrive on the input stream. A background skill the turn starts keeps running after `infer` returns.
 
 An input with several parts is one dataclass:
 
-```python skip
+```python
+from dataclasses import dataclass
+
+from dimos.agents.base_agent import BaseAgent
+from dimos.core.core import rpc
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.JointState import JointState
+
+
 @dataclass(frozen=True)
 class RobotQuery:
     state: JointState
     odom: Odometry
     command: str
 
+
 class RobotAgent(BaseAgent[RobotQuery, str]):
     @rpc
-    def infer(self, x: RobotQuery) -> str: ...
+    def infer(self, x: RobotQuery) -> str:
+        return x.command
+
+
+query = RobotQuery(JointState(), Odometry(), "report position")
+assert RobotAgent.accepts(query)
 ```
 
 A subclass that names no types raises `TypeError` when it is defined.

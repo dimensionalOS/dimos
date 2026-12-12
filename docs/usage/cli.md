@@ -399,21 +399,53 @@ A successful send confirms publication, not that an agent received or processed 
 
 Interact with the running MCP server. **Requires a blueprint that includes `McpServer`**, for example `unitree-go2-agentic`. The MCP server runs at `http://localhost:9990/mcp` by default (`--mcpserver.port` / `--mcpserver.host` after the blueprint name to override; `dimos mcp` and an `Agent` in the blueprint find the endpoint themselves).
 
-To add MCP to a blueprint, include both `McpServer` (exposes skills as HTTP tools) and `Agent.blueprint()` (LLM agent that fetches tools from the server):
+To expose a tool, include `McpServer` and a module with an `@skill` method in the same blueprint.
+Add `Agent.blueprint()` only if you also want the [built-in agent](/docs/capabilities/agents/index.md).
 
-```python
-from dimos.agents.agent import Agent
+#### Call a skill without a robot
+
+Save this example as `waypoint.py` and run `python waypoint.py` with the `web` and `agents` extras installed.
+It starts a local MCP server, measures the distance to a simulated waypoint from the origin
+in metres and stops the server. No robot, model or API key is needed.
+
+```python skip
+from math import hypot
+from os import getenv
+
+from dimos.agents.annotation import skill
+from dimos.agents.mcp.mcp_adapter import McpAdapter
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.module import Module
 
-# Example wiring (replace # -ed with your stack and skill):
+
+class Waypoints(Module):
+    @skill
+    def distance(self, x: float, y: float) -> str:
+        """Return the distance from the origin to (x, y) in metres."""
+        return f"{hypot(x, y):.1f} m"
+
+
+port = int(getenv("MCP_PORT", "9990"))
 my_mcp_blueprint = autoconnect(
-    # my_robot_stack,
-    McpServer.blueprint(),
-    Agent.blueprint(),
-    # my_skill_containers,
+    Waypoints.blueprint(),
+    McpServer.blueprint(host="127.0.0.1", port=port),
 )
+
+if __name__ == "__main__":
+    coordinator = my_mcp_blueprint.build()
+    try:
+        client = McpAdapter(url=f"http://127.0.0.1:{port}/mcp")
+        if not client.wait_for_ready():
+            raise TimeoutError("MCP server did not start")
+        print([tool["name"] for tool in client.list_tools()])
+        print(client.call_tool_text("distance", {"x": 3.0, "y": 4.0}))
+    finally:
+        coordinator.stop()
 ```
+
+Look for `distance` in the tool list and `5.0 m` on the result line. If port 9990 is busy, set `MCP_PORT` to a free port.
+The CLI commands below need a [running MCP server](/docs/capabilities/agents/index.md#mcp).
 
 #### `dimos mcp list-tools`
 
