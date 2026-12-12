@@ -79,7 +79,8 @@ def test_changed_reference_bytes_are_rejected(motion):
         tracking.DenseMotion.load(path, np.zeros(3))
 
 
-def test_sparse_window_preserves_native_body_order_and_holds_terminal_targets(tmp_path):
+@pytest.mark.parametrize("mode", ["three_point", "five_point"])
+def test_sparse_window_preserves_native_body_order_and_holds_terminal_targets(tmp_path, mode):
     positions = np.arange(3 * 6 * 3, dtype=float).reshape(3, 6, 3)
     rotations = Rotation.from_euler("z", np.arange(18)[:, None] * 0.1).as_quat(scalar_first=True)
     motion = tracking.DenseMotion(
@@ -91,9 +92,9 @@ def test_sparse_window_preserves_native_body_order_and_holds_terminal_targets(tm
         body_names=KEYPOINT_NAMES[::-1],
     )
 
-    window = motion.three_point(1, [0, 1, 10])
+    window = motion.sparse(1, [0, 1, 10], mode)
 
-    assert window.mode == "three_point"
+    assert window.mode == mode
     np.testing.assert_array_equal(window.positions, positions[[1, 2, 2]])
     np.testing.assert_array_equal(window.orientations, rotations.reshape(3, 6, 4)[[1, 2, 2]])
     window.positions[:] = 0

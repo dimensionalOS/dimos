@@ -70,7 +70,8 @@ from dimos.sim2.sim import JointCommand
 PolicyName = Literal[
     "sonic", "humanoid_gpt", "holosoma_local", "holosoma_global_mocap", "holosoma_global_superodom"
 ]
-ReferenceMode = Literal["dense", "three_point"]
+SparseReferenceMode = Literal["three_point", "five_point"]
+ReferenceMode = Literal["dense", "three_point", "five_point"]
 RootLossResponse = Literal["continue_reference", "latched_joint_hold", "latched_sparse_hold"]
 
 
@@ -88,11 +89,11 @@ class TrackerSubjectConfig(SubjectConfig):
 
 
 def validate_reference_mode(policy: PolicyName, mode: ReferenceMode) -> None:
-    if mode == "three_point" and policy not in (
+    if mode != "dense" and policy not in (
         "holosoma_global_mocap",
         "holosoma_global_superodom",
     ):
-        raise ValueError("Matched three-point references require a Holosoma Global subject")
+        raise ValueError("Matched sparse references require a Holosoma Global subject")
 
 
 @dataclass(frozen=True)
@@ -301,7 +302,7 @@ def load_policy(
             fps=50.0,
             anchor_pos_w=motion.positions[:, anchor].copy() if variant != "local" else None,
         )
-        kinematics = KeypointKinematics() if reference_mode == "three_point" else None
+        kinematics = KeypointKinematics() if reference_mode != "dense" else None
         held_reference: ReferenceMotion | None = None
         held_sparse: SparseReference | None = None
         reference_status: dict[str, Any] = {
@@ -332,7 +333,11 @@ def load_policy(
                     captured = kinematics.world(state.q, root.position, root.quat)
                     slots = len(tracker.native.lookahead_offsets)
                     held_sparse = SparseReference(
-                        mode=motion.three_point(frame, tracker.native.lookahead_offsets).mode,
+                        mode=motion.sparse(
+                            frame,
+                            tracker.native.lookahead_offsets,
+                            cast("SparseReferenceMode", reference_mode),
+                        ).mode,
                         positions=np.repeat(captured.positions[None], slots, axis=0),
                         orientations=np.repeat(captured.orientations[None], slots, axis=0),
                     )
@@ -363,7 +368,11 @@ def load_policy(
                     root=None,
                 )
             sparse = (
-                motion.three_point(frame, tracker.native.lookahead_offsets)
+                motion.sparse(
+                    frame,
+                    tracker.native.lookahead_offsets,
+                    cast("SparseReferenceMode", reference_mode),
+                )
                 if kinematics is not None
                 else None
             )
@@ -1008,10 +1017,6 @@ class TrackerSubject(EvalSubject):
                 ),
             }
             env.artifacts["metrics"].write_text(json.dumps(metrics, indent=2) + "\n")
-            trajectory = TrajectoryBuilder(inputs, name="TrackerSubject", model=self.config.policy)
-            trajectory.step(
-                message=json.dumps(metrics),
-                request=env.artifacts["manifest"],
-                response=env.artifacts["metrics"],
-            )
+            trajectory = TrajectoryBuilder(inputs, name="TrackerSubject")
+            trajectory.event(json.dumps(metrics))
             return trajectory.build("answer")

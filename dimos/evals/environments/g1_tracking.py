@@ -176,8 +176,13 @@ class DenseMotion:
             dtype=np.float64,
         )
 
-    def three_point(self, frame: int, offsets: Sequence[int]) -> SparseReference:
-        """The same reference, reduced to native wrist/torso visibility.
+    def sparse(
+        self,
+        frame: int,
+        offsets: Sequence[int],
+        mode: Literal["three_point", "five_point"] = "three_point",
+    ) -> SparseReference:
+        """The same reference with native sparse visibility; five-point includes ankles.
 
         Preserve native lookahead order and hold the final pose past the motion
         end. Pelvis/feet arrays are present but masked by the native mode.
@@ -188,7 +193,7 @@ class DenseMotion:
         indices = np.minimum(frame + np.asarray(offsets), len(self.joints) - 1)
         bodies = [self.body_names.index(name) for name in KEYPOINT_NAMES]
         return SparseReference(
-            "three_point",
+            mode,
             self.positions[indices][:, bodies].copy(),
             self.orientations[indices][:, bodies].copy(),
         )
