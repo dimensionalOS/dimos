@@ -1,0 +1,21 @@
+name: review
+
+# Same-repo PRs, made ready for full testing on the warm GPU runners.
+
+on:
+  pull_request:
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    # Local until _review-template.yml is on main. Then call
+    # dimensionalOS/dimos/.github/workflows/_review-template.yml@main and admit
+    # only that file at refs/heads/main to the gpu-ci runner group: this file
+    # runs from the PR's merge ref, which a runner group cannot name.
+    uses: ./.github/workflows/_review-template.yml

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Get this checkout ready for every test and every feature: all dependency groups
+# and extras, the LFS files and test data, the native builds, the DimSim and web
+# frontends, and the Playwright browsers.
+#
+# The review workflow runs this for each PR on the gpu-warm runners. Their hosts
+# also run it on main to keep a warm copy, and each job starts from a snapshot of
+# that copy, so only what the PR changes is downloaded, installed or built.
+#
+# GH_TOKEN, if set, is sent with the LFS downloads and nothing else.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+lfs_auth=()
+if [[ -n "${GH_TOKEN:-}" ]]; then
+  n=${GIT_CONFIG_COUNT:-0}
+  lfs_auth=("GIT_CONFIG_COUNT=$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader"
+            "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)")
+fi
+unset GH_TOKEN
+
+# Every LFS file outside data/.lfs (.lfsconfig excludes it), then the data
+# archives the code uses.
+env "${lfs_auth[@]}" git lfs pull
+env "${lfs_auth[@]}" bin/fetch-test-data
+unset lfs_auth
+
+# Every group and extra, except:
+# - dds and unitree-dds: cyclonedds has no wheel for Python 3.14 (the tests group
+#   leaves it out there too), and building it needs the CycloneDDS C library;
+# - onnxruntime, which the tests group brings: onnxruntime-gpu (the cuda extra)
+#   ships the same module, and with both installed either can overwrite the
+#   other's files. So nothing may sync after this: a plain `uv run` syncs the
+#   default groups and would put onnxruntime back.
+uv sync --frozen --all-groups --all-extras --no-extra dds --no-extra unitree-dds \
+  --no-install-package onnxruntime
+export UV_NO_SYNC=1
+
+# rustup's default home, for the PyO3 extensions.
+if [[ -d "$HOME/.cargo/bin" ]]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
+# The C++ extension, then the PyO3 extensions, test CLIs and Nix modules if this
+# host has cargo, npm and nix (it warns about each one it skips).
+bin/build-test-natives
+
+# `dimsim build` keeps any existing dist/: rebuild it when misc/DimSim is not the
+# tree it was built from. bin/dimsim-prepare also installs DimSim's Chromium.
+tree=$(git rev-parse HEAD:misc/DimSim)
+if [[ "$(cat misc/DimSim/dist/.source-tree 2>/dev/null)" != "$tree" ]]; then
+  rm -rf misc/DimSim/dist
+  bin/dimsim-prepare
+  echo "$tree" > misc/DimSim/dist/.source-tree
+fi
+
+# The web SDK and cockpit, which the relay bridge would otherwise build inside
+# the first test that starts it. They are rebuilt only when their inputs change.
+uv run python - <<'EOF'
+from dimos.web.relay_bridge import relay_process
+from dimos.web.relay_bridge.locate import find_web_dir
+
+web = find_web_dir()
+relay_process.ensure_web_dist(web)
+if not relay_process._dists_fresh(web, relay_process._input_stamp(web)):
+    raise SystemExit("The web SDK and cockpit did not build: see the log above.")
+EOF
+
+# The browsers of the web_browser tests. Their system libraries are the host's.
+uv run playwright install chromium firefox

@@ -1,0 +1,76 @@
+name: gpu-health
+
+# Daily: main set up on a gpu-warm runner as for a PR, then checked by
+# bin/ci/check-gpu-env (GPU, CUDA, WebGL on the GPU, browsers, native toolchains).
+# A failure files a ci-alerts issue, or comments on the open one when what fails
+# changes; a pass closes it. PRs that change the check run it too, without the
+# issue.
+
+on:
+  schedule:
+    - cron: '17 6 * * *'  # 06:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/gpu-health.yml
+      - .github/workflows/_review-template.yml
+      - bin/ci/check-gpu-env
+
+concurrency:
+  group: gpu-health-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  check:
+    permissions:
+      contents: read
+    # Local until _review-template.yml is on main, as in review.yml.
+    uses: ./.github/workflows/_review-template.yml
+    with:
+      check: true
+
+  report:
+    needs: check
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && contains(fromJSON('["success", "failure"]'), needs.check.result) }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: File, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.check.result }}
+          FAILED: ${{ needs.check.outputs.failed }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          issue=$(gh issue list --label ci-alerts --state open --limit 100 --json number,body \
+            --jq 'map(select(.body | contains("<!-- gpu-health:")))[0].number // empty')
+          if [[ $RESULT == success ]]; then
+            if [[ -n $issue ]]; then gh issue close "$issue" --comment "Every check passes again: $RUN"; fi
+            exit 0
+          fi
+          failed=${FAILED:-setup}  # no list of failed checks: the job failed before them
+          if [[ $failed == setup ]]; then
+            what="The job failed before the checks: setting up main failed, or no runner took the job."
+          else
+            what="Failed checks: **${failed//,/, }**."
+          fi
+          if [[ -z $issue ]]; then
+            gh label create ci-alerts --color d93f0b --description "Filed by CI health checks" 2>/dev/null || true
+            gh issue create --label ci-alerts --title "Daily GPU runner check failed" --body "<!-- gpu-health: $failed -->
+          $what Run: $RUN
+
+          gpu-health (bin/ci/check-gpu-env) comments here when what fails changes, and closes this once every check passes.
+          @Dreamsorcerer"
+            exit 0
+          fi
+          last=$(gh issue view "$issue" --json body,comments \
+            --jq '[.body, .comments[].body] | map(capture("<!-- gpu-health: (?<f>[^ ]+) -->").f) | last // ""')
+          if [[ $last != "$failed" ]]; then
+            gh issue comment "$issue" --body "<!-- gpu-health: $failed -->
+          $what Run: $RUN"
+          fi
