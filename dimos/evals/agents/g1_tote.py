@@ -153,8 +153,18 @@ class ToteSubject(EvalSubject):
     def preflight(self, environment: Environment) -> None:
         if not isinstance(environment, ToteEnvironment) or self.config.modules:
             raise ValueError("ToteSubject requires isolated ToteEnvironment without modules")
-        with open_tote_candidate(self.config.candidate):
-            pass
+        with open_tote_candidate(self.config.candidate) as artifact:
+            if artifact.candidate.walk is not None:
+                settings = protocol(environment.config.protocol_path)
+                if (
+                    self.config.reference_segment is not None
+                    or environment.config.tote_scale != (0.75, 2 / 3, 0.75)
+                    or "destination_position" not in settings
+                    or "destination_quaternion" not in settings
+                ):
+                    raise ValueError(
+                        "Walking requires fresh pickup of the smaller tote and a counter pose"
+                    )
         if self.config.reference_segment is not None:
             segment = self.config.reference_segment
             if not segment.motion.is_file():
@@ -437,6 +447,9 @@ class ToteSubject(EvalSubject):
                     np.asarray(p["destination_position"]) - initial_tote
                     if "destination_position" in p
                     else np.asarray(DESTINATION_OFFSET),
+                    destination_orientation=np.asarray(p["destination_quaternion"])
+                    if "destination_quaternion" in p
+                    else None,
                 )
                 program = ToteProgram(candidate, stages, object_position=tuple(initial_tote))
                 manifest.update(
@@ -475,6 +488,7 @@ class ToteSubject(EvalSubject):
                         observation=ToteObservation(
                             time=now,
                             object_position=tuple(data.xpos[tote]),
+                            object_orientation=tuple(data.xquat[tote]),
                             finger_forces=(
                                 physical_observation.left_finger_force,
                                 physical_observation.right_finger_force,
@@ -488,19 +502,11 @@ class ToteSubject(EvalSubject):
                 if program.done:
                     break
                 if update is not None:
-                    targets = np.concatenate(
-                        (update.target.positions, update.target.orientations), axis=1
-                    )
-                    accepted = coordinator.task_invoke(
-                        "global",
-                        "move_to_world_targets",
-                        {
-                            "left_wrist": targets[0].tolist(),
-                            "right_wrist": targets[1].tolist(),
-                            "torso": targets[2].tolist(),
-                            "frame_id": "episode",
-                            "duration": update.duration,
-                        },
+                    assert task.kinematics is not None
+                    accepted = task._apply_tote_reference(
+                        update,
+                        task.kinematics.world(state.q, state.position, state.quat),
+                        "episode",
                     )
                     if not accepted:
                         failure = task.status()["reason"] or "world target rejected"
@@ -567,6 +573,13 @@ class ToteSubject(EvalSubject):
                         )
                         segment_completed = now - segment_hold_started >= segment.hold_seconds
             command = commands[-1] if len(commands) > before else None
+            reference = (
+                task.world_trajectory.window(task.trajectory_elapsed, [0])
+                if task.world_trajectory is not None
+                else task.global_reference.window(np.zeros(3), [0])
+                if task.global_reference is not None
+                else None
+            )
             trace.append(
                 {
                     "frame": frame,
@@ -585,11 +598,11 @@ class ToteSubject(EvalSubject):
                     "physical_goal": program.goal.positions.tolist()
                     if program and program.goal
                     else None,
-                    "reference_keypoints": task.global_reference.window(np.zeros(3), [0])
-                    .positions[0]
-                    .tolist()
-                    if task.global_reference
+                    "reference_keypoints": reference.positions[0].tolist() if reference else None,
+                    "reference_orientations": reference.orientations[0].tolist()
+                    if reference
                     else None,
+                    "reference_mode": reference.mode if reference else None,
                     "correction": bool(update and update.correction),
                     "opening": opening,
                     "tote_pose": np.r_[data.xpos[tote], data.xquat[tote]].tolist(),
