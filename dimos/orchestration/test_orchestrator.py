@@ -333,6 +333,9 @@ def test_a_request_to_the_orchestrator_reaches_the_file(tmp_path: Path, build: B
     base = build(_blueprint(job)).get_instance(FakeBase)
 
     def arrived_on_request() -> bool:
+        # The request can cancel go_to before its RPC handler runs.
+        if not base.calls():
+            return False
         base.request("arrive")
         return "mark" in base.calls()
 
