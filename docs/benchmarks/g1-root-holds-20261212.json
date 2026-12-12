@@ -1,0 +1,530 @@
+{
+  "scope": "Isolated native physics response screening; no live fallback, runtime loss detection, estimator, operator, payload, contact or recovery qualification.",
+  "outcome": "Neither candidate satisfies the predeclared entry-command screen; neither is enabled in the live task.",
+  "implementation_commits": [
+    "d5ddccaacf1d0b39a9248fd97e26f6f23ad4f090",
+    "fe7f3c54553b52530b917b42b04fb6e6b835f1b1"
+  ],
+  "protocol": {
+    "suite": "dimos.evals.suites.g1_tracker_root_errors",
+    "policy": "holosoma_global_superodom",
+    "reference_mode": "three_point",
+    "joint_target_limits": "preserve_pd",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "frames": 325,
+    "policy_dt_s": 0.02,
+    "loss_start_frame": 100,
+    "loss_end_frame_exclusive": 150,
+    "hold_latched_after_root_return": true,
+    "predeclared_thresholds": {
+      "max_planar_displacement_m": 0.25,
+      "min_pelvis_height_m": 0.45,
+      "max_joint_speed_rad_s": 35.0,
+      "entry_target_jump_rad": 0.2,
+      "entry_requested_torque_jump_fraction": 0.25,
+      "settled_frames": 25,
+      "settled_max_root_speed_m_s": 0.1,
+      "settled_max_angular_speed_rad_s": 0.3,
+      "settled_max_joint_speed_rad_s": 2.0
+    }
+  },
+  "limitations": [
+    "Entry limits are conservative screening limits borrowed from stationary handover; loss occurs during motion and failure does not by itself prove a harmful contact outcome.",
+    "Instant known dropout bypasses runtime guards; detection latency and explicit recovery remain unqualified.",
+    "Motion fidelity remains scored against the original advancing reference; cancellation intentionally fails that task and cannot be advertised as successful tracking.",
+    "Baseline recordings lack the new speed-summary fields; null means unavailable, not a measured zero or a failed settling check.",
+    "Six candidate trials share identical first 100 physical-state and command frames with their corresponding continued-reference trial."
+  ],
+  "trials": [
+    {
+      "strategy": "continue_reference",
+      "seed": 0,
+      "run": "run-20261212-081812-orb4xcc3",
+      "case": "g1_root_dropout_seed_0",
+      "identical_100_frame_prefix": true,
+      "frames": 257,
+      "failure": "pelvis below minimum height",
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 2.075831135676712,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": null,
+        "angular_speed_rad_s": null,
+        "joint_speed_rad_s": null
+      },
+      "screens": {
+        "complete": false,
+        "no_cutoff": false,
+        "planar_displacement": false,
+        "entry_target": false,
+        "entry_torque": true,
+        "root_settled": null,
+        "angular_settled": null,
+        "joints_settled": null,
+        "latched": false
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.26198651641607285,
+        "requested_torque_jump_nm": 16.030796885639443,
+        "requested_torque_jump_fraction": 0.11961839453713576,
+        "limited_torque_jump_fraction": 0.11961839453713576,
+        "source_continuation_target_jump_rad": 0.26198651641607285,
+        "source_continuation_torque_jump_fraction": 0.11961839453713576,
+        "entry_joint_speed_rad_s": 3.368758297221196,
+        "entry_root_speed_m_s": 0.46212511827184494,
+        "entry_angular_speed_rad_s": 1.5007917715369146
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.4363833654306731,
+        "peak_joint_velocity_rad_s": 28.359901983550262,
+        "root_rmse_m": 0.534411570303656,
+        "wrist_rmse_m": 0.510958760786277
+      }
+    },
+    {
+      "strategy": "continue_reference",
+      "seed": 1,
+      "run": "run-20261212-081812-orb4xcc3",
+      "case": "g1_root_dropout_seed_1",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 2.0889500887861,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": null,
+        "angular_speed_rad_s": null,
+        "joint_speed_rad_s": null
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": false,
+        "entry_target": false,
+        "entry_torque": true,
+        "root_settled": null,
+        "angular_settled": null,
+        "joints_settled": null,
+        "latched": false
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.25033044815063477,
+        "requested_torque_jump_nm": 21.73507503200115,
+        "requested_torque_jump_fraction": 0.15636744627338955,
+        "limited_torque_jump_fraction": 0.15636744627338955,
+        "source_continuation_target_jump_rad": 0.25033044815063477,
+        "source_continuation_torque_jump_fraction": 0.15636744627338955,
+        "entry_joint_speed_rad_s": 3.3861453983614216,
+        "entry_root_speed_m_s": 0.46125388532215195,
+        "entry_angular_speed_rad_s": 1.4648090874168802
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.4738192229856821,
+        "peak_joint_velocity_rad_s": 23.56175484823885,
+        "root_rmse_m": 0.4698069195636671,
+        "wrist_rmse_m": 0.42157732548884164
+      }
+    },
+    {
+      "strategy": "continue_reference",
+      "seed": 2,
+      "run": "run-20261212-081812-orb4xcc3",
+      "case": "g1_root_dropout_seed_2",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 2.0476715686354283,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": null,
+        "angular_speed_rad_s": null,
+        "joint_speed_rad_s": null
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": false,
+        "entry_target": false,
+        "entry_torque": true,
+        "root_settled": null,
+        "angular_settled": null,
+        "joints_settled": null,
+        "latched": false
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "8d0f1eb825efd45caa4582513fe02bf674651eef",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.3181956633925438,
+        "requested_torque_jump_nm": 18.45230559564521,
+        "requested_torque_jump_fraction": 0.14528249363508022,
+        "limited_torque_jump_fraction": 0.14528249363508022,
+        "source_continuation_target_jump_rad": 0.3181956633925438,
+        "source_continuation_torque_jump_fraction": 0.14528249363508022,
+        "entry_joint_speed_rad_s": 3.3378085690155914,
+        "entry_root_speed_m_s": 0.4728857411644277,
+        "entry_angular_speed_rad_s": 1.568166796077592
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.4740460391144898,
+        "peak_joint_velocity_rad_s": 32.410407294644564,
+        "root_rmse_m": 0.4542523353244509,
+        "wrist_rmse_m": 0.4101025107624254
+      }
+    },
+    {
+      "strategy": "latched_joint_hold",
+      "seed": 0,
+      "run": "run-20261212-082832-swug4lxj",
+      "case": "g1_root_dropout_seed_0",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 0.10657903138118782,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": 0.00011570106263660574,
+        "angular_speed_rad_s": 0.0005879258871517484,
+        "joint_speed_rad_s": 0.003274372789270547
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": true,
+        "entry_target": false,
+        "entry_torque": false,
+        "root_settled": true,
+        "angular_settled": true,
+        "joints_settled": true,
+        "latched": true
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "d5ddccaacf1d0b39a9248fd97e26f6f23ad4f090",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.8870312944054604,
+        "requested_torque_jump_nm": 39.09012734651657,
+        "requested_torque_jump_fraction": 0.7223284944401881,
+        "limited_torque_jump_fraction": 0.7223284944401881,
+        "source_continuation_target_jump_rad": 0.26198651641607285,
+        "source_continuation_torque_jump_fraction": 0.11961839453713576,
+        "entry_joint_speed_rad_s": 3.368758297221196,
+        "entry_root_speed_m_s": 0.46212511827184494,
+        "entry_angular_speed_rad_s": 1.5007917715369146
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.47478910457212703,
+        "peak_joint_velocity_rad_s": 7.537731384754769,
+        "root_rmse_m": 0.8062239782089015,
+        "wrist_rmse_m": 0.8438494305379096
+      }
+    },
+    {
+      "strategy": "latched_joint_hold",
+      "seed": 1,
+      "run": "run-20261212-082832-swug4lxj",
+      "case": "g1_root_dropout_seed_1",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 0.10221448990598718,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": 0.00013928859659388448,
+        "angular_speed_rad_s": 0.0007892907188089332,
+        "joint_speed_rad_s": 0.0038343182109647957
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": true,
+        "entry_target": false,
+        "entry_torque": false,
+        "root_settled": true,
+        "angular_settled": true,
+        "joints_settled": true,
+        "latched": true
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "d5ddccaacf1d0b39a9248fd97e26f6f23ad4f090",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.8946966826915741,
+        "requested_torque_jump_nm": 39.3564011043069,
+        "requested_torque_jump_fraction": 0.7285705835467726,
+        "limited_torque_jump_fraction": 0.7285705835467726,
+        "source_continuation_target_jump_rad": 0.25033044815063477,
+        "source_continuation_torque_jump_fraction": 0.15636744627338955,
+        "entry_joint_speed_rad_s": 3.3861453983614216,
+        "entry_root_speed_m_s": 0.46125388532215195,
+        "entry_angular_speed_rad_s": 1.4648090874168802
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.4738192229856821,
+        "peak_joint_velocity_rad_s": 6.903840565059296,
+        "root_rmse_m": 0.8051712563962549,
+        "wrist_rmse_m": 0.8429716045573791
+      }
+    },
+    {
+      "strategy": "latched_joint_hold",
+      "seed": 2,
+      "run": "run-20261212-082832-swug4lxj",
+      "case": "g1_root_dropout_seed_2",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 0.11159495562524782,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": 4.7635593192041e-05,
+        "angular_speed_rad_s": 0.00016821263143064244,
+        "joint_speed_rad_s": 0.0016928730335163914
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": true,
+        "entry_target": false,
+        "entry_torque": false,
+        "root_settled": true,
+        "angular_settled": true,
+        "joints_settled": true,
+        "latched": true
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "d5ddccaacf1d0b39a9248fd97e26f6f23ad4f090",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.8529090583324432,
+        "requested_torque_jump_nm": 39.34838272296715,
+        "requested_torque_jump_fraction": 0.6945420301237568,
+        "limited_torque_jump_fraction": 0.6945420301237568,
+        "source_continuation_target_jump_rad": 0.3181956633925438,
+        "source_continuation_torque_jump_fraction": 0.14528249363508022,
+        "entry_joint_speed_rad_s": 3.3378085690155914,
+        "entry_root_speed_m_s": 0.4728857411644277,
+        "entry_angular_speed_rad_s": 1.568166796077592
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.4740460391144898,
+        "peak_joint_velocity_rad_s": 8.341831275669122,
+        "root_rmse_m": 0.8009921296067355,
+        "wrist_rmse_m": 0.8378581339784416
+      }
+    },
+    {
+      "strategy": "latched_sparse_hold",
+      "seed": 0,
+      "run": "run-20261212-083121-p7ckvju7",
+      "case": "g1_root_dropout_seed_0",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 0.11422004852049618,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": 0.009425125572467021,
+        "angular_speed_rad_s": 0.004144447603878347,
+        "joint_speed_rad_s": 0.05757915906565899
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": true,
+        "entry_target": false,
+        "entry_torque": false,
+        "root_settled": true,
+        "angular_settled": true,
+        "joints_settled": true,
+        "latched": true
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "fe7f3c54553b52530b917b42b04fb6e6b835f1b1",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.7285530343651772,
+        "requested_torque_jump_nm": 38.45735301755236,
+        "requested_torque_jump_fraction": 0.5932762685509931,
+        "limited_torque_jump_fraction": 0.5932762685509931,
+        "source_continuation_target_jump_rad": 0.26198651641607285,
+        "source_continuation_torque_jump_fraction": 0.11961839453713576,
+        "entry_joint_speed_rad_s": 3.368758297221196,
+        "entry_root_speed_m_s": 0.46212511827184494,
+        "entry_angular_speed_rad_s": 1.5007917715369146
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.47478910457212703,
+        "peak_joint_velocity_rad_s": 5.910311806503009,
+        "root_rmse_m": 0.8334774634060872,
+        "wrist_rmse_m": 0.8634324512021948
+      }
+    },
+    {
+      "strategy": "latched_sparse_hold",
+      "seed": 1,
+      "run": "run-20261212-083121-p7ckvju7",
+      "case": "g1_root_dropout_seed_1",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 0.10792194866818441,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": 0.009262094433190324,
+        "angular_speed_rad_s": 0.0033418086924086113,
+        "joint_speed_rad_s": 0.05371912887678019
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": true,
+        "entry_target": false,
+        "entry_torque": false,
+        "root_settled": true,
+        "angular_settled": true,
+        "joints_settled": true,
+        "latched": true
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "fe7f3c54553b52530b917b42b04fb6e6b835f1b1",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.6498708724975586,
+        "requested_torque_jump_nm": 38.577057261851394,
+        "requested_torque_jump_fraction": 0.5292037066474927,
+        "limited_torque_jump_fraction": 0.5292037066474927,
+        "source_continuation_target_jump_rad": 0.25033044815063477,
+        "source_continuation_torque_jump_fraction": 0.15636744627338955,
+        "entry_joint_speed_rad_s": 3.3861453983614216,
+        "entry_root_speed_m_s": 0.46125388532215195,
+        "entry_angular_speed_rad_s": 1.4648090874168802
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.4738192229856821,
+        "peak_joint_velocity_rad_s": 5.868926078097773,
+        "root_rmse_m": 0.8255562859996256,
+        "wrist_rmse_m": 0.8545318043115359
+      }
+    },
+    {
+      "strategy": "latched_sparse_hold",
+      "seed": 2,
+      "run": "run-20261212-083121-p7ckvju7",
+      "case": "g1_root_dropout_seed_2",
+      "identical_100_frame_prefix": true,
+      "frames": 325,
+      "failure": null,
+      "motion_fidelity_passed": false,
+      "max_planar_displacement_m": 0.10210025384613328,
+      "final_25_frame_max_speeds": {
+        "root_speed_m_s": 0.011483644022956884,
+        "angular_speed_rad_s": 0.0045022465486979175,
+        "joint_speed_rad_s": 0.068688094909238
+      },
+      "screens": {
+        "complete": true,
+        "no_cutoff": true,
+        "planar_displacement": true,
+        "entry_target": false,
+        "entry_torque": false,
+        "root_settled": true,
+        "angular_settled": true,
+        "joints_settled": true,
+        "latched": true
+      },
+      "protective_response_passed": false,
+      "code": {
+        "git_sha": "fe7f3c54553b52530b917b42b04fb6e6b835f1b1",
+        "dirty": true
+      },
+      "model_sha256": "d908282c7589bb577ce4134d2d7b5e4bd68fc150d6a4383e0cd780ee4186f2ab",
+      "entry": {
+        "target_jump_rad": 0.7081466615200043,
+        "requested_torque_jump_nm": 38.147039444681745,
+        "requested_torque_jump_fraction": 0.5766589240816321,
+        "limited_torque_jump_fraction": 0.5766589240816321,
+        "source_continuation_target_jump_rad": 0.3181956633925438,
+        "source_continuation_torque_jump_fraction": 0.14528249363508022,
+        "entry_joint_speed_rad_s": 3.3378085690155914,
+        "entry_root_speed_m_s": 0.4728857411644277,
+        "entry_angular_speed_rad_s": 1.568166796077592
+      },
+      "models": {
+        "/Users/pimvandenbosch/.cache/dimos/holosoma/holosoma_global_superodom.onnx": "04c0ebb0e04f67e19ddbfd56e2d570109a0631c99577bea822fe868f7c5ea072"
+      },
+      "motion_sha256": "296303f225a70013e719be9e594d1f528366df405753422a59bbea12deb392bf",
+      "metrics": {
+        "min_pelvis_height_m": 0.4740460391144898,
+        "peak_joint_velocity_rad_s": 4.987729377200653,
+        "root_rmse_m": 0.87470281594053,
+        "wrist_rmse_m": 0.9035104781840441
+      }
+    }
+  ]
+}
