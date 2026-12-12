@@ -22,7 +22,9 @@ import json
 from typing import Any
 
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
+from dimos.core.coordination.blueprint_config.fields import discard_replaced_variants
 from dimos.core.coordination.blueprint_config.schema import (
+    ModuleSchema,
     OptionTarget,
     ParserSchema,
     coerce_cli_value,
@@ -48,10 +50,10 @@ def merge_root_source(
     source: str,
     schema: ParserSchema,
 ) -> None:
-    module_roots: dict[str, str] = {}
+    module_roots: dict[str, ModuleSchema] = {}
     for module in schema.modules:
-        module_roots[module.atom.name.lower()] = module.atom.name
-        module_roots[config_key(module.atom.name).lower()] = module.atom.name
+        module_roots[module.atom.name.lower()] = module
+        module_roots[config_key(module.atom.name).lower()] = module
 
     for raw_root, raw_value in values.items():
         if not isinstance(raw_root, str):
@@ -69,7 +71,10 @@ def merge_root_source(
         elif root == "transports":
             deep_merge(transport_values, normalized)
         elif root in module_roots:
-            deep_merge(module_values[module_roots[root]], normalized)
+            module = module_roots[root]
+            current = module_values[module.atom.name]
+            discard_replaced_variants(module.config_cls, current, normalized)
+            deep_merge(current, normalized)
         else:
             choices = [*module_roots, "g", "transports"]
             suggestion = difflib.get_close_matches(root, choices, n=1)
@@ -146,6 +151,9 @@ def merge_cli(
     tokens: tuple[str, ...],
     schema: ParserSchema,
 ) -> None:
+    # Collect sibling flags before choosing the variant, regardless of flag order.
+    cli_modules: dict[str, Any] = {}
+    module_options: list[tuple[OptionTarget, Any]] = []
     index = 0
     while index < len(tokens):
         token = tokens[index]
@@ -205,7 +213,8 @@ def merge_cli(
             raise BlueprintConfigError(f"Negated option --{option} does not accept a value.")
         value = coerce_cli_value(raw_value, target, option)
         if target.section == "module":
-            deep_set(module_values[target.root], target.path, value)
+            deep_set(cli_modules, (target.root, *target.path), value)
+            module_options.append((target, value))
         elif target.section == "global":
             deep_set(global_values, target.path, value)
         else:
@@ -214,6 +223,15 @@ def merge_cli(
                 raise BlueprintConfigError(f"Transport section {target.root!r} is not an object.")
             deep_set(section, target.path, value)
         index += 1
+
+    for module in schema.modules:
+        name = module.atom.name
+        if name in cli_modules:
+            discard_replaced_variants(
+                module.config_cls, module_values[name], cli_modules[name], module.atom.kwargs
+            )
+    for target, value in module_options:
+        deep_set(module_values[target.root], target.path, value)
 
 
 def _environment_identity(path: tuple[str, ...]) -> tuple[str, str, tuple[str, ...]] | None:
