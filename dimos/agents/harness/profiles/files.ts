@@ -114,7 +114,8 @@ export function editProfile(file: ProfileFile, profile: Profile): void {
 
 function starterModule(slug: string): { filename: string; source: string } {
   const words = slug.split("-");
-  const stem = words.join("_");
+  // The runtime reserves a trailing _r<number> for compiled revisions.
+  const stem = words.join("_").replace(/_r(\d+)$/, "_r_$1");
   const moduleName = /^[a-z]/.test(stem) ? stem : `profile_${stem}`;
   const name = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join("");
   const className = /^[A-Z]/.test(name) && !["True", "False", "None"].includes(name) ? name : `Profile${name}`;
