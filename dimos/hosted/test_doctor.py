@@ -86,6 +86,18 @@ def test_doctor_reports_a_busy_second_port(mocker: MockerFixture, first_owned: b
     assert "port 7448" in (doctor._port() or "")
 
 
+@pytest.mark.parametrize("added", ["tcp/127.0.0.1", "iface/lo"])
+def test_doctor_checks_a_new_address_on_the_hosts_port(mocker: MockerFixture, added: str) -> None:
+    first = "tcp/[::1]:7447"
+    mocker.patch.object(doctor, "HostConfig", return_value=HostConfig(listen=f"{first},{added}"))
+    mocker.patch.object(machine, "local_host", return_value=mocker.Mock(listen=(first,)))
+    mocker.patch("dimos.hosted.daemon._ipv4", return_value="127.0.0.1")
+    probe = mocker.patch.object(doctor, "port_free", return_value=False)
+
+    assert doctor._port() == "port 7447 is in use on 127.0.0.1"
+    probe.assert_called_once_with("127.0.0.1", 7447)
+
+
 def test_a_loopback_only_host_is_flagged_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "HostConfig", lambda: HostConfig(listen="tcp/127.0.0.1:7447"))
     assert "Only this machine" in (doctor._reachable() or "")

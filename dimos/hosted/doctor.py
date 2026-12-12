@@ -82,12 +82,21 @@ def _port() -> str | None:
         return "Host needs a listen endpoint"
     local = machine.local_host()
     for endpoint in endpoints:
-        host, _, port = endpoint.partition("#")[0].partition("/")[2].rpartition(":")
-        if local is not None and any(
-            e.partition("#")[0].endswith(f":{port}") for e in local.listen
-        ):
+        if local is not None and endpoint in local.listen:
             continue
+        address, _, options = endpoint.partition("#")
+        host, _, port = address.partition("/")[2].rpartition(":")
+        iface = dict(o.partition("=")[::2] for o in options.split(";") if o).get("iface")
+        if host == "0.0.0.0" and iface:
+            from dimos.hosted.daemon import _ipv4
+
+            host = _ipv4(iface)
         if not port_free(host, int(port)):
+            # A port-only ss lookup could name our own listener on another address.
+            if local is not None and any(
+                e.partition("#")[0].endswith(f":{port}") for e in local.listen
+            ):
+                return f"port {port} is in use on {host}"
             break
     else:
         return None
