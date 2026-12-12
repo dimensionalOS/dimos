@@ -82,6 +82,10 @@ class RpcCall:
         self._rpc = rpc
 
     def __call__(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return self.call_with_timeout(None, *args, **kwargs)
+
+    def call_with_timeout(self, rpc_timeout: float | None, *args, **kwargs):  # type: ignore[no-untyped-def]
+        """Call it, waiting `rpc_timeout` seconds for the answer (None: the RPC's own timeout)."""
         if not self._rpc:
             logger.warning("RPC client not initialized")
             return None
@@ -94,7 +98,9 @@ class RpcCall:
                 self._stop_rpc_client()
             return None
 
-        result, unsub_fn = self._rpc.call_sync(f"{self._remote_name}/{self._name}", (args, kwargs))
+        result, unsub_fn = self._rpc.call_sync(
+            f"{self._remote_name}/{self._name}", (args, kwargs), rpc_timeout=rpc_timeout
+        )
         self._unsub_fns.append(unsub_fn)
         return result
 

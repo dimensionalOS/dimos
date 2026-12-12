@@ -45,7 +45,7 @@ from dimos.control.calibration.schema import (
     load_calibration,
     save_calibration,
 )
-from dimos.control.calibration.spec import model_sha256, specs_from_damiao_robot
+from dimos.control.calibration.spec import model_sha256, specs_from_robot
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import (
     LocalTransport,
     drive_and_record,
@@ -485,7 +485,7 @@ def test_a_save_that_fails_for_one_arm_puts_back_the_files_already_written(
             raise OSError("disk full")
         return save_calibration(target, calibration)
 
-    mocker.patch("dimos.robot.manipulators.damiao.connection.save_calibration", side_effect=save)
+    mocker.patch("dimos.control.calibration.arm_files.save_calibration", side_effect=save)
     with pytest.raises(OSError, match="disk full"):
         module.set_config(
             {
@@ -526,7 +526,7 @@ def test_files_from_the_calibration_tools_load_into_dual_openyam(
 ):
     with offline_robot_assets():
         require_model(DUAL_OPENYAM.gravity_model, "Dual OpenYAM")
-        specs = specs_from_damiao_robot(DUAL_OPENYAM)
+        specs = specs_from_robot(DUAL_OPENYAM)
         for spec in specs:
             first, link = spec.joint_names[0], spec.gravity_links[-1]
             save_calibration(

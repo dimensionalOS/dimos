@@ -52,3 +52,16 @@ def test_cli_rejects_infinite_speed_before_resolving_an_episode(tmp_path: Path) 
     result = CliRunner().invoke(app, ["replay", str(tmp_path / "absent"), "--speed", "inf"])
     assert result.exit_code == 2
     assert "finite" in result.output
+
+
+def test_frames_does_not_add_a_ground_truth_stream(tmp_path: Path) -> None:
+    recording = tmp_path / "memory.db"
+    with SqliteStore(path=str(recording)) as store:
+        state = JointState(ts=1.0, name=["fl_knee_joint"], position=[0.3])
+        store.stream("joint_state", JointState).append(state, ts=1.0)
+    original = recording.read_bytes()
+
+    with pytest.raises(ValueError, match="no ground_truth"):
+        frames(recording)
+
+    assert recording.read_bytes() == original

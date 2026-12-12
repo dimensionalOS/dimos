@@ -17,16 +17,14 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, BinaryIO
 
-from dimos_lcm.geometry_msgs import (
-    Point as LCMPoint,
-    Pose as LCMPose,
-    PoseStamped as LCMPoseStamped,
-    Quaternion as LCMQuaternion,
-)
-from dimos_lcm.nav_msgs import Path as LCMPath
-from dimos_lcm.std_msgs import Header as LCMHeader, Time as LCMTime
-
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.raw.geometry_msgs.Point import Point as LCMPoint
+from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
+from dimos.msgs.raw.nav_msgs.Path import Path as LCMPath
+from dimos.msgs.raw.std_msgs.Header import Header as LCMHeader
+from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
 from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:

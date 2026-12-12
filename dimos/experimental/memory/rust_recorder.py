@@ -22,9 +22,8 @@ from typing import Annotated, Any, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import WRITE_ROOT
 from dimos.core.core import rpc
-from dimos.core.module import Module
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In
 from dimos.memory.store.sqlite import SqliteStore
@@ -72,7 +71,7 @@ class RustStoreConfig(BaseModel):
     def _resolve_path(cls, value: str | os.PathLike[str]) -> str:
         path = Path(os.fspath(value))
         if not path.is_absolute():
-            path = DIMOS_PROJECT_ROOT / path
+            path = WRITE_ROOT / path
         return str(path)
 
 
@@ -100,7 +99,7 @@ class RustMcapStoreConfig(RustStoreConfig):
     """Write storage-encoded observations to an indexed, compressed MCAP artifact.
 
     ``attachments`` optionally embeds source files as-is under the supplied names
-    and media types. Relative source paths are resolved against the project root.
+    and media types. Relative source paths are resolved like the artifact path.
     A missing or unreadable source file prevents the native writer from opening
     the MCAP.
     """
@@ -207,33 +206,24 @@ class RustRecorder(NativeModule):
     """
 
     config: RustRecorderConfig
+    # The Rust recorder answers start and stop itself, so stop waits for it to finalize the file.
+    native_lifecycle = True
     tf: In[TFMessage]
 
     @rpc
     def build(self) -> None:
+        # In replay the process gets no streams, so it never touches the recording being replayed.
         if self.config.g.replay:
-            Module.build(self)
-            return
-        super().build()
-
-    @rpc
-    def start(self) -> None:
-        if self.config.g.replay:
-            Module.start(self)
             logger.info(
                 "Replay mode active; native recorder disabled",
                 artifact_path=self.config.store.path,
             )
-            return
-
-        specs = self._stream_specs()
-        if not specs:
-            Module.start(self)
-            return
-
-        self._prepare_store(specs)
+        specs = [] if self.config.g.replay else self._stream_specs()
+        # Before super().build(), which launches the process that opens the store.
+        if specs:
+            self._prepare_store(specs)
         self.config.streams = specs
-        super().start()
+        super().build()
 
     def _stream_specs(self) -> list[RustStreamSpec]:
         specs: list[RustStreamSpec] = []
