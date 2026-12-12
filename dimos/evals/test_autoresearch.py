@@ -13,14 +13,58 @@
 # limitations under the License.
 
 from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 
+from dimos.evals.agents.base import EvalSubject, SubjectConfig
+from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.autoresearch import evaluate, select_case
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner
-from dimos.evals.types import EvalCase, EvalResult
+from dimos.evals.types import EvalCase, EvalResult, RunningEnvironment
+
+
+class CommandTestEnvironment(Environment):
+    def start(self, modules, *, requires_mcp=False):
+        # Native libraries write directly to fd 1, bypassing redirect_stdout.
+        os.write(1, b"native evaluator output\n")
+        return RunningEnvironment(mcp_url="", streams=(), artifacts={})
+
+
+class CommandTestSubjectConfig(SubjectConfig):
+    candidate: Path
+
+
+class CommandTestSubject(EvalSubject):
+    config: CommandTestSubjectConfig
+
+    def run(self, inputs, env, run_dir, *, timeout_s):
+        trajectory = TrajectoryBuilder(inputs, name="command-test", model="fixture")
+        trajectory.step(
+            message=self.config.candidate.read_text(),
+            request=run_dir / "request",
+            response=run_dir / "response",
+        )
+        return trajectory.build("answer")
+
+
+# Importable by the real command subprocess; no network, hardware or model.
+SUITE = [
+    EvalCase(
+        id=split,
+        inputs=expected,
+        environment=CommandTestEnvironment(),
+        grade=lambda outcome, expected=expected: float(outcome.trajectory.final_answer == expected),
+        tags=frozenset({split}),
+    )
+    for split, expected in (("dev", "42"), ("heldout", "43"))
+]
 
 
 @pytest.fixture
@@ -89,3 +133,37 @@ def test_infrastructure_error_is_retryable_not_a_candidate_failure(command_trial
     runner.run.return_value = [EvalResult(case_id="dev", error="missing model")]
     with pytest.raises(RuntimeError, match="missing model"):
         evaluate(request, suite="suite", agent="agent", artifact_field="candidate")
+
+
+@pytest.mark.parametrize("split,score", [("dev", 1.0), ("heldout", 0.0)])
+def test_command_stdout_is_one_evaluation_despite_native_output(tmp_path, split, score):
+    artifact = tmp_path / "candidate.txt"
+    artifact.write_text("42")
+    request = {
+        "task": "answer",
+        "artifact": str(artifact),
+        "directory": str(tmp_path),
+        "split": split,
+        "index": 0,
+    }
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "dimos.evals.autoresearch",
+            "--suite",
+            "dimos.evals.test_autoresearch",
+            "--agent",
+            "dimos.evals.test_autoresearch",
+        ],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=20,
+    )
+    measurement = json.loads(completed.stdout)
+    assert measurement["score"] == score
+    assert measurement["evidence"]["result"]["case_id"] == split
+    assert "native evaluator output" in (tmp_path / "eval.log").read_text()
+    assert Path(measurement["evidence"]["run_dir"]).is_dir()
