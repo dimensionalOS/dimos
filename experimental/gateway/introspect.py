@@ -813,6 +813,7 @@ def validate_launch(request: dict[str, Any]) -> dict[str, Any]:
 
     # run() calls cleanup_stale once every check has passed, before it registers or spawns anything
     run_registry.cleanup_stale = validated
+    main.rich_markup_mode = None  # Read plain CLI errors in this one-request child.
     output = io.StringIO()
     try:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):

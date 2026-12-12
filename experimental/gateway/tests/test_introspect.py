@@ -153,6 +153,12 @@ def test_the_cache_shares_a_computation_and_drops_expired_ones() -> None:
     assert set(cache.entries) == {"a", "c"}
 
 
+def test_launch_validation_reports_the_missing_option_value(tmp_path: Path) -> None:
+    request = {"argv": ["run", "demo", "--choice"], "env": {}}
+    result = asyncio.run(run_child(tmp_path, ["validate_launch"], request, python=sys.executable))
+    assert "--choice" in result["rejected"]
+
+
 def test_another_checkout_is_introspected_with_this_file_and_its_own_dimos(tmp_path: Path) -> None:
     # a branch checkout with no gateway in it: its own dimos must be the one imported
     robot = tmp_path / "dimos" / "robot"
