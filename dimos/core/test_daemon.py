@@ -29,6 +29,7 @@ import uuid
 import psutil
 import pytest
 
+from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core import run_registry
 from dimos.core.coordination.process_lifecycle import kill_run_processes
 from dimos.core.run_registry import (
@@ -412,7 +413,8 @@ coordinators[0].stop()
             [sys.executable, "-c", code, str(stop_file), str(ready_file), run_id, shutdown],
             capture_output=True,
             text=True,
-            timeout=20,
+            # This includes importing dimOS and starting two workers. Time shutdown from ready below.
+            timeout=HUNG_TEST_TIMEOUT,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert time.monotonic() - float(ready_file.read_text()) < 5
