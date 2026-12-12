@@ -28,6 +28,11 @@ import pytest
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
 from dimos.core.run_registry import RunEntry
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.sensor_msgs.Image import Image as RawImage
+from dimos.msgs.std_msgs.String import String
 from dimos.porcelain.dimos import Dimos
 from dimos.porcelain.module_handle import RemoteModuleProxy
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, RPCClient
@@ -298,6 +303,34 @@ def test_peek_returns_one_message(client: TestClient, dimos: dict[str, Any]) -> 
     }
     assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
     assert client.get("/active/streams/nope/peek").status_code == 404
+
+
+def test_live_json_includes_inherited_message_fields(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Handle:
+        def speak(self) -> list[Any]:
+            odom = Odometry(twist=Twist([1, 2, 3], [0, 0, 4]))
+            odom.pose.covariance[0] = 0.75
+            return [
+                Odometry.lcm_decode(odom.lcm_encode()),
+                RawImage(data=b"\xff\xfe", data_length=2),
+            ]
+
+        def get_config(self) -> dict[str, PoseStamped]:
+            return {"goal": PoseStamped(position=[1, 2, 3], frame_id="map", ts=5.0)}
+
+    monkeypatch.setattr(FakeDimos, "peek_stream", lambda *_: String("hello"))
+    monkeypatch.setattr(FakeDimos, "get_module", lambda *_: Handle())
+    assert client.get("/active/streams/image/peek").json()["value"] == {"data": "hello"}
+    speaker = "/active/modules/robot0:speaker"
+    odom, image = client.post(f"{speaker}/rpcs/speak").json()["result"]
+    assert image["data"] == "<2 bytes>"
+    assert odom["pose"]["covariance"][0] == 0.75
+    assert odom["twist"]["twist"]["angular"] == {"x": 0, "y": 0, "z": 4}
+    goal = client.get(f"{speaker}/config").json()["config"]["goal"]
+    assert goal["position"] == {"x": 1, "y": 2, "z": 3}
+    assert goal["frame_id"] == "map"
 
 
 class Unreachable(RPCClient):
