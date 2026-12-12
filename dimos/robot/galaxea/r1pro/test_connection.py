@@ -186,6 +186,8 @@ def test_nothing_is_published_until_every_segment_has_reported(
     r.module.stop()
     assert all(node.stopped and node.listener_count() == 0 for node in r.fake.nodes)
     assert all(not worker.is_alive() for worker in workers)
+    stats = r.module.sensor_stats()
+    assert stats["imu_chassis"]["decoded"] == stats["imu_torso"]["decoded"] == 1
     assert not r.module.status().connected
     sent = list(r.fake.control.published)
     r.drive(0.4, 0.0, 0.0)  # Disposed ports cannot restart motion.

@@ -637,8 +637,8 @@ class R1ProConnection(ConnectionModule):
             stream: str,
             ros_topic: str,
             ros_type: type,
-            worker: Any,
-            *args: Any,
+            dimos_type: type,
+            *,
             maxsize: int = 1,
         ) -> None:
             q: queue.Queue[Any] = queue.Queue(maxsize=maxsize)
@@ -651,14 +651,19 @@ class R1ProConnection(ConnectionModule):
                 )
             )
             self._sensor_workers.append(
-                Thread(target=worker, args=(stream, q, *args), daemon=True, name=f"r1pro-{stream}")
+                Thread(
+                    target=self._convert_loop,
+                    args=(stream, q, dimos_type),
+                    daemon=True,
+                    name=f"r1pro-{stream}",
+                )
             )
 
-        add_stream("head_depth", _HEAD_DEPTH_TOPIC, RosImage, self._convert_loop, Image)
+        add_stream("head_depth", _HEAD_DEPTH_TOPIC, RosImage, Image)
 
         if self.config.enable_imu:
-            add_stream("imu_chassis", "/hdas/imu_chassis", RosImu, self._imu_loop, maxsize=4)
-            add_stream("imu_torso", "/hdas/imu_torso", RosImu, self._imu_loop, maxsize=4)
+            add_stream("imu_chassis", "/hdas/imu_chassis", RosImu, Imu, maxsize=4)
+            add_stream("imu_torso", "/hdas/imu_torso", RosImu, Imu, maxsize=4)
 
         # Periodic per-stream stats reporter (joined on stop via _sensor_stop).
         if self.config.sensor_stats_interval_s > 0:
@@ -955,7 +960,7 @@ class R1ProConnection(ConnectionModule):
     # Sensor workers
 
     def _convert_loop(self, stream: str, q: queue.Queue[Any], dimos_type: type) -> None:
-        """ros_to_dimos passthrough worker (depth images)."""
+        """Publish depth immediately and keep each IMU for the joint feedback loop."""
         from dimos.protocol.pubsub.impl.rospubsub_conversion import ros_to_dimos
 
         out: Out[Any] = getattr(self, stream)
@@ -968,29 +973,15 @@ class R1ProConnection(ConnectionModule):
                 break
             t0 = time.perf_counter()
             try:
-                out.publish(ros_to_dimos(msg, dimos_type))
+                converted = ros_to_dimos(msg, dimos_type)
+                if dimos_type is Imu:
+                    with self._lock:
+                        setattr(self, f"_latest_{stream}", converted)
+                else:
+                    out.publish(converted)
                 self._record_decode(stream, (time.perf_counter() - t0) * 1e3, ok=True)
             except Exception:
                 self._record_decode(stream, (time.perf_counter() - t0) * 1e3, ok=False)
-                logger.exception(f"R1Pro {stream} decode error")
-
-    def _imu_loop(self, stream: str, q: queue.Queue[Any]) -> None:
-        """Store the latest converted IMU; re-emitted by the publish loop."""
-        from dimos.protocol.pubsub.impl.rospubsub_conversion import ros_to_dimos
-
-        target_attr = "_latest_imu_chassis" if stream == "imu_chassis" else "_latest_imu_torso"
-        while not self._sensor_stop.is_set():
-            try:
-                msg = q.get(timeout=0.5)
-            except queue.Empty:
-                continue
-            if msg is None:
-                break
-            try:
-                imu = ros_to_dimos(msg, Imu)
-                with self._lock:
-                    setattr(self, target_attr, imu)
-            except Exception:
                 logger.exception(f"R1Pro {stream} decode error")
 
 
