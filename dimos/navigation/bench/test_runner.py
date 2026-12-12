@@ -396,6 +396,7 @@ def test_harness_failures_are_errors_that_survive_a_rescore(tmp_path: Path) -> N
 def test_rescoring_refuses_recordings_it_cannot_score_and_keeps_the_results(tmp_path: Path) -> None:
     recorded, pruned = (_case(f"mined-s1-{i}", "mined", "dev", {}) for i in ("aaaaaa", "bbbbbb"))
     Manifest("test", Rules(), 0, [recorded, pruned]).save(tmp_path / SUITE_FILE)
+    (tmp_path / "charts").mkdir()  # nav-bench report --out charts/summary.html
     for case in (recorded, pruned):
         (tmp_path / case.id).mkdir()
         terminal = json.dumps({"reason": "arrived", "t0": 1.0})

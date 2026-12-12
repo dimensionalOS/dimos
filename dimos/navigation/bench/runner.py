@@ -289,7 +289,8 @@ def stop_all() -> None:
 def rescore(run_dir: Path) -> Path:
     """Score every episode in the run again from its recording, by the suite the run saved."""
     manifest = Manifest.load(run_dir / SUITE_FILE)
-    episode_dirs = sorted(d for d in run_dir.iterdir() if d.is_dir())
+    cases = {case.id: case for case in manifest.cases}
+    episode_dirs = sorted(d for d in run_dir.iterdir() if d.name in cases and d.is_dir())
     unscorable = [
         d.name for d in episode_dirs if (d / RECORDING_FILE).exists() and _lacks_body(_terminal(d))
     ]
@@ -302,7 +303,7 @@ def rescore(run_dir: Path) -> Path:
     results.unlink(missing_ok=True)
     with results.open("a") as out:
         for episode_dir in episode_dirs:
-            episode = Episode(manifest.case(episode_dir.name), episode_dir)
+            episode = Episode(cases[episode_dir.name], episode_dir)
             terminal = _terminal(episode_dir)
             out.write(json.dumps(asdict(_score(manifest, episode, terminal))) + "\n")
     return results
