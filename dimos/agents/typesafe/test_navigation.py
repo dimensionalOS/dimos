@@ -94,7 +94,7 @@ def odom(a: TypeSafeNavigationAgent, x: float = 0.0) -> None:
 def scene(a: TypeSafeNavigationAgent, robot_x: float = 0.0) -> None:
     """Chair at (3, 0); robot on the x axis facing it. Odom is the trigger, so it goes last."""
     a.detections_3d.transport.publish(det3d("chair", 3.0, 0.0))
-    time.sleep(0.05)
+    assert until(lambda: a._fresh("detections_3d") is not None)
     odom(a, robot_x)
     time.sleep(0.1)
 
@@ -153,7 +153,7 @@ def test_odometry_feeds_pose(rig: Rig) -> None:
     fake.answers = answers(x="forward")
     a.set_goal("go to the chair")
     a.detections_3d.transport.publish(det3d("chair", 3.0, 0.0))
-    time.sleep(0.05)
+    assert until(lambda: a._fresh("detections_3d") is not None)
     a.odometry.transport.publish(
         Odometry(ts=time.time(), frame_id="world", pose=Pose(position=(2.8, 0, 0.4)))
     )
@@ -234,7 +234,7 @@ def test_lost_detections_give_up(rig: Rig) -> None:
     fake.answers = answers(x="forward")
     a.set_goal("go to the chair")
     a.detections_2d.transport.publish(det2d("chair", 640.0, 200, 200))
-    time.sleep(0.05)
+    assert until(lambda: a._fresh("detections_2d") is not None)
     odom(a)
     assert until(lambda: moving(twists))
     a.config.stale_s = 0.0  # every detection is now stale
@@ -259,7 +259,7 @@ def test_2d_target_filling_the_view_counts_as_arrival(rig: Rig) -> None:
     fake.answers = answers(x="forward")
     a.set_goal("go to the chair")
     a.detections_2d.transport.publish(det2d("chair", 640.0, 1000, 600))  # 65% of the image
-    time.sleep(0.05)
+    assert until(lambda: a._fresh("detections_2d") is not None)
     odom(a)
     assert until(lambda: fake.calls > 0)
     assert until(lambda: (odom(a), a.current_goal() is None)[1])
