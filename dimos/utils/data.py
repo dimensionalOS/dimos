@@ -14,8 +14,10 @@
 
 from datetime import datetime
 from functools import cache
+from hashlib import sha256 as hash_bytes
+from importlib.metadata import version
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import platform
 import re
 import shutil
@@ -28,10 +30,12 @@ from typing import Any
 
 from filelock import FileLock
 
-from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
+from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+_REPO_URL = "https://github.com/dimensionalOS/dimos.git"
 
 
 def _get_user_data_dir() -> Path:
@@ -56,6 +60,27 @@ def _get_user_data_dir() -> Path:
     else:
         # Fallback for other systems
         return Path.home() / ".dimos"
+
+
+def _repo_ref() -> str:
+    """The ref an installed package clones: the tag of its release, or main.
+
+    A source tree without .git, such as sources copied into a Docker image, is a build
+    of main whatever its version says. A version that has no tag yet is not released.
+    """
+    # Installing a wheel puts its dist-info next to the package. A source tree has none.
+    if not any(DIMOS_PROJECT_ROOT.glob("dimos-*.dist-info")):
+        return "main"
+    tag = f"v{version('dimos')}"
+    found = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--tags", _REPO_URL, f"refs/tags/{tag}"],
+        capture_output=True,
+        text=True,
+    )
+    if found.returncode == 2:  # the remote answered and has no such tag
+        return "main"
+    found.check_returncode()
+    return tag
 
 
 @cache
@@ -97,8 +122,8 @@ def get_project_root() -> Path:
                         "--depth",
                         "1",
                         "--branch",
-                        "main",
-                        "https://github.com/dimensionalOS/dimos.git",
+                        _repo_ref(),
+                        _REPO_URL,
                         str(repo_dir),
                     ],
                     check=True,
@@ -106,10 +131,15 @@ def get_project_root() -> Path:
                     text=True,
                     env=env,
                 )
-            except subprocess.CalledProcessError as e:
+            except (FileNotFoundError, subprocess.CalledProcessError) as e:
+                reason = (
+                    "git is not installed" if isinstance(e, FileNotFoundError) else e.stderr.strip()
+                )
                 raise RuntimeError(
-                    f"Failed to clone dimos repository: {e.stderr}\n"
-                    f"Make sure you can access https://github.com/dimensionalOS/dimos.git"
+                    "This needs the DimOS repository, and an installed package has to clone it "
+                    f"from https://github.com/dimensionalOS/dimos.git. The clone failed: {reason}\n"
+                    "Run from a source checkout, or install git and give this machine access "
+                    "to GitHub."
                 )
             logger.info(
                 "Cloned the DimOS repository", duration=f"{time.monotonic() - started:.1f}s"
@@ -165,10 +195,10 @@ def get_generated_data_dir(extra_path: str = "") -> Path:
 
 
 def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = True) -> Path:
-    """A path, a stem in the working directory or project root, or an LFS name to pull.
+    """A path, a stem in the working directory or WRITE_ROOT, or an LFS name to pull.
 
     Without ``must_exist`` a name found nowhere is where it would be created: a
-    bare name in the project root, a path as given; nothing is pulled.
+    bare name in WRITE_ROOT, a path as given; nothing is pulled.
     """
     s = str(name)
     names = [s] if not suffix or s.endswith(suffix) else [s, s + suffix]
@@ -176,11 +206,11 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
         p = Path(candidate)
         if p.exists():
             return p
-        if (DIMOS_PROJECT_ROOT / p).exists():
-            return DIMOS_PROJECT_ROOT / p
+        if (WRITE_ROOT / p).exists():
+            return WRITE_ROOT / p
     p = Path(names[-1])
     if not must_exist:
-        return p if p.is_absolute() or p.parent != Path() else DIMOS_PROJECT_ROOT / p
+        return p if p.is_absolute() or p.parent != Path() else WRITE_ROOT / p
     if p.is_absolute():
         return p
     try:
@@ -189,6 +219,47 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
         if p.name == names[-1]:
             raise
         return get_data(p.name)
+
+
+def resolve_model_uri(uri: str | Path, *, sha256: str | None = None) -> Path:
+    """Resolve a local file or a file URI supported by Hugging Face's filesystem."""
+    if sha256 is not None and re.fullmatch(r"[a-fA-F0-9]{64}", sha256) is None:
+        raise ValueError("Expected SHA-256 must be 64 hexadecimal characters")
+
+    if isinstance(uri, str) and uri.startswith("hf://"):
+        # The Hub client is an optional dependency; local paths do not need it.
+        from huggingface_hub import HfFileSystem, hf_hub_download
+
+        try:
+            resolved = HfFileSystem().resolve_path(uri)
+        except NotImplementedError as exc:
+            raise ValueError(f"Expected a Hugging Face file URI with a filename: {uri}") from exc
+        if not resolved.path_in_repo:
+            raise ValueError(f"Expected a Hugging Face file URI with a filename: {uri}")
+        path = Path(
+            hf_hub_download(
+                repo_id=resolved.repo_id,
+                filename=resolved.path_in_repo,
+                repo_type=resolved.repo_type,
+                revision=resolved.revision,
+            )
+        )
+    elif isinstance(uri, str) and "://" in uri:
+        raise ValueError(f"Unsupported model URI: {uri}")
+    else:
+        path = Path(uri).expanduser()
+
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if sha256 is not None:
+        digest = hash_bytes()
+        with path.open("rb") as model:
+            for block in iter(lambda: model.read(1024 * 1024), b""):
+                digest.update(block)
+        actual = digest.hexdigest()
+        if actual != sha256.lower():
+            raise ValueError(f"Model digest mismatch for {path}: expected {sha256}, got {actual}")
+    return path
 
 
 def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:
@@ -511,6 +582,20 @@ class LfsPath(type(Path())):  # type: ignore[misc]
     def __hash__(self) -> int:
         """Hash the resolved path instead of pathlib's placeholder state."""
         return hash(self._ensure_downloaded())
+
+    def __eq__(self, other: object) -> bool:
+        """Two lazy paths compare by name without downloading; anything else by resolved path.
+
+        pathlib's __eq__ reads attributes that would materialize the asset, and since
+        Python 3.13 dataclasses compare fields with == even when they are the same object.
+        """
+        if isinstance(other, LfsPath):
+            return str(object.__getattribute__(self, "_lfs_filename")) == str(
+                object.__getattribute__(other, "_lfs_filename")
+            )
+        if not isinstance(other, PurePath):
+            return NotImplemented
+        return self._ensure_downloaded() == other
 
     def __truediv__(self, other: object) -> "LfsPath":
         """Path division operator - returns a new lazy LfsPath (no download)."""

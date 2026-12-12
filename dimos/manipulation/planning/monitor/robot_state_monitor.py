@@ -15,11 +15,10 @@
 """
 Robot State Monitor
 
-Monitor that tracks joint state and syncs it to a WorldSpec instance.
-This is the WorldSpec-based replacement for StateMonitor.
+Monitor that tracks joint state and hands it to a motion backend.
 
 Example:
-    monitor = RobotStateMonitor(world, lock, joint_names)
+    monitor = RobotStateMonitor(backend, lock, joint_names)
     monitor.start()
     monitor.on_joint_state(joint_state_msg)  # Called by subscriber
 """
@@ -40,45 +39,34 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from dimos.manipulation.planning.spec.protocols import WorldSpec
+    from dimos.manipulation.planning.backends.motion_backend import MotionBackend
 
 logger = setup_logger()
 
 
 class RobotStateMonitor:
-    """Monitors joint state updates and syncs them to WorldSpec.
-
-    This class subscribes to joint state messages and calls
-    world.sync_from_joint_state() to keep the world's live context
-    synchronized with the real robot state.
-
-    ## Thread Safety
+    """Keeps the latest robot joint state and hands each one to the motion backend.
 
     All state updates are protected by the provided lock. The on_joint_state
     callback can be called from any thread.
-
-    ## Comparison with StateMonitor
-
-    - StateMonitor: Works with PlanningScene ABC
-    - RobotStateMonitor: Works with WorldSpec Protocol
     """
 
     def __init__(
         self,
-        world: WorldSpec,
+        backend: MotionBackend,
         lock: threading.RLock,
         joint_names: list[str],
         timeout: float = 1.0,
     ) -> None:
-        """Create a world state monitor.
+        """Create a robot state monitor.
 
         Args:
-            world: WorldSpec instance to sync state to
+            backend: Motion backend to hand each joint state to
             lock: Shared lock for thread-safe access
             joint_names: Ordered list of canonical model joint names
             timeout: Timeout for waiting for initial state (seconds)
         """
-        self._world = world
+        self._backend = backend
         self._lock = lock
         self._joint_names = joint_names
         self._timeout = timeout
@@ -137,24 +125,21 @@ class RobotStateMonitor:
                 current_time = time.time()
 
                 # Store latest state FIRST - this ensures planning always has
-                # current positions even if sync_from_joint_state fails
-                # (e.g., after dynamically adding obstacles)
+                # current positions even if the backend refuses the state
                 self._latest_positions = positions
                 self._latest_velocities = velocities
                 self._last_update_time = current_time
 
-                # Sync to world's live context (for visualization)
                 try:
-                    # Create JointState for world sync (API uses JointState)
                     joint_state = JointState(
                         ts=msg.ts,
                         name=self._joint_names,
                         position=positions.tolist(),
                         velocity=velocities.tolist() if velocities is not None else [],
                     )
-                    self._world.sync_from_joint_state(joint_state)
+                    self._backend.set_joint_state(joint_state)
                 except Exception as e:
-                    logger.error(f"Failed to sync joint state to live context: {e}")
+                    logger.error(f"Failed to hand joint state to the motion backend: {e}")
 
                 # Call registered callbacks
                 for callback in self._state_callbacks:

@@ -69,6 +69,10 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
     def warn_if_unposed(self, q: StreamQuery) -> None:
         """Warn when *q* filters by position and no observation here has a pose to match."""
 
+    def size_bytes(self) -> int | None:
+        """Total payload bytes held here rather than in a blob store, or None if not known."""
+        return None
+
     @abstractmethod
     def query(self, q: StreamQuery) -> Iterator[Observation[T]]:
         """Execute query against metadata. Blobs are NOT loaded here."""
