@@ -116,7 +116,7 @@ class ToteSubject(EvalSubject):
         wall_clock: Callable[[], float],
         deadline: float,
     ) -> dict[str, Any]:
-        p = protocol()
+        p = protocol(env.settings.protocol_path)
         plant = env.plant
         backend = plant.backend
         model, data = backend.model, backend.data
@@ -268,7 +268,9 @@ class ToteSubject(EvalSubject):
                     candidate,
                     task.kinematics.world(state.q, state.position, state.quat),
                     KeypointPoses(initial_tote[None], initial_rotation[None]),
-                    np.asarray(DESTINATION_OFFSET),
+                    np.asarray(p["destination_position"]) - initial_tote
+                    if "destination_position" in p
+                    else np.asarray(DESTINATION_OFFSET),
                 )
                 program = ToteProgram(candidate, stages)
                 manifest.update(
@@ -409,7 +411,7 @@ class ToteSubject(EvalSubject):
         completed = bool(program and program.done)
         if not completed and failure is None:
             failure = "simulated task time limit"
-        physical = grade_tote(samples, tote_limits(initial_tote, initial_rotation))
+        physical = grade_tote(samples, tote_limits(initial_tote, initial_rotation, settings=p))
         return {
             "failure": failure,
             "program_completed": completed,

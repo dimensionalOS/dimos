@@ -1,0 +1,65 @@
+{
+  "version": 2,
+  "declared_before_search": "2026-12-12T16:25:00+08:00",
+  "task": "Carry tote_sand from SortingTable to the existing counter_right countertop and release stably",
+  "controller": "holosoma_global_mocap",
+  "training_seeds": [
+    20,
+    21,
+    22
+  ],
+  "heldout_seeds": [
+    30,
+    31,
+    32,
+    33,
+    34
+  ],
+  "maximum_candidates": 12,
+  "maximum_simulated_seconds_per_trial": 150,
+  "initial_joint_noise_rad": 0.003,
+  "object_xy_noise_m": 0.01,
+  "object_yaw_noise_rad": 0.035,
+  "lift_clearance_m": 0.05,
+  "lift_dwell_s": 0.5,
+  "transport_distance_m": 2.0,
+  "placement_position_tolerance_m": 0.03,
+  "placement_angle_tolerance_rad": 0.15,
+  "placement_linear_speed_m_s": 0.02,
+  "placement_angular_speed_rad_s": 0.1,
+  "release_dwell_s": 1.0,
+  "support_force_max_during_lift_n": 0.5,
+  "gripper_contact_force_max_after_release_n": 0.5,
+  "pelvis_height_min_m": 0.45,
+  "joint_velocity_max_rad_s": 35.0,
+  "acceptance": "At least 4/5 heldout complete workflows, zero falls, no interventions, and improvement over the frozen baseline. Intermediate-stage progress is reported separately and is not full task acceptance.",
+  "allowed_candidate_changes": [
+    "grasp/reference poses",
+    "trajectory waypoints",
+    "timing",
+    "bounded feedback",
+    "task logic",
+    "retry strategy"
+  ],
+  "fixed": [
+    "task criteria",
+    "heldout cases",
+    "physics/collision geometry",
+    "model weights",
+    "trained gains",
+    "actuator limits"
+  ],
+  "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending",
+  "destination_position": [
+    -0.91,
+    2.56,
+    0.9125
+  ],
+  "destination_quaternion": [
+    0.7071067811865476,
+    0.0,
+    0.0,
+    -0.7071067811865475
+  ],
+  "scope": "New task; old5/5 short-transfer result is a subskill baseline only; real trials deferred until office visit"
+}

@@ -43,6 +43,8 @@ MAX_ENTRY_DISTANCE = 0.08
 MAX_ENTRY_ANGLE = 0.15
 MAX_TICK_GAP = 0.15
 MAX_DURATION = 60.0
+COUNTER_DURATION = 150.0
+TASK_COUNTER = np.array([-0.91, 2.56, 0.9125])
 
 
 def prepare_transfer(
@@ -52,6 +54,7 @@ def prepare_transfer(
     root_orientation: NDArray[np.float64],
     object_pose: list[float],
     destination_offset: list[float],
+    task_frame_pose: list[float] | None = None,
 ) -> ToteProgram:
     """Resolve the evaluated program into a gravity-aligned observation frame.
 
@@ -63,11 +66,29 @@ def prepare_transfer(
     orientation = Rotation.from_quat(quaternion(pose[3:], "tote orientation"), scalar_first=True)
     if np.linalg.norm(orientation.apply([0.0, 0.0, 1.0]) - [0, 0, 1]) > 0.05:
         raise ValueError("Tote must start upright on its support")
-    yaw = float(orientation.as_euler("zyx")[0])
-    rotation = Rotation.from_euler("z", yaw)
-    translation = pose[:3] - rotation.apply(TASK_OBJECT)
-    if abs(translation[2]) > 0.03:
-        raise ValueError("Tote support height differs from the qualified setup")
+    if candidate.transport is not None:
+        if task_frame_pose is None:
+            raise ValueError(
+                "Counter carry requires the apartment task frame pose in the observation frame"
+            )
+        frame = finite(np.asarray(task_frame_pose), (7,), "task frame pose")
+        rotation = Rotation.from_quat(
+            quaternion(frame[3:], "task frame orientation"), scalar_first=True
+        )
+        if np.linalg.norm(rotation.apply([0.0, 0.0, 1.0]) - [0, 0, 1]) > 1e-6:
+            raise ValueError("The apartment task frame must preserve gravity")
+        translation = frame[:3]
+        local_pose = rotation.inv().apply(pose[:3] - translation)
+        if np.any(np.abs(local_pose - TASK_OBJECT) > 0.03):
+            raise ValueError("Tote is outside the evaluated apartment pickup region")
+        if (rotation.inv() * orientation).magnitude() > 0.05:
+            raise ValueError("Tote orientation is outside the evaluated pickup region")
+    else:
+        yaw = float(orientation.as_euler("zyx")[0])
+        rotation = Rotation.from_euler("z", yaw)
+        translation = pose[:3] - rotation.apply(TASK_OBJECT)
+        if abs(translation[2]) > 0.03:
+            raise ValueError("Tote support height differs from the qualified setup")
     root = rotation.inv().apply(root_position - translation)
     heading_error = (
         Rotation.from_euler("z", np.pi).inv()
@@ -78,8 +99,17 @@ def prepare_transfer(
         raise ValueError("Position the robot at the qualified tote approach before execution")
     offset = finite(np.asarray(destination_offset, dtype=np.float64), (3,), "destination offset")
     task_offset = rotation.inv().apply(offset)
-    if not np.allclose(task_offset, [0, 0.16, 0], atol=0.005, rtol=0):
-        raise ValueError("This artifact is qualified for a 16 cm lateral table transfer")
+    expected_offset = (
+        TASK_COUNTER - rotation.inv().apply(pose[:3] - translation)
+        if candidate.transport
+        else np.array([0, 0.16, 0])
+    )
+    if not np.allclose(task_offset, expected_offset, atol=0.005, rtol=0):
+        raise ValueError(
+            "Destination differs from the declared counter"
+            if candidate.transport
+            else "This artifact is qualified for a 16 cm lateral table transfer"
+        )
     local_initial = KeypointPoses(
         rotation.inv().apply(initial.positions - translation),
         (rotation.inv() * Rotation.from_quat(initial.orientations, scalar_first=True)).as_quat(
@@ -116,12 +146,17 @@ class ToteExecution:
     frame_id: str
     started_at: float
     candidate_sha256: str
+    maximum_duration: float = MAX_DURATION
     execution_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     state: Literal["running", "completed", "cancelled"] = "running"
     reason: str | None = None
     last_tick: float | None = None
     last_wrists: KeypointPoses | None = None
     finished_at: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.maximum_duration not in (MAX_DURATION, COUNTER_DURATION):
+            raise ValueError("Execution requires a declared task duration")
 
     @property
     def running(self) -> bool:
@@ -136,7 +171,7 @@ class ToteExecution:
     def advance(self, now: float, keypoints: KeypointPoses) -> ToteReferenceUpdate | None:
         if self.state != "running":
             return None
-        if now - self.started_at > MAX_DURATION:
+        if now - self.started_at > self.maximum_duration:
             self.cancel("Program exceeded its declared wall-time limit", now)
             return None
         wrists = KeypointPoses(keypoints.positions[4:6], keypoints.orientations[4:6])
@@ -170,6 +205,7 @@ class ToteExecution:
             - self.started_at,
             "frame_id": self.frame_id,
             "candidate_sha256": self.candidate_sha256,
+            "maximum_duration_s": self.maximum_duration,
             "opening": self.program.opening,
             "physical_success": None,
         }

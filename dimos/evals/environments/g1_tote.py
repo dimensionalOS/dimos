@@ -47,17 +47,19 @@ INITIAL_ROOT_POSITION = (0.12, 0.08, 0.79)
 OBJECT_BODY = "/apartment/tote_sand"
 
 
-def protocol() -> dict[str, Any]:
-    return dict(json.loads(PROTOCOL_PATH.read_text()))
+def protocol(path: Path = PROTOCOL_PATH) -> dict[str, Any]:
+    return dict(json.loads(path.read_text()))
 
 
-def tote_limits(initial: Sequence[float], quaternion: Sequence[float]) -> ToteLimits:
-    p = protocol()
+def tote_limits(
+    initial: Sequence[float], quaternion: Sequence[float], *, settings: dict[str, Any] | None = None
+) -> ToteLimits:
+    p = protocol() if settings is None else settings
     return ToteLimits(
         initial_position=(initial[0], initial[1], initial[2]),
         placement=PlacementLimits(
-            position=tuple(np.asarray(initial) + DESTINATION_OFFSET),
-            quaternion=(quaternion[0], quaternion[1], quaternion[2], quaternion[3]),
+            position=tuple(p.get("destination_position", np.asarray(initial) + DESTINATION_OFFSET)),
+            quaternion=tuple(p.get("destination_quaternion", quaternion)),
             tolerance=(p["placement_position_tolerance_m"],) * 3,
             angle=p["placement_angle_tolerance_rad"],
             linear_speed=p["placement_linear_speed_m_s"],
@@ -75,6 +77,7 @@ def tote_limits(initial: Sequence[float], quaternion: Sequence[float]) -> ToteLi
 
 class ToteConfig(EnvironmentConfig):
     seed: int = Field(default=0, ge=0)
+    protocol_path: Path = PROTOCOL_PATH
     output_root: Path = STATE_DIR / "evals" / "tote-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
 
@@ -119,8 +122,8 @@ class ToteEnvironment(Environment):
                     "plant": "model15",
                     "scene_sha256": plant.scene_sha256,
                     "plant_sha256": model_hash,
-                    "protocol": protocol(),
-                    "protocol_sha256": sha256(PROTOCOL_PATH),
+                    "protocol": protocol(self.config.protocol_path),
+                    "protocol_sha256": sha256(self.config.protocol_path),
                     "config": self.config.model_dump(mode="json"),
                     "root_measurement_source": "simulator_truth",
                     "object_measurement_source": "simulator_truth_frozen_after_preparation",
@@ -159,9 +162,14 @@ class ToteEnvironment(Environment):
 
 def recorded_tote_result(outcome: Outcome) -> ToteResult:
     manifest = json.loads(outcome.artifacts["manifest"].read_text())
-    if manifest["protocol_sha256"] != sha256(PROTOCOL_PATH):
+    path = Path(manifest["config"].get("protocol_path", PROTOCOL_PATH))
+    if manifest["protocol_sha256"] != sha256(path):
         raise ValueError("Trial protocol differs from the fixed evaluator")
-    limits = tote_limits(manifest["settled_initial_tote"], manifest["initial_object_rotation"])
+    limits = tote_limits(
+        manifest["settled_initial_tote"],
+        manifest["initial_object_rotation"],
+        settings=protocol(path),
+    )
     with recording(outcome) as store:
         samples = [row.data for row in store.streams["tote_physics"]]
     return grade_tote(samples, limits)

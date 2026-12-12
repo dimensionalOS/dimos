@@ -48,6 +48,31 @@ StageName = Literal[
 Vector = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
 
 
+class ToteTransport(BaseModel):
+    """Finite apartment aisle route; the environment still owns the destination.
+
+    Placement offsets are frozen reference calibration from development trials,
+    not measured TCPs or permission to change placement acceptance thresholds.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    retreat: FiniteFloat = Field(default=0.3, ge=0.2, le=0.5)
+    aisle_y: FiniteFloat = Field(default=1.3, ge=1.1, le=1.5)
+    speed: FiniteFloat = Field(default=0.08, ge=0.02, le=0.15)
+    segment_length: FiniteFloat = Field(default=0.25, ge=0.1, le=0.3)
+    wrist_raise: FiniteFloat = Field(default=0.26, ge=0.1, le=0.3)
+    torso_raise: FiniteFloat = Field(default=0.06, ge=0, le=0.1)
+    placement_wrist_offsets: tuple[Vector, Vector]
+    placement_torso_forward: FiniteFloat = Field(default=0.06, ge=0, le=0.1)
+    restore_pickup_grasp: bool = False
+
+    @model_validator(mode="after")
+    def bounded_placement(self) -> Self:
+        if any(np.linalg.norm(offset) > 0.6 for offset in self.placement_wrist_offsets):
+            raise ValueError("Placement references must remain within 60 cm of the destination")
+        return self
+
+
 class ToteCandidate(BaseModel):
     """Versioned, bounded parameters for one declared empty-tote experiment.
 
@@ -85,6 +110,7 @@ class ToteCandidate(BaseModel):
     persistent_feedback: bool = False
     correction_seconds: FiniteFloat = Field(default=1, ge=0.5, le=3)
     feedback_stages: tuple[StageName, ...] = ("lower", "lift", "carry", "place")
+    transport: ToteTransport | None = None
 
     @model_validator(mode="after")
     def bounded_translations(self) -> Self:
@@ -187,6 +213,84 @@ def tote_stages(
         if name != "raise":
             quat[2] = torso_orientation
         stages.append(ToteStage(name, KeypointPoses(positions.copy(), quat), duration, opening))
+    if candidate.transport is not None:
+        return _transport_stages(
+            candidate.transport, tuple(stages), origin, origin + destination_offset
+        )
+    return tuple(stages)
+
+
+def _transport_stages(
+    config: ToteTransport,
+    base: tuple[ToteStage, ...],
+    source: NDArray[np.float64],
+    destination: NDArray[np.float64],
+) -> tuple[ToteStage, ...]:
+    """Carry through the existing aisle, turn, lower, release and retract."""
+    stages = list(base[:6])
+    anchor = base[5].target.positions[2].copy()
+    current = base[5].target.positions.copy()
+    orientation = base[5].target.orientations.copy()
+
+    def move(goal: NDArray[np.float64], seconds: float) -> None:
+        nonlocal current
+        count = max(
+            1, int(np.ceil(np.max(np.linalg.norm(goal - current, axis=1)) / config.segment_length))
+        )
+        start = current.copy()
+        for index in range(1, count + 1):
+            target = start + (goal - start) * (index / count)
+            stages.append(
+                ToteStage(
+                    "carry", KeypointPoses(target, orientation.copy()), max(3.0, seconds / count), 0
+                )
+            )
+        current = goal.copy()
+
+    for x, y in (
+        (anchor[0] + config.retreat, anchor[1]),
+        (anchor[0] + config.retreat, config.aisle_y),
+        (destination[0], config.aisle_y),
+    ):
+        delta = np.array([x - current[2, 0], y - current[2, 1], 0.0])
+        move(current + delta, float(np.linalg.norm(delta)) / config.speed)
+    high = current.copy()
+    high[:2, 2] += config.wrist_raise
+    high[2, 2] += config.torso_raise
+    move(high, 5.0)
+    pivot, before = current[2].copy(), current.copy()
+    before_rotation = Rotation.from_quat(orientation, scalar_first=True)
+    for angle in np.linspace(-np.pi / 8, -np.pi / 2, 4):
+        turn = Rotation.from_euler("z", angle)
+        current = pivot + turn.apply(before - pivot)
+        orientation = (turn * before_rotation).as_quat(scalar_first=True)
+        stages.append(ToteStage("carry", KeypointPoses(current.copy(), orientation.copy()), 3.0, 0))
+    torso_xy = np.array([destination[0], destination[1] - (anchor[0] - source[0])])
+    approach = current.copy()
+    approach[:, :2] += torso_xy - current[2, :2]
+    move(approach, float(np.linalg.norm(approach[2] - current[2])) / config.speed)
+    placed = current.copy()
+    placed[:2] = destination + np.asarray(config.placement_wrist_offsets)
+    placed[2, 1] += config.placement_torso_forward
+    if config.restore_pickup_grasp:
+        placed = base[3].target.positions.copy()
+        placed[:2] = destination + turn.apply(placed[:2] - source)
+        placed[2, :2] = torso_xy
+        placed[2, 2] = anchor[2]
+        orientation = (
+            turn * Rotation.from_quat(base[3].target.orientations, scalar_first=True)
+        ).as_quat(scalar_first=True)
+    final_stages: tuple[tuple[StageName, float, float], ...] = (
+        ("place", 5.0, 0.0),
+        ("release", 2.0, 1.0),
+        ("retract", 3.0, 1.0),
+        ("settle", 1.5, 1.0),
+    )
+    for name, duration, opening in final_stages:
+        target = placed.copy()
+        if name in ("retract", "settle"):
+            target[:2, 2] += 0.15
+        stages.append(ToteStage(name, KeypointPoses(target, orientation.copy()), duration, opening))
     return tuple(stages)
 
 

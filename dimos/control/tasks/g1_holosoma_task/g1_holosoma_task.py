@@ -74,7 +74,12 @@ from dimos.robot.unitree.g1.control_safety import (
 )
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
-from dimos.robot.unitree.g1.tote_execution import ToteExecution, prepare_transfer
+from dimos.robot.unitree.g1.tote_execution import (
+    COUNTER_DURATION,
+    MAX_DURATION,
+    ToteExecution,
+    prepare_transfer,
+)
 from dimos.robot.unitree.g1.tote_program import ToteCandidate
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
@@ -607,6 +612,7 @@ class G1HolosomaTask(BaseControlTask):
         object_capture_time: float,
         destination_offset: list[float],
         frame_id: Annotated[str, ChoicesFrom("list_reference_frames")],
+        task_frame_pose: list[float] | None = None,
     ) -> dict[str, Any]:
         """Start one finite simulation transfer; return its identity and status.
 
@@ -654,11 +660,18 @@ class G1HolosomaTask(BaseControlTask):
                 self.current_quat,
                 object_pose,
                 destination_offset,
+                task_frame_pose,
             )
             self.stop_motion()
             now = time.perf_counter()
             self.tote_execution = ToteExecution(
-                program, frame_id, now, hashlib.sha256(content).hexdigest()
+                program,
+                frame_id,
+                now,
+                hashlib.sha256(content).hexdigest(),
+                maximum_duration=COUNTER_DURATION
+                if artifact.transport is not None
+                else MAX_DURATION,
             )
             self.reason = "Tote reference program started"
             return self.tote_execution.status(now)

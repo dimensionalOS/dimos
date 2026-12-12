@@ -1,0 +1,56 @@
+{
+  "name": "counter-original-baseline",
+  "hypothesis": "Candidate14 passed grasp/lift/carry but carry compensation persisted into placement. Apply the same bounded settled feedback at the physical placement goal to remove the destination bias.",
+  "variant": "global_mocap",
+  "grasp_x": 0.235,
+  "half_width": 0.143,
+  "grasp_height": 0.305,
+  "pitch": 45,
+  "clear_height": 1.1,
+  "clear_x_shift": -0.18,
+  "torso_shift": [
+    -0.02,
+    0,
+    0
+  ],
+  "torso_pitch": 0,
+  "lift_shift": [
+    0.03,
+    0,
+    0.12
+  ],
+  "feedback_gain": 0.7,
+  "max_corrections": 3,
+  "settle_seconds": 0.5,
+  "close_seconds": 2.0,
+  "release_seconds": 2.0,
+  "max_offset": 0.1,
+  "max_angle_offset": 0.2,
+  "persistent_feedback": true,
+  "feedback_stages": [
+    "lower",
+    "carry",
+    "place"
+  ],
+  "correction_seconds": 1.0,
+  "object_pitch_lift": 25,
+  "object_lift_z": 0.17,
+  "transport": {
+    "wrist_raise": 0.2,
+    "torso_raise": 0,
+    "placement_torso_forward": 0,
+    "placement_wrist_offsets": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "restore_pickup_grasp": true
+  }
+}
