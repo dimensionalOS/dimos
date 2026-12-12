@@ -176,6 +176,33 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
         _wait_matching(sources["/odom"], False)
 
 
+def test_timed_move_refreshes_until_expiry_or_replacement(simulator: Any, mocker: Any) -> None:
+    conn = DimSimConnection(HEADED)
+    conn.start()
+    try:
+        sent: list[float] = []
+        mocker.patch.object(
+            conn._cmd_transport, "publish", side_effect=lambda cmd: sent.append(cmd.linear.x)
+        )
+        timers = mocker.patch.object(threading, "Timer")
+        timer = timers.return_value
+        timer.finished.wait.side_effect = [False, True]
+
+        assert conn.move(Twist(linear=[0.3, 0, 0]), duration=1.5)
+        assert sent == [0.3, 0.3]
+        assert timers.call_args.args[0] == 1.5
+        assert 0 < timer.finished.wait.call_args.args[0] < 0.5
+        timers.call_args.args[1]()
+        assert sent == [0.3, 0.3, 0.0]
+
+        timer.finished.wait.side_effect = lambda _: conn.move(Twist(linear=[-0.2, 0, 0]))
+        assert conn.move(Twist(linear=[0.1, 0, 0]), duration=0.05)
+        timers.call_args.args[1]()  # The old deadline was dispatched just before cancellation.
+        assert sent[-2:] == [0.1, -0.2]
+    finally:
+        conn.stop()
+
+
 def test_each_connection_has_its_own_keys(simulator: Any) -> None:
     first, second = DimSimConnection(HEADED), DimSimConnection(HEADED)
     got: list[str] = []
