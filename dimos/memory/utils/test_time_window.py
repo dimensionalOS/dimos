@@ -57,6 +57,16 @@ def test_no_seek_or_duration_leaves_the_stream_untouched(session: Store) -> None
     assert RecordingWindow.from_store(session, 0.0, None).apply(stream) is stream
 
 
+@pytest.mark.parametrize(
+    ("seek", "duration"), [(-1.0, 1.5), (float("nan"), None), (0.0, -0.5), (0.0, float("inf"))]
+)
+def test_invalid_offsets_are_rejected_even_for_an_empty_recording(
+    session: Store, seek: float, duration: float | None
+) -> None:
+    with pytest.raises(ValueError, match="seconds"):
+        RecordingWindow.from_store(session, seek, duration)
+
+
 def test_empty_recording_has_no_window(session: Store) -> None:
     stream = session.stream("lidar", str)
 

@@ -35,7 +35,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.sqlite import read_only_sqlite_uri
-from dimos.memory.utils.time_window import RecordingWindow
+from dimos.memory.utils.time_window import RecordingWindow, nonnegative_seconds
 from dimos.utils.data import resolve_named_path
 
 
@@ -108,9 +108,14 @@ def main(
     drop: list[str] = typer.Option(
         [], "--drop", help="Stream name to omit from output (can be passed multiple times)"
     ),
-    seek: float = typer.Option(0.0, "--seek", help="Skip the first N seconds of the recording"),
+    seek: float = typer.Option(
+        0.0, "--seek", parser=nonnegative_seconds, help="Skip the first N seconds of the recording"
+    ),
     duration: float | None = typer.Option(
-        None, "--duration", help="Use only N seconds from --seek (default: to the end)"
+        None,
+        "--duration",
+        parser=nonnegative_seconds,
+        help="Use only N seconds from --seek (default: to the end)",
     ),
 ) -> None:
     """Copy a recording into a new .db, renaming and/or dropping streams."""

@@ -27,6 +27,14 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
+def nonnegative_seconds(value: str | float) -> float:
+    """Parse a finite, nonnegative recording offset or duration in seconds."""
+    seconds = float(value)
+    if not 0 <= seconds < inf:
+        raise ValueError("Expected a finite, nonnegative number of seconds")
+    return seconds
+
+
 def recording_start(store: Store) -> float | None:
     """The earliest timestamp of any non-empty stream: what seek and duration count from."""
     starts: list[float] = []
@@ -48,6 +56,9 @@ class RecordingWindow:
     @classmethod
     def from_store(cls, store: Store, seek: float, duration: float | None) -> RecordingWindow:
         """Measure seek and duration from the recording start."""
+        seek = nonnegative_seconds(seek)
+        if duration is not None:
+            duration = nonnegative_seconds(duration)
         if not seek and duration is None:
             return cls()
         first_ts = recording_start(store)

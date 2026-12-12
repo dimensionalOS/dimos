@@ -32,6 +32,21 @@ from dimos.models.embedding.base import Embedding
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 
+@pytest.mark.parametrize("option", ["--seek=-1", "--duration=nan"])
+def test_invalid_window_does_not_create_a_copy(tmp_path: Path, option: str) -> None:
+    source = tmp_path / "source.db"
+    destination = tmp_path / "copy.db"
+    with SqliteStore(path=str(source)) as store:
+        store.stream("reference", str).append("start", ts=100.0)
+    app = typer.Typer()
+    app.command()(main)
+
+    result = CliRunner().invoke(app, [str(source), "--out", str(destination), option])
+
+    assert result.exit_code == 2
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize(
     ("seek", "duration", "expected"),
     [(0.5, 0.1, []), (1.0, 0.5, [101.0, 101.25])],

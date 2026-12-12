@@ -65,8 +65,8 @@ class ReplayModuleConfig(ModuleConfig):
     exit_on_end: bool = False
     # With ``loop``, recording seconds between the last frame of a pass and the first of the next.
     loop_gap: float = Field(default=0.0, ge=0.0)
-    seek: float | None = None
-    duration: float | None = None
+    seek: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    duration: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
     # Decoded frames read ahead of the publisher; start() returns once this many are ready.
     buffer_size: int = Field(default=128, gt=0)
     # Seconds the publisher may fall behind schedule before it warns.

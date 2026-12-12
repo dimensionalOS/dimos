@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import typer
 
-from dimos.memory.utils.time_window import RecordingWindow
+from dimos.memory.utils.time_window import RecordingWindow, nonnegative_seconds
 from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
@@ -320,9 +320,14 @@ def main(
     lidar_stream: str = typer.Option(
         "lidar", "--lidar", help="Lidar point-cloud stream to reconstruct"
     ),
-    seek: float = typer.Option(0.0, "--seek", help="Skip the first N seconds of the recording"),
+    seek: float = typer.Option(
+        0.0, "--seek", parser=nonnegative_seconds, help="Skip the first N seconds of the recording"
+    ),
     duration: float | None = typer.Option(
-        None, "--duration", help="Use only N seconds from --seek (default: to the end)"
+        None,
+        "--duration",
+        parser=nonnegative_seconds,
+        help="Use only N seconds from --seek (default: to the end)",
     ),
     voxel: float = typer.Option(0.05, "--voxel", help="Voxel size for the rebuild"),
     device: str = typer.Option(
