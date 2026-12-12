@@ -16,8 +16,6 @@ import difflib
 import re
 from typing import NoReturn
 
-import typer
-
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.external_blueprints import (
@@ -100,6 +98,8 @@ def get_by_name(name: str) -> Blueprint | MetaBlueprint:
 
 
 def _fail_or_exit(name: str, candidates: list[str]) -> NoReturn:
+    import typer
+
     typer.echo(typer.style(f"Unknown blueprint or module: {name}", fg=typer.colors.RED), err=True)
     suggestions = difflib.get_close_matches(name, candidates, n=5, cutoff=0.4)
     if suggestions:
@@ -110,6 +110,8 @@ def _fail_or_exit(name: str, candidates: list[str]) -> NoReturn:
 
 
 def _exit_with_error(message: str) -> NoReturn:
+    import typer
+
     typer.echo(typer.style(message, fg=typer.colors.RED), err=True)
     raise typer.Exit(1)
 
