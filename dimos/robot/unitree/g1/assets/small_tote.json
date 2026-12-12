@@ -1,6 +1,6 @@
 {
-  "name": "center-touchdown",
-  "hypothesis": "Placements land 15\u201323 mm past the target. Increase the calibrated compensation along the approach direction and add a small lateral correction to unload the inner finger on exit.",
+  "name": "stance",
+  "hypothesis": "Place both ankles under a deeper reach to counter the observed short step. Lift the unloaded foot earlier and higher.",
   "variant": "global_mocap",
   "grasp_x": 0.11631906550518706,
   "half_width": 0.0925,
@@ -39,8 +39,8 @@
   "lift_pivot_height": 0.075,
   "feedback": {},
   "walk": {
-    "step_seconds": 0.5,
-    "swing_height": 0.118,
+    "step_seconds": 0.56,
+    "swing_height": 0.106,
     "double_support": 0.14,
     "hand_sway_fraction": 0.35,
     "counter_rise": 0.16,
@@ -50,6 +50,15 @@
       0.3,
       0.9
     ],
-    "torso_yaw_gain": 0.35
+    "torso_yaw_gain": 0.35,
+    "smoothing_seconds": 0.07,
+    "touchdown_relief": 0
+  },
+  "pickup_steps": {
+    "reach": 0.445,
+    "stance_width": 0.24,
+    "heel_offset": 0,
+    "sway": 0.05,
+    "height": 0.14
   }
 }
