@@ -23,7 +23,8 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
-from importlib.metadata import version
+from importlib.metadata import distribution, version
+import json
 from pathlib import Path, PurePosixPath
 import platform
 import tempfile
@@ -57,18 +58,42 @@ def relative_name(name: str) -> str:
     return name
 
 
+class SourceRequirement(BaseModel):
+    """Immutable VCS origin recorded by the normal Python installer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    repository: str
+    revision: str
+    subdirectory: str = ""
+
+
 class RuntimeRequirements(BaseModel):
     """Exact interpreter major.minor and installed distribution versions."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     python: str = Field(pattern=r"^\d+\.\d+$")
     distributions: dict[str, str]
+    sources: dict[str, SourceRequirement] = Field(default_factory=dict)
 
     @classmethod
     def installed(cls, *distributions: str) -> Self:
+        sources = {}
+        for name in distributions:
+            origin = json.loads(distribution(name).read_text("direct_url.json") or "null")
+            if origin is None:
+                continue
+            if "dir_info" in origin:
+                raise ValueError(f"Candidate dependency {name} is a local source override")
+            if "vcs_info" in origin:
+                sources[name] = SourceRequirement(
+                    repository=origin["url"],
+                    revision=origin["vcs_info"]["commit_id"],
+                    subdirectory=origin.get("subdirectory", ""),
+                )
         return cls(
             python=".".join(platform.python_version_tuple()[:2]),
             distributions={name: version(name) for name in distributions},
+            sources=sources,
         )
 
     def validate_installed(self) -> None:

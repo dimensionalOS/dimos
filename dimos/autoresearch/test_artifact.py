@@ -117,6 +117,26 @@ def test_dependency_mismatch_rejected(candidate, monkeypatch):
             pytest.fail("incompatible dependency reached execution")
 
 
+def test_same_version_different_source_commit_is_rejected(mocker):
+    metadata = mocker.patch("dimos.autoresearch.artifact.distribution").return_value
+    origin = {"url": "https://example.com/runtime", "vcs_info": {"commit_id": "a" * 40}}
+    metadata.read_text.return_value = json.dumps(origin)
+    requirements = RuntimeRequirements.installed("pydantic")
+    origin["vcs_info"]["commit_id"] = "b" * 40
+    metadata.read_text.return_value = json.dumps(origin)
+    with pytest.raises(ValueError, match="dependencies differ"):
+        requirements.validate_installed()
+
+
+def test_local_source_override_is_not_a_reproducible_dependency(mocker):
+    metadata = mocker.patch("dimos.autoresearch.artifact.distribution").return_value
+    metadata.read_text.return_value = json.dumps(
+        {"url": "file:///temporary", "dir_info": {"editable": True}}
+    )
+    with pytest.raises(ValueError, match="local source override"):
+        RuntimeRequirements.installed("pydantic")
+
+
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "a/../escape", "a\\escape"])
 def test_unsafe_payload_paths_are_rejected(candidate, name):
     _, _, manifest = candidate
