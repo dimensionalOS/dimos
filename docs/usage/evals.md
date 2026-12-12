@@ -236,16 +236,18 @@ Recorder (see `dimos/memory/intro.md` for the full Stream API):
 ```python session=evals ansi=false no-result
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-os.environ["DIMOS_LOG_LEVEL"] = "WARNING"  # keep doc output stable
+os.environ["DIMOS_LOG_LEVEL"] = "ERROR"  # keep doc output stable
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import make_vector3
 
-Path("/tmp/evals_intro.db").unlink(missing_ok=True)
-store = SqliteStore(path="/tmp/evals_intro.db")
+scratch = TemporaryDirectory()
+path = str(Path(scratch.name) / "odom.db")
+store = SqliteStore(path=path)
 odom = store.stream("odom", PoseStamped)
 for i in range(20):
     odom.append(
@@ -269,7 +271,7 @@ from dimos.evals.types import EvalCase
 case = EvalCase(
     id="how_far",
     inputs="How far along x did you travel, in meters?",
-    environment=Dataset("/tmp/evals_intro.db", select=(lambda s: s.streams.odom,)),
+    environment=Dataset(path, select=(lambda s: s.streams.odom,)),
     # model text -> float, graded: 1.0 exact, linear to 0 at ±1m
     grade=lambda o: within(1.0)(19.0, first_number(o.trajectory.final_answer)),
 )
@@ -279,28 +281,45 @@ Pick an agent and run. `QuestionAnswer` puts `agent_encode()` of every
 selected observation (by default, at most 8 per stream, spread evenly) in front of the
 question and makes one model call. `chat_model=` injects any LangChain chat
 model. Here it is a canned fake so this document runs offline; drop it to use
-the agent's `model` with the production construction:
+the agent's `model` with the production construction.
+
+Use two canned replies to the same question and request a missing stream in
+a third case. The second reply has no number to grade. The third case fails
+before the agent runs.
 
 ```python session=evals ansi=false
+from dataclasses import replace
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from dimos.evals.agents.question_answer import QuestionAnswer
 from dimos.evals.runner import EvalRunner, summarize
 
-agent = QuestionAnswer(chat_model=FakeListChatModel(responses=["about 19 meters"]))
-result = EvalRunner().run([case], agent)[0]
-print(f"score={result.score} passed={result.passed} answer={result.final_answer!r} steps={result.steps}")
-s = summarize([result])
-print(f"n={s.n} mean={s.mean_score} pass_rate={s.pass_rate} errors={s.errors}")
+unscored = replace(case, id="no_number")
+missing = replace(case, id="no_lidar",
+                  environment=Dataset(path, select=(lambda s: s.streams.lidar,)))
+agent = QuestionAnswer(chat_model=FakeListChatModel(responses=["about 19 meters", "unsure"]))
+runner = EvalRunner()
+results = runner.run([case, unscored, missing], agent)
+for result in results:
+    print(result.case_id, result.error or result.score)
+s = summarize(results)
+print(f"n={s.n} graded={s.n - s.errors} errors={s.errors} mean={s.mean_score} pass_rate={s.pass_rate}")
 ```
 
 ```results
-score=1.0 passed=True answer='about 19 meters' steps=2
-n=1 mean=1.0 pass_rate=1.0 errors=0
+how_far 1.0
+no_number ValueError("no number in reply: 'unsure'")
+no_lidar preflight: No stream 'lidar'. Available: ['odom']
+n=3 graded=1 errors=2 mean=1.0 pass_rate=1.0
 ```
 
-That's the whole loop: environment -> agent -> trajectory + artifacts ->
-grade -> run dir. ``mean_score`` and ``pass_rate`` skip cases with ``error``
-(preflight, crash); ``n`` and ``errors`` still count the whole suite.
+On main (`389692364c`, Python 3.14), one graded case accounts for the entire
+score. PyPI 0.0.16 includes error rows in both denominators, giving a mean and
+pass rate of one third for these results.
+
+In `runner.run_dir`, compare the case IDs in `manifest.json` with all three
+rows in `results.jsonl` and the totals in `summary.json`. Only `how_far` and
+`no_number` have a `trajectory.json` in their case directories. To try a skill
+outside this offline eval, see [Agents and MCP](/docs/capabilities/agents/index.md#mcp).
 
 To run your cases through the CLI, put them in an importable module with
 `SUITE: Suite = [case]`, importing `Suite` from `dimos.evals.types`.
