@@ -135,6 +135,17 @@ def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool)
     assert result.stdout.split() == ["working-directory", expected, "environment"]
 
 
+def test_docs_ignores_an_enclosing_projects_mkdocs_config(mocker: MockerFixture) -> None:
+    parent_config = Path(__file__).resolve().parents[3] / "mkdocs.yml"
+    mocker.patch.object(Path, "is_file", autospec=True, side_effect=lambda p: p == parent_config)
+    mocker.patch("shutil.which", return_value=None)
+
+    result = CliRunner().invoke(main, ["docs"])
+
+    assert result.exit_code == 1
+    assert "docs.dimensional.org" in result.output
+
+
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
