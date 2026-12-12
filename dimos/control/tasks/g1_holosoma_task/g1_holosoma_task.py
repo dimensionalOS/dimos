@@ -79,7 +79,7 @@ from dimos.robot.unitree.g1.control_safety import (
 )
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
-from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ApartmentFrame, ToteActions
+from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import (
     COUNTER_DURATION,
@@ -88,6 +88,7 @@ from dimos.robot.unitree.g1.tote_execution import (
     prepare_transfer,
 )
 from dimos.robot.unitree.g1.tote_program import ToteProgram, ToteReferenceUpdate
+from dimos.robot.unitree.g1.tote_workspace import TaskFrame
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.spec.actions import Action, ActionContext, ActionResult
 from dimos.teleop.webxr.controller_types import Buttons
@@ -637,12 +638,12 @@ class G1HolosomaTask(BaseControlTask):
         update: ToteReferenceUpdate,
         actual: KeypointPoses,
         frame_id: str,
-        apartment: ApartmentFrame | None = None,
+        frame: TaskFrame | None = None,
     ) -> bool:
         """Apply a gated program step without exposing an arbitrary path RPC."""
         with self.lock:
             if update.walk is None:
-                target = apartment.odom(update.target) if apartment is not None else update.target
+                target = frame.odom(update.target) if frame is not None else update.target
                 poses = np.column_stack((target.positions, target.orientations)).tolist()
                 return self._move_to_world_targets(
                     poses[0], poses[1], poses[2], frame_id, update.duration
@@ -674,11 +675,11 @@ class G1HolosomaTask(BaseControlTask):
             start.positions[[4, 5, 1]] = last.positions[0, [4, 5, 1]]
             start.orientations[[4, 5, 1]] = last.orientations[0, [4, 5, 1]]
             try:
-                if apartment is not None:
-                    start = apartment.world(start)
+                if frame is not None:
+                    start = frame.task(start)
                 walk = update.trajectory(start)
-                if apartment is not None:
-                    walk = apartment.local_walk(walk)
+                if frame is not None:
+                    walk = frame.local_walk(walk)
             except ValueError as exc:
                 self.reason = str(exc)
                 return False
@@ -946,7 +947,7 @@ class G1HolosomaTask(BaseControlTask):
         actual = self.kinematics.world(
             self.current_q, self.current_root.position, self.current_quat
         )
-        apartment = None
+        frame = None
         if self.actions and self.actions.execution is execution:
             try:
                 measurement = self.actions.fresh(now)
@@ -955,9 +956,9 @@ class G1HolosomaTask(BaseControlTask):
                 self.stop_motion()
                 self.reason = execution.reason
                 return
-            apartment = measurement.frame
+            frame = measurement.frame
             execution.observation = measurement.observation
-        update = execution.advance(now, apartment.world(actual) if apartment else actual)
+        update = execution.advance(now, frame.task(actual) if frame else actual)
         if self.actions and self.actions.execution is execution:
             self.actions.refresh(actual)
         if execution.state == "cancelled":
@@ -965,7 +966,7 @@ class G1HolosomaTask(BaseControlTask):
             self.reason = execution.reason
             return
         if update is not None:
-            if not self._apply_tote_reference(update, actual, execution.frame_id, apartment):
+            if not self._apply_tote_reference(update, actual, execution.frame_id, frame):
                 execution.cancel(self.reason or "Program world target rejected", now)
                 self.stop_motion()
                 self.reason = execution.reason

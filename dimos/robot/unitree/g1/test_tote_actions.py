@@ -22,9 +22,10 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory
-from dimos.robot.unitree.g1.tote_actions import ApartmentFrame, Measurement, ToteActions
+from dimos.robot.unitree.g1.tote_actions import ToteActions
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT, ToteExecution
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
+from dimos.robot.unitree.g1.tote_workspace import Measurement, TaskFrame
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
@@ -70,12 +71,12 @@ def scene(
 
 
 def test_frame_round_trip_includes_all_hands_feet_and_orientations() -> None:
-    frame = ApartmentFrame.from_object(scene())
+    frame = TaskFrame.from_object(scene())
     rng = np.random.default_rng(42)
     points = KeypointPoses(
         rng.normal(size=(6, 3)), Rotation.random(6, random_state=rng).as_quat(scalar_first=True)
     )
-    world = frame.world(points)
+    world = frame.task(points)
     np.testing.assert_allclose(
         world.positions[0], np.array([0.12, 0.08, 0]) + points.positions[0] * [-1, -1, 1]
     )
@@ -445,7 +446,7 @@ def test_retreat_after_a_slip_needs_continuous_support_and_never_awards_a_delive
     measured.positions[0] = actions.station.root
     measured.orientations[0] = Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True)
     measured.positions[4:6] = target.positions[:2]
-    actions.refresh(ApartmentFrame.from_object(scene()).odom(measured))
+    actions.refresh(TaskFrame.from_object(scene()).odom(measured))
     assert actions.state == "retreated"
     assert actions.current is not None and actions.current.state == "succeeded"
 

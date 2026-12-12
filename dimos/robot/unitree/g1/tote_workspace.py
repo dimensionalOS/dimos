@@ -1,0 +1,310 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Measured poses, support and approach limits used by the small-tote task."""
+
+from dataclasses import dataclass
+from math import hypot
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.control.holosoma.reference import FivePointTrajectory, WorldTrajectory
+from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT, TASK_ROOT
+from dimos.robot.unitree.g1.tote_program import StageName, ToteObservation, ToteStage
+from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
+from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE, TableFixture
+
+TOTE = "tote_sand"
+COUNTER_QUAT = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+
+
+@dataclass(frozen=True)
+class TaskFrame:
+    """Rigid transform from spawn to the task coordinates. Poses here are scalar-first."""
+
+    origin: FloatArray
+    rotation: Rotation
+
+    @classmethod
+    def from_object(cls, message: KitchenObject) -> "TaskFrame":
+        pose = np.asarray(message.main_pose)
+        rotation = Rotation.from_quat(pose[3:])
+        if np.linalg.norm(rotation.apply([0, 0, 1]) - [0, 0, 1]) > 1e-5:
+            raise ValueError("Object interaction requires a gravity-aligned spawn")
+        return cls(pose[:3], rotation)
+
+    def task(self, poses: KeypointPoses) -> KeypointPoses:
+        return KeypointPoses(
+            self.rotation.apply(poses.positions) + self.origin,
+            (self.rotation * Rotation.from_quat(poses.orientations, scalar_first=True)).as_quat(
+                scalar_first=True
+            ),
+        )
+
+    def odom(self, poses: KeypointPoses) -> KeypointPoses:
+        inv = self.rotation.inv()
+        return KeypointPoses(
+            inv.apply(poses.positions - self.origin),
+            (inv * Rotation.from_quat(poses.orientations, scalar_first=True)).as_quat(
+                scalar_first=True
+            ),
+        )
+
+    def local_walk(self, path: FivePointTrajectory) -> FivePointTrajectory:
+        local = self.odom(
+            KeypointPoses(path.positions.reshape(-1, 3), path.orientations.reshape(-1, 4).copy())
+        )
+        return FivePointTrajectory(
+            local.positions.reshape(path.positions.shape),
+            local.orientations.reshape(path.orientations.shape),
+        )
+
+
+@dataclass(frozen=True)
+class Measurement:
+    observation: ToteObservation
+    robot_force: float
+    speed: float
+    spin: float
+    frame: TaskFrame
+    neighbors: tuple[NearbyBody, ...] | None
+    table_fixture: TableFixture | None = None
+
+    @classmethod
+    def read(cls, message: KitchenObject, captured_at: float) -> "Measurement":
+        sample = message.snapshot
+        if (
+            sample.backend != "mujoco"
+            or sample.entity != TOTE
+            or message.body_path != f"/apartment/{TOTE}"
+            or message.frame_id != "apartment"
+        ):
+            raise ValueError("Expected the sand tote in the simulated apartment")
+        if not np.allclose(message.size, SMALL_SIZE, atol=1e-5, rtol=0):
+            raise ValueError("This grasp needs the 30 x 20 x 15 cm tote")
+        if (
+            abs(np.linalg.norm(sample.pose[3:]) - 1) > 1e-5
+            or abs(np.linalg.norm(message.main_pose[3:]) - 1) > 1e-5
+        ):
+            raise ValueError("Invalid object or spawn orientation")
+        fingers = {
+            f"main/{side}_hand/finger_{i}": 0.0 for side in ("left", "right") for i in (1, 2)
+        }
+        support = robot = 0.0
+        for contact in sample.contacts:
+            if contact.body_a == message.body_path:
+                other, up = contact.body_b, -contact.normal_on_b[2]
+            elif contact.body_b == message.body_path:
+                other, up = contact.body_a, contact.normal_on_b[2]
+            else:
+                raise ValueError("Contact is unrelated to the selected tote")
+            if other in fingers:
+                fingers[other] += contact.normal_force_n
+            if other.startswith("main/"):
+                robot += contact.normal_force_n
+            if other == "world":
+                support += max(0.0, up) * contact.normal_force_n
+        # The tote frame lies at the bottom centre. The enclosing rectangle is
+        # conservative for the lift gate. The evaluator uses actual mesh points.
+        x, y, z, qx, qy, qz, qw = sample.pose
+        attitude = Rotation.from_quat([qx, qy, qz, qw])
+        zx, zy, zz = attitude.as_matrix()[2]
+        low = z - abs(zx) * 0.15 - abs(zy) * 0.10 + min(0.0, zz) * 0.15
+        l1, l2, r1, r2 = fingers.values()
+        return cls(
+            ToteObservation(
+                time=captured_at,
+                object_position=(x, y, z),
+                object_orientation=(qw, qx, qy, qz),
+                finger_forces=(min(l1, l2), min(r1, r2)),
+                support_force=support,
+                clearance=float(
+                    low
+                    - (
+                        message.table_fixture.table_m[2]
+                        if message.table_fixture
+                        else TASK_OBJECT[2]
+                    )
+                ),
+                robot_force=robot,
+            ),
+            robot,
+            float(np.linalg.norm(sample.velocity[:3])),
+            float(np.linalg.norm(sample.velocity[3:])),
+            TaskFrame.from_object(message),
+            message.neighbors,
+            message.table_fixture,
+        )
+
+    def blocked(self, source: FloatArray, goal: FloatArray) -> str | None:
+        """Check dynamic clutter over the local swept tote and gripper volume.
+
+        The static aisle, reach and support are independently qualified. This
+        check applies to short table moves only, never the walk to the counter.
+        """
+        if self.neighbors is None:
+            return "Waiting for all movable objects"
+        # Allow ±0.1 rad yaw, the grippers outside both rims, and 2 cm of
+        # tracking margin. The local grasp raises the tote about 8 cm.
+        dx, dy, _ = SMALL_SIZE
+        x0, x1 = sorted((source[0], goal[0]))
+        y0, y1 = sorted((source[1], goal[1]))
+        base = min(source[2], goal[2])
+        for body in self.neighbors:
+            x, y, z = body.position
+            gap = hypot(
+                max(0, x0 - x - dx / 2 - 0.035, x - x1 - dx / 2 - 0.035),
+                max(0, y0 - y - dy / 2 - 0.065, y - y1 - dy / 2 - 0.065),
+                max(0, base - z - 0.02, z - base - 0.38),
+            )
+            if gap <= body.radius_m:
+                return f"Path blocked by {body.name.replace('_', ' ')}"
+        return None
+
+    def resting_on_counter(self) -> bool:
+        """Local withdrawal only. A tote at rest can still miss the delivery goal."""
+        obs = self.observation
+        position = np.asarray(obs.object_position)
+        # Keep the entire footprint inside the clear patch of the right-hand
+        # counter, away from the sink and jars. Do not reuse the delivery test
+        # for this decision, or use these bounds to declare a delivery.
+        return bool(
+            self.table_fixture is None
+            and np.all(np.abs(position - TASK_COUNTER) <= (0.08, 0.06, 0.012))
+            and obs.support_force >= 6.0
+            and self.released_at(position, COUNTER_QUAT, hands_clear=False)
+            and not self.blocked(position, position)
+        )
+
+    def released_at(
+        self, goal: FloatArray, orientation: FloatArray, *, hands_clear: bool = True
+    ) -> bool:
+        obs = self.observation
+        assert obs.object_orientation is not None
+        rotation = Rotation.from_quat(obs.object_orientation, scalar_first=True)
+        return bool(
+            np.max(np.abs(np.asarray(obs.object_position) - goal)) <= 0.03
+            and (rotation.inv() * Rotation.from_quat(orientation, scalar_first=True)).magnitude()
+            < 0.15
+            and self.speed <= 0.02
+            and self.spin <= 0.1
+            and (not hands_clear or self.robot_force <= 0.5)
+            and obs.support_force >= 1.0
+        )
+
+
+COUNTER_STAND = TASK_COUNTER + np.array([0.0, -0.70, TASK_ROOT[2] - TASK_COUNTER[2]])
+
+
+@dataclass(frozen=True)
+class Station:
+    """A bounded empty-handed move in the apartment's clear aisle."""
+
+    root: FloatArray
+    heading: float
+    counter: bool = False
+
+    @classmethod
+    def table(cls, position: FloatArray, *, step_back: bool = False) -> "Station":
+        # Re-align with observed lateral displacement. Do not follow a tote
+        # that was dropped outside the supported pickup strip.
+        x = TASK_ROOT[0] + (0.32 if step_back else 0)
+        return cls(np.array([x, float(position[1]), TASK_ROOT[2]]), np.pi)
+
+    def errors(self, root: FloatArray, quat: FloatArray) -> tuple[float, float]:
+        yaw = Rotation.from_quat(quat, scalar_first=True).as_euler("xyz")[2]
+        return float(np.linalg.norm(root[:2] - self.root[:2])), abs(
+            float(np.arctan2(np.sin(yaw - self.heading), np.cos(yaw - self.heading)))
+        )
+
+    def alignment(self, root: FloatArray, quat: FloatArray) -> str | None:
+        distance, angle = self.errors(root, quat)
+        if distance > 0.06 or abs(root[2] - self.root[2]) > 0.10 or angle > 0.12:
+            return f"Outside approach by {distance * 100:.0f} cm, heading error {np.degrees(angle):.0f}°"
+        return None
+
+    def admission(
+        self, root: FloatArray, quat: FloatArray, evidence: Measurement, *, releasing: bool = False
+    ) -> str | None:
+        if releasing and evidence.observation.support_force < 6:
+            return "Cannot release until the tote is resting on the support"
+        if (not releasing and evidence.robot_force > 0.5) or evidence.observation.support_force < 1:
+            return "Step requires clear hands and a supported tote"
+        if evidence.spin > 0.1 or evidence.speed > 0.02:
+            return "Wait for the tote to settle"
+        _, angle = self.errors(root, quat)
+        x, y, z = root
+        vertical = Rotation.from_quat(quat, scalar_first=True).as_matrix()[2, 2]
+        if abs(z - self.root[2]) > 0.10 or vertical < 0.94:
+            return "An upright stance is required"
+        if self.counter:
+            if abs(x - self.root[0]) > 0.22 or not 1.65 <= y <= 2.25 or angle > 0.5:
+                return "Face the counter within the clear aisle"
+        elif not -0.08 <= x <= 1.05 or abs(y - self.root[1]) > 0.52 or angle > 1.15:
+            return "Drive to the approach aisle in front of the pickup table"
+        return None
+
+    def move(
+        self,
+        start: KeypointPoses,
+        neutral: KeypointPoses,
+        linear_limit: float,
+        angular_limit: float,
+    ) -> tuple[ToteStage, ...]:
+        """Retreat clear of the rim before lowering the hands alongside the body."""
+        rotation = Rotation.from_euler("z", self.heading)
+        indices = [4, 5, 1]
+        folded = KeypointPoses(
+            rotation.apply(neutral.positions[indices]) + self.root,
+            (
+                rotation * Rotation.from_quat(neutral.orientations[indices], scalar_first=True)
+            ).as_quat(scalar_first=True),
+        )
+        stages: list[ToteStage] = []
+        positions, quats = start.positions.copy(), start.orientations.copy()
+
+        def add(name: StageName, target: KeypointPoses) -> None:
+            segment = WorldTrajectory(
+                KeypointPoses(positions, quats), target.positions, target.orientations, 1.0
+            )
+            seconds = max(
+                1.3,
+                segment.peak_linear_speed / min(0.22, linear_limit * 0.95),
+                segment.peak_angular_speed / min(0.85, angular_limit * 0.95),
+            )
+            stages.append(ToteStage(name, target, seconds, 1))
+            positions[indices] = target.positions
+            quats[indices] = target.orientations
+
+        # A horizontal return from the rim at grasp height would hook a pad.
+        world_to_body = rotation.inv()
+        # Measure extension from the work edge. A backward step moves the
+        # destination root farther from that edge even with relaxed arms.
+        approach = self.root if self.counter else TASK_ROOT
+        forward = world_to_body.apply(positions[4:6] - approach)[:, 0]
+        if float(np.max(forward)) > 0.24:
+            raised = positions[indices].copy()
+            raised[:2, 2] = np.maximum(
+                raised[:2, 2], (TASK_COUNTER[2] if self.counter else TASK_OBJECT[2]) + 0.385
+            )
+            if np.max(raised[:2, 2] - positions[4:6, 2]) > 0.005:
+                add("withdraw", KeypointPoses(raised, quats[indices]))
+            ready = folded.positions.copy()
+            ready[:2, 2] = raised[:2, 2]
+            ready[:2] += rotation.apply([0.105, 0, 0])
+            add("withdraw", KeypointPoses(ready, folded.orientations))
+        add("align", folded)
+        return tuple(stages)
