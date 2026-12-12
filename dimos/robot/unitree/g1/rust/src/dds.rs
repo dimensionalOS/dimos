@@ -27,27 +27,27 @@ pub struct Dds {
 }
 
 // At 500 Hz only the newest sample matters, and a write must never stall the control loop.
-const HISTORY_DEPTH: i32 = 1;
-const MAX_BLOCKING_MS: i64 = 0;
+const NEWEST_ONLY: History = History::KeepLast { depth: 1 };
 
-fn qos(reliability: Reliability) -> QosPolicies {
+fn qos(reliability: Reliability, history: History) -> QosPolicies {
     QosPolicyBuilder::new()
         .reliability(reliability)
-        .history(History::KeepLast {
-            depth: HISTORY_DEPTH,
-        })
+        .history(history)
         .build()
 }
 
 // Unitree's writers are reliable and its readers best effort; these match both.
-fn writer_qos() -> QosPolicies {
-    qos(Reliability::Reliable {
-        max_blocking_time: rustdds::Duration::from_millis(MAX_BLOCKING_MS),
-    })
+fn writer_qos(history: History) -> QosPolicies {
+    qos(
+        Reliability::Reliable {
+            max_blocking_time: rustdds::Duration::ZERO,
+        },
+        history,
+    )
 }
 
 fn reader_qos() -> QosPolicies {
-    qos(Reliability::BestEffort)
+    qos(Reliability::BestEffort, NEWEST_ONLY)
 }
 
 impl Dds {
@@ -55,7 +55,7 @@ impl Dds {
         let participant =
             DomainParticipant::new(domain_id).map_err(|e| format!("participant: {e:?}"))?;
         let publisher = participant
-            .create_publisher(&writer_qos())
+            .create_publisher(&writer_qos(NEWEST_ONLY))
             .map_err(|e| format!("publisher: {e:?}"))?;
         let subscriber = participant
             .create_subscriber(&reader_qos())
@@ -77,20 +77,39 @@ impl Dds {
             .create_topic(
                 name.into(),
                 type_name.into(),
-                &writer_qos(),
+                &writer_qos(NEWEST_ONLY),
                 TopicKind::NoKey,
             )
             .map_err(|e| format!("topic {name}: {e:?}"))
     }
 
+    /// A writer that keeps only its newest sample, for streams like rt/lowcmd.
     pub fn writer<T: Serialize>(
         &self,
         name: &str,
         type_name: &str,
     ) -> Result<DataWriter<T>, String> {
+        self.writer_with(name, type_name, NEWEST_ONLY)
+    }
+
+    /// A writer that keeps every sample until it is acknowledged, so requests sent back to back are all delivered.
+    pub fn request_writer<T: Serialize>(
+        &self,
+        name: &str,
+        type_name: &str,
+    ) -> Result<DataWriter<T>, String> {
+        self.writer_with(name, type_name, History::KeepAll)
+    }
+
+    fn writer_with<T: Serialize>(
+        &self,
+        name: &str,
+        type_name: &str,
+        history: History,
+    ) -> Result<DataWriter<T>, String> {
         let topic = self.topic(name, type_name)?;
         self.publisher
-            .create_datawriter_no_key_cdr::<T>(&topic, Some(writer_qos()))
+            .create_datawriter_no_key_cdr::<T>(&topic, Some(writer_qos(history)))
             .map_err(|e| format!("{name} writer: {e:?}"))
     }
 

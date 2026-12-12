@@ -47,7 +47,7 @@ impl ServiceClient {
     pub fn open(dds: &Dds, service: &str) -> Result<Self, String> {
         Ok(Self {
             service: service.into(),
-            writer: dds.writer(&format!("rt/api/{service}/request"), REQUEST_TYPE)?,
+            writer: dds.request_writer(&format!("rt/api/{service}/request"), REQUEST_TYPE)?,
             responses: dds.reader(&format!("rt/api/{service}/response"), RESPONSE_TYPE)?,
             next_id: first_request_id(),
             pending: HashMap::new(),
