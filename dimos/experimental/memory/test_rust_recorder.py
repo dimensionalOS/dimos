@@ -20,8 +20,8 @@ from typing import Any, TypeVar
 import pytest
 
 from dimos.core.global_config import GlobalConfig
-from dimos.core.module import Module
 from dimos.core.stream import In
+from dimos.experimental.memory import rust_recorder
 from dimos.experimental.memory.rust_recorder import (
     RustMcapStoreConfig,
     RustRecorder,
@@ -33,6 +33,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.recording import OnExisting
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.utils.data import get_project_root
 
 
 class SampleRustRecorder(RustRecorder):
@@ -214,11 +215,14 @@ def test_encoding_threads_must_be_positive(encoding_threads: int) -> None:
         RustRecorderConfig(encoding_threads=encoding_threads)
 
 
-def test_default_store_path_is_resolved_from_the_project_root() -> None:
-    config = RustRecorderConfig()
+def test_relative_store_path_is_resolved_from_the_write_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rust_recorder, "WRITE_ROOT", tmp_path)
 
-    assert Path(config.store.path).is_absolute()
-    assert Path(config.store.path).name == "recording.db"
+    assert RustRecorderConfig().store.path == str(tmp_path / "recording.db")
+    assert RustMcapStoreConfig(path="runs/a.mcap").path == str(tmp_path / "runs/a.mcap")
+    assert RustSqliteStoreConfig(path="/abs/a.db").path == "/abs/a.db"
 
 
 def test_native_recorder_is_built_and_run_from_the_nix_package() -> None:
@@ -256,7 +260,7 @@ def test_invalid_sqlite_name_fails_before_artifact_changes(tmp_path, make_record
     spawn = mocker.patch("dimos.core.native_module.subprocess.Popen")
 
     with pytest.raises(ValueError, match="Invalid stream name"):
-        recorder.start()
+        recorder.build()
 
     assert path.read_bytes() == b"existing recording"
     spawn.assert_not_called()
@@ -275,15 +279,23 @@ def test_jpeg_requires_an_image_stream(tmp_path: Path, make_recorder: Any) -> No
         recorder._stream_specs()
 
 
-def test_unconnected_recorder_does_not_spawn_or_touch_the_store(
-    tmp_path: Path, make_recorder: Any
-) -> None:
+_needs_recorder = pytest.mark.skipif(
+    not (
+        get_project_root() / "dimos/experimental/memory/rust/result/bin/dimos-memory-recorder"
+    ).exists(),
+    reason="the Rust recorder is not built; run nix build in dimos/experimental/memory/rust",
+)
+
+
+@_needs_recorder
+def test_unconnected_recorder_never_touches_the_store(tmp_path: Path, make_recorder: Any) -> None:
     path = tmp_path / "recording.db"
     recorder = make_recorder(SampleRustRecorder, store=RustSqliteStoreConfig(path=str(path)))
 
+    recorder.build()
     recorder.start()
+    recorder.stop()
 
-    assert recorder._process is None
     assert not path.exists()
 
 
@@ -367,23 +379,17 @@ def test_duplicate_remapped_stream_names_fail_before_launch(
         recorder._stream_specs()
 
 
-def test_replay_never_prepares_native_sources_or_process(tmp_path, make_recorder, mocker):
-    fetch = mocker.patch(
-        "dimos.core.native_module.get_project_root", side_effect=AssertionError("fetch")
-    )
-    spawn = mocker.patch(
-        "dimos.core.native_module.subprocess.Popen", side_effect=AssertionError("spawn")
-    )
-    start = mocker.patch.object(Module, "start")
+@_needs_recorder
+def test_replay_leaves_the_recording_alone(tmp_path, make_recorder):
     path = tmp_path / "replay.db"
+    path.write_bytes(b"recorded")
     recorder = make_recorder(
         SampleRustRecorder,
         g=GlobalConfig(replay=True),
         store=RustSqliteStoreConfig(path=str(path)),
     )
+    connect(recorder, color_image="/color", odometry="/odom")
     recorder.build()
     recorder.start()
-    fetch.assert_not_called()
-    spawn.assert_not_called()
-    start.assert_called_once_with(recorder)
-    assert not path.exists()
+    recorder.stop()
+    assert path.read_bytes() == b"recorded"

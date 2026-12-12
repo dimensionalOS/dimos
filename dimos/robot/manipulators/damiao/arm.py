@@ -12,19 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The Damiao motor layer: native buses, MIT commands, gravity and feedback.
+"""Damiao motors under the MIT arm layer: native buses, grippers and feedback.
 
-``DamiaoArm`` owns everything that touches the vendor SDK. It takes plain
+``DamiaoArm`` is the :class:`~dimos.control.mit.arm.MitArm` whose wire is the
+vendor SDK (``can_motor_control``): it builds the native robot from plain
 :class:`~dimos.robot.manipulators.damiao.robot.DamiaoRobot` data and CAN
-selectors, and exposes four operations: :meth:`DamiaoArm.enable`,
-:meth:`DamiaoArm.command`, :meth:`DamiaoArm.read` and :meth:`DamiaoArm.disable`.
-The DimOS connection module only translates ports and time into those calls.
+selectors, sends each tick's MIT rows bus by bus, and drives each gripper by
+its opening. Gains, floating, gravity and calibration live in ``MitArm``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import sys
 from typing import Any
 
@@ -32,9 +31,8 @@ import can_motor_control
 from can_motor_control import damiao
 import numpy as np
 from numpy.typing import NDArray
-import pinocchio
 
-from dimos.robot.assets.model import RobotModel
+from dimos.control.mit.arm import ArmReading, MitArm
 from dimos.robot.manipulators.damiao.robot import (
     DamiaoBus,
     DamiaoMotor,
@@ -50,61 +48,7 @@ MOTOR_TYPES: dict[str, Any] = {
 }
 
 
-class PhysicalModel:
-    """Numerical arm model: exact joint coordinates and gravity."""
-
-    def __init__(
-        self,
-        robot_model: RobotModel,
-        joint_names: list[str],
-        *,
-        gravity_comp: bool,
-    ) -> None:
-        self._gravity_comp = gravity_comp
-        self._names = tuple(joint_names)
-        model = pinocchio.buildModelFromXML(robot_model.load().xml)
-        locked = [
-            index
-            for index, name in enumerate(model.names)
-            if index and str(name) not in self._names
-        ]
-        if locked:
-            model = pinocchio.buildReducedModel(model, locked, pinocchio.neutral(model))
-        count = len(self._names)
-        if model.nq != count or model.nv != count:
-            raise ValueError("physical model dimensions do not match angular joints")
-        if tuple(str(name) for name in model.names[1:]) != self._names:
-            raise ValueError("physical model joint order does not match angular joints")
-        self._model = model
-        self._data = model.createData()
-
-    def gravity(self, positions: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Gravity torques for a measured arm pose, or zeros without compensation."""
-        if positions.shape != (len(self._names),) or not np.isfinite(positions).all():
-            raise ValueError("arm feedback contains non-finite or invalid positions")
-        gravity = (
-            np.asarray(
-                pinocchio.computeGeneralizedGravity(self._model, self._data, positions),
-                dtype=np.float64,
-            )
-            if self._gravity_comp
-            else np.zeros(len(self._names))
-        )
-        if gravity.shape != positions.shape or not np.isfinite(gravity).all():
-            raise ValueError("gravity compensation produced invalid torques")
-        return gravity
-
-
-@dataclass(frozen=True, slots=True)
-class ArmReading:
-    """One synchronous sample of every commanded joint."""
-
-    position: list[float]
-    velocity: list[float]
-    effort: list[float]
-
-
-class DamiaoArm:
+class DamiaoArm(MitArm):
     """One Damiao robot on its buses: enable, command, read and disable it.
 
     Each jaw is read and commanded as its URDF finger joint, in that joint's
@@ -120,6 +64,8 @@ class DamiaoArm:
             from the reader so they never go stale.
     """
 
+    label = "Damiao"
+
     def __init__(
         self,
         robot: DamiaoRobot,
@@ -127,57 +73,37 @@ class DamiaoArm:
         *,
         teach: bool = False,
     ) -> None:
-        self._robot = robot
         self._ports = list(can_ports)
         if len(self._ports) != len(robot.buses) or any(not port.strip() for port in self._ports):
             raise ValueError("CAN selectors must cover exactly the robot buses")
         if len(set(self._ports)) != len(self._ports):
             raise ValueError("CAN selectors must be distinct")
-        self._teach = teach
-        if teach and robot.teach_kd is None:
-            raise ValueError("teaching needs teach_kd in the robot data")
+        super().__init__(robot, teach=teach)
+        self._damiao = robot
         # Jaws follow the hand only while teaching; otherwise they hold their
         # commanded opening.
         self._passive = robot.passive_grippers if teach else frozenset()
         self._native: can_motor_control.Robot | None = None
         self._arms: dict[str, can_motor_control.Arm] = {}
         self._grippers: dict[str, can_motor_control.Gripper] = {}
-        self._physical: PhysicalModel | None = None
         # Each gripper joint's (closed, open) positions.
         self._travel: dict[str, tuple[float, float]] = {}
-        self._targets: dict[str, float] = {}
-        self._active = False
 
     @property
     def robot(self) -> DamiaoRobot:
-        return self._robot
+        return self._damiao
 
-    @property
-    def joint_names(self) -> list[str]:
-        return list(self._robot.joint_names)
-
-    @property
-    def active(self) -> bool:
-        """Whether the motors are enabled and accepting commands."""
-        return self._active
-
-    def connect(self) -> None:
-        """Build the native robot, open its buses and take a first reading."""
-        self._physical = PhysicalModel(
-            self._robot.gravity_model,
-            self._robot.arm_joint_names,
-            gravity_comp=self._robot.gravity,
-        )
-        self._travel = self._robot.gripper_travel()
+    def _open(self) -> None:
+        self._travel = self._damiao.gripper_travel()
         native = self._build()
         self._native = native
         native.connect()
-        for bus in self._robot.buses:
+        for bus in self._damiao.buses:
             group = native[bus.name]
             if not isinstance(group, can_motor_control.Arm):
                 raise TypeError(f"native group {bus.name!r} is not an Arm")
             self._arms[bus.name] = group
-        for bus in self._robot.buses:
+        for bus in self._damiao.buses:
             if bus.gripper is None:
                 continue
             group = native[bus.gripper.name]
@@ -185,52 +111,69 @@ class DamiaoArm:
                 raise TypeError(f"native group {bus.gripper.name!r} is not a Gripper")
             self._grippers[bus.gripper.name] = group
 
-    def enable(self) -> None:
-        """Check limits and gravity, then enable the arm motors and jaws."""
+    def _energize(self) -> None:
+        assert self._native is not None
+        for arm in self._arms.values():
+            arm.set_mode("mit")
+        self._native.enable()
+        self._enable_passive_grippers()
+
+    def _close(self) -> None:
+        if self._native is not None:
+            self._native.disable()
+
+    def _arm_positions(self) -> NDArray[np.float64]:
+        return np.concatenate([arm.positions().astype(np.float64) for arm in self._arms.values()])
+
+    def _write(self, rows: NDArray[np.float64], grippers: Mapping[str, float]) -> None:
+        native = self._native
+        assert native is not None
+        openings: dict[str, float] = {}
+        for gripper in self._damiao.grippers:
+            if gripper.name in self._passive:
+                continue
+            closed, opened = self._travel[gripper.joint]
+            target = grippers[gripper.joint]
+            opening = (target - closed) / (opened - closed)
+            if not 0 <= opening <= 1:
+                raise ValueError(f"{gripper.joint} target {target} is outside its URDF range")
+            openings[gripper.name] = opening
+        offset = 0
+        for bus in self._damiao.buses:
+            self._arms[bus.name].mit_control(rows[offset : offset + len(bus.arm)])
+            offset += len(bus.arm)
+        for name, group in self._grippers.items():
+            if name in self._passive:
+                group.mit_control(0.0, 0.0, float(group.motor.position), 0.0, 0.0)
+            else:
+                group.set_opening(openings[name])
+        native.tick(1_000)
+
+    def _measure(self) -> ArmReading:
         native = self._native
         if native is None:
             raise RuntimeError("Damiao robot is disconnected")
-        # Fail before the motors move: a bad pose or model must not energize.
-        assert self._physical is not None
-        self._physical.gravity(self._arm_positions())
-        for arm in self._arms.values():
-            arm.set_mode("mit")
-        native.enable()
-        self._enable_passive_grippers()
-        self._active = True
-        self._targets = dict(zip(self.joint_names, self._sample().position, strict=True))
-
-    def command(self, targets: Mapping[str, float]) -> None:
-        """Merge position targets by joint name and send one MIT tick."""
-        unknown = set(targets) - set(self.joint_names)
-        if unknown:
-            raise ValueError(f"unknown Damiao joints: {sorted(unknown)}")
-        if self._native is None or not self._active:
-            raise RuntimeError("Damiao robot is inactive")
-        self._targets.update(targets)
-        self._send()
-
-    def hold(self) -> None:
-        """Hold every joint where it is now, e.g. when commands stop arriving."""
-        if self._native is None or not self._active:
-            return
-        self._targets = dict(zip(self.joint_names, self._sample().position, strict=True))
-        self._send()
-
-    def read(self) -> ArmReading:
-        """Sample every joint; while teaching, also refresh the gravity torques."""
-        reading = self._sample()
-        if self._teach and self._active:
-            # The coordinator may go quiet while an operator moves the arm. The
-            # MIT torque slot must still follow the new pose, so re-send it.
-            self._send()
-        return reading
-
-    def disable(self) -> None:
-        """De-energize the motors. Safe before enable and after a fault."""
-        self._active = False
-        if self._native is not None:
-            self._native.disable()
+        native.refresh()
+        native.tick(1_000)
+        q: list[float] = []
+        dq: list[float] = []
+        tau: list[float] = []
+        for bus in self._damiao.buses:
+            group = self._arms[bus.name]
+            arrays = [group.positions(), group.velocities(), group.torques()]
+            if any(len(array) != len(bus.arm) for array in arrays):
+                raise RuntimeError(f"native arm {bus.name!r} returned the wrong state length")
+            for output, array in zip((q, dq, tau), arrays, strict=True):
+                output.extend(array.astype(np.float64).tolist())
+        for gripper in self._damiao.grippers:
+            opening = float(self._grippers[gripper.name].opening) if self._active else 0.0
+            if not np.isfinite(opening) or not 0 <= opening <= 1:
+                raise RuntimeError(f"gripper {gripper.name!r} returned invalid opening {opening}")
+            closed, opened = self._travel[gripper.joint]
+            q.append(closed * (1.0 - opening) + opened * opening)
+            dq.append(0.0)
+            tau.append(0.0)
+        return ArmReading(position=q, velocity=dq, effort=tau)
 
     def _make_can_bus(self, port: str) -> Any:
         if port.startswith("/dev/"):
@@ -248,7 +191,7 @@ class DamiaoArm:
         profiles: dict[DamiaoProfile, Any] = {}
         motors = [
             motor
-            for bus in self._robot.buses
+            for bus in self._damiao.buses
             for motor in [
                 *bus.arm,
                 *([bus.gripper.motor] if bus.gripper is not None else []),
@@ -282,7 +225,7 @@ class DamiaoArm:
     def _build(self) -> can_motor_control.Robot:
         profiles = self._make_profiles()
         builder = can_motor_control.Robot.builder()
-        for bus, port in zip(self._robot.buses, self._ports, strict=True):
+        for bus, port in zip(self._damiao.buses, self._ports, strict=True):
             builder.add_bus(bus.name, self._make_can_bus(port), self._codec(bus, profiles))
             builder.add_arm(
                 bus.name,
@@ -314,14 +257,8 @@ class DamiaoArm:
                 used.append(profile)
         return damiao.DamiaoCodec(profiles=used) if used else damiao.DamiaoCodec()
 
-    def _gains(self, bus: DamiaoBus, offset: int) -> tuple[list[float], list[float]]:
-        if self._teach:
-            assert self._robot.teach_kd is not None
-            return [0.0] * len(bus.arm), list(self._robot.teach_kd[offset : offset + len(bus.arm)])
-        return list(bus.kp), list(bus.kd)
-
     def _passive_gripper_names(self) -> list[str]:
-        return [gripper.name for gripper in self._robot.grippers if gripper.name in self._passive]
+        return [gripper.name for gripper in self._damiao.grippers if gripper.name in self._passive]
 
     def _enable_passive_grippers(self) -> None:
         """Enable passive jaws in MIT mode with zero stiffness and torque."""
@@ -333,86 +270,3 @@ class DamiaoArm:
         if self._passive:
             assert self._native is not None
             self._native.tick(1_000)
-
-    def _arm_positions(self) -> NDArray[np.float64]:
-        return np.concatenate([arm.positions().astype(np.float64) for arm in self._arms.values()])
-
-    def _send(self) -> None:
-        native = self._native
-        if native is None or not self._active:
-            raise RuntimeError("Damiao robot is inactive")
-        missing = [name for name in self.joint_names if name not in self._targets]
-        if missing:
-            raise RuntimeError(f"no target for Damiao joints: {missing}")
-        positions = [self._targets[name] for name in self.joint_names]
-        if not np.isfinite(positions).all():
-            raise ValueError("position command contains non-finite values")
-        openings: dict[str, float] = {}
-        for gripper in self._robot.grippers:
-            if gripper.name in self._passive:
-                continue
-            closed, opened = self._travel[gripper.joint]
-            target = self._targets[gripper.joint]
-            opening = (target - closed) / (opened - closed)
-            if not 0 <= opening <= 1:
-                raise ValueError(f"{gripper.joint} target {target} is outside its URDF range")
-            openings[gripper.name] = opening
-        assert self._physical is not None
-        gravity = self._physical.gravity(self._arm_positions())
-        offset = 0
-        arm_rows: list[tuple[str, NDArray[np.float64]]] = []
-        for bus in self._robot.buses:
-            kp, kd = self._gains(bus, offset)
-            rows = np.asarray(
-                [
-                    [
-                        kp[index],
-                        kd[index],
-                        positions[offset + index],
-                        0.0,
-                        gravity[offset + index],
-                    ]
-                    for index in range(len(bus.arm))
-                ],
-                dtype=np.float64,
-            )
-            if not np.isfinite(rows).all():
-                raise ValueError(f"arm {bus.name!r} command contains non-finite values")
-            arm_rows.append((bus.name, rows))
-            offset += len(bus.arm)
-        for name, rows in arm_rows:
-            self._arms[name].mit_control(rows)
-        for name, group in self._grippers.items():
-            if name in self._passive:
-                group.mit_control(0.0, 0.0, float(group.motor.position), 0.0, 0.0)
-            else:
-                group.set_opening(openings[name])
-        native.tick(1_000)
-
-    def _sample(self) -> ArmReading:
-        native = self._native
-        if native is None:
-            raise RuntimeError("Damiao robot is disconnected")
-        native.refresh()
-        native.tick(1_000)
-        q: list[float] = []
-        dq: list[float] = []
-        tau: list[float] = []
-        for bus in self._robot.buses:
-            group = self._arms[bus.name]
-            arrays = [group.positions(), group.velocities(), group.torques()]
-            if any(len(array) != len(bus.arm) for array in arrays):
-                raise RuntimeError(f"native arm {bus.name!r} returned the wrong state length")
-            for output, array in zip((q, dq, tau), arrays, strict=True):
-                output.extend(array.astype(np.float64).tolist())
-        for gripper in self._robot.grippers:
-            opening = float(self._grippers[gripper.name].opening) if self._active else 0.0
-            if not np.isfinite(opening) or not 0 <= opening <= 1:
-                raise RuntimeError(f"gripper {gripper.name!r} returned invalid opening {opening}")
-            closed, opened = self._travel[gripper.joint]
-            q.append(closed * (1.0 - opening) + opened * opening)
-            dq.append(0.0)
-            tau.append(0.0)
-        if not np.isfinite([q, dq, tau]).all():
-            raise RuntimeError("Damiao feedback contains non-finite values")
-        return ArmReading(position=q, velocity=dq, effort=tau)
