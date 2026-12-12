@@ -5918,6 +5918,9 @@ if (dimosMode) {
       // (panel hiding) and .shortcuts-floating in index.html (WASD strip).
 
 
+      // Eval harness and scene editor are registered; tell the headless launcher once the control socket is open too.
+      window.__dimosReady = true;
+      if (bridge._connected) window.__dimosOnReady?.();
       console.log("[dimos] Bridge connected. Sensor publishing active.");
     } catch (err) {
       console.error("[dimos] Initialization failed:", err);

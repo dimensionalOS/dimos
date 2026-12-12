@@ -6,7 +6,7 @@ Use the official installer on Ubuntu 22.04/24.04/26.04, on x86_64 or ARM64:
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
 ```
 
-Choose system packages for the CI-tested path. The installer sets up apt dependencies, uv, Python 3.12, and dimOS, then verifies the CLI and native libraries.
+Choose system packages for the CI-tested path. The installer sets up apt dependencies, uv, Python, and dimOS, then verifies the CLI and native libraries.
 
 Choose **library** for the published package or **dev** for a source checkout. For example:
 
@@ -34,6 +34,8 @@ bash scripts/install.sh --mode dev --project-dir . --no-nix --extras base,unitre
 
 Use these steps if you need to install without the guided script.
 
+<!-- TODO: Remove libturbojpeg0-dev when scripts/install.sh drops it. -->
+
 ```sh skip
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl git g++ portaudio19-dev git-lfs libturbojpeg0-dev pre-commit libgl1 libegl1 libglib2.0-0 libsndfile1 libusb-1.0-0 libgfortran5 pkg-config
@@ -42,6 +44,8 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 ### Library environment
+
+<!-- TODO: Increase to 3.14 after release, together with LIBRARY_PYTHON in scripts/install.sh. -->
 
 ```sh skip
 mkdir dimos-app && cd dimos-app
@@ -56,7 +60,7 @@ uv run dimos --help
 ```sh skip
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/dimensionalOS/dimos.git
 cd dimos
-uv sync --locked --python 3.12 --extra manipulation --extra unitree --extra cpu --group tests --group lint
+uv sync --locked --python 3.14 --extra manipulation --extra unitree --extra cpu --group tests --group lint
 source .venv/bin/activate
 uv run --no-sync dimos --help
 ```
