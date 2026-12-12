@@ -45,12 +45,14 @@ StageName = Literal[
     "lift",
     "walk",
     "carry",
+    "preplace",
     "place",
     "release",
     "retract",
     "settle",
 ]
 Vector = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+MIN_ALIGNMENT_CLEARANCE = 0.005  # metres to the lowest collision point
 
 
 class ToteTransport(BaseModel):
@@ -152,6 +154,7 @@ class ToteCandidate(BaseModel):
     transport: ToteTransport | None = None
     walk: ToteWalk | None = None
     feedback: ToteFeedback | None = None
+    table_alignment_height: FiniteFloat | None = Field(default=None, ge=0.02, le=0.06)
 
     def for_table(self) -> Self:
         """Use this artifact for a local transfer without its route to the counter."""
@@ -163,6 +166,15 @@ class ToteCandidate(BaseModel):
     def bounded_translations(self) -> Self:
         if np.linalg.norm(self.torso_shift) > 0.3 or np.linalg.norm(self.lift_shift) > 0.3:
             raise ValueError("Torso and lift translations must remain within 30 cm")
+        if self.table_alignment_height is not None and (
+            self.feedback is None
+            or not self.persistent_feedback
+            or "preplace" not in self.feedback_stages
+            or self.feedback_gain <= 0
+            or self.max_corrections == 0
+            or self.object_pitch_lift
+        ):
+            raise ValueError("Table alignment requires a level lift and persistent object feedback")
         if self.pickup_steps is not None and self.feedback is None:
             raise ValueError("Stepping into the grasp requires object and contact observations")
         if self.lift_shift[2] <= 0:
@@ -403,6 +415,7 @@ def table_stages(
     if np.linalg.norm(offset[:2]) > 0.19 or abs(offset[2]) > 0.015:
         raise ValueError("Placement falls outside the pickup table strip")
     lift = base[5].target
+    hover_height = 0.085
     result = list(base[:6])
     for stage in base[6:]:
         pos = stage.target.positions.copy()
@@ -411,8 +424,25 @@ def table_stages(
         if stage.name in ("carry", "place"):
             target = source.positions.copy() + offset
             if stage.name == "carry":
-                target[0, 2] += 0.085
+                target[0, 2] += hover_height
             goal = KeypointPoses(target, source.orientations)
+        if stage.name == "place" and candidate.table_alignment_height is not None:
+            # Split the commanded stroke at the same fraction as the remaining
+            # object travel. Re-align in free space before first contact.
+            height = candidate.table_alignment_height
+            intermediate = pos.copy()
+            intermediate[:2] += height / hover_height * (base[6].target.positions[:2] - pos[:2])
+            result.append(
+                ToteStage(
+                    "preplace",
+                    KeypointPoses(intermediate, stage.target.orientations),
+                    2.0,
+                    0.0,
+                    KeypointPoses(
+                        (destination + np.array([0.0, 0.0, height]))[None], source.orientations
+                    ),
+                )
+            )
         result.append(
             ToteStage(
                 stage.name,
@@ -769,6 +799,10 @@ class ToteProgram:
         assert observation is not None
         if self.phase == "place" and observation.support_force >= 1.0:
             return None
+        if self.phase == "preplace" and (
+            observation.support_force > 0.5 or observation.clearance < MIN_ALIGNMENT_CLEARANCE
+        ):
+            return None
         delta, rotation = self._object_error(obj, observation)
         if np.linalg.norm(delta) <= 0.006 and rotation.magnitude() <= 0.05:
             return None
@@ -844,7 +878,7 @@ class ToteProgram:
         )
         if (
             (self.waiting and self.phase == "lift")
-            or self.phase in ("walk", "carry")
+            or self.phase in ("walk", "carry", "preplace")
             or (self.phase == "place" and observation.support_force < 1.0)
         ):
             self._lost_since = (
@@ -878,7 +912,9 @@ class ToteProgram:
             if observation.robot_force is None or not 0 <= observation.robot_force <= 0.5:
                 return "Waiting for both hands to clear the tote"
         goal = self.stages[self.index].object_goal if self.index >= 0 else None
-        loaded = self.phase in ("walk", "lift") or (self.phase == "carry" and goal is not None)
+        loaded = self.phase in ("walk", "lift", "preplace") or (
+            self.phase == "carry" and goal is not None
+        )
         if (self.phase == "close" or loaded) and not holding:
             left, right = observation.finger_forces
             return f"Grip L {left:.1f} N, R {right:.1f} N. Need {config.grasp_force:g} N each for {config.grasp_dwell:.2f} s"
@@ -886,6 +922,8 @@ class ToteProgram:
             return f"Clearance {observation.clearance * 1000:.0f} mm below {config.lift_clearance * 1000:.0f} mm minimum"
         if loaded and observation.support_force > 0.5:
             return f"Still supported by {observation.support_force:.1f} N, limit 0.5 N"
+        if self.phase == "preplace" and observation.clearance < MIN_ALIGNMENT_CLEARANCE:
+            return "Tote corner too close to the support for alignment"
         if goal is not None:
             error, rotation = self._object_error(goal, observation)
             horizontal = float(np.linalg.norm(error[:2]))
@@ -893,7 +931,7 @@ class ToteProgram:
                 return f"Target miss {1000 * horizontal:.1f} mm, limit 25 mm"
             if rotation.magnitude() > 0.14:
                 return f"Orientation error {rotation.magnitude():.3f} rad, limit 0.14 rad"
-            if self.phase == "carry" and abs(error[2]) > 0.025:
+            if self.phase in ("carry", "preplace") and abs(error[2]) > 0.025:
                 return f"Height error {1000 * abs(error[2]):.1f} mm, limit 25 mm"
         if self.phase == "place" and observation.support_force < 1.0:
             return f"Support {observation.support_force:.1f} N below 1 N minimum"

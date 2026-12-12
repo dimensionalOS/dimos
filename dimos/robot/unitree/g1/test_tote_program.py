@@ -25,6 +25,7 @@ from dimos.robot.unitree.g1.tote_program import (
     ToteProgram,
     ToteStage,
     placement_from_carry,
+    table_stages,
     tote_stages,
 )
 
@@ -217,3 +218,49 @@ def test_displaced_object_requires_a_fresh_plan():
             0.1, wrists, settled=True, observation=ToteObservation(0.1, (0.04, 0, 0), (0, 0), 10, 0)
         )
     assert program.phase == "lower"
+
+
+@pytest.mark.parametrize(
+    ("support", "clearance", "problem"),
+    [(8.0, 0.0, "Still supported"), (0.6, 0.0, "Still supported"), (0.0, 0.002, "corner")],
+)
+def test_alignment_checks_an_airborne_load_and_freezes_at_unexpected_support(
+    support: float, clearance: float, problem: str
+) -> None:
+    candidate = ToteCandidate(
+        feedback=ToteFeedback(),
+        feedback_gain=0.7,
+        max_corrections=2,
+        feedback_stages=("lower", "carry", "preplace", "place"),
+        persistent_feedback=True,
+        table_alignment_height=0.035,
+    )
+    robot = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    source = KeypointPoses(np.array([[-0.47, 0.08, 0.729]]), np.array([[1.0, 0, 0, 0]]))
+    dest = np.array([-0.47, -0.065, 0.729])
+    stages = table_stages(candidate, robot, source, dest)
+    assert [s.name for s in stages[6:10]] == ["carry", "preplace", "place", "release"]
+    align = stages[7]
+    assert align.object_goal is not None
+    np.testing.assert_allclose(align.object_goal.positions[0], [-0.47, -0.065, 0.764])
+    program = ToteProgram(candidate, (align, stages[8]), object_position=tuple(source.positions[0]))
+    wrists = KeypointPoses(align.target.positions[:2], align.target.orientations[:2])
+    for now in (0.0, 1.0, 2.4, 2.6):
+        result = program.step(
+            now,
+            wrists,
+            settled=True,
+            observation=ToteObservation(
+                now, (-0.47, -0.045, 0.729), (5, 6), support, clearance, (1, 0, 0, 0)
+            ),
+        )
+        if now > 0:
+            assert result is None
+        assert program.phase == "preplace" and program.opening == 0
+    assert problem in (program.wait_reason or "")
+    assert program.corrections == 0
+
+
+def test_table_alignment_requires_a_correctable_reference() -> None:
+    with pytest.raises(ValidationError, match="alignment requires"):
+        ToteCandidate(table_alignment_height=0.03)

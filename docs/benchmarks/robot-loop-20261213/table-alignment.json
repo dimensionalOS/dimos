@@ -1,0 +1,66 @@
+{
+  "name": "near45",
+  "hypothesis": "At 35 mm commanded height the tilted rim passed within one millimetre of the support. Test a higher alignment while keeping the same final goal.",
+  "variant": "global_mocap",
+  "grasp_x": 0.11631906550518706,
+  "half_width": 0.0925,
+  "grasp_height": 0.249319065505187,
+  "pitch": 45,
+  "clear_height": 1.1,
+  "clear_x_shift": -0.18,
+  "torso_shift": [
+    -0.12,
+    0,
+    0
+  ],
+  "torso_pitch": 0,
+  "lift_shift": [
+    0,
+    0,
+    0.131
+  ],
+  "feedback_gain": 0.7,
+  "max_corrections": 2,
+  "settle_seconds": 0.5,
+  "close_seconds": 2,
+  "release_seconds": 1,
+  "max_offset": 0.12,
+  "max_angle_offset": 0.4,
+  "persistent_feedback": true,
+  "feedback_stages": [
+    "lower",
+    "carry",
+    "preplace",
+    "place"
+  ],
+  "correction_seconds": 1,
+  "object_pitch_lift": 0,
+  "object_lift_z": 0.17,
+  "transport": null,
+  "lift_pivot_height": 0.075,
+  "feedback": {},
+  "walk": {
+    "step_seconds": 0.56,
+    "swing_height": 0.106,
+    "double_support": 0.14,
+    "hand_sway_fraction": 0.35,
+    "counter_rise": 0.16,
+    "hover_clearance": 0.078,
+    "torso_advance": 0.07,
+    "descent_drift_per_m": [
+      0.3,
+      0.9
+    ],
+    "torso_yaw_gain": 0.35,
+    "smoothing_seconds": 0.07,
+    "touchdown_relief": 0
+  },
+  "pickup_steps": {
+    "reach": 0.45,
+    "stance_width": 0.24,
+    "heel_offset": 0.016,
+    "sway": 0.05,
+    "height": 0.14
+  },
+  "table_alignment_height": 0.045
+}
