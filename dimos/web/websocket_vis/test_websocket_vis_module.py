@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 from starlette.testclient import TestClient
 
 from dimos.core.module import Module
@@ -44,6 +45,26 @@ def make_dashboard(
 
     for module in reversed(modules):
         module.stop()
+
+
+async def test_gps_snapshot_follows_replacement_and_clear(
+    make_dashboard: Callable[..., WebsocketVisModule], mocker: MockerFixture
+) -> None:
+    dashboard = make_dashboard(None)
+    dashboard._create_server()
+    assert dashboard.sio is not None
+    handlers = dashboard.sio.handlers["/"]
+    emit = mocker.patch.object(dashboard.sio, "emit")
+    mocker.patch.object(dashboard.gps_goal, "publish")
+
+    await handlers["gps_goal"]("a", {"lat": 1.0, "lon": 2.0})
+    dashboard.set_gps_travel_goal_points([mocker.Mock(lat=3.0, lon=4.0)])
+    await handlers["connect"]("b", {})
+    assert emit.await_args.args[1]["gps_travel_goal_points"] == [{"lat": 3.0, "lon": 4.0}]
+
+    await handlers["clear_gps_goals"]("a")
+    await handlers["connect"]("c", {})
+    assert not emit.await_args.args[1].get("gps_travel_goal_points")
 
 
 @pytest.mark.parametrize(
