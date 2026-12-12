@@ -17,7 +17,7 @@ export const modulesTab: MenuTab = {
     const { ui } = context;
     return ui.gateway.modules.value.map((module) => ({
       text: moduleText(module),
-      searchText: module.name,
+      id: module.name,
       level: module.lastError === null ? "ok" : "warn",
       actions: [
         {

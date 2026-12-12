@@ -33,6 +33,7 @@ export const serveStore: ServeObject = (host, deps) =>
         report: deps.report,
       });
       return {
+        profiles: feed(self, "profiles", GatewayState.profiles, agent.profiles.status),
         link,
         load: feed(self, "load", GatewayState.load, agent.loader.status),
         runs: feed(self, "runs", GatewayState.runs, agent.runs.status),
@@ -41,7 +42,7 @@ export const serveStore: ServeObject = (host, deps) =>
         streams: self.derive([runtime], (view) => view.streams),
         inventory: self.derive([runtime], (view) => view.inventory),
         jobs: jobRows(self, agent.harness),
-        skills: self.state("skills", GatewayState.skills, { init: () => agent.skills }),
+        skills: feed(self, "skills", GatewayState.skills, agent.skills),
         settings: feed(self, "settings", GatewayState.settings, deps.config.status),
         accounts: feed(self, "accounts", GatewayState.accounts, deps.catalog.status),
       };

@@ -1,6 +1,6 @@
 import type { AuthInteraction, AuthPrompt, Models } from "@earendil-works/pi-ai";
 import type { DialogId, LoginState } from "#dimos/agents/shared/protocol/auth.ts";
-import type { ModelCatalog } from "#dimos/agents/gateway/auth/models.ts";
+import { type ModelCatalog, refreshCatalog } from "#dimos/agents/gateway/auth/models.ts";
 import type { Outcome } from "#dimos/agents/shared/protocol/outcome.ts";
 import type { Live } from "#dimos/agents/shared/protocol/status.ts";
 import type { Principal } from "#dimos/agents/gateway/auth/principal.ts";
@@ -24,6 +24,9 @@ type Flow = {
   /** The newest login's; aborting it ends that login and unblocks pi's credential queue for its provider. */
   login: AbortController | null;
 };
+
+/** How long a login prompt waits for its answer. */
+export const LOGIN_PROMPT_MS = 600_000;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -72,6 +75,7 @@ export class LoginFlows {
     flow.status.set({ phase: "running", provider, method, prompt: null, info: [] });
     this.models
       .login(provider, method, this.interaction(flow, login.signal))
+      .then(() => refreshCatalog(this.models, this.report, [provider], login.signal))
       .then(
         () => flow.status.set({ phase: "done", provider, at: epochMs(Date.now()) }),
         (error: unknown) => flow.status.set({ phase: "failed", provider, error: messageOf(error) }),

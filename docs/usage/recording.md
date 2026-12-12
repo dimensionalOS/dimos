@@ -39,6 +39,8 @@ The engine automatically prepares `dimos-memory-recorder` through the shared
 [native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
 This works from pip installations and editable checkouts; a cache miss builds
 from source. Sources come from the shared `get_project_root()` checkout (initially `main`).
+With `DIMOS_NATIVE_DIR` set, the engine runs the
+[prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
 Selected LCM streams must use one explicit connection URL. The recorder uses
 that URL even when it differs from `LCM_DEFAULT_URL`. Conflicting URLs and
@@ -74,10 +76,11 @@ stored filename or stem, original filename or stem, timestamp-and-ID tag, or
 upload ID prefix. Downloads store only the first eight ID characters; use that
 stored ID or a shorter unique prefix, not the full upload ID.
 
-Lookup checks cwd and the project root, then data/LFS, before searching the
-default recording and download directories. An installed package may need to
-clone the data repository before finding an existing local recording, and a
-network failure can prevent that fallback. If recording or download aliases
+Lookup checks cwd and the checkout (`~/.local/state/dimos/` for an installed
+package), then data/LFS, before searching the default recording and download
+directories. An installed package may need to clone the data repository before
+finding an existing local recording, and a network failure can prevent that
+fallback. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
@@ -112,7 +115,23 @@ dimos --replay --replay-db recordings/<run-id>/memory.mcap run unitree-go2
 
 An MCAP replay loads each replayed stream into memory at start, so memory use grows with the length of the recording.
 
-`--replay` swaps the robot connection for the recording; Go2 reads the available subset of `lidar`, `odom` and `color_image`, honoring the lidar and camera settings. Robot replay checks the recorded types and requires at least one frame from a matching sensor before applying seek and duration. A valid window can contain no frames. Poses are not stored per frame; `tf` is recorded like any other stream and `dimos map global` uses it to register clouds.
+A recorder that is killed before it closes the file leaves an MCAP without an index, which dimOS cannot open. Rebuild the index with the [mcap CLI](https://mcap.dev/guides/cli), which is installed separately, then use the recovered file:
+```bash
+mcap recover recordings/<run-id>/memory.mcap -o recovered.mcap
+```
+
+`--replay` swaps the robot connection for a recording. Go2 reads the available subset of `lidar`, `odom` and `color_image`, honoring the lidar and camera settings. Robot replay checks the recorded types and requires at least one frame from a matching sensor before applying seek and duration. A valid window can contain no frames. Poses are not stored per frame. The recorder captures `tf` like any other stream and `dimos map global` uses it to register clouds.
+
+To rename or drop streams in a SQLite recording, write a new copy:
+
+```bash
+dimos map rename recordings/<run-id>/memory.db --rename color_image=camera --out renamed.db
+```
+
+The copy keeps the original encoding and payload bytes, including JPEG color
+images and lossless depth images. Rows with search embeddings retain their vectors
+under the new stream name and observation IDs. Custom vector stores that serve as
+copy sources must implement `VectorStore.get` to look up embeddings by observation ID.
 
 ## Spatial queries
 
@@ -141,4 +160,4 @@ dimos map pose-fill recordings/<run-id>/memory.db --target color_image --pose-so
 - The Python recorder uses one writer thread. Its queue holds 1000 messages, then
   drops and warns. The Rust recorder uses its existing native encoding pool and
   ordered writer pipeline.
-- We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`, `unitree-g1-record`) that are unaffected and still record their own streams. These will be deprecated shortly.
+- We also still have explicit recorder modules (`unitree-go2-memory`, `unitree-go2-mid360-record`) that are unaffected and still record their own streams. These will be deprecated shortly.

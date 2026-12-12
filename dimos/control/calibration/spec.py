@@ -15,11 +15,11 @@
 """What the calibration math needs to know about one arm, derived from its model.
 
 Unless given, ``build_arm_spec`` derives: ``measured_joints`` (joints whose model gravity
-torque over their range spans more than ``torque_resolution_nm``, for a Damiao motor its MIT
+torque over their range spans more than ``torque_resolution_nm``, for an MIT joint its
 frame's), ``gravity_links`` (child links of the arm
 joints at or below a measured joint; pinocchio merges rigidly attached links into them, see
 ``merged_links``), ``joint_ranges`` (the URDF limits), ``max_torque_nm`` (the URDF effort,
-or for a Damiao motor its datasheet continuous torque), and a ``WorkspaceGuard``. Workspace
+or for an MIT joint its continuous torque when known), and a ``WorkspaceGuard``. Workspace
 coordinates are metres from ``base_frame`` along the model root's axes, so z is height.
 """
 
@@ -37,18 +37,12 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pinocchio as pin
 
+from dimos.control.mit.robot import MitRobot
 from dimos.robot.assets.model import JointDescription, RobotModel
-from dimos.robot.manipulators.damiao.robot import DamiaoMotor, DamiaoRobot
 
 Vector3 = tuple[float, float, float]
 
 CONTINUOUS_RANGE_RAD = (-math.pi, math.pi)
-# Torque range of the stock Damiao MIT frames by motor type (the driver's T_MAX).
-DAMIAO_STOCK_TORQUE_LIMIT_NM: dict[str, float] = {"DM4310": 10.0, "DM4340": 28.0, "DM8009": 54.0}
-# Rated continuous torque by motor type, from the Damiao datasheets: what a pose may hold.
-DAMIAO_CONTINUOUS_TORQUE_NM: dict[str, float] = {"DM4310": 3.0, "DM4340": 9.0, "DM8009": 20.0}
-# Width of the torque field of a Damiao MIT frame (protocol): its resolution is 2 T_MAX / 4095.
-MIT_TORQUE_BITS = 12
 TIP_FRAME_HINTS = ("grasp", "tcp")
 
 _ARM_ID = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")
@@ -326,20 +320,20 @@ def build_arm_spec(
     )
 
 
-def specs_from_damiao_robot(
-    robot: DamiaoRobot,
+def specs_from_robot(
+    robot: MitRobot,
     *,
     workspace: WorkspaceGuard | Mapping[str, WorkspaceGuard] | None = None,
     arm_id: str | None = None,
     joint_ranges: Mapping[str, tuple[float, float]] | None = None,
     max_torque_nm: Mapping[str, float] | None = None,
 ) -> list[ArmCalibrationSpec]:
-    """One spec per bus, in bus order; arm ids are ``robot.arm_ids()`` (``arm_id`` overrides the name).
+    """One spec per arm, in ``robot.arm_joints`` order; arm ids are ``robot.arm_ids()`` (``arm_id`` overrides the name).
 
-    ``workspace`` is one guard for every arm, or guards by arm ("left") or bus ("left_arm")
+    ``workspace`` is one guard for every arm, or guards by arm ("left") or group ("left_arm")
     name. With several arms each guard also keeps out of the other arms' halves. A pose may
-    load a motor up to its datasheet continuous torque; a motor of unknown type (a custom
-    profile) gets its joint's URDF effort unless ``max_torque_nm`` names it.
+    load a joint up to its continuous torque; one without gets its joint's URDF effort unless
+    ``max_torque_nm`` names it.
     """
     model = robot.gravity_model if robot.gravity_model is not None else robot.model
     for label, values in (("joint ranges", joint_ranges), ("torque caps", max_torque_nm)):
@@ -348,20 +342,20 @@ def specs_from_damiao_robot(
             raise ValueError(f"{label} given for joints of no arm: {sorted(unknown)}")
     if arm_id is None and not robot.name:
         raise ValueError("the robot has no name to make arm ids from; pass arm_id")
-    named = robot if arm_id is None else replace(robot, name=arm_id)
+    ids = robot.arm_ids() if arm_id is None else _arm_ids(arm_id, list(robot.arm_joints))
+    frames = {joint.name: joint for joint in robot.mit_joints()}
     specs: list[ArmCalibrationSpec] = []
     offset = 0
-    for bus, spec_id in zip(robot.buses, named.arm_ids(), strict=True):
-        joints = [motor.name for motor in bus.arm]
+    for (group, joints), spec_id in zip(robot.arm_joints.items(), ids, strict=True):
         guard = (
             workspace
             if workspace is None or isinstance(workspace, WorkspaceGuard)
-            else workspace.get(arm_name(bus.name), workspace.get(bus.name))
+            else workspace.get(arm_name(group), workspace.get(group))
         )
         caps = {
-            motor.name: DAMIAO_CONTINUOUS_TORQUE_NM[motor.type]
-            for motor in bus.arm
-            if motor.type in DAMIAO_CONTINUOUS_TORQUE_NM
+            name: continuous
+            for name in joints
+            if (continuous := frames[name].continuous_torque_nm) is not None
         }
         caps.update(
             {name: value for name, value in (max_torque_nm or {}).items() if name in joints}
@@ -378,19 +372,20 @@ def specs_from_damiao_robot(
                 ),
                 joint_ranges={k: v for k, v in (joint_ranges or {}).items() if k in joints},
                 max_torque_nm=caps,
-                torque_resolution_nm={
-                    motor.name: 2.0 * motor_torque_limit_nm(motor) / (2**MIT_TORQUE_BITS - 1)
-                    for motor in bus.arm
-                },
+                torque_resolution_nm={name: frames[name].torque_resolution_nm for name in joints},
                 workspace=guard,
-                gains={
-                    name: (float(kp), float(kd))
-                    for name, kp, kd in zip(joints, bus.kp, bus.kd, strict=True)
-                },
+                gains={name: (frames[name].kp, frames[name].kd) for name in joints},
             )
         )
         offset += len(joints)
     return with_midline_keep_outs(specs) if len(specs) > 1 else specs
+
+
+def _arm_ids(name: str, groups: list[str]) -> list[str]:
+    """Arm ids under ``name``, as ``DamiaoRobot.arm_ids`` makes them."""
+    if len(groups) == 1:
+        return [name]
+    return [f"{name}/{arm_name(group)}" for group in groups]
 
 
 def with_midline_keep_outs(specs: Sequence[ArmCalibrationSpec]) -> list[ArmCalibrationSpec]:
@@ -419,22 +414,6 @@ def with_midline_keep_outs(specs: Sequence[ArmCalibrationSpec]) -> list[ArmCalib
 def arm_name(bus_name: str) -> str:
     """``left_arm`` -> ``left``; a bus called ``arm`` gives ``arm``."""
     return bus_name.removesuffix("_arm") or bus_name
-
-
-def motor_torque_limit_nm(motor: DamiaoMotor) -> float:
-    """The torque range a Damiao motor's MIT frames encode: its profile's ``t_max``, else stock."""
-    if motor.profile is not None:
-        return float(motor.profile.t_max)
-    if motor.type not in DAMIAO_STOCK_TORQUE_LIMIT_NM:
-        raise ValueError(
-            f"no torque limit known for Damiao motor type {motor.type!r} ({motor.name})"
-        )
-    return DAMIAO_STOCK_TORQUE_LIMIT_NM[motor.type]
-
-
-def motor_rated_torque_nm(motor: DamiaoMotor) -> float | None:
-    """The stock MIT torque range of a motor's type; None for a custom profile, which names no type."""
-    return DAMIAO_STOCK_TORQUE_LIMIT_NM.get(motor.type)
 
 
 def urdf_limits(joint: JointDescription) -> tuple[float, float]:

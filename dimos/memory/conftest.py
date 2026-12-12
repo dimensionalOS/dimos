@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 import tempfile
 from typing import TYPE_CHECKING, cast
@@ -80,8 +81,8 @@ def file_blob_store(tmp_path: Path) -> Iterator[FileBlobStore]:
 
 @pytest.fixture
 def sqlite_blob_store() -> Iterator[SqliteBlobStore]:
-    conn = sqlite3.connect(":memory:")
-    with SqliteBlobStore(conn=conn) as store:
+    # The store borrows the connection, so the fixture owns closing it.
+    with closing(sqlite3.connect(":memory:")) as conn, SqliteBlobStore(conn=conn) as store:
         yield store
 
 
