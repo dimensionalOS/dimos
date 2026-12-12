@@ -28,6 +28,30 @@ See [installation](/docs/installation/index.md) for library/developer modes, pla
 
 ## Run your first replay
 
+Before downloading a recording, check that the activated Python environment
+can store and read two IMU messages in memory. This example uses main
+(`389692364c`, Python 3.14). For PyPI 0.0.16 use Python 3.12.
+
+```bash skip
+python - <<'PY'
+from dimos.memory.store.memory import MemoryStore
+from dimos.msgs.sensor_msgs.Imu import Imu
+
+with MemoryStore() as store:
+    imu = store.stream("imu", Imu)
+    for t in (1.0, 2.0):
+        imu.append(Imu(ts=t), ts=t)
+    print([row.data.ts for row in imu])
+PY
+```
+
+Expect `[1.0, 2.0]`. If Python reports `No module named 'dimos'`, run the
+installer's activation command in this terminal. To try the same samples
+on disk, see [Recording](/docs/usage/recording.md#inspecting-and-replaying).
+
+The next step uses a separate Go2 recording, `go2_short`
+([dataset revision](https://github.com/dimensionalOS/dimos/blob/389692364c52763e9bb360c2bc22d5f5d66bf50c/data/.lfs/go2_short.db.tar.gz)).
+
 dimOS applications are launched from **blueprints**. A blueprint is a ready to run bundle of modules that you start by name with `dimos run`. The `--replay` flag feeds it recorded sensor data instead of connecting to a robot:
 
 ```bash
