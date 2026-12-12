@@ -1,0 +1,26 @@
+{
+  "scope": "focused checks for this extension; not full-task or live operator acceptance",
+  "dimos_focused_tests": {
+    "passed": 36,
+    "log": "dimos-focused-final.log"
+  },
+  "installed_retargeter_tests": {
+    "passed": 9,
+    "log": "final-pinned-tests.log"
+  },
+  "targeted_static_checks": "Ruff and mypy passed; see local logs",
+  "dimos_source_commit": "0018bea27b",
+  "retargeter_revision": "1ab40f10111077809a05031a4e0745dd349a1a64",
+  "pre_commit": "all hooks passed on source commit",
+  "broader_artifact_tests": "three fixture errors: editable installation rejected; not bypassed",
+  "logs": {
+    "dimos-focused-final.log": "66bf3cd97616a2e74dc2c6630f0feb8a319df634daddfe7a393ff70b89164395",
+    "final-pinned-tests.log": "d47284b8d12702fddfbe3511288ddc91de24aef7200e1f484006fcd51efb124e",
+    "mypy-final.log": "8228fcc5ce46d42d01caf3cd941f4e9c5f2bcc372bb5b147a2f0572d2dd675a8",
+    "retarget-tool-mypy.log": "5d4b6d285b77932e3d08212c3b4974d0a803f98ec60408ac6ccf6a063fa6c19e",
+    "upstream-mypy.log": "88fd5f6dbc94749cb6b4eaa5cdd09e1af7a1399d85b5da7dca89f3a7513cffca",
+    "retarget-lint.log": "dc2d9f52cfe770344dd2c393e77b112725d631cc914e79d7b0011f306b7762d5",
+    "dimos-commit.log": "b7d4ca050ef187ff1f89bf1567c969e73369e52941b547b0ce43c6beccb074b7",
+    "selected-reproduced.log": "713772c15b51a4d1cfd5a17d1048dbac7d79a21523ee0e68d9ea1921e2a9ad01"
+  }
+}

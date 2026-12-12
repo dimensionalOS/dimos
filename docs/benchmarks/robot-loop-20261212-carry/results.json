@@ -1,0 +1,572 @@
+{
+  "scope": "Separate recorded-state diagnostic extension; no new frozen or held-out scores; source record is known development baseline",
+  "trials": [
+    {
+      "artifact_id": "g1-tote-0_nimai4",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-15/carry.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "c688d32ac87ea8d1b4c36212456be961583291c0687860ea804783532df27001",
+      "manifest_sha256": "af3295022758e3148ef1e94c70784278983f14ffa64968f4cac46a9fd8442acf",
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained unsupported clearance",
+          "grasp": true,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.07080401215164789,
+          "maximum_supported_transport": 0.0
+        },
+        "gait": {
+          "loaded_seconds": 0.5799999999999961,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.0,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.0006082833707567682,
+            0.001862514804609086
+          ],
+          "peak_loaded_slip_speed": 0.017306310339455955
+        },
+        "seed": 20,
+        "frames": 225,
+        "simulated_seconds": 4.479999999999729,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": true,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "88c061e2e2e42fc66400feade0e519b043e672a4368da1274962b3350135b56b",
+      "supplemental_carry_diagnostic": {
+        "scope": "post-hoc contact-supported carrying diagnostic, not frozen task score",
+        "gait": {
+          "loaded_seconds": 4.399999999999734,
+          "loaded_steps": [
+            2,
+            2
+          ],
+          "swing_clearance": [
+            0.04544605570616532,
+            0.07385422044349928
+          ],
+          "loaded_slip_distance": [
+            0.09160752190916717,
+            0.07330931285555002
+          ],
+          "peak_loaded_slip_speed": 0.21577896028936405
+        },
+        "object_displacement": 1.2700572896062816,
+        "object_z_start_end": [
+          0.816475793070557,
+          0.7144880794129913
+        ],
+        "object_minimum_z": 0.663040934809273
+      }
+    },
+    {
+      "artifact_id": "g1-tote-0jcqs2h5",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-14/carry.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "4c3b5370573eb09f7c26545d67e85784ea23b29e66f19d6a8412c162b235fc19",
+      "manifest_sha256": "bcb5192c51f92c4382eac3982435ab3eaef6d6e3c1246b6ffb7404c22f221297",
+      "metrics": {
+        "failure": "loaded reference lost bilateral grasp",
+        "program_completed": false,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained unsupported clearance",
+          "grasp": true,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.08415515778958915,
+          "maximum_supported_transport": 0.0
+        },
+        "gait": {
+          "loaded_seconds": 0.44000000000000034,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.0,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.0010219181895585413,
+            0.0023096975054781184
+          ],
+          "peak_loaded_slip_speed": 0.026816079470177265
+        },
+        "seed": 20,
+        "frames": 113,
+        "simulated_seconds": 2.239999999999975,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": false,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "3437920d0e50221344eb8c768b20be965d6b4f847945a9153a684e15e20848c4"
+    },
+    {
+      "artifact_id": "g1-tote-6mtzeobj",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-09/carry.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "4f1b32a5324ddf9d227f2a8315ce0be4f3496527fd3725c9dd092dad15cfc066",
+      "manifest_sha256": "f42e3ff3e8475acc766f201e743742112995b3f85abcccc8389b6d60aedbdc64",
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained unsupported clearance",
+          "grasp": true,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.07080401215164789,
+          "maximum_supported_transport": 0.0
+        },
+        "gait": {
+          "loaded_seconds": 0.5999999999999939,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.0,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.0006082870979178292,
+            0.00698139723659689
+          ],
+          "peak_loaded_slip_speed": 0.14329667109342045
+        },
+        "seed": 20,
+        "frames": 225,
+        "simulated_seconds": 4.479999999999729,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": true,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "0ab9c848348643aaccd1e4f87eade6985788a0df6fddcf2fd5dd766c66647f4d",
+      "supplemental_carry_diagnostic": {
+        "scope": "post-hoc contact-supported carrying diagnostic, not frozen task score",
+        "gait": {
+          "loaded_seconds": 4.379999999999736,
+          "loaded_steps": [
+            2,
+            2
+          ],
+          "swing_clearance": [
+            0.04427271029565785,
+            0.07107426093815174
+          ],
+          "loaded_slip_distance": [
+            0.08541959475935551,
+            0.1396375887046292
+          ],
+          "peak_loaded_slip_speed": 0.8170818295559578
+        },
+        "object_displacement": 1.2621363169649742,
+        "object_z_start_end": [
+          0.816475793070557,
+          0.6657969500198191
+        ],
+        "object_minimum_z": 0.6384476288111137
+      }
+    },
+    {
+      "artifact_id": "g1-tote-6uft5yq3",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-05/carry.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "2f1c01b4cc6c82fe1c3cda7aceaf278def5d60c950af31cc7f995fd295c22e20",
+      "manifest_sha256": "5359c42ae745793ac43d9fbdcce786c093e19e6068298c9c07e455f09ff00fcd",
+      "metrics": {
+        "failure": "loaded reference lost bilateral grasp",
+        "program_completed": false,
+        "physical_result": {
+          "success": false,
+          "reason": "no supported transport to the required distance",
+          "grasp": true,
+          "lift": true,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.06601810168574984,
+          "maximum_supported_transport": 0.10375569689199118
+        },
+        "gait": {
+          "loaded_seconds": 0.6200000000000006,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.0,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.0011970185982910634,
+            0.0015661001490497215
+          ],
+          "peak_loaded_slip_speed": 0.024638935143053757
+        },
+        "seed": 20,
+        "frames": 61,
+        "simulated_seconds": 1.2000000000000008,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": false,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "3765c02dbfa7ce2f6ff22b89bf4c674c3f3389b0bebee0b4d2ca4f533ef7847c"
+    },
+    {
+      "artifact_id": "g1-tote-borl8qa0",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-05/carry.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "2f1c01b4cc6c82fe1c3cda7aceaf278def5d60c950af31cc7f995fd295c22e20",
+      "manifest_sha256": "20b051d98246a4147e5ac246a660bfcab5168bb62a3e0f216484a51c19f9c406",
+      "metrics": {
+        "failure": "loaded reference lost bilateral grasp",
+        "program_completed": false,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained bilateral finger grasp",
+          "grasp": false,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.07147680970152148,
+          "maximum_supported_transport": 0.0
+        },
+        "gait": {
+          "loaded_seconds": 0.0,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.0,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.0,
+            0.0
+          ],
+          "peak_loaded_slip_speed": 0.0
+        },
+        "seed": 20,
+        "frames": 11,
+        "simulated_seconds": 0.20000000000000015,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": false,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "6a4a6ae6d7b022c973050411d3615d530abf0abc178f9828b61450b24e47e482"
+    },
+    {
+      "artifact_id": "g1-tote-dlvgug4d",
+      "reference_segment": null,
+      "reference_sha256": null,
+      "manifest_sha256": "35b375cbd5e9454aef0a0931f40051f047aa52b40b59be01231830ed4ac0ccac",
+      "metrics": null
+    },
+    {
+      "artifact_id": "g1-tote-dnzgy6oz",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-17/carry.npz",
+        "hold_seconds": 1.0,
+        "finish_placement": true
+      },
+      "reference_sha256": "73c63d3bbf63f7d61e6cd8cf250517eec6ba160ef306c215101829f106c6464c",
+      "manifest_sha256": "2ace71070941f06712718de62e443353d1bd6ce55eba6a1279198f9b6f6ccdf3",
+      "metrics": {
+        "failure": "Lost bilateral grasp during transport; holding current reference",
+        "program_completed": false,
+        "physical_result": {
+          "success": false,
+          "reason": "no supported transport to the required distance",
+          "grasp": true,
+          "lift": true,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.2230563419272854,
+          "maximum_supported_transport": 1.1406527234354942
+        },
+        "gait": {
+          "loaded_seconds": 14.18000000000122,
+          "loaded_steps": [
+            0,
+            1
+          ],
+          "swing_clearance": [
+            0.006078326319041329,
+            0.025389472833022862
+          ],
+          "loaded_slip_distance": [
+            0.09735657672841624,
+            0.059402825997764044
+          ],
+          "peak_loaded_slip_speed": 0.23815913921961013
+        },
+        "seed": 20,
+        "frames": 903,
+        "simulated_seconds": 18.04000000000088,
+        "human_interventions": 0,
+        "final_phase": "carry",
+        "reference_segment_completed": true,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "a52cd30b6520d228e75c80c7f7a4f19fb5cbd1d8b32a83df0c4336340a1b47d3"
+    },
+    {
+      "artifact_id": "g1-tote-lmgfrqb3",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-16/carry.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "755b0a9aa08ef2dee47ff582e424523916e9fb8764322bc2ac752933fa4d77e2",
+      "manifest_sha256": "4608caed4d730cbbf3cb87c0ffb95e7c76964667cf456f1401822835ec7bdd19",
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained unsupported clearance",
+          "grasp": true,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.06601810168574984,
+          "maximum_supported_transport": 0.0
+        },
+        "gait": {
+          "loaded_seconds": 0.639999999999985,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.0,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.011782228040041389,
+            0.0030228200747126873
+          ],
+          "peak_loaded_slip_speed": 0.177101764548594
+        },
+        "seed": 20,
+        "frames": 225,
+        "simulated_seconds": 4.479999999999729,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": true,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "13ff97a9cb5d132032946a1d13d481a1ada016a295bcb99d545146899f474ed1",
+      "supplemental_carry_diagnostic": {
+        "scope": "post-hoc contact-supported carrying diagnostic, not frozen task score",
+        "gait": {
+          "loaded_seconds": 4.359999999999738,
+          "loaded_steps": [
+            3,
+            2
+          ],
+          "swing_clearance": [
+            0.05741945889787897,
+            0.07634143411006997
+          ],
+          "loaded_slip_distance": [
+            0.09476655264649442,
+            0.07850408866115646
+          ],
+          "peak_loaded_slip_speed": 0.4307088054017812
+        },
+        "object_displacement": 1.2708966027984439,
+        "object_z_start_end": [
+          0.816475793070557,
+          0.6349459689932141
+        ],
+        "object_minimum_z": 0.6278629484230853
+      }
+    },
+    {
+      "artifact_id": "g1-tote-pv1az1jt",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-17/carry.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "73c63d3bbf63f7d61e6cd8cf250517eec6ba160ef306c215101829f106c6464c",
+      "manifest_sha256": "57c463a2df42d010c590cb014d80d90006b4283a92a779d19ea74a81d8733a52",
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no sustained unsupported clearance",
+          "grasp": true,
+          "lift": false,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.06601810168574984,
+          "maximum_supported_transport": 0.0
+        },
+        "gait": {
+          "loaded_seconds": 0.7799999999999696,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.006078326319041329,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.01051719219558389,
+            0.01657418122333092
+          ],
+          "peak_loaded_slip_speed": 0.22759361360299035
+        },
+        "seed": 20,
+        "frames": 200,
+        "simulated_seconds": 3.9799999999997833,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": true,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "e174ecbfbf8b0c0de8bf2bee008a4929f61a7bf288a9856b6a27295a0f5a7662",
+      "supplemental_carry_diagnostic": {
+        "scope": "post-hoc contact-supported carrying diagnostic, not frozen task score",
+        "gait": {
+          "loaded_seconds": 3.899999999999788,
+          "loaded_steps": [
+            2,
+            3
+          ],
+          "swing_clearance": [
+            0.05741945889787897,
+            0.07634143411006997
+          ],
+          "loaded_slip_distance": [
+            0.09559674006407978,
+            0.09795418961255617
+          ],
+          "peak_loaded_slip_speed": 0.3535920583737375
+        },
+        "object_displacement": 1.127418482466326,
+        "object_z_start_end": [
+          0.816475793070557,
+          0.8058306059837317
+        ],
+        "object_minimum_z": 0.7443376406206866
+      }
+    },
+    {
+      "artifact_id": "g1-tote-x6226vto",
+      "reference_segment": {
+        "recording_directory": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-contract/baseline-artifacts/g1-tote-dvthud_r",
+        "start_time": 48.0,
+        "motion": "/Users/pimvandenbosch/.local/state/dimos/learning/20261212-carry/retarget-05/hold.npz",
+        "hold_seconds": 1.0
+      },
+      "reference_sha256": "7681432410f219ae12620235c68cfd8163451649fb750873db070202d15a73b0",
+      "manifest_sha256": "298394405a5b635df990e6c644790e1aa6f2ae9946ad16da54cca16c54723ddc",
+      "metrics": {
+        "failure": null,
+        "program_completed": true,
+        "physical_result": {
+          "success": false,
+          "reason": "no supported transport to the required distance",
+          "grasp": true,
+          "lift": true,
+          "transport": false,
+          "released_placement": false,
+          "falls": 0,
+          "drops": 0,
+          "maximum_clearance": 0.06902904772661511,
+          "maximum_supported_transport": 0.018949279768492432
+        },
+        "gait": {
+          "loaded_seconds": 2.8399999999998933,
+          "loaded_steps": [
+            0,
+            0
+          ],
+          "swing_clearance": [
+            0.0,
+            0.0
+          ],
+          "loaded_slip_distance": [
+            0.0011104938732663138,
+            0.001301708655771939
+          ],
+          "peak_loaded_slip_speed": 0.00322169275414225
+        },
+        "seed": 20,
+        "frames": 150,
+        "simulated_seconds": 2.9799999999998934,
+        "human_interventions": 0,
+        "final_phase": "carry_reference",
+        "reference_segment_completed": true,
+        "candidate_sha256": "ccb15737e2179d3bb9183e9fc185714fff7f38f10f016402b1649c68fc083ada"
+      },
+      "recording_sha256": "570ccebc578c1af11b27f087de3973f99456160776eba3149c79ff6cec9716fd"
+    }
+  ]
+}

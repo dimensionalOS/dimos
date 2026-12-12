@@ -1,0 +1,44 @@
+{
+  "reference_arrays": {
+    "fps": {
+      "equal": true,
+      "maximum_absolute_error": 0.0
+    },
+    "joint_names": {
+      "equal": true,
+      "maximum_absolute_error": null
+    },
+    "joint_pos": {
+      "equal": true,
+      "maximum_absolute_error": 0.0
+    },
+    "joint_vel": {
+      "equal": true,
+      "maximum_absolute_error": 0.0
+    },
+    "body_names": {
+      "equal": true,
+      "maximum_absolute_error": null
+    },
+    "body_pos_w": {
+      "equal": true,
+      "maximum_absolute_error": 0.0
+    },
+    "body_quat_w": {
+      "equal": true,
+      "maximum_absolute_error": 0.0
+    },
+    "object_pos_w": {
+      "equal": true,
+      "maximum_absolute_error": 0.0
+    },
+    "object_quat_w": {
+      "equal": true,
+      "maximum_absolute_error": 0.0
+    }
+  },
+  "reproduced_sha256": "73c63d3bbf63f7d61e6cd8cf250517eec6ba160ef306c215101829f106c6464c",
+  "generator_commit": "0018bea27b",
+  "retargeter_revision": "1ab40f10111077809a05031a4e0745dd349a1a64",
+  "scope": "Regeneration from pinned final retargeter; no physics rerun"
+}

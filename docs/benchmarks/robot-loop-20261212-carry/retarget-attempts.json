@@ -1,0 +1,566 @@
+[
+  {
+    "id": "retarget-01",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": null,
+    "manifest_sha256": null,
+    "log_sha256": "dfe3770bb2a3bc60aeb69b9c7a55c0ca368758d9ce4962fc7e26075b9f5face6",
+    "reference_sha256": null,
+    "error": "ValueError: Error: texcoord must be 2*nv if face texcoord indices are not provided in an OBJ file",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-02",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": null,
+    "manifest_sha256": null,
+    "log_sha256": "98b526fb44ec91afc8f50417ed434066c4713e219be86e2f4b34d9a1546db3bf",
+    "reference_sha256": null,
+    "error": "ValueError: Error: texcoord must be 2*nv if face texcoord indices are not provided in an OBJ file",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-03",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": null,
+    "manifest_sha256": null,
+    "log_sha256": "e4709e1cb0ea57ce273abcb0be58fe6544e7dfc45094d04f94a3be970b91fae9",
+    "reference_sha256": null,
+    "error": "KeyError: 'main/waist_yaw_joint'",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-04",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": null,
+    "manifest_sha256": null,
+    "log_sha256": "3a90303095795de3e1c8b96cd75debecb08cd7680c749360862a62a133836f99",
+    "reference_sha256": null,
+    "error": "ValueError: Expected exported tote collision meshes",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-05",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0
+    },
+    "manifest_sha256": "2e70c339a5c94e01987fb503da587a18a9c52aea9b6b903dae266d946b6bfb11",
+    "log_sha256": "26659c28cebe0e710a82992756b9a9d08eeba8dc65db23d9a686bf0c3cfcb40f",
+    "reference_sha256": "2f1c01b4cc6c82fe1c3cda7aceaf278def5d60c950af31cc7f995fd295c22e20",
+    "error": null,
+    "status": "generated"
+  },
+  {
+    "id": "retarget-06",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.002
+    },
+    "manifest_sha256": "0ea9103b5eb7e7c1ff34788432bcce26c39e04553363de307e04402a37e6e365",
+    "log_sha256": "11c267a44ec726cad1ff949b44d446f5d32b49bd489aae35b7aab686124c80a0",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-07",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.002
+    },
+    "manifest_sha256": "0ea9103b5eb7e7c1ff34788432bcce26c39e04553363de307e04402a37e6e365",
+    "log_sha256": "576786f6352f521d6d9954fe9831e399cc7b207956cf832e52731393578610fc",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-08",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.002
+    },
+    "manifest_sha256": "0ea9103b5eb7e7c1ff34788432bcce26c39e04553363de307e04402a37e6e365",
+    "log_sha256": "3f47568f474dc34a9ee7c2deef943dc4b0594d05905ba2a80b9fa76b3b42e96c",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-09",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002
+    },
+    "manifest_sha256": "1d90f04a098aac381397a9808e4f8f1f2196a60a2b480fdd6fdd4d6c921da223",
+    "log_sha256": "87511a074fc3e81351f21ac3d53d1351420cc7bba9d998aa4739ef74950c3ee0",
+    "reference_sha256": "4f1b32a5324ddf9d227f2a8315ce0be4f3496527fd3725c9dd092dad15cfc066",
+    "error": null,
+    "status": "generated"
+  },
+  {
+    "id": "retarget-10",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": null,
+    "manifest_sha256": null,
+    "log_sha256": "333430bf99ed7835c8f380adf2aa27ba9a658ffc3d1a76a191ea836a393c978b",
+    "reference_sha256": null,
+    "error": "ValueError: Expected last dimension of `angles` to match number of sequence axes specified, got 151.",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-11",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        75,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": true
+    },
+    "manifest_sha256": "ff859ce9c44ace696ea14086cdf1f4e98a027e69db52dc916900ed88e8764a34",
+    "log_sha256": "1dce2e1d40164fcfd54192c76afe2b2ad361fd40362d2e567b50f5abf1daf2e1",
+    "reference_sha256": null,
+    "error": "RuntimeError: Position constraints did not converge at frame 50",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-12",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        75,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": true
+    },
+    "manifest_sha256": "ff859ce9c44ace696ea14086cdf1f4e98a027e69db52dc916900ed88e8764a34",
+    "log_sha256": "3081daf66c33a4c8ca1816884f96c1060fbbd49ea4f6be4eddd90dd69f9dbb24",
+    "reference_sha256": null,
+    "error": "RuntimeError: Position constraints did not converge at frame 51",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-13",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        75,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": true
+    },
+    "manifest_sha256": "ff859ce9c44ace696ea14086cdf1f4e98a027e69db52dc916900ed88e8764a34",
+    "log_sha256": "f6e27babed0f0602f25a20908331527d352234925a39d41892ee887e52c29e5c",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-14",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        75,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false
+    },
+    "manifest_sha256": "f0045eb663ae1fad3e768cf76a40e8688256b4967cd13f5e7553c4b1e2aa956a",
+    "log_sha256": "198bf25ac8358e6dc9ecb3610fbe6630cfb64df9cc1d16e873f73fdea2cdf879",
+    "reference_sha256": "4c3b5370573eb09f7c26545d67e85784ea23b29e66f19d6a8412c162b235fc19",
+    "error": null,
+    "status": "generated"
+  },
+  {
+    "id": "retarget-15",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": false,
+      "lock_support_height": false
+    },
+    "manifest_sha256": "f4b798744267e2bca47a0cc0022e1c642b379d1d4fa3b91e9450c9aa195d2b34",
+    "log_sha256": "e051e3c1747f43e2660502ac671f2d6836431473e1d6bd0ae1c164575f0a1767",
+    "reference_sha256": "c688d32ac87ea8d1b4c36212456be961583291c0687860ea804783532df27001",
+    "error": null,
+    "status": "generated"
+  },
+  {
+    "id": "retarget-16",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "plant_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        225
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false
+    },
+    "manifest_sha256": "cf7ddd462c98da1171e520667e3350926405da575a5388534a306b737de67df7",
+    "log_sha256": "94df0375a70a9805342302d1684d4aa595ec3b3b007504f5a9f136e66cbb96bc",
+    "reference_sha256": "755b0a9aa08ef2dee47ff582e424523916e9fb8764322bc2ac752933fa4d77e2",
+    "error": null,
+    "status": "generated"
+  },
+  {
+    "id": "retarget-17",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 1.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false
+    },
+    "manifest_sha256": "dbb43cf52c30110e7ab947d83686cad95a42814ce766d5c561db41e2d767a62e",
+    "log_sha256": "e565fb4121d9cffb9312d395e7b01060ae0bca26ae4ab7939b183238c4898b8d",
+    "reference_sha256": "73c63d3bbf63f7d61e6cd8cf250517eec6ba160ef306c215101829f106c6464c",
+    "error": null,
+    "status": "generated"
+  },
+  {
+    "id": "retarget-18",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "773d7cf852326666f9cfa9cb92b443663ddb84c0b0e576e975a0bbf155e505a2",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 4.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false,
+      "root_path_goal_xy_yaw": [
+        -0.91,
+        2.1,
+        1.57079632679
+      ],
+      "carry_height_m": 1.0125
+    },
+    "manifest_sha256": "ac664ba79d2c41a3a771cfbda74063a13c19d77cb1ba3144de72e743816d5719",
+    "log_sha256": "f2b57d09dc1c0435f9cf206193a6849ca01df1d43be2db4eeb285e4b8f420503",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-19",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "773d7cf852326666f9cfa9cb92b443663ddb84c0b0e576e975a0bbf155e505a2",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 4.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 0.0002,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false,
+      "root_path_goal_xy_yaw": [
+        -0.91,
+        2.1,
+        1.57079632679
+      ],
+      "carry_height_m": 1.0125
+    },
+    "manifest_sha256": "ac664ba79d2c41a3a771cfbda74063a13c19d77cb1ba3144de72e743816d5719",
+    "log_sha256": "e51a23d7ccfb3e8b1f4e9a4734dba3d9b3c3882e54fe3b0679194afe39b6dd3f",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-20",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "773d7cf852326666f9cfa9cb92b443663ddb84c0b0e576e975a0bbf155e505a2",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 4.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 5e-05,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false,
+      "root_path_goal_xy_yaw": [
+        -0.91,
+        2.1,
+        1.57079632679
+      ],
+      "carry_height_m": 1.0125
+    },
+    "manifest_sha256": "fab23b02f5141f134c51c7c5dd0097082d6c5a25fe58d728480c1157610bbca7",
+    "log_sha256": "735a10ca89ccc0422c0ca3c296716e32deb4386d55f93a2db3a9e5201af47b93",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-21",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "773d7cf852326666f9cfa9cb92b443663ddb84c0b0e576e975a0bbf155e505a2",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 4.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 5e-05,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false,
+      "root_path_goal_xy_yaw": [
+        -0.91,
+        2.1,
+        1.57079632679
+      ],
+      "carry_height_m": 1.0125,
+      "solver_substeps_per_source_frame": 4
+    },
+    "manifest_sha256": "93b06c8e0154a3f9d203a3a272c7cc2abf1a043131e4cdabcfe6c997b34e210c",
+    "log_sha256": "e961d7657490e600c70cedb05d084737f2fb2740f1d9bd3995ec13803670a59d",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-22",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "generator_sha256": "fbb3788b96f26c589aed1bbe52e9b1d964cfae6274146a92d3ea5edf161c4a78",
+      "retargeter_installation": {
+        "url": "https://github.com/Nabla7/holosoma.git",
+        "vcs_info": {
+          "vcs": "git",
+          "commit_id": "d236edb74993f43cd46e929e86f4eab9a786304a",
+          "requested_revision": "d236edb"
+        },
+        "subdirectory": "src/holosoma_retargeting"
+      },
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "773d7cf852326666f9cfa9cb92b443663ddb84c0b0e576e975a0bbf155e505a2",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 4.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 5e-05,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false,
+      "root_path_goal_xy_yaw": [
+        -0.91,
+        2.1,
+        1.57079632679
+      ],
+      "root_path_heading": "quintic angle over source arc progress; cubic centreline",
+      "carry_height_m": 1.0125,
+      "solver_substeps_per_source_frame": 4
+    },
+    "manifest_sha256": "6a853a7267aaf4adc706363c51c9e0b78fbde4842e31cfcd92e4e94fcee9a23d",
+    "log_sha256": "92f1b5a6f450afaa1445363cd405e3c00d21f6b05458678db2098812ae6fb6ad",
+    "reference_sha256": null,
+    "error": "RuntimeError: CVXPY solve failed: infeasible",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-23",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "generator_sha256": "84d5f41889644a3b844240766e221ff38bdf2bde587f67454e38b737a7c5c49b",
+      "retargeter_installation": {
+        "url": "https://github.com/Nabla7/holosoma.git",
+        "vcs_info": {
+          "vcs": "git",
+          "commit_id": "1ab40f10111077809a05031a4e0745dd349a1a64",
+          "requested_revision": "1ab40f10111077809a05031a4e0745dd349a1a64"
+        },
+        "subdirectory": "src/holosoma_retargeting"
+      },
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "773d7cf852326666f9cfa9cb92b443663ddb84c0b0e576e975a0bbf155e505a2",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 4.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 5e-05,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false,
+      "root_path_goal_xy_yaw": [
+        -0.91,
+        2.1,
+        1.57079632679
+      ],
+      "root_path_heading": "quintic angle over source arc progress; cubic centreline",
+      "carry_height_m": 1.0125,
+      "solver_substeps_per_source_frame": 1
+    },
+    "manifest_sha256": "c2df9b9292a686e3d8b59392ef9b61d7207a9524ff130d029333904787598fd3",
+    "log_sha256": "fb21919283654d1e4e2233337c015cc167ec087af05ae6b5c0ba16b1feefc87c",
+    "reference_sha256": null,
+    "error": "cvxpy.error.SolverError: Solver 'CLARABEL' failed. Try another solver, or solve with verbose=True for more information.",
+    "status": "failed"
+  },
+  {
+    "id": "retarget-24",
+    "scope": "adaptive reference-generation diagnostic, not a frozen optimization candidate",
+    "manifest": {
+      "generator_sha256": "84d5f41889644a3b844240766e221ff38bdf2bde587f67454e38b737a7c5c49b",
+      "retargeter_installation": {
+        "url": "file:///Users/pimvandenbosch/Desktop/holosoma-tote-retarget/src/holosoma_retargeting",
+        "dir_info": {}
+      },
+      "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+      "state_sha256": "773d7cf852326666f9cfa9cb92b443663ddb84c0b0e576e975a0bbf155e505a2",
+      "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+      "source_frames": [
+        100,
+        200
+      ],
+      "prepare_seconds": 4.0,
+      "fps": 50.0,
+      "grasp_position_tolerance_m_per_axis": 5e-05,
+      "hold_carry_height_and_pitch": true,
+      "nominal_gait": true,
+      "lock_support_height": false,
+      "root_path_goal_xy_yaw": [
+        -0.91,
+        2.1,
+        1.57079632679
+      ],
+      "root_path_heading": "quintic angle over source arc progress; cubic centreline",
+      "carry_height_m": 1.0125,
+      "solver_substeps_per_source_frame": 1
+    },
+    "manifest_sha256": "d1bc7beaec502e76dfe1b5355cde3adf6755998adc55b3e9f79594942b983e91",
+    "log_sha256": "97bfa733f85d591d4f20941cc3c37047a6f0ab35a97c35d143cf5caddaf6a3d1",
+    "reference_sha256": null,
+    "error": "cvxpy.error.SolverError: Solver 'CLARABEL' failed. Try another solver, or solve with verbose=True for more information.",
+    "status": "failed"
+  }
+]

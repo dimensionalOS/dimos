@@ -1,0 +1,62 @@
+{
+  "optimization_export_sha256": "7d31bc13ca511d63b640b705d921f3f491ecde8cdc966db0b45d5c86166a722d",
+  "state_sha256": "72c361285107062843dc157138e34c61d8215b60ce7c4a0ceeb2f739bb73bea9",
+  "source_motion_sha256": "76077a5035726aabe25b084de5414f3113646c43ac1bfa6ccc0742e46b1a4cea",
+  "source_frames": [
+    100,
+    200
+  ],
+  "prepare_seconds": 1.0,
+  "fps": 50.0,
+  "optimization_model": "exact robot/tote geometry; unrelated free objects fixed at measured pose",
+  "privileged_inputs": [
+    "measured simulator robot/object pose",
+    "recorded grasp transforms"
+  ],
+  "frame_roundtrip_error_m": [
+    0.0,
+    0.0,
+    4.27227749632312e-08,
+    4.23940280671395e-08
+  ],
+  "frame_roundtrip_error_rad": [
+    3.9683582613583856e-18,
+    6.4934088598556615e-18,
+    5.049994350113345e-07,
+    5.003790954260725e-07
+  ],
+  "mapping": {
+    "pelvis": "main/pelvis",
+    "torso_link": "main/torso_link",
+    "left_hip_pitch_link": "main/left_hip_pitch_link",
+    "left_knee_link": "main/left_knee_link",
+    "left_ankle_roll_link": "main/left_ankle_roll_link",
+    "right_hip_pitch_link": "main/right_hip_pitch_link",
+    "right_knee_link": "main/right_knee_link",
+    "right_ankle_roll_link": "main/right_ankle_roll_link",
+    "left_shoulder_pitch_link": "main/left_shoulder_pitch_link",
+    "left_elbow_link": "main/left_elbow_link",
+    "right_shoulder_pitch_link": "main/right_shoulder_pitch_link",
+    "right_elbow_link": "main/right_elbow_link",
+    "main/right_wrist_yaw_link/grasp_0": "main/right_wrist_yaw_link/grasp_0",
+    "main/right_wrist_yaw_link/grasp_1": "main/right_wrist_yaw_link/grasp_1",
+    "main/right_wrist_yaw_link/grasp_2": "main/right_wrist_yaw_link/grasp_2",
+    "main/left_wrist_yaw_link/grasp_0": "main/left_wrist_yaw_link/grasp_0",
+    "main/left_wrist_yaw_link/grasp_1": "main/left_wrist_yaw_link/grasp_1",
+    "main/left_wrist_yaw_link/grasp_2": "main/left_wrist_yaw_link/grasp_2",
+    "main/left_ankle_roll_link/contact_0": "main/left_ankle_roll_link/contact_0",
+    "main/left_ankle_roll_link/contact_1": "main/left_ankle_roll_link/contact_1",
+    "main/left_ankle_roll_link/contact_2": "main/left_ankle_roll_link/contact_2",
+    "main/left_ankle_roll_link/contact_3": "main/left_ankle_roll_link/contact_3",
+    "main/right_ankle_roll_link/contact_0": "main/right_ankle_roll_link/contact_0",
+    "main/right_ankle_roll_link/contact_1": "main/right_ankle_roll_link/contact_1",
+    "main/right_ankle_roll_link/contact_2": "main/right_ankle_roll_link/contact_2",
+    "main/right_ankle_roll_link/contact_3": "main/right_ankle_roll_link/contact_3"
+  },
+  "grasp_constraint": "three object-relative wrist markers per hand; bounded when tolerance is specified",
+  "physical_validation": "required separately on unmodified apartment plant",
+  "grasp_position_tolerance_m_per_axis": 0.0002,
+  "hold_carry_height_and_pitch": true,
+  "nominal_gait": true,
+  "lock_support_height": false
+}

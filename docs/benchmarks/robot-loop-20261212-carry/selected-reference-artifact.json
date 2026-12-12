@@ -1,0 +1,9 @@
+{
+  "reference": "retarget-17/carry.npz",
+  "sha256": "73c63d3bbf63f7d61e6cd8cf250517eec6ba160ef306c215101829f106c6464c",
+  "retargeter_revision": "d236edb74993f43cd46e929e86f4eab9a786304a",
+  "upstream_base": "caf7fe462e21672b9ef68ed53682c7ec291a2236",
+  "physical_trial": "g1-tote-pv1az1jt",
+  "video": "selected-carry-video/transfer.mp4",
+  "video_sha256": "aef1585473967bfc825f0b1cff7b9b602728bc1b78c48d6ebf6921bb308c3d0d"
+}
