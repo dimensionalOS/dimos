@@ -57,26 +57,25 @@ class PubSubBaseMixin(Generic[TopicT, MsgT]):
         return self._Subscription(self, topic, cb, unsubscribe_fn)
 
     async def aiter(self, topic: TopicT, *, max_pending: int | None = None) -> AsyncIterator[MsgT]:
-        q: asyncio.Queue[MsgT] = asyncio.Queue(maxsize=max_pending or 0)
-
-        def _cb(msg: MsgT, topic: TopicT) -> None:
-            q.put_nowait(msg)
-
-        unsubscribe_fn = self.subscribe(topic, _cb)
-        try:
+        async with self.queue(topic, max_pending=max_pending) as q:
             while True:
                 yield await q.get()
-        finally:
-            unsubscribe_fn()
 
     @asynccontextmanager
     async def queue(
         self, topic: TopicT, *, max_pending: int | None = None
     ) -> AsyncIterator[asyncio.Queue[MsgT]]:
+        import threading
+
+        loop = asyncio.get_running_loop()
+        owner = threading.get_ident()
         q: asyncio.Queue[MsgT] = asyncio.Queue(maxsize=max_pending or 0)
 
         def _queue_cb(msg: MsgT, topic: TopicT) -> None:
-            q.put_nowait(msg)
+            if threading.get_ident() == owner:
+                q.put_nowait(msg)
+            else:
+                loop.call_soon_threadsafe(q.put_nowait, msg)
 
         unsubscribe_fn = self.subscribe(topic, _queue_cb)
         try:
