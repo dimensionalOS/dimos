@@ -35,9 +35,11 @@ from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp import tool_stream
 from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, mcp_url
 from dimos.agents.skill_result import SkillResult
+from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RpcCall, RPCClient
+from dimos.core.run_registry import list_runs
 from dimos.core.transport_factory import make_transport
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
@@ -427,12 +429,10 @@ class McpServer(Module):
     @skill
     def server_status(self) -> str:
         """Get MCP server status: main process PID, deployed modules, and skill count."""
-        from dimos.core.run_registry import get_most_recent
-
         skills: list[SkillInfo] = app.state.skills
         modules = list(dict.fromkeys(s.class_name for s in skills))
-        entry = get_most_recent()
-        pid = entry.pid if entry else os.getpid()
+        run_id = os.environ.get(DIMOS_RUN_ID_ENV)
+        pid = next((run.pid for run in list_runs() if run.run_id == run_id), os.getpid())
         return json.dumps(
             {
                 "pid": pid,
