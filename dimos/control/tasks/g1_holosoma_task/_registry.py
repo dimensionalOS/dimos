@@ -25,6 +25,8 @@ TASK_CONSUMES = {
         "g1_imu": ("on_imu_capture", "broadcast"),
         "teleop_buttons": ("on_teleop_buttons", "broadcast"),
         "twist_command": ("on_twist_command", "broadcast"),
+        "left_gripper_command": ("on_left_gripper", "broadcast"),
+        "right_gripper_command": ("on_right_gripper", "broadcast"),
     }
 }
 TASK_EXPOSES = {
@@ -39,6 +41,10 @@ TASK_EXPOSES = {
         "set_mode",
         "list_reference_frames",
         "move_to_world_targets",
+        "list_tote_candidates",
+        "start_tote_transfer",
+        "list_tote_executions",
+        "cancel_tote_transfer",
         "status",
         "list_motion_clips",
         "play_motion_clip",

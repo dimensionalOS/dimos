@@ -441,7 +441,7 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
         policy in ("holosoma_local", "humanoid_gpt")
     )
     if policy.startswith("holosoma_"):
-        assert control.module.__name__ == "G1MotorCoordinator"
+        assert control.module.__name__ == "G1Dex1MotorCoordinator"
         task = control.kwargs["tasks"][0]
         assert task.type == "g1_holosoma"
         assert task.params["variant"] == policy.removeprefix("holosoma_")

@@ -15,6 +15,8 @@
 """Holosoma dense and Global sparse tracking under one coordinator motor owner."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 import threading
 import time
@@ -56,11 +58,13 @@ from dimos.control.task import (
     ResourceClaim,
 )
 from dimos.core.introspection.module.info import ChoicesFrom
+from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.protocol.service.spec import BaseConfig
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import (
@@ -70,11 +74,23 @@ from dimos.robot.unitree.g1.control_safety import (
 )
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
+from dimos.robot.unitree.g1.tote_execution import ToteExecution, prepare_transfer
+from dimos.robot.unitree.g1.tote_program import ToteCandidate
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointReference
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+
+@dataclass
+class _GripperTarget:
+    name: str
+    connection: ConnectionSource
+    opening: float = 1.0
+    manual_opening: float | None = None
+    command_at: float = -float("inf")
+    hold_after_program: bool = False
 
 
 class HolosomaConfig(BaseConfig):
@@ -106,6 +122,8 @@ class HolosomaConfig(BaseConfig):
     max_yaw_speed: float = Field(default=0.25, gt=0.0)
     world_target_linear_speed: float = Field(default=0.25, gt=0.0)
     world_target_angular_speed: float = Field(default=1.0, gt=0.0)
+    gripper_sources: tuple[str, str] | None = None
+    tote_candidates: Path = Path(__file__).parents[3] / "evals/suites/g1_tote_candidates"
 
     @model_validator(mode="after")
     def root_contract(self) -> "HolosomaConfig":
@@ -119,14 +137,26 @@ class HolosomaConfig(BaseConfig):
 
 class G1HolosomaTask(BaseControlTask):
     def __init__(
-        self, name: str, config: HolosomaConfig, connection: ConnectionSource, priority: int = 50
+        self,
+        name: str,
+        config: HolosomaConfig,
+        connection: ConnectionSource,
+        priority: int = 50,
+        grippers: Mapping[str, ConnectionSource] | None = None,
     ) -> None:
         if config.tick_rate != CONTROL_RATE:
             raise ValueError("Released Holosoma trackers require 50 Hz")
+        if grippers and len(grippers) != 2:
+            raise ValueError("Holosoma gripper control requires both left and right connections")
         self._name = name
         self.config = config
         self.connection = connection
         self.priority = priority
+        self.grippers = [
+            _GripperTarget(source, connection) for source, connection in (grippers or {}).items()
+        ]
+        self.gripper_calibration = Dex1Calibration()
+        self.tote_execution: ToteExecution | None = None
         self.lock = threading.RLock()
         self.active = False
         self.phase = "stopped"
@@ -239,7 +269,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def claim(self) -> ResourceClaim:
         return ResourceClaim(
-            joints=frozenset(G1_JOINT_NAMES),
+            joints=frozenset([*G1_JOINT_NAMES, *(f"{g.name}/finger_1" for g in self.grippers)]),
             priority=self.priority,
             mode=ControlMode.SERVO_POSITION,
         )
@@ -250,6 +280,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def latch_fault(self, reason: str) -> None:
         with self.lock:
+            self._cancel_tote(reason)
             self.fault_reason = self.fault_reason or reason
             self.phase = "fault"
             self.command[:] = 0
@@ -271,6 +302,7 @@ class G1HolosomaTask(BaseControlTask):
             duration = self.config.default_ramp_seconds if ramp_seconds is None else ramp_seconds
             if not np.isfinite(duration) or duration < 0:
                 raise ValueError("Ramp duration must be finite and nonnegative")
+            self._cancel_tote("Operator activation changed")
             self.learned_active = False
             if self.learned is not None:
                 self.learned.invalidate()
@@ -323,6 +355,7 @@ class G1HolosomaTask(BaseControlTask):
     def stop_motion(self) -> None:
         """Freeze reference progress without changing alignment or clearing policy history."""
         with self.lock:
+            self._cancel_tote("Operator stopped motion")
             if self.learned_active:
                 self.mode = "hold"
                 self.command[:] = 0
@@ -415,6 +448,7 @@ class G1HolosomaTask(BaseControlTask):
                 )
             # Mode changes preserve native history and the current wrist target.
             # Only explicit three-point calibration establishes a new target frame.
+            self._cancel_tote(f"Operator selected {mode}")
             self.mode = mode
             self.world_trajectory = None
             self.clip_name = None
@@ -483,6 +517,22 @@ class G1HolosomaTask(BaseControlTask):
         changes or operator driving interrupt it; faults remain latched.
         """
         with self.lock:
+            accepted = self._move_to_world_targets(
+                left_wrist, right_wrist, torso, frame_id, duration
+            )
+            if accepted:
+                self._cancel_tote("Operator replaced the world target")
+            return accepted
+
+    def _move_to_world_targets(
+        self,
+        left_wrist: list[float],
+        right_wrist: list[float],
+        torso: list[float],
+        frame_id: str,
+        duration: float,
+    ) -> bool:
+        with self.lock:
             if self.config.variant == "local":
                 self.reason = "Holosoma Local needs dense references; world targets require Global"
                 return False
@@ -545,6 +595,163 @@ class G1HolosomaTask(BaseControlTask):
             self.tracking_paused = False
             self.reason = None
             return True
+
+    def list_tote_candidates(self) -> list[str]:
+        """List bounded reference artifacts without starting control."""
+        return sorted(path.stem for path in self.config.tote_candidates.glob("*.json"))
+
+    def start_tote_transfer(
+        self,
+        candidate: Annotated[str, ChoicesFrom("list_tote_candidates")],
+        object_pose: list[float],
+        object_capture_time: float,
+        destination_offset: list[float],
+        frame_id: Annotated[str, ChoicesFrom("list_reference_frames")],
+    ) -> dict[str, Any]:
+        """Start one finite simulation transfer; return its identity and status.
+
+        Supply a fresh observed tote pose [xyz,qw,qx,qy,qz] in the selected
+        gravity-aligned frame. This artifact expects an empty 40x30x20 cm tote
+        and the evaluated approach. It never arms, navigates into place or
+        changes physics. Stop, drive, mode and gripper takeover cancel it.
+        """
+        with self.lock:
+            if (
+                not np.isfinite(object_capture_time)
+                or not 0 <= time.time() - object_capture_time <= 0.5
+            ):
+                raise ValueError("Tote observation must have a fresh host-clock capture timestamp")
+            if (
+                not self.config.simulation
+                or self.config.variant != "global_mocap"
+                or len(self.grippers) != 2
+                or not self.can_command()
+                or not self.connection.ready_for_control()
+                or self.phase != "control"
+                or self.dry_run
+                or self.current_root is None
+                or self.kinematics is None
+                or self.odom is None
+                or self._root_problem(time.perf_counter()) is not None
+                or not all(g.connection.ready_for_control() for g in self.grippers)
+            ):
+                raise ValueError(
+                    "Transfer requires active GlobalMocap simulation and fresh body/both grippers"
+                )
+            if self.tote_execution is not None and self.tote_execution.state == "running":
+                raise ValueError("A transfer is already running; cancel it before starting another")
+            if frame_id != self.odom.frame_id or candidate not in self.list_tote_candidates():
+                raise ValueError("Choose a declared candidate and the current observation frame")
+            content = (self.config.tote_candidates / f"{candidate}.json").read_bytes()
+            artifact = ToteCandidate.model_validate_json(content)
+            initial = self.kinematics.world(
+                self.current_q, self.current_root.position, self.current_quat
+            )
+            program = prepare_transfer(
+                artifact,
+                initial,
+                self.current_root.position,
+                self.current_quat,
+                object_pose,
+                destination_offset,
+            )
+            self.stop_motion()
+            now = time.perf_counter()
+            self.tote_execution = ToteExecution(
+                program, frame_id, now, hashlib.sha256(content).hexdigest()
+            )
+            self.reason = "Tote reference program started"
+            return self.tote_execution.status(now)
+
+    def list_tote_executions(self) -> list[str]:
+        """Return the current execution identity without changing it."""
+        with self.lock:
+            return [self.tote_execution.execution_id] if self.tote_execution is not None else []
+
+    def cancel_tote_transfer(
+        self, execution_id: Annotated[str, ChoicesFrom("list_tote_executions")]
+    ) -> dict[str, Any]:
+        """Cancel this execution only; an old cancellation cannot stop a newer run."""
+        with self.lock:
+            execution = self.tote_execution
+            if execution is None or execution.execution_id != execution_id:
+                raise ValueError("Execution identity does not match the current transfer")
+            if execution.state == "running":
+                self.stop_motion()
+            return execution.status(time.perf_counter())
+
+    def _cancel_tote(self, reason: str) -> None:
+        if self.tote_execution is not None:
+            self.tote_execution.cancel(reason, time.perf_counter())
+
+    def _gripper_input(self, index: int, message: Float32, now: float) -> None:
+        with self.lock:
+            if not self.grippers:
+                return
+            value = float(message.data)
+            self.gripper_calibration.opening_position(value)
+            target = self.grippers[index]
+            changed = target.manual_opening is None or abs(value - target.manual_opening) > 0.01
+            running = self.tote_execution is not None and self.tote_execution.state == "running"
+            if changed and running:
+                self.stop_motion()
+                assert self.tote_execution is not None
+                self.tote_execution.reason = "Operator gripper takeover"
+            target.manual_opening = value
+            if changed or not running:
+                target.opening, target.command_at = value, now
+                target.hold_after_program = False
+
+    def on_left_gripper(self, message: Float32, t_now: float) -> None:
+        self._gripper_input(0, message, t_now)
+
+    def on_right_gripper(self, message: Float32, t_now: float) -> None:
+        self._gripper_input(1, message, t_now)
+
+    def can_command_gripper(self, source: str) -> bool:
+        with self.lock:
+            if self.fault_reason or not self.active:
+                return False
+            for gripper in self.grippers:
+                if gripper.name == source:
+                    return gripper.connection.ready_for_control() and (
+                        (self.tote_execution is not None and self.tote_execution.state == "running")
+                        or gripper.hold_after_program
+                        or 0
+                        <= time.perf_counter() - gripper.command_at
+                        <= self.config.command_timeout
+                    )
+            return False
+
+    def _advance_tote(self, now: float) -> None:
+        execution = self.tote_execution
+        if execution is None or not execution.running:
+            return
+        if not all(g.connection.ready_for_control() for g in self.grippers):
+            self.stop_motion()
+            execution.reason = "Gripper feedback expired"
+            return
+        assert self.kinematics is not None and self.current_root is not None
+        actual = self.kinematics.world(
+            self.current_q, self.current_root.position, self.current_quat
+        )
+        update = execution.advance(now, actual)
+        if execution.state == "cancelled":
+            self.stop_motion()
+            self.reason = execution.reason
+            return
+        if update is not None:
+            poses = np.column_stack((update.target.positions, update.target.orientations)).tolist()
+            if not self._move_to_world_targets(
+                poses[0], poses[1], poses[2], execution.frame_id, update.duration
+            ):
+                reason = self.reason or "Program world target rejected"
+                self.stop_motion()
+                execution.reason = reason
+                return
+        for gripper in self.grippers:
+            gripper.opening, gripper.command_at = execution.program.opening, now
+            gripper.hold_after_program = True
 
     def on_odometry(self, msg: Odometry, t_now: float) -> None:
         with self.lock:
@@ -771,6 +978,7 @@ class G1HolosomaTask(BaseControlTask):
             self.learned_active = False
             if self.learned is not None:
                 self.learned.invalidate()
+            self._cancel_tote("Operator started a motion clip")
             self.reference = reference
             self.global_reference = None
             self.world_trajectory = None
@@ -786,7 +994,9 @@ class G1HolosomaTask(BaseControlTask):
                 self.tracker.reset()
             return True
 
-    def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
+    def compute(
+        self, state: CoordinatorState
+    ) -> JointCommandOutput | list[JointCommandOutput] | None:
         with self.lock:
             if not self.active or self.fault_reason or self.tracker is None:
                 return None
@@ -845,6 +1055,7 @@ class G1HolosomaTask(BaseControlTask):
                 self.state_seen = True
                 self.current_root, self.current_quat = root, quat.copy()
                 self.last_tick = state.t_now
+                self._advance_tote(state.t_now)
                 target = self.current_q.copy()
                 policy_output = False
                 self.pd_reparameterization = None
@@ -1018,7 +1229,7 @@ class G1HolosomaTask(BaseControlTask):
                     )
                 self.last_targets = finite(target, (29,), "motor target").tolist()
                 self.last_control_state = state
-                return JointCommandOutput(
+                body_command = JointCommandOutput(
                     joint_names=list(G1_JOINT_NAMES),
                     positions=self.last_targets,
                     velocities=velocities.tolist(),
@@ -1027,6 +1238,22 @@ class G1HolosomaTask(BaseControlTask):
                     damping=kd.tolist(),
                     mode=ControlMode.SERVO_POSITION,
                 )
+                if not self.grippers:
+                    return body_command
+                commands = [body_command]
+                for gripper in self.grippers:
+                    if self.can_command_gripper(gripper.name):
+                        position = self.gripper_calibration.finger_position(
+                            self.gripper_calibration.opening_position(gripper.opening)
+                        )
+                        commands.append(
+                            JointCommandOutput(
+                                joint_names=[f"{gripper.name}/finger_1"],
+                                positions=[position],
+                                mode=ControlMode.SERVO_POSITION,
+                            )
+                        )
+                return commands
             except Exception as error:
                 self.fault_diagnostics = {
                     "variant": self.config.variant,
@@ -1056,6 +1283,19 @@ class G1HolosomaTask(BaseControlTask):
         with self.lock:
             world_errors = None
             world_reference = None
+            measured = None
+            if self.current_root is not None and self.kinematics is not None:
+                actual = self.kinematics.world(
+                    self.current_q, self.current_root.position, self.current_quat
+                )
+                measured = {
+                    "frame_id": self.odom.frame_id if self.odom else None,
+                    "pelvis_position": self.current_root.position.tolist(),
+                    "pelvis_orientation_wxyz": self.current_quat.tolist(),
+                    "keypoint_positions": actual.positions.tolist(),
+                    "keypoint_orientations_wxyz": actual.orientations.tolist(),
+                    "root_source": self.config.root_source,
+                }
             if (
                 self.global_reference is not None
                 and self.kinematics is not None
@@ -1108,6 +1348,10 @@ class G1HolosomaTask(BaseControlTask):
                 if self.learned_active and self.learned is not None
                 else None,
                 "world_reference": world_reference,
+                "world_observation": measured,
+                "tote_execution": self.tote_execution.status(time.perf_counter())
+                if self.tote_execution is not None
+                else None,
                 "reference_anchor": self.global_reference.position.tolist()
                 if self.global_reference
                 else None,
@@ -1154,6 +1398,9 @@ class G1HolosomaTask(BaseControlTask):
                 if self.odom is not None
                 else None,
                 "capabilities": {
+                    "finite_tote_program": self.config.simulation
+                    and self.config.variant == "global_mocap"
+                    and len(self.grippers) == 2,
                     "dense_reference": True,
                     "three_point": self.config.variant != "local" or self.learned is not None,
                     "body_tracking": False,
@@ -1167,4 +1414,5 @@ class G1HolosomaTask(BaseControlTask):
 
 def create_task(cfg: TaskConfig, connections: Mapping[str, ConnectionSource]) -> G1HolosomaTask:
     config = HolosomaConfig(**cfg.params)
-    return G1HolosomaTask(cfg.name, config, connections[config.source], cfg.priority)
+    grippers = {name: connections[name] for name in config.gripper_sources or ()}
+    return G1HolosomaTask(cfg.name, config, connections[config.source], cfg.priority, grippers)

@@ -14,7 +14,9 @@
 
 """Tracker routing, lifecycle, sparse controller input and fail-closed output."""
 
+from contextlib import ExitStack
 import importlib.util
+import time
 from unittest.mock import PropertyMock
 
 import numpy as np
@@ -32,6 +34,7 @@ from dimos.control.holosoma.policy import JOINT_NAMES, MotorTargets
 from dimos.control.holosoma.test_policy import tracker as tracker
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import HolosomaConfig
 from dimos.control.tick_loop import TickLoop
+from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -41,12 +44,174 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
-from dimos.robot.unitree.g1._test_reference_helpers import learned_planner as learned_planner
+from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.unitree.g1._test_reference_helpers import (
+    learned_planner as learned_planner,
+)
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
-from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.teleop.webxr.controller_types import Buttons, Hand
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
+
+
+def start_transfer(c):
+    return c.task_invoke(
+        "holosoma",
+        "start_tote_transfer",
+        {
+            "candidate": "tilted_transfer",
+            "object_pose": [1.41, 3.0, 0.72, 1.0, 0.0, 0.0, 0.0],
+            "object_capture_time": time.time(),
+            "destination_offset": [0.0, 0.16, 0.0],
+            "frame_id": "episode",
+        },
+    )
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "initial_yaw": np.pi}], indirect=True
+)
+@pytest.mark.parametrize("takeover", ["stop", "drive", "mode", "gripper", "estop"])
+def test_tote_execution_is_cancelled_at_coordinator_input_boundary(coordinator, takeover):
+    c, sent, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    initial = start_transfer(c)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02, yaw=np.pi)
+    c._tick_loop._tick()
+    assert task.tote_execution.program.phase == "raise"
+    if takeover == "stop":
+        c.task_invoke("holosoma", "stop_motion")
+    elif takeover == "drive":
+        c.twist_command.transport.publish(Twist(linear=[0.1, 0, 0]))
+    elif takeover == "mode":
+        c.task_invoke("holosoma", "set_mode", {"mode": "walk"})
+    elif takeover == "gripper":
+        c.left_gripper_command.transport.publish(Float32(0.5))
+    else:
+        c.set_estop(True)
+    cancelled = c.task_invoke("holosoma", "status")["tote_execution"]
+    assert cancelled["execution_id"] == initial["execution_id"]
+    assert cancelled["state"] == "cancelled"
+    assert cancelled["physical_success"] is None
+    count = len(sent)
+    clock.return_value += 6.0
+    feedback(c, q, stamp=7.02, yaw=np.pi)
+    c._tick_loop._tick()
+    assert task.tote_execution.program.phase == "raise"
+    assert len(sent) == count + int(takeover != "estop")
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "initial_yaw": np.pi}], indirect=True
+)
+def test_tote_status_is_read_only_and_cancel_requires_current_identity(coordinator):
+    c, _, _, _, _ = coordinator
+    started = start_transfer(c)
+    with pytest.raises(ValueError, match="identity"):
+        c.task_invoke("holosoma", "cancel_tote_transfer", {"execution_id": "old-run"})
+    with pytest.raises(ValueError, match="already running"):
+        start_transfer(c)
+    assert c.task_invoke("holosoma", "status")["tote_execution"]["state"] == "running"
+    cancelled = c.task_invoke(
+        "holosoma", "cancel_tote_transfer", {"execution_id": started["execution_id"]}
+    )
+    assert cancelled["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "initial_yaw": np.pi}], indirect=True
+)
+def test_gripper_heartbeat_does_not_override_program_but_changed_intent_does(coordinator):
+    c, _, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    c.left_gripper_command.transport.publish(Float32(1.0))
+    start_transfer(c)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02, yaw=np.pi)
+    c._tick_loop._tick()
+    c.left_gripper_command.transport.publish(Float32(1.0))
+    assert task.tote_execution.state == "running"
+    c.left_gripper_command.transport.publish(Float32(0.4))
+    assert task.tote_execution.state == "cancelled"
+    assert task.grippers[0].opening == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "initial_yaw": np.pi}], indirect=True
+)
+def test_dex_position_output_uses_calibration_and_manual_input_expires(coordinator):
+    c, body_commands, clock, _, q = coordinator
+    commands = []
+    records = []
+    with ExitStack() as resources:
+        resources.callback(c.left_dex1_position_command.subscribe(commands.append))
+        resources.callback(c.policy_command_record.subscribe(records.append))
+        body_count = len(body_commands)
+        c.left_gripper_command.transport.publish(Float32(0.3))
+        c._tick_loop._tick()
+        task = c.get_task("holosoma")
+        calibration = task.gripper_calibration
+        assert commands[-1].position == pytest.approx(
+            [calibration.finger_position(calibration.opening_position(0.3))]
+        )
+        count = len(commands)
+        clock.return_value += 0.2
+        feedback(c, q, stamp=1.2, yaw=np.pi)
+        c._tick_loop._tick()
+        assert len(commands) == count
+        assert len(records) == len(body_commands) - body_count
+        assert {record.robot for record in records} == {"g1"}
+
+
+@pytest.mark.parametrize("tracker", ["local", "global_mocap", "global_superodom"], indirect=True)
+@pytest.mark.parametrize("coordinator", [{"with_grippers": True}], indirect=True)
+def test_serialized_controller_grip_and_trigger_reach_dex_joint_output(coordinator, webxr):
+    c, _, clock, _, _ = coordinator
+    commands = []
+    with ExitStack() as resources:
+        resources.callback(c.left_dex1_position_command.subscribe(commands.append))
+        for side in ("left", "right"):
+            joy = Joy(
+                ts=clock.return_value,
+                frame_id=side,
+                axes=[0, 0, 0.7, 1],
+                buttons=[1, 1, 0, 0, 0, 0],
+            )
+            assert webxr._dispatch_binary_message(joy.lcm_encode())
+        webxr._publish_button_state(webxr._controllers[Hand.LEFT], webxr._controllers[Hand.RIGHT])
+        c._tick_loop._tick()
+        calibration = c.get_task("holosoma").gripper_calibration
+        assert commands[-1].position == pytest.approx(
+            [calibration.finger_position(calibration.opening_position(0.3))]
+        )
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "initial_yaw": np.pi}], indirect=True
+)
+def test_stale_gripper_cancels_program_without_falling_back_to_direct_control(coordinator, mocker):
+    c, _, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    start_transfer(c)
+    clock.return_value += 0.02
+    feedback(c, q, stamp=1.02, yaw=np.pi)
+    mocker.patch.object(task.grippers[0].connection, "ready_for_control", return_value=False)
+    commands = []
+    with ExitStack() as resources:
+        resources.callback(c.left_dex1_position_command.subscribe(commands.append))
+        c._tick_loop._tick()
+    state = c.task_invoke("holosoma", "status")
+    assert state["tote_execution"]["state"] == "cancelled"
+    assert state["tote_execution"]["reason"] == "Gripper feedback expired"
+    assert state["world_trajectory"] is None
+    assert commands == []
 
 
 @pytest.mark.parametrize(
@@ -58,12 +223,12 @@ from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
     ],
 )
 def test_estimated_control_rejects_mislabelled_or_unqualified_config(overrides, reason):
-    params = dict(
-        variant="global_superodom",
-        simulation=True,
-        root_source="pointlio",
-        root_alignment_source="simulator_truth_once",
-    )
+    params = {
+        "variant": "global_superodom",
+        "simulation": True,
+        "root_source": "pointlio",
+        "root_alignment_source": "simulator_truth_once",
+    }
     with pytest.raises(ValueError, match=reason):
         HolosomaConfig(**(params | overrides))
 
@@ -73,6 +238,16 @@ def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
         JointState(ts=stamp, name=G1_JOINT_NAMES, position=q.tolist(), velocity=[0.0] * 29)
     )
     c.g1_imu.transport.publish(Imu(ts=stamp, frame_id="pelvis"))
+    if isinstance(c, G1Dex1MotorCoordinator):
+        for side in ("left", "right"):
+            getattr(c, f"{side}_dex1_joint_state").transport.publish(
+                JointState(
+                    ts=stamp,
+                    name=[f"{side}_dex1/finger_1", f"{side}_dex1/finger_2"],
+                    position=[0.02, 0.02],
+                    velocity=[0.0, 0.0],
+                )
+            )
     if root:
         c.g1_odom.transport.publish(
             Odometry(
@@ -91,6 +266,8 @@ def feedback(c, q, *, stamp=1.0, root=True, yaw=0.0):
 def coordinator(tracker, mocker, tmp_path, request, learned_planner):
     overrides = dict(getattr(request, "param", {}))
     initial_root = overrides.pop("initial_root", True)
+    initial_yaw = overrides.pop("initial_yaw", 0.0)
+    grippers = overrides.pop("with_grippers", False)
     clock = mocker.patch("time.perf_counter", return_value=10.0)
     mocker.patch("time.monotonic", side_effect=lambda: clock.return_value)
     mocker.patch.object(TickLoop, "start")
@@ -98,10 +275,16 @@ def coordinator(tracker, mocker, tmp_path, request, learned_planner):
     module = "dimos.control.tasks.g1_holosoma_task.g1_holosoma_task"
     mocker.patch(f"{module}.setup_models")
     mocker.patch(f"{module}.Tracker", return_value=tracker)
-    c = G1MotorCoordinator(
+    coordinator_type = G1Dex1MotorCoordinator if grippers else G1MotorCoordinator
+    c = coordinator_type(
         tick_rate=50,
         connections=[
-            G1WholeBodyConnectionConfig(joint_commands={n: PD_INTERFACES for n in G1_JOINT_NAMES})
+            G1WholeBodyConnectionConfig(joint_commands={n: PD_INTERFACES for n in G1_JOINT_NAMES}),
+            *(
+                [Dex1Config(side=side, source=f"{side}_dex1") for side in ("left", "right")]
+                if grippers
+                else []
+            ),
         ],
         tasks=[
             TaskConfig(
@@ -118,6 +301,7 @@ def coordinator(tracker, mocker, tmp_path, request, learned_planner):
                     "motion_directory": tmp_path,
                     "root_frame": "episode",
                     "pelvis_frame": "pelvis",
+                    **({"gripper_sources": ("left_dex1", "right_dex1")} if grippers else {}),
                     **overrides,
                 },
             )
@@ -131,7 +315,7 @@ def coordinator(tracker, mocker, tmp_path, request, learned_planner):
     q = np.asarray(tracker.contract.default_joint_pos)[order]
     try:
         c.start()
-        feedback(c, q, root=initial_root)
+        feedback(c, q, root=initial_root, yaw=initial_yaw)
         c._tick_loop._tick()
         yield c, sent, clock, tracker, q
     finally:
@@ -496,13 +680,13 @@ def world_request(c, *, distance=0.12, duration=2.0):
     actual = task.kinematics.world(task.current_q, task.current_root.position, task.current_quat)
     poses = np.column_stack((actual.positions[[4, 5, 1]], actual.orientations[[4, 5, 1]]))
     poses[:, 0] += distance
-    return dict(
-        left_wrist=poses[0].tolist(),
-        right_wrist=poses[1].tolist(),
-        torso=poses[2].tolist(),
-        frame_id="episode",
-        duration=duration,
-    )
+    return {
+        "left_wrist": poses[0].tolist(),
+        "right_wrist": poses[1].tolist(),
+        "torso": poses[2].tolist(),
+        "frame_id": "episode",
+        "duration": duration,
+    }
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)
@@ -640,7 +824,13 @@ def test_local_does_not_advertise_or_accept_world_targets(coordinator):
     assert not c.task_invoke(
         "holosoma",
         "move_to_world_targets",
-        dict(left_wrist=pose, right_wrist=pose, torso=pose, frame_id="episode", duration=2),
+        {
+            "left_wrist": pose,
+            "right_wrist": pose,
+            "torso": pose,
+            "frame_id": "episode",
+            "duration": 2,
+        },
     )
     state = c.task_invoke("holosoma", "status")
     assert not state["capabilities"]["world_targets"]
@@ -866,6 +1056,8 @@ def webxr(coordinator):
         ("left_controller_output", "left_cartesian_command"),
         ("right_controller_output", "right_cartesian_command"),
         ("head_pose", "head_pose"),
+        ("left_gripper_command", "left_gripper_command"),
+        ("right_gripper_command", "right_gripper_command"),
     ):
         module.set_transport(source, getattr(c, target).transport)
     try:

@@ -42,6 +42,7 @@ from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBluepr
 from dimos.core.global_config import global_config
 from dimos.core.stream import In
 from dimos.core.transport import ZenohTransport, pZenohTransport
+from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.hardware.sensors.camera.module import WebcamModule
@@ -55,6 +56,7 @@ from dimos.memory.module import Recorder, RecorderConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -72,7 +74,7 @@ from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.support import G1SupportState
-from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.sim2.livox import LivoxSim
@@ -103,6 +105,9 @@ class G1SonicRecorder(Recorder):
     color_image: In[Image]
     left_wrist_image: In[Image]
     right_wrist_image: In[Image]
+    camera_info: In[CameraInfo]
+    left_wrist_camera_info: In[CameraInfo]
+    right_wrist_camera_info: In[CameraInfo]
     joint_state: In[JointState]
     odom: In[Odometry]
     estimated_odom: In[Odometry]
@@ -116,6 +121,8 @@ class G1SonicRecorder(Recorder):
     head_pose: In[PoseStamped]
     left_gripper_command: In[Float32]
     right_gripper_command: In[Float32]
+    left_dex1_position_command: In[JointState]
+    right_dex1_position_command: In[JointState]
     left_motor_state: In[JointState]
     right_motor_state: In[JointState]
     left_joint_state: In[JointState]
@@ -190,25 +197,48 @@ def _robot(
     imu_frame = f"{mounted}/base_link" if mounted else "base_link"
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
-    coordinator = G1MotorCoordinator
+    coordinator = G1Dex1MotorCoordinator if holosoma else G1MotorCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
     hands = []
+    hand_declarations = []
     for side in ("left", "right"):
         mount = getattr(body.mounts, f"{side}_hand")
         hands.append(
             on_mount(
                 hand.blueprint(side=side, source=f"{side}_dex1", attached_to=mount.name).remappings(
                     [
-                        (hand, "gripper_command", f"{side}_gripper_command"),
+                        (
+                            hand,
+                            "gripper_command",
+                            f"{side}_unused_direct_gripper_command"
+                            if holosoma
+                            else f"{side}_gripper_command",
+                        ),
+                        *(
+                            [(hand, "position_command", f"{side}_dex1_position_command")]
+                            if holosoma
+                            else []
+                        ),
                         (hand, "motor_state", f"{side}_motor_state"),
                         (hand, "joint_state", f"{side}_joint_state"),
                     ]
                 ),
                 mount,
-                shared={f"{side}_gripper_command", f"{side}_motor_state", f"{side}_joint_state"},
+                shared={
+                    f"{side}_dex1_position_command" if holosoma else f"{side}_gripper_command",
+                    f"{side}_motor_state",
+                    f"{side}_joint_state",
+                },
             )
         )
+        if holosoma:
+            declared_hand = Dex1Config(side=side, source=f"{side}_dex1")
+            hand_declarations.append(
+                ConnectionConfig(
+                    **declared_hand.model_dump(include=set(ConnectionConfig.model_fields))
+                )
+            )
     sensors = (
         autoconnect(
             CameraRenderModule.blueprint(
@@ -268,6 +298,9 @@ def _robot(
                 "color_image",
                 "left_wrist_image",
                 "right_wrist_image",
+                "camera_info",
+                "left_wrist_camera_info",
+                "right_wrist_camera_info",
                 "joint_state",
                 "odom",
                 "estimated_odom",
@@ -281,6 +314,8 @@ def _robot(
                 "head_pose",
                 "left_gripper_command",
                 "right_gripper_command",
+                "left_dex1_position_command",
+                "right_dex1_position_command",
                 "teleop_buttons",
                 "left_motor_state",
                 "right_motor_state",
@@ -312,7 +347,8 @@ def _robot(
                 connections=[
                     ConnectionConfig(
                         **declaration.model_dump(include=set(ConnectionConfig.model_fields))
-                    )
+                    ),
+                    *hand_declarations,
                 ],
                 tasks=[
                     TaskConfig(
@@ -338,6 +374,7 @@ def _robot(
                             else "simulator_truth",
                             "root_frame": f"{mounted}/{G1_ODOM_FRAME}",
                             "pelvis_frame": imu_frame,
+                            "gripper_sources": ("left_dex1", "right_dex1"),
                         }
                         if holosoma
                         else {
@@ -364,7 +401,11 @@ def _robot(
                 ],
             ),
         ).remappings(
-            [(coordinator, "g1_odom", "estimated_odom" if estimated_root else "odom")]
+            [
+                (coordinator, "g1_odom", "estimated_odom" if estimated_root else "odom"),
+                (coordinator, "left_dex1_joint_state", "left_joint_state"),
+                (coordinator, "right_dex1_joint_state", "right_joint_state"),
+            ]
             if holosoma
             else []
         )

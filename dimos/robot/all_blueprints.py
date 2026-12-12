@@ -290,6 +290,7 @@ all_modules = {
     "g1-body-sim": "dimos.robot.unitree.g1.body_sim.G1BodySim",
     "g1-collection-recorder": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1CollectionRecorder",
     "g1-dex1-body-sim": "dimos.robot.unitree.g1.dex1_body_sim.G1Dex1BodySim",
+    "g1-dex1-motor-coordinator": "dimos.robot.unitree.g1.whole_body_coordinator.G1Dex1MotorCoordinator",
     "g1-high-level-dds-sdk": "dimos.robot.unitree.g1.effectors.high_level.dds_sdk.G1HighLevelDdsSdk",
     "g1-high-level-web-rtc": "dimos.robot.unitree.g1.effectors.high_level.webrtc.G1HighLevelWebRtc",
     "g1-lio": "dimos.robot.unitree.g1.lio.G1Lio",

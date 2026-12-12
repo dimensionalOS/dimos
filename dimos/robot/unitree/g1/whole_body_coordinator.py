@@ -39,6 +39,7 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_history import PublishedControlFrame, PublishedControlHistory
@@ -109,6 +110,8 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     g1_fault: In[String]
     body_tracking: In[BodyTrackingSnapshot]
     teleop_buttons: In[Buttons]
+    left_gripper_command: In[Float32]
+    right_gripper_command: In[Float32]
     _whole_body_task: WholeBodyPolicyTask | None = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -677,3 +680,34 @@ class G1PositionCoordinator(G1WholeBodyCoordinator):
 
 class G1MotorCoordinator(G1WholeBodyCoordinator):
     g1_motor_command: Out[MotorCommandArray]
+
+
+@runtime_checkable
+class GripperPolicyTask(Protocol):
+    def can_command_gripper(self, source: str) -> bool: ...
+
+
+class G1Dex1MotorCoordinator(G1MotorCoordinator):
+    """The same coordinator with declared Dex1 connection ports on both wrists."""
+
+    left_dex1_position_command: Out[JointState]
+    right_dex1_position_command: Out[JointState]
+    left_dex1_joint_state: In[JointState]
+    right_dex1_joint_state: In[JointState]
+
+    def _command_published(self, robot: str, out: PortMessage) -> None:
+        # This stream joins body-policy inference to body motor commands.
+        # Hands have separately recorded position-command streams; publishing
+        # three records per tick here coalesces away body provenance.
+        if robot not in {"left_dex1", "right_dex1"}:
+            super()._command_published(robot, out)
+
+    def _publish_command(self, robot: str, values: dict[str, float]) -> None:
+        if robot in {"left_dex1", "right_dex1"}:
+            task = self._whole_body_task
+            if isinstance(task, GripperPolicyTask) and task.can_command_gripper(robot):
+                # The ordinary hardware fence, shared stop and connection
+                # watchdog still apply. Hand writes are not body-policy history.
+                ControlCoordinator._publish_command(self, robot, values)
+            return
+        super()._publish_command(robot, values)
