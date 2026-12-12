@@ -28,6 +28,9 @@ def test_header_initialization_methods() -> None:
     assert header1.stamp.nsec == 456000000
     assert header1.frame_id == "world"
 
+    negative = Header(-0.25, "world")
+    assert (negative.stamp.sec, negative.stamp.nsec) == (-1, 750_000_000)
+
     # Method 2: With just frame_id (uses current time)
     header2 = Header("base_link")
     assert header2.seq == 1

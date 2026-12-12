@@ -81,8 +81,7 @@ class CompressedVideo(Timestamped):
 
     def lcm_encode(self) -> bytes:
         msg = LCMCompressedVideo()
-        msg.timestamp.sec = int(self.ts)
-        msg.timestamp.nanosec = int((self.ts - int(self.ts)) * 1e9)
+        msg.timestamp.sec, msg.timestamp.nanosec = self.ros_timestamp()
         msg.frame_id = self.frame_id
         msg.data = self.data.tobytes()
         msg.data_length = len(msg.data)

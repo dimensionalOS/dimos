@@ -25,17 +25,12 @@ from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
 from dimos.msgs.raw.nav_msgs.Path import Path as LCMPath
 from dimos.msgs.raw.std_msgs.Header import Header as LCMHeader
 from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, sec_nsec
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from rerun._baseclasses import Archetype
-
-
-def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
 
 
 class Path(Timestamped):
@@ -111,13 +106,13 @@ class Path(Timestamped):
             lcm_pose.header.stamp = LCMTime()
 
             # Set the header with pose timestamp but path's frame_id
-            [lcm_pose.header.stamp.sec, lcm_pose.header.stamp.nsec] = sec_nsec(pose.ts)  # type: ignore[no-untyped-call]
+            [lcm_pose.header.stamp.sec, lcm_pose.header.stamp.nsec] = sec_nsec(pose.ts)
             lcm_pose.header.frame_id = self.frame_id  # All poses use path's frame_id
             lcm_poses.append(lcm_pose)
         lcm_msg.poses = lcm_poses
 
         # Set header with path's own timestamp
-        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)  # type: ignore[no-untyped-call]
+        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)
         lcm_msg.header.frame_id = self.frame_id
 
         return lcm_msg.lcm_encode()  # type: ignore[no-any-return]

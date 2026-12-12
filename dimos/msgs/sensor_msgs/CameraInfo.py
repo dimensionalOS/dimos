@@ -300,8 +300,7 @@ class CameraInfo(Timestamped):
         msg.header = Header()
         msg.header.seq = 0
         msg.header.frame_id = self.frame_id
-        msg.header.stamp.sec = int(self.ts)
-        msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
+        msg.header.stamp.sec, msg.header.stamp.nsec = self.ros_timestamp()
 
         # Image dimensions
         msg.height = self.height

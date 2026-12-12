@@ -177,7 +177,7 @@ class OccupancyGrid(Timestamped):
                 raise ValueError("Grid must be a 2D array")
             height, width = grid.shape
             self.info = MapMetaData(
-                map_load_time=self._to_lcm_time(),  # type: ignore[no-untyped-call]
+                map_load_time=self._to_lcm_time(),
                 resolution=resolution,
                 width=width,
                 height=height,
@@ -187,7 +187,7 @@ class OccupancyGrid(Timestamped):
         elif width is not None and height is not None:
             # Initialize with dimensions
             self.info = MapMetaData(
-                map_load_time=self._to_lcm_time(),  # type: ignore[no-untyped-call]
+                map_load_time=self._to_lcm_time(),
                 resolution=resolution,
                 width=width,
                 height=height,
@@ -196,14 +196,13 @@ class OccupancyGrid(Timestamped):
             self.grid = np.full((height, width), -1, dtype=np.int8)
         else:
             # Initialize empty
-            self.info = MapMetaData(map_load_time=self._to_lcm_time())  # type: ignore[no-untyped-call]
+            self.info = MapMetaData(map_load_time=self._to_lcm_time())
             self.grid = np.array([], dtype=np.int8)
 
-    def _to_lcm_time(self):  # type: ignore[no-untyped-def]
+    def _to_lcm_time(self) -> LCMTime:
         """Convert timestamp to LCM Time."""
 
-        s = int(self.ts)
-        return LCMTime(sec=s, nsec=int((self.ts - s) * 1_000_000_000))
+        return LCMTime(*self.ros_timestamp())
 
     @property
     def width(self) -> int:
@@ -347,9 +346,7 @@ class OccupancyGrid(Timestamped):
         lcm_msg = LCMOccupancyGrid()
 
         # Build header on demand
-        s = int(self.ts)
-        lcm_msg.header.stamp.sec = s
-        lcm_msg.header.stamp.nsec = int((self.ts - s) * 1_000_000_000)
+        lcm_msg.header.stamp = self._to_lcm_time()
         lcm_msg.header.frame_id = self.frame_id
 
         # Copy map metadata

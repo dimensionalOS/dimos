@@ -112,8 +112,7 @@ class ImuInfo(Timestamped):
         header = Header()
         header.seq = 0
         header.frame_id = self.frame_id
-        header.stamp.sec = int(self.ts)
-        header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
+        header.stamp.sec, header.stamp.nsec = self.ros_timestamp()
 
         buf = BytesIO()
         buf.write(_packed_fingerprint())

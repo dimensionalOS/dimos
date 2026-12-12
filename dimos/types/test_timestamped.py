@@ -44,6 +44,21 @@ def test_timestamped_dt_method() -> None:
     assert dt.tzinfo is not None, "datetime should be timezone-aware"
 
 
+@pytest.mark.parametrize(
+    ("ts", "expected"),
+    [
+        (-0.25, [-1, 750_000_000]),
+        (-1.2, [-2, 800_000_000]),
+        (-1e-9, [-1, 999_999_999]),
+        (0.9999999999, [1, 0]),
+    ],
+)
+def test_normalized_stamp(ts: float, expected: list[int]) -> None:
+    stamp = to_ros_stamp(ts)
+    assert [stamp.sec, stamp.nanosec] == expected
+    assert Timestamped(ts).ros_timestamp() == expected
+
+
 def test_to_ros_stamp() -> None:
     """Test the to_ros_stamp function with different input types."""
 
