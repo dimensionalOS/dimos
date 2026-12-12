@@ -372,6 +372,7 @@ impl Transport for ZenohTransport {
                     .payload()
                     .map(|p| p.to_bytes().into_owned())
                     .unwrap_or_default();
+                let pending = (!nowait).then(crate::rpc::PendingReply::new);
                 let admitted = crate::rpc::admit(&inbox, method.clone(), body, !nowait);
                 if nowait {
                     if let Err(e) = admitted {
@@ -379,7 +380,6 @@ impl Transport for ZenohTransport {
                     }
                     return;
                 }
-                let pending = crate::rpc::PendingReply::new();
                 let error_encoding = error_encoding.clone();
                 runtime.spawn(async move {
                     answer_query(query, admitted, &error_encoding).await;
@@ -403,7 +403,6 @@ async fn answer_query(
     let reply = match admitted {
         Ok(answer) => match answer.expect("a waiting query has an answer").await {
             Ok(reply) => reply,
-            // The module stopped before answering.
             Err(_) => return,
         },
         Err(refused) => Err(refused),

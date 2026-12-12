@@ -118,13 +118,24 @@ pub struct RpcCall {
     reply: Option<oneshot::Sender<RpcReply>>,
 }
 
+impl Drop for RpcCall {
+    fn drop(&mut self) {
+        if let Some(tx) = self.reply.take() {
+            let _ = tx.send(Err(RpcError::new(format!(
+                "{} interrupted: the module has stopped",
+                self.method
+            ))));
+        }
+    }
+}
+
 impl RpcCall {
     /// Send `reply` to the caller, when one waits for it.
-    pub(crate) fn respond(self, reply: RpcReply) {
+    pub(crate) fn respond(mut self, reply: RpcReply) {
         if let Err(e) = &reply {
             error!(method = %self.method, error = %e, "rpc failed");
         }
-        if let Some(tx) = self.reply {
+        if let Some(tx) = self.reply.take() {
             if tx.send(reply).is_err() {
                 debug!(method = %self.method, "the caller stopped waiting before the reply");
             }
@@ -434,7 +445,7 @@ impl Drop for PendingReply {
     }
 }
 
-/// Wait until every owed reply is sent, or its call was dropped unanswered.
+/// Wait until every owed reply is sent.
 pub(crate) async fn replies_sent() {
     loop {
         let sent = REPLIES_SENT.notified();
@@ -501,6 +512,8 @@ pub(crate) async fn serve_over_pubsub<T: Transport>(
         let Some((id, body)) = parse_request(data, &name) else {
             return;
         };
+        // Track the reply before the module can receive the call and shut down.
+        let pending = id.map(|_| PendingReply::new());
         let admitted = admit(&inbox, method.clone(), body, id.is_some());
         let Some(id) = id else {
             if let Err(e) = admitted {
@@ -509,13 +522,11 @@ pub(crate) async fn serve_over_pubsub<T: Transport>(
             return;
         };
         let (publisher, topic) = (Arc::clone(&publisher), response_topic.clone());
-        let pending = PendingReply::new();
         runtime.spawn(async move {
             let _pending = pending;
             let reply = match admitted {
                 Ok(answer) => match answer.expect("a call with an id waits").await {
                     Ok(reply) => reply,
-                    // The module stopped before answering.
                     Err(_) => return,
                 },
                 Err(refused) => Err(refused),
@@ -755,8 +766,16 @@ mod tests {
 
     #[test]
     fn a_stopped_module_refuses_calls() {
-        let (inbox, receiver) = RpcInbox::new();
+        let (inbox, mut receiver) = RpcInbox::new();
+        let mut active = admit(&inbox, "add".into(), vec![], true).unwrap().unwrap();
+        let call = receiver.receiver.try_recv().unwrap();
+        let mut queued = admit(&inbox, "get".into(), vec![], true).unwrap().unwrap();
+        drop(call);
         drop(receiver);
+        for (reply, method) in [(&mut active, "add"), (&mut queued, "get")] {
+            let error = reply.try_recv().unwrap().unwrap_err();
+            assert!(error.message.contains(method) && error.message.contains("stopped"));
+        }
         let refused = admit(&inbox, "add".into(), vec![], false).unwrap_err();
         assert!(refused.message.contains("stopped"), "{refused}");
     }
