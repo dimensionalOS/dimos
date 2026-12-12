@@ -111,6 +111,8 @@ class G1SonicRecorder(Recorder):
     left_wrist_camera_info: In[CameraInfo]
     right_wrist_camera_info: In[CameraInfo]
     joint_state: In[JointState]
+    imu: In[Imu]
+    cmd_vel: In[Twist]
     odom: In[Odometry]
     estimated_odom: In[Odometry]
     lio_sensor_odometry: In[Odometry]
@@ -305,6 +307,8 @@ def _robot(
                 "left_wrist_camera_info",
                 "right_wrist_camera_info",
                 "joint_state",
+                "imu",
+                "cmd_vel",
                 "odom",
                 "estimated_odom",
                 "lio_sensor_odometry",

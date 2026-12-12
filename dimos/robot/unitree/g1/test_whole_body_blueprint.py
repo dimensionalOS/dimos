@@ -16,6 +16,7 @@
 
 import pytest
 
+from dimos.agents.skills.contextual import ContextualSkills
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
@@ -31,7 +32,7 @@ from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
         ("holosoma_global_superodom", True),
     ],
 )
-def test_operator_grippers_reach_one_command_owner(policy, coordinated):
+def test_operator_grippers_reach_one_command_owner(policy: str, coordinated: bool) -> None:
     blueprint = unitree_g1_sonic_wbc.solidify(
         choices={"backend": "mujoco", "scene": "kitchen_living", "policy": policy}
     )
@@ -39,7 +40,9 @@ def test_operator_grippers_reach_one_command_owner(policy, coordinated):
         atom for atom in blueprint.blueprints if issubclass(atom.module, G1MotorCoordinator)
     )
     assert coordinator.name == "main/ControlCoordinator"
-    assert len(blueprint.blueprints) == 16
+    contextual = [atom for atom in blueprint.blueprints if atom.module is ContextualSkills]
+    assert len(contextual) == int(policy == "holosoma_global_mocap")
+    assert len(blueprint.blueprints) == 16 + len(contextual)
     remap = blueprint.remapping_map
     recorder = next(
         atom for atom in blueprint.blueprints if atom.module.__name__ == "G1SonicRecorder"
@@ -71,3 +74,40 @@ def test_operator_grippers_reach_one_command_owner(policy, coordinated):
             )
         else:
             assert remap[(hand.name, "gripper_command")] == external
+
+
+@pytest.mark.parametrize(
+    "backend,policy",
+    [
+        ("real", "sonic"),
+        ("real", "humanoid_gpt"),
+        ("mujoco", "sonic"),
+        ("mujoco", "humanoid_gpt"),
+        ("mujoco", "holosoma_local"),
+        ("mujoco", "holosoma_global_mocap"),
+        ("mujoco", "holosoma_global_superodom"),
+    ],
+)
+def test_recorder_taps_the_body_and_operator_streams_used_by_control(
+    backend: str, policy: str
+) -> None:
+    choices = {"backend": backend, "policy": policy}
+    if backend == "mujoco":
+        choices["scene"] = "kitchen_living"
+    bp = unitree_g1_sonic_wbc.solidify(choices=choices)
+    coordinator = next(a for a in bp.blueprints if issubclass(a.module, G1MotorCoordinator))
+    recorder = next(a for a in bp.blueprints if a.module.__name__ == "G1SonicRecorder")
+    inputs = {p.name: p.type for p in recorder.streams if p.direction == "in"}
+    control = {p.name: p.type for p in coordinator.streams}
+    remap = bp.remapping_map
+    for port, source in (
+        ("joint_state", "g1_joint_state"),
+        ("imu", "g1_imu"),
+        ("cmd_vel", "twist_command"),
+        ("motor_command", "g1_motor_command"),
+    ):
+        assert inputs[port] is control[source]
+        assert remap.get((recorder.name, port), port) == remap.get(
+            (coordinator.name, source), source
+        )
+        assert port in recorder.kwargs["poseless_streams"]
