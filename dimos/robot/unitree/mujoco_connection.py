@@ -447,7 +447,11 @@ class MujocoConnection:
         def get_video_as_image() -> Image | None:
             frame = self.get_video_frame()
             # MuJoCo renderer returns RGB uint8 frames; Image.from_numpy defaults to BGR.
-            return Image.from_numpy(frame, format=ImageFormat.RGB) if frame is not None else None
+            if frame is None:
+                return None
+            return Image.from_numpy(
+                frame, format=ImageFormat.RGB, frame_id=self.camera_info_static.frame_id
+            )
 
         return self._create_stream(get_video_as_image, VIDEO_FPS, "Video")
 
