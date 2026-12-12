@@ -116,6 +116,24 @@ def test_webcam_without_intrinsics_reports_a_nominal_pinhole() -> None:
     assert info.frame_id == "camera_optical"
 
 
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_metadata_connects_the_configured_webcam_frames(
+    mocker: pytest_mock.MockerFixture, calibrated: bool
+) -> None:
+    module = mocker.Mock()
+    module.config = WebcamModuleConfig(frame_id="left_wrist_camera_link")
+    info = CameraInfo.from_fov(60.0, 640, 480) if calibrated else CameraInfo()
+    module._camera = Webcam(frame_id_prefix="left_wrist_image", camera_info=info)
+
+    WebcamModule.publish_metadata(module)
+
+    link, optical = module.tf.publish.call_args.args[0].transforms
+    assert link.child_frame_id == optical.frame_id == "left_wrist_camera_link"
+    published = module.camera_info.publish.call_args.args[0]
+    assert optical.child_frame_id == published.frame_id == "left_wrist_image/camera_optical"
+    assert info.frame_id == ""
+
+
 def test_webcam_keeps_configured_intrinsics() -> None:
     configured = CameraInfo.from_fov(90.0, 640, 480)
     assert Webcam(camera_info=configured).camera_info is configured
