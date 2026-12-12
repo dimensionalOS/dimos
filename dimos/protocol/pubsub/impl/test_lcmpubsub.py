@@ -77,10 +77,12 @@ def test_LCMPubSubBase_pubsub(lcm_pub_sub_base: LCMPubSubBase) -> None:
     lcm = lcm_pub_sub_base
     collector = CallbackCollector(1)
 
-    topic = Topic(topic="/test_topic", lcm_type=MockLCMMessage)
+    topic = Topic(topic="/camera.left", lcm_type=MockLCMMessage)
     test_message = MockLCMMessage("test_data")
 
     lcm.subscribe(topic, collector)
+    # A plain topic matches the literal dot, unlike an explicit regular expression.
+    lcm.publish(Topic("/camera/left", MockLCMMessage), b"other camera")
     lcm.publish(topic, test_message.lcm_encode())
     collector.wait()
 
@@ -113,10 +115,11 @@ def test_subscribe_calls_lcm_warmup(lcm: LCM) -> None:
 def test_lcm_autodecoder_pubsub(lcm: LCM) -> None:
     collector = CallbackCollector(1)
 
-    topic = Topic(topic="/test_topic", lcm_type=MockLCMMessage)
+    topic = Topic(topic="/rgb+depth", lcm_type=MockLCMMessage)
     test_message = MockLCMMessage("test_data")
 
     lcm.subscribe(topic, collector)
+    lcm.publish(Topic("/rgbdepth", MockLCMMessage), MockLCMMessage("other camera"))
     lcm.publish(topic, test_message)
     collector.wait()
 
