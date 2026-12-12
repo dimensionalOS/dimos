@@ -31,11 +31,11 @@ from dimos.visualization.rerun.bridge import RerunEntry, is_keyed_by_seq
 
 
 def test_a_cancel_goal_is_not_drawn() -> None:
-    assert viz.render_goal(cancel_goal(frame_id="map")) is None
+    canceled = viz.render_goal(cancel_goal(frame_id="map"))
+    assert canceled.positions.as_arrow_array().to_pylist() == []
     goal = viz.render_goal(
         PoseStamped(frame_id="map", position=[1.0, 2.0, 0.0], orientation=NO_HEADING)
     )
-    assert goal is not None
     assert goal.positions.as_arrow_array().to_pylist() == [[1.0, 2.0, 0.0]]
 
 

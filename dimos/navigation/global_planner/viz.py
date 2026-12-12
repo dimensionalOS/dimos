@@ -75,11 +75,14 @@ def goal_point(xyz: tuple[float, float, float]) -> Archetype:
     return rr.Points3D([xyz], colors=[GOAL_COLOR], radii=GOAL_RADIUS)
 
 
-def render_goal(msg: PoseStamped) -> Archetype | None:
-    """The active goal, or nothing for a ``cancel_goal``."""
-    if any(math.isnan(v) for v in (msg.x, msg.y, msg.z)):
-        return None
-    return goal_point((msg.x, msg.y, msg.z))
+def render_goal(msg: PoseStamped) -> Archetype:
+    """Clear the previous goal on cancel. Skipping the log would leave it drawn."""
+    import rerun as rr
+
+    xyz = (msg.x, msg.y, msg.z)
+    if not all(math.isfinite(v) for v in xyz):
+        return rr.Points3D([])
+    return goal_point(xyz)
 
 
 def robot_body_box(length: float, width: float, height: float) -> Archetype:
