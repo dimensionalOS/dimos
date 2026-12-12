@@ -68,6 +68,7 @@ class RolloutControlSpec(Spec, Protocol):
     def start_rollout(self) -> RolloutStatus: ...
     def stop_rollout(self) -> RolloutStatus: ...
     def rollout_status(self) -> RolloutStatus: ...
+    def set_task(self, task: str) -> RolloutStatus: ...
 
 
 class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
@@ -139,4 +140,9 @@ class LeRobotPolicyModule(IsolatedPythonModule):
     @rpc
     def rollout_status(self) -> RolloutStatus:
         """Return the lifecycle and observation state of the configured policy."""
+        raise NotImplementedError
+
+    @rpc
+    def set_task(self, task: str) -> RolloutStatus:
+        """Replace the language instruction for the next rollout; refused while one runs."""
         raise NotImplementedError

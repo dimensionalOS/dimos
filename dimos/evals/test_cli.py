@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import json
 from pathlib import Path
 from typing import Any
@@ -41,14 +41,26 @@ class FailingEnvironment(Environment):
     def preflight(self, agent: EvalSubject) -> None:
         raise RuntimeError("offline preflight")
 
-    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+    def start(
+        self,
+        modules: Sequence[str],
+        *,
+        requires_mcp: bool = False,
+        module_env: Mapping[str, str] | None = None,
+    ) -> RunningEnvironment:
         raise AssertionError("invalid test setup: execution reached")
 
 
 class StaticEnvironment(Environment):
     """Starts nothing and produces no artifacts."""
 
-    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+    def start(
+        self,
+        modules: Sequence[str],
+        *,
+        requires_mcp: bool = False,
+        module_env: Mapping[str, str] | None = None,
+    ) -> RunningEnvironment:
         return RunningEnvironment(mcp_url="", streams=(), artifacts={})
 
 
