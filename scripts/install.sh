@@ -761,7 +761,7 @@ do_install_library() {
     run_cmd mkdir -p "$dir"
     if ! prompt_confirm "Install dependencies now?" yes; then
         INSTALL_DEPS=0
-        dim "to install later: uv venv --python $INSTALL_PYTHON && uv pip install 'dimos[$EXTRAS]'"
+        dim "to install later: uv venv --python $INSTALL_PYTHON && echo opencv-python | uv pip install --excludes - 'dimos[$EXTRAS]'"
         return
     fi
     if [[ "$USE_NIX" == 1 ]]; then
@@ -783,7 +783,8 @@ do_install_library() {
     fi
     local backend=cpu
     if [[ ",$EXTRAS," == *,cuda,* ]]; then backend=cu128; fi
-    project_cmd uv pip install --python .venv/bin/python --torch-backend "$backend" "dimos[$EXTRAS]"
+    # Match the checkout's uv override. Plain OpenCV overwrites contrib's cv2 trackers.
+    project_cmd uv pip install --python .venv/bin/python --torch-backend "$backend" --excludes - "dimos[$EXTRAS]" <<< opencv-python
     if [[ "$DEV_TOOLS" == 1 ]]; then
         project_cmd uv pip install --python .venv/bin/python ruff pytest mypy
     fi

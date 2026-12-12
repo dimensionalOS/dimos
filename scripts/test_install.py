@@ -19,6 +19,27 @@ import subprocess
 import pytest
 
 
+def test_library_excludes_plain_opencv(tmp_path: Path) -> None:
+    # Consume the exclusion file just as uv would, without installing the stack.
+    script = """
+        source "$1"
+        PROJECT_DIR=$2 NON_INTERACTIVE=1 EXTRAS=unitree,cpu
+        project_cmd() {
+            while (( $# )); do
+                if [[ "$1" == --excludes ]]; then cat "$2" > "$PROJECT_DIR/excludes"; fi
+                shift
+            done
+        }
+        do_install_library
+    """
+    subprocess.run(
+        ["bash", "-c", script, "test", Path(__file__).with_name("install.sh"), tmp_path],
+        check=True,
+        stdin=subprocess.DEVNULL,
+    )
+    assert (tmp_path / "excludes").read_text().splitlines() == ["opencv-python"]
+
+
 @pytest.mark.parametrize("relative_root", [False, True])
 def test_graph_smoke_check_runs_in_installed_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative_root: bool
