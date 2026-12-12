@@ -46,6 +46,8 @@ class G1Replay(ReplayModule):
     """Replays a G1 recording (SQLite or MCAP) onto the live G1 stream names."""
 
     config: G1ReplayConfig
+    _require_sensor_data = True
+    _startup_calibration = ("realsense_camera_info", "realsense_depth_camera_info")
     dedicated_worker = True
 
     color_image: Out[Image]

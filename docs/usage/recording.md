@@ -120,7 +120,7 @@ A recorder that is killed before it closes the file leaves an MCAP without an in
 mcap recover recordings/<run-id>/memory.mcap -o recovered.mcap
 ```
 
-`--replay` swaps the robot connection for the recording; it needs `lidar`, `odom`, and `color_image`, so record all streams (the default) if you intend to replay. Poses are not stored per frame; `tf` is recorded like any other stream and `dimos map global` uses it to register clouds.
+`--replay` swaps the robot connection for a recording. Go2 reads the available subset of `lidar`, `odom` and `color_image`, honoring the lidar and camera settings. Robot replay checks the recorded types and requires at least one frame from a matching sensor before applying seek and duration. A valid window can contain no frames. Poses are not stored per frame. The recorder captures `tf` like any other stream and `dimos map global` uses it to register clouds.
 
 To rename or drop streams in a SQLite recording, write a new copy:
 

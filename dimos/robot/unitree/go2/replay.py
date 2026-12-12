@@ -60,6 +60,7 @@ class Go2Replay(ReplayModule):
     """
 
     config: Go2ReplayConfig
+    _require_sensor_data = True
     lidar: Out[PointCloud2]
     odom: Out[PoseStamped]
     color_image: Out[Image]
@@ -86,6 +87,10 @@ class Go2Replay(ReplayModule):
     def _stream_name(self, port: str, available: set[str]) -> str | None:
         if port not in ("lidar", "odom", "color_image"):
             return None  # derived here, not replayed
+        if (port == "lidar" and not self.config.lidar) or (
+            port == "color_image" and not self.config.camera
+        ):
+            return None
         recorded = f"go2_{port}"
         return recorded if recorded in available else port
 
