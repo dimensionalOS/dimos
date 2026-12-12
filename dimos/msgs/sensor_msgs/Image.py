@@ -393,10 +393,10 @@ class Image(Timestamped):
         img_height, img_width = self.data.shape[:2]
 
         # Clamp the crop region to image bounds
-        x = max(0, min(x, img_width))
-        y = max(0, min(y, img_height))
-        x_end = min(x + width, img_width)
-        y_end = min(y + height, img_height)
+        x_end = max(0, min(x + width, img_width))
+        y_end = max(0, min(y + height, img_height))
+        x = max(0, x)
+        y = max(0, y)
 
         # Perform the crop using array slicing
         if self.data.ndim == 2:
