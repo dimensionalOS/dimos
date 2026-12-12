@@ -30,7 +30,7 @@ from dimos.evals.environments.live import LiveEnvironment, LiveEnvironmentConfig
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
     from dimos.e2e_tests.dimos_cli_call import DimosCliCall
     from dimos.evals.agents.base import EvalSubject
@@ -59,13 +59,7 @@ class HardwareEnvironment(LiveEnvironment):
             raise RuntimeError("hardware evals need an operator at an interactive terminal")
         super().preflight(agent)
 
-    def start(
-        self,
-        modules: Sequence[str],
-        *,
-        requires_mcp: bool = False,
-        module_env: Mapping[str, str] | None = None,
-    ) -> RunningEnvironment:
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         answer = input(
             f"\nNext eval task: {self.config.task}\n"
             "Is the scene reset and the robot ready, with the area clear? [y/N] "

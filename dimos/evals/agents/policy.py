@@ -26,7 +26,8 @@ the rollout's status over time.
 
 Loop for one case::
 
-    runner      environment.start(modules, module_env=subject.module_env())
+    runner      environment.preflight(subject)   takes subject.module_env()
+                environment.start(modules)       launches dimos with those settings
     subject     connect to the policy module through the running dimos
                 set_task(case instruction), then preflight_rollout until ready
                 start_rollout, poll rollout_status until rollout_s, the case deadline,

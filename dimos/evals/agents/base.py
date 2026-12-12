@@ -124,8 +124,9 @@ class EvalSubject(Configurable, ABC):
         return None
 
     def module_env(self) -> Mapping[str, str]:
-        """Settings for ``config.modules`` (``MODULE__FIELD`` variables), passed to the
-        environment's start; empty when the agent adds no modules or keeps their defaults."""
+        """Settings for ``config.modules`` (``MODULE__FIELD`` variables). A live environment
+        takes them in its preflight and sets them on the dimos it launches; empty when the
+        agent adds no modules or keeps their defaults."""
         return {}
 
     def available_tools(self, environment_tools: tuple[str, ...]) -> tuple[str, ...]:
