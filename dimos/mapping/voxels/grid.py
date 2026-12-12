@@ -84,10 +84,10 @@ class VoxelGrid:
     @simple_mcache
     def get_global_pointcloud2(self) -> PointCloud2:
         self._check_disposed()
-        return PointCloud2(
-            ensure_legacy_pcd(self.get_global_pointcloud()),
+        return PointCloud2.from_numpy(
+            self._impl.points(),
             frame_id=self._frame_id,
-            ts=self._latest_frame_ts if self._latest_frame_ts else time.time(),
+            timestamp=self._latest_frame_ts if self._latest_frame_ts else time.time(),
         )
 
     @simple_mcache
@@ -116,18 +116,3 @@ class VoxelGrid:
         self.get_global_pointcloud.invalidate_cache(self)  # type: ignore[attr-defined]
         self.get_global_pointcloud2.invalidate_cache(self)  # type: ignore[attr-defined]
         self._impl.dispose()
-
-
-def ensure_legacy_pcd(
-    pcd_any: o3d.t.geometry.PointCloud | o3d.geometry.PointCloud,
-) -> o3d.geometry.PointCloud:
-    import open3d as o3d  # type: ignore[import-untyped]
-
-    if isinstance(pcd_any, o3d.geometry.PointCloud):
-        return pcd_any
-
-    assert isinstance(pcd_any, o3d.t.geometry.PointCloud), (
-        "Input must be a legacy PointCloud or a tensor PointCloud"
-    )
-
-    return pcd_any.to_legacy()
