@@ -202,6 +202,11 @@ def test_upload_includes_observations_committed_to_wal(
         with SqliteStore(path=source) as writer:
             writer.stream("samples").append(22, ts=2.0)
         assert reader.streams.samples.last().data == 22
+        os.utime(source, (time.time() - 7200,) * 2)
+        assert cd.recordings(3600) == [source]
+        assert cd.recordings()[-1] == source
+        with pytest.raises(RuntimeError, match="still being written"):
+            cloud.upload(source, skip_recent=True)
     before = source.read_bytes()
 
     upload = cloud.upload(source)
