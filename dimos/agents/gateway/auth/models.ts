@@ -95,10 +95,10 @@ export async function modelChoices(models: Models): Promise<readonly ModelChoice
       (model): ModelChoice => ({
         provider: model.provider,
         id: model.id,
-        name: model.name,
+        name: model.name ?? model.id,
         available: available.has(`${model.provider}\u0000${model.id}`),
-        reasoning: model.reasoning,
-        contextWindow: model.contextWindow,
+        reasoning: model.reasoning ?? false,
+        contextWindow: Number.isFinite(model.contextWindow) ? model.contextWindow : 0,
       }),
     );
   return choices.sort((a, b) => Number(b.available) - Number(a.available));
