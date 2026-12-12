@@ -23,13 +23,13 @@ from __future__ import annotations
 from collections.abc import Callable
 import contextlib
 from datetime import datetime
+import errno
 import functools
 import hashlib
 import json
 import math
 import mmap
 from multiprocessing.pool import ThreadPool
-import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -507,11 +507,13 @@ def _move_into_place(src: Path, out: Path) -> None:
     so the destination is still never left truncated."""
     try:
         src.replace(out)
-    except OSError:
-        fd, tmp = tempfile.mkstemp(prefix=out.name + ".", dir=out.parent)
-        os.close(fd)
-        shutil.move(str(src), tmp)
-        Path(tmp).replace(out)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        with tempfile.TemporaryDirectory(prefix=".dimos-staging-", dir=out.parent) as tmp:
+            staged = Path(tmp) / "plain"
+            shutil.copyfile(src, staged)
+            staged.replace(out)
 
 
 def _is_sidecar(path: Path) -> bool:
