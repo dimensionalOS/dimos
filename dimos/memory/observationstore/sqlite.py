@@ -125,6 +125,29 @@ def _compile_filter(f: Filter, stream: str, prefix: str = "") -> tuple[str, list
     return None
 
 
+def _compile_where(
+    query: StreamQuery, table: str, prefix: str = ""
+) -> tuple[str, list[Any], list[Filter]]:
+    if query.search_text is not None:
+        raise NotImplementedError("search_text is not supported by SqliteObservationStore")
+
+    where_parts: list[str] = []
+    params: list[Any] = []
+    python_filters: list[Filter] = []
+
+    for f in query.filters:
+        compiled = _compile_filter(f, table, prefix)
+        if compiled is not None:
+            sql_part, sql_params = compiled
+            where_parts.append(sql_part)
+            params.extend(sql_params)
+        else:
+            python_filters.append(f)
+
+    where = " WHERE " + " AND ".join(where_parts) if where_parts else ""
+    return where, params, python_filters
+
+
 def _compile_query(
     query: StreamQuery,
     table: str,
@@ -147,20 +170,7 @@ def _compile_query(
         )
     select = f"SELECT {columns} FROM {source}"
 
-    where_parts: list[str] = []
-    params: list[Any] = []
-    python_filters: list[Filter] = []
-
-    for f in query.filters:
-        compiled = _compile_filter(f, table, prefix)
-        if compiled is not None:
-            sql_part, sql_params = compiled
-            where_parts.append(sql_part)
-            params.extend(sql_params)
-        else:
-            python_filters.append(f)
-
-    where = " WHERE " + " AND ".join(where_parts) if where_parts else ""
+    where, params, python_filters = _compile_where(query, table, prefix)
     if query.order_field:
         if not _IDENT_RE.match(query.order_field):
             raise ValueError(f"Invalid order_field: {query.order_field!r}")
@@ -230,23 +240,8 @@ def _compile_count(
     table: str,
 ) -> tuple[str, list[Any], list[Filter]]:
     """Compile a StreamQuery to a COUNT SQL query."""
-    where_parts: list[str] = []
-    params: list[Any] = []
-    python_filters: list[Filter] = []
-
-    for f in query.filters:
-        compiled = _compile_filter(f, table)
-        if compiled is not None:
-            sql_part, sql_params = compiled
-            where_parts.append(sql_part)
-            params.extend(sql_params)
-        else:
-            python_filters.append(f)
-
-    sql = f'SELECT COUNT(*) FROM "{table}"'
-    if where_parts:
-        sql += " WHERE " + " AND ".join(where_parts)
-
+    where, params, python_filters = _compile_where(query, table)
+    sql = f'SELECT COUNT(*) FROM "{table}"' + where
     return (sql, params, python_filters)
 
 
@@ -470,9 +465,6 @@ class SqliteObservationStore(ObservationStore[T]):
         return getattr(self._tls, "query", None)
 
     def query(self, q: StreamQuery) -> Iterator[Observation[T]]:
-        if q.search_text is not None:
-            raise NotImplementedError("search_text is not supported by SqliteObservationStore")
-
         join = self._join_blobs
         sql, params, python_filters = _compile_query(q, self._name, join_blob=join)
 
@@ -507,11 +499,17 @@ class SqliteObservationStore(ObservationStore[T]):
 
         sql, params, python_filters = _compile_count(q, self._name)
         if python_filters:
-            return sum(1 for _ in self.query(q))
+            # They may read obs.data, which needs the loaders Backend attaches.
+            raise NotImplementedError("count with Python filters must go through Backend")
 
         with self._lock:
             row = self._conn.execute(sql, params).fetchone()
-        return int(row[0]) if row else 0
+        n = int(row[0]) if row else 0
+        if q.offset_val:
+            n = max(0, n - q.offset_val)
+        if q.limit_val is not None:
+            n = min(n, q.limit_val)
+        return n
 
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[T]]:
         if not ids:

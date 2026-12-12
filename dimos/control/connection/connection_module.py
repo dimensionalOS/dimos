@@ -225,29 +225,42 @@ class ConnectionModule(Module, ABC):
                 ``{"arm/joint1/position": 0.3}``. Keys of other robots are
                 skipped; a command with none of this robot's does nothing.
         """
-        prefix = f"{self.config.source}{SEPARATOR}"
-        own = {key: value for key, value in values.items() if key.startswith(prefix)}
-        if not own:
-            return
-        result = validate_command(own, self.limits)
-        if isinstance(result, Rejected):
-            self._report(f"{result.reason}: {result.detail}", rejection=True)
+        accepted = self._validate_own_command(values)
+        if accepted is None:
             return
         with self._hardware_lock:
             if not self._connected:
                 return
-            with self._lock:
-                self._last_command_time = time.time()
-                self._deadman_fired = False
-                self._command_seq += 1
-                seq = self._command_seq
-            self._on_loop(lambda: self._arm_deadman(seq))
+            self._note_command_locked()
             try:
-                self.write(result.values)
+                self.write(accepted)
             except Exception as error:
-                self._report(f"write failed: {type(error).__name__}: {error}")
-                self._on_loop(self._disarm_deadman)
-                self._call_halt()
+                self._handle_write_failure_locked(error)
+
+    def _validate_own_command(self, values: Values) -> Values | None:
+        prefix = f"{self.config.source}{SEPARATOR}"
+        own = {key: value for key, value in values.items() if key.startswith(prefix)}
+        if not own:
+            return None
+        result = validate_command(own, self.limits)
+        if isinstance(result, Rejected):
+            self._report(f"{result.reason}: {result.detail}", rejection=True)
+            return None
+        return result.values
+
+    def _handle_write_failure_locked(self, error: Exception) -> None:
+        self._report(f"write failed: {type(error).__name__}: {error}")
+        self._on_loop(self._disarm_deadman)
+        self._call_halt()
+
+    def _note_command_locked(self) -> None:
+        """Refresh the transport deadman for an accepted input under the hardware lock."""
+        with self._lock:
+            self._last_command_time = time.time()
+            self._deadman_fired = False
+            self._command_seq += 1
+            seq = self._command_seq
+        self._on_loop(lambda: self._arm_deadman(seq))
 
     def frame(self, name: str) -> str:
         """The frame to stamp a reading with: ``name`` behind ``frame_id_prefix``,

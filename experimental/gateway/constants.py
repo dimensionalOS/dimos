@@ -85,3 +85,12 @@ ACCOUNT_CACHE_S = 20.0
 # cloud account: reading the login touches the OS keyring, which can stall; past this the request
 # answers with an error instead of never answering at all
 ACCOUNT_TIMEOUT_S = 15.0
+
+# choices: up to this many options show side by side as buttons, more in a dropdown (annotations.yaml can say either)
+MOST_BUTTONS = 4
+
+# a saved scan in an older format reads as never scanned (2: modules carry rpcs, not skills; 3: blueprints carry choices)
+SCAN_FORMAT = 3
+
+# choices: options that read as a yes/no switch show as a checkbox
+SWITCHES = ({"off", "on"}, {"false", "true"})

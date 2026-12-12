@@ -30,6 +30,15 @@ from dimos.utils.data import get_data, get_generated_data_dir, writable_data_pat
 from dimos.utils.timeseries.base import T, TimeSeriesStore
 
 
+class _LegacyUnpickler(pickle.Unpickler):
+    """Loads old recordings that name classes by the deleted dimos.robot.unitree_webrtc path."""
+
+    def find_class(self, module: str, name: str) -> Any:
+        if module.startswith("dimos.robot.unitree_webrtc."):
+            module = "dimos.robot.unitree." + module.removeprefix("dimos.robot.unitree_webrtc.")
+        return super().find_class(module, name)
+
+
 class LegacyPickleStore(TimeSeriesStore[T]):
     """Legacy pickle backend compatible with TimedSensorReplay/TimedSensorStorage.
 
@@ -144,7 +153,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         for idx, filepath in enumerate(self._iter_files()):
             try:
                 with open(filepath, "rb") as f:
-                    raw = pickle.load(f)
+                    raw = _LegacyUnpickler(f).load()
 
                 # Handle both timed (timestamp, data) and non-timed (just data) formats
                 if isinstance(raw, tuple) and len(raw) == 2:
@@ -243,7 +252,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
             full_path = root_dir / Path(f"{name}.pickle")
 
         with open(full_path, "rb") as f:
-            data = pickle.load(f)
+            data = _LegacyUnpickler(f).load()
 
         # Legacy format: (timestamp, data) tuple
         if isinstance(data, tuple) and len(data) == 2:
