@@ -132,7 +132,6 @@ dependencies = [
     "requests>=2.32",
     "attrs>=25.4", # control/tasks
     "filelock>=3.20,<4",
-    "annotation-protocol>=1.4.0",
     "lazy_loader",
     "typing_extensions>=4.7; python_version < '3.13'",
     "tomli>=2.0; python_version < '3.11'", # tomllib fallback (orchestration/loader.py)
