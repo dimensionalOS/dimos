@@ -461,7 +461,7 @@ class Stopped(Body):
 
 
 class LiveRpc(Body):
-    """A running instance's RPC; params, return_type and skill come from the last scan (null if it hasn't seen it)."""
+    """An instance RPC. Without a scan, params come from inspection or are null if unknown."""
 
     name: str
     module: str
