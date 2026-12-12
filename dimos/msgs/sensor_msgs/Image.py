@@ -658,21 +658,20 @@ def sharpness_window(target_frequency: float, source: Observable[Image]) -> Obse
     if target_frequency <= 0:
         raise ValueError("target_frequency must be positive")
 
-    window = TimestampedBufferCollection(1.0 / target_frequency)  # type: ignore[var-annotated]
-    source.subscribe(window.add)
-
+    period = 1.0 / target_frequency
     thread_scheduler = ThreadPoolScheduler(max_workers=1)
 
-    def find_best(*_args: Any) -> Image | None:
-        if len(window) == 0:
-            return None
-        return max(window, key=lambda img: img.sharpness)  # type: ignore[no-any-return]
+    def connect(_: SchedulerBase) -> Observable[Image]:
+        window = TimestampedBufferCollection[Image](period)
+        subscription = source.subscribe(window.add)
+        return rx.interval(period).pipe(
+            ops.observe_on(thread_scheduler),
+            ops.filter(lambda _: len(window) > 0),
+            ops.map(lambda _: max(window, key=lambda img: img.sharpness)),
+            ops.finally_action(subscription.dispose),
+        )
 
-    return rx.interval(1.0 / target_frequency).pipe(  # type: ignore[misc]
-        ops.observe_on(thread_scheduler),
-        ops.map(find_best),
-        ops.filter(lambda img: img is not None),
-    )
+    return rx.defer(connect).pipe(ops.share())
 
 
 def sharpness_barrier(
