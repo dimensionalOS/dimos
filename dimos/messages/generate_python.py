@@ -186,7 +186,13 @@ PACKED_FINGERPRINT = """\
 
     def get_hash(self):
         \"\"\"Get the LCM hash of the struct\"\"\"
-        return struct.unpack(">Q", self._get_packed_fingerprint())[0]
+        # A stamped wrapper can inherit the message it nests on the wire.
+        wire_type = __class__
+        if self.msg_name != wire_type.msg_name:
+            from dimos.msgs.helpers import lcm_msg_type
+
+            wire_type = lcm_msg_type(self.msg_name)
+        return struct.unpack(">Q", wire_type._get_packed_fingerprint())[0]
 """
 
 
