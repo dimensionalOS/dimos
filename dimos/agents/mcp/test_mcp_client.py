@@ -198,6 +198,7 @@ def test_image(agent_setup):
         system_prompt="You are a helpful assistant that can use a camera to take pictures.",
     )
 
+    assert [message.type for message in history] == ["human", "ai", "tool", "human", "ai"]
     response = history[-1].content.lower()
     assert "cafe" in response
     assert "stadium" not in response
