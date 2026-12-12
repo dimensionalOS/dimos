@@ -123,13 +123,8 @@ class Detection3DPC(Detection3D):
         return self.pointcloud.bounding_box_intersects(other.pointcloud)
 
     def to_repr_dict(self) -> dict[str, Any]:
-        # Calculate distance from camera
-        # The pointcloud is in world frame, and transform gives camera position in world
-        center_world = self.center
-        # Camera position in world frame is the translation part of the transform
-        camera_pos = self.transform.translation
-        # Use Vector3 subtraction and magnitude
-        distance = (center_world - camera_pos).magnitude()
+        # The stored transform maps world to optical. Its inverse locates the camera in world.
+        distance = self.center.distance(self.transform.inverse().translation)
 
         parent_dict = super().to_repr_dict()
         # Remove bbox key if present
