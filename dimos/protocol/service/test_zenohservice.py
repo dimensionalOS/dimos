@@ -17,7 +17,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import copy
 import os
-import resource
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -29,6 +28,7 @@ from zenoh.shm import ShmProvider
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.zenohpubsub import ZenohPubSubBase
 from dimos.protocol.service import zenohservice
+from dimos.protocol.service.system_configurator.zenoh import can_lock_shared_memory
 from dimos.protocol.service.zenohservice import ZenohConfig, ZenohService, ZenohSessionPool
 
 _THREAD_TIMEOUT = 5.0
@@ -146,13 +146,8 @@ def test_close_all_empties_the_pool_even_when_a_session_will_not_close(
     assert len(opens) == 2
 
 
-def _memlock_limit_below(size: int) -> bool:
-    limit = resource.getrlimit(resource.RLIMIT_MEMLOCK)[0]
-    return limit != resource.RLIM_INFINITY and limit < size
-
-
 @pytest.mark.skipif(
-    _memlock_limit_below(16 * 1024 * 1024),
+    not can_lock_shared_memory(),
     reason="zenoh cannot lock its shared-memory segments under this limit",
 )
 def test_local_sessions_link_and_deliver_over_shared_memory(
@@ -208,13 +203,7 @@ def test_local_sessions_link_and_deliver_over_shared_memory(
         pytest.param(
             True,
             marks=pytest.mark.skipif(
-                _memlock_limit_below(
-                    int(
-                        zenoh.Config().get_json(
-                            "transport/shared_memory/transport_optimization/pool_size"
-                        )
-                    )
-                ),
+                not can_lock_shared_memory(),
                 reason="zenoh cannot lock its shared-memory segments under this limit",
             ),
         ),

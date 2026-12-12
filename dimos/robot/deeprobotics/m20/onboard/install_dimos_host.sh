@@ -106,8 +106,8 @@ Environment=HOST__NAME=$name HOST__TAGS=$tags HOST__CONNECT=$connect HOST__AUTOD
 # Off the vendor's real-time cores (isolcpus); fragments inherit both.
 CPUAffinity=$cpus
 Nice=10
-# The memlock a fragment's system check asks for (it cannot sudo prlimit itself).
-LimitMEMLOCK=67108864
+# Zenoh shared memory needs unlimited memlock; fragments inherit it (they cannot sudo prlimit themselves).
+LimitMEMLOCK=infinity
 # CAP_NET_RAW for the M20 controller's motor bus (AF_PACKET), CAP_SYS_NICE for its SCHED_FIFO pinning; fragments inherit both.
 AmbientCapabilities=CAP_NET_RAW CAP_SYS_NICE
 LimitRTPRIO=99

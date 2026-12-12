@@ -29,6 +29,7 @@ import zenoh
 
 from dimos.core.global_config import TransportBackend, ZenohMode, global_config
 from dimos.protocol.service.spec import Service, SessionConfig
+from dimos.protocol.service.system_configurator.zenoh import can_lock_shared_memory
 from dimos.protocol.service.zenoh_wire import (
     ALL_INTERFACES as ALL_INTERFACES,
     LOOPBACK_INTERFACE as LOOPBACK_INTERFACE,
@@ -103,7 +104,7 @@ def _default_connect_timeout() -> float:
 
 
 def _default_shm() -> bool:
-    return global_config.zenoh_shm
+    return global_config.zenoh_shm and can_lock_shared_memory()
 
 
 def endpoint_addresses(endpoint: str) -> set[str]:
