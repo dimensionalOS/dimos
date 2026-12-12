@@ -80,15 +80,7 @@ class _FakeRespawnEngine:
         pass
 
 
-class _FakeSimHooks:
-    def __init__(self) -> None:
-        self.cleared = False
-
-    def clear_latched_commands(self) -> None:
-        self.cleared = True
-
-
-def test_ready_signal_happens_after_joint_state_and_imu_write() -> None:
+def test_ready_signal_happens_after_joint_state_and_imu_publish() -> None:
     events: list[str] = []
     module = MujocoSimModule()
     module.config = MujocoSimModuleConfig(dof=2)
@@ -100,6 +92,7 @@ def test_ready_signal_happens_after_joint_state_and_imu_write() -> None:
     module._imu_accel_slice = slice(3, 6)
     module.odom = MagicMock()
     module.imu = MagicMock()
+    module.imu.publish.side_effect = lambda _: events.append("imu")
 
     class _FakeHooks:
         def post_step(self, engine: Any) -> None:
@@ -107,9 +100,6 @@ def test_ready_signal_happens_after_joint_state_and_imu_write() -> None:
             events.append("joint_state")
 
     class _FakeShm:
-        def write_imu(self, **_: Any) -> None:
-            events.append("imu")
-
         def signal_ready(self, *, num_joints: int, arm_joints: int) -> None:
             assert num_joints == 2
             assert arm_joints == 2
@@ -221,29 +211,24 @@ def test_tracked_bodies_are_published_on_body_poses_not_tf() -> None:
         module.stop()
 
 
-def test_reset_requests_engine_reset_and_clears_latched_commands() -> None:
+def test_reset_requests_engine_reset() -> None:
     engine = _FakeRespawnEngine()
-    hooks = _FakeSimHooks()
     module = MujocoSimModule()
     try:
         module._engine = engine
-        module._sim_hooks = hooks
 
         assert module.reset() is True
 
         assert engine.reset_requested is True
-        assert hooks.cleared is True
     finally:
         module.stop()
 
 
 def test_respawn_at_uses_ground_height_plus_initial_root_clearance() -> None:
     engine = _FakeRespawnEngine(ground_z=0.08)
-    hooks = _FakeSimHooks()
     module = MujocoSimModule()
     try:
         module._engine = engine
-        module._sim_hooks = hooks
         module._root_spawn_clearance_z = 0.793
 
         assert module.respawn_at(2.6, 0.0, yaw=0.25) is True
@@ -254,7 +239,6 @@ def test_respawn_at_uses_ground_height_plus_initial_root_clearance() -> None:
             "spawn_yaw": 0.25,
             "wait": True,
         }
-        assert hooks.cleared is True
     finally:
         module.stop()
 

@@ -111,7 +111,7 @@ A robot description that is not in the image is cloned into `~/.cache/dimos` on 
 use. That needs git and network.
 
 Not in the image: DimSim, Ultralytics (YOLO, YOLOE and FastSAM, which are AGPL-3.0),
-recordings, the `dds` and `unitree-dds` extras, the `dimos agent` Node harness and the
+recordings, the `dds` extra, the `dimos agent` Node harness and the
 isolated Python modules under `native/python`.
 
 Both images ship the same data, models and robot descriptions. On x86_64 the
@@ -240,7 +240,7 @@ python3 packaging/appimage/check_data.py --build-inputs
 **The build stops while a row is `pending`.**
 
 MuJoCo provides the hardware-free installation check. Replay recordings,
-including the default Go2 and G1 datasets, are supplied separately by the
+including the default Go2 datasets, are supplied separately by the
 operator. The image also omits the test assets and LCM fixture, office video,
 optional scene packages, the non-commercial person mesh and Ultralytics weights.
 

@@ -57,11 +57,7 @@ from dimos.simulation.engines.mujoco_engine import (
     MujocoEngine,
     RaycastLidarConfig,
 )
-from dimos.simulation.engines.mujoco_shm import (
-    CMD_MODE_PD_TAU,
-    ManipShmWriter,
-    shm_key_from_path,
-)
+from dimos.simulation.engines.mujoco_shm import ManipShmWriter, shm_key_from_path
 from dimos.simulation.engines.robot_sim_binding import RobotSimSpec
 from dimos.simulation.mujoco.constants import LIDAR_RESOLUTION, MAX_HEIGHT, MAX_RANGE, MIN_RANGE
 from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
@@ -136,7 +132,7 @@ def _imu_from_mujoco_wxyz(
 
 
 class _WholeBodySimHooks:
-    """Per-step bridge between MuJoCo actuators and whole-body SHM."""
+    """Per-step bridge between MuJoCo actuators and the joint SHM."""
 
     def __init__(
         self,
@@ -152,10 +148,6 @@ class _WholeBodySimHooks:
         self._gripper_idx = gripper_idx
         self._gripper_ctrl_range = gripper_ctrl_range
         self._gripper_joint_range = gripper_joint_range
-        self._latest_pd_pos_target: NDArray[np.float64] | None = None
-        self._latest_pd_kp: NDArray[np.float64] | None = None
-        self._latest_pd_kd: NDArray[np.float64] | None = None
-        self._latest_pd_tau: NDArray[np.float64] | None = None
 
     def pre_step(self, engine: MujocoEngine) -> None:
         shm = self._shm
@@ -163,39 +155,11 @@ class _WholeBodySimHooks:
 
         pos_cmd = shm.read_position_command(dof)
         if pos_cmd is not None:
-            if shm.read_command_mode() == CMD_MODE_PD_TAU:
-                self._latest_pd_pos_target = pos_cmd
-            else:
-                engine.write_joint_command(JointState(position=pos_cmd.tolist()))
+            engine.write_joint_command(JointState(position=pos_cmd.tolist()))
 
         vel_cmd = shm.read_velocity_command(dof)
         if vel_cmd is not None:
             engine.write_joint_command(JointState(velocity=vel_cmd.tolist()))
-
-        kp_cmd = shm.read_kp_command(dof)
-        if kp_cmd is not None:
-            self._latest_pd_kp = kp_cmd
-        kd_cmd = shm.read_kd_command(dof)
-        if kd_cmd is not None:
-            self._latest_pd_kd = kd_cmd
-        tau_cmd = shm.read_tau_command(dof)
-        if tau_cmd is not None:
-            self._latest_pd_tau = tau_cmd
-
-        if (
-            self._latest_pd_pos_target is not None
-            and self._latest_pd_kp is not None
-            and self._latest_pd_kd is not None
-        ):
-            q = np.asarray(engine.joint_positions[:dof], dtype=np.float64)
-            dq = np.asarray(engine.joint_velocities[:dof], dtype=np.float64)
-            tau_ff = self._latest_pd_tau if self._latest_pd_tau is not None else np.zeros(dof)
-            tau = (
-                self._latest_pd_kp * (self._latest_pd_pos_target - q)
-                + self._latest_pd_kd * (-dq)
-                + tau_ff
-            )
-            engine.write_joint_command(JointState(effort=tau.tolist()))
 
         if self._gripper_idx is not None:
             gripper_cmd = shm.read_gripper_command()
@@ -215,12 +179,6 @@ class _WholeBodySimHooks:
             positions = engine.joint_positions
             if self._gripper_idx < len(positions):
                 shm.write_gripper_state(positions[self._gripper_idx])
-
-    def clear_latched_commands(self) -> None:
-        self._latest_pd_pos_target = None
-        self._latest_pd_kp = None
-        self._latest_pd_kd = None
-        self._latest_pd_tau = None
 
     def _gripper_joint_to_ctrl(self, joint_position: float) -> float:
         jlo, jhi = self._gripper_joint_range
@@ -288,7 +246,7 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     mujoco_lidar_robot_exclusion_radius: float = 0.0
     # Inject menagerie/dimos-bundled mesh bytes (via
     # dimos.simulation.mujoco.model.get_assets) into MjModel.from_xml_string.
-    # MJCFs that reference meshes by bare filename (G1 GR00T, Go2) need this;
+    # MJCFs that reference meshes by bare filename (Go2) need this;
     # self-contained MJCFs with on-disk meshes (xarm scene.xml) don't.
     inject_legacy_assets: bool = False
     robot_sim_spec: RobotSimSpec | None = None
@@ -724,8 +682,6 @@ class MujocoSimModule(
         engine = self._engine
         if engine is None:
             return False
-        if self._sim_hooks is not None:
-            self._sim_hooks.clear_latched_commands()
         applied = engine.request_reset(wait=True)
         logger.info("MujocoSimModule: reset requested", applied=applied)
         return applied
@@ -741,8 +697,6 @@ class MujocoSimModule(
         engine = self._engine
         if engine is None:
             return False
-        if self._sim_hooks is not None:
-            self._sim_hooks.clear_latched_commands()
 
         ground_z = None
         spawn_z = None if z is None else float(z)
@@ -791,7 +745,7 @@ class MujocoSimModule(
         """Post-step hook: SHM writes + LCM publishes.
 
         This stays in the module so odom/IMU continue to flow through normal
-        typed ports while the whole-body connection consumes joint state via SHM.
+        typed ports while the robot connection consumes joint state via SHM.
         """
         if self._sim_hooks is not None:
             self._sim_hooks.post_step(engine)
@@ -853,8 +807,6 @@ class MujocoSimModule(
             accel = (float(a[0]), float(a[1]), float(a[2]))
         else:
             accel = (0.0, 0.0, 0.0)
-        shm.write_imu(quaternion=quat, gyroscope=gyro, accelerometer=accel)
-        # Also publish on the stream port for downstream consumers.
         # MuJoCo reports quaternions as (w,x,y,z); Imu/Quaternion stores (x,y,z,w).
         self.imu.publish(
             _imu_from_mujoco_wxyz(quat, gyro, accel, frame_id="pelvis", ts=time.time())
