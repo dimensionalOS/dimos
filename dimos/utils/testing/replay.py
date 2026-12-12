@@ -63,8 +63,7 @@ def _resolve_db_path(dataset: str) -> Path:
 
 
 def _get_store(dataset: str) -> SqliteStore:
-    db_path = _resolve_db_path(dataset)
-    key = str(db_path)
+    key = str(_resolve_db_path(dataset).absolute())
     store = _stores.get(key)
     if store is None:
         store = SqliteStore(path=key, read_only=True)

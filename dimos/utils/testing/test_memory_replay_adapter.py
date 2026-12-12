@@ -66,6 +66,13 @@ def test_replay_does_not_change_the_recording(
     try:
         name = path / "odom" if absolute else "nested/recording.db/odom"
         assert list(MemoryReplayAdapter(name).iterate_ts()) == [(1.0, 17)]
+
+        if not absolute:
+            other = tmp_path / "other"
+            with SqliteStore(path=other / "nested" / "recording.db") as store:
+                store.stream("odom", int).append(23)
+            monkeypatch.chdir(other)
+            assert MemoryReplayAdapter(name).first() == 23
     finally:
         _close_all()
 
