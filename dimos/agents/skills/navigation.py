@@ -173,7 +173,7 @@ class NavigationSkillContainer(Module):
         if success_msg:
             return success_msg
 
-        return f"No tagged location called '{query}'. No object in view matching '{query}'. No matching location found in semantic map for '{query}'."
+        return f"No matching location found in semantic map for '{query}'"
 
     def _navigate_by_tagged_location(self, query: str) -> str | None:
         robot_location = self._spatial_memory.query_tagged_location(query)
@@ -301,13 +301,19 @@ class NavigationSkillContainer(Module):
 
         return get_object_bbox_from_image(self._vl_model, self._latest_image, query)
 
-    def _navigate_using_semantic_map(self, query: str) -> str:
+    def _navigate_using_semantic_map(self, query: str) -> str | None:
         results = self._spatial_memory.query_by_text(query)
 
         if not results:
-            return f"No matching location found in semantic map for '{query}'"
+            return None
 
         best_match = results[0]
+        similarity = 1.0 - (best_match.get("distance") or 1)
+        if similarity < self._similarity_threshold:
+            logger.warning(
+                f"Match found but similarity score ({similarity:.4f}) is below threshold ({self._similarity_threshold})"
+            )
+            return None
 
         goal_pose = self._get_goal_pose_from_result(best_match)
 
@@ -344,13 +350,6 @@ class NavigationSkillContainer(Module):
         )
 
     def _get_goal_pose_from_result(self, result: dict[str, Any]) -> PoseStamped | None:
-        similarity = 1.0 - (result.get("distance") or 1)
-        if similarity < self._similarity_threshold:
-            logger.warning(
-                f"Match found but similarity score ({similarity:.4f}) is below threshold ({self._similarity_threshold})"
-            )
-            return None
-
         metadata = result.get("metadata")
         if not metadata:
             return None
