@@ -40,6 +40,7 @@ from dimos.robot.unitree.go2.dds.codec import GO2_CODECS, CdrStructCodec, FnCode
 from dimos.robot.unitree.go2.dds.msgs.LowCmd import LowCmd
 from dimos.robot.unitree.go2.dds.msgs.LowState import LowState
 from dimos.robot.unitree.go2.dds.store import STREAMS
+from dimos.types.timestamped import sec_nsec
 
 if TYPE_CHECKING:
     from dimos.memory.stream import Stream
@@ -95,8 +96,7 @@ def _dynamic_joint_state(ts: float, rows: list[tuple[str, dict[str, float]]]) ->
     from dimos.msgs.raw.control_msgs.InterfaceValue import InterfaceValue
 
     msg = DynamicJointState()
-    msg.header.stamp.sec = int(ts)
-    msg.header.stamp.nsec = int((ts - int(ts)) * 1e9)
+    msg.header.stamp.sec, msg.header.stamp.nsec = sec_nsec(ts)
     msg.joint_names = [name for name, _ in rows]
     msg.joint_names_length = len(rows)
     msg.interface_values = []

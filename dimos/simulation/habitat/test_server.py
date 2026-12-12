@@ -34,6 +34,12 @@ from dimos.simulation.habitat import server
 SERVER_PY = Path(server.__file__)
 
 
+def test_negative_header_stamp() -> None:
+    header = server.Header()
+    server._stamp(header, -0.25)
+    assert (header.stamp.sec, header.stamp.nsec) == (-1, 750_000_000)
+
+
 def test_color_image_round_trip():
     rgb = np.arange(8 * 12 * 3, dtype=np.uint8).reshape(8, 12, 3)
     out = Image.lcm_decode(server.image_msg(rgb, "rgb8", "camera_optical", 1.5))

@@ -28,7 +28,12 @@ import simplejpeg
 
 from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
 from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.types.timestamped import Timestamped, TimestampedBufferCollection, to_human_readable
+from dimos.types.timestamped import (
+    Timestamped,
+    TimestampedBufferCollection,
+    sec_nsec,
+    to_human_readable,
+)
 from dimos.utils.reactive import quality_barrier
 
 if TYPE_CHECKING:
@@ -506,13 +511,9 @@ class Image(Timestamped):
         msg.header.frame_id = frame_id or self.frame_id
 
         # Set timestamp
-        if self.ts is not None:
-            msg.header.stamp.sec = int(self.ts)
-            msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
-        else:
-            now = time.time()
-            msg.header.stamp.sec = int(now)
-            msg.header.stamp.nsec = int((now - int(now)) * 1e9)
+        msg.header.stamp.sec, msg.header.stamp.nsec = sec_nsec(
+            self.ts if self.ts is not None else time.time()
+        )
 
         # Image properties
         msg.height = self.height
@@ -598,13 +599,9 @@ class Image(Timestamped):
         msg.header.frame_id = frame_id or self.frame_id
 
         # Set timestamp
-        if self.ts is not None:
-            msg.header.stamp.sec = int(self.ts)
-            msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
-        else:
-            now = time.time()
-            msg.header.stamp.sec = int(now)
-            msg.header.stamp.nsec = int((now - int(now)) * 1e9)
+        msg.header.stamp.sec, msg.header.stamp.nsec = sec_nsec(
+            self.ts if self.ts is not None else time.time()
+        )
 
         jpeg_data = self.to_jpeg_bytes(quality=quality)
 

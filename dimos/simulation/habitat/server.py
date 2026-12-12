@@ -86,8 +86,9 @@ def warn(msg: str) -> None:
 
 def _stamp(header: Header, ts: float) -> None:
     header.seq = 0
-    header.stamp.sec = int(ts)
-    header.stamp.nsec = int((ts - int(ts)) * 1e9)
+    sec = int(ts)
+    carry, header.stamp.nsec = divmod(round((ts - sec) * 1_000_000_000), 1_000_000_000)
+    header.stamp.sec = sec + carry
 
 
 def image_msg(array: np.ndarray, encoding: str, frame_id: str, ts: float) -> bytes:

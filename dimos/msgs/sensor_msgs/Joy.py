@@ -18,17 +18,12 @@ import time
 from typing import Any, TypeAlias
 
 from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, sec_nsec
 
 # Types that can be converted to/from Joy
 JoyConvertable: TypeAlias = (
     tuple[list[float], list[int]] | dict[str, list[float] | list[int]] | LCMJoy
 )
-
-
-def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
 
 
 def _fields_of(source: Any) -> tuple[Any, ...]:
@@ -88,7 +83,7 @@ class Joy(Timestamped):
 
     def lcm_encode(self) -> bytes:
         lcm_msg = LCMJoy()
-        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)  # type: ignore[no-untyped-call]
+        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)
         lcm_msg.header.frame_id = self.frame_id
         lcm_msg.axes_length = len(self.axes)
         lcm_msg.axes = self.axes

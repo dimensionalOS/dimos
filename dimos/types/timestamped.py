@@ -59,14 +59,20 @@ def to_timestamp(ts: TimeLike) -> float:
     raise TypeError("unsupported timestamp type")
 
 
+def sec_nsec(ts: float) -> list[int]:
+    """Split signed seconds into a normalized ROS [sec, nanosec] pair."""
+    sec = int(ts)
+    # Round only the fraction to avoid losing precision at Unix epoch magnitudes.
+    carry, nsec = divmod(round((ts - sec) * 1_000_000_000), 1_000_000_000)
+    return [sec + carry, nsec]
+
+
 def to_ros_stamp(ts: TimeLike) -> ROSTime:
     """Convert TimeLike to a ROS-style timestamp dictionary."""
     if isinstance(ts, dict) and "sec" in ts and "nanosec" in ts:
         return ts
 
-    timestamp = to_timestamp(ts)
-    sec = int(timestamp)
-    nanosec = int((timestamp - sec) * 1_000_000_000)
+    sec, nanosec = sec_nsec(to_timestamp(ts))
     return ROSTime(sec=sec, nanosec=nanosec)
 
 
@@ -108,9 +114,7 @@ class Timestamped:
 
     def ros_timestamp(self) -> list[int]:
         """Convert timestamp to ROS-style list [sec, nanosec]."""
-        sec = int(self.ts)
-        nanosec = int((self.ts - sec) * 1_000_000_000)
-        return [sec, nanosec]
+        return sec_nsec(self.ts)
 
 
 T = TypeVar("T", bound=Timestamped)

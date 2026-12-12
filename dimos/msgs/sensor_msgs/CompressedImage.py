@@ -147,8 +147,7 @@ class CompressedImage(Timestamped):
         msg.header = Header()
         msg.header.seq = 0
         msg.header.frame_id = frame_id or self.frame_id
-        msg.header.stamp.sec = int(self.ts)
-        msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
+        msg.header.stamp.sec, msg.header.stamp.nsec = self.ros_timestamp()
         msg.format = self.format
         msg.data = self.data
         msg.data_length = len(self.data)

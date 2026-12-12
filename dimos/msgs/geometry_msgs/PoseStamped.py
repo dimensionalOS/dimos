@@ -26,7 +26,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion, QuaternionConvertabl
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
 from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, sec_nsec
 
 # Types that can be converted to/from Pose
 PoseConvertable: TypeAlias = (
@@ -34,11 +34,6 @@ PoseConvertable: TypeAlias = (
     | LCMPoseStamped
     | dict[str, VectorConvertable | QuaternionConvertable]
 )
-
-
-def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
 
 
 class XyzJson(TypedDict):
@@ -95,7 +90,7 @@ class PoseStamped(Pose, Timestamped):
     def lcm_encode(self) -> bytes:
         lcm_mgs = LCMPoseStamped()
         lcm_mgs.pose = self
-        [lcm_mgs.header.stamp.sec, lcm_mgs.header.stamp.nsec] = sec_nsec(self.ts)  # type: ignore[no-untyped-call]
+        [lcm_mgs.header.stamp.sec, lcm_mgs.header.stamp.nsec] = sec_nsec(self.ts)
         lcm_mgs.header.frame_id = self.frame_id
         return lcm_mgs.lcm_encode()  # type: ignore[no-any-return]
 

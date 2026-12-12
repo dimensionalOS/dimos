@@ -20,17 +20,12 @@ from typing import Any, BinaryIO, TypeAlias
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import VectorConvertable
 from dimos.msgs.raw.geometry_msgs.TwistStamped import TwistStamped as LCMTwistStamped
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, sec_nsec
 
 # Types that can be converted to/from TwistStamped
 TwistConvertable: TypeAlias = (
     tuple[VectorConvertable, VectorConvertable] | LCMTwistStamped | dict[str, VectorConvertable]
 )
-
-
-def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
 
 
 class TwistStamped(Twist, Timestamped):
@@ -63,7 +58,7 @@ class TwistStamped(Twist, Timestamped):
     def lcm_encode(self) -> bytes:
         lcm_msg = LCMTwistStamped()
         lcm_msg.twist = self
-        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)  # type: ignore[no-untyped-call]
+        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)
         lcm_msg.header.frame_id = self.frame_id
         return lcm_msg.lcm_encode()  # type: ignore[no-any-return]
 

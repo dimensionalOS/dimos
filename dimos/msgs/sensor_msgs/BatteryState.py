@@ -56,8 +56,7 @@ class BatteryState(Timestamped):
 
     def lcm_encode(self) -> bytes:
         msg = LCMBatteryState()
-        msg.header.stamp.sec = int(self.ts)
-        msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1_000_000_000)
+        msg.header.stamp.sec, msg.header.stamp.nsec = self.ros_timestamp()
         msg.header.frame_id = self.frame_id
         msg.voltage = self.voltage
         msg.current = self.current

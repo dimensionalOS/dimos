@@ -19,6 +19,7 @@ Every accepted construction form for the types whose ``__init__`` used to be a
 that the dispatch removal had to preserve.
 """
 
+from collections.abc import Callable
 import time
 
 import numpy as np
@@ -36,8 +37,11 @@ from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
 from dimos.msgs.geometry_msgs.TwistWithCovarianceStamped import TwistWithCovarianceStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.helpers import lcm_msg_type
+from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.protocol import DimosMsg
 from dimos.msgs.raw.geometry_msgs.Point import Point as LCMPoint
 from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
 from dimos.msgs.raw.geometry_msgs.PoseWithCovariance import (
@@ -51,10 +55,39 @@ from dimos.msgs.raw.geometry_msgs.TwistWithCovariance import (
 from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3 as LCMVector3
 from dimos.msgs.raw.sensor_msgs.JointState import JointState as LCMJointState
 from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
+from dimos.msgs.sensor_msgs.BatteryState import BatteryState
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 IDENTITY = (0.0, 0.0, 0.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        PoseStamped,
+        PoseWithCovarianceStamped,
+        TwistStamped,
+        TwistWithCovarianceStamped,
+        Path,
+        OccupancyGrid,
+        JointState,
+        Joy,
+        BatteryState,
+        CameraInfo,
+        Image,
+        CompressedImage,
+        PointCloud2,
+    ],
+)
+def test_negative_header_stamp(factory: Callable[..., DimosMsg]) -> None:
+    message = factory(ts=-0.25)
+    wire = lcm_msg_type(message.msg_name).lcm_decode(message.lcm_encode())
+    assert (wire.header.stamp.sec, wire.header.stamp.nsec) == (-1, 750_000_000)
 
 
 # Quaternion
