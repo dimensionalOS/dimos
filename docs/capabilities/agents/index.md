@@ -104,6 +104,7 @@ class MySkillContainer(Module):
 - Parameters must be JSON-serializable primitives (`str`, `int`, `float`, `bool`, `list`, `dict`).
 - Docstrings become the tool description the LLM sees. Write them clearly so the agent has sufficient context.
 - The function should return a `str`, or any object implementing `agent_encode()` (such as an `Image` or a `SkillResult`, `dimos/agents/skill_result.py`); other return values are converted with `str()`. The result is what the agent uses to decide what to do next.
+- If a skill cannot run, raise an exception with a short explanation, for example `raise ValueError("Start the timer first")`. The MCP server sets `isError` on the tool result. Returning the same message as a string reports success.
 
 ### Built-in Skills
 
