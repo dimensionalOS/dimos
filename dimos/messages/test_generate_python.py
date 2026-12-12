@@ -16,6 +16,7 @@
 from pathlib import Path
 
 from dimos.messages.generate_python import generate
+from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo
 
 
 def test_regenerating_keeps_unchanged_modules_and_drops_stale_ones(tmp_path: Path) -> None:
@@ -49,3 +50,13 @@ def test_a_changed_message_is_swapped_in_whole(tmp_path: Path) -> None:
     assert module.stat().st_ino != before
     assert ">q" in module.read_text()
     assert list(out.rglob("*.tmp")) == []
+
+
+def test_generated_messages_have_independent_defaults() -> None:
+    first = CameraInfo()
+    first.header.frame_id = "left"
+    first.K[0] = 480.0
+    first.D.append(0.125)
+
+    second = CameraInfo()
+    assert (second.header.frame_id, second.K[0], second.D) == ("", 0.0, [])
