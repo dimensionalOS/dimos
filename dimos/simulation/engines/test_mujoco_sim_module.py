@@ -280,6 +280,35 @@ def test_sim_steps_on_macos_without_mjpython(
         engine.disconnect()
 
 
+def test_linux_sim_only_opens_a_window_with_a_display(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    robot_xml = tmp_path / "freejoint.xml"
+    _write_freejoint_xml(robot_xml)
+    launch = MagicMock()
+    launch.return_value.__enter__.return_value.is_running.return_value = False
+    monkeypatch.setattr(viewer, "launch_passive", launch)
+    monkeypatch.setattr(sys, "platform", "linux")
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+        monkeypatch.delenv(key, raising=False)
+
+    for has_display in (False, True):
+        if has_display:
+            monkeypatch.setenv("DISPLAY", ":1")
+        engine = MujocoEngine(
+            config_path=robot_xml,
+            headless=False,
+            on_after_step=lambda engine: engine._stop_event.set(),
+        )
+        try:
+            engine._sim_loop()
+            assert launch.called is has_display
+            if not has_display:
+                assert engine.data.time == pytest.approx(0.01)
+        finally:
+            engine.disconnect()
+
+
 def test_reset_waiters_are_released_when_reset_requests_are_coalesced(tmp_path: Path) -> None:
     robot_xml = tmp_path / "freejoint.xml"
     _write_freejoint_xml(robot_xml)
