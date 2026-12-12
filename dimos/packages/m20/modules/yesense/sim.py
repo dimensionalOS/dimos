@@ -13,22 +13,19 @@
 # limitations under the License.
 """A simulated Yesense IMU: the real YesenseImu module's imu and imu_rpy streams, read from the simulated world."""
 
-from pathlib import Path
-
 from scipy.spatial.transform import Rotation
 
 from dimos.core.stream import Out
+from dimos.hardware.sensors.imu.yesense.module import YesenseImuConfig
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.packages.sim2.modules.imu.module import SimImu, SimImuConfig
 from dimos.robot.assets.model import UsdModel
 
-# The real Yesense's USD, so the twin has its frame.
-YESENSE_USD = Path(__file__).parent / "assets" / "yesense.usda"
-
 
 class YesenseImuSimConfig(SimImuConfig):
-    usd: UsdModel = UsdModel.from_file(YESENSE_USD)
+    # The real Yesense's USD, so the twin has its frame.
+    usd: UsdModel = YesenseImuConfig.model_fields["usd"].default
 
 
 class YesenseImuSim(SimImu):

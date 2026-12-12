@@ -11,9 +11,9 @@ license = "Apache-2.0"
 dependencies = [
     "dimos==0.0.17",
     "dimos-sim2",
-    "dimos-m20-airy[sim]",
-    "dimos-m20-yesense[sim]",
-    "dimos-m20-rockchip-h264[sim]",
+    "dimos-m20-airy",
+    "dimos-m20-yesense",
+    "dimos-m20-rockchip-h264",
     "mujoco>=3.3.4",
     "onnxruntime>=1.21",
 ]

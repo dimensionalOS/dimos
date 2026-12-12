@@ -25,8 +25,8 @@ import pytest
 
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.global_config import global_config
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio, PointLioConfig
-from dimos.packages.livox.modules.mid360.module import Mid360, Mid360Config
 from dimos.robot.get_all_blueprints import OptionalDependencyError, load_blueprint
 from dimos.robot.test_all_blueprints import UBUNTU_BLUEPRINTS
 

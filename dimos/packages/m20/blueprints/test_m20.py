@@ -25,6 +25,12 @@ from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autocon
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
+from dimos.hardware.sensors.camera.rockchip_h264.module import (
+    RockchipH264Cameras,
+    RockchipH264CamerasConfig,
+)
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu, YesenseImuConfig
+from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
 from dimos.mapping.dim_slam.dim_slam import DimSlam
@@ -43,19 +49,13 @@ from dimos.packages.m20.blueprints.m20 import (
     m20_nav_stack,
     m20_relocalization,
 )
-from dimos.packages.m20.modules.airy.module import Airy
 from dimos.packages.m20.modules.airy.sim import AirySim
 from dimos.packages.m20.modules.controller.module import M20Controller
 from dimos.packages.m20.modules.controller.sim_body import M20BodySim
 from dimos.packages.m20.modules.controller.sim_walker import M20Walker
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
-from dimos.packages.m20.modules.rockchip_h264.module import (
-    RockchipH264Cameras,
-    RockchipH264CamerasConfig,
-)
 from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
-from dimos.packages.m20.modules.yesense.module import YesenseImu, YesenseImuConfig
 from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
 from dimos.packages.m20.utils.constants import MAP_FRAME, NOS_SLAM_CPUS
 from dimos.packages.m20.utils.usd import M20_MOUNTS

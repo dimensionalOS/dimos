@@ -46,6 +46,9 @@ from typing import Any, Literal
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import HardwareModule, Mount
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
+from dimos.hardware.sensors.imu.yesense.module import YesenseImu
+from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.mapping.dim_slam.dim_slam import (
     BodyMaskConfig,
     DeskewConfig,
@@ -64,7 +67,6 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
-from dimos.packages.m20.modules.airy.module import Airy
 from dimos.packages.m20.modules.airy.sim import AirySim
 from dimos.packages.m20.modules.body_tf.module import M20BodyTf
 from dimos.packages.m20.modules.controller.dock_detector import M20DockDetector
@@ -73,9 +75,7 @@ from dimos.packages.m20.modules.controller.sim_body import M20BodySim
 from dimos.packages.m20.modules.controller.sim_walker import M20Walker
 from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
-from dimos.packages.m20.modules.rockchip_h264.module import RockchipH264Cameras
 from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CamerasSim
-from dimos.packages.m20.modules.yesense.module import YesenseImu
 from dimos.packages.m20.modules.yesense.sim import YesenseImuSim
 from dimos.packages.m20.utils import constants
 from dimos.packages.m20.utils.constants import (

@@ -959,9 +959,9 @@ def test_json_mode_malformed_falls_back_to_plain_text() -> None:
     "module_path,class_name,executable",
     [
         (
-            "dimos.packages.livox.modules.mid360.module",
+            "dimos.hardware.sensors.lidar.livox.module",
             "Mid360",
-            "dimos/packages/livox/modules/mid360/rust/result/bin/mid360_native",
+            "dimos/hardware/sensors/lidar/livox/rust/result/bin/mid360_native",
         ),
         (
             "dimos.hardware.sensors.lidar.pointlio.module",
@@ -969,9 +969,9 @@ def test_json_mode_malformed_falls_back_to_plain_text() -> None:
             "dimos/hardware/sensors/lidar/pointlio/rust/result/bin/pointlio_native",
         ),
         (
-            "dimos.packages.livox.modules.mid360.virtual.module",
+            "dimos.hardware.sensors.lidar.virtual_mid360.module",
             "VirtualMid360",
-            "dimos/packages/livox/modules/mid360/virtual/result/bin/virtual_mid360",
+            "dimos/hardware/sensors/lidar/virtual_mid360/result/bin/virtual_mid360",
         ),
         (
             "dimos.mapping.ray_tracing.module",

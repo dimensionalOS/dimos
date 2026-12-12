@@ -454,7 +454,6 @@ tests = [
     # The M20's and the simulator's own distributions, their blueprints found through their entry points.
     "dimos-m20",
     "dimos-sim2",
-    "dimos-livox",
     "dimos-cdrgen==0.1.0",
     "build>=1.2.2",
     # Test runner
@@ -620,8 +619,6 @@ members = [
     "dimos/packages/m20/modules/airy",
     "dimos/packages/m20/modules/yesense",
     "dimos/packages/m20/modules/rockchip_h264",
-    "dimos/packages/livox",
-    "dimos/packages/livox/modules/*",
     "dimos/packages/sim2",
     "dimos/packages/sim2/messages",
     "dimos/packages/sim2/protocols",
@@ -632,8 +629,6 @@ members = [
 [tool.uv.sources]
 # Workspace members name no sources of their own (uv reads one nested in another package as standalone), so every one is here, dimos too.
 dimos = { workspace = true }
-dimos-livox = { workspace = true }
-dimos-livox-mid360 = { workspace = true }
 dimos-m20-airy = { workspace = true }
 dimos-m20-rockchip-h264 = { workspace = true }
 dimos-m20-yesense = { workspace = true }
@@ -647,6 +642,7 @@ dimos-sim2-camera = { workspace = true }
 dimos-sim2-dimsim = { workspace = true }
 dimos-sim2-imu = { workspace = true }
 dimos-sim2-l1 = { workspace = true }
+dimos-sim2-livox = { workspace = true }
 dimos-sim2-mujoco = { workspace = true }
 dimos-sim2-odom-tf = { workspace = true }
 dimos-sim2-sim-slam = { workspace = true }

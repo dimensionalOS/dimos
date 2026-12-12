@@ -17,7 +17,6 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from fractions import Fraction
 import math
-from pathlib import Path
 from typing import Any
 
 import av
@@ -26,24 +25,21 @@ from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.core.stream import Out
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.packages.m20.modules.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.packages.sim2.modules.view_sensor.module import ViewSensor
 from dimos.packages.sim2.modules.view_sensor.renders import RenderQuality
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount
 from dimos.packages.sim2.protocols.sim import SimSensorConfig
 from dimos.robot.assets.model import UsdModel
 
-# The real camera pair's USD, so the twin has its frames.
-CAMERAS_USD = Path(__file__).parent / "assets" / "rockchip_h264_cameras.usda"
-
-
 _REAL = RockchipH264CamerasConfig.model_fields
 
 
 class RockchipH264CamerasSimConfig(SimSensorConfig):
-    usd: UsdModel = Field(default_factory=lambda: UsdModel.from_file(CAMERAS_USD))
+    # The real camera pair's USD, so the twin has its frames.
+    usd: UsdModel = Field(default_factory=lambda: _REAL["usd"].default)
     # Each camera's optical frame (z forward, x right, y down), which its stream and camera_info are in.
     tf_frames_local: dict[str, str] = {
         "front_optical": "rockchip_h264_cameras/cameras_link/front_optical",

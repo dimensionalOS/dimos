@@ -18,10 +18,10 @@ from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.global_config import global_config
+from dimos.hardware.sensors.lidar.livox.module import Mid360
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio, PointLioConfig
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.voxels.module import VoxelGridMapper
-from dimos.packages.livox.modules.mid360.module import Mid360
 from dimos.visualization.vis_module import vis_module
 
 voxel_size = 0.05

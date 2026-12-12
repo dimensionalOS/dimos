@@ -19,6 +19,7 @@ dependencies = [
     "dimos-sim2-body",
     "dimos-sim2-camera",
     "dimos-sim2-imu",
+    "dimos-sim2-livox",
     "dimos-sim2-l1",
     "dimos-sim2-odom-tf",
     "dimos-sim2-sim-slam",

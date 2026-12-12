@@ -26,10 +26,10 @@ M20_USD = "dimos/packages/m20/assets/m20.usda"
 needs_m20_meshes = pytest.mark.self_hosted
 HARDWARE_USDS = [
     pytest.param(M20_USD, marks=needs_m20_meshes),
-    "dimos/packages/m20/modules/airy/assets/airy.usda",
-    "dimos/packages/m20/modules/yesense/assets/yesense.usda",
-    "dimos/packages/m20/modules/rockchip_h264/assets/rockchip_h264_cameras.usda",
-    "dimos/packages/livox/modules/mid360/assets/mid360.usda",
+    "dimos/hardware/sensors/lidar/robosense/assets/airy.usda",
+    "dimos/hardware/sensors/imu/yesense/assets/yesense.usda",
+    "dimos/hardware/sensors/camera/rockchip_h264/assets/rockchip_h264_cameras.usda",
+    "dimos/packages/sim2/modules/livox/assets/mid360.usda",
 ]
 
 
@@ -61,8 +61,8 @@ def test_no_m20_mount_is_a_mujoco_site() -> None:
 @pytest.mark.parametrize(
     "usd",
     [
-        "dimos/packages/m20/modules/airy/assets/airy.usda",
-        "dimos/packages/livox/modules/mid360/assets/mid360.usda",
+        "dimos/hardware/sensors/lidar/robosense/assets/airy.usda",
+        "dimos/packages/sim2/modules/livox/assets/mid360.usda",
     ],
 )
 def test_a_lidar_s_frame_carries_no_geometry(usd: str) -> None:

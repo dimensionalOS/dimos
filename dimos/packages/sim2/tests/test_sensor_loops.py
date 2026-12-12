@@ -124,7 +124,7 @@ def _run(
 
 @pytest.fixture
 def livox() -> Iterator[Any]:
-    from dimos.packages.livox.modules.mid360.sim import LivoxSim
+    from dimos.packages.sim2.modules.livox.module import LivoxSim
 
     sensor = LivoxSim(instance_name="left/livox", **ANY_STAMP)
     yield sensor
@@ -136,7 +136,7 @@ def livox() -> Iterator[Any]:
 def test_a_livox_cloud_cast_slower_than_its_stamp_tolerance_is_dropped_and_warned_once(
     stamp_tolerance: float, sent: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dimos.packages.livox.modules.mid360.sim import LivoxSim
+    from dimos.packages.sim2.modules.livox.module import LivoxSim
     from dimos.packages.sim2.protocols import sim as sim_protocol
 
     livox = LivoxSim(instance_name="left/livox", stamp_tolerance=stamp_tolerance)
@@ -372,7 +372,7 @@ def test_a_livox_opens_one_view_for_its_lidar_and_imu_and_reads_both_at_their_ra
 def test_a_livox_in_its_housing_sees_past_it_and_its_lidar_and_imu_share_one_real_view(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from dimos.packages.livox.modules.mid360.sim import LivoxSim
+    from dimos.packages.sim2.modules.livox.module import LivoxSim
 
     livox = LivoxSim(instance_name=f"{LIDAR_MOUNT}/livox", attached_to="lidar", **ANY_STAMP)
     opened: list[Any] = []

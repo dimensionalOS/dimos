@@ -306,7 +306,7 @@ A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_co
 
 ### Livox Mid-360 Module
 
-The Livox Mid-360 LiDAR driver is a complete example at [`dimos/packages/livox/modules/mid360/module.py`](/dimos/packages/livox/modules/mid360/module.py), wrapping a Rust binary:
+The Livox Mid-360 LiDAR driver is a complete example at [`dimos/hardware/sensors/lidar/livox/module.py`](/dimos/hardware/sensors/lidar/livox/module.py), wrapping a Rust binary:
 
 ```python skip
 from dimos.core.stream import Out
@@ -316,7 +316,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.spec import perception
 
 class Mid360Config(NativeModuleConfig):
-    source_dir: str | None = "dimos/packages/livox/modules/mid360/rust"
+    source_dir: str | None = "dimos/hardware/sensors/lidar/livox/rust"
     executable: str = "result/bin/mid360_native"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
@@ -336,7 +336,7 @@ class Mid360(NativeModule, perception.Lidar, perception.IMU):
 Usage:
 
 ```python skip
-from dimos.packages.livox.modules.mid360.module import Mid360
+from dimos.hardware.sensors.lidar.livox.module import Mid360
 
 autoconnect(
     Mid360.blueprint(host_ip="192.168.1.5"),

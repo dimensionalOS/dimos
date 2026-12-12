@@ -20,11 +20,11 @@ import math
 import numpy as np
 
 from dimos.core.coordination.blueprints import Blueprint
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
+from dimos.hardware.sensors.lidar.robosense.module import Airy, AiryConfig
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.packages.m20.blueprints.m20 import m20
-from dimos.packages.m20.modules.airy.module import Airy, AiryConfig
-from dimos.packages.m20.modules.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.packages.m20.utils.constants import (
     FRONT_LIDAR_RPY,
     FRONT_LIDAR_XYZ_M,

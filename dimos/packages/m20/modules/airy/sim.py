@@ -13,21 +13,19 @@
 # limitations under the License.
 """A simulated RoboSense Airy: the real Airy module's lidar and imu streams, cast and read from the simulated world."""
 
-from pathlib import Path
 from typing import ClassVar
 
-from dimos.packages.livox.modules.mid360.sim import LivoxSim, LivoxSimConfig
-from dimos.packages.m20.modules.airy.pattern import POINT_RATE
-from dimos.packages.m20.modules.airy.sim_lidar import sim_airy
+from dimos.hardware.sensors.lidar.robosense.module import AiryConfig
+from dimos.packages.sim2.modules.livox.module import LivoxSim, LivoxSimConfig
 from dimos.robot.assets.model import UsdModel
+from dimos.simulation.sensors.airy.lidar import sim_airy
+from dimos.simulation.sensors.airy.pattern import POINT_RATE
 from dimos.simulation.sensors.lidar import Raycaster, SimLidar
-
-# The real Airy's USD, so the twin has its frames and housing.
-AIRY_USD = Path(__file__).parent / "assets" / "airy.usda"
 
 
 class AirySimConfig(LivoxSimConfig):
-    usd: UsdModel = UsdModel.from_file(AIRY_USD)
+    # The real Airy's USD, so the twin has its frames and housing.
+    usd: UsdModel = AiryConfig.model_fields["usd"].default
 
 
 class AirySim(LivoxSim):

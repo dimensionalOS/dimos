@@ -16,7 +16,7 @@
 from pathlib import Path
 
 from dimos.hardware.hardware_module import Mount, Mounts, hardware_frame_ids
-from dimos.packages.m20.modules.airy.module import AiryConfig
+from dimos.hardware.sensors.lidar.robosense.module import AiryConfig
 from dimos.robot.assets.model import UsdModel
 
 M20_USD_PATH = Path(__file__).parents[1] / "assets" / "m20.usda"
