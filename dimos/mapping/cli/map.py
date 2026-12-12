@@ -141,7 +141,7 @@ def _accumulate(
                 if tf is None:
                     continue
             if graph is not None:
-                if obs.pose_tuple is None:
+                if tf is None and obs.pose_tuple is None:
                     continue
                 correction = graph.correction_at(obs.ts)
                 tf = correction if tf is None else correction + tf
@@ -161,15 +161,13 @@ def _accumulate(
 def _world_frames(
     obs_iter: Iterable[Observation[PointCloud2]],
     register: Callable[[Observation[Any]], Transform | None] | None,
-) -> Iterator[tuple[PointCloud2, Any]]:
-    """Each frame lifted into the world frame and stamped with its observation time, with its pose."""
+) -> Iterator[Observation[PointCloud2]]:
+    """Supply PGO with world-frame points and the pose that placed them there."""
     for obs in obs_iter:
-        tf = register(obs) if register is not None else None
-        if register is not None and tf is None:
-            continue
-        cloud = obs.data if tf is None else obs.data.transform(tf)
-        cloud.ts = obs.ts
-        yield cloud, obs.pose
+        if register is None:
+            yield obs
+        elif (tf := register(obs)) is not None:
+            yield obs.derive(data=obs.data.transform(tf), pose=tf)
 
 
 def _denoise(cloud: PointCloud2 | None) -> PointCloud2 | None:
@@ -587,7 +585,17 @@ def main(
         with progress(total, "pgo pass 1 (optimizing)") as bar:
             # keyframe like the live mapper, so a premap and a live run are one kind of graph
             live = cast("PGOKwargs", LIVE_PGO.model_dump())
-            graph = lidar.tap(bar).transform(PGO(**live)).last().data
+            for snapshot in PGO(**live)(_world_frames(lidar.tap(bar), register)):
+                graph = snapshot.data
+        if graph is None:
+            hint = (
+                "Check TF coverage at the scan timestamps and --tf-tolerance."
+                if register is not None
+                else "If the recording has odometry, use dimos map pose-fill first."
+            )
+            raise typer.BadParameter(
+                f"PGO needs nonempty scans with usable poses. {hint}", param_hint="--pgo"
+            )
 
         pgo_path = [
             (kf.optimized.translation.x, kf.optimized.translation.y, kf.optimized.translation.z)
@@ -737,8 +745,9 @@ def main(
         world_map = PGOMap(voxel_size=voxel)
         with progress(total, "pgo graph (keyframes)") as bar:
             lidar_frames = lidar.tap(bar) if lidar is not None else ()
-            for cloud, pose in _world_frames(lidar_frames, register):
-                world_map.add(cloud, pose)
+            for obs in _world_frames(lidar_frames, register):
+                obs.data.ts = obs.ts
+                world_map.add(obs.data, obs.pose)
         premap = world_map.joint_premap()
         world_map.dispose()
         if premap is None:
