@@ -175,7 +175,7 @@ def test_pose_with_covariance_stamped_inheritance() -> None:
 
 def test_pose_with_covariance_stamped_sec_nsec() -> None:
     """Test the sec_nsec helper function."""
-    from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import sec_nsec
+    from dimos.types.timestamped import sec_nsec
 
     # Test integer seconds
     s, ns = sec_nsec(1234567890.0)

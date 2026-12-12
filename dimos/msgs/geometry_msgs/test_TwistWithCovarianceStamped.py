@@ -204,7 +204,7 @@ def test_twist_with_covariance_stamped_is_zero() -> None:
 
 def test_twist_with_covariance_stamped_sec_nsec() -> None:
     """Test the sec_nsec helper function."""
-    from dimos.msgs.geometry_msgs.TwistWithCovarianceStamped import sec_nsec
+    from dimos.types.timestamped import sec_nsec
 
     # Test integer seconds
     s, ns = sec_nsec(1234567890.0)
