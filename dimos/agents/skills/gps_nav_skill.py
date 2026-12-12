@@ -65,6 +65,9 @@ class GpsNavSkillContainer(Module):
             # then travel to {"lat": 37.7915, "lon": -122.4276}
         """
 
+        if not points:
+            raise ValueError("Expected at least one GPS travel point.")
+
         new_points = [self._convert_point(x) for x in points]
 
         if not all(new_points):
