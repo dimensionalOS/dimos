@@ -166,6 +166,27 @@ def test_add() -> None:
 
 
 @pytest.mark.parametrize(
+    ("model", "coeffs"),
+    [
+        ("equidistant", [0.0] * 4),
+        ("equidistant", []),
+        ("fisheye", [0.1, 0.0, 0.0, 0.0]),
+        ("kannala_brandt", [0.1, 0.0, 0.0, 0.0]),
+    ],
+)
+def test_fisheye_projection(model: str, coeffs: list[float]) -> None:
+    info = CameraInfo(height=480, width=640, distortion_model=model, D=coeffs, K=K)
+    points = np.array([[1.0, 0.0, 1.0], [1.0, 0.0, 0.01]])
+    theta = np.arctan2(points[:, 0], points[:, 2])
+    radius = theta * (1 + (coeffs[0] if coeffs else 0.0) * theta**2)
+
+    pixels = Detection3DPC.project_pixels(points, info)
+
+    np.testing.assert_allclose(pixels[:, 0], 320.0 + 100.0 * radius)
+    np.testing.assert_allclose(pixels[:, 1], 240.0)
+
+
+@pytest.mark.parametrize(
     "D", [[0.0] * 5, [-0.1, 0.05, 0.001, -0.002, 0.01]], ids=["undistorted", "radtan"]
 )
 def test_project_pixels(D: list[float]) -> None:

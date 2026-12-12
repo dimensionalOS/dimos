@@ -31,6 +31,7 @@ from dimos.perception.detection.type.detection3d.pointcloud_filters import (
     raycast,
     statistical,
 )
+from dimos.perception.fiducial.marker_pose import is_fisheye_model
 
 if TYPE_CHECKING:
     from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo
@@ -251,7 +252,7 @@ class Detection3DPC(Detection3D):
 
         Applies the recorded distortion (equidistant fisheye or the radtan
         family) so cloud pixels land where the image's pixels actually are;
-        an undistorted calibration falls through to the pinhole projection.
+        a fisheye still projects by angle with zero distortion coefficients.
         Points beyond the model's monotonic radius get out-of-image pixels.
         """
         fx, fy = camera_info.K[0], camera_info.K[4]
@@ -260,12 +261,12 @@ class Detection3DPC(Detection3D):
             camera_info.D if camera_info.D is not None else (), dtype=np.float64
         )
         xy = points_camera[:, :2] / points_camera[:, 2:3]
-        if coefficients.size == 0 or not np.any(coefficients):
+        fisheye = is_fisheye_model(camera_info.distortion_model)
+        if not fisheye and not np.any(coefficients):
             return np.column_stack((xy[:, 0] * fx + cx, xy[:, 1] * fy + cy))
 
         import cv2
 
-        fisheye = camera_info.distortion_model == "equidistant"
         # The polynomial is calibrated only out to the image corner; beyond
         # it the projection extrapolates or folds back into the image, so
         # points past the corner's angle (or past the first fold) are
@@ -280,7 +281,8 @@ class Detection3DPC(Detection3D):
             dtype=np.float64,
         )
         corner_limit = float(np.hypot((corners[:, 0] - cx) / fx, (corners[:, 1] - cy) / fy).max())
-        theta = np.linspace(0.0, np.pi / 2 * 0.99, 2048)
+        # The fisheye polynomial is finite up to a right angle. Radial models use tan(theta).
+        theta = np.linspace(0.0, np.pi / 2 * (1.0 if fisheye else 0.99), 2048)
         if fisheye:
             k = np.zeros(4)
             k[: min(4, coefficients.size)] = coefficients[:4]
@@ -307,7 +309,7 @@ class Detection3DPC(Detection3D):
             zero = np.zeros(3)
             if fisheye:
                 projected, _ = cv2.fisheye.projectPoints(
-                    pts.reshape(-1, 1, 3), zero, zero, camera_matrix, coefficients[:4]
+                    pts.reshape(-1, 1, 3), zero, zero, camera_matrix, k
                 )
             else:
                 projected, _ = cv2.projectPoints(pts, zero, zero, camera_matrix, coefficients)
