@@ -67,9 +67,6 @@ class MemlockConfiguratorLinux(SystemConfigurator):
     # Shared memory stays off under a finite limit, so a declined fix costs throughput, not correctness.
     critical = False
 
-    def __init__(self) -> None:
-        self.soft, self.hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
-
     @property
     def _prlimit_cmd(self) -> list[str]:
         return ["prlimit", f"--pid={os.getpid()}", "--memlock=unlimited:unlimited"]
@@ -92,9 +89,7 @@ class MemlockConfiguratorLinux(SystemConfigurator):
 
     def check(self) -> bool:
         if can_lock_shared_memory():
-            self.soft, self.hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
             return True
-        self.soft, self.hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
         # The drop-in is written but pam_limits only reads it at login, so this
         # session is stuck low. Asking again every run would never help -- say
         # what actually clears it instead.
@@ -104,7 +99,7 @@ class MemlockConfiguratorLinux(SystemConfigurator):
                 "limit; log out and back in to pick it up. Zenoh runs without shared "
                 "memory until then.",
                 LIMITS_FILE,
-                self.soft,
+                resource.getrlimit(resource.RLIMIT_MEMLOCK)[0],
             )
             return True
         return False
@@ -112,8 +107,9 @@ class MemlockConfiguratorLinux(SystemConfigurator):
     def explanation(self) -> str | None:
         if self.check():
             return None
+        soft = resource.getrlimit(resource.RLIMIT_MEMLOCK)[0]
         return (
-            f"Zenoh shared memory: locked-memory limit is {self.soft} bytes; zenoh locks "
+            f"Zenoh shared memory: locked-memory limit is {soft} bytes; zenoh locks "
             "every same-host peer's segments, so it needs unlimited. Zenoh runs without "
             "shared memory (slower same-host transport) until then.\n"
             f"- This run: sudo {' '.join(self._prlimit_cmd)}\n"
@@ -125,7 +121,6 @@ class MemlockConfiguratorLinux(SystemConfigurator):
         # Raise the running process first: children inherit it, and unlike the
         # limits.d file this takes effect without logging out.
         prompt.sudo_run(*self._prlimit_cmd, check=True, text=True, capture_output=True)
-        self.soft, self.hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
         logger.info("Raised RLIMIT_MEMLOCK to unlimited for this run")
         self._persist()
 
