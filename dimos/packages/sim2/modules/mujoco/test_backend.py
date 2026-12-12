@@ -37,7 +37,7 @@ from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig,
 from dimos.packages.sim2.environments.logistics.module import LOGISTICS
 from dimos.packages.sim2.modules.mujoco import module as mujoco_sim
 from dimos.packages.sim2.modules.mujoco.backend import MujocoBackend
-from dimos.packages.sim2.modules.mujoco.module import MujocoSim, _LatestPublisher
+from dimos.packages.sim2.modules.mujoco.module import MujocoSim, MujocoSimConfig, _LatestPublisher
 from dimos.packages.sim2.modules.view_sensor.world import compile_world
 from dimos.packages.sim2.protocols import sim as sim_protocol
 from dimos.packages.sim2.protocols.scene import TOY, layer_file, scene_usd, usd_layer
@@ -62,6 +62,7 @@ from dimos.utils.usd_utils.layers import usd_under_namespace
 SCENE = Path(__file__).parents[1] / "view_sensor" / "assets" / "scene.usda"
 # The toy's base sits here in its own USD, so a spot for it is offset by this much.
 TOY_BASE = (9.0, 9.0, 9.0)
+RESEND_TOLERANCE = MujocoSimConfig.model_fields["resend_tolerance"].default
 
 
 def _spot(x: float, y: float, z: float) -> tuple[float, float, float]:
@@ -142,8 +143,12 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     mount = 2.0
     composed = _composed(_scene(dog=(0.0, 0.0, mount)), {"dog": robot_model})
     with pytest.raises(ValueError, match="duplicate simulated robot ids"):
-        MujocoBackend(composed, [SimulatedRobot("dog", robot_model)] * 2)
-    backend = MujocoBackend(composed, [SimulatedRobot("dog", robot_model)])
+        MujocoBackend(
+            composed, [SimulatedRobot("dog", robot_model)] * 2, resend_tolerance=RESEND_TOLERANCE
+        )
+    backend = MujocoBackend(
+        composed, [SimulatedRobot("dog", robot_model)], resend_tolerance=RESEND_TOLERANCE
+    )
     assert backend.usd == composed.usd
     # Its mount is a plain prim, so its base is the body the world frees, where the mount puts it.
     base = backend.model.body("dog/base")
@@ -285,7 +290,11 @@ def test_a_held_robot_stands_still_on_a_running_clock_until_commanded_then_moves
     world: UsdModel, robot_model: UsdModel
 ) -> None:
     """A policy commands on fresh readings, which tick on wall time, so a held world keeps its clock running."""
-    backend = MujocoBackend(world, [SimulatedRobot("dog", robot_model, held_until_commanded=True)])
+    backend = MujocoBackend(
+        world,
+        [SimulatedRobot("dog", robot_model, held_until_commanded=True)],
+        resend_tolerance=RESEND_TOLERANCE,
+    )
     published = _Collect()
 
     async def hold_then_drive() -> tuple[float, float, float]:
@@ -313,7 +322,11 @@ def test_a_held_robot_stands_still_on_a_running_clock_until_commanded_then_moves
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
-    backend = MujocoBackend(world, [SimulatedRobot("dog", robot_model, odom_frame="world")])
+    backend = MujocoBackend(
+        world,
+        [SimulatedRobot("dog", robot_model, odom_frame="world")],
+        resend_tolerance=RESEND_TOLERANCE,
+    )
     seen = _Collect()
     seen.offer(backend.frame())
     dog = _seen(seen.world, "dog")
@@ -380,7 +393,9 @@ def _with_a_driven_neck(usd: str, kp: float, kd: float, target: float) -> str:
 def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel) -> None:
     driven = UsdModel.from_layer(_with_a_driven_neck(robot_model.usd, 0.01, 0.001, 0.2))
     composed = _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": driven})
-    backend = MujocoBackend(composed, [SimulatedRobot("dog", driven)])
+    backend = MujocoBackend(
+        composed, [SimulatedRobot("dog", driven)], resend_tolerance=RESEND_TOLERANCE
+    )
     assert backend.data.qpos[backend.model.joint("dog/neck").qposadr[0]] == pytest.approx(0.2)
     published = _Collect()
 

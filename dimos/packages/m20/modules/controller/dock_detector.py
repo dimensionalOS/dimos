@@ -69,8 +69,9 @@ class M20DockDetectorConfig(NativeModuleConfig):
     def to_config_dict(self) -> dict[str, Any]:
         config = super().to_config_dict()
         # JSON arrays, as the rust [f64; 3] reads them
-        for key in ("mount_xyz", "mount_rpy", "rear_mount_xyz", "rear_mount_rpy"):
-            config[key] = list(getattr(self, key))
+        config["mount_xyz"], config["mount_rpy"] = list(self.mount_xyz), list(self.mount_rpy)
+        config["rear_mount_xyz"] = list(self.rear_mount_xyz)
+        config["rear_mount_rpy"] = list(self.rear_mount_rpy)
         return config
 
 

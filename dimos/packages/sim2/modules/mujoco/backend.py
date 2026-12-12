@@ -59,7 +59,8 @@ class MujocoBackend:
         simulated: Iterable[SimulatedRobot] = (),
         speed: float = 1.0,
         max_burst_seconds: float = 0.01,
-        resend_tolerance: float = 1e-6,
+        *,
+        resend_tolerance: float,
     ) -> None:
         simulated = list(simulated)
         self._speed = speed
@@ -278,7 +279,8 @@ class MujocoBackend:
             # A body is sent when it moved or its velocity changed, so the last one sent of a body that stopped is still.
             state = np.concatenate([pose, velocity])
             sent = self._sent.get(name)
-            if sent is None or not _close(sent, state, self._resend_tolerance):
+            # Not np.allclose: its overhead, per entity every step, was a sixth of the physics loop.
+            if sent is None or np.abs(sent - state).max() > self._resend_tolerance:
                 world.body_state(name, pose.tolist(), velocity.tolist(), acceleration.tolist())
                 self._sent[name] = state
             joints, joint_names = self._joints[name]
@@ -291,7 +293,7 @@ class MujocoBackend:
                     ]
                 )
                 sent_rows = self._sent_joints.get(name)
-                if sent_rows is None or not _close(sent_rows, rows, self._resend_tolerance):
+                if sent_rows is None or np.abs(sent_rows - rows).max() > self._resend_tolerance:
                     for joint_name, (q, dq, effort) in zip(joint_names, rows, strict=True):
                         world.joint(f"{name}/{joint_name}", q, dq, effort)
                     self._sent_joints[name] = rows
@@ -344,11 +346,6 @@ def _motion(model: mujoco.MjModel, data: mujoco.MjData, body: int) -> tuple[np.n
         np.concatenate([velocity[3:], velocity[:3]]),
         np.concatenate([acceleration[3:] + model.opt.gravity, acceleration[:3]]),
     )
-
-
-def _close(a: np.ndarray, b: np.ndarray, tolerance: float) -> bool:
-    # Not np.allclose: its overhead, per entity every step, was a sixth of the physics loop.
-    return a.shape == b.shape and bool((np.abs(a - b) <= tolerance).all())
 
 
 def _actuator_kind(model: mujoco.MjModel, actuator: int) -> str:
