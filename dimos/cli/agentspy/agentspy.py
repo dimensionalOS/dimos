@@ -196,6 +196,8 @@ class AgentSpyApp(App):  # type: ignore[type-arg]
 
     def on_new_message(self, entry: MessageEntry) -> None:
         """Handle new messages."""
+        from rich.text import Text
+
         if self.message_log:
             msg = entry.message
             msg_type, style = get_message_type_and_style(msg)
@@ -204,9 +206,13 @@ class AgentSpyApp(App):  # type: ignore[type-arg]
             # Format the message for the log
             timestamp = format_timestamp(entry.timestamp)
             self.message_log.write(
-                f"[dim white]{timestamp}[/dim white] | "
-                f"[bold {style}]{msg_type}[/bold {style}] | "
-                f"[{style}]{content}[/{style}]"
+                Text.assemble(
+                    (timestamp, "dim white"),
+                    " | ",
+                    (msg_type, f"bold {style}"),
+                    " | ",
+                    (content, style),
+                )
             )
 
     def refresh_display(self) -> None:

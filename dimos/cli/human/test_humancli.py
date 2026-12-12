@@ -70,12 +70,12 @@ async def test_block_content_messages_render(transports: dict[str, FakeTransport
         loop = asyncio.get_running_loop()
 
         messages = [
-            HumanMessage(content="go to the kitchen"),
+            HumanMessage(content="go to the kitchen [east]"),
             AIMessage(
                 content=RESPONSES_CONTENT, tool_calls=[{"name": "move_to", "args": {}, "id": "c1"}]
             ),
-            ToolMessage(content=[{"type": "text", "text": "arrived"}], tool_call_id="c1"),
-            AIMessage(content=[{"type": "text", "text": "Done."}]),
+            ToolMessage(content=[{"type": "text", "text": "arrived [east]"}], tool_call_id="c1"),
+            AIMessage(content=[{"type": "text", "text": "Done.\nLocation [kitchen]"}]),
             # A tool's image artefact: a user turn for the model, a tool line here.
             HumanMessage(
                 content=[
@@ -92,11 +92,12 @@ async def test_block_content_messages_render(transports: dict[str, FakeTransport
 
         assert app.chat_log is not None
         text = "\n".join(strip.text for strip in app.chat_log.lines)
-        assert "go to the kitchen" in text
+        assert "go to the kitchen [east]" in text
         assert "On my way." in text
         assert "▶ move_to({})" in text
-        assert "↳ arrived" in text
+        assert "↳ arrived [east]" in text
         assert "Done." in text
+        assert "Location [kitchen]" in text
         assert "tool │ ↳ This is the artefact for the 'observe' tool." in text
         assert "human │ This is the artefact" not in text
         assert "could not render" not in text
