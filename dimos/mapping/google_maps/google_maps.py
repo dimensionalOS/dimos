@@ -12,9 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from importlib import import_module
 import os
-
-import googlemaps  # type: ignore[import-untyped]
 
 from dimos.mapping.google_maps.models import (
     Coordinates,
@@ -31,14 +30,13 @@ logger = setup_logger()
 
 
 class GoogleMaps:
-    _client: googlemaps.Client
     _max_nearby_places: int
 
     def __init__(self, api_key: str | None = None) -> None:
         api_key = api_key or os.environ.get("GOOGLE_MAPS_API_KEY")
         if not api_key:
             raise ValueError("GOOGLE_MAPS_API_KEY environment variable not set")
-        self._client = googlemaps.Client(key=api_key)
+        self._client = import_module("googlemaps").Client(key=api_key)
         self._max_nearby_places = 6
 
     def get_position(self, query: str, current_location: LatLon | None = None) -> Position | None:

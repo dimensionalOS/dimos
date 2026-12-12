@@ -12,8 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import runpy
+import sys
 
+import pytest
+
+from dimos.mapping.google_maps import google_maps
 from dimos.mapping.models import LatLon
+
+
+def test_missing_key_does_not_require_googlemaps(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
+    monkeypatch.setitem(sys.modules, "googlemaps", None)
+    client = runpy.run_path(google_maps.__file__)["GoogleMaps"]
+    with pytest.raises(ValueError, match="GOOGLE_MAPS_API_KEY"):
+        client()
 
 
 def test_get_position(maps_client, maps_fixture) -> None:
