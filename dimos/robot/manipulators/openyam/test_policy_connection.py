@@ -58,10 +58,17 @@ from dimos.teleop.webxr.controller_types import Buttons
 from dimos.utils.testing.waiting import wait_until
 
 
+def _tcp(q):
+    """A recognisable stand-in for the arm's forward kinematics."""
+    return (q[0], q[1], q[2], 1.0, 0.0, 0.0, 0.0)
+
+
 @pytest.fixture
-def connection(mocker):
-    module = OpenYamConnection(can_port="fake", deadman_timeout_s=0.2)
+def connection(mocker, request):
+    # 0.2 s keeps the write window open past a reference; the deployed default is 0.1 s.
+    module = OpenYamConnection(can_port="fake", deadman_timeout_s=getattr(request, "param", 0.2))
     module._bounds = ((-2.0, 2.0),) * 6
+    module._tcp_pose = _tcp
     module._sample = ArmSample(time.monotonic(), (0.0,) * 6, (0.0,) * 6)
     module._arm = mocker.Mock(spec=OpenYamPolicyArm)
     module._tracker = mocker.Mock(spec=PolicyTracker)
@@ -133,7 +140,16 @@ def test_priority_and_fallback(mocker, connection, priority, preferred):
         now = connection._joint_goal.deadline
         assert now < connection._ee_goal.deadline
     connection._select_policy_locked(now)
-    assert isinstance(connection._selected, JointGoal if priority == "ee" else PoseGoal)
+    # Either way the actor keeps an EE goal: the other stream's pose, or the
+    # joint reference that outlived the EE stream, as the pose it holds.
+    assert isinstance(connection._selected, PoseGoal)
+    if priority == "ee":
+        held = connection._joint_goal
+        assert connection._selected.target == _tcp(held.target)
+        assert connection._selected.issued_at == held.issued_at
+        assert connection._selected.deadline == held.deadline
+    else:
+        assert connection._selected.target == connection._ee_goal.target
     assert connection._selected.session != joint.session
     assert connection._selected.history_session == joint.history_session
 
@@ -278,7 +294,11 @@ def test_mode_changes_keep_actor_history(connection, stepped_policy):
     connection._on_ee_pose(_pose(ts=clock.wall))
     step()
     clock.mono = connection._selected.deadline
-    connection.write(_joints())
+    connection.write(_joints())  # The hold that outlives the EE stream stays an EE goal.
+    step()
+    clock.wall += 0.02
+    clock.mono += 0.02
+    connection.write(_joints(0.2))  # A joint reference that moves is a joint goal.
     step()
     clock.wall += 0.02
     clock.mono += 0.02
@@ -289,7 +309,9 @@ def test_mode_changes_keep_actor_history(connection, stepped_policy):
     clock.mono += 0.02
     connection._on_ee_pose(_pose(ts=clock.wall))
     step()
-    _assert_history(inputs, [2, 0, 2, 0, 1], [1, 2, 3, 4, 5], [0.125, 0.01, 0.02, 0.03, 0.04])
+    _assert_history(
+        inputs, [2, 0, 0, 2, 0, 1], [1, 2, 3, 4, 5, 6], [0.125, 0.01, 0.02, 0.03, 0.04, 0.05]
+    )
 
 
 @pytest.mark.parametrize("resume", ["joint", "ee"])
@@ -340,6 +362,282 @@ def test_policy_revocation_resets_actor_history(connection, stepped_policy, stop
     _assert_history(inputs, [2, 2, 2], [1, 2, 1], [0.125, 0.01, 0.125])
 
 
+def _run(connection, stepped_policy, ticks, *, hold=0.1, ee=False):
+    """Advance 10 ms a tick: feedback, the coordinator's joint reference, one inference."""
+    clock, _, step = stepped_policy
+    for _ in range(ticks):
+        clock.wall += 0.01
+        clock.mono += 0.01
+        connection._select_policy_locked(clock.mono)
+        if hold is not None:
+            connection.write(_joints(hold))
+        if ee:
+            connection._on_ee_pose(_pose(ts=clock.wall))
+        if connection._selected is not None:
+            step()
+
+
+_BOTH_DEADMEN = pytest.mark.parametrize("connection", [0.1, 0.2], indirect=True)
+
+
+@_BOTH_DEADMEN
+def test_joint_hold_after_ee_stays_an_ee_goal(connection, stepped_policy):
+    _, inputs, _ = stepped_policy
+    _run(connection, stepped_policy, 5, ee=True)
+    engaged = connection._selected
+    assert isinstance(engaged, PoseGoal)
+    assert engaged.target[:3] == (0.1, 0.2, 0.3)
+
+    # The hand lets go: no more poses, the same joint hold keeps arriving.
+    _run(connection, stepped_policy, 8)
+    assert connection._selected.target == engaged.target
+    _run(connection, stepped_policy, 3)  # The last pose is 100 ms old: the hold takes over.
+    held, selected = connection._joint_goal, connection._selected
+    assert connection._ee_goal is None
+    assert isinstance(selected, PoseGoal)
+    assert selected.target == _tcp((0.1,) * 6)
+    assert (selected.issued_at, selected.deadline) == (held.issued_at, held.deadline)
+    assert selected.session != engaged.session
+    assert selected.history_session == engaged.history_session
+    assert connection._hold == ((0.1,) * 6, _tcp((0.1,) * 6))
+    # The hold renews the write window exactly as a joint goal does.
+    assert connection._policy_write_until == held.issued_at + connection.config.deadman_timeout_s
+
+    _run(connection, stepped_policy, 30)
+    assert connection._selected.session == selected.session
+    assert connection._selected.issued_at == connection._joint_goal.issued_at
+    connection._arm.hold.assert_not_called()
+    # One inference a tick, all in pose mode, on one unbroken history.
+    _assert_history(
+        inputs, [0] * 46, [*range(1, 17), *[16] * 30], [0.125, *(i / 100 for i in range(1, 46))]
+    )
+
+    # Gripping again resumes EE control on the same history.
+    _run(connection, stepped_policy, 1, ee=True)
+    assert connection._hold is None
+    assert connection._selected.target[:3] == (0.1, 0.2, 0.3)
+    assert connection._selected.history_session == engaged.history_session
+    assert inputs[-1][-1] == 0
+
+
+@_BOTH_DEADMEN
+def test_joint_move_after_ee_hold_is_a_joint_goal(connection, stepped_policy):
+    _, inputs, _ = stepped_policy
+    _run(connection, stepped_policy, 5, ee=True)
+    history = connection._selected.history_session
+    _run(connection, stepped_policy, 12)
+    assert isinstance(connection._selected, PoseGoal)
+    # Encoder-sized noise is still the same hold, at the same pose.
+    _run(connection, stepped_policy, 1, hold=0.1004)
+    assert isinstance(connection._selected, PoseGoal)
+    assert connection._selected.target == _tcp((0.1,) * 6)
+    assert connection._selected.issued_at == connection._joint_goal.issued_at
+
+    _run(connection, stepped_policy, 1, hold=0.11)
+    moved = connection._selected
+    assert isinstance(moved, JointGoal)
+    assert moved.target == (0.11,) * 6
+    assert moved.history_session == history
+    assert connection._hold is None
+    # Coming back to the held posture is still a joint command.
+    _run(connection, stepped_policy, 3)
+    assert isinstance(connection._selected, JointGoal)
+    assert connection._selected.session == moved.session
+    connection._arm.hold.assert_not_called()
+    assert [obs[-1] for obs in inputs[-4:]] == [2, 2, 2, 2]
+
+
+@_BOTH_DEADMEN
+def test_joint_only_references_stay_joint_goals(connection, stepped_policy):
+    clock, inputs, _ = stepped_policy
+    _run(connection, stepped_policy, 30)
+    assert isinstance(connection._selected, JointGoal)
+    assert connection._hold is None
+    assert {obs[-1] for obs in inputs} == {2}
+    # Without a reference the arm is halted when the write window ends.
+    cutoff = connection._policy_write_until
+    _run(connection, stepped_policy, 25, hold=None)
+    assert clock.mono > cutoff
+    assert connection._selected is None
+    connection._arm.hold.assert_called_once()
+
+
+@_BOTH_DEADMEN
+def test_joint_priority_never_holds_as_ee(connection, stepped_policy):
+    connection.config.priority = "joint"
+    _run(connection, stepped_policy, 5, ee=True)
+    assert isinstance(connection._selected, JointGoal)
+    _run(connection, stepped_policy, 15)
+    assert isinstance(connection._selected, JointGoal)
+    assert connection._hold is None
+    connection._arm.hold.assert_not_called()
+
+
+@_BOTH_DEADMEN
+def test_position_mode_hold_stays_a_position_goal(connection, stepped_policy):
+    _, inputs, _ = stepped_policy
+    connection.config.ee_mode = "position"
+    _run(connection, stepped_policy, 5, ee=True)
+    anchor = connection._selected
+    assert isinstance(anchor, PositionGoal)
+    _run(connection, stepped_policy, 12)
+    held = connection._selected
+    assert isinstance(held, PositionGoal)
+    assert held.target == (*_tcp((0.1,) * 6)[:3], *anchor.target[3:])
+    assert held.history_session == anchor.history_session
+    connection._arm.hold.assert_not_called()
+    assert {obs[-1] for obs in inputs} == {1}
+
+
+@_BOTH_DEADMEN
+@pytest.mark.parametrize(
+    "hold, tcp, kept",
+    [
+        # The arm (0.125 on every joint) stands on the hold, 3 mm and 2 degrees from the target.
+        (0.125, (0.1, 0.2, 0.303, 0.99985, 0.0, 0.0, 0.01745), True),
+        # A settling arm is a little off the hold and still on it.
+        (0.129, (0.1, 0.2, 0.303, 0.99985, 0.0, 0.0, 0.01745), True),
+        # The hold is not where the arm is: the arm has to go back to it.
+        (0.131, (0.1, 0.2, 0.303, 0.99985, 0.0, 0.0, 0.01745), False),
+        (0.1, (0.1, 0.2, 0.303, 0.99985, 0.0, 0.0, 0.01745), False),
+        # The target is further than the actor's standing offset: a move was pending.
+        (0.125, (0.1, 0.2, 0.31, 1.0, 0.0, 0.0, 0.0), False),
+        (0.125, (0.1, 0.2, 0.3, 0.99619, 0.0, 0.0, 0.08716), False),
+    ],
+)
+def test_hold_keeps_the_ee_target_the_arm_already_stands_on(
+    connection, stepped_policy, hold, tcp, kept
+):
+    _, inputs, _ = stepped_policy
+    connection._tcp_pose = lambda q: tcp
+    _run(connection, stepped_policy, 5, hold=hold, ee=True)
+    engaged = connection._selected
+    _run(connection, stepped_policy, 12, hold=hold)
+    held = connection._selected
+    assert isinstance(held, PoseGoal)
+    assert connection._ee_goal is None
+    assert held.target == (engaged.target if kept else tcp)
+    # Either way it is the coordinator's hold that keeps it alive.
+    assert (held.issued_at, held.deadline) == (
+        connection._joint_goal.issued_at,
+        connection._joint_goal.deadline,
+    )
+    assert held.history_session == engaged.history_session
+    connection._arm.hold.assert_not_called()
+    assert {obs[-1] for obs in inputs} == {0}
+    # The pose is settled once for the whole hold.
+    connection._tcp_pose = lambda q: (0.5, 0.5, 0.5, 1.0, 0.0, 0.0, 0.0)
+    _run(connection, stepped_policy, 5, hold=hold)
+    assert connection._selected.target == held.target
+    # A joint reference that moves away is still a joint command.
+    _run(connection, stepped_policy, 1, hold=hold + 0.01)
+    assert isinstance(connection._selected, JointGoal)
+
+
+@_BOTH_DEADMEN
+def test_position_mode_hold_keeps_the_position_the_arm_stands_on(connection, stepped_policy):
+    connection.config.ee_mode = "position"
+    connection._tcp_pose = lambda q: (0.1, 0.2, 0.303, 0.0, 1.0, 0.0, 0.0)
+    _run(connection, stepped_policy, 5, hold=0.125, ee=True)
+    anchor = connection._selected
+    assert isinstance(anchor, PositionGoal)
+    _run(connection, stepped_policy, 12, hold=0.125)
+    # Only the position counts: the orientation is the grip anchor, not a target.
+    assert isinstance(connection._selected, PositionGoal)
+    assert connection._selected.target == anchor.target
+
+
+@_BOTH_DEADMEN
+def test_ee_hold_is_halted_when_the_joint_reference_stops(connection, stepped_policy):
+    clock, _, _ = stepped_policy
+    deadman = connection.config.deadman_timeout_s
+    _run(connection, stepped_policy, 5, ee=True)
+    _run(connection, stepped_policy, 20)
+    last = connection._joint_goal
+    assert isinstance(connection._selected, PoseGoal)
+    assert connection._policy_write_until == last.issued_at + deadman
+
+    # The coordinator goes quiet: nothing may extend the window of its last reference.
+    _run(connection, stepped_policy, round(deadman / 0.01) - 2, hold=None)
+    connection._arm.hold.assert_not_called()
+    assert connection._policy_write_until == last.issued_at + deadman
+    _run(connection, stepped_policy, 3, hold=None)
+    assert clock.mono - 0.02 < last.issued_at + deadman <= clock.mono
+    connection._arm.hold.assert_called_once()
+    assert connection._selected is None
+    assert connection._hold is None
+    assert connection._policy_write_until is None
+    # A late reference starts over as a plain joint goal.
+    _run(connection, stepped_policy, 1)
+    assert isinstance(connection._selected, JointGoal)
+
+
+@_BOTH_DEADMEN
+def test_ee_stream_ending_without_a_fresh_joint_reference_halts(connection, stepped_policy):
+    clock, _, _ = stepped_policy
+    _run(connection, stepped_policy, 5, hold=None, ee=True)
+    cutoff = connection._policy_write_until
+    _run(connection, stepped_policy, 25, hold=None)
+    assert clock.mono > cutoff
+    assert connection._selected is None
+    connection._arm.hold.assert_called_once()
+
+
+@pytest.mark.parametrize("connection", [0.1], indirect=True)
+def test_handover_moves_the_write_window_once(connection, stepped_policy):
+    clock, _, _ = stepped_policy
+    _run(connection, stepped_policy, 5, ee=True)
+    ee = connection._selected
+    assert connection._policy_write_until == ee.deadline
+    # The actor stalls from here on: references keep arriving, nothing is written.
+    writes = connection._arm.submit_policy.call_count
+
+    def tick():
+        clock.wall += 0.01
+        clock.mono += 0.01
+        connection._select_policy_locked(clock.mono)
+        connection.write(_joints())
+
+    for _ in range(12):
+        before = connection._joint_goal
+        tick()
+        if connection._hold is not None:
+            break
+    # The window moved to the joint reference that was fresh when the EE goal ended.
+    assert ee.deadline <= clock.mono < ee.deadline + 0.01
+    assert connection._policy_write_until == before.issued_at + 0.1
+    assert isinstance(connection._selected, PoseGoal)
+    connection._arm.hold.assert_not_called()
+    # Later references do not move it again: without a write the arm is halted there.
+    cutoff = connection._policy_write_until
+    while clock.mono + 0.015 < cutoff:
+        tick()
+        assert connection._policy_write_until == cutoff
+    connection._arm.hold.assert_not_called()
+    tick()
+    tick()
+    assert cutoff <= clock.mono < cutoff + 0.02
+    connection._arm.hold.assert_called_once()
+    assert connection._arm.submit_policy.call_count == writes
+
+
+@pytest.mark.parametrize("connection", [0.1], indirect=True)
+def test_stalled_actor_under_live_references_is_halted(connection, stepped_policy):
+    clock, _, _ = stepped_policy
+    _run(connection, stepped_policy, 5, ee=True)
+    cutoff = connection._policy_write_until
+    # Both streams stay fresh but the actor writes nothing: no hand-over applies.
+    for _ in range(12):
+        clock.wall += 0.01
+        clock.mono += 0.01
+        connection._select_policy_locked(clock.mono)
+        connection.write(_joints())
+        connection._on_ee_pose(_pose(ts=clock.wall))
+    assert clock.mono > cutoff
+    connection._arm.hold.assert_called_once()
+    assert connection._hold is None
+
+
 def test_feedback_failure_revokes_policy(connection, stepped_policy):
     _, _, step = stepped_policy
     connection.write(_joints())
@@ -377,7 +675,7 @@ def test_policy_and_jaw_writes_are_independent_at_native_sdk_boundary(mocker):
 
 
 @pytest.fixture
-def started_connection(tmp_path, mocker):
+def started_connection(tmp_path, mocker, request):
     names = (*OPENYAM_ARM_JOINTS, "joint7")
     model = tmp_path / "arm.urdf"
     model.write_text(
@@ -398,7 +696,7 @@ def started_connection(tmp_path, mocker):
         source="arm",
         model=RobotModel.from_file(model).with_fixed_frame("arm_tcp", "link5"),
         calibration="off",
-        deadman_timeout_s=0.2,
+        deadman_timeout_s=getattr(request, "param", 0.2),
     )
     arm = mocker.Mock(spec=OpenYamPolicyArm)
     arm.read.return_value = ArmReading([0.0] * 7, [0.0] * 7, [0.0] * 7)
@@ -513,6 +811,7 @@ def quest_control(
         coordinator.stop()
 
 
+@pytest.mark.parametrize("started_connection", [0.1, 0.2], indirect=True)
 @pytest.mark.parametrize("end", ["release", "input_timeout"])
 def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
     started_connection, quest_control, end
@@ -575,17 +874,27 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
     else:
         # Expire the teleop input without waiting for a scheduler-dependent sleep.
         clock.input_offset = 0.3
-    clock.wall += 0.11
-    clock.mono += 0.11
-
-    submissions = arm.submit_policy.call_count
-    tick()
-    assert isinstance(connection._selected, JointGoal)
+    engaged = len(modes)
+    # The write window follows the last submitted goal: let the last pose be written.
     wait_until(
-        lambda: modes[-1] == 2 and arm.submit_policy.call_count > submissions,
+        lambda: connection._policy_write_until
+        == connection._selected.issued_at + connection.config.deadman_timeout_s,
         timeout=1,
         interval=0.005,
     )
+    # The coordinator's hold keeps arriving while the last pose expires.
+    for _ in range(11):
+        clock.wall += 0.01
+        clock.mono += 0.01
+        tick()
+    submissions = arm.submit_policy.call_count
+    # The actor holds the measured posture as the pose it had been tracking.
+    assert isinstance(connection._selected, PoseGoal)
+    assert connection._tcp_pose is not None
+    assert connection._selected.target == pytest.approx(connection._tcp_pose(tuple(measured)))
+    wait_until(lambda: arm.submit_policy.call_count > submissions, timeout=1, interval=0.005)
+    assert set(modes[engaged:]) == {0}
+    arm.hold.assert_not_called()
     assert connection._last_ee_stamp == ee_stamp
     assert connection._joint_goal.target == pytest.approx(measured)
     assert sent[-1].position[:6] == pytest.approx(measured)
@@ -647,12 +956,57 @@ def test_direct_pose_overshoot_keeps_jaw_commands_live(
     arm.command_jaw.assert_called_once_with(0.5)
 
     rig.buttons.publish(Buttons())
-    rig.clock.wall += 0.11
-    rig.clock.mono += 0.11
-    rig.tick()
+    for _ in range(11):
+        rig.clock.wall += 0.01
+        rig.clock.mono += 0.01
+        rig.tick()
     assert len(rig.poses) == 1
-    assert isinstance(connection._selected, JointGoal)
-    assert connection._selected.target == pytest.approx([1.0, -1.0, *measured[2:]])
+    # The hold is the clamped posture, given to the actor as its TCP pose.
+    clamped = (1.0, -1.0, *measured[2:])
+    assert connection._hold is not None
+    assert connection._hold[0] == pytest.approx(clamped)
+    assert isinstance(connection._selected, PoseGoal)
+    assert connection._tcp_pose is not None
+    assert connection._selected.target == pytest.approx(connection._tcp_pose(clamped))
+
+
+@pytest.mark.parametrize("started_connection", [0.1, 0.2], indirect=True)
+def test_release_with_a_still_hand_changes_nothing_for_the_actor(
+    started_connection: tuple[Any, ...], quest_control: SimpleNamespace
+) -> None:
+    connection, arm, modes, *_ = started_connection
+    rig = quest_control
+    grip = Buttons()
+    grip.right_grip = True
+    rig.buttons.publish(grip)
+    rig.hand.publish(_pose(ts=rig.clock.wall))
+    rig.tick()
+    engaged = connection._selected
+    assert isinstance(engaged, PoseGoal)
+    wait_until(
+        lambda: connection._policy_write_until
+        == engaged.issued_at + connection.config.deadman_timeout_s,
+        timeout=1,
+        interval=0.005,
+    )
+    first = len(modes)
+
+    rig.buttons.publish(Buttons())
+    for _ in range(11):
+        rig.clock.wall += 0.01
+        rig.clock.mono += 0.01
+        rig.tick()
+    submissions = arm.submit_policy.call_count
+    wait_until(lambda: arm.submit_policy.call_count > submissions, timeout=1, interval=0.005)
+    # The arm stands where the hand left it: same target, same mode, same history, no halt.
+    held = connection._selected
+    assert isinstance(held, PoseGoal)
+    assert connection._ee_goal is None
+    assert held.target == engaged.target
+    assert held.history_session == engaged.history_session
+    assert held.issued_at == connection._joint_goal.issued_at
+    assert set(modes[first:]) == {0}
+    arm.hold.assert_not_called()
 
 
 def test_typed_joint_ingress_uses_source_deadline_and_strict_stamp(started_connection, mocker):
