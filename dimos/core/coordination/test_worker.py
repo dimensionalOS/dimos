@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import threading
 import time
@@ -243,6 +244,28 @@ def test_worker_shutdown_kills_and_reaps_a_process_that_ignores_terminate(mocker
     process.kill.assert_called_once_with()
     process.close.assert_called_once_with()
     assert process.join.call_count == 3
+    assert worker.pid is None
+
+
+def test_worker_shutdown_reaps_worker_with_busy_pipe(mocker, monkeypatch):
+    worker = PythonWorker()
+    process = mocker.Mock()
+    process.is_alive.side_effect = [True, False]
+    conn = mocker.Mock()
+    conn.poll.return_value = False
+    monkeypatch.setattr(worker, "_process", process)
+    monkeypatch.setattr(worker, "_conn", conn)
+    monkeypatch.setattr("dimos.core.coordination.python_worker.WORKER_SHUTDOWN_TIMEOUT", 0.01)
+
+    # Keep the pipe busy until shutdown returns. On failure release it before joining.
+    with ThreadPoolExecutor(1) as pool, worker._lock:
+        pool.submit(worker.shutdown).result(timeout=2)
+        assert worker._lock.locked()
+
+    conn.send_bytes.assert_not_called()
+    conn.close.assert_called_once_with()
+    process.terminate.assert_called_once_with()
+    process.close.assert_called_once_with()
     assert worker.pid is None
 
 
