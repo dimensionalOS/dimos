@@ -21,7 +21,10 @@ logger = setup_logger()
 
 def ensure_ollama_model(model_name: str) -> None:
     available_models = ollama.list()
-    model_exists = any(model_name == m.model for m in available_models.models)
+    requested = model_name.removesuffix(":latest")
+    model_exists = any(
+        m.model and m.model.removesuffix(":latest") == requested for m in available_models.models
+    )
     if not model_exists:
         logger.info(f"Ollama model '{model_name}' not found. Pulling...")
         ollama.pull(model_name)
