@@ -26,14 +26,20 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.protocol.rpc.spec import RPCSpec
+from dimos.robot.drone.camera_module import DroneCameraModule
 from dimos.robot.drone.connection_module import DroneConnectionModule
 from dimos.robot.drone.dji_video_stream import FakeDJIVideoStream
 
 # Drone class removed - use blueprints instead
 from dimos.robot.drone.mavlink_connection import FakeMavlinkConnection, MavlinkConnection
+from dimos.utils.testing.waiting import wait_until
 
 
 class TestMavlinkProcessing(unittest.TestCase):
@@ -473,6 +479,41 @@ class TestDroneControlCommands(unittest.TestCase):
 
 class TestDronePerception(unittest.TestCase):
     """Test drone perception capabilities."""
+
+    def test_camera_on_wired_transports(self) -> None:
+        class MockRPC(MagicMock, RPCSpec):
+            pass
+
+        camera = DroneCameraModule(
+            [300.0, 300.0, 16.0, 12.0], world_frame_id="map", rpc_transport=MockRPC
+        )
+        video, tf = LocalTransport(), LocalTransport()
+        camera.set_transport("video", video)
+        camera.set_transport("tf", tf)
+        images: list[Image] = []
+        widths: list[int] = []
+        poses: list[PoseStamped] = []
+        camera.color_image.subscribe(images.append)
+        camera.camera_info.subscribe(lambda msg: widths.append(msg.width))
+        camera.camera_pose.subscribe(poses.append)
+        with camera:
+            wait_until(lambda: bool(video.subscribers), timeout=2.0)
+            tf.publish(
+                TFMessage(
+                    Transform(
+                        frame_id="map", child_frame_id="camera_link", translation=Vector3(2, 0, 0)
+                    )
+                )
+            )
+            frame = Image(data=np.zeros((24, 32, 3), dtype=np.uint8), format=ImageFormat.RGB)
+            video.publish(frame)
+            wait_until(lambda: bool(poses), timeout=2.0)
+            self.assertIs(images[0], frame)
+            self.assertEqual(widths, [32])
+            self.assertEqual(poses[0].position.x, 2.0)
+            self.assertEqual(poses[0].frame_id, "map")
+        self.assertFalse(video.subscribers)
+        self.assertFalse(tf.subscribers)
 
     @patch("dimos.utils.testing.legacy_pickle.LegacyPickleStore")
     @patch("dimos.utils.data.get_data")
