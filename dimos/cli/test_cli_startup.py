@@ -130,6 +130,11 @@ def test_entry_module_does_not_import_the_cli() -> None:
     assert _leaked_modules("import dimos.cli.entry", ("dimos.cli.dimos", "typer")) == []
 
 
+def test_python_api_does_not_import_typer() -> None:
+    """Workers import the API while skill warm-up can be importing Click."""
+    assert _leaked_modules("from dimos import Dimos", ("typer",)) == []
+
+
 def test_cli_import_does_not_pull_heavy_deps() -> None:
     assert _leaked_modules("import dimos.cli.dimos", CLI_MUST_NOT_IMPORT) == []
 
