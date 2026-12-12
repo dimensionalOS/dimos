@@ -1,27 +1,39 @@
 {
-  "version": 8,
-  "declared_before_search": "2026-12-12T16:47:45Z",
+  "version": 9,
+  "declared_before_search": "2026-12-12T17:26:18Z",
   "task": "Carry tote_sand from SortingTable to the existing counter_right countertop and release stably",
   "controller": "holosoma_global_mocap",
   "training_seeds": [
     80,
     81,
     82,
-    83
+    83,
+    84,
+    85
   ],
   "heldout_seeds": [
-    210,
-    211,
-    212,
-    213,
-    214,
-    215,
-    216,
-    217,
-    218,
-    219
+    410,
+    411,
+    412,
+    413,
+    414,
+    415,
+    416,
+    417,
+    418,
+    419,
+    420,
+    421,
+    422,
+    423,
+    424,
+    425,
+    426,
+    427,
+    428,
+    429
   ],
-  "maximum_candidates": 18,
+  "maximum_candidates": 16,
   "maximum_simulated_seconds_per_trial": 150,
   "initial_joint_noise_rad": 0.003,
   "object_xy_noise_m": 0.01,
@@ -38,7 +50,7 @@
   "gripper_contact_force_max_after_release_n": 0.5,
   "pelvis_height_min_m": 0.45,
   "joint_velocity_max_rad_s": 35,
-  "acceptance": "At least 8/10 held-out complete workflows with zero falls and zero interventions, and improvement over the v8 control. Audit every interruption in bilateral grip, placement contacts, final pose and foot slip separately. No partial score counts as a completed task.",
+  "acceptance": "At least 16/20 fully passing held-out workflows with zero falls, zero interventions and zero joint torque violations. Report both the original 50 Hz score and the stricter physics-rate check separately. A clean delivery requires a full pass with zero airborne intervals at 500 Hz from lift to trial end and no pinch interruption longer than 40 ms before touchdown. Claim improved release only if clean deliveries increase on paired starts without a reduction in full passes.",
   "allowed_candidate_changes": [
     "grasp/reference poses",
     "trajectory waypoints",
@@ -67,7 +79,7 @@
     0,
     -0.7071067811865475
   ],
-  "scope": "Closed-loop placement of the smaller tote after a fresh pickup and continuous five-point walk. All task, controller, geometry and gait thresholds from v7 are retained. The approach starts in reach of the table. The plant is fully dynamic, with simulator observations and no physical attachment.",
+  "scope": "Repeat the same transport with one G1Dex1MotorCoordinator and the normal control task owning reference, observation, takeover and execution timing. Assess the supported release at physics rate. The approach starts in reach of the table. The plant is fully dynamic, with simulator observations and no physical attachment.",
   "tote_scale": [
     0.75,
     0.6666666666666666,
@@ -80,7 +92,9 @@
     "maximum_loaded_seconds": 30,
     "maximum_loaded_slip_distance_per_foot_m": 0.3
   },
-  "baseline": "The original 15 cm transfer and conventional waypoint comparisons are retained in v7. For v8 the control is v7 walking-deeper-rim. It exhibited repeatable walking but no accepted placements. Compare identical starts and physics. The frozen v7 selection is reported separately.",
-  "selection": "Maximize complete development workflows with score 1.0, then minimize the count of bilateral pinch interruptions longer than 40 ms between first loaded sample and counter contact, then minimize worst loaded foot slip on passes. Freeze once before reserved trials. Early selection is permitted after all four starts pass and contacts are reviewed. Keep every failure.",
-  "variant": "holosoma_global_mocap"
+  "baseline": "Candidate 1 is the frozen v8 center-touchdown configuration repackaged for the shared execution lifecycle. Keep the 50 Hz physical and gait grading unchanged. Once the selection is frozen, run the exact same baseline bundle in a separate locked single-candidate session on the same 20 unseen starts for a paired comparison. No baseline holdout is read before selection.",
+  "selection": "Rank by number of complete development workflows with score 1.0, then number of clean deliveries, then minimum total airborne time on full passes, minimum total duration of support interruptions after opening on full passes, minimum worst loaded slip on full passes and lower candidate number. A shortfall in full successes always takes priority. Early selection allowed after 6/6 clean runs with no more than 20 ms of support interruptions per trial after opening. Freeze once before any evaluation of reserved cases. Keep all trials.",
+  "variant": "holosoma_global_mocap",
+  "record_substeps": true,
+  "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately."
 }
