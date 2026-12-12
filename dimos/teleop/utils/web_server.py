@@ -15,6 +15,8 @@
 from pathlib import Path
 import socket
 import subprocess
+import threading
+import time
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -87,7 +89,7 @@ class TeleopWebServer:
         scheme = "https" if ssl else "http"
         return [f"{scheme}://{host}:{self.port}{path}" for host in dict.fromkeys(hosts)]
 
-    def run(self, ssl: bool = False, ssl_certs_dir: Path | str | None = None) -> None:
+    def _create_server(self, ssl: bool, ssl_certs_dir: Path | str | None) -> uvicorn.Server:
         ssl_certfile = None
         ssl_keyfile = None
 
@@ -105,7 +107,27 @@ class TeleopWebServer:
             ssl_keyfile=ssl_keyfile,
         )
         self._server = uvicorn.Server(config)
-        self._server.run()
+        return self._server
+
+    def run(self, ssl: bool = False, ssl_certs_dir: Path | str | None = None) -> None:
+        self._create_server(ssl, ssl_certs_dir).run()
+
+    def start_https(self, name: str, certs_dir: Path) -> threading.Thread:
+        """Return only once Uvicorn has opened the listener."""
+        server = self._create_server(True, certs_dir)
+        server.config.load()
+        thread = threading.Thread(target=server.run, daemon=True, name=name)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while thread.is_alive():
+            if server.started:
+                return thread
+            if time.monotonic() >= deadline:
+                self.shutdown()
+                thread.join(timeout=3)
+                raise TimeoutError(f"Timed out starting {name} on {self.host}:{self.port}")
+            thread.join(timeout=0.01)
+        raise RuntimeError(f"Failed to start {name} on {self.host}:{self.port}")
 
     def shutdown(self) -> None:
         if self._server is not None:
