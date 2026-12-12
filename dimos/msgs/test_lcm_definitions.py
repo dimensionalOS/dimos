@@ -15,6 +15,7 @@
 import importlib.util
 from pathlib import Path
 
+from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.helpers import lcm_msg_type
 
 MSGS = Path(__file__).parent
@@ -64,3 +65,8 @@ def test_generated_packages_hold_only_generated_messages() -> None:
         "but keep in mind, this breaks native module support so a lot of the system will not work with it and it will be removed eventually.\n",
     )
     assert not KNOWN - missing, f"{sorted(KNOWN - missing)} are defined now, drop from KNOWN"
+
+
+def test_generated_hash_matches_wire_fingerprint() -> None:
+    for message in (lcm_msg_type("geometry_msgs.Vector3")(), TwistStamped()):
+        assert message.get_hash() == int.from_bytes(message.lcm_encode()[:8], "big")
