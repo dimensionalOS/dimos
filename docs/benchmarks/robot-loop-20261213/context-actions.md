@@ -1,8 +1,8 @@
 # Contextual actions in Spatial Desktop
 
 December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `80dc74fac6`, Spatial Desktop `pim/feat/contextual-actions` at
-`c72481b`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
+at `c8a18ceefc`, Spatial Desktop `pim/feat/contextual-actions` at
+`6976374`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
@@ -117,3 +117,99 @@ This scope excludes obstructed destinations, arbitrary floor placement,
 liquid pouring and physical operation. The office video workflow uses a
 [separately reviewed table](/docs/benchmarks/robot-loop-20261213/README.md)
 with a single object and no counter route.
+
+
+## Clear the tins on the long edge
+
+Use the same kitchen with `tote_approach` and the sealed program above.
+Back away, strafe to the open side, drive towards the middle of the
+long edge and turn to face the tins. The Room view follows the walk.
+At the long edge the deck offers **Line up at tins**. Use **X** to
+align, select **Slide right** or **Slide left**, then **Back away**.
+Both actions move an upright tin sideways with a closed hand. The
+cylinders are 67 mm across, 112 mm tall and 190 g each. Initial placement,
+free space between the tins and nearby clutter limit what is available.
+
+Build a four-step routine from these choices and name it **Clear the tins**.
+Saved routines belong to the local workspace. They can be used from the
+existing agent skills through `list_actions` and `run_routine`. Recheck the
+revision and targets with a fresh listing. A successful start only accepts
+the request. Check the observed outcome of all steps.
+
+| Observed motion | Individual X actions, run 0340 | Saved routine, run ceac |
+| --- | ---: | ---: |
+| Right outward | 127.2 mm | 112.9 mm |
+| Left outward | 87.0 mm | 64.9 mm |
+| Final support per tin | 1.86 N | 1.86 N |
+
+The two runs used the browser and the normal simulator, each starting
+with both tins at rest. The second used the installed DimOS wheel
+`c8a18ceefc` with zip digest
+`9bc6e262af9066332293996542646c0744fee8f4e7b60210ebe0e5623fbb9d1a`.
+The tin plan comes from the installed code. The zip selects the tote
+program. No waypoint was sent directly to the running task.
+
+## Inspect the saved episode
+
+Change `--choice recording=off` to `--choice recording=on`. Press R
+before driving and again after the last result appears. Stop the
+simulation when done. The recorder also writes outside episode boundaries.
+Use only trusted recordings in a matching Python environment.
+
+```python
+import json
+from pathlib import Path
+
+from dimos.imitation.dataprep.core import inspect_episodes
+from dimos.imitation.dataprep.schema import EpisodeExtractor
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.robot.unitree.g1.kitchen_workspace import Measurement
+from dimos.robot.unitree.g1.tin_actions import DIAMETER, HEIGHT
+
+with SqliteStore(path=Path("session.db"), read_only=True) as db:
+    episodes = inspect_episodes(db, EpisodeExtractor())
+    episode = next(e for e in episodes.episodes if e.success)
+    start, end = episode.start_ts, episode.end_ts
+    previous = None
+    for row in db.streams["action_menu"].time_range(start, end):
+        menu = json.loads(row.data.data)
+        if run := menu["run"]:
+            current = menu["context"]["current"] or {}
+            key = run["state"], run["step"], current.get("action"), current.get("state")
+            if key != previous:
+                print(round(row.ts - start, 3), key)
+                previous = key
+
+    positions = {"tin_1": [], "tin_2": []}
+    times = []
+    for row in db.streams["simulator_object_contacts"].time_range(start, end):
+        batch = {m.snapshot.entity: m for m in row.data.objects}
+        assert set(batch) == {"tote_sand", "tote_sage", "tin_1", "tin_2"}
+        assert all(m.snapshot.ts == row.ts for m in batch.values())
+        times.append(row.ts)
+        for tag, series in positions.items():
+            obj = batch[tag]
+            reading = Measurement.cylinder(
+                obj, row.ts, tag, diameter=DIAMETER, height=HEIGHT
+            )
+            series.append((obj.snapshot.pose[0], reading.observation.support_force))
+    print(len(times), "frames, largest gap in seconds", max(b - a for a, b in zip(times, times[1:])))
+    for tag, series in positions.items():
+        print(tag, "x displacement in mm", 1000 * (series[-1][0] - series[0][0]))
+        print("final support in N", series[-1][1])
+```
+
+The 99.31 s marked episode in ceac contains 709 menu samples and
+4,663 complete four-object observations. Each camera recorded 989 frames.
+The menu shows all four transitions to success and a separate routine
+success after withdrawal. All four objects share each observation's
+solve timestamp. Menu timestamps are receipt times. The maximum observation
+gap was 66 ms. The longest motor command gap was 64.45 ms. A saved
+episode can contain missed commands and missed force peaks.
+
+The recording shows zero support at 53 right and 33 left samples during
+motion. Separate 500 Hz physics runs found 16–20 ms maximum interruptions
+per tin, centre rises under 1 mm and peak tilt under 0.8°. Stable final
+placement is a measured effect. Continuous sliding contact remains open.
+These two simulator-dependent streams must stay out of any deployable
+policy inputs.
