@@ -84,7 +84,7 @@ images = store.stream("images", Image, blob_store=file_blobs)           # overri
 blobstore/
   base.py             BlobStore ABC
   blobstore.md        this file
-  __init__.py          re-exports BlobStore, FileBlobStore, SqliteBlobStore
   file.py             FileBlobStore
+  memory.py           MemoryBlobStore
   sqlite.py           SqliteBlobStore
 ```
