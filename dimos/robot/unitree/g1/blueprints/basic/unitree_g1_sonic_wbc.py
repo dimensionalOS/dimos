@@ -500,7 +500,7 @@ def _robot(
     if simulation:
         assert spawn is not None
         robot = autoconnect(
-            scene.blueprint(),
+            scene.blueprint(object_pose_rate_hz=25 if tote_actions else 0),
             MujocoSim.blueprint(object_contact_rates={"tote_sand": 50.0} if tote_actions else {}),
             # Andrew's G1 mapper (#5640/#5641), registered to this scene's
             # actual TF root. Mapping does not require autonomous navigation.

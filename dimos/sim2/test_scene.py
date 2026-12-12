@@ -41,7 +41,7 @@ from dimos.sim2.scene import (
     spawn_frames_in_file,
     spawn_volume_paths,
 )
-from dimos.sim2.sim import compose_usds
+from dimos.sim2.sim import ROBOT, WorldMirror, WorldWriter, compose_usds
 from dimos.simulation.scenes.office_555.room import SCENE
 from dimos.utils.data import _is_lfs_pointer_file
 from dimos.utils.usd_utils import lfs
@@ -412,3 +412,39 @@ def test_office_555_has_spawn_points_on_both_floors_and_for_objects() -> None:
         if point.name.startswith(("ground_", "upper_")) and "_on_" not in point.name
     }
     assert floors == {0.0, 4.7}
+
+
+def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    path = tmp_path / "objects.usda"
+    path.write_text(_room(_spot("spot", "0, 3, 0")))
+    room = _scene(path)
+    default = room()
+    request.addfinalizer(default.stop)
+    assert default.config.object_pose_rate_hz == 0
+    sim = room(object_pose_rate_hz=25)
+    request.addfinalizer(sim.stop)
+    capture = Mock()
+    monkeypatch.setattr(sim.scene_object_poses, "publish", capture)
+    writer, world = WorldWriter(), WorldMirror()
+    for name in ("desk", "unknown", "main/desk"):
+        writer.add(name)
+        writer.body_state(name, [0.2, 0.3, 0.4, 0, 0, 0.6, 0.8], [0.0] * 6, [0.0] * 6)
+    sim._next_pose_ns = 0
+    world.on_frame(sim._publish_scene_objects)
+    world.apply(writer.end_frame(0.0))
+    monkeypatch.setattr("dimos.utils.usd_utils.frames.open_stage", Mock(side_effect=AssertionError))
+    for t in (0.01, 0.04):
+        world.apply(writer.end_frame(t))
+    assert capture.call_count == 2
+    poses = sim._object_transforms(world)
+    assert len(poses) == 1
+    pose = poses[0]
+    assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
+    assert pose.ts == world.ts / 1e9
+    assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
+    writer.set("desk", ROBOT, True)
+    world.apply(writer.end_frame(0.08))
+    assert not sim._object_transforms(world)
+    assert capture.call_count == 2
