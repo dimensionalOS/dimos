@@ -238,6 +238,11 @@ The config is a plain aggregate struct. `config.parse<PongConfig>()` reflects ov
 A Rust module can serve its own RPCs. Callers use them like any `@rpc`. The Python wrapper declares each one as a typed stub with `@native_rpc`, which is the RPC's signature for callers and skills. The wrapper does not serve the stub. The process does, at the same address, over LCM or zenoh. Calling the stub from Python forwards the call to the process.
 
 ```python skip
+from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
+from dimos.core.stream import In
+from dimos.msgs.geometry_msgs.Twist import Twist
+
+
 class GainDemoConfig(NativeModuleConfig):
     executable: str = "result/bin/gain_demo"
     stdin_config: bool = True  # the rpc address reaches the process on stdin
@@ -253,9 +258,15 @@ class GainDemo(NativeModule):
 
 On the Rust side, an `#[rpc]` field receives the calls, and every method of a `#[rpc_methods]` impl block is an RPC. Each call runs on the module's own loop, between messages, so it gets `&mut self` with no locks. Arguments arrive by position or by name and are deserialized with serde. A method returns `Result<T, E>`: `T` goes back to the caller, and an `Err` raises `RuntimeError` there. Bad arguments raise `TypeError`.
 
+Save this example as `native/rust/dimos-module/examples/gain_demo.rs` and run `cargo build --example gain_demo` from `native/rust/dimos-module`. Point the wrapper's `executable` at the resulting binary. In a different crate, set `dir` to the path from its `Cargo.toml` to `dimos/messages`.
+
 ```rust
+use dimos_module::{Input, Module, RpcInbox};
+
+dimos_module::messages!(dir = "../../../dimos/messages", geometry_msgs::Twist);
+use lcm_msgs::geometry_msgs::Twist;
+
 #[derive(Module)]
-#[module(name = "gain_demo")]
 struct GainDemo {
     #[input(decode = Twist::decode, handler = on_cmd)]
     cmd: Input<Twist>,
@@ -264,12 +275,23 @@ struct GainDemo {
     gain: f64,
 }
 
+impl GainDemo {
+    async fn on_cmd(&mut self, cmd: Twist) {
+        tracing::info!(speed = self.gain * cmd.linear.x, "Scaled command");
+    }
+}
+
 #[dimos_module::rpc_methods]
 impl GainDemo {
     async fn set_gain(&mut self, gain: f64) -> Result<bool, String> {
         self.gain = gain;
         Ok(true)
     }
+}
+
+#[tokio::main]
+async fn main() {
+    dimos_module::run_with_transport::<GainDemo>().await;
 }
 ```
 
