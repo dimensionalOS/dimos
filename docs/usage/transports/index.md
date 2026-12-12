@@ -85,10 +85,13 @@ Zenoh publisher QoS lives on the Zenoh `Topic` object (see [`zenohpubsub.py`](/d
 
 ```python skip
 from dimos.core.transport import ZenohTransport
+from dimos.hardware.sensors.camera.module import WebcamModule
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic, ZenohQoS
 
-blueprint = blueprint.transports(
-    {("image", WebcamModule): ZenohTransport(Topic("dimos/image", Image, qos=ZenohQoS(reliability="best_effort", congestion_control="drop")))}
+qos = ZenohQoS(reliability="best_effort", congestion_control="drop")
+blueprint = WebcamModule.blueprint().transports(
+    {("color_image", Image): ZenohTransport(Topic("dimos/image", Image, qos=qos))}
 )
 ```
 

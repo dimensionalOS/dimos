@@ -93,7 +93,7 @@ unitree_go2_markers = (
     )
     .transports(
         {
-            ("detections", MarkerDetectionStreamModule): LCMTransport(
+            ("detections", Detection3DArray): LCMTransport(
                 "/marker_detection/detections",
                 Detection3DArray,
             ),
