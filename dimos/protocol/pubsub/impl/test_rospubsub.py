@@ -13,21 +13,104 @@
 # limitations under the License.
 
 from collections.abc import Generator
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
+from dimos.msgs.geometry_msgs.PoseArray import PoseArray
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.geometry_msgs.PointStamped import PointStamped
+from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.pubsub.impl.rospubsub import DimosROS, ROSTopic
+from dimos.protocol.pubsub.impl.rospubsub_conversion import dimos_to_ros, ros_to_dimos
 
 # Add msg_name to LCM PointStamped for testing nested message conversion
 PointStamped.msg_name = "geometry_msgs.PointStamped"
 from dimos.utils.testing.collector import CallbackCollector
 from dimos.utils.testing.replay import TimedSensorReplay
+
+
+class _RosFields(SimpleNamespace):
+    def get_fields_and_field_types(self) -> dict[str, str]:
+        return dict.fromkeys(vars(self), "")
+
+
+def test_imu_conversion() -> None:
+    imu = _RosFields(
+        header=_RosFields(stamp=_RosFields(sec=77, nanosec=250_000_000), frame_id="sensor"),
+        orientation_covariance=np.zeros(9),
+    )
+    imu.orientation_covariance[3] = 1.25
+    result = ros_to_dimos(imu, Imu)
+    assert isinstance(result, Imu)
+    assert (result.frame_id, result.ts, result.orientation_covariance[3]) == ("sensor", 77.25, 1.25)
+
+
+def test_video_timestamp() -> None:
+    class RosVideo(_RosFields):
+        def __init__(self) -> None:
+            super().__init__(timestamp=_RosFields(sec=0, nanosec=0), data=b"")
+
+    video = CompressedVideo(b"\x00\x00\x00\x01\x09\xf0", ts=12.25)
+    ros = dimos_to_ros(video, RosVideo)
+    assert isinstance(ros, RosVideo)
+    assert ros.timestamp.nanosec == 250_000_000
+    result = ros_to_dimos(ros, CompressedVideo)
+    assert isinstance(result, CompressedVideo)
+    assert result.ts == video.ts
+
+
+def test_pose_array_positions() -> None:
+    class Pose(_RosFields):
+        __module__ = "geometry_msgs.msg"
+
+    poses = [Pose(position=_RosFields(x=x)) for x in (1.0, 4.0)]
+    result = ros_to_dimos(_RosFields(poses=poses), PoseArray)
+    assert isinstance(result, PoseArray)
+    assert result.positions().tolist() == [[1.0, 0.0, 0.0], [4.0, 0.0, 0.0]]
+
+
+def test_transform_sequence_conversion(monkeypatch: pytest.MonkeyPatch) -> None:
+    class TransformStamped(_RosFields):
+        __module__ = "geometry_msgs.msg"
+
+        def __init__(self) -> None:
+            super().__init__(
+                header=_RosFields(stamp=_RosFields(sec=0, nanosec=0), frame_id=""),
+                transform=_RosFields(translation=_RosFields(x=0.0)),
+            )
+
+    class RosTF(_RosFields):
+        def __init__(self) -> None:
+            super().__init__(transforms=[])
+
+        def get_fields_and_field_types(self) -> dict[str, str]:
+            return {"transforms": "sequence<geometry_msgs/TransformStamped>"}
+
+    monkeypatch.setitem(
+        sys.modules, "geometry_msgs.msg", SimpleNamespace(TransformStamped=TransformStamped)
+    )
+    original = TFMessage(
+        Transform(Vector3(1), frame_id="map", ts=2.5),
+        Transform(Vector3(3), frame_id="base", ts=4.5),
+    )
+    ros = dimos_to_ros(original, RosTF)
+    assert isinstance(ros, RosTF)
+    assert ros.transforms[0].transform.translation.x == 1.0
+    result = ros_to_dimos(ros, TFMessage)
+    assert isinstance(result, TFMessage)
+    assert [(t.frame_id, t.ts, t.translation.x) for t in result] == [
+        ("map", 2.5, 1.0),
+        ("base", 4.5, 3.0),
+    ]
 
 
 def ros_node():
@@ -182,7 +265,7 @@ def test_pointstamped_pubsub(publisher, subscriber):
     """Test PointStamped publish/subscribe through ROS.
 
     Raw LCM type with nested messages (Header, Point) but NO custom dimos.msgs
-    implementation. Tests recursive field copy for non-COMPLEX_TYPES.
+    implementation. Tests direct recursive field copy.
     """
     original = PointStamped()
     original.header.stamp.sec = 1234567890
