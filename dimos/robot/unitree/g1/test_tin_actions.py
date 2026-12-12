@@ -20,7 +20,7 @@ from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
-from dimos.robot.unitree.g1.tin_actions import EDGE, LEFT, RIGHT, Tin, TinActions
+from dimos.robot.unitree.g1.tin_actions import AWAY, EDGE, LEFT, RIGHT, Tin, TinActions
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,
@@ -138,6 +138,26 @@ def test_tin_focus_returns_to_totes_when_leaving_and_never_revives_old_choices()
     kitchen.observe(tin_sample(RIGHT, 1.0), 1.0, 1.0, EDGE.root)
     kitchen.observe(tin_sample(RIGHT, 1.02), 1.02, 1.02, np.zeros(3))
     assert kitchen.active is kitchen.totes and kitchen.active.revision != rev
+
+
+def test_finished_tins_offer_an_exit_and_recheck_the_world_after_withdrawal() -> None:
+    area = ready()
+    approach = Action(verb="approach", target="tins")
+    for tin in (RIGHT, LEFT):
+        area.observe(tin_sample(tin, 100.52, shift=0.07), 0.52, 100.52)
+    ctx = area.context(0.52, EDGE.root, QUAT, None)
+    assert ctx.offers[0].verb == "step_back"
+    assert ctx.resolve(Action(verb="step_back", target="tins"), ctx.revision)
+    with pytest.raises(ValueError, match="Tins apart"):
+        ctx.resolve(approach, ctx.revision)
+    ctx = area.context(0.52, AWAY.root, QUAT, None)
+    assert all(offer.reason for offer in ctx.offers)
+    assert "Walk to another side" in ctx.detail
+    # The scene can change even after a routine is complete.
+    area.observe(tin_sample(RIGHT, 100.54), 0.54, 100.54)
+    ctx = area.context(0.54, AWAY.root, QUAT, None)
+    assert ctx.resolve(approach, ctx.revision)
+    assert "Tins apart" not in area.context(0.7, AWAY.root, QUAT, None).detail
 
 
 def test_slide_rejects_bad_stance_expiry_unknown_clutter_and_changed_dimensions() -> None:

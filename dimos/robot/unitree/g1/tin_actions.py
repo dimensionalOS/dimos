@@ -39,6 +39,7 @@ EDGE = Station(np.array([-1.30, 0.714, 0.77]), -np.pi / 2)
 AWAY = Station(EDGE.root + np.array([0.0, 0.32, 0.0]), EDGE.heading)
 DIAMETER = 0.067
 HEIGHT = 0.112
+MIN_SLIDE = 0.055
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,10 @@ class Tin:
     @property
     def direction(self) -> int:
         return 1 if self.hand == 0 else -1
+
+    def apart(self, measurement: Measurement) -> bool:
+        x, y, _ = measurement.observation.object_position
+        return self.direction * (x - self.x) >= MIN_SLIDE and abs(y - 0.17) <= 0.05
 
     def blocked(self, measurement: Measurement) -> str | None:
         x, y, _ = measurement.observation.object_position
@@ -338,7 +343,16 @@ class TinActions:
                     np.asarray(obj.observation.object_position),
                     tin.blocked(obj) or aligned,
                 )
-        offer("approach", "tins", "Line up at tins", "Sorting table", EDGE.root)
+        cleared = None
+        if (
+            not (running or reason)
+            and self.state == "ready"
+            and all(tin.apart(self.latest[tin.name]) for tin in TINS.values())
+        ):
+            cleared = (
+                "Tins apart. Walk to another side of the table" if back else "Tins apart. Back away"
+            )
+        offer("approach", "tins", "Line up at tins", "Sorting table", EDGE.root, cleared)
         offer("step_back", "tins", "Back away", "Sorting table", AWAY.root, back)
         if not running and aligned:
             offers.sort(key=lambda item: item.verb not in ("approach", "recover"))
@@ -358,7 +372,9 @@ class TinActions:
             age_s=max(
                 (max(0.0, now - m.observation.time) for m in self.latest.values()), default=None
             ),
-            detail=self._detail() if running else reason or "Slide the tins apart with one hand",
+            detail=self._detail()
+            if running
+            else reason or cleared or "Slide the tins apart with one hand",
             offers=tuple(offers),
             current=self.current,
         )
@@ -425,7 +441,7 @@ class TinActions:
         if self.selected:
             if not self.touched:
                 return "No measured finger contact"
-            if self._displacement() < 0.055:
+            if self._displacement() < MIN_SLIDE:
                 return "Tin moved less than 5.5 cm"
         station = AWAY if self.current.action.verb == "step_back" else EDGE
         return station.alignment(root, quat)
