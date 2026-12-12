@@ -455,6 +455,18 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
                 for node_output in update.values():
                     for msg in node_output.get("messages", []):
                         self._record(msg)
+                if (
+                    self._artifacts
+                    and isinstance(self._history[-1], ToolMessage)
+                    and not self._stop_event.is_set()
+                    and next(_unanswered_tool_calls(self._history[turn_start + 1 :]), None) is None
+                ):
+                    # Show the whole tool group together. _process_message submits
+                    # the final image with the preceding frames already in history.
+                    for frame in self._artifacts[:-1]:
+                        self._record(frame)
+                    del self._artifacts[:-1]
+                    break
         except Exception as e:
             # Letting this escape would end the thread, and no later message, tool
             # updates included, would be processed. Log it and return; the failed
