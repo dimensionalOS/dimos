@@ -100,6 +100,19 @@ def test_jpeg_rejects_depth_formats() -> None:
         CompressedImage.from_image(depth)
 
 
+@pytest.mark.parametrize(
+    ("fmt", "dtype", "codec"),
+    [(ImageFormat.DEPTH16, np.uint16, "png"), (ImageFormat.DEPTH, np.float32, "jxl")],
+)
+def test_depth_codec_retry(fmt, dtype, codec) -> None:
+    pixels = np.arange(100, dtype=dtype).reshape(10, 10) * 500
+    depth = Image(data=pixels, format=fmt)
+    with pytest.raises(ValueError, match=f"use format='{codec}'"):
+        CompressedImage.from_image(depth)
+    decoded = CompressedImage.from_image(depth, format=codec).decode()
+    np.testing.assert_array_equal(decoded.data, pixels, strict=True)
+
+
 def test_png_rejects_float_depth() -> None:
     depth = Image(data=np.zeros((10, 10), dtype=np.float32), format=ImageFormat.DEPTH)
     with pytest.raises(ValueError, match="PNG cannot encode"):
