@@ -85,10 +85,8 @@ class MemlockConfiguratorLinux(SystemConfigurator):
         except OSError:
             return False
         return any(
-            len(fields) == 4
-            and fields[2] == "memlock"
-            and fields[0] in (self._user, "*")
-            and fields[3] in ("unlimited", "infinity", "-1")
+            fields[:1] in ([self._user], ["*"])
+            and fields[2:] in (["memlock", "unlimited"], ["memlock", "infinity"], ["memlock", "-1"])
             for fields in (line.split() for line in lines)
         )
 
