@@ -96,8 +96,8 @@ def _find_safe_goal_bfs(
 
     # Convert distances to grid cells
     clearance_cells = int(np.ceil(min_clearance / costmap.resolution))
-    # An exact grid point can round down to the previous cell even at zero radius.
-    max_search_cells = max(1, math.ceil(max_search_distance / costmap.resolution))
+    # The start can round down one cell. The metric check still enforces the radius.
+    max_search_cells = math.ceil(max_search_distance / costmap.resolution) + 1
 
     # BFS queue and visited set
     queue = deque([(gx, gy, 0)])
@@ -169,8 +169,8 @@ def _find_safe_goal_bfs_contiguous(
 
     # Convert distances to grid cells
     clearance_cells = int(np.ceil(min_clearance / costmap.resolution))
-    # An exact grid point can round down to the previous cell even at zero radius.
-    max_search_cells = max(1, math.ceil(max_search_distance / costmap.resolution))
+    # The start can round down one cell. The metric check still enforces the radius.
+    max_search_cells = math.ceil(max_search_distance / costmap.resolution) + 1
 
     # BFS queue and visited set
     queue = deque([(gx, gy, 0)])

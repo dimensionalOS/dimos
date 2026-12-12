@@ -92,3 +92,15 @@ def test_zero_radius_requires_exact_goal(algorithm: str, y: float) -> None:
 
     assert exact == Vector3(0.4, y, 0.0)
     assert nearby is None
+
+
+@pytest.mark.parametrize("algorithm", ["bfs", "bfs_contiguous"])
+def test_safe_goal_at_radius_from_rounded_down_start(algorithm: str) -> None:
+    y, x = np.indices((32, 80))
+    free = (abs(y - 15) <= 1) | (x >= 41)
+    grid = OccupancyGrid(np.where(free, 0, 100).astype(np.int8), resolution=0.1)
+
+    # 0.3 / 0.1 rounds just below cell 3. The first clear cell is exactly 4 m away.
+    result = find_safe_goal(grid, (0.3, 1.5), algorithm=algorithm, max_search_distance=4.0)
+
+    assert result == Vector3(4.3, 1.5, 0.0)
