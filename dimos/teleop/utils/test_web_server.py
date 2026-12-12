@@ -74,3 +74,16 @@ def test_server_exit_before_startup_prevents_control_loop(module_type, mocker):
         control.assert_not_called()
     finally:
         module.stop()
+
+
+def test_https_startup_timeout_requests_shutdown(tmp_path, mocker):
+    server = TeleopWebServer(host="127.0.0.1", port=9443)
+    mocker.patch.object(server, "_ensure_certs", return_value=(None, None))
+    worker = mocker.patch("dimos.teleop.utils.web_server.threading").Thread.return_value
+    worker.is_alive.return_value = True
+    mocker.patch("dimos.teleop.utils.web_server.time").monotonic.side_effect = [0, 9, 10]
+
+    with pytest.raises(TimeoutError, match="9443"):
+        server.start_https("unready", tmp_path)
+
+    assert server._server is not None and server._server.should_exit
