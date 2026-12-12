@@ -24,7 +24,7 @@ from dimos.sim2 import scene as scene_module
 from dimos.sim2.sim import Entity, WorldMirror
 from dimos.simulation.scenes.kitchen_living.room import (
     KitchenLivingConfig,
-    body_radii,
+    body_bounds,
     neighbors,
     scaled_totes,
 )
@@ -72,8 +72,28 @@ def scene(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> UsdModel:
     return UsdModel.from_layer(stage.GetRootLayer().ExportToString())
 
 
+def test_bounds_use_collision_dimensions_and_reject_offset_cylinders() -> None:
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.CreateInMemory()
+    root = pxr.UsdGeom.Xform.Define(stage, "/apartment").GetPrim()
+    stage.SetDefaultPrim(root)
+    body = pxr.UsdGeom.Xform.Define(stage, "/apartment/tin_1")
+    body.AddTranslateOp().Set(pxr.Gf.Vec3d(-1.39, 0.17, 0.778))
+    pxr.UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    collision = pxr.UsdGeom.Cylinder.Define(stage, "/apartment/tin_1/collision")
+    pxr.UsdPhysics.CollisionAPI.Apply(collision.GetPrim())
+    collision.CreateRadiusAttr(0.035)
+    collision.CreateHeightAttr(0.11)
+    _, sizes = body_bounds(UsdModel.from_layer(stage.GetRootLayer().ExportToString()))
+    assert sizes["tin_1"] == pytest.approx((0.07, 0.07, 0.11))
+    collision.AddTranslateOp().Set(pxr.Gf.Vec3d(0, 0, 0.01))
+    with pytest.raises(ValueError, match="centered"):
+        body_bounds(UsdModel.from_layer(stage.GetRootLayer().ExportToString()))
+
+
 def test_bounds_include_authored_offsets_and_require_a_complete_mirror(scene: UsdModel) -> None:
-    radii = body_radii(scaled_totes(scene, (0.75, 2 / 3, 0.75)))
+    radii, cylinders = body_bounds(scaled_totes(scene, (0.75, 2 / 3, 0.75)))
+    assert cylinders == {}
     # Origin is on the bottom, not in the middle of the tote.
     assert radii["tote_sand"] == pytest.approx(np.linalg.norm([0.15, 0.1, 0.15]))
     world = WorldMirror()

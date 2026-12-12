@@ -22,11 +22,11 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.robot.unitree.g1.kitchen_workspace import SAGE, SAND, Measurement, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
 from dimos.robot.unitree.g1.tote_actions import ToteActions
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
-from dimos.robot.unitree.g1.tote_workspace import SAGE, SAND, Measurement, TaskFrame
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
 from dimos.simulation.scenes.kitchen_living.table import TableFixture

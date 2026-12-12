@@ -316,8 +316,8 @@ class KitchenLivingConfig(SimSceneConfig):
         return self
 
 
-def body_radii(usd: UsdModel) -> dict[str, float]:
-    """Conservative bounds in metres, including the authored scale and offset."""
+def body_bounds(usd: UsdModel) -> tuple[dict[str, float], dict[str, tuple[float, float, float]]]:
+    """Conservative obstacle radii and centered upright cylinder collision sizes, in metres."""
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "kitchen movable objects", usd.asset_root))
     time = pxr.Usd.TimeCode.Default()
@@ -325,7 +325,8 @@ def body_radii(usd: UsdModel) -> dict[str, float]:
     cache = pxr.UsdGeom.BBoxCache(
         time, [tokens.default_, tokens.proxy, tokens.render, tokens.guide]
     )
-    result = {}
+    radii: dict[str, float] = {}
+    cylinders: dict[str, tuple[float, float, float]] = {}
     for body in stage.GetDefaultPrim().GetChildren():
         if not body.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
             continue
@@ -336,8 +337,32 @@ def body_radii(usd: UsdModel) -> dict[str, float]:
         radius = float(np.linalg.norm(extent))
         if box.IsEmpty() or not np.isfinite(radius) or radius <= 0:
             raise ValueError(f"No usable bounds for {body.GetName()}")
-        result[body.GetName()] = radius
-    return result
+        name = body.GetName()
+        radii[name] = radius
+        if name in ("tin_1", "tin_2"):
+            collision = body.GetChild("collision")
+            if (
+                not collision
+                or not collision.IsA(pxr.UsdGeom.Cylinder)
+                or not collision.HasAPI(pxr.UsdPhysics.CollisionAPI)
+            ):
+                raise ValueError(f"{name} requires a cylindrical collision shape")
+            shape = pxr.UsdGeom.Cylinder(collision)
+            matrix = pxr.UsdGeom.Xformable(collision).ComputeLocalToWorldTransform(time)
+            local = np.asarray(matrix) @ np.linalg.inv(np.asarray(transform))
+            if (
+                shape.GetAxisAttr().Get() != "Z"
+                or not np.allclose(local, np.eye(4), atol=1e-7)
+                or not np.allclose(
+                    np.asarray(transform)[:3, :3].T @ np.asarray(transform)[:3, :3],
+                    np.eye(3),
+                    atol=1e-7,
+                )
+            ):
+                raise ValueError(f"{name} requires a centered, unscaled upright cylinder")
+            diameter = 2 * float(shape.GetRadiusAttr().Get())
+            cylinders[name] = (diameter, diameter, float(shape.GetHeightAttr().Get()))
+    return radii, cylinders
 
 
 def neighbors(
@@ -377,7 +402,10 @@ class KitchenLiving(SimScene):
     async def main(self) -> AsyncIterator[None]:
         async for _ in super().main():
             if self.object_contacts.transport is not None:
-                self._radii = body_radii(self.config.usd)
+                self._radii, self._sizes = body_bounds(self.config.usd)
+                sx, sy, sz = self.config.tote_scale
+                for name in ("tote_sand", "tote_sage"):
+                    self._sizes[name] = (0.4 * sx, 0.3 * sy, 0.2 * sz)
                 _ = self._main_pose
                 self._world.on_frame(self._publish_objects)
             yield
@@ -395,19 +423,18 @@ class KitchenLiving(SimScene):
                 for index, key, payload in world.received
                 if key == CONTACT_STATE
                 and index in world.entities
-                and world.entities[index].path in ("tote_sand", "tote_sage")
+                and world.entities[index].path in self._sizes
             ]
         for name, payload, nearby in observed:
             snapshot = ContactSnapshot.model_validate(payload)
             if snapshot.entity != name:
                 continue
-            sx, sy, sz = self.config.tote_scale
             self.object_contacts.publish(
                 KitchenObject(
                     main_pose=self._main_pose,
                     frame_id="apartment",
                     body_path=f"/apartment/{name}",
-                    size=(0.4 * sx, 0.3 * sy, 0.2 * sz),
+                    size=self._sizes[name],
                     snapshot=snapshot,
                     neighbors=nearby,
                     table_fixture=self.config.layout,

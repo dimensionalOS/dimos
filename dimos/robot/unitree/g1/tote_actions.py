@@ -27,11 +27,7 @@ from scipy.spatial.transform import Rotation
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
-from dimos.robot.unitree.g1.manipulation import PoseStage, ProgramExecution
-from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
-from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
-from dimos.robot.unitree.g1.tote_program import ToteProgram, table_stages, tote_stages
-from dimos.robot.unitree.g1.tote_workspace import (
+from dimos.robot.unitree.g1.kitchen_workspace import (
     COUNTER_QUAT,
     COUNTER_STAND,
     SAGE,
@@ -40,6 +36,10 @@ from dimos.robot.unitree.g1.tote_workspace import (
     Station,
     TaskFrame,
 )
+from dimos.robot.unitree.g1.manipulation import PoseStage, ProgramExecution
+from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
+from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
+from dimos.robot.unitree.g1.tote_program import ToteProgram, table_stages, tote_stages
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Position

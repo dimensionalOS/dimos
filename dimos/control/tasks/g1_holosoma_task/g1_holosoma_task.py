@@ -77,6 +77,7 @@ from dimos.robot.unitree.g1.control_safety import (
     G1ControlError,
     check_joint_velocities,
 )
+from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution, ReferenceUpdate
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
@@ -84,7 +85,6 @@ from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
 from dimos.robot.unitree.g1.tote_execution import prepare_transfer
 from dimos.robot.unitree.g1.tote_program import ToteProgram
-from dimos.robot.unitree.g1.tote_workspace import TaskFrame
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.spec.actions import Action, ActionContext, ActionResult
 from dimos.teleop.webxr.controller_types import Buttons

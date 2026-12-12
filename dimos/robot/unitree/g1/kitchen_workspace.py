@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Measured poses, support and approach limits used by the small-tote task."""
+"""Measured poses, support and bounded approach moves in the kitchen."""
 
 from dataclasses import dataclass
 from math import hypot
@@ -94,11 +94,13 @@ class TaskFrame:
     rotation: Rotation
 
     @classmethod
-    def from_object(cls, message: KitchenObject, site: PickupSite = SAND) -> "TaskFrame":
+    def from_object(cls, message: KitchenObject, site: PickupSite | None = None) -> "TaskFrame":
         pose = np.asarray(message.main_pose)
         rotation = Rotation.from_quat(pose[3:])
         if np.linalg.norm(rotation.apply([0, 0, 1]) - [0, 0, 1]) > 1e-5:
             raise ValueError("Object interaction requires a gravity-aligned spawn")
+        if site is None:
+            return cls(pose[:3], rotation)
         return cls(site.in_task(pose[:3]), HALF_TURN * rotation if site.half_turn else rotation)
 
     def task(self, poses: KeypointPoses) -> KeypointPoses:
@@ -137,22 +139,47 @@ class Measurement:
     frame: TaskFrame
     neighbors: tuple[NearbyBody, ...] | None
     table_fixture: TableFixture | None = None
+    # Sum per hand for pushing. An opposing grip uses the smaller pad force.
+    pad_loads: tuple[float, float] = (0.0, 0.0)
 
     @classmethod
     def read(
         cls, message: KitchenObject, captured_at: float, site: PickupSite = SAND
     ) -> "Measurement":
+        if not np.allclose(message.size, SMALL_SIZE, atol=1e-5, rtol=0):
+            raise ValueError("This grasp needs the 30 x 20 x 15 cm tote")
+        return cls._from_contacts(message, captured_at, site.tote, site)
+
+    @classmethod
+    def cylinder(
+        cls,
+        message: KitchenObject,
+        captured_at: float,
+        entity: str,
+        *,
+        diameter: float,
+        height: float,
+    ) -> "Measurement":
+        """Read a centered cylinder on the apartment table using its collision shape."""
+        if message.table_fixture or not np.allclose(
+            message.size, (diameter, diameter, height), atol=1e-5, rtol=0
+        ):
+            raise ValueError("Unexpected cylinder dimensions or work surface")
+        return cls._from_contacts(message, captured_at, entity, None)
+
+    @classmethod
+    def _from_contacts(
+        cls, message: KitchenObject, captured_at: float, entity: str, site: PickupSite | None
+    ) -> "Measurement":
         sample = message.snapshot
         if (
             sample.backend != "mujoco"
-            or sample.entity != site.tote
-            or message.body_path != f"/apartment/{site.tote}"
+            or sample.entity != entity
+            or message.body_path != f"/apartment/{entity}"
             or (site != SAND and message.table_fixture is not None)
             or message.frame_id != "apartment"
         ):
-            raise ValueError(f"Expected {site.tote} at its reviewed simulated pickup")
-        if not np.allclose(message.size, SMALL_SIZE, atol=1e-5, rtol=0):
-            raise ValueError("This grasp needs the 30 x 20 x 15 cm tote")
+            raise ValueError(f"Expected {entity} at its reviewed simulated pickup")
         if (
             abs(np.linalg.norm(sample.pose[3:]) - 1) > 1e-5
             or abs(np.linalg.norm(message.main_pose[3:]) - 1) > 1e-5
@@ -168,19 +195,17 @@ class Measurement:
             elif contact.body_b == message.body_path:
                 other, up = contact.body_a, contact.normal_on_b[2]
             else:
-                raise ValueError("Contact is unrelated to the selected tote")
+                raise ValueError("Contact is unrelated to the selected object")
             if other in fingers:
                 fingers[other] += contact.normal_force_n
             if other.startswith("main/"):
                 robot += contact.normal_force_n
             if other == "world":
                 support += max(0.0, up) * contact.normal_force_n
-        # The tote frame lies at the bottom centre. The enclosing rectangle is
-        # conservative for the lift gate. The evaluator uses actual mesh points.
         x, y, z, qx, qy, qz, qw = sample.pose
         attitude = Rotation.from_quat([qx, qy, qz, qw])
         nearby = message.neighbors
-        if site.half_turn:
+        if site and site.half_turn:
             x, y, z = site.in_task(np.array([x, y, z]))
             # Account for the opposite, equivalent lip. Preserve real pose
             # deviations, including pitch and roll, by changing both bases.
@@ -194,7 +219,11 @@ class Measurement:
                     for body in nearby
                 )
         zx, zy, zz = attitude.as_matrix()[2]
-        low = z - abs(zx) * 0.15 - abs(zy) * 0.10 + min(0.0, zz) * 0.15
+        if site is None:
+            low = z - abs(zz) * message.size[2] / 2 - hypot(zx, zy) * message.size[0] / 2
+        else:
+            # The tote frame lies at the bottom centre. The evaluator uses actual mesh points.
+            low = z - abs(zx) * 0.15 - abs(zy) * 0.10 + min(0.0, zz) * 0.15
         l1, l2, r1, r2 = fingers.values()
         return cls(
             ObjectObservation(
@@ -219,6 +248,7 @@ class Measurement:
             TaskFrame.from_object(message, site),
             nearby,
             message.table_fixture,
+            (l1 + l2, r1 + r2),
         )
 
     def blocked(self, source: FloatArray, goal: FloatArray) -> str | None:
@@ -335,6 +365,8 @@ class Station:
         neutral: KeypointPoses,
         linear_limit: float,
         angular_limit: float,
+        *,
+        work_root: FloatArray | None = None,
     ) -> tuple[PoseStage, ...]:
         """Retreat clear of the rim before lowering the hands alongside the body."""
         rotation = Rotation.from_euler("z", self.heading)
@@ -365,7 +397,9 @@ class Station:
         world_to_body = rotation.inv()
         # Measure extension from the work edge. A backward step moves the
         # destination root farther from that edge even with relaxed arms.
-        approach = self.root if self.counter else TASK_ROOT
+        approach = (
+            work_root if work_root is not None else (self.root if self.counter else TASK_ROOT)
+        )
         forward = world_to_body.apply(positions[4:6] - approach)[:, 0]
         if float(np.max(forward)) > 0.24:
             raised = positions[indices].copy()

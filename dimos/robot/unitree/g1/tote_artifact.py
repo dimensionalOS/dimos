@@ -61,11 +61,12 @@ def tote_contract() -> bytes:
         "source_files": {
             name: digest(Path(__file__).with_name(name))
             for name in (
+                "manipulation.py",
                 "tote_program.py",
                 "tote_execution.py",
                 "tote_walk.py",
                 "tote_actions.py",
-                "tote_workspace.py",
+                "kitchen_workspace.py",
                 "whole_body_coordinator.py",
             )
         },
