@@ -215,8 +215,15 @@ async def test_pump_stops_cleanly_on_session_close() -> None:
 async def test_offer_survives_delivery_and_keeps_sending() -> None:
     # A healthy pump keeps accepting; sanity check that the stub path works.
     session = StubSession()
-    writer = _client(session).latest_writer("cam")
+    client = _client(session)
+    writer = client.latest_writer("cam")
     try:
+        writer.offer(b"old")
+        await asyncio.sleep(0)
+        client.discard_pending("cam")
+        await asyncio.sleep(0.02)
+        assert not session.sent_frames
+
         for i in range(5):
             writer.offer(i.to_bytes(4, "little"))
             await asyncio.sleep(0)
@@ -288,9 +295,9 @@ async def test_mailbox_sends_only_newest_frame_on_delivery_notification(
     assert writer.resets == 0
 
 
-@pytest.mark.parametrize("stale_after", [0.0, 0.02])
+@pytest.mark.parametrize("stale_after, withdraw", [(0.0, False), (0.02, False), (0.02, True)])
 async def test_replacement_wakes_stalled_sender_and_preserves_deadline(
-    delivery_writer, stale_after: float
+    delivery_writer, stale_after: float, withdraw: bool
 ) -> None:
     writer, sent, waiting = delivery_writer
     writer.stale_after = stale_after
@@ -298,6 +305,11 @@ async def test_replacement_wakes_stalled_sender_and_preserves_deadline(
     writer.offer(b"old")
     await asyncio.wait_for(sent.get(), timeout=1)
     await asyncio.wait_for(waiting.get(), timeout=1)
+    if withdraw:
+        writer.offer(b"withdrawn")
+        writer.discard_pending()
+        await asyncio.sleep(2 * stale_after)
+        assert sent.empty()
     # Even an expired frame stays in flight until there is a replacement.
     assert writer.resets == 0
     writer.offer(b"new")

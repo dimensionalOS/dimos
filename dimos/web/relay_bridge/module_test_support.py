@@ -121,6 +121,7 @@ class FakeClient:
         self.control_msgs: asyncio.Queue[Msg | DataFrame] = asyncio.Queue()
         self.closed = asyncio.Event()
         self.writers: dict[str, FakeWriter] = {}
+        self.discarded: list[str] = []
         self.frames: list[tuple[str, bytes, str, dict[str, Any] | None]] = []
         # Robot-opened one-shot @control frames (publish acks/nacks).
         self.control_frames: list[Msg] = []
@@ -142,6 +143,9 @@ class FakeClient:
 
     def start_keepalive(self) -> None:
         self.keepalive_started = True
+
+    def discard_pending(self, ch: str) -> None:
+        self.discarded.append(ch)
 
     def latest_writer(self, ch: str, *, stale_after: float = 0.5) -> FakeWriter:
         writer = FakeWriter()

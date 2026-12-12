@@ -528,6 +528,7 @@ def test_paced_sender_spaces_frames_in_order_and_bounds_its_queue(monkeypatch) -
                 assert len(warnings) == 1 and "paced channel agent" in warnings[0]
                 pacer.close()
                 clock.setattr(loop, "time", lambda: sent[2][1] + 2.0)
+                pacer(b"late", None, None)  # queued before close, delivered after it
                 # Let any uncancelled timer run after its deadline.
                 await asyncio.sleep(0)
                 await asyncio.sleep(0)
@@ -826,6 +827,22 @@ def test_map2d_path_replays_and_paces(map_bridge) -> None:
         [],
         [[0.25, 0.5], [1.0, 1.0], [1.75, 0.5]],
     ]
+
+    # A returning viewer should see only the cached clear and new paths.
+    late = path.subscribers[-1]
+    path.publish(_NAV_PATH)
+    path.publish(_NAV_PATH)
+    push(module, clients[0], Subs(chs=[], n=2))
+    assert wait_until(lambda: len(path.subscribers) == 1)
+    assert clients[0].discarded == ["path"]
+    before = len(offers)
+    path.publish(_nav_path())
+    push(module, clients[0], Subs(chs=["path"], n=3))
+    assert wait_until(lambda: len(offers) > before)
+    late(_NAV_PATH)  # transport callback captured before unsubscribe
+    path.publish(_nav_path((2.0, 3.0)))
+    assert wait_until(lambda: json.loads(offers[-1][0]) == [[2.0, 3.0]])
+    assert [json.loads(payload) for payload, _ in offers[before:]] == [[], [[2.0, 3.0]]]
 
 
 def test_map2d_click_and_stop_publish(map_bridge) -> None:

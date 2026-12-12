@@ -500,6 +500,12 @@ class RelayClient:
         self._writers.append(writer)
         return writer
 
+    def discard_pending(self, ch: str) -> None:
+        """Drop unsent frames for a channel when its last viewer leaves."""
+        for writer in self._writers:
+            if writer.ch == ch:
+                writer.discard_pending()
+
     async def frames(self) -> AsyncIterator[DataFrame]:
         """Data frames pushed by the relay (viewer role).
 
@@ -639,11 +645,14 @@ class LatestChannelWriter:
         """
         if self._task.done():
             raise RuntimeError(f"latest-wins writer for {self.ch} is not running")
+        self.discard_pending()
+        self._mailbox.put_nowait((payload, meta, ts))
+        self._offered.set()
+
+    def discard_pending(self) -> None:
         if self._mailbox.full():
             self._mailbox.get_nowait()
             self.dropped += 1
-        self._mailbox.put_nowait((payload, meta, ts))
-        self._offered.set()
 
     def stop(self) -> None:
         self._task.cancel()
@@ -653,16 +662,18 @@ class LatestChannelWriter:
         closed = asyncio.create_task(session.closed.wait())
         try:
             while not session.closed.is_set():
-                get = asyncio.create_task(self._mailbox.get())
+                offered = asyncio.create_task(self._offered.wait())
                 try:
-                    await asyncio.wait({get, closed}, return_when=asyncio.FIRST_COMPLETED)
-                    if not get.done():
-                        break  # session closed with an empty mailbox
-                    payload, meta, ts = get.result()
+                    await asyncio.wait({offered, closed}, return_when=asyncio.FIRST_COMPLETED)
                 finally:
-                    get.cancel()
+                    offered.cancel()
                 if session.closed.is_set():
                     break
+                self._offered.clear()
+                # Keep the frame discardable until the same loop turn as send_frame.
+                if self._mailbox.empty():
+                    continue
+                payload, meta, ts = self._mailbox.get_nowait()
                 stream_id = self._client.send_frame(
                     self.ch, payload, delivery="latest", meta=meta, ts=ts
                 )
@@ -670,36 +681,41 @@ class LatestChannelWriter:
                 if not session.stream_in_flight(stream_id):
                     continue
                 deadline = time.monotonic() + self.stale_after
-                self._offered.clear()
                 delivered = asyncio.create_task(session.wait_delivered(stream_id, timeout=None))
-                offered = asyncio.create_task(self._offered.wait())
                 try:
-                    if self._mailbox.empty():
-                        # With no replacement, keep this frame even beyond
-                        # its stale deadline. An offer wakes this wait.
-                        await asyncio.wait(
-                            {delivered, offered, closed}, return_when=asyncio.FIRST_COMPLETED
-                        )
-                    if not delivered.done() and not session.closed.is_set():
-                        # A newer frame is waiting. ACKs or the original
-                        # deadline release it; more offers only replace it.
-                        await asyncio.wait(
+                    while not delivered.done() and not session.closed.is_set():
+                        if self._mailbox.empty():
+                            # The last viewer can withdraw the replacement. Keep
+                            # watching this stream with its original deadline.
+                            self._offered.clear()
+                            offered = asyncio.create_task(self._offered.wait())
+                            try:
+                                await asyncio.wait(
+                                    {delivered, offered, closed},
+                                    return_when=asyncio.FIRST_COMPLETED,
+                                )
+                            finally:
+                                offered.cancel()
+                            continue
+                        done, _ = await asyncio.wait(
                             {delivered, closed},
                             timeout=max(0.0, deadline - time.monotonic()),
                             return_when=asyncio.FIRST_COMPLETED,
                         )
+                        if not done and not self._mailbox.empty():
+                            # The deadline passed with a replacement still waiting.
+                            if (
+                                not session.closed.is_set()
+                                and session.stream_in_flight(stream_id)
+                                and session.reset_if_in_flight(stream_id)
+                            ):
+                                self.resets += 1
+                            break
                     if delivered.done():
                         delivered.result()  # surface an unexpected delivery failure
-                    elif not session.closed.is_set() and session.stream_in_flight(stream_id):
-                        # Stalled with a newer frame waiting: abandon this one.
-                        # reset_if_in_flight rechecks membership in this same
-                        # event-loop turn (required, see docs/web/protocol.md).
-                        if session.reset_if_in_flight(stream_id):
-                            self.resets += 1
                 finally:
                     delivered.cancel()
-                    offered.cancel()
-                    await asyncio.gather(delivered, offered, return_exceptions=True)
+                    await asyncio.gather(delivered, return_exceptions=True)
         finally:
             closed.cancel()
         logger.info(f"latest-wins writer for {self.ch}: session closed, stopping")
