@@ -1,0 +1,667 @@
+{
+  "scope": "Measured tabletop, computer-rendered views, observed object poses and contact from simulator truth. In-process coordinator. No locomotion target or real robot.",
+  "protocol_sha256": "663039e05712609a19f90db7ea6aece5fc19c2f5c6a352e7e38ebe87022e4bb3",
+  "source_revision": "e64165313a8dabe34883015a1af0d3c1b33861a0",
+  "session_owner": "da6713b255eddddb42b04a1643553cf90d91e2e7",
+  "wheel_sha256": "ce9277c18bac6fdbff1cb49f018846fbd5fbb8e91505808864502bb2d57bcb86",
+  "validation": {
+    "position_error_mm": [
+      9.72356840780253,
+      1.7074775668298736
+    ],
+    "yaw_error_deg": 0.3930052779122078,
+    "focal_error_px": 0.3897296846377003,
+    "center_rms_mm": 40.746953955040496,
+    "max_center_mm": 44.23224525583928,
+    "mean_rotation_deg": 0.16618968261682832,
+    "table_error_mm": [
+      7.25419500822877,
+      1.644737983233835,
+      9.224493943726486
+    ],
+    "tote_error_mm": [
+      6.283011569718,
+      1.290569957154375,
+      7.579155411539612
+    ]
+  },
+  "frozen": 3,
+  "candidates": {
+    "1": {
+      "sha256": "ec76e1daa2d373e24ab71010d3e28404fc703efbbdae66799bce1e96a6bffd3f",
+      "manifest": {
+        "schema_version": 1,
+        "runtime": "dimos.robot.unitree.g1.tote_program/v1",
+        "entrypoint": "program.json",
+        "contract": "contract.json",
+        "files": {
+          "program.json": "0f955435ea6b568e22c1974eb82411de09461a03b9cb4f303471aecb0fd07f58",
+          "contract.json": "5b872ab553e2ffdc1aebe543ad588430a05cbdcb0801524762122199e3d55f38",
+          "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+          "environment.lock": "730fb1d0c99e23fe35a42e1f764618237b0b591fff3abb8fec2c5f63cdbcde6e"
+        },
+        "requirements": {
+          "python": "3.12",
+          "distributions": {
+            "dimos": "0.0.16",
+            "pydantic": "2.12.5",
+            "numpy": "2.3.5",
+            "scipy": "1.17.0",
+            "holosoma-inference": "0.1.4",
+            "onnxruntime": "1.24.1",
+            "mujoco": "4.0.1"
+          },
+          "sources": {
+            "holosoma-inference": {
+              "repository": "https://github.com/Nabla7/holosoma",
+              "revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+              "subdirectory": "src/holosoma_inference"
+            }
+          }
+        },
+        "source_revision": "e64165313a8dabe34883015a1af0d3c1b33861a0",
+        "parents": []
+      }
+    },
+    "2": {
+      "sha256": "eff093d052e0ae8c10929922a2026cc288cf188d5886859fb58adfd234ca48d2",
+      "manifest": {
+        "schema_version": 1,
+        "runtime": "dimos.robot.unitree.g1.tote_program/v1",
+        "entrypoint": "program.json",
+        "contract": "contract.json",
+        "files": {
+          "program.json": "2eeaeb42bf95b9b3581b727e7bf41cd0fdb88cd7fdca59d46c003cc5f4c7ed67",
+          "contract.json": "5b872ab553e2ffdc1aebe543ad588430a05cbdcb0801524762122199e3d55f38",
+          "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+          "environment.lock": "730fb1d0c99e23fe35a42e1f764618237b0b591fff3abb8fec2c5f63cdbcde6e"
+        },
+        "requirements": {
+          "python": "3.12",
+          "distributions": {
+            "dimos": "0.0.16",
+            "pydantic": "2.12.5",
+            "numpy": "2.3.5",
+            "scipy": "1.17.0",
+            "holosoma-inference": "0.1.4",
+            "onnxruntime": "1.24.1",
+            "mujoco": "4.0.1"
+          },
+          "sources": {
+            "holosoma-inference": {
+              "repository": "https://github.com/Nabla7/holosoma",
+              "revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+              "subdirectory": "src/holosoma_inference"
+            }
+          }
+        },
+        "source_revision": "e64165313a8dabe34883015a1af0d3c1b33861a0",
+        "parents": []
+      }
+    },
+    "3": {
+      "sha256": "e9111108d0ae1a5e9bc106dd3f4e12e0f0d198241be8521587f0624b5eba38cc",
+      "manifest": {
+        "schema_version": 1,
+        "runtime": "dimos.robot.unitree.g1.tote_program/v1",
+        "entrypoint": "program.json",
+        "contract": "contract.json",
+        "files": {
+          "program.json": "5195582315da02e001f79d99041ce23d2e9f2c9f79bde3af822756034596552d",
+          "contract.json": "5b872ab553e2ffdc1aebe543ad588430a05cbdcb0801524762122199e3d55f38",
+          "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+          "environment.lock": "730fb1d0c99e23fe35a42e1f764618237b0b591fff3abb8fec2c5f63cdbcde6e"
+        },
+        "requirements": {
+          "python": "3.12",
+          "distributions": {
+            "dimos": "0.0.16",
+            "pydantic": "2.12.5",
+            "numpy": "2.3.5",
+            "scipy": "1.17.0",
+            "holosoma-inference": "0.1.4",
+            "onnxruntime": "1.24.1",
+            "mujoco": "4.0.1"
+          },
+          "sources": {
+            "holosoma-inference": {
+              "repository": "https://github.com/Nabla7/holosoma",
+              "revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+              "subdirectory": "src/holosoma_inference"
+            }
+          }
+        },
+        "source_revision": "e64165313a8dabe34883015a1af0d3c1b33861a0",
+        "parents": []
+      }
+    },
+    "4": {
+      "sha256": "f2b29f844007aca684c95e9a0f8dd5c09e3e2ad1645ee7295311d8af1419b6a3",
+      "manifest": {
+        "schema_version": 1,
+        "runtime": "dimos.robot.unitree.g1.tote_program/v1",
+        "entrypoint": "program.json",
+        "contract": "contract.json",
+        "files": {
+          "program.json": "ee7caa96356a932a7ea7e0a5cdddc9776a6e71872f215fd057d0c8d6b8c76266",
+          "contract.json": "5b872ab553e2ffdc1aebe543ad588430a05cbdcb0801524762122199e3d55f38",
+          "holosoma_global_mocap.onnx": "b33d87e09bce1db6ec0d25bed8322de7f677b26646f5d9ea43000c54cd50cd14",
+          "environment.lock": "730fb1d0c99e23fe35a42e1f764618237b0b591fff3abb8fec2c5f63cdbcde6e"
+        },
+        "requirements": {
+          "python": "3.12",
+          "distributions": {
+            "dimos": "0.0.16",
+            "pydantic": "2.12.5",
+            "numpy": "2.3.5",
+            "scipy": "1.17.0",
+            "holosoma-inference": "0.1.4",
+            "onnxruntime": "1.24.1",
+            "mujoco": "4.0.1"
+          },
+          "sources": {
+            "holosoma-inference": {
+              "repository": "https://github.com/Nabla7/holosoma",
+              "revision": "d23af9b89225f1d99ab758ba571a638b12dc6ae7",
+              "subdirectory": "src/holosoma_inference"
+            }
+          }
+        },
+        "source_revision": "e64165313a8dabe34883015a1af0d3c1b33861a0",
+        "parents": []
+      }
+    }
+  },
+  "gaps_order": [
+    "pinch interruption",
+    "unsupported",
+    "support interrupted after opening"
+  ],
+  "gaps_unit": "ms summed across 2 ms solver samples. Longest gives maximum single interruption.",
+  "trials": [
+    {
+      "split": "dev",
+      "seed": 672,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 29.72,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 32.22,
+      "failure": "carry: Target miss 29.7 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-4paj5nrk",
+      "recording_sha256": "8fe13612c592904395e5cf321ebc48464db7a20930348b98b8e714d666dabe72",
+      "metrics_sha256": "38e9be78df9db6974a9cbb2257d136794f8f78906536dffebb0c4612034b8b9c"
+    },
+    {
+      "split": "dev",
+      "seed": 673,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 30.38,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 32.22,
+      "failure": "carry: Target miss 30.4 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-jjhi_ill",
+      "recording_sha256": "15a1149fb1f6f87c25103b305822aba78d1734e53bc2f49080d7620b831dc07c",
+      "metrics_sha256": "4e86025e3619a8009385fc8bd47dd6504a606bc6de2caec94940cb03f4c9a759"
+    },
+    {
+      "split": "dev",
+      "seed": 674,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 45.32,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 45.3 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-2ulgqaav",
+      "recording_sha256": "87b619d27951755881f92c6d75b16077b99b2c17d617e589534467204137c3f9",
+      "metrics_sha256": "ed0f102aac30d098cfc5dbc201838a982a313c834cd4ba05ccdc74c0b1bd9aab"
+    },
+    {
+      "split": "dev",
+      "seed": 672,
+      "candidate": 2,
+      "success": false,
+      "xy_mm": 32.29,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 37.1,
+      "failure": "place: Target miss 32.3 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-tat93its",
+      "recording_sha256": "a584931461d73aff107f5c80db97eea1f7df0e253d116e08d71e1c9cc81861f7",
+      "metrics_sha256": "ef678ebced71aa9915bfc23512a5ca561b07bf396f1d0e81a153bc4127b85846"
+    },
+    {
+      "split": "dev",
+      "seed": 673,
+      "candidate": 2,
+      "success": false,
+      "xy_mm": 39.89,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 39.9 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-h7kfzf3x",
+      "recording_sha256": "83574680d7124c116e920240940ebbe61e9173609bdaded35cdea5698bebb905",
+      "metrics_sha256": "2b939fc4f03a8368e6da167d0cd76dca6c46e5a1e7ea5c7a6c26e3c5ba827d40"
+    },
+    {
+      "split": "dev",
+      "seed": 674,
+      "candidate": 2,
+      "success": true,
+      "xy_mm": 6.04,
+      "gaps_ms": [
+        0,
+        44,
+        214
+      ],
+      "longest_ms": [
+        0,
+        4,
+        6
+      ],
+      "simulated_s": 44.7,
+      "failure": null,
+      "trial": "g1-tote-efdrd62x",
+      "recording_sha256": "01b7b15c5405b8c4cf5288086548fabeceb04ec6d25cdffdb3f3afb40046c801",
+      "metrics_sha256": "ad1f4f0959a341304d46a2e4352e870802fcd832ee90f5223ac2c3e6a282b8fe"
+    },
+    {
+      "split": "dev",
+      "seed": 672,
+      "candidate": 3,
+      "success": true,
+      "xy_mm": 7.11,
+      "gaps_ms": [
+        0,
+        22,
+        116
+      ],
+      "longest_ms": [
+        0,
+        4,
+        6
+      ],
+      "simulated_s": 44.64,
+      "failure": null,
+      "trial": "g1-tote-8opa3ddg",
+      "recording_sha256": "b5a99503f5bdb65ee68f6d11659daf5d9867c316a4a34142137e6391b756440d",
+      "metrics_sha256": "a16b5e1180d2e5913377bb36393c13599cc5084519d65a8bc1ce7a67ea064589"
+    },
+    {
+      "split": "dev",
+      "seed": 673,
+      "candidate": 3,
+      "success": true,
+      "xy_mm": 9.33,
+      "gaps_ms": [
+        0,
+        38,
+        128
+      ],
+      "longest_ms": [
+        0,
+        4,
+        6
+      ],
+      "simulated_s": 44.04,
+      "failure": null,
+      "trial": "g1-tote-12cnj_tq",
+      "recording_sha256": "c1b2c8fc4686d6dbe200a45fedea5595ce4c7b3d586bf25c3a2481379c10d0a6",
+      "metrics_sha256": "cc0041c8ea028fcb471d4a4f4e28061e6d0335cad2a23aa413d7a4e1e6138f52"
+    },
+    {
+      "split": "dev",
+      "seed": 674,
+      "candidate": 3,
+      "success": true,
+      "xy_mm": 16.08,
+      "gaps_ms": [
+        0,
+        16,
+        64
+      ],
+      "longest_ms": [
+        0,
+        4,
+        4
+      ],
+      "simulated_s": 41.68,
+      "failure": null,
+      "trial": "g1-tote-lxium7af",
+      "recording_sha256": "ace294819708eec15ffe2d0a536ec032ea791c01085c925b9df02ff9dfa5390a",
+      "metrics_sha256": "4f140feb2db1d67d30e9021776a81dcf9d140c50e110a5d9b2e80d46b9c546db"
+    },
+    {
+      "split": "dev",
+      "seed": 672,
+      "candidate": 4,
+      "success": false,
+      "xy_mm": 33.05,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 33.1 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-eiucj_l6",
+      "recording_sha256": "e8574f31a1f22cddfb99822f3a3738665d7d19edbd40349f230a6bc946faea83",
+      "metrics_sha256": "bfe4b81a9a6c1e8de5320e3647bb23cfc34fc9c27fbe5ad40163abf49011c64c"
+    },
+    {
+      "split": "dev",
+      "seed": 673,
+      "candidate": 4,
+      "success": false,
+      "xy_mm": 36.87,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 36.9 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-t4kki9wo",
+      "recording_sha256": "7df3626d214cde843ce474f7c1b65ef26a4b12b910d54cb52c135d07f4b1a089",
+      "metrics_sha256": "6749bcfc9d015d2dd40726e56ed457e7a7b69848eead297414a03a9e33e3dad3"
+    },
+    {
+      "split": "dev",
+      "seed": 674,
+      "candidate": 4,
+      "success": false,
+      "xy_mm": 28.72,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 28.7 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-n3prdh2w",
+      "recording_sha256": "f40eae52fcf94cc93ad67ff7da1d5c6c0cc7f7d8624a653358ea70ef170868c2",
+      "metrics_sha256": "d42059b64e66dcf1501710976d4f623ff0466d5d7509e570796b989c3f934c0e"
+    },
+    {
+      "split": "heldout",
+      "seed": 890,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 45.78,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 45.8 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-hbpbzof_",
+      "recording_sha256": "dbd922fd15fee0ff67e31a090e3989220e2fb0e990752a796a71dbd4a64ffc0e",
+      "metrics_sha256": "de91aebebd07d26ed8b48811647a7b82948b9ac693b8926af4dd1d91959951dd"
+    },
+    {
+      "split": "heldout",
+      "seed": 891,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 47.36,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 47.4 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-zjqsxxik",
+      "recording_sha256": "6c1271b7f02eccd435d1ac88e85cbaf329707c2aba79d33107760f822b93bed1",
+      "metrics_sha256": "f226f6c5e00d79654ccbf25e71246be7c178dfd1520abd14bde67c687a6d7e00"
+    },
+    {
+      "split": "heldout",
+      "seed": 892,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 45.32,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 45.3 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-kl2kwp00",
+      "recording_sha256": "79bf8881e7dd7dcae6b7d309fb57d0be3e8a14a18aa5ba5401205c4eb7b35270",
+      "metrics_sha256": "532a9c8a6e05ea46b151ed4039ce679f2fa3447ee79820f05ee2fd0268e50cf3"
+    },
+    {
+      "split": "heldout",
+      "seed": 893,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 29.38,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 32.22,
+      "failure": "carry: Target miss 29.4 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-ajr347p7",
+      "recording_sha256": "b49f78047e57fadda1cc500acc949aaf10a2ff948157bfcca294296eda2d72dc",
+      "metrics_sha256": "0973fa79d18dc76877a7bb4161f6ddc1224d9d3bd7a1aad31fde42afabc5b935"
+    },
+    {
+      "split": "heldout",
+      "seed": 894,
+      "candidate": 1,
+      "success": false,
+      "xy_mm": 43.07,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 43.1 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-yt45jpcc",
+      "recording_sha256": "1d81250c170f8914e01eee2182fe9ec8d8903d8f078b47f3a2028348ece66382",
+      "metrics_sha256": "62d1d8ddba668789dfeb3ccead5b48698dc7708abf0418ce3d7d79fd3bc51093"
+    },
+    {
+      "split": "heldout",
+      "seed": 890,
+      "candidate": 3,
+      "success": true,
+      "xy_mm": 14.0,
+      "gaps_ms": [
+        0,
+        16,
+        80
+      ],
+      "longest_ms": [
+        0,
+        2,
+        6
+      ],
+      "simulated_s": 41.82,
+      "failure": null,
+      "trial": "g1-tote-75wuvhub",
+      "recording_sha256": "6e38288aa9122af021a83a761abfb214646dfc28cb770794f89d7b794fe2bea3",
+      "metrics_sha256": "b27f923cb1a45857810ad94e6264d5be3dba98f9f3a3337982e48db5c22efafa"
+    },
+    {
+      "split": "heldout",
+      "seed": 891,
+      "candidate": 3,
+      "success": false,
+      "xy_mm": 36.01,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 35.72,
+      "failure": "place: Target miss 36.0 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-5pglf6dt",
+      "recording_sha256": "f4b60b355077fa264c6d48fbe729a907f788a2eea9cc04e99bbe710dcc53daa8",
+      "metrics_sha256": "35deedc3e3f2b937d7afafdc52c5b3984adc96ca9726d3cd7808e8e44000a527"
+    },
+    {
+      "split": "heldout",
+      "seed": 892,
+      "candidate": 3,
+      "success": true,
+      "xy_mm": 9.53,
+      "gaps_ms": [
+        0,
+        20,
+        92
+      ],
+      "longest_ms": [
+        0,
+        2,
+        4
+      ],
+      "simulated_s": 42.92,
+      "failure": null,
+      "trial": "g1-tote-lynwo_2j",
+      "recording_sha256": "d1d438c3f9ff60fcff6b5ec9fe763ade825e9b72de2317067eb9f8aac9805a07",
+      "metrics_sha256": "16601139ede80ba202e2f10844104295856c465306133383290da70dbc692b93"
+    },
+    {
+      "split": "heldout",
+      "seed": 893,
+      "candidate": 3,
+      "success": false,
+      "xy_mm": 25.93,
+      "gaps_ms": [
+        0,
+        0,
+        0
+      ],
+      "longest_ms": [
+        0,
+        0,
+        0
+      ],
+      "simulated_s": 38.16,
+      "failure": "place: Target miss 25.9 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "trial": "g1-tote-xztumry0",
+      "recording_sha256": "ae8da211ae3aed257d8ab3d3ce70189d0b080ed783d2e597ce04d6b6e41dbcb4",
+      "metrics_sha256": "1ec11d02fa64313162806dd26b99547a9c051846eedc89076f8a62da144f7921"
+    },
+    {
+      "split": "heldout",
+      "seed": 894,
+      "candidate": 3,
+      "success": true,
+      "xy_mm": 21.07,
+      "gaps_ms": [
+        0,
+        0,
+        8
+      ],
+      "longest_ms": [
+        0,
+        0,
+        2
+      ],
+      "simulated_s": 40.2,
+      "failure": null,
+      "trial": "g1-tote-evmjmlv1",
+      "recording_sha256": "54396f3231415308bea86935c81029395f259a83670c4e3ee8e946213fe73dde",
+      "metrics_sha256": "9f2a1c7f5a65a5a4d09855d7de34760275d100c1ba1933964817e9c1243f4407"
+    }
+  ]
+}
