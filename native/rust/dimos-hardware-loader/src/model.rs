@@ -293,6 +293,7 @@ impl HardwareUsd {
 /// A hardware's moving joints between frame ids, posed from joint positions.
 #[derive(Clone, Debug)]
 pub struct JointPoser {
+    prefix: String,
     joints: Vec<PosedJoint>,
 }
 
@@ -311,11 +312,12 @@ struct PosedJoint {
 
 impl JointPoser {
     /// The edges of the joints `names` gives positions for (rad or m), and of the joints that follow them.
+    /// Joint names may be local or qualified by this hardware's namespace.
     pub fn pose(&self, names: &[String], positions: &[f64]) -> Vec<TfEdge> {
         let position_of = |name: &str| {
             names
                 .iter()
-                .position(|n| n == name)
+                .position(|n| n.strip_prefix(&self.prefix).unwrap_or(n) == name)
                 .and_then(|i| positions.get(i).copied())
         };
         let mut edges = Vec::new();
@@ -438,7 +440,7 @@ impl Hardware {
         Ok(edges)
     }
 
-    /// The moving joints `owned` names (by prim name) and those that mimic them, between frame ids, named as joint_state names them: the joint prim's name under the namespace.
+    /// The moving joints `owned` names (by prim name) and those that mimic them, between frame ids.
     pub fn joint_poser(&self, owned: &[String]) -> Result<JointPoser> {
         let frames = self.frame_ids()?;
         let id = |frame: &str| {
@@ -447,12 +449,10 @@ impl Hardware {
                 .cloned()
                 .ok_or_else(|| error(format!("{frame:?} has no frame id")))
         };
-        let named = |name: &str| {
-            if self.namespace.is_empty() {
-                name.to_string()
-            } else {
-                format!("{}/{name}", self.namespace)
-            }
+        let prefix = if self.namespace.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", self.namespace)
         };
         let (_, moving) = self.tf_usd().joints()?;
         let mut joints = Vec::new();
@@ -463,17 +463,17 @@ impl Hardware {
                 continue;
             }
             joints.push(PosedJoint {
-                name: named(&how.name),
+                name: how.name,
                 parent: id(&joint.parent)?,
                 child: id(&joint.child)?,
                 translation: joint.translation,
                 rotation: joint.rotation,
                 axis: how.axis,
                 prismatic: how.prismatic,
-                mimic: how.mimic.map(|m| (named(&m.leader), m.gearing, m.offset)),
+                mimic: how.mimic.map(|m| (m.leader, m.gearing, m.offset)),
             });
         }
-        Ok(JointPoser { joints })
+        Ok(JointPoser { prefix, joints })
     }
 
     /// The mount edge, namespace -> top frame, where the top prim's own transform puts it; None when not attached.
@@ -798,6 +798,13 @@ def Xform "bot"
             &[std::f64::consts::FRAC_PI_2],
         );
         assert_eq!(edges.len(), 2);
+        assert_eq!(
+            poser.pose(&["arm_joint".to_string()], &[std::f64::consts::FRAC_PI_2]),
+            edges
+        );
+        assert!(poser
+            .pose(&["other/arm_joint".to_string()], &[1.0])
+            .is_empty());
         let arm = edges.iter().find(|e| e.child == "arm/bot/link").unwrap();
         assert_eq!(arm.parent, "arm/bot/base");
         assert!((arm.translation[2] - 1.0).abs() < 1e-9);
