@@ -50,9 +50,13 @@ def test_new_frame_preserves_untouched_columns(grid, expected):
             np.array([[0.5, 0.5, 0.5], [0.5, 0.5, 1.5], [2.5, 0.5, 0.5]], dtype=np.float32)
         )
     )
-    grid.add_frame(PointCloud2.from_numpy(np.array([[0.5, 0.5, 2.5]], dtype=np.float32)))
+    grid.add_frame(
+        PointCloud2.from_numpy(np.array([[0.5, 0.5, 2.5]], dtype=np.float32), timestamp=0.0)
+    )
 
-    points = grid.get_global_pointcloud2().points_f32()
+    cloud = grid.get_global_pointcloud2()
+    assert cloud.ts == 0.0
+    points = cloud.points_f32()
     assert {tuple(point) for point in points} == expected
     # Each keyframe keeps its grid. A message alone should retain only one cloud.
     assert not hasattr(grid, "_cached_get_global_pointcloud")
