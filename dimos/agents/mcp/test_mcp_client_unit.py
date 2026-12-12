@@ -194,6 +194,22 @@ def test_marked_failure_reaches_langchain_and_continuations(mcp_client: Agent) -
     assert retry.content == "Hello, world!"
 
 
+@pytest.mark.parametrize("caption", ["", "a box"])
+def test_continuation_queues_the_image_with_the_detection(mcp_client: Agent, caption: str) -> None:
+    mcp_client._fetch_tools()
+    image = _image("frame")
+    content = [{"type": "text", "text": caption}, image] if caption else [image]
+    with patch.object(mcp_client, "_mcp_tool_call", return_value=content):
+        mcp_client.dispatch_continuation({"tool": "greet"}, {"label": "parcel"})
+
+    msg = mcp_client._message_queue.get_nowait()
+    assert isinstance(msg, HumanMessage)
+    assert isinstance(msg.content, list) and image in msg.content
+    assert "parcel" in msg.text and caption in msg.text and "started" not in msg.text
+    assert msg.additional_kwargs[TOOL_ORIGIN_KEY] == "greet"
+    assert mcp_client._message_queue.empty()
+
+
 def test_image_result_follows_as_a_tool_tagged_user_turn(mcp_client: Agent) -> None:
     """An image cannot ride the tool response, so it follows as a HumanMessage
     naming its tool, or chat UIs would show it as typed input."""
