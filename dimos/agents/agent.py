@@ -402,7 +402,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
                     tool_args[key] = continuation_context[context_key]
 
         try:
-            text = tool_content_text(self._mcp_tool_call(tool_name, tool_args))
+            content = self._mcp_tool_call(tool_name, tool_args)
+            text = tool_content_text(content)
         except Exception as e:
             self._message_queue.put(
                 HumanMessage(f"Continuation '{tool_name}' failed with error: {e}")
@@ -410,12 +411,20 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             return
 
         label = continuation_context.get("label", "unknown")
-        self._message_queue.put(
-            HumanMessage(
-                f"Automatically executed '{tool_name}' as a continuation of lookout "
-                f"detection (detected: {label}). Result: {text or 'started'}"
-            )
+        images = [block for block in content if block.get("type") == "image_url"]
+        result = text or ("image attached" if images else "started")
+        summary = (
+            f"Automatically executed '{tool_name}' as a continuation of lookout "
+            f"detection (detected: {label}). Result: {result}"
         )
+        if images:
+            message = HumanMessage(
+                content=[{"type": "text", "text": summary}, *images],
+                additional_kwargs={TOOL_ORIGIN_KEY: tool_name},
+            )
+        else:
+            message = HumanMessage(summary)
+        self._message_queue.put(message)
 
     def _thread_loop(self) -> None:
         while not self._stop_event.is_set():
