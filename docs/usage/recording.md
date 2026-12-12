@@ -9,6 +9,12 @@ dimos --record --simulation run unitree-go2
 dimos --record --robot-ip 192.168.123.161 run unitree-go2
 ```
 
+For a short simulation recording, start timing when the Python recorder
+prints `Recording to` and the file path. Press Ctrl+C after about ten
+seconds and wait for the command to exit. Run `dimos mem summary` with
+the printed path. Check each stream's item count and duration. Streams
+can start at different times.
+
 Bare `--record` means `--record sqlite`. SQLite lands at
 `recordings/<run-id>/memory.db`; MCAP lands at
 `recordings/<run-id>/memory.mcap`. The root is under the checkout, or
