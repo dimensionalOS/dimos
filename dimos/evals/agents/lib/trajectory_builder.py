@@ -105,6 +105,22 @@ class TrajectoryBuilder:
         )
         self._steps[-1] = replace(last, observation=Observation(results=results))
 
+    def event(self, message: str, *, at: float | None = None) -> None:
+        """Record execution evidence without inventing a model or tool call.
+
+        Program and neural-policy subjects keep their files in the environment's
+        artifacts and describe the measured outcome here. This contributes no
+        model turns, tokens or inference cost.
+        """
+        self._steps.append(
+            Step(
+                step_id=len(self._steps) + 1,
+                timestamp=_iso(time.time() if at is None else at),
+                source="system",
+                message=message,
+            )
+        )
+
     def build(self, ended_by: EndedBy, *, error: str = "", blocked_calls: int = 0) -> Trajectory:
         metrics = [s.metrics for s in self._steps if s.metrics]
         return Trajectory(
