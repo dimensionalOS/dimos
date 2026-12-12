@@ -220,6 +220,28 @@ def test_image_result_follows_as_a_tool_tagged_user_turn(mcp_client: Agent) -> N
     ]
 
 
+def test_model_sees_parallel_images_before_it_replies(mcp_client: Agent) -> None:
+    calls = [_call("greet", "a"), _call("greet", "b")]
+    model = MockModel(responses=[AIMessage(content="", tool_calls=calls), "seen"])
+    mcp_client._state_graph = create_agent(model=model, tools=mcp_client._fetch_tools())
+
+    with (
+        patch.object(
+            mcp_client, "_mcp_tool_call", side_effect=[[_image("left")], [_image("right")]]
+        ),
+        patch.object(
+            MockModel, "_generate", autospec=True, side_effect=MockModel._generate
+        ) as generate,
+    ):
+        assert mcp_client.infer(HumanMessage("compare")).text == "seen"
+
+    assert generate.call_count == 2
+    first, second, *frames = generate.call_args.args[1][-4:]
+    assert isinstance(first, ToolMessage) and isinstance(second, ToolMessage)
+    assert {first.tool_call_id, second.tool_call_id} == {"a", "b"}
+    assert {_blocks(frame)[1]["image_url"]["url"] for frame in frames} == {"left", "right"}
+
+
 def test_mcp_request_error_propagation(mcp_client: Agent) -> None:
     def error_payload(body: dict[str, object]) -> dict[str, object]:
         return {
