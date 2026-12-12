@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING
@@ -28,6 +29,7 @@ from dimos.core.run_registry import get_most_recent, list_runs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from typing import TextIO
 
 _STANDARD_KEYS = {"timestamp", "level", "logger", "event", "func_name", "lineno"}
 _LEVEL_COLORS = {"err": "\033[31m", "war": "\033[33m", "deb": "\033[2m"}
@@ -81,16 +83,51 @@ def format_line(raw: str, *, json_output: bool = False) -> str:
     return line
 
 
+def _history(
+    path: Path,
+    stream: TextIO,
+    count: int | None,
+    stop: Callable[[], bool] | None = None,
+    previous: os.stat_result | None = None,
+) -> deque[str]:
+    """Read newest file first, only opening backups needed to fill the tail."""
+    history: deque[str] = deque(maxlen=count)
+    for line in stream:
+        if stop is not None and stop():
+            return deque()
+        history.append(line)
+
+    # RotatingFileHandler numbers the most recent backup .1, then .2, ...
+    newer = os.fstat(stream.fileno())
+    index = 0
+    while count is None or len(history) < count:
+        newer_path = path if index == 0 else Path(f"{path}.{index}")
+        index += 1
+        try:
+            with open(f"{path}.{index}") as backup:
+                # Several rotations may have moved the file just read farther back.
+                # Only prepend a backup adjacent to that file, never a newer one.
+                if not os.path.samestat(newer, newer_path.stat()):
+                    continue
+                identity = os.fstat(backup.fileno())
+                if previous is not None and os.path.samestat(previous, identity):
+                    break
+                newer = identity
+                older: deque[str] = deque(maxlen=None if count is None else count - len(history))
+                for line in backup:
+                    if stop is not None and stop():
+                        return deque()
+                    older.append(line)
+                history.extendleft(reversed(older))
+        except FileNotFoundError:
+            break
+    return history
+
+
 def read_log(path: Path, count: int | None = 50) -> list[str]:
-    """Read last *count* lines from a log file (``None`` = all)."""
-    if count is None:
-        return path.read_text().splitlines(keepends=True)
-    # Only keep the tail — avoids loading the full file into a list.
-    tail: deque[str] = deque(maxlen=count)
+    """Read the last *count* lines across retained logs (``None`` = all)."""
     with open(path) as f:
-        for line in f:
-            tail.append(line)
-    return list(tail)
+        return list(_history(path, f, count))
 
 
 def follow_log(
@@ -101,22 +138,35 @@ def follow_log(
     *stop* is an optional callable; when it returns ``True`` the
     generator exits cleanly.
     """
-    with open(path) as f:
-        history: deque[str] = deque(maxlen=count)
-        for line in f:
-            if stop is not None and stop():
-                return
-            history.append(line)
-        for line in history:
-            if stop is not None and stop():
-                return
-            yield line
-        while stop is None or not stop():
-            line = f.readline()
-            if line:
+    previous = None
+    while True:
+        with open(path) as f:
+            for line in _history(path, f, count, stop, previous):
+                if stop is not None and stop():
+                    return
                 yield line
-            else:
+            while stop is None or not stop():
+                line = f.readline()
+                if line:
+                    yield line
+                    continue
+                try:
+                    current = os.fstat(f.fileno())
+                    if not os.path.samestat(current, path.stat()):
+                        # The writer may have appended between EOF and rotation.
+                        for line in f:
+                            if stop is not None and stop():
+                                return
+                            yield line
+                        # Catch up through any rotations since the last poll.
+                        previous = current
+                        count = None
+                        break
+                except FileNotFoundError:
+                    pass  # Between the rename and creation of the new log.
                 time.sleep(0.1)
+            else:
+                return
 
 
 def _log_path_if_exists(log_dir: str | Path) -> Path | None:
