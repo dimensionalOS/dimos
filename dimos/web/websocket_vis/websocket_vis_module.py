@@ -241,7 +241,7 @@ class WebsocketVisModule(Module):
     @rpc
     def set_gps_travel_goal_points(self, points: list[LatLon]) -> None:
         json_points = [{"lat": x.lat, "lon": x.lon} for x in points]
-        self.vis_state["gps_travel_goal_points"] = json_points
+        self.gps_goal_points = json_points.copy()
         self._emit("gps_travel_goal_points", json_points)
 
     def _create_server(self) -> None:
