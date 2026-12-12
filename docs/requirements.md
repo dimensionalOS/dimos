@@ -2,7 +2,9 @@
 
 Install dimOS with the [official installer](/docs/installation/index.md). It provisions Python and system dependencies for the supported installation paths.
 
-Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3.12, 3.13 and 3.14.
+For a fresh install using apt or Homebrew, library mode uses Python 3.12 and developer mode uses Python 3.14. The published package dimOS 0.0.16 requires Python below 3.13.
+
+The source checkout supports Python 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3.12, 3.13 and 3.14.
 
 ## Hardware
 
@@ -16,7 +18,7 @@ Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3
 
 > GPU is optional for basic robot control. Required for perception, VLMs, and AI features.
 
-For `ROSTransport`, use Ubuntu 26.04 with ROS 2 Lyrical. Its packaged `rclpy` extension targets CPython 3.14, the version the dimOS installer provisions. On Ubuntu 24.04, ROS 2 Jazzy's `rclpy` targets CPython 3.12, so create the environment with that version there (`uv venv --python 3.12`). See the [ROS 2 guidance on Python binary compatibility](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst).
+For `ROSTransport`, use Ubuntu 26.04 with ROS 2 Lyrical. Its packaged `rclpy` extension targets CPython 3.14, so choose developer mode with apt. On Ubuntu 24.04, ROS 2 Jazzy's `rclpy` targets CPython 3.12, so create the environment with that version there (`uv venv --python 3.12`). See the [ROS 2 guidance on Python binary compatibility](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst).
 
 ## Tested Configurations
 
@@ -33,7 +35,9 @@ For `ROSTransport`, use Ubuntu 26.04 with ROS 2 Lyrical. Its packaged `rclpy` ex
 
 The macOS 15 minimum follows the current dependencies: Python 3.14 needs Drake 1.47 or newer, which only ships Apple Silicon wheels for macOS 15. See the [macOS installation guide](/docs/installation/osx.md).
 
-Choose extras with the installer's `--extras` option. The default is `all`, adjusted for the platform. For example:
+Developer mode defaults to `all`, adjusted for the platform. Library mode asks which robot platforms and features you need. A noninteractive library install selects every menu item. To include extras outside the menus, such as `apriltag` and `webrtc`, use `--extras all`.
+
+In either mode, use `--extras` with a comma-separated list to select specific capabilities. For example, to install Unitree support and simulation:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --extras base,unitree,sim
