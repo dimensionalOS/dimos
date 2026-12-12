@@ -50,6 +50,7 @@ def module(monkeypatch: pytest.MonkeyPatch) -> Iterator[ArmCommandModule]:
     def _fake_init(self: Any, **kwargs: Any) -> None:
         self.config = SimpleNamespace(
             control_loop_hz=50.0,
+            input_timeout_s=1.0,
             cmd_stale_after_sec=0.5,
             enable_ui_scaling=False,
         )
@@ -110,8 +111,12 @@ def _publish_right(module: ArmCommandModule) -> None:
 
 
 def test_cmd_raw_pose_routes_to_hand(module: ArmCommandModule) -> None:
-    module._on_cmd_raw(_pose_bytes("right"))
+    with patch("time.monotonic", return_value=10.0):
+        module._on_cmd_raw(_pose_bytes("right"))
+    with module._lock:
+        module._expire_stale_state(10.02)
     assert module._current_poses[Hand.RIGHT] is not None
+    assert module._last_pose_update[Hand.RIGHT] == 10.0
     assert module._current_poses[Hand.LEFT] is None
 
 
