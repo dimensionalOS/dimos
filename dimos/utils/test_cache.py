@@ -138,6 +138,30 @@ def test_clean_caches_preserves_robot_checkout_with_local_only_commit(
     assert checkout.exists()
 
 
+@pytest.mark.parametrize("save_as", ["branch", "stash"])
+def test_clean_caches_preserves_work_outside_head(cache_root: Path, save_as: str) -> None:
+    checkout = cache_root / "robot_assets" / "sources" / "source-key" / "robot"
+    checkout.mkdir(parents=True)
+    _git(checkout, "init", "--initial-branch=main")
+    _git(checkout, "config", "user.email", "cache-test@example.invalid")
+    _git(checkout, "config", "user.name", "Cache Test")
+    _git(checkout, "commit", "--allow-empty", "-m", "initial")
+    _git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (checkout / "local.txt").write_text("local calibration")
+    _git(checkout, "add", "local.txt")
+    if save_as == "branch":
+        _git(checkout, "checkout", "-b", "calibration")
+        _git(checkout, "commit", "-m", "local calibration")
+        _git(checkout, "checkout", "main")
+    else:
+        _git(checkout, "stash")
+
+    result = cache_utils.clean_caches()
+
+    assert result.skipped == [cache_utils.CacheIssue(checkout.absolute(), "has local-only commits")]
+    assert checkout.exists()
+
+
 def test_clean_caches_preserves_uninspectable_robot_checkout(
     cache_root: Path,
 ) -> None:

@@ -184,7 +184,7 @@ def git_checkout_protection_reason(checkout: Path) -> str | None:
 def _git_protection_reason(repo: Repo) -> str | None:
     if repo.is_dirty(untracked_files=True):
         return "has local changes"
-    local_commits = repo.git.rev_list("HEAD", "--not", "--remotes", "--tags")
+    local_commits = repo.git.rev_list("--max-count=1", "--all", "--not", "--remotes", "--tags")
     if local_commits.strip():
         return "has local-only commits"
     return None
