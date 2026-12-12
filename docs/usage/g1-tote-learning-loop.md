@@ -1,5 +1,17 @@
 # G1 tote learning-loop experiment, 12 December 2026
 
+## Acceptance correction, 12 December 2026, 16:28 CST
+
+The user explicitly deferred real-workspace capture and real-robot deployment until the office visit. Those are later phases, not blockers to today's simulation work. The user rejected the 16 cm same-table transfer video as insufficient: acceptance requires carrying the tote to an existing separate countertop or table, placing it, and releasing it. The historical 5/5 result is a grasp-and-placement subskill baseline only; it does not satisfy this task.
+
+One separate counter-transfer feasibility probe used the existing kitchen counter at world [-0.91, 2.56, 0.9125] metres, about 2.5 metres from the source tote. The scene, controller gains, policy weights and physical properties were unchanged. It grasped and lifted the tote, attained 0.624 m of supported horizontal displacement, then lost robot support while airborne (one drop). No robot fall or human intervention occurred. The program later terminated in carry with "Cumulative world-reference correction bound exceeded" after 99.50 simulated seconds. Neither reaching the counter nor placement was achieved. This is a failed feasibility attempt, not a held-out result. The cause of grasp loss has not yet been isolated; the correction guard is a termination condition, not proof of the underlying cause.
+
+Raw metrics, mem2 recording, exact plant model, candidate digest, route driver and protocol are preserved under outputs/g1-counter-transfer-20261212/. The manifest's destination_support root prefix /apartment was not verified; only Kitchen/counter_right and its authored geometry were verified. Do not treat that metadata string as a validated USD prim path. The original driver and manifest remain unchanged for provenance.
+
+Next work: inspect time-aligned finger contacts, object slip, torso/wrist tracking and motion at first support loss; improve loaded carrying through the existing Holosoma target interface; qualify actual counter placement on fresh frozen cases. Do not weaken the evaluator or move the counter closer. No production counter-carry command has been installed. The existing live sim was not driven by this isolated probe. Original work budget ends 16:30 CST; the requested carry task remains incomplete.
+
+---
+
 **Simulation improvement demonstrated; the complete real-to-sim-to-real goal is
 not complete.** The frozen candidate completed grasp, lift, short carry, placement
 and release in all five reserved simulation trials. The original baseline passed

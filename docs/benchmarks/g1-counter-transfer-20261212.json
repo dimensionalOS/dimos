@@ -1,0 +1,32 @@
+{
+  "failure": "Cumulative world-reference correction bound exceeded",
+  "program_completed": false,
+  "physical_result": {
+    "success": false,
+    "reason": "object lost robot support while airborne",
+    "grasp": true,
+    "lift": true,
+    "transport": false,
+    "released_placement": false,
+    "falls": 0,
+    "drops": 1,
+    "maximum_clearance": 0.09176198758475074,
+    "maximum_supported_transport": 0.623764385398764
+  },
+  "seed": 20,
+  "frames": 4976,
+  "simulated_seconds": 99.49999999994951,
+  "human_interventions": 0,
+  "final_phase": "carry",
+  "candidate_sha256": "5d32b3f63b208a079eb8d2f498318d7d1af793c6b1b798d2490d27150bb61fb2",
+  "scope": "failed counter-transfer feasibility probe; not formal acceptance",
+  "source_revision": "b09c66ac46ed03eacca12537ddebe7472db4b0f0",
+  "driver_sha256": "4c7677b869b2a9bad396d0947829d063cb818b969d366a3678a1304285b7cc1a",
+  "destination_world": [
+    -0.91,
+    2.56,
+    0.9125
+  ],
+  "real_phase": "deferred_by_user_until_office_visit",
+  "old_5_of_5_result": "short-transfer subskill only"
+}
