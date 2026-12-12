@@ -17,6 +17,8 @@
 import numpy as np
 import pytest
 
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.unitree.type.lidar import pointcloud2_from_webrtc_lidar
 from dimos.utils.testing.replay import SensorReplay
@@ -169,6 +171,33 @@ def test_lcm_per_point_timing_round_trip() -> None:
     decoded_lines = decoded.lines_u8()
     assert decoded_lines is not None, "line lost after lcm_decode"
     np.testing.assert_array_equal(decoded_lines, lines)
+
+
+def test_transform_rotates_normals_and_keeps_lidar_fields() -> None:
+    import open3d as o3d
+
+    scan = PointCloud2.from_numpy(np.array([[1, 0, 0]]), intensities=np.array([7]))
+    scan.pointcloud_tensor.point["normals"] = o3d.core.Tensor([[1.0, 0.0, 0.0]])
+    scan.seq = 4
+    moved = scan.transform(Transform(rotation=Quaternion(0, 0, 1, 0), frame_id="map"))
+
+    np.testing.assert_array_equal(moved.points_f32(), [[-1, 0, 0]])
+    np.testing.assert_array_equal(moved.pointcloud_tensor.point["normals"].numpy(), [[-1, 0, 0]])
+    np.testing.assert_array_equal(moved.intensities_f32(), [7])
+    np.testing.assert_array_equal(scan.points_f32(), [[1, 0, 0]])
+    assert (moved.frame_id, moved.seq) == ("map", 4)
+
+
+def test_height_filter_selects_corresponding_point_fields() -> None:
+    scan = PointCloud2.from_numpy(
+        np.array([[0, 0, 0], [0, 0, 1], [0, 0, 2]]), offset_times=np.array([0, 10, 20])
+    )
+    scan.seq = 3
+    kept = scan.filter_by_height(1.0, 1.0)
+
+    np.testing.assert_array_equal(kept.points_f32(), [[0, 0, 1]])
+    np.testing.assert_array_equal(kept.offset_times_u32(), [10])
+    assert kept.seq == 3
 
 
 def test_lcm_decode_maps_ros_time_and_ring() -> None:
