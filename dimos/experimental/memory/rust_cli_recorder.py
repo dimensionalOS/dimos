@@ -31,8 +31,8 @@ from dimos.core.global_config import global_config
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import session_config
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig, RustStreamSpec
-from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tap import matching, recording_dir
+from dimos.memory.utils.validation import validate_identifier
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES
 from dimos.utils.data import writable_data_path
@@ -52,7 +52,6 @@ class RustRecordingPlan:
     backend: str
     topics: dict[str, str]
     streams: list[RustStreamSpec]
-    payload_types: dict[str, type[Any]]
     path: Path
     lcm_url: str | None = None
 
@@ -101,7 +100,6 @@ def make_plan(transports: dict[tuple[str, type], Any]) -> RustRecordingPlan:
     unsupported_transports: list[str] = []
     streams: list[RustStreamSpec] = []
     topics: dict[str, str] = {}
-    payload_types: dict[str, type[Any]] = {}
     backends: set[str] = set()
     lcm_urls: set[str] = set()
 
@@ -130,6 +128,8 @@ def make_plan(transports: dict[tuple[str, type], Any]) -> RustRecordingPlan:
             continue
 
         backends.add(backend)
+        if global_config.record == "sqlite":
+            validate_identifier(name)
         port = f"stream_{index}"
         streams.append(
             RustStreamSpec(
@@ -140,7 +140,6 @@ def make_plan(transports: dict[tuple[str, type], Any]) -> RustRecordingPlan:
             )
         )
         topics[port] = transport.channel
-        payload_types[name] = payload_type
 
     if unsupported_transports:
         details = ", ".join(sorted(unsupported_transports))
@@ -172,7 +171,6 @@ def make_plan(transports: dict[tuple[str, type], Any]) -> RustRecordingPlan:
         lcm_url=next(iter(lcm_urls), None),
         topics=topics,
         streams=streams,
-        payload_types=payload_types,
         path=recording_dir() / f"memory.{suffix}",
     )
 
@@ -181,11 +179,6 @@ def _prepare_artifact(plan: RustRecordingPlan) -> None:
     writable_data_path(plan.path).parent.mkdir(parents=True, exist_ok=True)
     if plan.path.exists():
         plan.path.unlink()
-    if global_config.record == "mcap":
-        return
-    with SqliteStore(path=str(plan.path)) as store:
-        for stream in plan.streams:
-            store.stream(stream.name, plan.payload_types[stream.name], codec=stream.codec)
 
 
 class RustRecordingSession:
