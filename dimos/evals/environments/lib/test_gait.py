@@ -23,11 +23,12 @@ from dimos.evals.environments.lib.gait import (
     GaitSample,
     measure_foot_placement,
     measure_gait,
+    measure_landings,
     measure_path,
 )
 
 
-def test_requires_completed_loaded_swing_and_reports_contact_slip():
+def test_requires_completed_loaded_swing_and_reports_contact_slip() -> None:
     samples = [
         GaitSample(0.00, True, (100, 100), (0.1, 0), (0, 0)),
         GaitSample(0.02, True, (0, 100), (0, 0), (0.03, 0)),
@@ -46,13 +47,13 @@ def test_requires_completed_loaded_swing_and_reports_contact_slip():
     assert measure_gait(samples).loaded_steps == (0, 0)
 
 
-def test_missing_samples_do_not_count_as_continuous_walking():
+def test_missing_samples_do_not_count_as_continuous_walking() -> None:
     sample = GaitSample(0, True, (100, 100), (0, 0), (0, 0))
     with pytest.raises(ValueError, match="observations"):
         measure_gait([sample, replace(sample, time=0.1)])
 
 
-def test_contact_point_velocity_distinguishes_rolling_from_sliding():
+def test_contact_point_velocity_distinguishes_rolling_from_sliding() -> None:
     model = mujoco.MjModel.from_xml_string("""
       <mujoco><worldbody>
         <geom type="plane" size="1 1 .1"/>
@@ -67,6 +68,15 @@ def test_contact_point_velocity_distinguishes_rolling_from_sliding():
     sliding = observer.sample(data, loaded=True)
     assert sliding.normal_force[0] > 0
     assert sliding.contact_speed[0] == pytest.approx(0.2)
+    data.qvel[2] = -0.37
+    before = data.qpos.copy()
+    mujoco.mj_step(model, data)
+    strike = observer.sample(data, loaded=True, solve_start=0.0)
+    assert strike.downward_speed == pytest.approx((0.37, 0), abs=1e-8)
+    assert strike.time == 0 and data.time > strike.time
+    data.qpos[:] = before
+    data.qvel[:] = 0
+    data.qvel[0] = 0.2
     # Sphere contact lies midway through the small penetration at z=-0.0005.
     data.qvel[4] = 0.2 / 0.0495
     mujoco.mj_forward(model, data)
@@ -75,7 +85,7 @@ def test_contact_point_velocity_distinguishes_rolling_from_sliding():
     np.testing.assert_allclose(rolling.clearance, [-0.001, -0.001], atol=1e-10)
 
 
-def test_path_metrics_report_raw_and_bandlimited_jerk_separately():
+def test_path_metrics_report_raw_and_bandlimited_jerk_separately() -> None:
     t = np.arange(100) / 50
     xyz = np.column_stack([t**3, t, np.zeros_like(t)])
     m = measure_path(t, xyz)
@@ -95,7 +105,7 @@ def test_path_metrics_report_raw_and_bandlimited_jerk_separately():
         measure_path(t, xyz)
 
 
-def test_planned_steps_keep_misses_and_do_not_credit_other_foot_or_contact_chatter():
+def test_planned_steps_keep_misses_and_do_not_credit_other_foot_or_contact_chatter() -> None:
     n = 50
     samples = [
         GaitSample(
@@ -120,7 +130,7 @@ def test_planned_steps_keep_misses_and_do_not_credit_other_foot_or_contact_chatt
         )
 
 
-def test_partial_touchdown_is_visible_even_if_final_footprint_is_exact():
+def test_partial_touchdown_is_visible_even_if_final_footprint_is_exact() -> None:
     desired = np.zeros((30, 3))
     desired[5:21, 2] = 0.04
     actual = desired.copy()
@@ -138,3 +148,31 @@ def test_partial_touchdown_is_visible_even_if_final_footprint_is_exact():
     (step,) = measure_foot_placement(samples, 0, desired, actual, ankle_height_m=0.0)
     assert step.touchdown_time_s == 0.40 and step.error_xy_m == (0.0, 0.0)
     assert step.extra_touchdowns_s == (0.20,) and step.peak_extra_contact_n == 695
+
+
+def test_landing_integrates_solved_forces_and_keeps_shuffles_and_brief_support_loss() -> None:
+    # A two-millisecond spike and a single unloaded tick would disappear
+    # at control rate. The clearance is too low for a proper step.
+    base = GaitSample(0, True, (0, 100), (0.12, 0), (0.005, 0), (0.28, 0))
+    left = [100] + [0] * 40 + [200, 900, 0] + [100] * 25
+    samples = [replace(base, time=i * 0.002, normal_force=(f, 100)) for i, f in enumerate(left)]
+    assert not measure_landings(samples, 1, timestep_s=0.002)
+    assert not measure_landings(samples[1:], 0, timestep_s=0.002)
+    (impact,) = measure_landings(samples, 0, timestep_s=0.002)
+    assert impact.time_s == pytest.approx(0.082)
+    assert impact.unloaded_s == pytest.approx(0.08)
+    assert impact.clearance_m == 0.005
+    assert impact.downward_m_s == 0.28
+    assert impact.peak_force_n == 900
+    assert impact.normal_impulse_ns == pytest.approx(0.002 * (200 + 900 + 2200))
+    assert impact.slip_m == pytest.approx(0.12 * 0.002 * 24)
+    assert impact.support_loss_s == 0.002
+    assert impact.observed_s == 0.05
+    (partial,) = measure_landings(samples[:43], 0, timestep_s=0.002)
+    assert partial.observed_s == 0.004
+    with pytest.raises(ValueError, match="contiguous"):
+        measure_landings(samples[:20] + samples[21:], 0, timestep_s=0.002)
+    with pytest.raises(ValueError, match="invalid"):
+        measure_landings([replace(base, downward_speed=None)], 0, timestep_s=0.002)
+    with pytest.raises(ValueError, match="Invalid"):
+        measure_landings(samples, 0, timestep_s=0.02)

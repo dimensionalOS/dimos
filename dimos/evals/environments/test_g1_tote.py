@@ -17,7 +17,13 @@ from pathlib import Path
 
 import pytest
 
-from dimos.evals.environments.g1_tote import ToteEnvironment, table_fixture
+from dimos.evals.environments.g1_tote import (
+    ToteEnvironment,
+    recorded_walk_diagnostics,
+    table_fixture,
+)
+from dimos.evals.environments.lib.gait import GaitSample
+from dimos.memory.store.sqlite import SqliteStore
 
 
 def test_old_protocol_cannot_silently_run_changed_tote_geometry(tmp_path: Path) -> None:
@@ -54,3 +60,52 @@ def test_measured_table_never_inherits_a_counter_goal() -> None:
     )
     assert fixture is not None
     assert fixture.top_center == pytest.approx((-0.93, 0.08, 0.72))
+
+
+@pytest.mark.parametrize("defect", ["none", "decimated", "shifted", "missing", "legacy"])
+def test_walking_replay_requires_all_contact_solves_on_each_applied_tick(
+    tmp_path: Path, defect: str
+) -> None:
+    def sample(t: float) -> GaitSample:
+        return GaitSample(t, True, (150, 150), (0, 0), (0, 0), (0, 0))
+
+    with SqliteStore(path=tmp_path / "walking.db") as store:
+        stream = store.stream("tote", dict, codec="pickle")
+        feet = store.stream("gait_physics", GaitSample, codec="pickle")
+        substeps = (
+            None if defect == "legacy" else store.stream("gait_substeps", tuple, codec="pickle")
+        )
+        keypoints = [[0, 0, 0.035]] * 6
+        for i in range(21):
+            t = (i + 1) * 0.02
+            stream.append(
+                dict(
+                    sim_time=t,
+                    phase="walk",
+                    reference_mode="five_point",
+                    reference_keypoints=keypoints,
+                    tote_pose=[0, 0, 1],
+                    status={"world_observation": {"keypoint_positions": keypoints}},
+                    failure="terminal observation" if i == 20 else None,
+                ),
+                ts=t,
+            )
+            feet.append(sample(t), ts=t)
+            if substeps is not None and i < 20 and (defect != "missing" or i != 19):
+                start = t + 0.002 if defect == "shifted" else t
+                batch = tuple(
+                    sample(start + j * 0.002)
+                    for j in range(0, 10, 2 if defect == "decimated" else 1)
+                )
+                substeps.append(batch, ts=start)
+        if defect not in {"none", "legacy"}:
+            with pytest.raises(ValueError, match="solver observations"):
+                recorded_walk_diagnostics(store)
+            return
+        stats = recorded_walk_diagnostics(store)
+        assert stats is not None
+        if defect == "legacy":
+            assert "landings" not in stats
+        else:
+            assert stats["landings"]["samples"] == 200
+            assert stats["landings"]["timestep_s"] == pytest.approx(0.002)

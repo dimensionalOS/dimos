@@ -32,6 +32,9 @@ class GaitSample:
     normal_force: tuple[float, float]
     contact_speed: tuple[float, float]
     clearance: tuple[float, float]
+    # Force-weighted downward speed of contacting points before integration.
+    # Older recordings contain only tangential velocities.
+    downward_speed: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -292,6 +295,86 @@ def measure_foot_placement(
     return steps
 
 
+@dataclass(frozen=True)
+class Landing:
+    """Observed crossing of the ground force threshold following an unloaded interval."""
+
+    time_s: float
+    unloaded_s: float
+    clearance_m: float
+    downward_m_s: float
+    peak_force_n: float
+    normal_impulse_ns: float
+    slip_m: float
+    support_loss_s: float
+    observed_s: float
+
+
+def measure_landings(
+    samples: Sequence[GaitSample],
+    foot: int,
+    *,
+    timestep_s: float,
+    contact_n: float = 10,
+    min_air_s: float = 0.08,
+    window_s: float = 0.05,
+) -> list[Landing]:
+    """Report actual landing transients independently of planned step credit.
+
+    Include low-clearance shuffles and contact loss within the impact window.
+    The final window can be shorter when a trial stops. Solved forces apply
+    over the interval starting at the timestamp, so integrate with a hold.
+    """
+    if (
+        foot not in (0, 1)
+        or not 0 < timestep_s <= 0.005
+        or not 0 < window_s <= min_air_s
+        or not math.isfinite(min_air_s)
+        or not 0 < contact_n < math.inf
+    ):
+        raise ValueError("Invalid landing limits or foot index")
+    window = round(window_s / timestep_s)
+    if not window or abs(window * timestep_s - window_s) > 1e-8:
+        raise ValueError("Use a whole number of solver intervals per impact window")
+    landings = []
+    last = -1
+    for i, sample in enumerate(samples):
+        if i and abs(sample.time - samples[i - 1].time - timestep_s) > 1e-8:
+            raise ValueError("A landing requires contiguous physics samples")
+        force, slip = sample.normal_force[foot], sample.contact_speed[foot]
+        if (
+            sample.downward_speed is None
+            or not math.isfinite(sample.time)
+            or not math.isfinite(sample.clearance[foot])
+            or not all(0 <= v < math.inf for v in (force, slip, sample.downward_speed[foot]))
+        ):
+            raise ValueError("Missing or invalid landing observation")
+        if force < contact_n:
+            continue
+        air = (i - last - 1) * timestep_s
+        if last >= 0 and air + 1e-9 >= min_air_s:
+            observed = samples[i : i + window]
+            forces = [s.normal_force[foot] for s in observed]
+            landings.append(
+                Landing(
+                    time_s=sample.time,
+                    unloaded_s=air,
+                    clearance_m=max(s.clearance[foot] for s in samples[last + 1 : i]),
+                    downward_m_s=sample.downward_speed[foot],
+                    peak_force_n=max(forces),
+                    normal_impulse_ns=sum(forces) * timestep_s,
+                    slip_m=sum(
+                        s.contact_speed[foot] for s in observed if s.normal_force[foot] >= contact_n
+                    )
+                    * timestep_s,
+                    support_loss_s=sum(f < contact_n for f in forces) * timestep_s,
+                    observed_s=len(observed) * timestep_s,
+                )
+            )
+        last = i
+    return landings
+
+
 class GaitObserver:
     """Solved contacts against static world geometry, with explicit flat floor.
 
@@ -319,8 +402,11 @@ class GaitObserver:
                 raise ValueError(f"No foot collision geometry for {name}")
             self.geoms.append(geoms)
 
-    def sample(self, data: mujoco.MjData, *, loaded: bool) -> GaitSample:
+    def sample(
+        self, data: mujoco.MjData, *, loaded: bool, solve_start: float | None = None
+    ) -> GaitSample:
         forces = [0.0, 0.0]
+        downward = [0.0, 0.0]
         speeds = [0.0, 0.0]
         for index, contact in enumerate(data.contact):
             for foot, geoms in enumerate(self.geoms):
@@ -346,6 +432,7 @@ class GaitObserver:
                 tangent = point_velocity - normal * np.dot(point_velocity, normal)
                 forces[foot] += force
                 speeds[foot] += force * float(np.linalg.norm(tangent))
+                downward[foot] += force * max(0.0, -float(point_velocity[2]))
         clearance = []
         for geoms in self.geoms:
             bottoms = []
@@ -356,7 +443,7 @@ class GaitObserver:
                 bottoms.append(float(centre[2] - np.abs(rotation[2]) @ bounds[3:]))
             clearance.append(min(bottoms) - self.floor_z)
         return GaitSample(
-            float(data.time),
+            float(data.time) if solve_start is None else solve_start,
             loaded,
             (forces[0], forces[1]),
             (
@@ -364,4 +451,8 @@ class GaitObserver:
                 speeds[1] / forces[1] if forces[1] else 0.0,
             ),
             (clearance[0], clearance[1]),
+            (
+                downward[0] / forces[0] if forces[0] else 0.0,
+                downward[1] / forces[1] if forces[1] else 0.0,
+            ),
         )

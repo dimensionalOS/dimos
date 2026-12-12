@@ -35,7 +35,12 @@ from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.g1_tracking import sha256
 from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
-from dimos.evals.environments.lib.gait import measure_foot_placement, measure_gait, measure_path
+from dimos.evals.environments.lib.gait import (
+    measure_foot_placement,
+    measure_gait,
+    measure_landings,
+    measure_path,
+)
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.environments.lib.placement import PlacementLimits
 from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
@@ -45,6 +50,7 @@ from dimos.simulation.scenes.kitchen_living.room import ORIGINAL_TOTE_SCALE, Tot
 from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, TableFixture
 
 PROTOCOL_PATH = Path(__file__).parents[1] / "suites" / "g1_tote_protocol.json"
+SOLVES_PER_TICK = 10
 DESTINATION_OFFSET = (0.0, 0.16, 0.0)
 INITIAL_ROOT_POSITION = (0.12, 0.08, 0.79)
 OBJECT_BODY = "/apartment/tote_sand"
@@ -215,6 +221,7 @@ def recorded_walk_diagnostics(store: SqliteStore) -> dict[str, Any] | None:
     target = []
     box = []
     active = []
+    advanced: list[float] = []
     for record in store.streams["tote"]:
         row = record.data
         measured = row["status"].get("world_observation")
@@ -222,6 +229,9 @@ def recorded_walk_diagnostics(store: SqliteStore) -> dict[str, Any] | None:
             continue
         if row["phase"] == "walk" and row["reference_mode"] == "five_point":
             active.append(len(t))
+            # A terminal observation with a failure produces no actuator interval.
+            if not row.get("failure"):
+                advanced.append(row["sim_time"])
         t.append(row["sim_time"])
         actual.append(measured["keypoint_positions"])
         target.append(row["reference_keypoints"])
@@ -248,7 +258,30 @@ def recorded_walk_diagnostics(store: SqliteStore) -> dict[str, Any] | None:
     if any(times[i] not in by_time for i in active):
         raise ValueError("A planned step is missing its contact observation")
     contacts = [by_time[times[i]] for i in active]
+    impacts: dict[str, Any] = {}
+    if "gait_substeps" in store.streams:
+        batches = [row.data for row in store.streams["gait_substeps"]]
+        if (
+            not advanced
+            or len(batches) != len(advanced)
+            or any(
+                len(batch) != SOLVES_PER_TICK or batch[0].time != tick
+                for batch, tick in zip(batches, advanced, strict=True)
+            )
+        ):
+            raise ValueError("Missing or misaligned solver observations for walking")
+        solves = [s for batch in batches for s in batch]
+        dt = float(times[active[1]] - times[active[0]]) / SOLVES_PER_TICK
+        impacts["landings"] = {
+            "timestep_s": dt,
+            "samples": len(solves),
+            "feet": {
+                side: [asdict(event) for event in measure_landings(solves, index, timestep_s=dt)]
+                for index, side in enumerate(("left", "right"))
+            },
+        }
     return {
+        **impacts,
         "from_s": float(times[window][0]),
         "to_s": float(times[window][-1]),
         "paths": {

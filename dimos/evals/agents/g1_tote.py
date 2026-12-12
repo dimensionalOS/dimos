@@ -50,6 +50,7 @@ from dimos.evals.environments.g1_tote import (
     DESTINATION_OFFSET,
     INITIAL_ROOT_POSITION,
     OBJECT_BODY,
+    SOLVES_PER_TICK,
     ToteEnvironment,
     ToteRun,
     protocol,
@@ -421,6 +422,7 @@ class ToteSubject(EvalSubject):
             manifest.update(
                 dynamics_stream="tote_substeps",
                 dynamics_start="settled initial support",
+                gait_substeps="gait_substeps during walk only, left then right, keyed by solver interval start",
                 substep_seconds=float(model.opt.timestep),
                 torque_joint_names=JOINT_NAMES,
                 torque_limits_nm=torque_limits.tolist(),
@@ -444,8 +446,21 @@ class ToteSubject(EvalSubject):
             env.store.stream("tote_substeps", tuple, codec="pickle") if record_substeps else None
         )
 
+        foot_trace = (
+            env.store.stream("gait_substeps", tuple, codec="pickle") if record_substeps else None
+        )
+        foot_samples: list[GaitSample] = []
+
         def observe_solve(start: float, state: mujoco.MjData) -> None:
-            substeps.append(observer.substep(start, state, opening=opening))
+            substep = observer.substep(start, state, opening=opening)
+            substeps.append(substep)
+            if program is not None and program.phase == "walk":
+                loaded = (
+                    min(substep.finger_forces) >= 1.0
+                    and substep.clearance >= p["lift_clearance_m"]
+                    and substep.support_force <= p["support_force_max_during_lift_n"]
+                )
+                foot_samples.append(gait_observer.sample(state, loaded=loaded, solve_start=start))
 
         gait_observer = GaitObserver(
             model, ("main/left_ankle_roll_link", "main/right_ankle_roll_link"), floor_z=0.0
@@ -719,7 +734,7 @@ class ToteSubject(EvalSubject):
             observe = substep_trace is not None and (frame >= 50 or segment is not None)
             offset = len(substeps)
             backend.advance(
-                10,
+                SOLVES_PER_TICK,
                 [
                     JointCommand(
                         "main",
@@ -735,6 +750,9 @@ class ToteSubject(EvalSubject):
             )
             if substep_trace is not None and observe:
                 substep_trace.append(tuple(substeps[offset:]), ts=substeps[offset].time)
+            if foot_trace is not None and foot_samples:
+                foot_trace.append(tuple(foot_samples), ts=foot_samples[0].time)
+                foot_samples.clear()
         completed = (
             segment_completed
             if segment is not None and not segment.finish_placement
