@@ -140,6 +140,12 @@
             meta = (old.meta or { }) // { mainProgram = "dimos"; };
           });
 
+          # dimos with a chosen list of extras installed, as a nix-built environment
+          envFor = extras: (pythonSet.mkVirtualEnv "dimos-env" { dimos = extras; }).overrideAttrs (old: {
+            meta = (old.meta or { }) // { mainProgram = "dimos"; };
+          });
+          inherit dimosPyproject;
+
           # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
         };
@@ -497,6 +503,12 @@
 
         ## dimos and its python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
         packages.dimos = py.env;
+
+        ## for tools that install dimos elsewhere (dimos-propagate): the choosable categories, and dimos built with a choice of them
+        lib = {
+          categories = lib.genAttrs (builtins.filter (name: !(builtins.elem name [ "cpu" "cuda" "all" ])) (builtins.attrNames py.dimosPyproject.project.optional-dependencies)) (name: { description = name; });
+          env = { categories ? [ ], accel ? "cpu" }: py.envFor (categories ++ [ accel ]);
+        };
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         apps.tests = {
           type = "app";
