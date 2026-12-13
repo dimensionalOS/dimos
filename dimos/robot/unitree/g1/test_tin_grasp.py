@@ -976,12 +976,13 @@ def test_loaded_turn_folds_about_the_pinched_tin_and_recovers_reach(tin: Tin) ->
     assert before[2] == pytest.approx(initial[2] + 0.13)
     # After backing out and again after going back toward the table,
     # verify the actual grip centre. Only the right forearm needs to turn.
-    for y, dx in ((1.21, 0.029), (1.50, 0.029), (0.90, 0.0)):
+    # The right grip starts climbing toward the counter only beyond
+    # the pivot. One tick raises it 2.4 mm, then backing out undoes it.
+    for y, dx, dz in ((1.21, 0.029, 0.0), (1.50, 0.029, 0.0024), (0.90, 0.0, 0.0)):
         anchor.position[1] = y
         program.drive(anchor, reading, backward, 0.02)
-        np.testing.assert_allclose(
-            centre(), before + np.array([dx if tin is RIGHT else 0, 0, 0]), atol=1e-8
-        )
+        offset = np.array([dx, 0, dz]) if tin is RIGHT else np.zeros(3)
+        np.testing.assert_allclose(centre(), before + offset, atol=1e-8)
     # Tilt feedback cannot rotate the load out of the selected patch.
     tilted = replace(
         reading,
@@ -998,7 +999,8 @@ def test_loaded_turn_folds_about_the_pinched_tin_and_recovers_reach(tin: Tin) ->
     for y in np.linspace(1.48, 1.95, 190):
         anchor.position[1] = y
         program.drive(anchor, reading, np.array([0.2, 0, 0]), 0.02)
-    np.testing.assert_allclose(centre(), initial + np.array([0.0, 0.0, 0.13]), atol=1e-8)
+    height = 0.385 if tin is RIGHT else 0.13
+    np.testing.assert_allclose(centre(), initial + np.array([0.0, 0.0, height]), atol=1e-8)
     assert program.waiting and program.openings[tin.hand] < 0.67
 
 

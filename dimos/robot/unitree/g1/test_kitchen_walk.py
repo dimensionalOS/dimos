@@ -383,6 +383,31 @@ def test_verify_the_expected_hand_lane_before_crossing_and_during_travel(
         )
 
 
+def test_right_forearm_stays_low_until_the_feet_leave_the_turn() -> None:
+    area = ready()
+    _, program = _hold(area, RIGHT)
+    program.carried = True
+    pose = _neutral()
+    pivot = np.array([-1.30, AISLE_TURN_Y, 0.77])
+    anchor = GlobalReference(pose, pivot, NORTH)
+    sample = area.fresh(0.52)
+    # The tin sweeps north of the feet when facing the counter.
+    ahead = replace(sample.observation, object_position=(-1.20, 1.63, 0.91))
+    sample = replace(sample, observation=ahead)
+    wrist = 4 + RIGHT.hand
+    for _ in range(160):
+        drive = program.drive(anchor, sample, np.array([0.0, 0.0, 0.25]), 0.02)
+        assert drive[2] == pytest.approx(0.25)
+    assert anchor.local_positions[wrist, 2] == pytest.approx(0.13)
+    # Forward progress unfolds and raises the load over the high lip.
+    for _ in range(235):
+        prior = anchor.local_positions[wrist, 2]
+        drive = program.drive(anchor, sample, np.array([0.2, 0.0, 0.0]), 0.02)
+        assert 0.0 <= anchor.local_positions[wrist, 2] - prior < 0.0025
+        anchor.advance(drive, 0.02)
+    assert anchor.local_positions[wrist, 2] == pytest.approx(0.385)
+
+
 @pytest.mark.parametrize(("gap", "speed"), [(0.18, 0.14), (0.072, 0.10), (0.02, 0.05), (0, 0)])
 def test_loaded_aisle_walk_brakes_into_turn(gap: float, speed: float) -> None:
     walk = AisleWalk(COUNTER_STANCE, 0.5)

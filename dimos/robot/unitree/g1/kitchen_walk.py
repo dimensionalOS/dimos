@@ -114,7 +114,8 @@ class AisleWalk:
         if hypot(p[0] - root[0], p[1] - root[1]) > 0.17 or cos(measured - turn) < cos(0.39):
             raise ValueError("Robot fell behind the walking reference")
         sign = 1 if self.goal.counter else -1
-        speed, rate = (0.14, 0.20) if self.goal.counter else (0.20, 0.25)
+        speed = 0.14 if self.goal.counter else 0.20
+        rate = 0.25
         elapsed = now - self.since
         if self.phase is WalkPhase.BACK:
             remaining = sign * (AISLE_TURN_Y - p[1])

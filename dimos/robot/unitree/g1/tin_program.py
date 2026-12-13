@@ -542,7 +542,15 @@ class TinTransfer(PoseProgram):
         # more height as it unfolds, but excess lift pitches the wrist
         # at the counter. These are wrist targets, not object heights.
         extra = 0.255 if self.tin.hand == RIGHT.hand else 0.13
-        height = above_table + extra * float(np.clip((obs.object_position[1] - 1.05) / 0.65, 0, 1))
+        origin = sample.frame.rotation.apply(anchor.position) + sample.frame.origin
+        if self._right_table_pinch:
+            # Turning the elbow sweeps the tin towards the counter even
+            # with stationary feet. Keep it low through that turn. Raise
+            # during the approach, finishing before the rim reaches the lip.
+            progress = (origin[1] - (AISLE_TURN_Y + 0.05)) / 0.59
+        else:
+            progress = (obs.object_position[1] - 1.05) / 0.65
+        height = above_table + extra * float(np.clip(progress, 0, 1))
         if self.grasp.station.counter:
             # Already at the high worktop. Do not add the table-to-counter rise again.
             height = 0.045
@@ -595,13 +603,12 @@ class TinTransfer(PoseProgram):
         )
         if hand == LEFT.hand:
             pos[2] += torso.apply([-0.015 * fraction, 0, 0])
-        origin = sample.frame.rotation.apply(anchor.position) + sample.frame.origin
         self._carry_pose(pos, quat, trim, origin[1], min(self._rise / above_table, 1.0))
         anchor.set_three_point(pos, quat)
         velocity = command.copy()
         limit = 0.06 if self._rise < 0.09 else 0.14
         velocity[:2] *= limit / max(limit, float(np.linalg.norm(command[:2])))
-        velocity[2] = np.clip(velocity[2], -0.20, 0.20)
+        velocity[2] = np.clip(velocity[2], -0.25, 0.25)
         # Limit the walking anchor at the two facing worktops. Keep turns,
         # sideways travel and backing out available right up to either lip.
         yaw = Rotation.from_euler("z", rotation.as_euler("xyz")[2])
