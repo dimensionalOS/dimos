@@ -414,6 +414,7 @@ class TinTransfer(PoseProgram):
         self._trim = np.zeros(3)
         self._fold = 0.0
         self._turn_fold = 0.0
+        self._setback: FloatArray | None = None
         self.destination: FloatArray | None = None
         self._bias = np.zeros(3)
         self._support_since: float | None = None
@@ -537,7 +538,10 @@ class TinTransfer(PoseProgram):
         rotation = sample.frame.rotation * anchor.rotation
         # The higher counter needs clearance before approaching its lip.
         above_table = 0.13
-        extra = 0.28 if self.tin.hand else 0.13
+        # The right forearm turns in to back out. Its lower elbow needs
+        # more height as it unfolds, but excess lift pitches the wrist
+        # at the counter. These are wrist targets, not object heights.
+        extra = 0.255 if self.tin.hand == RIGHT.hand else 0.13
         height = above_table + extra * float(np.clip((obs.object_position[1] - 1.05) / 0.65, 0, 1))
         if self.grasp.station.counter:
             # Already at the high worktop. Do not add the table-to-counter rise again.
@@ -571,6 +575,19 @@ class TinTransfer(PoseProgram):
         fraction = (
             min(self._rise, above_table) - min(self._rise - rise, above_table)
         ) / above_table
+        if not (self.grasp.sideways or self.grasp.station.counter):
+            # A second pickup can leave the wrist farther forward than
+            # the first. Measure once relative to the torso, then ease
+            # out the excess with the pickup lean. Preserve shorter
+            # reaches and keep the correction in the walking frame.
+            if self._setback is None:
+                heading = Rotation.from_euler("z", rotation.as_euler("xyz")[2])
+                local = heading.inv() * rotation
+                reach = local.apply(pos[hand] - pos[2])[0]
+                reach_limit = 0.301 if hand == RIGHT.hand else 0.342
+                excess = np.clip(reach - reach_limit, 0.0, 0.05)
+                self._setback = local.inv().apply([excess, 0, 0])
+            pos[hand] -= self._setback * fraction
         pitch = 7 if hand == LEFT.hand else 10
         torso = Rotation.from_quat(quat[2], scalar_first=True)
         quat[2] = (torso * Rotation.from_euler("y", -pitch * fraction, degrees=True)).as_quat(
@@ -905,14 +922,10 @@ class TinTransfer(PoseProgram):
                     pos[hand, 2] += 0.16
             quat = base.orientations.copy()
             wrist = Rotation.from_quat(quat[hand], scalar_first=True)
-            if (
-                hand == RIGHT.hand
-                and self.destination[2] > COUNTER.height
-                and not self.grasp.sideways
-            ):
-                # The high right reach needs substantial levelling. Keep
-                # that rotation about the load through descent and release.
-                # Pitching about the wrist can miss the patch by 25 mm.
+            if self.destination[2] > COUNTER.height and not self.grasp.sideways:
+                # Rotate either wrist about the pinch through descent and
+                # release. Pitching about the wrist can sweep the rim beyond
+                # the 25 mm patch even on a purely vertical final approach.
                 radius = wrist.apply(CARRY_PIVOT)
                 pos[hand] += radius - self._level.apply(radius)
             quat[hand] = (self._level * wrist).as_quat(scalar_first=True)

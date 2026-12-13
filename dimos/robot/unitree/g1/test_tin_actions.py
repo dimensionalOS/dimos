@@ -1722,7 +1722,10 @@ def test_stopped_counter_pinch_requires_support_before_opening(load: float) -> N
 
 
 @pytest.mark.parametrize("offset", [-0.012, 0.012])
-def test_left_counter_approach_limits_final_descent_without_sweeping_the_rim(offset: float) -> None:
+@pytest.mark.parametrize("tilt", [-3, 0, 3])
+def test_left_counter_approach_limits_final_descent_without_sweeping_the_rim(
+    offset: float, tilt: float
+) -> None:
     area = ready()
     run, transfer = _hold(area, LEFT)
     assert run.observation
@@ -1735,7 +1738,9 @@ def test_left_counter_approach_limits_final_descent_without_sweeping_the_rim(off
         run.observation,
         time=0.56,
         object_position=tuple(goal + np.array([0.010, offset, 0.012])),
-        object_orientation=(1.0, 0.0, 0.0, 0.0),
+        object_orientation=tuple(
+            Rotation.from_euler("y", tilt, degrees=True).as_quat(scalar_first=True)
+        ),
         support_force=0,
         clearance=0.012,
     )
@@ -1743,5 +1748,9 @@ def test_left_counter_approach_limits_final_descent_without_sweeping_the_rim(off
     wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
     correction = transfer.step(0.56, wrists, settled=True, observation=sample)
     assert correction and correction.correction
-    np.testing.assert_allclose(correction.target.positions[0], (0, 0, -0.003), atol=1e-10)
+    # Levelling the left wrist must not sweep the cylinder across the patch.
+    angle = Rotation.from_quat(correction.target.orientations[0], scalar_first=True)
+    offset_in_hand = np.array([0.18, 0.0, -0.015])
+    centre = correction.target.positions[0] + angle.apply(offset_in_hand)
+    np.testing.assert_allclose(centre - offset_in_hand, (0, 0, -0.003), atol=1e-10)
     assert transfer.phase == "place" and transfer.openings[0] < 1

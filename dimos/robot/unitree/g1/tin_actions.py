@@ -202,7 +202,9 @@ def _counter_walk(grasp: TinGrasp, sample: Measurement, now: float) -> AisleWalk
     root = grasp.station.root.copy()
     root[1] = COUNTER.y[0] + 0.044 - reach
     goal = Station(root, np.pi / 2, counter=True)
-    brake = 1.25 if tin.hand == LEFT.hand else 0.0
+    # The high right reach needs a shorter braking distance. Stopping
+    # at full speed can walk the cylinder off the pads after arrival.
+    brake = 1.25 if tin.hand == LEFT.hand else 0.78
     if _obstacle(sample, _counter_patch(tin, goal)):
         # Room for one extra hand width on the outside of this lane.
         # Move the stance, never sweep a held object across the other one.

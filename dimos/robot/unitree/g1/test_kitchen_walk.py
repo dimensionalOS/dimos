@@ -383,14 +383,21 @@ def test_verify_the_expected_hand_lane_before_crossing_and_during_travel(
         )
 
 
-@pytest.mark.parametrize("gap,speed", [(0.23, 0.14), (0.10, 0.08), (0.02, 0.037), (0, 0)])
-def test_low_left_carry_brakes_before_the_lip(gap: float, speed: float) -> None:
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize(
+    ("gap", "left", "right"),
+    [(0.23, 0.14, 0.14), (0.078, 0.0624, 0.10), (0.02, 0.037, 0.037), (0, 0, 0)],
+)
+def test_loaded_carry_brakes_before_the_lip(
+    tin: Tin, gap: float, left: float, right: float
+) -> None:
     area = ready()
-    _hold(area, LEFT)
+    _hold(area, tin)
+    speed = left if tin is LEFT else right
     actual = _neutral()
     actual.positions[0] = EDGE.root
     actual.orientations[0] = QUAT
-    action = Action(verb="navigate", target="tin_2/counter")
+    action = Action(verb="navigate", target=f"{tin.name}/counter")
     walk = area.plan_walk(action, actual, 0.52)
     assert walk
     walk.phase = WalkPhase.WALK
@@ -400,6 +407,37 @@ def test_low_left_carry_brakes_before_the_lip(gap: float, speed: float) -> None:
     assert velocity is not None
     np.testing.assert_allclose(velocity, [speed, 0, 0], atol=1e-8)
     assert walk.phase is (WalkPhase.ARRIVE if gap == 0 else WalkPhase.WALK)
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+def test_walking_releases_the_extra_reach_of_a_second_pickup(tin: Tin) -> None:
+    # On a return trip the hand reached 23 mm farther forward relative to
+    # the torso before clearing the table. The turn then carried that
+    # extra extension all the way to the counter and lost the second tin.
+    def carry(reach: float) -> float:
+        area = ready()
+        _, held = _hold(area, tin)
+        held.carried = True
+        start = _neutral()
+        hand = 4 + tin.hand
+        start.positions[1, 0] = 0.042
+        start.positions[hand, 0] = 0.042 + reach
+        anchor = GlobalReference(start, EDGE.root, QUAT)
+        moving = np.array([-0.14, 0, 0])
+        last = start.positions[hand, 0]
+        for _ in range(90):
+            held.drive(anchor, area.fresh(0.52), moving, 0.02)
+            current = float(anchor.local_positions[hand, 0])
+            assert abs(current - last) < 0.003
+            last = current
+        return float(anchor.local_positions[hand, 0] - anchor.local_positions[1, 0])
+
+    reach = 0.345 if tin is LEFT else 0.302
+    assert carry(reach + 0.023) == pytest.approx(carry(reach), abs=0.001)
+    # A shorter reach is preserved. The correction stays bounded even on
+    # a request far beyond the initial approach envelope.
+    assert carry(0.28) - carry(0.26) == pytest.approx(0.02)
+    assert carry(0.44) - carry(0.40) == pytest.approx(0.04)
 
 
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
