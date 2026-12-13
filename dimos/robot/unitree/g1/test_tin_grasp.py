@@ -37,6 +37,7 @@ from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,
     KitchenObject,
+    NearbyBody,
 )
 from dimos.spec.actions import Action
 
@@ -49,19 +50,12 @@ def _at(
     sideways: bool = False,
     other: tuple[float, float, float] | None = None,
 ) -> KitchenObject:
-    message = tin_sample(tin, 100 + when, tilt=90 if sideways else 0)
-    snapshot = message.snapshot
-    snapshot = snapshot.model_copy(
-        update={
-            "pose": (*point, *snapshot.pose[3:]),
-            "contacts": tuple(c.model_copy(update={"point": point}) for c in snapshot.contacts),
-        }
-    )
+    message = tin_sample(tin, 100 + when, tilt=90 if sideways else 0, position=point)
     nearby = message.neighbors
     if other is not None:
         assert nearby
         nearby = (nearby[0].model_copy(update={"position": other}),)
-    return message.model_copy(update={"snapshot": snapshot, "neighbors": nearby})
+    return message.model_copy(update={"neighbors": nearby})
 
 
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
@@ -415,3 +409,126 @@ def test_palm_contact_during_release_disables_withdrawal_with_reason() -> None:
     assert "0.8 N contact outside the selected fingers" in menu.detail
     with pytest.raises(ValueError, match="Withdrawal blocked"):
         menu.resolve(Action(verb="recover", target="tins"), menu.revision)
+
+
+@pytest.mark.parametrize(
+    "event", ["pad", "detached", "heavy", "opposing", "other", "unstable", "blocked", "tilted"]
+)
+def test_counter_placement_recovers_at_landing_after_release(event: str) -> None:
+    area = ready()
+    run, transfer = _hold(area, LEFT)
+    transfer.carried = True
+    # bbbd carried the left tin from the south-facing table to the north
+    # counter. The hold after cancellation was 68 mm off the measured wrist.
+    pose = _neutral()
+    pose.positions[:] = [-1.244, 1.981, 0.776]
+    pose.orientations[:] = Rotation.from_euler("z", 88.76, degrees=True).as_quat(scalar_first=True)
+    pose.positions[4] = [-1.28414, 2.33939, 1.15025]
+    pose.orientations[4] = Rotation.from_euler("xyz", [1.16, 54.53, 81.45], degrees=True).as_quat(
+        scalar_first=True
+    )
+    hold = KeypointPoses(pose.positions.copy(), pose.orientations.copy())
+    hold.positions[4] = [-1.24876, 2.36066, 1.0958]
+    hold.positions[1] = [-1.2585, 2.0087, 0.816]
+    hold.orientations[1] = Rotation.from_euler("z", 81.4, degrees=True).as_quat(scalar_first=True)
+    area.observe(tin_sample(RIGHT, 100.54), 0.54, 100.54)
+    area.observe(
+        tin_sample(LEFT, 100.54, hand="left", pinch=True, support=0, position=(-1.28, 2.40, 1.08)),
+        0.54,
+        100.54,
+    )
+    action = Action(verb="place", target="tin_2/here/-64/122")
+    assert area.prepare(action, hold, _neutral(), 0.54, 0.25, 1, actual=pose) is None
+    area.start(action, run)
+    spot = (-1.28143, 2.43804, 0.9691)
+    _phase(transfer, "retract")
+    area.observe(tin_sample(LEFT, 100.56, position=spot), 0.56, 100.56)
+    area.refresh()
+    assert area.possession and area.possession.state == "released"
+    area.observe(
+        tin_sample(LEFT, 100.58, position=spot, hand="left", finger_force=0.4), 0.58, 100.58
+    )
+    with pytest.raises(ValueError, match="withdrawal") as stopped:
+        area.fresh(0.58)
+    run.cancel(str(stopped.value), 0.58)
+    area.refresh()
+    for i in range(26):
+        t = 0.6 + i * 0.02
+        hand = "" if event == "detached" else "right" if event == "other" else "left"
+        item = tin_sample(
+            LEFT,
+            100 + t,
+            position=spot,
+            hand=hand,
+            finger_force={"heavy": 3.1, "opposing": 0.4}.get(event, 0.12),
+            tilt=7.1 if event == "tilted" else 0.0,
+            pinch=event == "opposing",
+            support=0.8 if event == "unstable" and i == 7 else 1.81,
+        )
+        if event == "blocked":
+            # Between the wrist and the tin, outside the old south-facing sweep.
+            mug = NearbyBody(name="mug", position=(-1.30, 2.29, 1.0), radius_m=0.04)
+            item = item.model_copy(update={"neighbors": (mug,)})
+        area.observe(item, t, 100 + t)
+        area.observe(tin_sample(RIGHT, 100 + t), t, 100 + t)
+        if i == 20:
+            assert all(
+                o.reason
+                for o in area.context(t, pose.positions[0], pose.orientations[0], None).offers
+            )
+    ctx = area.context(1.1, pose.positions[0], pose.orientations[0], None)
+    assert ctx.current and ctx.current.state == "cancelled"
+    assert ctx.possession and ctx.possession.state == "released"
+    if event == "detached":
+        assert ctx.state == "ready"
+        return
+    assert ctx.state == "interrupted"
+    if event != "pad":
+        assert all(o.reason for o in ctx.offers)
+        if event == "blocked":
+            assert "blocked by mug" in ctx.detail
+        if event == "tilted":
+            assert "tilted past 4°" in ctx.detail
+        return
+    (reset,) = [o for o in ctx.offers if not o.reason]
+    assert reset.verb == "recover" and reset.object_name == "Kitchen counter"
+    recovery = area.prepare(
+        Action(verb="recover", target="tins"), hold, _neutral(), 1.1, 0.25, 1, actual=pose
+    )
+    assert recovery and all(stage.opening == 1 for stage in recovery.stages)
+    release, unload, *returns = recovery.stages
+    assert release.name == "release" and unload.name == "unload"
+    delta = release.target.positions[LEFT.hand] - hold.positions[4]
+    assert -0.012 <= delta[0] < -0.010 and delta[2] == 0
+    assert unload.target.positions[0, 2] > release.target.positions[0, 2]
+    assert returns[-1].name == "align"
+    assert all(stage.target.positions[2, 1] > 1.8 for stage in recovery.stages)
+
+
+@pytest.mark.parametrize("offset", [-0.009, 0.0, 0.009])
+def test_open_left_hand_clears_the_counter_rim_before_drawing_back(offset: float) -> None:
+    _, program = _hold(ready(), LEFT)
+    program.carried = True
+    goal = np.array([-1.28, 2.44, 0.9685])
+    hold = _neutral()
+    wrist = Rotation.from_euler("xyz", [1, 53, 86], degrees=True)
+    hold.orientations[4] = wrist.as_quat(scalar_first=True)
+    hold.positions[4] = goal - wrist.apply([0.204, offset, -0.016])
+    program.land(hold, _neutral(), goal)
+    _phase(program, "release")
+    wrists = KeypointPoses(hold.positions[4:6].copy(), hold.orientations[4:6])
+    sample = ObjectObservation(1, tuple(goal), (0, 0), 1.86, 0.0006, robot_force=0.0)
+    update = program.step(1, wrists, settled=True, observation=sample)
+    assert update
+    if offset:
+        # Zero force does not mean the rim is centred under the open jaws.
+        assert program.phase == "release" and update.correction and program.openings == (1, 1)
+        shift = update.target.positions[0] - hold.positions[4]
+        np.testing.assert_allclose(shift[:2], wrist.apply([0, offset, 0])[:2], atol=1e-8)
+        assert shift[2] == 0
+        wrists.positions[0] += shift
+        sample = replace(sample, time=2.4)
+        update = program.step(2.4, wrists, settled=True, observation=sample)
+    assert update and program.phase == "retract" and program.openings == (1, 1)
+    np.testing.assert_allclose(update.target.positions[0, :2], wrists.positions[0, :2])
+    assert update.target.positions[0, 2] - wrists.positions[0, 2] > 0.112

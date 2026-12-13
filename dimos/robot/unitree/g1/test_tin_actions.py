@@ -50,10 +50,11 @@ def tin_sample(
     finger_force: float = 4.2,
     tilt: float = 0.0,
     clutter: bool = False,
+    position: tuple[float, float, float] | None = None,
 ) -> KitchenObject:
     path = "/apartment/" + tin.name
     x = tin.x + tin.direction * shift
-    point = (x, 0.17, 0.777 + lift)
+    point = position or (x, 0.17, 0.777 + lift)
     contacts = [
         ContactForce(
             body_a="world", body_b=path, point=point, normal_on_b=(0, 0, 1), normal_force_n=support

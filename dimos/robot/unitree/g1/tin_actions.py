@@ -307,10 +307,21 @@ class TinActions:
         return None
 
     def _withdrawal_obstacle(self, tin: Tin, m: Measurement) -> str | None:
-        # Recovery opens in place and lifts vertically. A neighbouring tin
-        # can block the outward slide without obstructing the open jaws.
-        # A retry after a failed withdrawal still faces the same station.
-        grasp = self.transfer.grasp if self.transfer else TinGrasp(tin, self.station, False, 0.0)
+        # Recheck the open jaws in the landing frame, including on a second
+        # recovery attempt. The original grasp can face the opposite way.
+        transfer = self.transfer
+        if transfer and (not transfer.carried or transfer.destination is None):
+            return transfer.grasp.obstacle(m, m.observation.object_position)
+        if transfer and transfer.phase in ("retract", "return", "align"):
+            # Only a light contact on the open pad can be unloaded. A new
+            # pinch or contact elsewhere needs to be diagnosed separately.
+            if m.robot_force > m.pad_loads[tin.hand]:
+                return f"{tin.label} touching the robot outside the selected fingers"
+            if m.observation.finger_forces[tin.hand] > 0.2 or m.robot_force > 3:
+                return f"{tin.label} still loaded between the fingers. Withdrawal blocked"
+            if m.robot_force > 0 and _tilted(m, 4):
+                return f"{tin.label} tilted past 4° against the hand. Withdrawal blocked"
+        grasp = TinGrasp(tin, self.station, False, 0.0)
         return grasp.obstacle(m, m.observation.object_position)
 
     def _under_grip(self, name: str, m: Measurement) -> bool:
@@ -474,6 +485,10 @@ class TinActions:
                 else ("lower", "slide", "unload")
             )
             if not self.execution or self.execution.program.phase not in phases:
+                if transfer and transfer.phase in ("retract", "return", "align"):
+                    raise ValueError(
+                        f"{self.selected.label} released. Finger contact during withdrawal"
+                    )
                 motion = "grasp" if transfer else "slide"
                 raise ValueError(f"Unexpected finger contact outside the {motion}")
             self.touched = True
@@ -960,9 +975,9 @@ class TinActions:
         # Leave a supported pinch in place while opening fully.
         release_time, rise, lift_time = 1.8, 0.032, 1.0
         transfer = self.transfer
-        if transfer and transfer.phase == "lower" and actual is not None:
-            # One already-open finger can rest on the rim after a missed
-            # entry. Unload the pad before moving the wrist vertically.
+        if transfer and actual is not None:
+            # One open finger can rest on the rim after entry or release.
+            # Unload the pad before moving the wrist vertically.
             if (shift := transfer.release_shift(actual, sample.observation)) is not None:
                 pos[tin.hand, :2] += shift
                 # Clear the upper half of the 112 mm can slowly before
@@ -999,7 +1014,7 @@ class TinActions:
                 )
                 if blocked or action.target != key:
                     raise ValueError(blocked or "The tin moved away from the selected spot")
-                self.transfer.land(frame.task(previous), neutral, goal)
+                self.station = self.transfer.land(frame.task(previous), neutral, goal)
             else:
                 self.transfer.choose(action.target)
             return None

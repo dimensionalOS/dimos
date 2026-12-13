@@ -526,8 +526,8 @@ class TinTransfer(PoseProgram):
         # on the counter. Never take it back to its stale initial position.
         return self.carried or (self.grasp.sideways and self.grasp.station.counter)
 
-    def land(self, previous: KeypointPoses, neutral: KeypointPoses, goal: FloatArray) -> None:
-        """Plan a fresh descent from the walking wrists, with no return to the pickup."""
+    def land(self, previous: KeypointPoses, neutral: KeypointPoses, goal: FloatArray) -> Station:
+        """Plan descent and return the local stance for withdrawal or interrupted recovery."""
         if not self.place_here or not self.waiting or self.destination is not None:
             raise ValueError("No suspended tin to place")
         indices = [4, 5, 1]
@@ -562,6 +562,19 @@ class TinTransfer(PoseProgram):
         self._bias[:] = 0
         self.destination = goal.copy()
         self.waiting = False
+        if not self.carried:
+            return self.grasp.station
+        return Station(root, float(heading), bool(goal[2] > COUNTER.height))
+
+    @property
+    def _left_counter_landing(self) -> bool:
+        return bool(
+            self.carried
+            and self.tin.hand == LEFT.hand
+            and not self.grasp.sideways
+            and self.destination is not None
+            and self.destination[2] > COUNTER.height
+        )
 
     def _descend(self, now: float, obs: ObjectObservation) -> ReferenceUpdate | None:
         assert self.destination is not None
@@ -742,9 +755,11 @@ class TinTransfer(PoseProgram):
             if self.phase in ("place", "release"):
                 pos[hand, 2] -= self._lowering
             if self.phase == "retract":
-                if self.destination[2] > COUNTER.height:
-                    # At shoulder height a vertical raise alone swings the
-                    # open fingers sideways. Withdraw along the tool axis.
+                if self._left_counter_landing:
+                    # Keep the centred jaws over the upright cylinder until
+                    # the pads clear the rim. Draw back only in "return".
+                    pos[hand, 2] += 0.145
+                elif self.destination[2] > COUNTER.height:
                     axis = Rotation.from_quat(base.orientations[hand], scalar_first=True)
                     if hand == LEFT.hand:
                         pos[hand] -= axis.apply([0.12, 0.080, 0])
@@ -795,8 +810,15 @@ class TinTransfer(PoseProgram):
         return np.asarray(axis[:2] * np.clip(offset, -JAW_MARGIN, JAW_MARGIN), dtype=np.float64)
 
     def release_shift(self, actual: KeypointPoses, reading: ObjectObservation) -> FloatArray | None:
-        """Clear the rim after a missed right-hand table entry with open fingers."""
-        if not self._right_table_pinch or reading.robot_force is None or reading.robot_force <= 0.2:
+        """Clear the rim with open fingers before a recovery lift."""
+        if self.carried and self.phase in ("release", "retract") and not self.grasp.sideways:
+            return self._open_trim(actual, 4 + self.tin.hand, reading)
+        if (
+            self.phase != "lower"
+            or not self._right_table_pinch
+            or reading.robot_force is None
+            or reading.robot_force <= 0.2
+        ):
             return None
         shift = self._open_trim(actual, 4 + self.tin.hand, reading)
         if shift is None:
@@ -1064,15 +1086,18 @@ class TinTransfer(PoseProgram):
         elif self.phase == "release":
             if observation.robot_force is None or observation.support_force < 1:
                 raise ValueError("Tin has not separated onto the table")
-            if observation.robot_force > 0.2:
-                # The wrist may relax onto one side of the upright cylinder
-                # after opening. Centre the open fingers before withdrawing.
+            # A relaxed wrist can leave just a few millimetres between the
+            # rim and one pad, even at zero contact force. Centre once with
+            # fully open fingers before lifting at the high counter.
+            touching = observation.robot_force > 0.2
+            if not self._centered and (touching or self._left_counter_landing):
                 trim = self._open_trim(observed_wrists, self.tin.hand, observation)
-                if self._centered or trim is None:
-                    raise ValueError("Open fingers still touching the tin")
-                self._bias[:2] += trim
-                self._centered = True
-                return self._update(now, 0.8, correction=True)
+                if trim is not None:
+                    self._bias[:2] += trim
+                    self._centered = True
+                    return self._update(now, 0.8, correction=True)
+            if touching:
+                raise ValueError("Open fingers still touching the tin")
         self.index += 1
         if self.done:
             return None
