@@ -32,6 +32,8 @@ from dimos.protocol.tf.static_tf_publisher import StaticTfPublisher, StaticTfPub
 from dimos.robot.diy.alfred.config import ALFRED_URDF
 
 CAMERA_LINKS = frozenset({"camera_front_link", "camera_back_link"})
+# The urdf link the Mid-360 is bolted to.
+MID360_LINK = "mid360_link"
 
 
 def _fixed_edges() -> dict[str, list[Transform]]:
