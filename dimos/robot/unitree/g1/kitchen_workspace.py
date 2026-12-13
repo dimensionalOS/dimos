@@ -15,7 +15,8 @@
 """Measured poses, support and bounded approach moves in the kitchen."""
 
 from dataclasses import dataclass
-from math import hypot
+from math import cos, hypot, sin
+from typing import Literal
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -32,9 +33,35 @@ from dimos.simulation.scenes.kitchen_living.table import (
     SMALL_SIZE,
     TableFixture,
 )
+from dimos.spec.actions import ActionResult, Possession
 
 MAX_AGE = 0.1
+MAX_SAMPLE_GAP = 0.04 + 1e-6
+HoldState = Literal["held", "unconfirmed", "lost", "released"]
 TABLE_DEPTH_M = 0.05
+
+
+@dataclass(frozen=True)
+class WorkSurface:
+    """Reviewed flat parts of the apartment. Bounds exclude the sink and edges."""
+
+    name: str
+    x: tuple[float, float]
+    y: tuple[float, float]
+    height: float
+
+    def contains(self, point: tuple[float, float, float], margin: float = 0.0) -> bool:
+        x, y, _ = point
+        return (
+            self.x[0] + margin <= x <= self.x[1] - margin
+            and self.y[0] + margin <= y <= self.y[1] - margin
+        )
+
+
+# Inset for a 67 mm tin, landing tolerance and margin at the lip.
+# Check the additional half-width for larger objects before offering a place.
+TABLE = WorkSurface("Sorting table", (-2.20, -0.26), (-0.44, 0.34), float(TASK_OBJECT[2]))
+COUNTER = WorkSurface("Kitchen counter", (-1.64, -0.18), (2.33, 2.85), float(TASK_COUNTER[2]))
 
 
 @dataclass(frozen=True)
@@ -138,6 +165,8 @@ def table_path_blocked(
     goal: FloatArray,
     layout: TableFixture | None,
     neighbors: tuple[NearbyBody, ...] = (),
+    *,
+    yaw: float = 0.0,
 ) -> str | None:
     """Conservative sweep of the carried tote and both grippers on a short move.
 
@@ -148,6 +177,9 @@ def table_path_blocked(
     # The local grasp raises the tote about 8 cm.
     dx, dy, _ = SMALL_SIZE
     mx, my = dx / 2 + 0.035, dy / 2 + 0.065
+    # Project the two occupied axes into the scene after manual steering.
+    c, s = abs(cos(yaw)), abs(sin(yaw))
+    mx, my = mx * c + my * s, mx * s + my * c
     x0, x1 = sorted((source[0], goal[0]))
     y0, y1 = sorted((source[1], goal[1]))
     base = min(source[2], goal[2])
@@ -174,6 +206,20 @@ def table_path_blocked(
     return None
 
 
+@dataclass
+class Separation:
+    """Only continuous, hands-free support can retire an interrupted grasp."""
+
+    since: float | None = None
+
+    def observe(self, stamp: float, gap: float, *, detached: bool) -> bool:
+        if not detached:
+            self.since = None
+        elif self.since is None or gap > MAX_SAMPLE_GAP:
+            self.since = stamp
+        return self.since is not None and stamp - self.since >= 0.45
+
+
 @dataclass(frozen=True)
 class Measurement:
     observation: ObjectObservation
@@ -189,6 +235,45 @@ class Measurement:
     @property
     def speed(self) -> float:
         return hypot(*self.velocity)
+
+    def evidence(
+        self,
+        current: ActionResult,
+        previous: Possession | None,
+        state: HoldState,
+        detail: str,
+        *,
+        method: str,
+        hand: int | None = None,
+        commanded_finger_m: float | None = None,
+        measured_finger_m: float | None = None,
+    ) -> Possession:
+        """Keep the original lift receipt when observing a later carry, placement or loss."""
+        obs = self.observation
+        if current.action.verb == "pick" and (not previous or previous.pickup.id != current.id):
+            previous = None
+        else:
+            assert previous is not None
+        tilt = None
+        if obs.object_orientation:
+            z = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[2, 2]
+            tilt = float(np.degrees(np.arccos(np.clip(z, -1.0, 1.0))))
+        return Possession(
+            pickup=previous.pickup if previous else current,
+            acquired_at=previous.acquired_at if previous else obs.time,
+            observed_at=obs.time,
+            observed_action_id=current.id,
+            state=state,
+            gripper="both" if hand is None else ("left", "right")[hand],
+            method=method,
+            detail=detail,
+            grip_n=min(obs.finger_forces) if hand is None else obs.finger_forces[hand],
+            support_n=obs.support_force,
+            clearance_m=obs.clearance,
+            tilt_deg=tilt,
+            commanded_finger_m=commanded_finger_m,
+            measured_finger_m=measured_finger_m,
+        )
 
     @classmethod
     def read(
@@ -301,7 +386,7 @@ class Measurement:
             (l1 + l2, r1 + r2),
         )
 
-    def blocked(self, source: FloatArray, goal: FloatArray) -> str | None:
+    def blocked(self, source: FloatArray, goal: FloatArray, *, yaw: float = 0.0) -> str | None:
         """Check the local scene over the local swept tote and gripper volume.
 
         The static aisle, reach and support are independently qualified. This
@@ -309,7 +394,7 @@ class Measurement:
         """
         if self.neighbors is None:
             return "Waiting for all movable objects"
-        return table_path_blocked(source, goal, self.table_fixture, self.neighbors)
+        return table_path_blocked(source, goal, self.table_fixture, self.neighbors, yaw=yaw)
 
     def resting_on_counter(self) -> bool:
         """Local withdrawal only. A tote at rest can still miss the delivery goal."""

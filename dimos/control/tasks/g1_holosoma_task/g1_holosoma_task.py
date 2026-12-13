@@ -812,9 +812,8 @@ class G1HolosomaTask(BaseControlTask):
             changed = target.manual_opening is None or abs(value - target.manual_opening) > 0.01
             running = self.execution is not None and self.execution.state == "running"
             if changed and running:
+                self._cancel_program("Operator gripper takeover")
                 self.stop_motion()
-                assert self.execution is not None
-                self.execution.reason = "Operator gripper takeover"
             target.manual_opening = value
             if changed or not running:
                 target.opening, target.command_at = value, now
@@ -905,7 +904,7 @@ class G1HolosomaTask(BaseControlTask):
                 execution = self.execution
             else:
                 raise ValueError("The original grasp is no longer active")
-            return self.kitchen.start(action, execution)
+            return self.kitchen.start(action, execution, previous=previous)
 
     def cancel_action(self, action_id: str) -> ActionResult:
         with self.lock:

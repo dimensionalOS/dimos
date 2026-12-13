@@ -25,10 +25,32 @@ from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
 from dimos.robot.unitree.g1.tin_program import TINS, TinTransfer
 from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
+from dimos.robot.unitree.g1.tote_program import ToteProgram
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, KitchenObject
-from dimos.spec.actions import Action, ActionContext, ActionObject, ActionResult
+from dimos.spec.actions import Action, ActionContext, ActionObject, ActionOffer, ActionResult
 
 WorkArea = ToteActions | TinActions
+
+
+def _check_path(
+    offer: ActionOffer, x: float, y: float, obstacles: list[ActionObject]
+) -> ActionOffer:
+    """A detached load frees the hands, but can obstruct a particular stance."""
+    if offer.reason or offer.verb not in ("approach", "step_back", "recover", "pick", "slide"):
+        return offer
+    dx = dy = 0.0
+    if offer.position and offer.verb in FREE_MOVES:
+        dx, dy = offer.position[0] - x, offer.position[1] - y
+    for item in obstacles:
+        px, py = item.position[0] - x, item.position[1] - y
+        t = min(1.0, max(0.0, (px * dx + py * dy) / max(dx * dx + dy * dy, 1e-9)))
+        # A small tote on its side spans 24 cm from its origin. Allow
+        # another 32 cm for the split stance, toes and tracking error.
+        if hypot(px - t * dx, py - t * dy) < 0.56:
+            return offer.model_copy(
+                update={"reason": f"Step clear of the {item.name.lower()} on the floor"}
+            )
+    return offer
 
 
 class KitchenActions:
@@ -44,7 +66,7 @@ class KitchenActions:
 
     @property
     def drive_reason(self) -> str | None:
-        return self.tins.drive_reason if self.active is self.tins else None
+        return self.active.drive_reason
 
     def check_drive(self, moving: bool, now: float, timeout: float) -> str | None:
         """A held stick cannot start walking on release or loss of the load."""
@@ -65,48 +87,50 @@ class KitchenActions:
         return None
 
     @property
-    def carry(self) -> TinTransfer | None:
-        transfer = self.tins.transfer
-        if (
-            self.active is self.tins
-            and transfer
-            and transfer.waiting
-            and self.tins.execution
-            and self.tins.execution.running
-            and self.tins.state == transfer.tin.held
-        ):
-            return transfer
-        return None
+    def carry(self) -> TinTransfer | ToteProgram | None:
+        return self.active.carry
 
     def begin_walk(self) -> bool:
         """Keep a verified grip across locomotion. Retire the stationary offers."""
-        if (transfer := self.carry) is None:
+        if (transfer := self.carry) is None or self.drive_reason:
             return False
         if not transfer.carried:
             transfer.carried = True
-            self.tins.revision = uuid.uuid4().hex
+            self.active.revision = uuid.uuid4().hex
         return True
 
     def drive(self, reference: GlobalReference, command: FloatArray, dt: float) -> FloatArray:
-        if transfer := self.carry:
+        transfer = self.carry
+        if isinstance(transfer, ToteProgram):
+            return self.totes.drive(reference, command, dt)
+        if transfer:
             return transfer.drive(reference, self.tins.latest[transfer.tin.name], command, dt)
         return command
 
     @property
     def unloaded(self) -> bool:
         """The operator is free to walk away without carrying or recovering an object."""
-        return self.active.state in ("ready", "retreated", "delivered") and not (
+        if isinstance(self.active, ToteActions):
+            return self.active.unloaded
+        return self.active.state == "ready" and not (
             self.active.execution and self.active.execution.running
         )
 
     def observe_frame(
         self, frame: KitchenFrame, now: float, wall: float, root: FloatArray | None
     ) -> None:
-        if self._frame is None or frame.ts > self._frame.ts:
-            self._frame = frame
-            self._capture = now - (wall - frame.ts)
+        if self._frame and frame.ts <= self._frame.ts:
+            return
+        self._frame = frame
+        self._capture = now - (wall - frame.ts)
+        # One solve can both retire a dropped load and enable an unrelated
+        # pickup. Never select using a mixture of the new and previous solve.
         for obj in frame.objects:
-            self.observe(obj, now, wall, root)
+            if obj.snapshot.entity in TINS:
+                self.tins.observe(obj, now, wall)
+            else:
+                self.totes.observe(obj, now, wall, root)
+        self._select(now, root)
 
     def context(
         self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
@@ -118,7 +142,10 @@ class KitchenActions:
         # the action that actually ran.
         if self._last_owner is not None and self._last_owner is not self.active:
             context = context.model_copy(
-                update={"current": self._last_owner.current, "possession": self.tins.possession}
+                update={
+                    "current": self._last_owner.current,
+                    "possession": self._last_owner.possession,
+                }
             )
         frame = self._frame
         if frame is None or not 0 <= now - self._capture <= MAX_AGE:
@@ -144,7 +171,11 @@ class KitchenActions:
             if key in TINS:
                 tin = TINS[key]
                 name = tin.label
-                hint = "Move closer to this tin"
+                hint = (
+                    "Move closer to this tin"
+                    if self.unloaded
+                    else (self.drive_reason or "Finish the tote interaction first")
+                )
                 if self.active is self.tins:
                     hint = ""
                     if self.tins.in_selection(tin, now):
@@ -153,7 +184,7 @@ class KitchenActions:
             else:
                 site = SAND if key == SAND.tote else SAGE
                 name = site.label
-                hint = "Face this end of the table"
+                hint = "On the floor, out of reach" if pz < 0.5 else "Face this end of the table"
                 if self.active is self.totes and self.totes.site is site:
                     hint = ""
             objects.append(
@@ -167,6 +198,21 @@ class KitchenActions:
                     destinations=destinations,
                 )
             )
+        obstacles = [o for o in objects if o.target not in TINS and o.position[2] < 0.5]
+        if obstacles and self.unloaded:
+            offers = tuple(_check_path(o, x, y, obstacles) for o in context.offers)
+            if all(o.reason for o in offers):
+                reason = next(
+                    (
+                        after.reason
+                        for before, after in zip(context.offers, offers, strict=True)
+                        if not before.reason
+                    ),
+                    reason,
+                )
+            context = context.model_copy(
+                update={"offers": offers, "detail": reason or context.detail}
+            )
         return context.model_copy(update={"objects": tuple(objects)})
 
     def observe(
@@ -177,24 +223,40 @@ class KitchenActions:
             self.totes.observe(message, now, wall, root)
             return
         self.tins.observe(message, now, wall)
+        self._select(now, root)
+
+    def _select(self, now: float, root: FloatArray | None) -> None:
         if root is None or not self.unloaded:
             return
-        sample = self.tins.latest.get(name)
-        if sample is None or not 0 <= now - sample.observation.time <= MAX_AGE:
+        samples = [
+            m
+            for key, m in self.tins.latest.items()
+            if key not in self.tins.invalid and 0 <= now - m.observation.time <= MAX_AGE
+        ]
+        if not samples:
             return
-        frame = sample.frame
+        frame = samples[0].frame
         x, y, _ = frame.rotation.apply(root) + frame.origin
         # Select by the current observations. A tin can change supports or
         # exchange positions with its neighbour. Keep active grasps pinned.
         nearest = min(
-            (
-                hypot(x - m.observation.object_position[0], y - m.observation.object_position[1])
-                for key, m in self.tins.latest.items()
-                if key not in self.tins.invalid and 0 <= now - m.observation.time <= MAX_AGE
-            ),
-            default=float("inf"),
+            hypot(x - m.observation.object_position[0], y - m.observation.object_position[1])
+            for m in samples
         )
-        tote_distance = min(hypot(x - site.center[0], y - site.center[1]) for site in (SAND, SAGE))
+        sites = {site.tote: site.center for site in (SAND, SAGE)}
+        if self._frame and 0 <= now - self._capture <= MAX_AGE:
+            for obj in self._frame.objects:
+                key = obj.snapshot.entity
+                if key in sites:
+                    px, py, pz = obj.snapshot.pose[:3]
+                    if pz < 0.5:
+                        # A dropped tote must not reserve its former pickup station.
+                        del sites[key]
+                    else:
+                        sites[key] = (px, py)
+        tote_distance = min(
+            (hypot(x - px, y - py) for px, py in sites.values()), default=float("inf")
+        )
         margin = 0.10 if self.active is self.tins else 0.0
         selected: WorkArea = (
             self.tins if nearest < min(1.05, tote_distance) + margin else self.totes
@@ -203,8 +265,13 @@ class KitchenActions:
             self.active = selected
             self.active.revision = uuid.uuid4().hex
 
-    def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
-        result = self.active.start(action, execution)
+    def start(
+        self, action: Action, execution: ProgramExecution, *, previous: KeypointPoses | None = None
+    ) -> ActionResult:
+        if isinstance(self.active, ToteActions):
+            result = self.active.start(action, execution, previous=previous)
+        else:
+            result = self.active.start(action, execution)
         self._last_owner = self.active
         return result
 

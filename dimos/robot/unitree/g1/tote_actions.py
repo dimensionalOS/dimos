@@ -27,14 +27,19 @@ from scipy.spatial.transform import Rotation
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_workspace import (
+    COUNTER,
     COUNTER_QUAT,
     COUNTER_STAND,
     MAX_AGE,
+    MAX_SAMPLE_GAP,
     SAGE,
     SAND,
+    TABLE,
     TABLE_DEPTH_M,
     Measurement,
+    Separation,
     Station,
     TaskFrame,
 )
@@ -44,7 +49,14 @@ from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
 from dimos.robot.unitree.g1.tote_program import ToteProgram, table_stages, tote_stages
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE
-from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Position
+from dimos.spec.actions import (
+    Action,
+    ActionContext,
+    ActionOffer,
+    ActionResult,
+    Position,
+    Possession,
+)
 
 SMALL_TOTE = Path(__file__).parent / "assets" / "small_tote.json"
 
@@ -134,6 +146,165 @@ class ToteActions:
         self._resting_since: float | None = None
         self._released_since: float | None = None
         self._last_sample: float | None = None
+        self._separation = Separation()
+        self.possession: Possession | None = None
+        self._detached = False
+        self._rise = 0.0
+        self._trim = np.zeros(3)
+        self._preview: KeypointPoses | None = None
+
+    @property
+    def unloaded(self) -> bool:
+        return bool(
+            (not self.execution or not self.execution.running)
+            and (
+                self.state in ("ready", "delivered", "retreated", "placed", "set_down")
+                or self._detached
+            )
+        )
+
+    @property
+    def carry(self) -> ToteProgram | None:
+        run = self.execution
+        if (
+            run
+            and run.running
+            and isinstance(run.program, ToteProgram)
+            and run.program.waiting
+            and self.state in ("lifted", "at_counter")
+        ):
+            return run.program
+        return None
+
+    @property
+    def drive_reason(self) -> str | None:
+        if self.carry:
+            return self._grasp_issue()
+        if self.execution and self.execution.running:
+            if self.execution.program.phase in (
+                "close",
+                "lift",
+                "walk",
+                "carry",
+                "preplace",
+                "place",
+                "release",
+                "open_grip",
+                "clear_rim",
+                "retract",
+            ):
+                return "Finish the tote transfer before walking"
+        if (
+            self.state == "interrupted"
+            and not self._detached
+            and (
+                (self.possession and self.possession.state == "unconfirmed")
+                or (self.latest and self.latest.robot_force > 0)
+            )
+        ):
+            return "Wait for the tote to settle clear of both hands"
+        return None
+
+    def _grasp_issue(self) -> str | None:
+        if self.problem or not self.latest:
+            return self.problem or "Waiting for measured tote contacts"
+        feedback = self.candidate.feedback
+        assert feedback is not None
+        obs = self.latest.observation
+        if min(obs.finger_forces) < feedback.grasp_force or obs.support_force > 0.5:
+            return "A free, bilateral grasp is required"
+        return None
+
+    def drive(self, reference: GlobalReference, command: FloatArray, dt: float) -> FloatArray:
+        """Steer a single rigid grasp. Leave footstep timing to the walking reference."""
+        sample = self.latest
+        if not sample or self._grasp_issue():
+            return np.zeros(3)
+        obs = sample.observation
+        assert obs.object_orientation is not None
+        frame = sample.frame
+        origin = frame.rotation.apply(reference.position) + frame.origin
+        rotation = frame.rotation * reference.rotation
+        yaw = Rotation.from_euler("z", rotation.as_euler("xyz")[2])
+        velocity = command.copy()
+        # Inside the loaded stride envelope of GlobalReference.drive.
+        limit = 0.13
+        velocity[:2] *= limit / max(limit, float(np.linalg.norm(command[:2])))
+        velocity[2] = np.clip(velocity[2], -0.18, 0.18)
+        planar = yaw.apply([*velocity[:2], 0])
+        x, y, _ = origin
+        # A forward stick at pickup points into the table. Preserve strafing
+        # and backing away along either of its two reviewed approach edges.
+        if -0.12 < x < 0.40 and -0.63 < y < 0.59:
+            planar[0] = max(planar[0], min(0.0, (-0.035 - x) / 0.18))
+        elif -2.40 < x < 0.0 and 0.42 < y < 2.25:
+            planar[1] = np.clip(
+                planar[1], min(0.0, (0.575 - y) / 0.18), max(0.0, (2.12 - y) / 0.18)
+            )
+        velocity[:2] = yaw.inv().apply(planar)[:2]
+
+        # Raise together while still in the aisle. Evaluate the counter in
+        # apartment coordinates even for a pickup from the opposite edge.
+        scene_y = self.site.in_scene(np.asarray(obs.object_position))[1]
+        height = 0.82
+        if not sample.table_fixture:
+            height += 0.18 * float(np.clip((scene_y - 1.05) / 0.72, 0, 1))
+        rise = float(np.clip(1.7 * (height - obs.object_position[2]), -0.075, 0.11)) * dt
+        total = float(np.clip(self._rise + rise, -0.26, 0.28))
+        rise = total - self._rise
+        self._rise = total
+
+        # Level about the tote, not about the pelvis or either individual
+        # wrist. Integrate in the moving reference so yaw remains free.
+        up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
+        error = rotation.inv().apply([up[1], -up[0], 0])
+        trim = np.clip(self._trim + np.clip(0.85 * error, -0.15, 0.15) * dt, -0.32, 0.32)
+        change = Rotation.from_rotvec(trim - self._trim)
+        self._trim = trim
+        pivot = rotation.inv().apply(np.asarray(obs.object_position) - origin)
+        indices = [4, 5, 1]
+        pos, quat = reference.local_positions[indices], reference.local_orientations[indices]
+        pos[:2] = pivot + change.apply(pos[:2] - pivot) + rotation.inv().apply([0, 0, rise])
+        quat[:2] = (change * Rotation.from_quat(quat[:2], scalar_first=True)).as_quat(
+            scalar_first=True
+        )
+        # Share the high reach with the torso. At the counter the wrists
+        # gain about 4 cm of reach while the torso rises about 13 mm.
+        pos[2] += rotation.inv().apply([0, 0, 0.06 * rise])
+        pos[:2] += rotation.inv().apply(yaw.apply([0.18 * rise, 0, 0]))
+        reference.set_three_point(pos, quat)
+        return velocity
+
+    def _observe_interruption(self, m: Measurement, stamp: float, gap: float) -> None:
+        # The tote origin is on its base. When it rolls onto a side that
+        # origin is almost 10 cm off the floor. Use the actual load path
+        # through world contacts, including when outside any pickup region.
+        if not self._separation.observe(
+            stamp,
+            gap,
+            detached=(
+                m.robot_force == 0
+                and m.observation.support_force >= 6
+                and m.speed <= 0.02
+                and m.spin <= 0.1
+            ),
+        ):
+            return
+        self._detached = True
+        self.revision = uuid.uuid4().hex
+        if self.possession and self.possession.state == "unconfirmed":
+            support = m.table_fixture.table_m[2] if m.table_fixture else TASK_OBJECT[2]
+            floor = abs(m.observation.clearance + support) < 0.015
+            detail = "On the floor, out of reach" if floor else "Supported and clear of both hands"
+            self.possession = self.possession.model_copy(
+                update={"state": "lost", "detail": f"{self.possession.detail}. {detail}"}
+            )
+        # Preserve the measured retreat option at the counter. Elsewhere
+        # let the next approach use the current object and robot poses.
+        if m.observation.object_position[2] < TASK_COUNTER[2] - 0.05:
+            self.state = "ready"
+            self.entry = self.pickup = None
+            self.station = None
 
     def observe(
         self, message: KitchenObject, now: float, wall: float, root: FloatArray | None = None
@@ -143,11 +314,7 @@ class ToteActions:
         if site is None:
             return
         switching = site is not self.site
-        if switching and (
-            root is None
-            or self.state not in ("ready", "delivered", "retreated")
-            or (self.execution and self.execution.running)
-        ):
+        if switching and (root is None or not self.unloaded):
             return
         capture = message.snapshot.ts
         if capture < self.last_capture or (capture == self.last_capture and not switching):
@@ -180,6 +347,7 @@ class ToteActions:
             if switching:
                 return
             self.problem = str(exc)
+            self._separation = Separation()
             self._resting_since = self._released_since = None
             return
         if switching:
@@ -190,9 +358,16 @@ class ToteActions:
             self._last_sample = None
         self.latest, self.last_capture, self.problem = measurement, capture, None
         # A dropped sample cannot extend the measured release dwell.
-        if self._last_sample is None or capture - self._last_sample > 0.04 + 1e-6:
+        gap = capture - self._last_sample if self._last_sample is not None else float("inf")
+        if gap > MAX_SAMPLE_GAP:
             self._resting_since = self._released_since = None
         self._last_sample = capture
+        if (
+            self.state == "interrupted"
+            and not self._detached
+            and not (self.execution and self.execution.running)
+        ):
+            self._observe_interruption(measurement, capture, gap)
         if self.state == "interrupted" and measurement.resting_on_counter():
             if self._resting_since is None:
                 self._resting_since = capture
@@ -225,6 +400,8 @@ class ToteActions:
         obs = evidence.observation
         assert obs.object_orientation is not None
         x, y, z = obs.object_position
+        if z < TASK_OBJECT[2] - 0.10:
+            return "Below table height. Floor pickup unavailable"
         depth = TABLE_DEPTH_M if self.candidate.table_reach_fraction is not None else 0.0
         if layout := evidence.table_fixture:
             if (
@@ -249,6 +426,43 @@ class ToteActions:
             return "Wait for the tote to settle on the table"
         position = np.asarray(obs.object_position)
         return evidence.blocked(position, position)
+
+    def _landing(self, m: Measurement) -> tuple[str, str, KeypointPoses, str | None]:
+        """Bind a manual placement to one observed patch, including the tote yaw."""
+        obs = m.observation
+        assert obs.object_orientation is not None
+        position = np.asarray(obs.object_position)
+        attitude = Rotation.from_quat(obs.object_orientation, scalar_first=True)
+        surface = (
+            COUNTER if not m.table_fixture and self.site.in_scene(position)[1] > 1.4 else TABLE
+        )
+        height = m.table_fixture.table_m[2] if m.table_fixture else surface.height
+        yaw = float(attitude.as_euler("xyz")[2])
+        angle = np.deg2rad(5)
+        ix, iy = round(position[0] * 50), round(position[1] * 50)
+        heading = round(yaw / angle)
+        if self._preview:
+            last = self._preview.positions[0]
+            prev = Rotation.from_quat(self._preview.orientations[0], scalar_first=True)
+            if np.linalg.norm(last[:2] - position[:2]) <= 0.016 and height == last[2]:
+                ix, iy = round(last[0] * 50), round(last[1] * 50)
+            if (prev.inv() * Rotation.from_euler("z", yaw)).magnitude() < 0.06:
+                heading = round(prev.as_euler("xyz")[2] / angle)
+        goal = np.array([ix / 50, iy / 50, height])
+        rot = Rotation.from_euler("z", heading * angle)
+        landing = KeypointPoses(goal[None], rot.as_quat(scalar_first=True)[None])
+        reason = self._grasp_issue()
+        if m.table_fixture:
+            if not m.table_fixture.contains(goal[0], goal[1]) or rot.magnitude() > PICKUP_ANGLE_RAD:
+                reason = "Keep the tote aligned over the reviewed table patch"
+        elif not surface.contains(_point(self.site.in_scene(goal)), margin=0.15):
+            reason = f"Move the whole tote over the {surface.name.lower()}"
+        if m.speed > 0.055 or m.spin > 0.30 or (rot.inv() * attitude).magnitude() > 0.13:
+            reason = reason or "Let the tote settle level before placing"
+        if not 0.03 <= position[2] - height <= 0.17:
+            reason = reason or "Wait for carrying height"
+        reason = reason or m.blocked(position, goal, yaw=heading * angle)
+        return f"here_{ix}_{iy}_{heading}", surface.name, landing, reason
 
     def _marks(self) -> dict[str, FloatArray]:
         layout = self.latest.table_fixture if self.latest else None
@@ -331,13 +545,7 @@ class ToteActions:
                 reading = self.execution.program.wait_reason
             reason = reason or "An action is running"
         if self.state in ("lifted", "at_counter") and obj is not None:
-            feedback = self.candidate.feedback
-            assert feedback is not None
-            if (
-                min(obj.observation.finger_forces) < feedback.grasp_force
-                or obj.observation.support_force > 0.5
-            ):
-                reason = reason or "A free, bilateral grasp is required"
+            reason = reason or self._grasp_issue()
 
         def offer(
             verb: str,
@@ -538,7 +746,42 @@ class ToteActions:
         if self.site is SAGE or (obj and obj.table_fixture):
             # Neither the far edge nor a local survey has a reviewed carry route.
             offers = tuple(item for item in offers if item.target != self.site.target("counter"))
+        possession = self.possession
+        if possession and self.current and obj and possession.state == "held":
+            issue = self.problem or (
+                "Tote measurements expired" if age is None or age > MAX_AGE else None
+            )
+            possession = obj.evidence(
+                self.current,
+                possession,
+                "unconfirmed" if issue else "held",
+                issue or detail,
+                method=possession.method,
+            )
+        if possession and possession.state == "unconfirmed":
+            reading = reason or possession.detail
+        if self.carry and self.carry.carried and obj:
+            # The old pickup and scripted carry are no longer reachable.
+            key, surface, landing, blocked = self._landing(obj)
+            self._preview = landing
+            offers = (
+                offer(
+                    "place",
+                    key,
+                    "Place here",
+                    surface,
+                    landing.positions[0],
+                    (self.state,),
+                    "placed" if surface == COUNTER.name else "set_down",
+                    blocked,
+                    footprint=_footprint(landing.orientations[0]),
+                    method="Lower both hands and verify support before releasing",
+                ),
+            )
+            reading = reason or f"{self.site.label} held · {blocked or surface}"
         return ActionContext(
+            possession=possession,
+            drive_reason=self.drive_reason,
             revision=self.revision,
             frame_id="apartment",
             source="simulator_truth",
@@ -624,7 +867,9 @@ class ToteActions:
         program.stop_after = "lift"
         return program
 
-    def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
+    def start(
+        self, action: Action, execution: ProgramExecution, *, previous: KeypointPoses | None = None
+    ) -> ActionResult:
         target = self.site.key(action.target)
         if action.verb == "pick" and target != self.site.tote:
             raise ValueError("Select the tote at the current table edge")
@@ -637,6 +882,14 @@ class ToteActions:
             or not execution.program.waiting
         ):
             raise ValueError("No matching verified load is waiting")
+        elif execution.program.carried:
+            if action.verb != "place" or previous is None or self.latest is None:
+                raise ValueError("The original route expired when walking began")
+            key, _, goal, blocked = self._landing(self.latest)
+            if blocked or target != key:
+                raise ValueError(blocked or "The tote moved away from the selected spot")
+            execution.program.land(self.latest.frame.task(previous), self.latest.observation, goal)
+            self.destination, self.destination_quat = goal.positions[0], goal.orientations[0]
         elif target == "counter" and (
             self.site is SAGE or (self.latest and self.latest.table_fixture)
         ):
@@ -655,6 +908,11 @@ class ToteActions:
         else:
             raise ValueError("Unknown placement target")
         self._released_since = None
+        self._separation = Separation()
+        self._detached = False
+        self._rise = 0.0
+        self._trim[:] = 0
+        self._preview = None
         self.revision = uuid.uuid4().hex
         self.current = ActionResult(
             id=self.revision,
@@ -683,14 +941,36 @@ class ToteActions:
         if run.state == "cancelled":
             # A recovery starts from the interrupted state. It has a new
             # action ID and must still terminate if a physical gate fails.
-            if current.state != "cancelled":
-                self.finish("cancelled", run.reason or "Motion stopped", "interrupted")
+            if current.state == "running" or self.state in ("lifted", "at_counter"):
+                detail = run.reason or "Motion stopped"
+                if self.possession and self.possession.state == "held" and self.latest:
+                    self.possession = self.latest.evidence(
+                        current,
+                        self.possession,
+                        "unconfirmed",
+                        detail,
+                        method=self.possession.method,
+                    )
+                if current.state == "running":
+                    self.finish("cancelled", detail, "interrupted")
+                else:
+                    # Walk/stop or a slip after the verified lift changes
+                    # possession. It cannot change a completed action receipt.
+                    self.state, self.revision = "interrupted", uuid.uuid4().hex
             return
         if current.state != "running":
             return
         if run.program.waiting:
             if run.program.phase == "lift":
                 self.finish("succeeded", "Bilateral grasp and lift measured", "lifted")
+                if self.latest and self.current:
+                    self.possession = self.latest.evidence(
+                        self.current,
+                        None,
+                        "held",
+                        self.current.detail,
+                        method="Bilateral rim grasp",
+                    )
             else:
                 self.finish("succeeded", "Tote held over the counter", "at_counter")
         elif run.state == "completed":
@@ -731,13 +1011,28 @@ class ToteActions:
                 self.finish(
                     "succeeded",
                     "Stable support measured after release",
-                    "placed" if current.action.target == "counter" else "set_down",
+                    "placed" if self.destination[2] == COUNTER.height else "set_down",
                 )
         elif current.phase != run.program.phase:
             self.current = current.model_copy(update={"phase": run.program.phase})
 
     def finish(self, outcome: str, detail: str, state: str) -> None:
         assert self.current is not None
+        if self.latest and self.possession and self.possession.state in ("held", "unconfirmed"):
+            if state in ("placed", "set_down") or (
+                self.current.action.verb == "recover" and outcome == "succeeded"
+            ):
+                self.possession = self.latest.evidence(
+                    self.current, self.possession, "released", detail, method=self.possession.method
+                )
+            elif outcome == "failed" and self.possession.state == "held":
+                self.possession = self.latest.evidence(
+                    self.current,
+                    self.possession,
+                    "unconfirmed",
+                    detail,
+                    method=self.possession.method,
+                )
         self.state, self.revision = state, uuid.uuid4().hex
         self.current = self.current.model_copy(
             update={"state": outcome, "detail": detail, "phase": state}

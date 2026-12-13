@@ -20,15 +20,23 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.kitchen_workspace import SAGE, SAND, Measurement, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.test_tin_actions import QUAT, tin_sample
+from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_actions import ToteActions
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
 from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
-from dimos.simulation.scenes.kitchen_living.observations import KitchenObject, NearbyBody
+from dimos.simulation.scenes.kitchen_living.observations import (
+    KitchenFrame,
+    KitchenObject,
+    NearbyBody,
+)
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
 from dimos.spec.actions import Action
 
@@ -808,3 +816,153 @@ def test_rotated_placement_allows_clear_retreat_without_authorising_another_gras
     else:
         with pytest.raises(ValueError):
             ctx.resolve(retreat, ctx.revision)
+
+
+def lifted_tote() -> tuple[KitchenActions, ProgramExecution]:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    area = kitchen.totes
+    area.observe(scene(), 1, 100)
+    start = standing()
+    program = area.prepare(start, 1)
+    run = ProgramExecution(program, "odom", 1, area.digest)
+    kitchen.start(Action(verb="pick", target=SAND.tote), run)
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "lift")
+    program.reference_end = 0.5
+    assert kitchen.check_drive(True, 1, 0.1) and not kitchen.begin_walk()
+    for i in range(13):
+        t = 1 + (i + 1) / 50
+        area.observe(scene(99 + t, grip=15, support=0, height=0.82), t, 99 + t)
+        run.observation = area.fresh(t).observation
+        assert run.advance(t, start) is None
+        area.refresh()
+    assert area.state == "lifted" and run.running and program.waiting
+    assert kitchen.carry is program and not kitchen.unloaded
+    return kitchen, run
+
+
+@pytest.mark.parametrize("event", ["pad", "support", "bounce", "roll", "gap", "invalid"])
+def test_tote_drop_returns_both_tins_only_after_continuous_separation(event: str) -> None:
+    kitchen, run = lifted_tote()
+    area = kitchen.totes
+    receipt = area.current
+    assert receipt and receipt.state == "succeeded"
+    before = area.revision
+    assert kitchen.check_drive(False, 1.26, 0.1) is None
+    assert kitchen.check_drive(True, 1.28, 0.1) is None and kitchen.begin_walk()
+    assert area.revision != before and run.running and not run.program.opening
+    # Loss on just one rim cancels the hold without rewriting the lift receipt.
+    for i in range(10):
+        t = 1.28 + i / 50
+        area.observe(scene(99 + t, grip=15, height=0.82, support=0, drop_pad=True), t, 99 + t)
+        run.observation = area.fresh(t).observation
+        run.advance(t, standing())
+        area.refresh()
+    assert not run.running and area.current == receipt and not run.program.opening
+    assert area.possession and area.possession.state == "unconfirmed"
+    assert area.possession.gripper == "both" and area.possession.grip_n == 0
+    assert "Lost bilateral" in area.possession.detail
+    assert kitchen.check_drive(True, 1.46, 0.1)
+    revision = area.revision
+
+    def observe(t: float, issue: str = "") -> None:
+        stamp = t + 99
+        tote = scene(
+            stamp, support=0 if issue == "support" else 8.3, grip=1 if issue == "pad" else 0
+        )
+        # 8a54: the tote lay on its side at the other end of the aisle.
+        pose = (-1.375, 1.759, 0.0948, *Rotation.from_euler("x", 90, degrees=True).as_quat())
+        velocity = (0, 0, 0.04 if issue == "bounce" else 0, 0.2 if issue == "roll" else 0, 0, 0)
+        snapshot = tote.snapshot.model_copy(update={"pose": pose, "velocity": velocity})
+        tote = tote.model_copy(
+            update={
+                "main_pose": (0, 0, 0, 0, 0, 0, 1),
+                "snapshot": snapshot,
+                "size": (0.4, 0.2, 0.15) if issue == "invalid" else tote.size,
+            }
+        )
+        objects = (tin_sample(RIGHT, stamp), tin_sample(LEFT, stamp), tote)
+        kitchen.observe_frame(KitchenFrame(objects=objects), t, stamp, EDGE.root)
+
+    for i in range(22):
+        observe(1.5 + i / 50)
+    if event != "gap":
+        observe(1.94, event)
+    start = 2 if event == "gap" else 1.96
+    for i in range(23):
+        observe(start + i / 50)
+        assert not kitchen.unloaded and kitchen.active is area
+        assert kitchen.check_drive(True, start + i / 50, 0.1)
+    now = start + 0.46
+    observe(now)
+    assert kitchen.unloaded and kitchen.active is kitchen.tins
+    assert kitchen.check_drive(True, now, 0.1) == "Release drive before walking"
+    assert kitchen.check_drive(False, now, 0.1) is None
+    assert kitchen.check_drive(True, now, 0.1) is None
+    menu = kitchen.context(now, EDGE.root, QUAT, None)
+    assert menu.current == receipt and menu.possession and menu.possession.pickup == receipt
+    assert menu.possession.state == "lost" and "floor" in menu.possession.detail
+    assert menu.possession.observed_at < 1.5
+    assert menu.revision != revision and menu.state == "ready"
+    assert [o.target for o in menu.offers if o.verb == "pick" and not o.reason] == [
+        RIGHT.name,
+        LEFT.name,
+    ]
+    with pytest.raises(ValueError, match="expired"):
+        menu.resolve(Action(verb="place", target="source"), before)
+    assert not any(o.verb == "recover" for o in menu.offers)
+
+
+def test_floor_tote_blocks_only_a_step_across_it() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    for i in range(26):
+        t = i / 50
+        stamp = 100 + t
+        tote = scene(stamp, height=0.0)
+        snapshot = tote.snapshot.model_copy(update={"pose": (-1.30, 0.81, 0, 0, 0, 0, 1)})
+        tote = tote.model_copy(update={"main_pose": (0, 0, 0, 0, 0, 0, 1), "snapshot": snapshot})
+        frame = KitchenFrame(objects=(tote, tin_sample(LEFT, stamp), tin_sample(RIGHT, stamp)))
+        kitchen.observe_frame(frame, t, stamp, EDGE.root)
+    menu = kitchen.context(0.5, EDGE.root, QUAT, None)
+    assert kitchen.active is kitchen.tins and kitchen.unloaded and not menu.drive_reason
+    with pytest.raises(ValueError, match="Step clear"):
+        menu.resolve(Action(verb="pick", target=RIGHT.name), menu.revision)
+    assert all(o.reason for o in menu.offers)
+
+
+def test_walk_invalidates_the_table_plan_and_binds_the_new_landing() -> None:
+    kitchen, run = lifted_tote()
+    area = kitchen.totes
+    start = standing()
+    previous = start.positions.copy()
+    pickup = kitchen.context(1.26, previous[0], start.orientations[0], None)
+    source = Action(verb="place", target="source")
+    assert pickup.resolve(source, pickup.revision)
+    assert kitchen.begin_walk()
+    here = kitchen.context(1.26, previous[0], start.orientations[0], None)
+    with pytest.raises(ValueError, match="expired"):
+        here.resolve(source, pickup.revision)
+    assert len(here.offers) == 1
+    landing = here.offers[0]
+    assert landing.verb == "place" and landing.label == "Place here" and not landing.reason
+    assert here.possession and here.possession.pickup == pickup.current
+    # A cached click cannot initiate the scripted walk, put the load back
+    # at source, or place onto a different patch after a sidestep.
+    for stale in (source, Action(verb="carry", target="counter")):
+        with pytest.raises(ValueError):
+            kitchen.start(stale, run, previous=start)
+    assert run.running and run.program.waiting
+    moved = scene(100.28, height=0.82, grip=15, support=0)
+    snapshot = moved.snapshot.model_copy(update={"pose": (-0.47, 0.0, 0.82, 0, 0, 0, 1)})
+    kitchen.observe(moved.model_copy(update={"snapshot": snapshot}), 1.28, 100.28, previous[0])
+    now = kitchen.context(1.28, previous[0], start.orientations[0], None)
+    assert now.offers[0].target != landing.target
+    with pytest.raises(ValueError, match="moved"):
+        kitchen.start(landing, run, previous=start)
+    assert run.program.waiting
+    kitchen.start(now.offers[0], run, previous=start)
+    assert run.running and not run.program.waiting and not run.program.opening
+    assert all(s.name not in ("walk", "lift") for s in run.program.stages)
+    np.testing.assert_array_equal(start.positions, previous)
+    assert kitchen.drive_reason
+    assert now.offers[0].position is not None
+    np.testing.assert_allclose(area.destination, now.offers[0].position)

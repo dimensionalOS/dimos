@@ -21,7 +21,6 @@ settled support, an undisturbed neighbour and cleared hands.
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
 import uuid
 
 import numpy as np
@@ -29,18 +28,25 @@ from scipy.spatial.transform import Rotation
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
-from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, Measurement, Station
+from dimos.robot.unitree.g1.kitchen_workspace import (
+    COUNTER,
+    MAX_AGE,
+    MAX_SAMPLE_GAP,
+    TABLE,
+    HoldState,
+    Measurement,
+    Separation,
+    Station,
+)
 from dimos.robot.unitree.g1.manipulation import PoseProgram, PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tin_program import (
     AWAY,
-    COUNTER,
     DIAMETER,
     EDGE,
     HEIGHT,
     MIN_SLIDE,
     PLACEMENT_TOLERANCE,
     RIGHT,
-    TABLE,
     TINS,
     Tin,
     TinGrasp,
@@ -212,7 +218,7 @@ class TinActions:
         self.capture: dict[str, float] = {}
         self.invalid: dict[str, str] = {}
         self.settled: dict[str, float] = {}
-        self._separated_since: float | None = None
+        self._separation = Separation()
         self.execution: ProgramExecution | None = None
         self.current: ActionResult | None = None
         self.state = "ready"
@@ -229,34 +235,18 @@ class TinActions:
 
     def _evidence(
         self,
-        state: Literal["held", "unconfirmed", "lost", "released"],
+        state: HoldState,
         detail: str,
     ) -> Possession:
         assert self.selected and self.current and self.transfer
         tin = self.selected
-        obs = self.latest[tin.name].observation
-        previous = self.possession
-        acquiring = self.current.action.verb == "pick" and (
-            not previous or previous.pickup.id != self.current.id
-        )
-        assert previous or acquiring
-        tilt = None
-        if obs.object_orientation:
-            z = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[2, 2]
-            tilt = float(np.degrees(np.arccos(np.clip(z, -1.0, 1.0))))
-        return Possession(
-            pickup=self.current if acquiring or not previous else previous.pickup,
-            acquired_at=obs.time if acquiring or not previous else previous.acquired_at,
-            observed_at=obs.time,
-            observed_action_id=self.current.id,
-            state=state,
-            gripper="left" if tin.hand == 0 else "right",
+        return self.latest[tin.name].evidence(
+            self.current,
+            self.possession,
+            state,
+            detail,
+            hand=tin.hand,
             method=self.transfer.grasp.method,
-            detail=detail,
-            grip_n=obs.finger_forces[tin.hand],
-            support_n=obs.support_force,
-            clearance_m=obs.clearance,
-            tilt_deg=tilt,
             commanded_finger_m=self.commanded_finger_m,
             measured_finger_m=self.measured_finger_m,
         )
@@ -289,7 +279,7 @@ class TinActions:
             return
         gap = stamp - self.capture.get(name, stamp)
         self.capture[name] = stamp
-        if gap > 0.04 + 1e-6:
+        if gap > MAX_SAMPLE_GAP:
             self.settled.pop(name, None)
         try:
             age = wall - stamp
@@ -336,11 +326,9 @@ class TinActions:
                 # An upright cylinder can land back on the table. Supported
                 # contact inside a failed pinch is also stable, so measure
                 # separation independently before retiring the grasp.
-                if not site or not _detached(m):
-                    self._separated_since = None
-                elif self._separated_since is None or gap > 0.04 + 1e-6:
-                    self._separated_since = stamp
-                elif self._settled(name) and stamp - self._separated_since >= 0.45:
+                if self._separation.observe(
+                    stamp, gap, detached=bool(site) and _detached(m)
+                ) and self._settled(name):
                     self.state = "ready"
                     self.revision = uuid.uuid4().hex
                     if self.possession and self.possession.state == "unconfirmed":
@@ -352,7 +340,7 @@ class TinActions:
                     self.selected = None
         except ValueError as exc:
             if self.selected and self.selected.name == name:
-                self._separated_since = None
+                self._separation = Separation()
             self.settled.pop(name, None)
             if self.execution and self.execution.running:
                 if (
@@ -489,6 +477,19 @@ class TinActions:
     def transfer(self) -> TinTransfer | None:
         if self.execution and isinstance(self.execution.program, TinTransfer):
             return self.execution.program
+        return None
+
+    @property
+    def carry(self) -> TinTransfer | None:
+        transfer = self.transfer
+        if (
+            transfer
+            and transfer.waiting
+            and self.execution
+            and self.execution.running
+            and self.state == transfer.tin.held
+        ):
+            return transfer
         return None
 
     @property
@@ -978,7 +979,7 @@ class TinActions:
     def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
         if action.verb != "place":
             self.initial = self.latest.copy()
-            self._separated_since = None
+            self._separation = Separation()
             self._preview = None
             self.touched = False
             self.problem = None

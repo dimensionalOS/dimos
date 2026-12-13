@@ -614,6 +614,7 @@ class ToteProgram(PoseProgram):
         self._holding_since: float | None = None
         self._lost_since: float | None = None
         self.stop_after: StageName | None = None
+        self.carried = False
 
     @property
     def maximum_duration(self) -> float:
@@ -622,6 +623,46 @@ class ToteProgram(PoseProgram):
             if self.candidate.transport or self.candidate.walk
             else super().maximum_duration
         )
+
+    def land(
+        self, previous: KeypointPoses, observed: ObjectObservation, destination: KeypointPoses
+    ) -> None:
+        """Continue a manual carry from the last wrist targets, preserving the rim grasp."""
+        if not self.carried or not self.waiting or observed.object_orientation is None:
+            raise ValueError("No suspended tote to place")
+        goal, quat = destination.positions[0], destination.orientations[0]
+        origin = np.asarray(observed.object_position)
+        turn = (
+            Rotation.from_quat(quat, scalar_first=True)
+            * Rotation.from_quat(observed.object_orientation, scalar_first=True).inv()
+        )
+        indices = [4, 5, 1]
+        pos, rot = previous.positions[indices], previous.orientations[indices]
+        hold = KeypointPoses(pos.copy(), rot.copy())
+        pos[:2] = goal + turn.apply(pos[:2] - origin)
+        rot[:2] = (turn * Rotation.from_quat(rot[:2], scalar_first=True)).as_quat(scalar_first=True)
+        raised = pos.copy()
+        raised[:2, 2] += 0.15
+        height = self.candidate.table_alignment_height or 0.045
+        hover = pos.copy()
+        hover[:2, 2] += height
+        aligned = KeypointPoses(
+            destination.positions + np.array([0, 0, height]), destination.orientations
+        )
+        # Discard both the old world path and its wrist correction. The
+        # walking targets already include the complete corrected grasp.
+        self.candidate = self.candidate.for_table()
+        self.stages = (
+            PoseStage("carry", hold, 1.0, 0),
+            PoseStage("preplace", KeypointPoses(hover, rot), 2.0, 0, aligned),
+            PoseStage("place", KeypointPoses(pos, rot), 2.5, 0, destination),
+            PoseStage("release", KeypointPoses(pos, rot), self.candidate.release_seconds, 1),
+            PoseStage("retract", KeypointPoses(raised, rot), 3.0, 1),
+            PoseStage("settle", KeypointPoses(raised, rot), 1.5, 1),
+        )
+        self.index = 0
+        self.goal = self.endpoint = None
+        self.resume()
 
     def resume(self, *, stop_after: StageName | None = None) -> None:
         """Continue a verified boundary without discarding the active grasp or wrist corrections."""
@@ -764,7 +805,12 @@ class ToteProgram(PoseProgram):
         ):
             return None
         delta, rotation = self._object_error(obj, observation)
-        if np.linalg.norm(delta) <= 0.006 and rotation.magnitude() <= 0.05:
+        if self.carried and self.phase == "place":
+            # A corner can be within pose tolerance while both hands
+            # still bear the load. Ease through the remaining millimetres
+            # only while support is missing, never open on pose alone.
+            delta[2] = min(delta[2] - 0.004, -0.003)
+        elif np.linalg.norm(delta) <= 0.006 and rotation.magnitude() <= 0.05:
             return None
         change = Rotation.from_rotvec(gain * rotation.as_rotvec())
         pos = self.endpoint.positions.copy()

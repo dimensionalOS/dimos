@@ -1561,12 +1561,14 @@ def test_operator_interaction_requires_measured_object_and_yields_to_takeover(
     "coordinator", [{"with_grippers": True, "interactive_kitchen": True}], indirect=True
 )
 @pytest.mark.parametrize("release", ["neutral", "expire", "stop"])
+@pytest.mark.parametrize("tote", [False, True])
 def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
     coordinator: tuple[
         G1Dex1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
     ],
     mocker: MockerFixture,
     release: str,
+    tote: bool,
 ) -> None:
     c, _, clock, _, q = coordinator
     wall = mocker.patch("time.time", return_value=100.0)
@@ -1584,6 +1586,15 @@ def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
         clock.return_value += 0.02
         wall.return_value += 0.02
         feedback(c, q, stamp=clock.return_value, position=(0.0, 0.0, height))
+        if tote:
+            sample = (
+                tote_scene(wall.return_value, height=0.8, support=0, grip=15)
+                if held
+                else tote_scene(wall.return_value)
+            )
+            c.object_contacts.transport.publish(KitchenFrame(objects=(sample,)))
+            c._tick_loop._tick()
+            return
         right = (
             tin_sample(RIGHT, wall.return_value, lift=0.052, hand="right", pinch=True, support=0)
             if held
@@ -1598,23 +1609,32 @@ def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
 
     for _ in range(26):
         observe(False)
-    c.start_action(Action(verb="pick", target=RIGHT.name), c.action_context().revision)
+    pick = Action(verb="pick", target="tote_sand" if tote else RIGHT.name)
+    c.start_action(pick, c.action_context().revision)
     observe(False)
-    assert task.execution and isinstance(task.execution.program, TinTransfer)
+    assert task.execution and isinstance(
+        task.execution.program, ToteProgram if tote else TinTransfer
+    )
     program = task.execution.program
     program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "lift")
-    program.reference_end = 0
-    observe(True)
+    program.reference_end = clock.return_value - 0.6
+    for _ in range(12 if tote else 1):
+        observe(True)
     ctx = c.action_context()
-    assert ctx.state == RIGHT.held and ctx.drive_reason is None
+    assert ctx.state == ("lifted" if tote else RIGHT.held) and ctx.drive_reason is None
+    assert ctx.possession and ctx.possession.state == "held"
     assert task.global_reference is not None
     before = task.global_reference.window(np.zeros(3), [0]).positions[0, 5].copy()
-    assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"})
+    # The first twist also selects walking implicitly, as with Desktop W/A/S/D.
+    if not tote or release == "expire":
+        assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"})
     velocity = Twist(linear=[-0.2, 0, 0])
     first_opening = program.openings[1]
     c.twist_command.transport.publish(velocity)
     observe(True)
     assert task.execution.running and program.waiting and task.mode == "walk"
+    if tote:
+        assert task.grippers[0].opening == task.grippers[1].opening == 0
     assert task.grippers[1].opening == first_opening
     moved = task.global_reference.window(np.zeros(3), [0]).positions[0, 5]
     assert moved[0] < before[0] and moved[2] > before[2]
@@ -1650,7 +1670,7 @@ def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
     c.start_action(Action(verb=place.verb, target=place.target), menu.revision)
     observe(True)
     assert task.mode == "trajectory" and task.execution.running
-    assert not program.waiting and program.phase == "place"
+    assert not program.waiting and program.phase == ("preplace" if tote else "place")
     assert task.grippers[1].opening == program.openings[1] < 1
     c.twist_command.transport.publish(velocity)
     assert not task.command.any()

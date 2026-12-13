@@ -24,14 +24,13 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.manipulation.grasping.cylinder import cylinder_grasp
-from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, Measurement, Station
+from dimos.robot.unitree.g1.kitchen_workspace import COUNTER, MAX_AGE, TABLE, Measurement, Station
 from dimos.robot.unitree.g1.manipulation import (
     ObjectObservation,
     PoseProgram,
     PoseStage,
     ReferenceUpdate,
 )
-from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
 
 EDGE = Station(np.array([-1.30, 0.714, 0.77]), -np.pi / 2)
@@ -47,25 +46,6 @@ PLACEMENT_TOLERANCE = 0.025
 # At rest the tracker stops 2–5 cm short of the torso reference. Centre
 # the achieved stance in the measured wrist-entry band (0.698–0.753 m).
 APPROACH = replace(EDGE, root=EDGE.root - [0.0, 0.012, 0.0])
-
-
-@dataclass(frozen=True)
-class TinSurface:
-    """Reviewed flat parts of the apartment. Bounds exclude the sink and edges."""
-
-    name: str
-    x: tuple[float, float]
-    y: tuple[float, float]
-    height: float
-
-    def contains(self, point: tuple[float, float, float]) -> bool:
-        x, y, _ = point
-        return self.x[0] <= x <= self.x[1] and self.y[0] <= y <= self.y[1]
-
-
-# Keep a full tin radius, landing tolerance and additional margin from the lip.
-TABLE = TinSurface("Sorting table", (-2.20, -0.26), (-0.44, 0.34), float(TASK_OBJECT[2]))
-COUNTER = TinSurface("Kitchen counter", (-1.64, -0.18), (2.33, 2.85), float(TASK_COUNTER[2]))
 
 
 @dataclass(frozen=True)
