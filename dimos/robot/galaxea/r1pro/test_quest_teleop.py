@@ -191,27 +191,29 @@ def test_full_reach_maps_to_robot_reach_and_moves_turn_with_the_operator(operato
     assert turn.as_rotvec() == pytest.approx([np.radians(10), 0, 0], abs=1e-6)
 
 
-def test_grip_rejoins_on_the_same_tie_and_waits_when_the_hand_is_far(operator):
+def test_a_grip_press_starts_the_arm_from_where_the_tool_is(operator):
     op = operator
     op.calibrate()
-    start, _ = op.engage()
-    op.move("left", start + 0.05 * FORWARD)
-    before = op.target()
-    buttons = op.m.teleop_buttons.transport.sent[-1]
-    assert buttons.left_grip and buttons.right_grip  # the IK's deadman wants both
-    assert op.target("right") == pytest.approx(op.measured("right"), abs=1e-6)
-    op.joy["left"]["grip"] = 0.0
-    op.move("left", start + 0.08 * LEFT)
+    scale = op.m._calibration.scale["left"]
+    # Far from the tool, inside the reach sphere.
+    start = SHOULDER["left"] + 0.3 * FORWARD - 0.1 * UP
+    op.move("left", start)
     op.joy["left"]["grip"] = 1.0
     op.tick()
     assert op.status()["left"] == "following"
+    assert op.target() == pytest.approx(op.measured(), abs=1e-6)
+    buttons = op.m.teleop_buttons.transport.sent[-1]
+    assert buttons.left_grip and buttons.right_grip  # the IK's deadman wants both
+    assert op.target("right") == pytest.approx(op.measured("right"), abs=1e-6)
     op.move("left", start + 0.05 * FORWARD)
-    assert op.target() == pytest.approx(before, abs=1e-6)
+    expected = op.measured()
+    expected[:3, 3] += scale * 0.05 * X
+    assert op.target() == pytest.approx(expected, abs=1e-6)
     op.joy["left"]["grip"] = 0.0
-    op.move("left", start - 0.25 * FORWARD)  # inside the reach sphere, so nothing is clipped
+    op.move("left", start - 0.2 * FORWARD)
     op.joy["left"]["grip"] = 1.0
     op.tick()
-    assert op.status()["left"] == "waiting for your hand"
+    assert op.status()["left"] == "following"
     assert op.target() == pytest.approx(op.measured(), abs=1e-6)
 
 

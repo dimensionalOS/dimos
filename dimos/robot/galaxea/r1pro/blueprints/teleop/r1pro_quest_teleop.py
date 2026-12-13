@@ -63,6 +63,7 @@ def quest_teleop_blueprint() -> Blueprint:
     return (
         R1ProQuestTeleop.blueprint(
             input_timeout_s=0.3,
+            grip_reties=True,
             model=model,
             body_frame="torso_link4",
             tool_frames={side: f"{side}_gripper_link" for side in _SIDES},
