@@ -28,7 +28,8 @@ def source_dirs() -> dict[Path, str]:
     """Every folder that holds first-party code, with the package its files are imported as.
 
     The scripts that cannot import this repeat the dimos folders: bin/native-modules,
-    bin/pyo3-extensions, bin/fetch-test-data and web/topic-runtime/export_source.py.
+    bin/pyo3-extensions, bin/fetch-test-data, packaging/appimage/check_data.py and
+    web/topic-runtime/export_source.py.
     """
     return {
         **dict.fromkeys(dimos_dirs(), "dimos"),
