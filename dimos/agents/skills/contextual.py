@@ -70,6 +70,9 @@ class _Run:
     step: int = 0
     detail: str = "Starting"
     pending: tuple[Call, str] | None = None
+    # Keep the accepted provider ID after the pending call is retired.
+    # Recordings can then join a routine step to its observed physical result.
+    action_id: str | None = None
     cancelling: bool = False
     request_id: str | None = None
     menu_time_ms: int | None = None
@@ -84,6 +87,7 @@ class _Run:
         return {
             "id": self.id,
             "request_id": self.request_id,
+            "action_id": self.action_id,
             "name": self.routine.name,
             "state": self.state,
             "step": self.step,
@@ -287,6 +291,7 @@ class ContextualSkills(Orchestrator):
                 job.check_first_dispatch()
                 result = self._provider.start_action(action, job.revision)
                 job.pending = (call, result.id)
+                job.action_id = result.id
                 job.step += 1
                 job.detail = result.detail
                 self.tool_update(

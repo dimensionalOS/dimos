@@ -160,13 +160,16 @@ def test_waits_for_each_observed_success_and_rebinds_targets(
     wait_until(lambda: len(arm.calls) == 1, timeout=2)
     assert state(skills)["id"] == run
     assert state(skills)["state"] == "running"
+    assert state(skills)["action_id"] == "1"
     time.sleep(0.2)
     assert len(arm.calls) == 1
     arm.observe()
     wait_until(lambda: len(arm.calls) == 2, timeout=2)
     assert arm.calls[-1] == Action(verb="place", target="shelf")
+    assert state(skills)["action_id"] == "2"
     arm.observe()
     wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
+    assert state(skills)["action_id"] == "2"
     assert not arm.cancels
 
 
