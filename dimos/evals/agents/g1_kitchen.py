@@ -140,7 +140,7 @@ class KitchenSubject(EvalSubject):
         settings, plant = env.settings, env.plant
         backend = plant.backend
         model, data = backend.model, backend.data
-        root, torso, left_ankle, right_ankle = plant.body_ids[:4]
+        root, torso = plant.body_ids[:2]
         controller = plant.control.module(**plant.control.kwargs)
         if not isinstance(controller, G1Dex1MotorCoordinator):
             raise TypeError("Expected the paired G1 coordinator")
@@ -164,9 +164,11 @@ class KitchenSubject(EvalSubject):
         data.qvel[:] = 0
         mujoco.mj_forward(model, data)
 
-        observer = GaitObserver(
-            model, ("main/left_ankle_roll_link", "main/right_ankle_roll_link"), floor_z=0
-        )
+        # Use the observer's left/right order for every per-foot signal.
+        # Holosoma's keypoints list the right ankle first.
+        ankles = ("main/left_ankle_roll_link", "main/right_ankle_roll_link")
+        left_ankle, right_ankle = (model.body(name).id for name in ankles)
+        observer = GaitObserver(model, ankles, floor_z=0)
         trace = env.store.stream("kitchen", KitchenSample, codec="pickle")
         poses = env.store.stream("poses", dict, codec="pickle")
         feet: list[GaitSample] = []

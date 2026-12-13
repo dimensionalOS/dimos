@@ -64,7 +64,7 @@ class KitchenSample:
     objects: dict[str, ObjectObservation]
     receipt: ActionResult | None
     possession: Possession | None
-    foot_pitch_deg: tuple[float, float]
+    foot_pitch_deg: tuple[float, float]  # left, right, in the same order as feet
 
 
 class KitchenConfig(EnvironmentConfig):
