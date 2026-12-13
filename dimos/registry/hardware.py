@@ -30,6 +30,7 @@ all_blueprints: dict[str, str] = {
 
 
 all_modules: dict[str, str] = {
+    "airy": "dimos.hardware.sensors.lidar.robosense.module.Airy",
     "gstreamer-camera-module": "dimos.hardware.sensors.camera.gstreamer.gstreamer_camera.GstreamerCameraModule",
     "hardware-module": "dimos.hardware.hardware_module.HardwareModule",
     "joycon-connection-module": "dimos.hardware.controllers.joycon.joycon_module.JoyconConnectionModule",
@@ -40,9 +41,11 @@ all_modules: dict[str, str] = {
     "pointlio-recorder": "dimos.hardware.sensors.lidar.pointlio.recorder.PointlioRecorder",
     "real-sense-camera": "dimos.hardware.sensors.camera.realsense.camera.RealSenseCamera",
     "real-sense-mount-tf": "dimos.hardware.sensors.camera.realsense.blueprints.RealSenseMountTf",
+    "rockchip-h264-cameras": "dimos.hardware.sensors.camera.rockchip_h264.module.RockchipH264Cameras",
     "v4-l2-camera": "dimos.hardware.sensors.camera.v4l2.module.V4L2Camera",
     "virtual-mid360": "dimos.hardware.sensors.lidar.virtual_mid360.module.VirtualMid360",
     "webcam-module": "dimos.hardware.sensors.camera.module.WebcamModule",
+    "yesense-imu": "dimos.hardware.sensors.imu.yesense.module.YesenseImu",
     "zed-camera": "dimos.hardware.sensors.camera.zed.camera.ZEDCamera",
 }
 
