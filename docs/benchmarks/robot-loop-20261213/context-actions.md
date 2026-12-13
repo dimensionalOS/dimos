@@ -213,3 +213,10 @@ per tin, centre rises under 1 mm and peak tilt under 0.8°. Stable final
 placement is a measured effect. Continuous sliding contact remains open.
 These two simulator-dependent streams must stay out of any deployable
 policy inputs.
+
+## Keyboard movement and saved skills
+
+The [operator drive follow-up](/docs/benchmarks/robot-loop-20261213/operator-drive.md) covers the common
+keyboard route to the tins, where steering changes the stepping plan,
+the red stop during drive, a failed stance check and a complete
+MCP execution of the routine saved from this panel.
