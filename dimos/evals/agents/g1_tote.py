@@ -14,36 +14,32 @@
 
 """Run a bounded tote candidate through existing coordinator and Dex driver APIs.
 
-Only this isolated evaluation adapter patches the control clock and replaces
-network transport with synchronous delivery. It is not a live runtime adapter:
-worker scheduling, camera rendering, operator inputs and wall-time execution
-remain separate acceptance requirements. No trained gains or physics change.
+The isolated evaluation drives the coordinator on a simulation clock.
+Worker scheduling, camera rendering, operator inputs and real-time execution
+remain separate acceptance requirements.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import asdict
-from functools import partial
 import json
 from pathlib import Path
 import time
 from typing import Any
-from unittest.mock import PropertyMock, patch
 
 import mujoco
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.transform import Rotation
 
-from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.holosoma import models
 from dimos.control.holosoma.policy import JOINT_NAMES, KeypointPoses
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
-from dimos.control.tick_loop import TickLoop
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.g1_tracker import read_state
+from dimos.evals.agents.lib.g1_coordinator import SteppedG1
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_tote import (
@@ -69,14 +65,7 @@ from dimos.evals.environments.lib.tote import (
 )
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
-from dimos.hardware.end_effectors.unitree.dex1.model import FINGER_NAMES
-from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.msgs.geometry_msgs.Quaternion import Quaternion
-from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
@@ -91,7 +80,7 @@ from dimos.robot.unitree.g1.tote_program import (
     tote_stages,
 )
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
-from dimos.sim2.sim import JointCommand, read_actions
+from dimos.sim2.sim import JointCommand
 
 
 class ToteReferenceSegment(BaseModel):
@@ -156,23 +145,6 @@ class ToteSubjectConfig(SubjectConfig):
     reference_segment: ToteReferenceSegment | None = None
 
 
-def _read_hand(hand: Dex1Sim, _: Any) -> None:
-    hand._read_motor()
-
-
-def _hand_state(hand: Dex1Sim, stamp: float) -> JointState:
-    """Sample both finger joints at the same physics time as body feedback."""
-    names, rows = hand._world.joints(hand.namespace)
-    readings = dict(zip(names, rows, strict=True))
-    fingers = [readings[f"{name}_joint"] for name in FINGER_NAMES]
-    return JointState(
-        ts=stamp,
-        name=[f"{hand.config.source}/{name}" for name in FINGER_NAMES],
-        position=[float(row[0]) for row in fingers],
-        velocity=[float(row[1]) for row in fingers],
-    )
-
-
 def _lift_wait_ticks(settings: dict[str, Any]) -> int:
     """Replay the operator's deliberation at the verified pickup boundary."""
     seconds = settings.get("lift_choice_wait_s", 0)
@@ -217,21 +189,6 @@ def _trial_stages(
         if "destination_quaternion" in settings
         else None,
     )
-
-
-def _finger_targets(commands: Mapping[str, Sequence[JointState]]) -> dict[str, float]:
-    """Check both position outputs before applying either on the physics clock."""
-    targets: dict[str, float] = {}
-    for side in ("left", "right"):
-        issued = commands.get(side, ())
-        if len(issued) != 1:
-            raise ValueError(f"Expected one {side} gripper command, got {len(issued)}")
-        msg = issued[0]
-        name = f"{side}_dex1/finger_1"
-        if list(msg.name) != [name] or len(msg.position) != 1 or not np.isfinite(msg.position[0]):
-            raise ValueError(f"Malformed gripper command for {name}")
-        targets[f"{name}/position"] = float(msg.position[0])
-    return targets
 
 
 class ToteSubject(EvalSubject):
@@ -309,12 +266,6 @@ class ToteSubject(EvalSubject):
             else None
         )
         root = plant.body_ids[0]
-        clock = resources.enter_context(patch("time.perf_counter", return_value=10.0))
-        resources.enter_context(patch("time.monotonic", side_effect=lambda: clock.return_value))
-        resources.enter_context(patch.object(TickLoop, "start"))
-        resources.enter_context(
-            patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
-        )
         coordinator = G1Dex1MotorCoordinator(
             instance_name="ControlCoordinator",
             tick_rate=50,
@@ -346,15 +297,9 @@ class ToteSubject(EvalSubject):
                 )
             ],
         )
-        resources.callback(coordinator.stop)
-        for port in [*coordinator.inputs, *coordinator.outputs]:
-            coordinator.set_transport(port, LocalTransport())
-        commands: list[MotorCommandArray] = []
-        resources.callback(coordinator.g1_motor_command.subscribe(commands.append))
-        coordinator.start()
+        controller = SteppedG1(resources, backend, coordinator)
         task = coordinator.get_task("global")
         assert isinstance(task, G1HolosomaTask)
-        assert coordinator._tick_loop is not None
         rng = np.random.default_rng(env.settings.seed)
         data.qpos[plant.joint_q] = task.default_q + rng.normal(0, p["initial_joint_noise_rad"], 29)
         root_address = model.jnt_qposadr[model.body_jntadr[root]]
@@ -377,31 +322,6 @@ class ToteSubject(EvalSubject):
             data.qpos[:] = recorded_start[1]["qpos"]
             data.qvel[:] = recorded_start[1]["qvel"]
         mujoco.mj_forward(model, data)
-        hands = []
-        hand_commands: dict[str, list[JointState]] = {"left": [], "right": []}
-        for side, state_port, command_port in (
-            ("left", coordinator.left_dex1_joint_state, coordinator.left_dex1_position_command),
-            ("right", coordinator.right_dex1_joint_state, coordinator.right_dex1_position_command),
-        ):
-            hand = Dex1Sim(
-                instance_name=f"main/{side}_hand/dex1sim",
-                side=side,
-                source=f"{side}_dex1",
-                attached_to=f"{side}_hand",
-            )
-            resources.callback(hand.stop)
-            for port in [*hand.inputs, *hand.outputs]:
-                hand.set_transport(port, LocalTransport())
-            hand._world.on_frame(partial(_read_hand, hand))
-            hand._world.subscribe(hand.world_observations, backend.snapshot)
-            resources.callback(
-                hand.world_actions.subscribe(
-                    lambda message: backend.apply(read_actions(message, backend.world))
-                )
-            )
-            resources.callback(hand.joint_state.subscribe(state_port.transport.publish))
-            resources.callback(command_port.subscribe(hand_commands[side].append))
-            hands.append(hand)
         observer = ToteObserver(
             model,
             object_body=OBJECT_BODY,
@@ -509,25 +429,10 @@ class ToteSubject(EvalSubject):
                 failure = "evaluation wall-clock deadline"
                 break
             now = frame * 0.02
-            clock.return_value = stamp = 10 + now
+            stamp = 10 + now
             state = read_state(model, data, plant.joint_q, plant.joint_v, root)
-            coordinator.g1_joint_state.transport.publish(
-                JointState(
-                    ts=stamp,
-                    name=G1_JOINT_NAMES,
-                    position=state.q.tolist(),
-                    velocity=state.dq.tolist(),
-                )
-            )
-            coordinator.g1_imu.transport.publish(
-                Imu(
-                    ts=stamp,
-                    orientation=Quaternion(*state.quat[[1, 2, 3, 0]]),
-                    angular_velocity=Vector3(*state.gyro),
-                )
-            )
-            coordinator.g1_odom.transport.publish(
-                state.odometry(ts=stamp, frame_id="episode", child_frame_id="pelvis")
+            controller.feedback(
+                state, state.odometry(ts=stamp, frame_id="episode", child_frame_id="pelvis")
             )
             wrists = KeypointPoses(
                 data.xpos[list(plant.body_ids)[4:6]].copy(),
@@ -612,11 +517,7 @@ class ToteSubject(EvalSubject):
                     ],
                 )
                 manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-            observation = backend.frame()
-            for hand in hands:
-                hand.world_observations.transport.publish(observation)
-                hand.joint_state.publish(_hand_state(hand, stamp))
-                hand_commands[hand.config.side].clear()
+            controller.hands(backend.frame())
             if program is None:
                 # The initial settling interval and recorded dense segment have
                 # no running reference program. Hold the requested entry aperture.
@@ -646,8 +547,7 @@ class ToteSubject(EvalSubject):
                         support_force=sample.placement.support_force,
                         clearance=sample.clearance,
                     )
-            before = len(commands)
-            coordinator._tick_loop._tick()
+            command = controller.tick()
             if execution is not None:
                 if execution.state == "cancelled":
                     failure = execution.reason or "Tote program cancelled"
@@ -656,13 +556,9 @@ class ToteSubject(EvalSubject):
             opening = program.opening if program else 0.0 if segment is not None else 1.0
             finger_targets: dict[str, float] = {}
             try:
-                finger_targets = _finger_targets(hand_commands)
+                finger_targets = controller.write_hands()
             except ValueError as exc:
                 failure = str(exc)
-            else:
-                for hand in hands:
-                    key = f"{hand.config.source}/finger_1/position"
-                    hand.write({key: finger_targets[key]})
             status = task.status()
             if segment is not None and frame == 0:
                 # The ordinary activation tick targets the default standing
@@ -678,7 +574,7 @@ class ToteSubject(EvalSubject):
                 failure = "native root velocity frame mismatch"
             if status["fault_reason"]:
                 failure = status["fault_reason"]
-            elif len(commands) == before:
+            elif command is None:
                 failure = "coordinator produced no actuator command"
             elif (
                 state.position[2] < p["pelvis_height_min_m"]
@@ -711,7 +607,6 @@ class ToteSubject(EvalSubject):
                             now if segment_hold_started is None else segment_hold_started
                         )
                         segment_completed = now - segment_hold_started >= segment.hold_seconds
-            command = commands[-1] if len(commands) > before else None
             reference = (
                 task.world_trajectory.window(task.trajectory_elapsed, [0])
                 if task.world_trajectory is not None

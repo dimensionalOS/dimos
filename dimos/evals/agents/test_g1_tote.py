@@ -23,11 +23,11 @@ from dimos.control.holosoma.policy import KeypointPoses
 from dimos.evals.agents.g1_tote import (
     ToteReferenceSegment,
     ToteSubject,
-    _finger_targets,
     _lift_wait_ticks,
     _trial_stages,
     recorded_segment_start,
 )
+from dimos.evals.agents.lib.g1_coordinator import finger_targets
 from dimos.evals.environments.g1_tote import ToteEnvironment
 from dimos.evals.environments.g1_tracking import sha256
 from dimos.memory.store.sqlite import SqliteStore
@@ -140,7 +140,7 @@ def test_chained_carry_retains_original_support_calibration(
 def test_gripper_outputs_keep_independent_joint_positions_in_metres() -> None:
     left = JointState(name=["left_dex1/finger_1"], position=[-0.013])
     right = JointState(name=["right_dex1/finger_1"], position=[0.019])
-    assert _finger_targets({"left": [left], "right": [right]}) == pytest.approx(
+    assert finger_targets({"left": [left], "right": [right]}) == pytest.approx(
         {"left_dex1/finger_1/position": -0.013, "right_dex1/finger_1/position": 0.019}
     )
 
@@ -150,14 +150,14 @@ def test_one_missing_or_duplicate_hand_command_invalidates_the_pair(count: int) 
     left = JointState(name=["left_dex1/finger_1"], position=[0.0])
     right = JointState(name=["right_dex1/finger_1"], position=[0.0])
     with pytest.raises(ValueError, match="one right gripper"):
-        _finger_targets({"left": [left], "right": [right] * count})
+        finger_targets({"left": [left], "right": [right] * count})
 
 
 def test_swapped_grippers_cannot_drive_the_wrong_hand() -> None:
     left = JointState(name=["left_dex1/finger_1"], position=[0.0])
     right = JointState(name=["right_dex1/finger_1"], position=[0.0])
     with pytest.raises(ValueError, match="left_dex1"):
-        _finger_targets({"left": [right], "right": [left]})
+        finger_targets({"left": [right], "right": [left]})
 
 
 def test_surveyed_trial_observes_the_same_placement_goal_as_the_live_action() -> None:
