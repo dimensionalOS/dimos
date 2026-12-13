@@ -967,8 +967,8 @@ mod tests {
     #[test]
     fn one_short_gap_does_not_shrink_the_sweep_period() {
         let mut clock = SweepClock::default();
-        for i in 0..20i64 {
-            clock.record(i * 100_000_000, 0.12, WINDOW);
+        for sweep_index in 0..20i64 {
+            clock.record(sweep_index * 100_000_000, 0.12, WINDOW);
         }
         // the same sweep again 4.8 ms later (the M20's rear Airy did this once, and every later sweep was skipped)
         clock.record(19 * 100_000_000 + 4_800_000, 0.12, WINDOW);
