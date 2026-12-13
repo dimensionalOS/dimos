@@ -23,7 +23,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import KeypointPoses, keypoint_arrays
 from dimos.control.holosoma.reference import FivePointTrajectory
-from dimos.robot.unitree.g1.tote_walk import PickupSteps, ToteWalk
+from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet, ToteWalk
 
 MAX_TICK_GAP = 0.15
 MAX_DURATION = 60.0
@@ -62,10 +62,10 @@ class ReferenceUpdate:
     target: KeypointPoses
     duration: float
     correction: bool = False
-    walk: ToteWalk | PickupSteps | None = None
+    walk: ToteWalk | PickupSteps | PlantedFeet | None = None
 
     def trajectory(self, start: KeypointPoses) -> FivePointTrajectory:
-        if isinstance(self.walk, PickupSteps):
+        if isinstance(self.walk, (PickupSteps, PlantedFeet)):
             return self.walk.reference(start, self.target, self.duration)
         if self.walk is None:
             raise ValueError("This stage only commands the wrists and torso")

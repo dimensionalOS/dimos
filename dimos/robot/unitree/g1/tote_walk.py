@@ -18,6 +18,8 @@ The reference moves both closed wrists as one rigid assembly. Only Holosoma
 and the ordinary G1 actuators move the robot. The tote remains a free body.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from scipy.interpolate import PchipInterpolator
@@ -51,6 +53,45 @@ _STANCE_WIDTH_M = 0.205
 _TORSO_RISE_M = 0.012
 
 
+@dataclass(frozen=True)
+class PlantedFeet:
+    """Final ankle goals in the task frame, in the tracker's right/left order."""
+
+    center: FloatArray
+    heading: float
+    width: float
+
+    @property
+    def forward(self) -> FloatArray:
+        return np.array([np.cos(self.heading), np.sin(self.heading)])
+
+    @property
+    def left(self) -> FloatArray:
+        return np.array([-np.sin(self.heading), np.cos(self.heading)])
+
+    @property
+    def targets(self) -> FloatArray:
+        return self.center + np.array([[-1.0], [1.0]]) * self.left * self.width / 2
+
+    def orientation(self, side: int) -> Rotation:
+        return Rotation.from_euler("z", self.heading + side * np.deg2rad(6))
+
+    def reference(
+        self, start: KeypointPoses, goal: KeypointPoses, duration: float
+    ) -> FivePointTrajectory:
+        """Continue the landing without masking either foot or re-anchoring to slip."""
+        motion = WorldTrajectory(start, goal.positions, goal.orientations, duration)
+        if motion.peak_linear_speed > 0.25 or motion.peak_angular_speed > 1.0:
+            raise ValueError("Planted reach exceeds the bounded wrist and torso move")
+        body = motion.window(0, range(round(duration * CONTROL_RATE) + 1))
+        pos, rot = body.positions.copy(), body.orientations.copy()
+        pos[:, 2:4, :2] = self.targets
+        pos[:, 2:4, 2] = _ANKLE_HEIGHT_M
+        for foot, side in ((2, -1), (3, 1)):
+            rot[:, foot] = self.orientation(side).as_quat(scalar_first=True)
+        return FivePointTrajectory(pos, rot)
+
+
 class PickupSteps(BaseModel):
     """Two or four unloaded steps to a table-relative stance during the reach.
 
@@ -68,6 +109,14 @@ class PickupSteps(BaseModel):
     sway: FiniteFloat = Field(default=0.036, ge=0.01, le=0.065)
     height: FiniteFloat = Field(default=0.105, ge=0.055, le=0.14)
 
+    def stance(self, goal: KeypointPoses) -> PlantedFeet:
+        heading = float(
+            Rotation.from_quat(goal.orientations[2], scalar_first=True).as_euler("xyz")[2]
+        )
+        forward = np.array([np.cos(heading), np.sin(heading)])
+        center = goal.positions[2, :2] - self.heel_offset * forward
+        return PlantedFeet(center, heading, self.stance_width)
+
     def reference(
         self, start: KeypointPoses, goal: KeypointPoses, duration: float
     ) -> FivePointTrajectory:
@@ -78,12 +127,8 @@ class PickupSteps(BaseModel):
         body = base.window(0, range(len(times)))
         pos = body.positions.copy()
         rot = body.orientations.copy()
-        heading = float(
-            Rotation.from_quat(goal.orientations[2], scalar_first=True).as_euler("xyz")[2]
-        )
-        forward = np.array([np.cos(heading), np.sin(heading)])
-        left = np.array([-forward[1], forward[0]])
-        center = goal.positions[2, :2] - self.heel_offset * forward
+        landing_stance = self.stance(goal)
+        forward, left = landing_stance.forward, landing_stance.left
         ankles = start.positions[2:4]
         if (
             np.max(np.abs(ankles[:, 2] - _ANKLE_HEIGHT_M)) > 0.023
@@ -91,7 +136,7 @@ class PickupSteps(BaseModel):
         ):
             raise ValueError("Align both feet flat and clear before pickup")
         first = 2 if (ankles[0, :2] - ankles[1, :2]) @ forward <= 0 else 3
-        targets = center + np.array([[-1.0], [1.0]]) * left * self.stance_width / 2
+        targets = landing_stance.targets
         distance = float(np.max(np.linalg.norm(targets - ankles[:, :2], axis=1)))
         if distance > 0.34:
             raise ValueError("Feet outside the pickup approach. Align before reaching")
@@ -118,7 +163,7 @@ class PickupSteps(BaseModel):
             pos[:, foot] += blend * (landing - pos[:, foot])
             pos[:, foot, 2] += self.height * height
             old = Rotation.from_quat(rot[:, foot], scalar_first=True)
-            desired = Rotation.from_euler("z", heading + side * np.deg2rad(6))
+            desired = landing_stance.orientation(side)
             change = Rotation.from_rotvec(blend * (old.inv() * desired).as_rotvec())
             rot[:, foot] = (old * change).as_quat(scalar_first=True)
         return FivePointTrajectory(pos, rot)

@@ -26,6 +26,7 @@ from dimos.robot.unitree.g1.manipulation import (
     ObjectObservation,
     PoseStage,
     ProgramExecution,
+    ReferenceUpdate,
 )
 from dimos.robot.unitree.g1.tote_program import (
     ToteCandidate,
@@ -447,7 +448,7 @@ def test_pressure_preview_starts_over_the_measured_feet_and_keeps_stance() -> No
     feet = np.array([[0, -0.1], [0, 0.1], [0.2, -0.1], [0.2, 0.1]])
     phase = (np.arange(201) - 75) / 25
     center = SupportPreview().center(phase, feet, 0.2, 0)
-    np.testing.assert_allclose(center[[0, -1]], [[0, 0], [0.2, 0]], atol=1e-12)
+    np.testing.assert_allclose(center[[0, -1]], np.array([[0, 0], [0.2, 0]]), atol=1e-12)
     # While the right foot is in swing the left is the pressure target.
     for i, support in ((87, feet[1]), (112, feet[2])):
         accel = (center[i + 1] + center[i - 1] - 2 * center[i]) * 50**2
@@ -487,3 +488,25 @@ def test_opening_stride_is_checked_against_the_measured_feet(pickup: KeypointPos
     pickup.positions[3, 1] = -0.12
     with pytest.raises(ValueError, match="ankle transfer"):
         ToteWalk(preview=plan).reference(pickup, np.array([-0.91, 2.095]))
+
+
+def test_continue_pickup_stance_without_reanchoring_to_slip(pickup: KeypointPoses) -> None:
+    steps = PickupSteps(heel_offset=0.048, height=0.104)
+    reach = KeypointPoses(pickup.positions[[4, 5, 1]].copy(), pickup.orientations[[4, 5, 1]].copy())
+    approach = steps.reference(pickup, reach, 4)
+    shifted = KeypointPoses(approach.positions[-1].copy(), approach.orientations[-1].copy())
+    shifted.positions[2:4, 1] += 0.012
+    down = KeypointPoses(reach.positions.copy(), reach.orientations.copy())
+    down.positions[0, 2] -= 0.10
+    update = ReferenceUpdate(down, 2, walk=steps.stance(reach))
+    frames = update.trajectory(shifted).window(0, [0, 10, 50, 100, 120])
+    assert frames.mode == "five_point"
+    for positions, orientations in zip(frames.positions, frames.orientations, strict=True):
+        np.testing.assert_allclose(positions[2:4], approach.positions[-1, 2:4], atol=1e-10)
+        before = Rotation.from_quat(approach.orientations[-1, 2:4].copy(), scalar_first=True)
+        after = Rotation.from_quat(orientations[2:4], scalar_first=True)
+        np.testing.assert_allclose((before.inv() * after).magnitude(), 0, atol=1e-10)
+    np.testing.assert_allclose(frames.positions[0, [4, 5, 1]], reach.positions)
+    np.testing.assert_allclose(frames.positions[-1, [4, 5, 1]], down.positions)
+    with pytest.raises(ValueError, match="bounded"):
+        replace(update, duration=0.1).trajectory(shifted)
