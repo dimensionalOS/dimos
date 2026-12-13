@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The Quest arm rule: calibrated reach, grip, clutch, fine motion and the jump guard."""
+"""The Quest rules: calibrated reach, grip, fine motion, the jump guard, chassis control and the torso."""
 
 import json
 import time
@@ -28,7 +28,7 @@ from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.robot.galaxea.r1pro._connection_test_fakes import LocalTransport
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_quest_teleop import quest_teleop_blueprint
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
-from dimos.robot.galaxea.r1pro.joylo import UPPER
+from dimos.robot.galaxea.r1pro.joylo import TORSO, UPPER
 from dimos.robot.galaxea.r1pro.quest_teleop import R1ProQuestTeleop
 from dimos.teleop.webxr.controller_types import Hand
 
@@ -50,7 +50,10 @@ class Operator:
         self.m = module
         self.clock = 0.0
         self.hands = {s: (SHOULDER[s] + 0.3 * FORWARD - 0.3 * UP, FACING) for s in SHOULDER}
-        self.joy = {s: {"trigger": 0.0, "grip": 0.0, "stick": 0, "x": 0, "y": 0} for s in SHOULDER}
+        self.joy = {
+            s: {"trigger": 0.0, "grip": 0.0, "stick": 0, "stick_y": 0.0, "x": 0, "y": 0}
+            for s in SHOULDER
+        }
 
     def tick(self, count: int = 1) -> None:
         m = self.m
@@ -77,7 +80,7 @@ class Operator:
                     Joy(
                         ts=time.time(),
                         frame_id=side,
-                        axes=[0.0, 0.0, j["trigger"], j["grip"]],
+                        axes=[0.0, j["stick_y"], j["trigger"], j["grip"]],
                         buttons=[int(b) for b in pressed],
                     )
                 )
@@ -90,6 +93,24 @@ class Operator:
                         if pose is not None:
                             m._publish_msg(hand, pose)
                 m._publish_button_state(m._controllers[Hand.LEFT], m._controllers[Hand.RIGHT])
+
+    def silence(self) -> None:
+        """The controllers fall silent past input_timeout_s: one loop pass without input."""
+        m = self.m
+        with m._lock:
+            m._expire_stale_state(time.monotonic() + 1.0)
+            m._handle_engage()
+            m._publish_button_state(m._controllers[Hand.LEFT], m._controllers[Hand.RIGHT])
+
+    def drive_bit(self) -> bool:
+        """The right stick bit the coordinator passes chassis and torso commands on."""
+        return bool(self.m.teleop_buttons.transport.sent[-1].right_thumbstick)
+
+    def torso(self) -> list[float]:
+        """The last torso target sent: joints 1-4 in rad."""
+        command = self.m.webxr_torso_command.transport.sent[-1]
+        assert command.name == list(TORSO)
+        return list(command.position)
 
     def move(self, side: str, position: np.ndarray, turn: Rotation | None = None) -> None:
         """Move a hand in steps of at most 5 cm, as a real hand moves between samples."""
@@ -217,23 +238,6 @@ def test_a_grip_press_starts_the_arm_from_where_the_tool_is(operator):
     assert op.target() == pytest.approx(op.measured(), abs=1e-6)
 
 
-def test_clutch_release_ties_the_hand_to_where_the_tool_is(operator):
-    op = operator
-    op.calibrate()
-    start, _ = op.engage()
-    scale = op.m._calibration.scale["left"]
-    op.joy["left"]["y"] = 1
-    op.move("left", start + 0.08 * UP)
-    assert op.status()["left"] == "clutch"
-    op.joy["left"]["y"] = 0
-    op.tick()
-    assert op.target() == pytest.approx(op.measured(), abs=1e-6)
-    op.move("left", start + 0.08 * UP + 0.05 * FORWARD)
-    expected = op.measured()
-    expected[:3, 3] += scale * 0.05 * X
-    assert op.target() == pytest.approx(expected, abs=1e-6)
-
-
 def test_fine_scales_position_from_the_press_without_jumps(operator):
     op = operator
     op.calibrate()
@@ -272,3 +276,59 @@ def test_a_hand_jump_pauses_the_arm_until_the_grip_is_pressed_again(operator):
     op.joy["left"]["grip"] = 1.0
     op.tick()
     assert op.status()["left"] == "following"
+
+
+def test_sticks_move_the_body_only_while_chassis_control_is_on(operator):
+    op = operator
+    op.joy["right"]["stick_y"] = -1.0  # right stick held forward throughout
+    op.joy["right"]["stick"] = 1  # pressed in, the old drive clutch
+    op.tick(3)
+    assert op.status()["drive"] == "off" and not op.drive_bit()
+    assert not op.m.webxr_torso_command.transport.sent
+    op.joy["right"]["stick"] = 0
+    op.joy["right"]["y"] = 1  # B
+    op.tick()
+    assert op.status()["drive"] == "on: torso lift" and op.drive_bit()
+    assert op.m.webxr_torso_command.transport.sent
+    op.silence()
+    assert op.status()["drive"] == "off" and not op.drive_bit()
+    # Input returns with B still held and the stick still forward: nothing until B is tapped again.
+    sent = len(op.m.webxr_torso_command.transport.sent)
+    op.tick(3)
+    assert op.status()["drive"] == "off" and not op.drive_bit()
+    assert len(op.m.webxr_torso_command.transport.sent) == sent
+    op.joy["right"]["y"] = 0
+    op.tick()
+    op.joy["left"]["y"] = 1  # Y does what B does
+    op.tick()
+    assert op.status()["drive"] == "on: torso lift" and op.drive_bit()
+
+
+def test_right_stick_click_switches_torso_lift_and_tilt(operator):
+    op = operator
+    rates, (l1, l2) = op.m._torso_config, op.m.config.torso_link_lengths
+    op.tick()  # B is seen released first; a B held at the first sample is not a tap
+    op.joy["right"]["y"] = 1
+    op.tick()  # chassis control on: the torso target starts at the measured torso, straight up
+    op.joy["right"]["y"] = 0
+    op.joy["right"]["stick_y"] = 1.0  # back: lower
+    op.tick(10)
+    a, b, c, yaw = op.torso()
+    assert l1 * np.cos(a) + l2 * np.cos(a + b) == pytest.approx(
+        l1 + l2 - 10 * rates.height_rate * 0.02
+    )
+    assert a + b - c == pytest.approx(0.0, abs=1e-9)  # the upper body keeps its pitch
+    op.joy["right"]["stick_y"] = 0.0
+    op.joy["right"]["stick"] = 1
+    op.tick()
+    op.joy["right"]["stick"] = 0
+    assert op.status()["drive"] == "on: torso tilt"
+    op.joy["right"]["stick_y"] = -1.0  # forward: lean forward
+    op.tick(10)
+    tilted = op.torso()
+    assert tilted[:2] == pytest.approx([a, b], abs=1e-12) and tilted[3] == yaw
+    assert tilted[0] + tilted[1] - tilted[2] == pytest.approx(10 * rates.pitch_rate * 0.02)
+    op.joy["right"]["stick_y"] = 0.0
+    op.joy["right"]["stick"] = 1
+    op.tick()
+    assert op.status()["drive"] == "on: torso lift"

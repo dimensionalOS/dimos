@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Quest controllers move the R1 Pro's arms, each arm on its own grip.
+"""Quest controllers move the R1 Pro's arms, each arm on its own grip, and drive its chassis and torso.
 
 A two-pose calibration ties the operator's shoulders and reach to the robot's,
 so the operator's full reach is the robot's full reach. Each grip then moves
@@ -45,6 +45,8 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.model import JointDescription, RobotModel
+from dimos.robot.galaxea.r1pro.joylo import TORSO, JoyloConfig, torso_step
+from dimos.teleop.joycon.mapping import apply_deadzone
 from dimos.teleop.webxr.arm_calibration import (
     INPUT_MAX_AGE_S,
     SIDES,
@@ -67,7 +69,8 @@ logger = setup_logger()
 POSE_WINDOW_S = 0.2  # a calibration pose is each hand's mean over this time (s)
 POSE_MIN_SAMPLES = 3
 FOLLOWING = ("following", "fine")
-ENGAGED = (*FOLLOWING, "clutch", "waiting for your hand")
+# Chassis control, as the status shows it: off, or on with what right stick up/down does.
+DRIVE_OFF, DRIVE_LIFT, DRIVE_TILT = "off", "on: torso lift", "on: torso tilt"
 
 
 class R1ProQuestTeleopConfig(WebXRTeleopConfig):
@@ -88,15 +91,13 @@ class R1ProQuestTeleopConfig(WebXRTeleopConfig):
     reach_joints: dict[str, float]
     # Hand-to-tool position scale is multiplied by this while X (left) / A (right) is held.
     fine_scale: float = Field(default=0.25, gt=0, le=1)
-    # A pressed grip starts its arm only once the hand's target is this close to the tool.
-    rejoin_distance_m: float = Field(default=0.15, gt=0)
-    rejoin_angle_rad: float = Field(default=math.radians(30), gt=0)
     # A hand sample this far from the last one (m) pauses its arm until the grip is pressed again.
     jump_guard_m: float = Field(default=0.10, gt=0)
     # How long the left stick is held in to start or cancel calibration (s).
     calibrate_hold_s: float = Field(default=1.0, ge=0)
-    # True: a grip press ties the hand to where the tool is now, and never waits.
-    grip_reties: bool = False
+    # The torso's two lower link lengths (m), as JoyloConfig.torso_link_lengths: the
+    # torso lifts and tilts as JoyLo moves it, at JoyLo's rates and joint limits.
+    torso_link_lengths: tuple[float, float]
 
 
 @dataclass
@@ -110,7 +111,6 @@ class _Arm:
     turn: Rotation = field(default_factory=Rotation.identity)  # added after the calibrated turn
     scale: float = 1.0
     fine: bool = False
-    clutch: bool = False
     need_release: bool = True  # the grip must be let go before a press counts
     jumped: bool = False
     hold: NDArray[np.float64] | None = None  # 4x4 tool pose this arm holds while not following
@@ -130,12 +130,19 @@ def _side(hand: Hand) -> Side:
 
 
 class R1ProQuestTeleop(ArmTeleopModule):
-    """Quest controllers drive the R1 Pro's arms through the coordinator's IK.
+    """Quest controllers drive the R1 Pro's arms through the coordinator's IK, and its chassis and torso.
 
     Left stick held in starts calibration: hands on shoulders, then arms straight
     forward, each pose taken by pulling both triggers. Then a held grip moves its
-    arm; Y/B held is a clutch, X/A held is fine motion, the trigger moves the jaw.
+    arm from where the tool is; X/A held is fine motion, the trigger moves the jaw.
     Sends both tool targets in base_frame while any grip is held, as the IK wants.
+
+    Y or B tapped switches chassis control on or off; it starts off, and goes off
+    when the controller input is lost or reset. While on, the left stick drives and
+    right stick sideways turns (both through R1ProWebXRJoystick), and right stick
+    up/down lifts the torso, or tilts it after a right stick click. The right stick
+    bit of teleop_buttons is chassis control: the coordinator passes the headset's
+    chassis and torso commands only while it is set.
     """
 
     config: R1ProQuestTeleopConfig
@@ -145,6 +152,8 @@ class R1ProQuestTeleop(ArmTeleopModule):
     quest_teleop_status: Out[String]
     webxr_pose_observed: Out[PoseStamped]
     webxr_joy_observed: Out[Joy]
+    # Torso joint targets (rad), sent each tick while chassis control is on.
+    webxr_torso_command: Out[JointState]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -175,6 +184,18 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self._session = False
         self._status_text = ""
         self._status_at = -math.inf
+        self._drive = DRIVE_OFF
+        # Whether Y/B and the right stick click were down last tick; True until seen released.
+        self._drive_buttons = (True, True)
+        self._torso: list[float] | None = None  # torso target (rad) while chassis control is on
+        self._torso_config = JoyloConfig(torso_link_lengths=self.config.torso_link_lengths)
+        joints = {j.name: j for j in self._torso_config.model.load().joints}
+        self._torso_limits: list[tuple[float, float]] = []
+        for name in TORSO:
+            lower, upper = joints[name].lower, joints[name].upper
+            if lower is None or upper is None:
+                raise ValueError(f"{name} has no position limits in JoyLo's model")
+            self._torso_limits.append((lower, upper))
 
     def _arm_geometry(
         self, side: Side, chain: Callable[[str], tuple[JointDescription, ...]]
@@ -258,10 +279,14 @@ class R1ProQuestTeleop(ArmTeleopModule):
             self.webxr_joy_observed.publish(msg)
         return valid
 
+    def _fresh_feedback(self) -> dict[str, float]:
+        """Each joint's measured position (rad) from feedback under 0.3 s old."""
+        now = time.time()
+        return {n: v for n, (v, ts) in self._feedback.items() if now - ts <= INPUT_MAX_AGE_S}
+
     def _measured(self) -> tuple[NDArray[np.float64] | None, dict[Side, NDArray[np.float64]]]:
         """The body in base_frame and each tool in the body, from feedback under 0.3 s old."""
-        now = time.time()
-        fresh = {n: v for n, (v, ts) in self._feedback.items() if now - ts <= INPUT_MAX_AGE_S}
+        fresh = self._fresh_feedback()
 
         def known(chain: tuple[JointDescription, ...]) -> bool:
             return all(j.type == "fixed" or j.name in fresh for j in chain)
@@ -312,10 +337,12 @@ class R1ProQuestTeleop(ArmTeleopModule):
         arm.hand_ref = wrist
 
     def _handle_engage(self) -> None:
-        """Run calibration and each arm's grip, clutch and fine rules once per loop tick."""
+        """Run calibration, chassis control, the torso and each arm's rules once per loop tick."""
         now = time.monotonic()
         left, right = self._controllers[Hand.LEFT], self._controllers[Hand.RIGHT]
         self._step_calibration(now, left, right)
+        self._step_drive(left, right)
+        self._step_torso(right)
         self._body, tools = self._measured()
         for hand in Hand:
             side = _side(hand)
@@ -325,7 +352,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
         arms = self._arms.values()
         self._session = (
             self._body is not None
-            and any(arm.state in ENGAGED for arm in arms)
+            and any(arm.state in FOLLOWING for arm in arms)
             and all(arm.target is not None for arm in arms)
         )
         resume = False
@@ -350,57 +377,90 @@ class R1ProQuestTeleop(ArmTeleopModule):
         if not grip:
             arm.need_release = arm.jumped = False
         mapped = self._map(side, pose) if self._calibration and pose is not None else None
-        if mapped is not None and controller is not None:
-            if controller.primary != arm.fine:
-                # Keep the target where it is; only the scale of further motion changes.
-                arm.wrist_ref = arm.wrist_ref + arm.scale * (mapped[0] - arm.hand_ref)
-                arm.hand_ref, arm.fine = mapped[0], controller.primary
-                arm.scale = self.config.fine_scale if arm.fine else 1.0
-            if arm.clutch and not controller.secondary and tool is not None:
-                self._tie(side, mapped, tool)
-            arm.clutch = controller.secondary or (arm.clutch and tool is None)
-        target = self._target(side, mapped) if mapped is not None else None
-        details: dict[str, float] = {}
+        if mapped is not None and controller is not None and controller.primary != arm.fine:
+            # Keep the target where it is; only the scale of further motion changes.
+            arm.wrist_ref = arm.wrist_ref + arm.scale * (mapped[0] - arm.hand_ref)
+            arm.hand_ref, arm.fine = mapped[0], controller.primary
+            arm.scale = self.config.fine_scale if arm.fine else 1.0
+        target = None
         if self._calibration is None:
             state = "not calibrated"
-        elif self._calibration_step or not grip or arm.need_release:
+        elif self._calibration_step or not grip or arm.need_release or mapped is None:
             state = "holding"
         elif arm.jumped:
             state = "paused: hand jumped, let go of the grip"
-        elif arm.clutch:
-            state = "clutch"
         elif tool is None:
             state = "waiting for robot feedback"
-        elif mapped is None or target is None:
-            state = "waiting for your hand"
         else:
             state = "fine" if arm.fine else "following"
             if arm.state not in FOLLOWING:
-                distance = float(np.linalg.norm(target[:3, 3] - tool[:3, 3]))
-                angle = float(Rotation.from_matrix(target[:3, :3] @ tool[:3, :3].T).magnitude())
-                if self.config.grip_reties:
-                    self._tie(side, mapped, tool)
-                    target = tool
-                elif (
-                    distance > self.config.rejoin_distance_m or angle > self.config.rejoin_angle_rad
-                ):
-                    state = "waiting for your hand"
-                details = {
-                    "distance_m": round(distance, 3),
-                    "angle_deg": round(math.degrees(angle), 1),
-                }
+                # A grip press ties the hand to the measured tool: the first target is the tool.
+                self._tie(side, mapped, tool)
+            target = self._target(side, mapped)
         if state not in FOLLOWING and (
             arm.state in FOLLOWING or arm.hold is None or not self._session
         ):
             arm.hold = tool  # stay where the tool is now; refreshed while nothing is sent
         arm.target = target if state in FOLLOWING else arm.hold
         if state != arm.state:
-            logger.info("Quest teleop arm", arm=side, state=state, **details)
+            logger.info("Quest teleop arm", arm=side, state=state)
             arm.state = state
+
+    def _step_drive(
+        self, left: WebXRControllerState | None, right: WebXRControllerState | None
+    ) -> None:
+        """A tap of Y or B switches chassis control; a right stick click switches lift and tilt.
+
+        Chassis control needs both controllers: without either it goes off, and a
+        button held across the gap counts as pressed only after it is let go.
+        """
+        drive = self._drive
+        if left is None or right is None:
+            toggle = click = True
+            drive = DRIVE_OFF
+        else:
+            toggle, click = left.secondary or right.secondary, right.thumbstick_press
+            if toggle and not self._drive_buttons[0]:
+                drive = DRIVE_LIFT if drive == DRIVE_OFF else DRIVE_OFF
+            elif click and not self._drive_buttons[1] and drive != DRIVE_OFF:
+                drive = DRIVE_TILT if drive == DRIVE_LIFT else DRIVE_LIFT
+        self._drive_buttons = (toggle, click)
+        if drive != self._drive:
+            logger.info("Quest teleop chassis control", drive=drive)
+            self._drive = drive
+
+    def _step_torso(self, right: WebXRControllerState | None) -> None:
+        """While chassis control is on, right stick up/down lifts or tilts the torso as JoyLo does.
+
+        The target starts from the measured torso each time chassis control comes on.
+        """
+        if self._drive == DRIVE_OFF or right is None:
+            self._torso = None
+            return
+        if self._torso is None:
+            fresh = self._fresh_feedback()
+            if any(name not in fresh for name in TORSO):
+                return
+            self._torso = [fresh[name] for name in TORSO]
+        # Stick forward (y < 0) raises the torso, or tilts it forward.
+        stick = -apply_deadzone(right.thumbstick.y, self._torso_config.deadzone)
+        lift, pitch = (stick, 0.0) if self._drive == DRIVE_LIFT else (0.0, stick)
+        self._torso = torso_step(
+            self._torso,
+            lift,
+            pitch,
+            1.0 / self.config.control_loop_hz,
+            self._torso_limits,
+            self._torso_config,
+        )
+        self.webxr_torso_command.publish(
+            JointState(ts=time.time(), name=list(TORSO), position=self._torso)
+        )
 
     def _publish_safe_command(self) -> None:
         # A controller silent for input_timeout_s, or the page connecting or closing.
         logger.info("Quest teleop controller input reset")
+        self._step_drive(None, None)
 
     def _step_calibration(
         self, now: float, left: WebXRControllerState | None, right: WebXRControllerState | None
@@ -419,6 +479,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
                     )
                 else:
                     self._calibration_step, self._triggers_released = 1, False
+                    self._step_drive(None, None)  # the operator stands still to calibrate
                     self._set_calibration_word(
                         "calibrating: hands on your shoulders, pull both triggers", "started"
                     )
@@ -534,6 +595,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
                 "calibration": self._calibration_word,
                 **{side: self._arms[side].state for side in SIDES},
                 "scale": {side: round(c.scale[side], 3) if c else None for side in SIDES},
+                "drive": self._drive,
             }
         )
         if text != self._status_text or now - self._status_at >= 1.0:
@@ -558,10 +620,14 @@ class R1ProQuestTeleop(ArmTeleopModule):
     def _publish_button_state(
         self, left: WebXRControllerState | None, right: WebXRControllerState | None
     ) -> None:
-        """Both grip bits are on while any arm's grip is engaged; jaws only for those arms."""
+        """Both grip bits are on while any arm follows; the right stick bit is chassis control.
+
+        Jaw commands go out only for the arms that follow.
+        """
         session = self._session and (left is not None or right is not None)
         buttons = Buttons.from_controllers(left, right)
         buttons.left_grip = buttons.right_grip = session
+        buttons.right_thumbstick = self._drive != DRIVE_OFF and None not in (left, right)
         buttons.pack_analog_triggers(
             left=left.trigger if left is not None else 0.0,
             right=right.trigger if right is not None else 0.0,
@@ -571,5 +637,5 @@ class R1ProQuestTeleop(ArmTeleopModule):
             (Hand.LEFT, left, self.left_gripper_command),
             (Hand.RIGHT, right, self.right_gripper_command),
         ):
-            if session and controller is not None and self._arms[_side(hand)].state in ENGAGED:
+            if session and controller is not None and self._arms[_side(hand)].state in FOLLOWING:
                 output.publish(Float32(data=1.0 - float(controller.trigger)))

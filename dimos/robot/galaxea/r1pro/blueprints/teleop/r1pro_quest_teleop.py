@@ -30,15 +30,13 @@ from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_desktop import (
     _model,
     _vision,
 )
-from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_inputs import (
-    _transports,
-    _webxr_joystick_blueprint,
-)
-from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_real import make_joylo_real
+from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_inputs import _transports
+from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_joylo_real import _profile, make_joylo_real
 from dimos.robot.galaxea.r1pro.collection import HARDWARE_WRIST_SHAPE, r1pro_collection
 from dimos.robot.galaxea.r1pro.joylo import UPPER
 from dimos.robot.galaxea.r1pro.quest_teleop import R1ProQuestTeleop
 from dimos.robot.galaxea.r1pro.teleop_coordinator import shared_teleop_tasks
+from dimos.robot.galaxea.r1pro.webxr import R1ProWebXRJoystick
 from dimos.robot.usd_manager import UsdManager
 
 _SIDES = ("left", "right")
@@ -63,7 +61,6 @@ def quest_teleop_blueprint() -> Blueprint:
     return (
         R1ProQuestTeleop.blueprint(
             input_timeout_s=0.3,
-            grip_reties=True,
             model=model,
             body_frame="torso_link4",
             tool_frames={side: f"{side}_gripper_link" for side in _SIDES},
@@ -71,6 +68,7 @@ def quest_teleop_blueprint() -> Blueprint:
             wrist_frames={side: f"{side}_arm_link7" for side in _SIDES},
             shoulder_offsets=shoulder_offsets,
             reach_joints=reach,
+            torso_link_lengths=_profile.torso_link_lengths,
         )
         .remappings(
             [
@@ -81,6 +79,20 @@ def quest_teleop_blueprint() -> Blueprint:
             ]
         )
         .transports(_transports)
+    )
+
+
+def _drive_blueprint() -> Blueprint:
+    """The left stick and right stick sideways as chassis speed, scaled by the shared speeds.
+
+    No clutch here: the coordinator passes the speed only while R1ProQuestTeleop says
+    chassis control is on. Right stick up/down is the module's torso, so lift_rate goes nowhere.
+    """
+    return R1ProWebXRJoystick.blueprint(enable_button=None).remappings(
+        [
+            (R1ProWebXRJoystick, "base_twist", "webxr_twist_command"),
+            (R1ProWebXRJoystick, "lift_rate", "unused_quest_lift_rate"),
+        ]
     )
 
 
@@ -106,7 +118,7 @@ def make_quest_teleop(*, recording: bool = False) -> MetaBlueprint:
                 tracking_speed=_TRACKING_SPEED,
             ),
             quest_teleop_blueprint(),
-            _webxr_joystick_blueprint(),
+            _drive_blueprint(),
             _vision,
         ).hosted(tags={"r1pro": True}),
         UsdManager.blueprint(model=_model, unchanged_tf_hz=15).hosted(local=True),

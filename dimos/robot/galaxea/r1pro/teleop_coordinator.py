@@ -32,7 +32,10 @@ from typing_extensions import Self
 from dimos.control.coordinator import ControlCoordinatorConfig, TaskConfig
 from dimos.control.motion_limits import MotionGroup
 from dimos.control.tasks.joint_impedance_task.joint_impedance_task import JointImpedanceTask
-from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionStatus
+from dimos.control.tasks.trajectory_task.trajectory_task import (
+    JOINT_TRAJECTORY_TASK_NAME,
+    TrajectoryExecutionStatus,
+)
 from dimos.core.core import rpc
 from dimos.core.stream import In
 from dimos.manipulation.planning.spec.config import RobotModelConfig
@@ -72,10 +75,13 @@ _WEBXR_PORTS = frozenset(
         "teleop_buttons",
         "lift_rate",
         "webxr_twist_command",
+        "webxr_torso_command",
         "webxr_left_gripper",
         "webxr_right_gripper",
     )
 )
+# Headset body motion: passed only while the headset's right stick bit is set.
+_WEBXR_BODY_PORTS = frozenset(("webxr_twist_command", "lift_rate", "webxr_torso_command"))
 # JoyLo with the hands as its arm source: the hands to follow and the task's deadman.
 _HANDS_PORTS = frozenset(("hand_left_pose", "hand_right_pose", "hand_buttons"))
 
@@ -199,6 +205,8 @@ class TeleopInputs(JoyloInputs):
     teleop_buttons: In[Buttons]
     lift_rate: In[Float32]
     webxr_twist_command: In[Twist]
+    # Torso joint targets (rad) from a headset module, for the joint trajectory task.
+    webxr_torso_command: In[JointState]
     webxr_left_gripper: In[Float32]
     webxr_right_gripper: In[Float32]
     hand_left_pose: In[PoseStamped]
@@ -338,6 +346,11 @@ class TeleopInputs(JoyloInputs):
         with self._task_lock:
             for name, task_type, mapping in (
                 ("vel_chassis", "twist_velocity", {"twist_command": "webxr_twist_command"}),
+                (
+                    JOINT_TRAJECTORY_TASK_NAME,
+                    "trajectory",
+                    {"joint_command": "webxr_torso_command"},
+                ),
                 ("left_gripper", "gripper", {"gripper_command": "webxr_left_gripper"}),
                 ("right_gripper", "gripper", {"gripper_command": "webxr_right_gripper"}),
                 # The headset arm task takes the hands from JoyLo as well.
@@ -445,9 +458,8 @@ class TeleopInputs(JoyloInputs):
                         super()._dispatch("lift_rate", Float32(data=0.0))
                 if not self._webxr_ready:
                     return
-                if stream in ("webxr_twist_command", "lift_rate"):
-                    if not self._webxr_buttons.right_thumbstick:
-                        return
+                if stream in _WEBXR_BODY_PORTS and not self._webxr_buttons.right_thumbstick:
+                    return
                 if stream == "webxr_left_gripper" and not self._webxr_buttons.left_grip:
                     return
                 if stream == "webxr_right_gripper" and not self._webxr_buttons.right_grip:
