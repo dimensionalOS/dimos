@@ -44,7 +44,9 @@ def tree(root: Path) -> dict[str, bytes]:
 def same_answers(fresh: Any, kept: Any) -> bool:
     """Equal, but for the last digits of a float: those differ from one machine's math library to the next."""
     if isinstance(fresh, dict) and isinstance(kept, dict):
-        return fresh.keys() == kept.keys() and all(same_answers(fresh[k], kept[k]) for k in fresh)
+        return fresh.keys() == kept.keys() and all(
+            same_answers(fresh[key], kept[key]) for key in fresh
+        )
     if isinstance(fresh, list) and isinstance(kept, list):
         return len(fresh) == len(kept) and all(map(same_answers, fresh, kept))
     if isinstance(fresh, float) and isinstance(kept, float):
