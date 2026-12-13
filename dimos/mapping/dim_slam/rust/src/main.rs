@@ -718,11 +718,11 @@ impl DimSlam {
     }
 }
 
-/// One lidar's sweep period and its usual latency (the lowest age of its last `window` sweeps).
+/// One lidar's sweep period (median stamp gap, so one short gap can't shrink it) and usual latency (lowest age), over its last `window` sweeps.
 #[derive(Default)]
 struct SweepClock {
     last_ns: Option<i64>,
-    period_s: f64,
+    gaps: std::collections::VecDeque<f64>,
     ages: std::collections::VecDeque<f64>,
 }
 
@@ -730,12 +730,10 @@ impl SweepClock {
     /// Records a sweep (stamp, age on arrival); its lidar's usual age and sweep period once both are known.
     fn record(&mut self, stamp_ns: i64, age_s: f64, window: usize) -> Option<(f64, f64)> {
         if let Some(last_ns) = self.last_ns.filter(|last| stamp_ns > *last) {
-            let gap_s = (stamp_ns - last_ns) as f64 / 1e9;
-            self.period_s = if self.period_s > 0.0 {
-                self.period_s.min(gap_s)
-            } else {
-                gap_s
-            };
+            self.gaps.push_back((stamp_ns - last_ns) as f64 / 1e9);
+            if self.gaps.len() > window {
+                self.gaps.pop_front();
+            }
         }
         self.last_ns = Some(self.last_ns.map_or(stamp_ns, |last| last.max(stamp_ns)));
         self.ages.push_back(age_s);
@@ -743,7 +741,10 @@ impl SweepClock {
             self.ages.pop_front();
         }
         let usual = self.ages.iter().copied().fold(f64::INFINITY, f64::min);
-        (self.period_s > 0.0 && usual.is_finite()).then_some((usual, self.period_s))
+        let mut gaps: Vec<f64> = self.gaps.iter().copied().collect();
+        gaps.sort_by(f64::total_cmp);
+        let period_s = gaps.get(gaps.len() / 2).copied()?;
+        (period_s > 0.0 && usual.is_finite()).then_some((usual, period_s))
     }
 }
 
@@ -944,6 +945,19 @@ mod tests {
         // one arriving 0.35 s old: its next sweep is already out
         let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.35, WINDOW).unwrap();
         assert!(0.35 > usual_age + period_s);
+    }
+
+    #[test]
+    fn one_short_gap_does_not_shrink_the_sweep_period() {
+        let mut clock = SweepClock::default();
+        for i in 0..20i64 {
+            clock.record(i * 100_000_000, 0.12, WINDOW);
+        }
+        // the same sweep again 4.8 ms later (the M20's rear Airy did this once, and every later sweep was skipped)
+        clock.record(19 * 100_000_000 + 4_800_000, 0.12, WINDOW);
+        let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.15, WINDOW).unwrap();
+        assert!((period_s - 0.1).abs() < 1e-9);
+        assert!(0.15 <= usual_age + period_s);
     }
 
     #[test]
