@@ -84,6 +84,29 @@ class ActionResult(BaseModel):
     detail: str
 
 
+class Possession(BaseModel):
+    """Last verified acquisition and current evidence, separate from the action receipt.
+
+    Times are in seconds on the provider's observation clock. Finger positions
+    are joint travel, not the gap between the pads. Unknown readings stay absent.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    pickup: ActionResult
+    acquired_at: float
+    observed_at: float
+    state: Literal["held", "unconfirmed", "lost", "released"]
+    gripper: Identifier
+    method: str
+    detail: str
+    grip_n: float | None = None
+    support_n: float | None = None
+    clearance_m: float | None = None
+    tilt_deg: float | None = None
+    commanded_finger_m: float | None = None
+    measured_finger_m: float | None = None
+
+
 class ActionContext(BaseModel):
     """A read-only observation. Anchor positions are in frame_id, in metres."""
 
@@ -102,6 +125,7 @@ class ActionContext(BaseModel):
     offers: tuple[ActionOffer, ...]
     objects: tuple[ActionObject, ...] = ()
     current: ActionResult | None = None
+    possession: Possession | None = None
 
     def resolve(self, action: Action, revision: str) -> ActionOffer:
         """Check immediately before starting. Never retarget a stale request."""

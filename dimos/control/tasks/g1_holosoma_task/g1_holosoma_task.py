@@ -15,7 +15,6 @@
 """Holosoma dense and Global sparse tracking under one coordinator motor owner."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import threading
@@ -61,6 +60,7 @@ from dimos.control.task import (
     JointCommandOutput,
     ResourceClaim,
 )
+from dimos.control.tasks.g1_holosoma_task.grippers import GripperTarget
 from dimos.core.introspection.module.info import ChoicesFrom
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -91,16 +91,6 @@ from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointRefere
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-
-@dataclass
-class _GripperTarget:
-    name: str
-    connection: ConnectionSource
-    opening: float = 1.0
-    manual_opening: float | None = None
-    command_at: float = -float("inf")
-    hold_after_program: bool = False
 
 
 class HolosomaConfig(BaseConfig):
@@ -173,7 +163,7 @@ class G1HolosomaTask(BaseControlTask):
         self.connection = connection
         self.priority = priority
         self.grippers = [
-            _GripperTarget(source, connection) for source, connection in (grippers or {}).items()
+            GripperTarget(source, connection) for source, connection in (grippers or {}).items()
         ]
         self.gripper_calibration = Dex1Calibration()
         self.execution: ProgramExecution | None = None
@@ -294,7 +284,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def claim(self) -> ResourceClaim:
         return ResourceClaim(
-            joints=frozenset([*G1_JOINT_NAMES, *(f"{g.name}/finger_1" for g in self.grippers)]),
+            joints=frozenset([*G1_JOINT_NAMES, *(g.joint for g in self.grippers)]),
             priority=self.priority,
             mode=ControlMode.SERVO_POSITION,
         )
@@ -1283,6 +1273,18 @@ class G1HolosomaTask(BaseControlTask):
                 self.state_seen = True
                 self.current_root, self.current_quat = root, quat.copy()
                 self.last_tick = state.t_now
+                if (
+                    self.kitchen
+                    and self.execution
+                    and self.execution.running
+                    and self.kitchen.tins.execution is self.execution
+                    and (transfer := self.kitchen.tins.transfer)
+                ):
+                    gripper = self.grippers[transfer.tin.hand]
+                    self.kitchen.tins.commanded_finger_m = gripper.commanded_m
+                    self.kitchen.tins.measured_finger_m = state.joints.joint_positions.get(
+                        gripper.joint
+                    )
                 self._advance_program(state.t_now)
                 target = self.current_q.copy()
                 policy_output = False
@@ -1479,16 +1481,7 @@ class G1HolosomaTask(BaseControlTask):
                 commands = [body_command]
                 for gripper in self.grippers:
                     if self.can_command_gripper(gripper.name):
-                        position = self.gripper_calibration.finger_position(
-                            self.gripper_calibration.opening_position(gripper.opening)
-                        )
-                        commands.append(
-                            JointCommandOutput(
-                                joint_names=[f"{gripper.name}/finger_1"],
-                                positions=[position],
-                                mode=ControlMode.SERVO_POSITION,
-                            )
-                        )
+                        commands.append(gripper.command(self.gripper_calibration))
                 return commands
             except Exception as error:
                 self.fault_diagnostics = {

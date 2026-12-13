@@ -26,7 +26,14 @@ import pytest
 from dimos.agents.skills.contextual import ContextualSkills
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.orchestration.action_routine import Routine
-from dimos.spec.actions import Action, ActionContext, ActionObject, ActionOffer, ActionResult
+from dimos.spec.actions import (
+    Action,
+    ActionContext,
+    ActionObject,
+    ActionOffer,
+    ActionResult,
+    Possession,
+)
 from dimos.utils.testing.waiting import wait_until
 
 STEPS = [{"verb": "grasp", "target": "part"}, {"verb": "place", "target": "bin"}]
@@ -41,6 +48,7 @@ class FixtureArm:
         self.cancels: list[str] = []
         self.blocked: str | None = None
         self.offline = False
+        self.possession: Possession | None = None
 
     def action_context(self) -> ActionContext:
         if self.offline:
@@ -52,6 +60,7 @@ class FixtureArm:
             state=self.state,
             detail="observation",
             current=self.last,
+            possession=self.possession,
             objects=self.objects,
             offers=(
                 *(
@@ -406,3 +415,34 @@ def test_accepted_routine_echoes_the_press_and_rechecks_later_steps_normally(
     wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
     assert state(skills)["request_id"] == press
     assert state(skills)["id"] == run != press
+
+
+def test_contact_loss_stops_place_without_overwriting_pickup(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = owner
+    key = skills.save_routine("Store", STEPS)["id"]
+    skills.run_routine(key, "r0")
+    wait_until(lambda: len(arm.calls) == 1, timeout=2)
+    assert arm.last
+    pickup = arm.last.model_copy(update={"state": "succeeded", "detail": "Verified lift"})
+    # The pickup and a subsequent slip can both occur between two polls.
+    arm.state = "empty"
+    arm.blocked = "Opposing grip 0 N below 3 N"
+    arm.possession = Possession(
+        pickup=pickup,
+        acquired_at=0.1,
+        observed_at=0.15,
+        state="lost",
+        gripper="left",
+        method="pinch",
+        detail=arm.blocked,
+        grip_n=0,
+    )
+    arm.last = pickup
+    wait_until(lambda: state(skills)["state"] == "failed", timeout=2)
+    report = state(skills)
+    assert report["results"] == [pickup.model_dump(mode="json")]
+    assert report["step"] == 2 and arm.blocked in report["detail"]
+    assert arm.calls == [pickup.action] and not arm.cancels
+    assert skills.interaction_state()["context"]["possession"]["state"] == "lost"

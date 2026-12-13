@@ -21,6 +21,7 @@ settled support, an undisturbed neighbour and cleared hands.
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 import uuid
 
 import numpy as np
@@ -31,7 +32,6 @@ from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, Measurement, Station
 from dimos.robot.unitree.g1.manipulation import PoseProgram, PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tin_program import (
-    APPROACH,
     AWAY,
     COUNTER,
     DIAMETER,
@@ -43,17 +43,21 @@ from dimos.robot.unitree.g1.tin_program import (
     TABLE,
     TINS,
     Tin,
+    TinGrasp,
     TinTransfer,
 )
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
-from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult
+from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Possession
 
 
-def _tilted(m: Measurement, degrees: float) -> bool:
+def _tilted(m: Measurement, degrees: float, sideways: bool = False) -> bool:
     q = m.observation.object_orientation
-    return q is None or bool(
-        Rotation.from_quat(q, scalar_first=True).as_matrix()[2, 2] < np.cos(np.deg2rad(degrees))
+    if q is None:
+        return True
+    z = Rotation.from_quat(q, scalar_first=True).as_matrix()[2, 2]
+    return bool(
+        abs(z) > np.sin(np.deg2rad(degrees)) if sideways else z < np.cos(np.deg2rad(degrees))
     )
 
 
@@ -128,11 +132,13 @@ def _obstacle(m: Measurement, point: FloatArray) -> str | None:
     return None
 
 
-def _landing(m: Measurement, tin: Tin) -> tuple[str, str, FloatArray, str | None]:
+def _landing(
+    m: Measurement, tin: Tin, sideways: bool = False
+) -> tuple[str, str, FloatArray, str | None]:
     x, y, _ = m.observation.object_position
     surface = COUNTER if y > 1.4 else TABLE
     # Name the actual patch. A delayed click cannot mean a new destination.
-    z = surface.height + HEIGHT / 2
+    z = surface.height + (DIAMETER if sideways else HEIGHT) / 2
     dx, dy = tin.landing_offset(z)
     ix, iy = round((x + dx) * 50), round((y + dy) * 50)
     point = np.array([ix / 50, iy / 50, z])
@@ -142,7 +148,7 @@ def _landing(m: Measurement, tin: Tin) -> tuple[str, str, FloatArray, str | None
         (point[0], point[1], z)
     ):
         reason = f"Move the tin over the {surface.name.lower()}"
-    elif m.speed > 0.065 or m.spin > 0.5 or _tilted(m, 6):
+    elif m.speed > 0.065 or m.spin > 0.5 or _tilted(m, 6, sideways):
         reason = "Let the tin settle before placing"
     elif not 0.012 <= m.observation.clearance <= 0.21:
         reason = "Waiting for carrying height"
@@ -151,17 +157,31 @@ def _landing(m: Measurement, tin: Tin) -> tuple[str, str, FloatArray, str | None
     return key, surface.name, point, reason
 
 
-def _alignment(root: FloatArray, quat: FloatArray) -> str | None:
-    _, angle = EDGE.errors(root, quat)
-    offset = abs(root[0] - EDGE.root[0])
+def _alignment(root: FloatArray, quat: FloatArray, station: Station = EDGE) -> str | None:
+    _, angle = station.errors(root, quat)
+    forward, lateral, _ = Rotation.from_euler("z", station.heading).inv().apply(root - station.root)
+    offset = abs(lateral)
     if angle > 0.083:
         return f"Line up at the tins first. Heading error {np.degrees(angle):.1f}°"
     if offset > 0.037:
         return f"Line up at the tins first. Sideways offset {offset * 100:.1f} cm"
-    if not 0.698 <= root[1] <= 0.753:
-        depth = float(root[1] - np.clip(root[1], 0.698, 0.753))
+    if not -0.039 <= forward <= 0.016:
+        depth = float(np.clip(forward, -0.039, 0.016) - forward)
         direction = "far from" if depth > 0 else "close to"
         return f"Line up at the tins first. {abs(depth) * 1000:.1f} mm too {direction} the edge"
+    return None
+
+
+def _approach_reason(grasp: TinGrasp, root: FloatArray, quat: FloatArray) -> str | None:
+    station = grasp.station
+    distance, angle = station.errors(root, quat)
+    surface = COUNTER if station.counter else TABLE
+    if not (1.39 <= root[1] <= 2.03 if station.counter else 0.63 <= root[1] <= 1.31):
+        return f"Drive to the {surface.name.lower()} first"
+    if distance > 0.55:
+        return f"Move closer to the {surface.name.lower()} marker"
+    if angle > 0.81:
+        return station.guidance(quat)
     return None
 
 
@@ -175,6 +195,7 @@ class TinActions:
         self.capture: dict[str, float] = {}
         self.invalid: dict[str, str] = {}
         self.settled: dict[str, float] = {}
+        self._separated_since: float | None = None
         self.execution: ProgramExecution | None = None
         self.current: ActionResult | None = None
         self.state = "ready"
@@ -182,6 +203,44 @@ class TinActions:
         self.initial: dict[str, Measurement] = {}
         self.touched = False
         self.problem: str | None = None
+        self.station = EDGE
+        self.possession: Possession | None = None
+        self.commanded_finger_m: float | None = None
+        self.measured_finger_m: float | None = None
+        self._selection: dict[str, TinGrasp] = {}
+
+    def _evidence(
+        self,
+        state: Literal["held", "unconfirmed", "lost", "released"],
+        detail: str,
+    ) -> Possession:
+        assert self.selected and self.current and self.transfer
+        tin = self.selected
+        obs = self.latest[tin.name].observation
+        previous = self.possession
+        acquiring = self.current.action.verb == "pick" and (
+            not previous or previous.pickup.id != self.current.id
+        )
+        assert previous or acquiring
+        tilt = None
+        if obs.object_orientation:
+            z = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[2, 2]
+            tilt = float(np.degrees(np.arccos(np.clip(z, -1.0, 1.0))))
+        return Possession(
+            pickup=self.current if acquiring or not previous else previous.pickup,
+            acquired_at=obs.time if acquiring or not previous else previous.acquired_at,
+            observed_at=obs.time,
+            state=state,
+            gripper="left" if tin.hand == 0 else "right",
+            method=self.transfer.grasp.method,
+            detail=detail,
+            grip_n=obs.finger_forces[tin.hand],
+            support_n=obs.support_force,
+            clearance_m=obs.clearance,
+            tilt_deg=tilt,
+            commanded_finger_m=self.commanded_finger_m,
+            measured_finger_m=self.measured_finger_m,
+        )
 
     @property
     def _reset_tin(self) -> Tin | None:
@@ -249,19 +308,39 @@ class TinActions:
                 self._watch(name, m)
             elif self.state == "interrupted" and self.selected and self.selected.name == name:
                 # Retire the grasp without issuing motion or changing its outcome.
-                if site and self._settled(name):
+                if not site and TABLE.contains(m.observation.object_position) and _resting(m):
+                    site = "table"
+                # An upright cylinder can land back on the table. Supported
+                # contact inside a failed pinch is also stable, so measure
+                # separation independently before retiring the grasp.
+                if not site or not _detached(m):
+                    self._separated_since = None
+                elif self._separated_since is None or gap > 0.04 + 1e-6:
+                    self._separated_since = stamp
+                elif self._settled(name) and stamp - self._separated_since >= 0.45:
                     self.state = "ready"
                     self.revision = uuid.uuid4().hex
-                    if self.current:
+                    if self.possession and self.possession.state == "unconfirmed":
                         result = "dropped" if site == "floor" or _tilted(m, 3) else "resting"
-                        detail = (
-                            f"{self.current.detail}. {self.selected.label} {result} on the {site}"
+                        detail = f"{self.possession.detail}. {self.selected.label} {result} on the {site}"
+                        self.possession = self.possession.model_copy(
+                            update={"state": "lost", "detail": detail}
                         )
-                        self.current = self.current.model_copy(update={"detail": detail})
                     self.selected = None
         except ValueError as exc:
+            if self.selected and self.selected.name == name:
+                self._separated_since = None
             self.settled.pop(name, None)
             if self.execution and self.execution.running:
+                if (
+                    self.problem is None
+                    and self.possession
+                    and self.possession.state == "held"
+                    and self.transfer
+                ):
+                    # Freeze the first failing observation before another capture
+                    # can replace it between the stream callback and control tick.
+                    self.possession = self._evidence("unconfirmed", str(exc))
                 self.problem = self.problem or str(exc)
             else:
                 self.invalid[name] = str(exc)
@@ -286,9 +365,10 @@ class TinActions:
                 raise ValueError(f"{TINS[name].label} no longer clear of the work area")
             return
         limit = 15 if transfer and transfer.carried and transfer.waiting else 8
-        if _tilted(m, limit):
+        sideways = bool(transfer and transfer.grasp.sideways)
+        if _tilted(m, limit, sideways):
             raise ValueError(f"{TINS[name].label} tipped past {limit}°")
-        if transfer and transfer.phase == "lower" and _tilted(m, 3):
+        if transfer and transfer.phase == "lower" and _tilted(m, 3, sideways):
             raise ValueError(f"{TINS[name].label} tilted during entry")
         if not transfer and abs(m.observation.clearance) > 0.01:
             raise ValueError(f"{TINS[name].label} left the work surface")
@@ -330,16 +410,33 @@ class TinActions:
                 motion = "grasp" if transfer else "slide"
                 raise ValueError(f"Unexpected finger contact outside the {motion}")
             self.touched = True
-        if not self.touched and np.linalg.norm(delta) > 0.006:
-            raise ValueError("Tin moved before finger contact")
+        if not self.touched:
+            if sideways and transfer:
+                # The first pad can start the cylinder moving just before
+                # force crosses the contact threshold. Once the jaws start
+                # closing, bound displacement from the actual entry point.
+                if transfer.phase == "close":
+                    if np.linalg.norm(delta[:2] - transfer.entry_shift) > 0.015:
+                        raise ValueError("Cylinder rolled out of the open jaws")
+                elif max(m.speed, m.spin * DIAMETER / 2) > 0.005 or np.linalg.norm(delta) > 0.065:
+                    raise ValueError("Rolling cylinder left the tracked approach")
+                if blocked := transfer.grasp.obstacle(m, m.observation.object_position):
+                    raise ValueError(blocked)
+            elif np.linalg.norm(delta) > 0.006:
+                raise ValueError("Tin moved before finger contact")
         if transfer:
             if m.observation.support_force > 12:
                 raise ValueError("Excessive loading of the table during pickup or release")
-            if transfer.carried:
-                if transfer.waiting and (
-                    m.observation.finger_forces[hand] < 3 or m.observation.support_force > 0.4
-                ):
-                    raise ValueError("Grasp interrupted during carry")
+            if transfer.carried or (transfer.place_here and transfer.destination is not None):
+                if transfer.waiting:
+                    grip = m.observation.finger_forces[hand]
+                    support = m.observation.support_force
+                    if grip < 3:
+                        raise ValueError(f"Grasp interrupted. Opposing grip {grip:.2f} N below 3 N")
+                    if support > 0.4:
+                        raise ValueError(
+                            f"Grasp interrupted. Unexpected surface contact {support:.2f} N"
+                        )
                 if transfer.destination is not None:
                     if obstacle := _obstacle(m, transfer.destination):
                         raise ValueError(obstacle)
@@ -349,13 +446,16 @@ class TinActions:
                     if np.linalg.norm(offset) > 0.065:
                         raise ValueError("Tin left the landing area")
                 return
-            if (
+            if transfer.grasp.station.counter or sideways:
+                if np.linalg.norm(delta[:2]) > 0.11 or not -0.004 <= delta[2] <= 0.17:
+                    raise ValueError("Tin left the measured lift volume")
+            elif (
                 not -0.035 <= self.selected.direction * delta[0] <= 0.135
                 or abs(delta[1]) > 0.045
                 or not -0.004 <= delta[2] <= 0.125
             ):
                 raise ValueError("Tin left the measured lift volume")
-            if blocked := self.selected.sweep_reason(m, transfer.pickup):
+            if blocked := transfer.grasp.obstacle(m, transfer.pickup):
                 raise ValueError(blocked)
         elif abs(delta[1]) > 0.05 or not -0.008 <= self.selected.direction * delta[0] <= 0.16:
             raise ValueError("Tin left the slide corridor")
@@ -422,8 +522,9 @@ class TinActions:
             if self.transfer and self.transfer.waiting and self.state == self.transfer.tin.held
             else None
         )
-        robot = None
-        aligned = back = None
+        robot = orientation = None
+        aligned = back = legacy = None
+        choices: dict[str, TinGrasp] = {}
         try:
             frame = self.fresh(now).frame
             robot = frame.rotation.apply(root) + frame.origin
@@ -460,29 +561,30 @@ class TinActions:
                 reason = (
                     reason or "Wait for both tins to stand still, supported and clear of the hands"
                 )
-            # The measured pelvis moves forward during a reach. Keep the
-            # entry band for a new approach and check the lean separately.
+            # The fixed slide strip and the object-relative pinch have different
+            # approach envelopes. A reach moves the pelvis toward its own station.
             leaning = held is not None or self._reset_tin is not None
-            in_bounds = (
-                abs(robot[0] - EDGE.root[0]) <= 0.15 and 0.49 <= robot[1] <= 0.77 and angle <= 0.32
-                if leaning
-                else abs(robot[0] - EDGE.root[0]) <= 0.43
-                and 0.63 <= robot[1] <= 1.31
-                and angle <= 0.81
-            )
-            if held and held.carried:
-                in_bounds = True
+            if abs(robot[2] - 0.77) > 0.10 or turn.as_matrix()[2, 2] < 0.94:
+                reason = reason or "An upright stance is required"
+            if leaning and not (held and held.carried):
+                delta = (
+                    Rotation.from_euler("z", self.station.heading)
+                    .inv()
+                    .apply(robot - self.station.root)
+                )
+                if (
+                    abs(delta[1]) > 0.15
+                    or not -0.06 <= delta[0] <= 0.224
+                    or abs(self.station.turn(orientation)) > 0.32
+                ):
+                    reason = reason or "Moved outside the grasp area"
             if not leaning and angle <= 0.32 and robot[1] < 0.63:
                 retreat = (EDGE.root[1] - robot[1]) * 100
                 reason = (
                     reason or f"Too close to the table. Back up about {retreat:.0f} cm to line up"
                 )
-            if not in_bounds or abs(robot[2] - 0.77) > 0.10 or turn.as_matrix()[2, 2] < 0.94:
-                reason = reason or (
-                    "Moved outside the grasp area"
-                    if leaning
-                    else f"Use the long edge. {EDGE.guidance(orientation)}"
-                )
+            if abs(robot[0] - EDGE.root[0]) > 0.43 or not 0.63 <= robot[1] <= 1.31 or angle > 0.81:
+                legacy = f"Use the long edge. {EDGE.guidance(orientation)}"
             aligned = _alignment(robot, orientation)
             if distance > 0.19 or angle > 0.2:
                 back = "Line up before stepping back"
@@ -502,12 +604,21 @@ class TinActions:
             requires: str = "ready",
             produces: str = "ready",
             method: str | None = None,
+            via: Action | None = None,
         ) -> None:
             footprint = None
             if isinstance(point, Station):
                 footprint = point.footprint
                 point = point.floor
             unavailable = reason or blocked
+            if (
+                verb == "place"
+                and self.possession
+                and self.possession.state in ("lost", "unconfirmed")
+                and requires == TINS[self.possession.pickup.action.target].held
+                and self.state != requires
+            ):
+                unavailable = self.possession.detail
             if running:
                 unavailable = "An action is running"
             elif not unavailable and self.state != requires:
@@ -531,6 +642,7 @@ class TinActions:
                     footprint=footprint,
                     produces=produces,
                     method=method,
+                    via=via,
                     reason=unavailable,
                 )
             )
@@ -540,8 +652,8 @@ class TinActions:
                 "recover",
                 "tins",
                 "Release and reset" if self._reset_tin else "Reset stance",
-                "Sorting table",
-                EDGE,
+                COUNTER.name if self.station.counter else TABLE.name,
+                self.station,
                 requires="interrupted",
             )
         for tin in TINS.values():
@@ -553,28 +665,56 @@ class TinActions:
                     "Slide right" if tin.hand else "Slide left",
                     tin.label,
                     np.asarray(obj.observation.object_position),
-                    _out_of_reach(obj) or tin.blocked(obj) or aligned,
+                    _out_of_reach(obj) or legacy or tin.blocked(obj) or aligned,
                     method="Push sideways, withdraw and check both objects",
                 )
         for tin in TINS.values():
             obj = self.latest.get(tin.name)
             if obj is None:
                 continue
+            plan = None
+            blocked = approach_reason = None
+            via = None
+            if robot is not None and orientation is not None and not held and not running:
+                try:
+                    if _on_floor(obj):
+                        raise ValueError("On the floor, out of reach")
+                    plan = TinGrasp.resolve(tin, obj, robot)
+                    choices[tin.name] = plan
+                    approach_reason = _approach_reason(plan, robot, orientation)
+                    blocked = approach_reason or _alignment(robot, orientation, plan.station)
+                    if blocked and not approach_reason:
+                        via = Action(verb="approach", target=tin.name)
+                except ValueError as exc:
+                    blocked = str(exc)
             offer(
                 "pick",
                 tin.name,
                 "Pick up",
                 tin.label,
                 np.asarray(obj.observation.object_position),
-                _out_of_reach(obj) or tin.pickup_reason(obj) or aligned,
+                blocked,
                 produces=tin.held,
-                method=("Right" if tin.hand else "Left") + " hand · reach, pinch and lift",
+                method=plan.method if plan else "Pinch across the cylinder and verify lift",
+                via=via,
             )
+            if plan and (blocked or not np.allclose(plan.station.root, EDGE.root, atol=0.005)):
+                offer(
+                    "approach",
+                    tin.name,
+                    "Line up",
+                    tin.label,
+                    plan.station,
+                    approach_reason or ("Already in reach" if not blocked else None),
+                    method=plan.method,
+                )
             # Driving retires the pickup-relative offers. Keep the accepted
             # destination fixed in the recording throughout a descent.
             grasp = self.transfer
-            if grasp and grasp.carried and tin is grasp.tin and self.state == tin.held:
-                key, name, goal, blocked = _landing(obj, tin)
+            if grasp and grasp.tin.name == tin.name and self.state == tin.held:
+                tin = grasp.tin
+            if grasp and grasp.place_here and tin is grasp.tin and self.state == tin.held:
+                key, name, goal, blocked = _landing(obj, tin, grasp.grasp.sideways)
                 if running and self.current and grasp.destination is not None:
                     key, goal = self.current.action.target, grasp.destination
                 offer(
@@ -593,8 +733,17 @@ class TinActions:
                 if grasp and tin is grasp.tin and self.state == tin.held
                 else obj.observation.object_position
             )
-            blocked = tin.sweep_reason(obj, start)
+            candidate = (
+                grasp.grasp if grasp and tin is grasp.tin and self.state == tin.held else plan
+            )
+            blocked = candidate.obstacle(obj, start) if candidate else tin.sweep_reason(obj, start)
             for key, goal in tin.placements(start).items():
+                if key.endswith("_out"):
+                    if candidate and (candidate.station.counter or candidate.sideways):
+                        continue
+                    blocked = tin.sweep_reason(obj, start)
+                elif candidate:
+                    blocked = candidate.obstacle(obj, start)
                 name = (
                     ("Right spot" if tin.hand else "Left spot")
                     if key.endswith("_out")
@@ -603,7 +752,9 @@ class TinActions:
                 offer(
                     "place",
                     key,
-                    "Place",
+                    "Place back"
+                    if candidate and (candidate.station.counter or candidate.sideways)
+                    else "Place",
                     name,
                     goal,
                     blocked,
@@ -623,8 +774,8 @@ class TinActions:
                 else "Tins outside the starting strip"
             )
             cleared = status + (". Walk to another side of the table" if back else ". Back away")
-        offer("approach", "tins", "Line up at tins", "Tins", EDGE, cleared)
-        offer("step_back", "tins", "Back away", "Sorting table", AWAY, back)
+        offer("approach", "tins", "Line up at tins", "Tins", EDGE, legacy or cleared)
+        offer("step_back", "tins", "Back away", "Sorting table", AWAY, legacy or back)
         if held:
             offers.sort(key=lambda item: bool(item.reason))
         elif not running and aligned:
@@ -635,15 +786,46 @@ class TinActions:
             and not any(o.verb == "slide" and not o.reason for o in offers)
         ):
             offers.sort(key=lambda item: item.verb != "step_back")
-        detail = reason or cleared or "Slide a tin or pick it up with one hand"
+        if not held and not running and robot is not None:
+            # Invalidate a confirmed selection if its hand, pose, or support
+            # changed materially. Ignore small sensor noise between polls.
+            if choices.keys() != self._selection.keys() or any(
+                choice.tin.hand != self._selection[key].tin.hand
+                or choice.sideways != self._selection[key].sideways
+                or abs(choice.yaw - self._selection[key].yaw) > 0.04
+                or np.linalg.norm(choice.station.root - self._selection[key].station.root) > 0.008
+                for key, choice in choices.items()
+            ):
+                self.revision = uuid.uuid4().hex
+                self._selection = choices
+        detail = (
+            reason
+            or (legacy if not any(not o.reason for o in offers) else None)
+            or cleared
+            or "Slide a tin or pick it up with one hand"
+        )
+        if legacy and any(not o.reason for o in offers):
+            detail = next(o.method or o.label for o in offers if not o.reason)
         if self.state == "interrupted" and self.current:
             detail = reason or self.current.detail
+            if self.possession and self.possession.state == "unconfirmed":
+                detail = reason or self.possession.detail
         if running or held:
             detail = self._detail()
-        if held and held.carried:
+        if held and held.place_here:
             hint = next((o.reason for o in offers if held.tin.held in o.requires), None)
             if hint:
                 detail = f"{held.tin.label} held · {hint}"
+        possession = self.possession
+        if possession and possession.state == "held" and self.transfer:
+            if self.problem or now - self.latest[self.transfer.tin.name].observation.time > MAX_AGE:
+                possession = self._evidence(
+                    "unconfirmed", self.problem or "Tin measurements expired"
+                )
+            else:
+                possession = self._evidence("held", self._detail())
+        elif possession and self.current and self.current.id == possession.pickup.id and not reason:
+            detail = possession.detail
         return ActionContext(
             revision=self.revision,
             frame_id="apartment",
@@ -658,6 +840,7 @@ class TinActions:
             detail=detail,
             offers=tuple(offers),
             current=self.current,
+            possession=possession,
         )
 
     def prepare(
@@ -668,14 +851,18 @@ class TinActions:
         now: float,
         linear: float,
         angular: float,
+        *,
+        actual: KeypointPoses | None = None,
     ) -> PoseProgram | None:
         frame = self.fresh(now).frame
         if action.verb == "place":
             if not self.execution or not self.execution.running or not self.transfer:
                 raise ValueError("The original tin grasp is no longer active")
-            if self.transfer.carried:
+            if self.transfer.place_here:
                 key, _, goal, blocked = _landing(
-                    self.latest[self.transfer.tin.name], self.transfer.tin
+                    self.latest[self.transfer.tin.name],
+                    self.transfer.tin,
+                    self.transfer.grasp.sideways,
                 )
                 if blocked or action.target != key:
                     raise ValueError(blocked or "The tin moved away from the selected spot")
@@ -683,16 +870,43 @@ class TinActions:
             else:
                 self.transfer.choose(action.target)
             return None
-        if action.verb == "pick":
+        if action.verb in ("pick", "approach") and action.target in TINS:
             tin = TINS[action.target]
-            return tin.transfer(neutral, self.latest[tin.name].observation.object_position)
+            if action.target not in self._selection:
+                raise ValueError("Inspect the tin and confirm a fresh grasp")
+            # action_context.resolve and prepare run under the same controller lock.
+            proposed = self._selection[action.target]
+            sample = self.latest[action.target]
+            plan = TinGrasp.resolve(tin, sample, proposed.station.root)
+            if (
+                plan.tin.hand != proposed.tin.hand
+                or plan.sideways != proposed.sideways
+                or abs(plan.yaw - proposed.yaw) > 0.04
+                or np.linalg.norm(plan.station.root - proposed.station.root) > 0.008
+            ):
+                raise ValueError("Tin moved. Confirm a fresh grasp")
+            self.station = plan.station
+            if action.verb == "pick":
+                return plan.tin.transfer(neutral, sample.observation.object_position, plan)
+        elif action.verb != "recover":
+            self.station = EDGE
         if action.verb == "slide":
             tin = TINS[action.target]
             return tin.slide(neutral, self.latest[tin.name].observation.object_position)
-        station = AWAY if action.verb == "step_back" else EDGE
+        station = AWAY if action.verb == "step_back" else self.station
         if action.verb == "approach":
-            station = APPROACH
-        stages = station.move(frame.task(previous), neutral, linear, angular, work_root=EDGE.root)
+            yaw = Rotation.from_euler("z", self.station.heading)
+            # Backing away from a counter ends forward of the torso goal.
+            # Aim inside the same measured stance band from either direction.
+            forward = yaw.inv().apply(
+                self.station.root
+                - frame.task(actual if actual is not None else previous).positions[0]
+            )[0]
+            bias = -0.035 if self.station.counter and forward < 0 else 0.012
+            station = replace(self.station, root=self.station.root + yaw.apply([bias, 0, 0]))
+        stages = station.move(
+            frame.task(previous), neutral, linear, angular, work_root=self.station.root
+        )
         if action.verb == "recover":
             if not self._stable():
                 raise ValueError("Wait for stable support before resetting")
@@ -724,9 +938,16 @@ class TinActions:
     def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
         if action.verb != "place":
             self.initial = self.latest.copy()
+            self._separated_since = None
             self.touched = False
             self.problem = None
-            self.selected = self._reset_tin if action.verb == "recover" else TINS.get(action.target)
+            if isinstance(execution.program, TinTransfer):
+                self.selected = execution.program.tin
+                self.station = execution.program.grasp.station
+            elif action.verb == "recover":
+                self.selected = self._reset_tin
+            else:
+                self.selected = TINS.get(action.target) if action.verb == "slide" else None
             if action.verb == "recover" and self.selected:
                 self.settled.pop(self.selected.name, None)
         self.execution = execution
@@ -767,8 +988,16 @@ class TinActions:
             return "Hands did not return to rest"
         root, quat = pose.positions[0], pose.orientations[0]
         if self.selected and self.current.action.verb != "recover":
-            if not _resting(self.latest[self.selected.name]):
-                return "Tin did not settle upright on the table"
+            sample = self.latest[self.selected.name]
+            if self.transfer and self.transfer.grasp.sideways:
+                if (
+                    not _detached(sample)
+                    or _tilted(sample, 3, True)
+                    or abs(sample.observation.clearance) > 0.005
+                ):
+                    return "Cylinder did not settle on its side"
+            elif not _resting(sample):
+                return "Tin did not settle upright on its support"
             if not self.touched:
                 return "No measured finger contact"
             if self.transfer:
@@ -789,8 +1018,8 @@ class TinActions:
             elif self._displacement() < MIN_SLIDE:
                 return "Tin moved less than 5.5 cm"
         if self.current.action.verb == "approach":
-            return _alignment(root, quat) or EDGE.alignment(root, quat)
-        station = AWAY if self.current.action.verb == "step_back" else EDGE
+            return self.station.alignment(root, quat)
+        station = AWAY if self.current.action.verb == "step_back" else self.station
         return station.alignment(root, quat)
 
     def refresh(self, actual: KeypointPoses | None = None) -> None:
@@ -808,6 +1037,7 @@ class TinActions:
                 self.current = current.model_copy(
                     update={"state": "succeeded", "phase": self.state, "detail": self._detail()}
                 )
+                self.possession = self._evidence("held", self._detail())
             elif current.phase != run.program.phase:
                 self.current = current.model_copy(
                     update={"phase": run.program.phase, "detail": self._detail()}
@@ -815,7 +1045,19 @@ class TinActions:
             return
         issue = run.reason or "Motion stopped" if run.state == "cancelled" else self._result(actual)
         self.state = "interrupted" if issue else "ready"
+        if not issue and current.action.verb == "approach" and actual is not None:
+            # Feet balanced and hands clear, but outside the tighter pickup
+            # envelope. Fail this step, leaving a fresh line-up available.
+            pose = self.latest[RIGHT.name].frame.task(actual)
+            issue = _alignment(pose.positions[0], pose.orientations[0], self.station)
         self.revision = uuid.uuid4().hex
+        if self.transfer and self.possession and self.possession.state == "held":
+            self.possession = self._evidence(
+                "unconfirmed" if issue else "released", issue or self._detail()
+            )
+        if current.state == "succeeded":
+            # A later loss of contact does not undo the measured lift.
+            return
         self.current = current.model_copy(
             update={
                 "phase": self.state,

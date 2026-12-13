@@ -23,7 +23,7 @@ from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAGE, SAND, TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
-from dimos.robot.unitree.g1.tin_program import RIGHT, TINS, TinTransfer
+from dimos.robot.unitree.g1.tin_program import TINS, TinTransfer
 from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, KitchenObject
 from dimos.spec.actions import Action, ActionContext, ActionObject, ActionResult
@@ -117,7 +117,9 @@ class KitchenActions:
         # the orchestrator's next poll. Offers follow location, receipts follow
         # the action that actually ran.
         if self._last_owner is not None and self._last_owner is not self.active:
-            context = context.model_copy(update={"current": self._last_owner.current})
+            context = context.model_copy(
+                update={"current": self._last_owner.current, "possession": self.tins.possession}
+            )
         frame = self._frame
         if frame is None or not 0 <= now - self._capture <= MAX_AGE:
             return context
@@ -142,7 +144,7 @@ class KitchenActions:
             if key in TINS:
                 tin = TINS[key]
                 name = tin.label
-                hint = "Face the long table edge"
+                hint = "Move closer to this tin"
                 if self.active is self.tins:
                     hint = ""
                     if self.tins.in_selection(tin, now):
@@ -175,20 +177,27 @@ class KitchenActions:
             self.totes.observe(message, now, wall, root)
             return
         self.tins.observe(message, now, wall)
-        # One decision per object frame. Derive position from the measured
-        # spawn, never from the identity of the last object to move.
-        if name != RIGHT.name or root is None or not self.unloaded:
+        if root is None or not self.unloaded:
             return
         sample = self.tins.latest.get(name)
-        if sample is None or self.tins.invalid or not 0 <= now - sample.observation.time <= MAX_AGE:
+        if sample is None or not 0 <= now - sample.observation.time <= MAX_AGE:
             return
         frame = sample.frame
         x, y, _ = frame.rotation.apply(root) + frame.origin
-        margin = 0.12 if self.active is self.tins else 0.0
+        # Select by the current observations. A tin can change supports or
+        # exchange positions with its neighbour. Keep active grasps pinned.
+        nearest = min(
+            (
+                hypot(x - m.observation.object_position[0], y - m.observation.object_position[1])
+                for key, m in self.tins.latest.items()
+                if key not in self.tins.invalid and 0 <= now - m.observation.time <= MAX_AGE
+            ),
+            default=float("inf"),
+        )
+        tote_distance = min(hypot(x - site.center[0], y - site.center[1]) for site in (SAND, SAGE))
+        margin = 0.10 if self.active is self.tins else 0.0
         selected: WorkArea = (
-            self.tins
-            if abs(x + 1.30) < 0.56 + margin and 0.48 - margin < y < 1.38 + margin
-            else self.totes
+            self.tins if nearest < min(1.05, tote_distance) + margin else self.totes
         )
         if selected is not self.active:
             self.active = selected
@@ -210,7 +219,9 @@ class KitchenActions:
         angular: float,
     ) -> PoseProgram | None:
         if isinstance(self.active, TinActions):
-            return self.active.prepare(action, previous, neutral, now, linear, angular)
+            return self.active.prepare(
+                action, previous, neutral, now, linear, angular, actual=actual
+            )
         if action.verb in FREE_MOVES:
             return self.active.prepare_move(action, previous, neutral, now, linear, angular)
         if action.verb == "pick":

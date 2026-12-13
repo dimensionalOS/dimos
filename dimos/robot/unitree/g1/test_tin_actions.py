@@ -260,7 +260,9 @@ def test_partial_slide_requires_a_new_request_and_clear_geometry() -> None:
     ctx = area.context(0.56, AWAY.root, QUAT, None)
     assert "outside the starting strip" in ctx.detail
     assert "Tins apart" not in ctx.detail
-    assert all(offer.reason for offer in ctx.offers)
+    # The slide is over. Moving a can out of that strip no longer hides
+    # a possible change of stance for an independent pickup.
+    assert {(o.verb, o.target) for o in ctx.offers if not o.reason} == {("approach", LEFT.name)}
 
 
 def test_finished_tins_offer_an_exit_and_recheck_the_world_after_withdrawal() -> None:
@@ -274,7 +276,10 @@ def test_finished_tins_offer_an_exit_and_recheck_the_world_after_withdrawal() ->
     with pytest.raises(ValueError, match="Tins apart"):
         ctx.resolve(approach, ctx.revision)
     ctx = area.context(0.52, AWAY.root, QUAT, None)
-    assert all(offer.reason for offer in ctx.offers)
+    assert {(o.verb, o.target) for o in ctx.offers if not o.reason} == {
+        ("approach", RIGHT.name),
+        ("approach", LEFT.name),
+    }
     assert "Walk to another side" in ctx.detail
     # The scene can change even after a routine is complete.
     area.observe(tin_sample(RIGHT, 100.54), 0.54, 100.54)
@@ -427,6 +432,11 @@ def test_wait_out_the_final_step_before_testing_tin_reach(
     assert area.current.state == expected
     if expected == "failed":
         assert "1.1 mm too far" in area.current.detail
+        menu = area.context(t, here.positions[0], QUAT, None)
+        assert menu.state == "ready"
+        assert menu.resolve(request, menu.revision)
+        with pytest.raises(ValueError, match="too far"):
+            menu.resolve(Action(verb="pick", target=RIGHT.name), menu.revision)
 
 
 def _lift(area: TinActions, tin: Tin) -> tuple[ProgramExecution, TinTransfer]:
@@ -569,7 +579,9 @@ def test_a_successful_pick_can_still_lose_its_hold(event: str) -> None:
         run.advance(0.64 if event == "expired" else 0.54, _neutral())
     area.refresh()
     assert area.state == "interrupted" and not run.running
-    assert area.current and area.current.state == "cancelled"
+    assert area.current and area.current.state == "succeeded"
+    assert area.possession and area.possession.pickup == area.current
+    assert area.possession.state == "unconfirmed" and area.possession.detail == run.reason
     assert program.openings[1] < 1
     assert all(o.reason for o in area.context(0.54, EDGE.root, QUAT, None).offers)
 
@@ -987,7 +999,7 @@ def test_recovery_explains_tilt_that_blocks_withdrawal() -> None:
         area.observe(tin_sample(LEFT, 100 + t, tilt=11.8), t, 100 + t)
         area.observe(tin_sample(RIGHT, 100 + t), t, 100 + t)
     menu = area.context(1.04, EDGE.root, QUAT, None)
-    with pytest.raises(ValueError, match="Left tin tilted past 4°.*Reset the simulation"):
+    with pytest.raises(ValueError, match="Tin 2 tilted past 4°.*Reset the simulation"):
         menu.resolve(Action(verb="recover", target="tins"), menu.revision)
 
 
@@ -1043,7 +1055,12 @@ def test_detached_tin_cannot_be_selected_as_an_upright_target(
     ctx = area.context(1.04, EDGE.root, QUAT, None)
     assert (ctx.state == "ready") == available
     assert not area.in_selection(RIGHT, 1.04)
-    assert all(o.reason for o in ctx.offers if o.target == RIGHT.name)
+    choices = [o for o in ctx.offers if o.target == RIGHT.name and not o.reason]
+    if position[1] == 0.17:
+        assert len(choices) == 1 and choices[0].verb == "pick"
+        assert choices[0].method and "sideways" in choices[0].method
+    else:
+        assert not choices
     left = next(o for o in ctx.offers if o.verb == "pick" and o.target == LEFT.name)
     assert (left.reason is None) == available
 
@@ -1090,7 +1107,9 @@ def test_counter_drop_releases_only_the_failed_grasp(fallen: Tin, other: Tin) ->
     run.cancel(f"{fallen.label} tipped past 15°", 0.54)
     area.refresh()
     failed = area.current
-    assert failed and failed.state == "cancelled"
+    assert failed and failed.state == "succeeded"
+    interruption = area.possession
+    assert interruption and interruption.state == "unconfirmed"
     revision = area.revision
 
     # b75b: the detached tin rolls about 3 mm/s along the counter.
@@ -1102,7 +1121,8 @@ def test_counter_drop_releases_only_the_failed_grasp(fallen: Tin, other: Tin) ->
 
     for i in range(26):
         observe(0.56 + i * 0.02, np.array([-1.0, 1.94, 0.77]))
-    assert kitchen.unloaded and not run.running and kitchen.active is kitchen.totes
+    assert kitchen.unloaded and not run.running and kitchen.active is kitchen.tins
+    assert area.possession and area.possession.state == "lost"
     # Re-entering too close to the edge needs guidance, not a reset.
     close = np.array([-1.10, 0.534, 0.78])
     observe(1.07, close)
@@ -1111,8 +1131,10 @@ def test_counter_drop_releases_only_the_failed_grasp(fallen: Tin, other: Tin) ->
     assert all(o.reason for o in near.offers)
     observe(1.08, EDGE.root)
     menu = kitchen.context(1.08, EDGE.root, QUAT, None)
-    assert menu.current and menu.current.id == failed.id and menu.current.state == "cancelled"
-    assert "tipped past 15°" in menu.current.detail
+    assert menu.current == failed and menu.current.state == "succeeded"
+    assert menu.possession and "tipped past 15°" in menu.possession.detail
+    assert menu.possession.observed_at == pytest.approx(0.54)
+    assert menu.possession.tilt_deg == pytest.approx(16)
     assert [o.target for o in menu.objects if o.collection] == [other.name]
     assert not any(o.verb == "recover" for o in menu.offers)
     with pytest.raises(ValueError, match="counter"):
@@ -1161,7 +1183,8 @@ def test_dropped_tin_requires_observed_separation_before_other_work(event: str) 
         if i == 21:
             assert not kitchen.unloaded
     ctx = kitchen.context(1.04, EDGE.root, QUAT, None)
-    assert ctx.current and ctx.current.state == "cancelled" and not run.running
+    assert ctx.current and ctx.current.state == "succeeded" and not run.running
+    assert ctx.possession and ctx.possession.pickup == ctx.current
     if event != "floor":
         assert all(o.reason for o in ctx.offers)
         if event == "footpath":
@@ -1170,7 +1193,7 @@ def test_dropped_tin_requires_observed_separation_before_other_work(event: str) 
             assert not kitchen.unloaded
         return
     assert kitchen.unloaded and ctx.state == "ready" and ctx.revision != interrupted
-    assert "dropped" in ctx.current.detail
+    assert "dropped" in ctx.possession.detail and ctx.possession.state == "lost"
     assert [o.target for o in ctx.objects if o.collection] == [LEFT.name]
     assert not any(o.verb == "recover" for o in ctx.offers)
     with pytest.raises(ValueError, match="floor"):
@@ -1381,3 +1404,166 @@ def test_carried_tin_needs_sustained_support_on_the_new_surface(tin: Tin) -> Non
         if i < 13:
             assert transfer.phase == "place" and transfer.openings[tin.hand] < 1.0
     assert run.running and transfer.phase == "release"
+
+
+def _at(
+    tin: Tin,
+    when: float,
+    point: tuple[float, float, float],
+    *,
+    sideways: bool = False,
+    other: tuple[float, float, float] | None = None,
+) -> KitchenObject:
+    message = tin_sample(tin, 100 + when, tilt=90 if sideways else 0)
+    snapshot = message.snapshot
+    snapshot = snapshot.model_copy(
+        update={
+            "pose": (*point, *snapshot.pose[3:]),
+            "contacts": tuple(c.model_copy(update={"point": point}) for c in snapshot.contacts),
+        }
+    )
+    nearby = message.neighbors
+    if other is not None:
+        assert nearby
+        nearby = (nearby[0].model_copy(update={"position": other}),)
+    return message.model_copy(update={"snapshot": snapshot, "neighbors": nearby})
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize("left", [False, True])
+@pytest.mark.parametrize("counter", [False, True])
+@pytest.mark.parametrize("sideways", [False, True])
+def test_same_pick_uses_pose_for_hand_and_stance(
+    tin: Tin, left: bool, counter: bool, sideways: bool
+) -> None:
+    other = LEFT if tin is RIGHT else RIGHT
+    kitchen = KitchenActions(None, MODEL_DIR)
+    root = np.array([-1.02, 1.86 if counter else 0.75, 0.77])
+    heading = np.pi / 2 if counter else -np.pi / 2
+    rotation = Rotation.from_euler("z", heading)
+    quat = rotation.as_quat(scalar_first=True)
+    target = root + rotation.apply([0.544, 0.09 if left else -0.09, 0])
+    target[2] = (0.9125 if counter else 0.72) + (0.0341 if sideways else 0.0566)
+    point = (target[0], target[1], target[2])
+    neighbor = (-1.63, 0.18, 0.7766)
+    for n in range(26):
+        t = 0.02 * n
+        kitchen.observe_frame(
+            KitchenFrame(
+                objects=(
+                    _at(tin, t, point, sideways=sideways, other=neighbor),
+                    _at(other, t, neighbor, other=point),
+                )
+            ),
+            t,
+            100 + t,
+            root,
+        )
+    menu = kitchen.context(0.5, root, quat, None)
+    action = Action(verb="pick", target=tin.name)
+    if sideways and counter and left:
+        # The high counter has clearance for the right wrist only.
+        offer = next(o for o in menu.offers if o.verb == "pick" and o.target == tin.name)
+        assert offer.reason and offer.via == Action(verb="approach", target=tin.name)
+        line_up = menu.resolve(offer.via, menu.revision)
+        assert line_up.footprint and line_up.position
+        root[:2] = line_up.position[:2]
+        menu = kitchen.context(0.5, root, quat, None)
+        left = False
+    choice = menu.resolve(action, menu.revision)
+    assert choice.method and ("Left" if left else "Right") in choice.method
+    assert ("sideways" if sideways else "upright") in choice.method
+    assert choice.position == pytest.approx(point)
+    assert not kitchen.tins.execution
+    program = kitchen.prepare(action, _neutral(), _neutral(), _neutral(), 0.5, 0.25, 1)
+    assert isinstance(program, TinTransfer)
+    assert program.tin.name == tin.name and program.tin.hand == int(not left)
+    assert program.pickup == pytest.approx(point)
+    np.testing.assert_allclose(program.grasp.station.root, root)
+    kitchen.start(action, ProgramExecution(program, "map", 0.5, kitchen.tins.digest))
+    assert kitchen.tins.selected == program.tin
+    assert kitchen.tins.fresh(0.5).observation.object_position == point
+
+
+def test_recheck_binding_after_swap_and_detect_clutter_before_entry() -> None:
+    area = ready()
+    action = Action(verb="pick", target=RIGHT.name)
+    before = area.context(0.5, EDGE.root, QUAT, None)
+    assert "Right" in str(before.resolve(action, before.revision).method)
+    right, left = (RIGHT.x, 0.17, 0.777), (LEFT.x, 0.17, 0.777)
+    area.observe(_at(RIGHT, 0.52, left, other=right), 0.52, 100.52)
+    area.observe(_at(LEFT, 0.52, right, other=left), 0.52, 100.52)
+    after = area.context(0.52, EDGE.root, QUAT, None)
+    with pytest.raises(ValueError, match="expired"):
+        after.resolve(action, before.revision)
+    assert "Left" in str(after.resolve(action, after.revision).method)
+    area.observe(_at(RIGHT, 0.54, left, other=(LEFT.x, 0.28, 0.85)), 0.54, 100.54)
+    blocked = area.context(0.54, EDGE.root, QUAT, None)
+    with pytest.raises(ValueError, match="blocked"):
+        blocked.resolve(action, blocked.revision)
+    assert area.execution is None
+
+
+@pytest.mark.parametrize(
+    ("pinched", "load", "reason"),
+    [
+        (False, 0, "Opposing grip"),
+        (True, 1.5, "surface contact"),
+    ],
+)
+def test_loss_freezes_first_capture_and_blocks_place(
+    pinched: bool, load: float, reason: str
+) -> None:
+    area = ready()
+    execution, program = _hold(area, RIGHT)
+    program.carried = True
+    receipt = area.current
+    area.commanded_finger_m = 0.0095
+    area.measured_finger_m = 0.0102
+    area.observe(
+        tin_sample(RIGHT, 100.54, hand="right", pinch=pinched, support=load, lift=0.052),
+        0.54,
+        100.54,
+    )
+    area.observe(
+        tin_sample(RIGHT, 100.56, hand="right", pinch=True, support=0, lift=0.052), 0.56, 100.56
+    )
+    with pytest.raises(ValueError, match=reason) as info:
+        area.fresh(0.56)
+    execution.cancel(str(info.value), 0.56)
+    area.refresh()
+    menu = area.context(0.56, EDGE.root, QUAT, None)
+    assert receipt and menu.current == receipt and receipt.state == "succeeded"
+    evidence = menu.possession
+    assert evidence and evidence.state == "unconfirmed"
+    assert evidence.observed_at == pytest.approx(0.54)
+    assert evidence.support_n == load
+    assert evidence.grip_n == (4.2 if pinched else 0)
+    assert evidence.measured_finger_m == 0.0102 and evidence.commanded_finger_m == 0.0095
+    assert all(o.reason for o in menu.offers if o.verb == "place")
+    with pytest.raises(ValueError, match=reason):
+        menu.resolve(
+            Action(verb="place", target=RIGHT.destinations["original_spot"]), menu.revision
+        )
+
+
+def test_upright_drop_on_table_releases_only_after_sustained_separation() -> None:
+    area = ready()
+    run, _ = _hold(area, RIGHT)
+    receipt = area.current
+    run.cancel("Grasp interrupted. Opposing grip 0.0 N below 3 N", 0.53)
+    area.refresh()
+    for i in range(51):
+        t = 0.54 + 0.02 * i
+        # The first half-second is supported, but still inside the fingers.
+        area.observe(
+            tin_sample(RIGHT, 100 + t, hand="right" if i < 25 else "", pinch=i < 25), t, 100 + t
+        )
+        area.observe(tin_sample(LEFT, 100 + t), t, 100 + t)
+        if i < 47:
+            assert area.state == "interrupted"
+    menu = area.context(1.54, EDGE.root, QUAT, None)
+    assert menu.current == receipt and menu.possession and menu.possession.state == "lost"
+    assert menu.resolve(Action(verb="pick", target=RIGHT.name), menu.revision)
+    assert menu.resolve(Action(verb="pick", target=LEFT.name), menu.revision)
+    assert not run.running
