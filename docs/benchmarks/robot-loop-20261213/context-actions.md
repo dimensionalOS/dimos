@@ -1,11 +1,15 @@
 # Contextual actions in Spatial Desktop
 
-December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `54f45864fa`, Spatial Desktop `pim/feat/contextual-actions` at
-`7c6bdc2`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
+Updated December 14, 2026. **Simulation prototype.** DimOS
+`pim/feat/g1-tote-learning-loop` and Spatial Desktop
+`pim/feat/contextual-actions` at `b8267b0`. The December 13 results
+used DimOS `54f45864fa` and Spatial Desktop `7c6bdc2` unless noted. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
+
+Start with [Clear the table](#clear-the-table) for two trips across the
+aisle, or [drive with a single tin](#driving-after-a-single-pickup).
 
 ## Walking with a tote and switching objects
 
@@ -263,7 +267,7 @@ GlobalMocap. The blueprint name still contains SONIC. Recording is off.
    Choose **Pick**, then **Place → Outward**. Tap Pick to inspect the hand
    used for each item. Name the routine **Spread tins** and save. Another
    way to build the same loop is to select a tin and its placement in
-   the room and choose **Repeat for each**.
+   the room and choose **Repeat for each**. Check the selection before saving.
 3. Open **Saved → Review**. At the default spawn the pairs should be
    Tin 1 with Right spot and Tin 2 with Left spot. Arm in Control and
    choose **Run once**. Keep the tab visible and Control open.
@@ -273,6 +277,37 @@ GlobalMocap. The blueprint name still contains SONIC. Recording is off.
 4. On completion, both tins should be outside the starting strip. The
    group now has zero matches. The saved definition remains under
    **Other routines** until the group is available again.
+
+### Clear the table
+
+Start from the same **tin_approach** spawn. The simulation currently
+exposes two tins on the table. The other props are outside this routine.
+An empty group means that no measured tin matches the selection.
+
+1. Open **Control → Routines → Build** with drive disarmed. Select
+   **For each · Tins on table**. This selection uses measured support at
+   the table. **Tins in strip** only covers the narrow starting strip.
+2. Select **Pick**, then **Place** and the kitchen counter. The provider
+   adds the approach and the loaded crossing. Check that the editor shows
+   **Approach → Pick → Navigate → Place**. The first step also covers
+   coming back from the counter for the next tin.
+3. Save as **Clear table**. From **Saved**, review both groups of four
+   steps. Expand **How the robot will do it** to inspect the hands and
+   the route. If a member is blocked or changes, review the current
+   objects again. An agent must confirm the same resolved list.
+4. Arm in **Control**, choose **Run once**, and keep Control open.
+   After each crossing, the controller checks the actual counter patch
+   and waits for the load to settle before starting placement. An
+   interruption can leave an object in hand. Check the current grip and
+   available actions before taking over.
+5. Check that both tins are supported on the counter, the fingers are
+   clear and the saved routine has no remaining matches. To verify both
+   the approach and return in the stepped simulator, run the
+   [kitchen evaluation](/docs/usage/g1-tracker-evaluation.md).
+
+This is a reviewed route through the open aisle in the kitchen. Keep
+the path clear. A tin on its side, a blocked patch or an obstacle may
+prevent a crossing. There is no general obstacle planner here.
 
 ### Driving after a single pickup
 
@@ -297,8 +332,8 @@ across a drive and its expiry. Movement is limited to 0.14 m/s and
 0.20 rad/s under load, with a slower initial rise. Input during closing,
 lifting or landing needs a fresh press after the action. Stop, emergency
 stop and deliberate gripper takeover still interrupt. This uses simulator
-object poses and contacts. It provides no general obstacle avoidance,
-autonomous navigation or physical robot support.
+object poses and contacts. Driving here uses manual steering. The saved routine has its own
+reviewed crossing. Neither path supports physical robot operation.
 
 In run `20261213-171023-8ffc` the installed wheel at `ae94d6f0f9` ran with
 Spatial Desktop `725c9e7`. A Node client used Desktop's existing WebRTC
