@@ -21,9 +21,9 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
-from dimos.robot.unitree.g1.manipulation import ProgramExecution
+from dimos.robot.unitree.g1.manipulation import ObjectObservation, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
-from dimos.robot.unitree.g1.tin_program import AWAY, EDGE, LEFT, RIGHT, Tin
+from dimos.robot.unitree.g1.tin_program import AWAY, EDGE, LEFT, RIGHT, Tin, TinTransfer
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,
@@ -43,12 +43,14 @@ def tin_sample(
     shift: float = 0.0,
     hand: str = "",
     support: float = 1.86,
+    lift: float = 0.0,
+    pinch: bool = False,
     tilt: float = 0.0,
     clutter: bool = False,
 ) -> KitchenObject:
     path = "/apartment/" + tin.name
     x = tin.x + tin.direction * shift
-    point = (x, 0.17, 0.777)
+    point = (x, 0.17, 0.777 + lift)
     contacts = [
         ContactForce(
             body_a="world", body_b=path, point=point, normal_on_b=(0, 0, 1), normal_force_n=support
@@ -64,6 +66,16 @@ def tin_sample(
                 normal_force_n=4.2,
             )
         )
+        if pinch:
+            contacts.append(
+                ContactForce(
+                    body_a=path,
+                    body_b=f"main/{hand}_hand/finger_2",
+                    point=point,
+                    normal_on_b=(-1, 0, 0),
+                    normal_force_n=4.5,
+                )
+            )
     other = LEFT if tin is RIGHT else RIGHT
     neighbors = [NearbyBody(name=other.name, position=(other.x, 0.17, 0.777), radius_m=0.074)]
     if clutter:
@@ -104,6 +116,7 @@ def _start(area: TinActions) -> ProgramExecution:
     context = area.context(0.50, EDGE.root, QUAT, None)
     context.resolve(RIGHT_ACTION, context.revision)
     program = area.prepare(RIGHT_ACTION, _neutral(), _neutral(), 0.50, 0.25, 1.0)
+    assert program is not None
     run = ProgramExecution(program, "map", 0.5, area.digest)
     area.start(RIGHT_ACTION, run)
     return run
@@ -359,6 +372,7 @@ def test_wait_out_the_final_step_before_testing_tin_reach(
     start.positions[:] = AWAY.root
     start.orientations[:] = QUAT
     program = area.prepare(request, start, _neutral(), 0.50, 0.25, 1.0)
+    assert program is not None
     run = ProgramExecution(program, "map", 0.50, area.digest)
     area.start(request, run)
     assert len(program.stages) == 1
@@ -383,3 +397,225 @@ def test_wait_out_the_final_step_before_testing_tin_reach(
     assert area.current.state == expected
     if expected == "failed":
         assert "1.1 mm too far" in area.current.detail
+
+
+def _lift(area: TinActions, tin: Tin) -> tuple[ProgramExecution, TinTransfer]:
+    action = Action(verb="pick", target=tin.name)
+    context = area.context(0.5, EDGE.root, QUAT, None)
+    offer = context.resolve(action, context.revision)
+    assert offer.produces == tin.held
+    program = area.prepare(action, _neutral(), _neutral(), 0.5, 0.25, 1)
+    assert isinstance(program, TinTransfer)
+    run = ProgramExecution(program, "map", 0.5, area.digest)
+    area.start(action, run)
+    return run, program
+
+
+def _phase(program: TinTransfer, name: str) -> None:
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == name)
+    program.reference_end = 0
+
+
+def _hold(area: TinActions, tin: Tin) -> tuple[ProgramExecution, TinTransfer]:
+    run, program = _lift(area, tin)
+    _phase(program, "lift")
+    for item in (RIGHT, LEFT):
+        observed = (
+            tin_sample(
+                item,
+                100.52,
+                lift=0.052,
+                hand="right" if tin.hand else "left",
+                support=0,
+                pinch=True,
+            )
+            if item is tin
+            else tin_sample(item, 100.52)
+        )
+        area.observe(observed, 0.52, 100.52)
+    run.observation = area.fresh(0.52).observation
+    assert run.advance(0.52, _neutral()) is None
+    area.refresh()
+    assert area.current and area.current.state == "succeeded"
+    assert program.waiting and run.running and area.state == tin.held
+    return run, program
+
+
+@pytest.mark.parametrize(("tin", "lean"), [(RIGHT, 0.546), (LEFT, 0.611)])
+@pytest.mark.parametrize("spot", ["home", "out"])
+def test_resume_single_hand_after_measured_lean(tin: Tin, lean: float, spot: str) -> None:
+    area = ready()
+    run, program = _hold(area, tin)
+    assert program.openings[1 - tin.hand] == 1
+    assert 0.65 < program.openings[tin.hand] < 0.68
+    root = np.array([-1.31, lean, 0.77])
+    menu = area.context(0.52, root, QUAT, None)
+    assert {(o.verb, o.target) for o in menu.offers if not o.reason} == {
+        ("place", f"{tin.name}_out"),
+        ("place", f"{tin.name}_home"),
+    }
+    assert all(
+        o.reason for o in area.context(0.52, np.array([-1.31, 0.25, 0.77]), QUAT, None).offers
+    )
+    with pytest.raises(ValueError, match="different tin"):
+        program.choose("wrong_home")
+    action = Action(verb="place", target=f"{tin.name}_{spot}")
+    menu.resolve(action, menu.revision)
+    assert area.prepare(action, _neutral(), _neutral(), 0.52, 0.25, 1) is None
+    area.start(action, run)
+    assert run.advance(0.54, _neutral()) and program.phase == "move"
+    assert area.execution is run and area.selected is tin
+    assert not program.waiting and program.openings[1 - tin.hand] == 1
+
+
+@pytest.mark.parametrize("event", ["stop", "slip", "obstruction", "expired", "missing"])
+def test_a_successful_pick_can_still_lose_its_hold(event: str) -> None:
+    area = ready()
+    run, program = _hold(area, RIGHT)
+    if event == "stop":
+        run.cancel("Stopped while choosing", 0.54)
+    elif event == "obstruction":
+        area.observe(
+            tin_sample(
+                RIGHT, 100.54, hand="right", pinch=True, support=0, lift=0.052, clutter=True
+            ),
+            0.54,
+            100.54,
+        )
+        with pytest.raises(ValueError, match="mug"):
+            area.fresh(0.54)
+        return
+    else:
+        if event == "slip":
+            run.observation = ObjectObservation(0.54, (-1.39, 0.17, 0.827), (0, 0), 0, 0.05)
+        elif event == "missing":
+            run.observation = None
+        run.advance(0.64 if event == "expired" else 0.54, _neutral())
+    area.refresh()
+    assert area.state == "interrupted" and not run.running
+    assert area.current and area.current.state == "cancelled"
+    assert program.openings[1] < 1
+    assert all(o.reason for o in area.context(0.54, EDGE.root, QUAT, None).offers)
+
+
+@pytest.mark.parametrize("one_finger", [True, False])
+def test_one_finger_or_table_contact_is_not_a_lift(one_finger: bool) -> None:
+    area = ready()
+    run, program = _lift(area, LEFT)
+    _phase(program, "lift")
+    run.observation = ObjectObservation(
+        0.52, (-1.21, 0.17, 0.777), (0 if one_finger else 4.2, 0), 1.86, 0
+    )
+    run.advance(0.52, _neutral())
+    area.refresh()
+    assert area.state == "interrupted" and run.reason
+    assert ("Opposing" if one_finger else "lift") in run.reason
+
+
+@pytest.mark.parametrize("failure", ["hover", "gap", "bump", "miss", "ok"])
+def test_tin_requires_continuous_support_before_opening(failure: str) -> None:
+    area = ready()
+    _, program = _hold(area, RIGHT)
+    program.choose("tin_1_out")
+    _phase(program, "place")
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    program.reference_end = 0.34
+    assert program.destination is not None
+    origin = program.destination.copy()
+    if failure == "miss":
+        origin[1] += 0.04
+    for tick in range(12):
+        if failure == "gap" and tick in (6, 7, 8):
+            continue
+        t = 0.54 + tick * 0.02
+        supported = failure != "hover" and not (failure == "bump" and tick == 9)
+        reading = ObjectObservation(
+            t,
+            tuple(origin),
+            (0, 10),
+            1 if supported else 0,
+            0.0006 if supported else 0.004,
+            robot_force=20,
+        )
+        if failure == "miss" and tick == 11:
+            with pytest.raises(ValueError, match="missed"):
+                program.step(t, wrists, settled=True, observation=reading)
+            return
+        update = program.step(t, wrists, settled=True, observation=reading)
+    if failure == "ok":
+        assert program.phase == "release" and program.openings == (1, 1)
+    else:
+        assert program.phase == "place" and program.openings[1] < 1
+        if failure == "hover":
+            assert update and update.correction
+
+
+@pytest.mark.parametrize("event", ["supported", "suspended", "gap", "wrong_hand"])
+def test_interrupted_pinches_must_be_supported_before_reset(event: str) -> None:
+    area = ready()
+    run, _ = _hold(area, RIGHT)
+    run.cancel("Stopped while choosing", 0.53)
+    area.refresh()
+    for i in range(26):
+        if event == "gap" and i in (18, 19, 20):
+            continue
+        t = 0.54 + i * 0.02
+        hand = "left" if event == "wrong_hand" else "right"
+        area.observe(
+            tin_sample(
+                RIGHT,
+                100 + t,
+                hand=hand,
+                pinch=True,
+                support=0 if event == "suspended" else 1.8,
+                lift=0.05 if event == "suspended" else 0,
+            ),
+            t,
+            100 + t,
+        )
+        area.observe(tin_sample(LEFT, 100 + t), t, 100 + t)
+    menu = area.context(1.04, EDGE.root, QUAT, None)
+    recovery = Action(verb="recover", target="tins")
+    if event != "supported":
+        assert all(o.reason for o in menu.offers)
+        with pytest.raises(ValueError, match="support"):
+            menu.resolve(recovery, menu.revision)
+        return
+    assert menu.resolve(recovery, menu.revision).label == "Release and reset"
+    start = _neutral()
+    start.positions[:] = EDGE.root
+    start.orientations[:] = QUAT
+    recovery_program = area.prepare(recovery, start, _neutral(), 1.04, 0.25, 1)
+    assert recovery_program is not None
+    stage = recovery_program.stages[0]
+    assert stage.name == "release" and stage.opening == 1
+    np.testing.assert_array_equal(stage.target.positions, start.positions[[4, 5, 1]])
+    reset = ProgramExecution(recovery_program, "map", 1.04, area.digest)
+    area.start(recovery, reset)
+    area.observe(tin_sample(RIGHT, 101.06, hand="right", pinch=True, support=0), 1.06, 101.06)
+    with pytest.raises(ValueError, match="Support changed"):
+        area.fresh(1.06)
+
+
+def test_open_single_pad_can_be_centred_once_only() -> None:
+    area = ready()
+    _, program = _hold(area, LEFT)
+    program.choose("tin_2_out")
+    _phase(program, "release")
+    assert program.destination is not None
+    observation = ObjectObservation(
+        1, tuple(program.destination), (0, 0), 1.8, 0.0006, robot_force=1.5
+    )
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    wrists.positions[LEFT.hand] = program.destination - np.array([0.158, 0.012, -0.020])
+    correction = program.step(1, wrists, settled=True, observation=observation)
+    assert correction and correction.correction
+    assert program.openings == (1, 1)
+    assert program.phase == "release"
+    observation = ObjectObservation(
+        2.4, tuple(program.destination), (0, 0), 1.8, 0.0006, robot_force=1.5
+    )
+    with pytest.raises(ValueError, match="touching"):
+        program.step(2.4, wrists, settled=True, observation=observation)

@@ -21,7 +21,7 @@ from typing import Literal
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.control.holosoma.policy import KeypointPoses
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, Measurement, Station
 from dimos.robot.unitree.g1.manipulation import (
     ObjectObservation,
@@ -36,6 +36,8 @@ DIAMETER = 0.067
 HEIGHT = 0.112
 MIN_SLIDE = 0.055
 PAD = (0.163, 0.0, 0.0)
+PINCH = (0.158, 0.0, 0.0)
+PLACEMENT_TOLERANCE = 0.025
 # At rest the tracker stops 2–5 cm short of the torso reference. Centre
 # the achieved stance in the measured wrist-entry band (0.698–0.753 m).
 APPROACH = replace(EDGE, root=EDGE.root - [0.0, 0.012, 0.0])
@@ -63,9 +65,14 @@ class Tin:
         return -0.015 <= self.direction * (x - self.x) < MIN_SLIDE and abs(y - 0.17) <= 0.019
 
     def blocked(self, measurement: Measurement) -> str | None:
-        x, y, _ = measurement.observation.object_position
         if not self.in_strip(measurement):
             return "Outside the starting strip. Choose another tin"
+        return self.sweep_reason(measurement, measurement.observation.object_position)
+
+    def sweep_reason(
+        self, measurement: Measurement, start: tuple[float, float, float]
+    ) -> str | None:
+        x, y, _ = start
         if measurement.neighbors is None:
             return "Waiting for all movable objects"
         # Include the entry gap between the tins, the slide, and the low part
@@ -82,31 +89,96 @@ class Tin:
                 return f"Path blocked by {other.name.replace('_', ' ')}"
         return None
 
-    def slide(self, neutral: KeypointPoses, position: tuple[float, float, float]) -> PoseProgram:
-        # Fixed table frame for both choices. Reusing the measured leaning
-        # posture after the first push accumulates centimetres of hand drift.
+    def _entry(self, neutral: KeypointPoses) -> tuple[KeypointPoses, KeypointPoses]:
+        # Return to a fixed table frame on each stroke. Starting the next
+        # reach from the leaning posture accumulates centimetres of drift.
         rotation = Rotation.from_euler("z", EDGE.heading)
         indices = [4, 5, 1]
         poses = rotation.apply(neutral.positions[indices]) + EDGE.root + [0.0, 0.02, 0.0]
         quats = (
             rotation * Rotation.from_quat(neutral.orientations[indices], scalar_first=True)
         ).as_quat(scalar_first=True)
-        rest = KeypointPoses(poses.copy(), quats.copy())
-        # The measured stance settles closer to the table than the torso
-        # target after leaning over it. Withdraw before the next selection.
-        rest.positions[:, 1] += 0.02
-        stages: list[PoseStage] = []
+        rest = KeypointPoses(poses + np.array([0.0, 0.02, 0.0]), quats.copy())
+        other = 1 - self.hand
+        poses[other, 2] = 0.94
+        poses[other, 1] += 0.019
+        poses[self.hand, 2] = 1.06
+        poses[self.hand, 1] += 0.006
+        return KeypointPoses(poses, quats), rest
+
+    @property
+    def held(self) -> str:
+        return f"holding_{self.name}"
+
+    def placements(self, position: tuple[float, float, float]) -> dict[str, FloatArray]:
+        side = np.asarray(position) + np.array([self.direction * 0.080, 0, 0])
+        return {f"{self.name}_out": side, f"{self.name}_home": np.asarray(position)}
+
+    def pickup_reason(self, measurement: Measurement) -> str | None:
+        x, y, _ = measurement.observation.object_position
+        if abs(x - self.x) > 0.012 or abs(y - 0.17) > 0.012:
+            return "Outside the measured pinch area"
+        return self.blocked(measurement)
+
+    def transfer(
+        self, neutral: KeypointPoses, position: tuple[float, float, float]
+    ) -> "TinTransfer":
+        """Plan in the same measured table frame as the slide."""
+        raised, rest = self._entry(neutral)
+        poses, quats = raised.positions.copy(), raised.orientations.copy()
+        hand, other = self.hand, 1 - self.hand
+        stages = [PoseStage("raise", raised, 3.0, 1)]
+
+        def add(phase: str, duration: float, opened: bool) -> None:
+            stages.append(
+                PoseStage(phase, KeypointPoses(poses.copy(), quats.copy()), duration, float(opened))
+            )
+
+        # The fingertips span 91 mm open around the 67 mm can. Approach
+        # along the top with the lateral finger axis across the cylinder.
+        # These are measured reference offsets for the asymmetric tracker
+        # response of each arm. The physical alignment is checked below.
+        wrist = Rotation.from_euler("ZY", [-90, 54], degrees=True)
+        offset = (0.0, 0.009, 0.072) if hand else (-0.017, -0.040, 0.015)
+        poses[hand] = np.asarray(position) + offset - wrist.apply(PINCH)
+        quats[hand] = wrist.as_quat(scalar_first=True)
+        poses[other, 1] -= 0.10
+        poses[2, 1] -= 0.19
+        quats[2] = Rotation.from_euler("ZY", [-90, 10], degrees=True).as_quat(scalar_first=True)
+        poses[hand, 2] += 0.119
+        add("reach", 4.0, True)
+        poses[hand, 2] -= 0.119
+        if not hand:
+            poses[hand, 0] += 0.011
+        add("lower", 2.4, True)
+        add("close", 1.8, False)
+        # Counter pitch of the left hand under load. Rotate about the
+        # contact rather than swinging the arm about the wrist.
+        loaded = wrist if hand else Rotation.from_euler("x", -4, degrees=True) * wrist
+        pivot = 0.8 * (wrist.apply(PINCH) - loaded.apply(PINCH))
+        poses[hand] += pivot + np.array([0.0, 0.0, 0.089])
+        quats[hand] = loaded.as_quat(scalar_first=True)
+        add("lift", 2.2, False)
+        # The operator chooses the horizontal motion after verifying lift.
+        add("move", 2.2, False)
+        poses[hand] -= pivot + np.array([0.0, 0.0, 0.089])
+        quats[hand] = wrist.as_quat(scalar_first=True)
+        add("place", 2.4, False)
+        add("release", 1.5, True)
+        poses[hand, 2] += 0.127
+        add("retract", 2.7, True)
+        stages.extend((PoseStage("return", raised, 3.8, 1), PoseStage("align", rest, 3.0, 1)))
+        return TinTransfer(tuple(stages), self, position)
+
+    def slide(self, neutral: KeypointPoses, position: tuple[float, float, float]) -> PoseProgram:
+        raised, rest = self._entry(neutral)
+        poses, quats = raised.positions.copy(), raised.orientations.copy()
+        hand, other = self.hand, 1 - self.hand
+        stages = [PoseStage("raise", raised, 3.0, 0)]
 
         def add(name: str, duration: float) -> None:
             stages.append(PoseStage(name, KeypointPoses(poses.copy(), quats.copy()), duration, 0))
 
-        hand = self.hand
-        other = 1 - hand
-        poses[other, 2] = 0.94
-        poses[other, 1] += 0.019
-        poses[hand, 2] = 1.06
-        poses[hand, 1] += 0.006
-        add("raise", 3.0)
         # Target a closed Dex pad 16.3 cm forward of the wrist link. Bias
         # entry toward the chosen tin to clear its neighbour. Push below its
         # centre of mass to avoid pitching it over.
@@ -133,6 +205,216 @@ class Tin:
         stages.append(PoseStage("return", stages[0].target, 3.8, 0))
         stages.append(PoseStage("align", rest, 3.0, 1))
         return _Slide(tuple(stages), hand)
+
+
+class TinTransfer(PoseProgram):
+    """Continue a verified single-handed hold into one of two set-downs."""
+
+    def __init__(
+        self, stages: tuple[PoseStage, ...], tin: Tin, position: tuple[float, float, float]
+    ) -> None:
+        super().__init__(stages, settle_seconds=0.42)
+        self.tin = tin
+        self.pickup = position
+        self.destination: FloatArray | None = None
+        self._bias = np.zeros(3)
+        self._support_since: float | None = None
+        self._held_since: float | None = None
+        self._lowering = 0.0
+        self._centered = False
+        self._last_capture: float | None = None
+
+    @property
+    def opening(self) -> float:
+        # Simulated Dex1 joint travel at the 67 mm cylinder is +10.2 mm.
+        # A near-contact reference limits stored travel at the driver's
+        # velocity limit. A full-close command takes over a second to undo.
+        return 1.0 if super().opening else 0.668
+
+    @property
+    def openings(self) -> tuple[float, float]:
+        return (1.0, self.opening) if self.tin.hand else (self.opening, 1.0)
+
+    def choose(self, target: str) -> None:
+        if not self.waiting or self.phase != "lift" or self.destination is not None:
+            raise ValueError("No verified tin grasp to resume")
+        goal = self.tin.placements(self.pickup).get(target)
+        if goal is None:
+            raise ValueError("Destination belongs to a different tin")
+        self.destination = goal.copy()
+        self.waiting = False
+
+    def _align(self, wrists: KeypointPoses) -> None:
+        hand = self.tin.hand
+        rotation = Rotation.from_quat(wrists.orientations[hand], scalar_first=True)
+        pad = wrists.positions[hand] + rotation.apply(PINCH)
+        x, y, z = pad - self.pickup
+        if not 0.090 <= z <= 0.16 or abs(x) > 0.055 or abs(y) > 0.050:
+            raise ValueError("Wrist outside the measured pinch approach. Line up again")
+        # A long left reach can put the palm too far across the rim.
+        # Correct only before entry. Carry the offset through the grasp.
+        if not hand and y < -0.018:
+            self._bias[:] = (0.002, min(0.037, -0.9 * (y + 0.008)), 0.010)
+        if hand and y < -0.020:
+            self._bias[1] = min(0.026, -(y + 0.011) * 0.8)
+        error = (-0.013 if hand else 0.028) - x
+        if abs(error) > 0.005:
+            self._bias[0] += np.clip(error * (0.70 if hand else 0.25), -0.015, 0.015)
+
+    def _target(self) -> KeypointPoses:
+        base = self.stages[self.index].target
+        if self.phase not in ("lower", "close", "lift", "move", "place", "release", "retract"):
+            return base
+        hand = self.tin.hand
+        pos = base.positions.copy()
+        pos[hand] += self._bias
+        if self.destination is not None and self.phase in ("move", "place", "release", "retract"):
+            outward = self.destination[0] != self.pickup[0]
+            if outward:
+                # The achieved displacement is smaller than the wrist
+                # reference. Share the reach with the shoulders.
+                shift = self.tin.direction * 0.085
+                pos[hand, 0] += shift
+                pos[[1 - hand, 2], 0] += shift * 0.38
+            if self.phase != "move":
+                depth = (0.006 if outward else 0.004) if hand else (0.0 if outward else 0.001)
+                pos[hand, 2] -= depth + self._lowering
+        return KeypointPoses(pos, base.orientations)
+
+    def _monitor(self, now: float, reading: ObjectObservation) -> None:
+        if not 0 <= now - reading.time <= MAX_AGE:
+            raise ValueError("Tin measurements have expired")
+        if self._last_capture is not None:
+            gap = reading.time - self._last_capture
+            if gap < -1e-6:
+                raise ValueError("Tin observation clock moved backwards")
+            if gap > 0.04 + 1e-6:
+                self._held_since = self._support_since = None
+        self._last_capture = reading.time
+        pinched = reading.finger_forces[self.tin.hand] >= 3.0
+        if self.phase in ("lift", "move") or (
+            self.phase == "place" and reading.support_force < 0.4
+        ):
+            if not pinched:
+                raise ValueError("Opposing tin contacts lost. Holding the last pose")
+        if self.phase == "move" and (reading.support_force > 0.4 or reading.clearance < 0.018):
+            raise ValueError("Tin lost clearance during transport")
+        if self.waiting and (reading.support_force > 0.4 or reading.clearance < 0.018):
+            raise ValueError("Tin lost clearance during the hold")
+        self._held_since = (
+            (self._held_since if self._held_since is not None else reading.time)
+            if pinched
+            else None
+        )
+        supported = (
+            self.phase == "place"
+            and reading.support_force >= 0.4
+            and abs(reading.clearance) <= 0.003
+        )
+        self._support_since = (
+            (self._support_since if self._support_since is not None else reading.time)
+            if supported
+            else None
+        )
+
+    def step(
+        self,
+        now: float,
+        observed_wrists: KeypointPoses,
+        *,
+        settled: bool,
+        observation: ObjectObservation | None = None,
+    ) -> ReferenceUpdate | None:
+        self._check_tick(now, observed_wrists)
+        if observation is None:
+            raise ValueError("Missing selected tin observation")
+        self._monitor(now, observation)
+        if (
+            self.done
+            or self.waiting
+            or (self.index >= 0 and now < self.reference_end + self.settle_seconds)
+        ):
+            return None
+        if self.phase == "reach":
+            self._align(observed_wrists)
+        elif self.phase == "lower":
+            hand = self.tin.hand
+            rot = Rotation.from_quat(observed_wrists.orientations[hand], scalar_first=True)
+            delta = np.asarray(observation.object_position) - observed_wrists.positions[hand]
+            x, side, _ = rot.inv().apply(delta)
+            if abs(side) > 0.011 or not 0.170 <= x <= 0.198:
+                raise ValueError(
+                    f"Pinch off centre by {side * 1000:.0f} mm at {x * 1000:.0f} mm reach"
+                )
+        elif self.phase == "close":
+            if self._held_since is None or observation.time - self._held_since < 0.15:
+                raise ValueError("No sustained opposing pinch. Keep the tin supported")
+        elif self.phase == "lift" and self.destination is None:
+            if observation.clearance < 0.025 or observation.support_force > 0.4:
+                raise ValueError("Pinch did not lift the tin 25 mm clear of the table")
+            self.waiting = True
+            return None
+        elif self.phase == "move":
+            # Use achieved lift before descending. The loaded arm can
+            # track substantially lower after a deep approach.
+            assert self.destination is not None
+            if self.tin.hand == LEFT.hand and self.destination[0] != self.pickup[0]:
+                self._lowering = -float(np.clip(0.078 - observation.clearance, 0, 0.024))
+        elif self.phase == "place":
+            assert self.destination is not None
+            delta = np.asarray(observation.object_position) - self.destination
+            if np.linalg.norm(delta[:2]) > PLACEMENT_TOLERANCE:
+                raise ValueError("Tin missed the selected spot. Holding the grasp")
+            if self._support_since is None or observation.time - self._support_since < 0.12:
+                # Close a residual gap progressively while maintaining the
+                # pinch. Never open in the air or extend the reach endlessly.
+                if (
+                    observation.support_force < 0.15
+                    and (
+                        0.001 < observation.clearance <= 0.016
+                        or (now > self.reference_end + 0.65 and 0 < observation.clearance <= 0.001)
+                    )
+                    and self._lowering < 0.009
+                ):
+                    self._lowering = min(
+                        0.009, self._lowering + min(0.006, observation.clearance + 0.0015)
+                    )
+                    self.reference_end = now + 0.8
+                    return ReferenceUpdate(self._target(), 0.8, correction=True)
+                if now > self.reference_end + 1.5:
+                    raise ValueError("No sustained table support. Holding the grasp")
+                return None
+        elif self.phase == "release":
+            if observation.robot_force is None or observation.support_force < 1:
+                raise ValueError("Tin has not separated onto the table")
+            if observation.robot_force > 0.2:
+                # The wrist may relax onto one side of the upright cylinder
+                # after opening. Centre the open fingers before withdrawing.
+                hand = self.tin.hand
+                axis = Rotation.from_quat(
+                    observed_wrists.orientations[hand], scalar_first=True
+                ).as_matrix()[:, 1]
+                offset = float(
+                    (np.asarray(observation.object_position) - observed_wrists.positions[hand])
+                    @ axis
+                )
+                if (
+                    self._centered
+                    or observation.finger_forces[hand] > 0.2
+                    or observation.robot_force > 3
+                    or not 0.006 < abs(offset) <= 0.020
+                ):
+                    raise ValueError("Open fingers still touching the tin")
+                self._bias[:2] += axis[:2] * np.clip(offset, -0.012, 0.012)
+                self._centered = True
+                self.reference_end = now + 0.8
+                return ReferenceUpdate(self._target(), 0.8, correction=True)
+        self.index += 1
+        if self.done:
+            return None
+        duration = self.stages[self.index].duration
+        self.reference_end = now + duration
+        return ReferenceUpdate(self._target(), duration)
 
 
 class _Slide(PoseProgram):

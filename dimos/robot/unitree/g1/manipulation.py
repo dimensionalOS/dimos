@@ -116,6 +116,11 @@ class PoseProgram:
     def opening(self) -> float:
         return 1.0 if self.index < 0 or self.done else self.stages[self.index].opening
 
+    @property
+    def openings(self) -> tuple[float, float]:
+        """Normalized left and right targets. Bimanual stages move together."""
+        return (self.opening, self.opening)
+
     def _check_tick(self, now: float, observed_wrists: KeypointPoses) -> None:
         if not np.isfinite(now) or now < self._previous_time:
             raise ValueError("Program clock must be finite and monotonic")
@@ -231,5 +236,6 @@ class ProgramExecution:
             "choice_wait_s": self.choice_seconds,
             "awaiting_choice": self.running and self.program.waiting,
             "opening": self.program.opening,
+            "openings": self.program.openings,
             "physical_success": None,
         }

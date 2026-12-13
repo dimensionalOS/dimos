@@ -978,8 +978,8 @@ class G1HolosomaTask(BaseControlTask):
                 self.stop_motion()
                 self.reason = execution.reason
                 return
-        for gripper in self.grippers:
-            gripper.opening, gripper.command_at = execution.program.opening, now
+        for gripper, opening in zip(self.grippers, execution.program.openings, strict=True):
+            gripper.opening, gripper.command_at = opening, now
             gripper.hold_after_program = True
 
     def on_odometry(self, msg: Odometry, t_now: float) -> None:
