@@ -221,6 +221,7 @@ class TinTransfer(PoseProgram):
         self._support_since: float | None = None
         self._held_since: float | None = None
         self._lowering = 0.0
+        self._adjusted_entry = False
         self._centered = False
         self._last_capture: float | None = None
         # A late step during descent can move the wrist by more than
@@ -298,6 +299,38 @@ class TinTransfer(PoseProgram):
                 pos[hand, 2] += height - self._lowering
         return KeypointPoses(pos, base.orientations)
 
+    def _check_entry(
+        self, now: float, wrists: KeypointPoses, reading: ObjectObservation
+    ) -> ReferenceUpdate | None:
+        hand = self.tin.hand
+        rotation = Rotation.from_quat(wrists.orientations[hand], scalar_first=True)
+        delta = np.asarray(reading.object_position) - wrists.positions[hand]
+        x, side, _ = rotation.inv().apply(delta)
+        if abs(side) > 0.011 or not 0.170 <= x <= 0.198:
+            raise ValueError(f"Pinch off centre by {side * 1000:.0f} mm at {x * 1000:.0f} mm reach")
+
+        # A shallow left grip can tip the tin under load even when the
+        # centre lies between the fingers. Measure depth perpendicular to
+        # the table edge. The right arm's response differs.
+        across, short, _ = rotation.apply(PINCH) - delta
+        if hand != LEFT.hand or short <= 0.018:
+            return None
+        if (
+            self._adjusted_entry
+            or short > 0.029
+            or abs(across) > 0.012
+            or reading.robot_force is None
+            or not 0 <= reading.robot_force < 0.15
+            or not 1.0 <= reading.support_force <= 2.7
+            or abs(reading.clearance) > 0.003
+        ):
+            raise ValueError(f"Left grip {short * 1000:.0f} mm short. Cannot centre before closing")
+        # Keep the feet planted and fingers open for one horizontal trim.
+        # The next settled reading must pass both geometry tests again.
+        self._bias[:2] += (-0.65 * across, 0.008 - short)
+        self._adjusted_entry = True
+        return self._update(now, 0.96, correction=True)
+
     def _monitor(self, now: float, reading: ObjectObservation) -> None:
         if not 0 <= now - reading.time <= MAX_AGE:
             raise ValueError("Tin measurements have expired")
@@ -308,7 +341,10 @@ class TinTransfer(PoseProgram):
             if gap > 0.04 + 1e-6:
                 self._held_since = self._support_since = None
         self._last_capture = reading.time
-        pinched = reading.finger_forces[self.tin.hand] >= 3.0
+        # Require a margin before unloading the table. The interrupted
+        # left pickup decayed from 4.9 to 3.1 N while still supported.
+        minimum = 6.0 if self.phase == "close" else 3.0
+        pinched = reading.finger_forces[self.tin.hand] >= minimum
         if self.phase in ("lift", "move") or (
             self.phase == "place" and reading.support_force < 0.4
         ):
@@ -320,7 +356,7 @@ class TinTransfer(PoseProgram):
             raise ValueError("Tin lost clearance during the hold")
         self._held_since = (
             (self._held_since if self._held_since is not None else reading.time)
-            if pinched
+            if self.phase == "close" and pinched
             else None
         )
         supported = (
@@ -355,17 +391,12 @@ class TinTransfer(PoseProgram):
         if self.phase == "reach":
             self._align(observed_wrists)
         elif self.phase == "lower":
-            hand = self.tin.hand
-            rot = Rotation.from_quat(observed_wrists.orientations[hand], scalar_first=True)
-            delta = np.asarray(observation.object_position) - observed_wrists.positions[hand]
-            x, side, _ = rot.inv().apply(delta)
-            if abs(side) > 0.011 or not 0.170 <= x <= 0.198:
-                raise ValueError(
-                    f"Pinch off centre by {side * 1000:.0f} mm at {x * 1000:.0f} mm reach"
-                )
+            correction = self._check_entry(now, observed_wrists, observation)
+            if correction is not None:
+                return correction
         elif self.phase == "close":
             if self._held_since is None or observation.time - self._held_since < 0.15:
-                raise ValueError("No sustained opposing pinch. Keep the tin supported")
+                raise ValueError("Need 6 N opposing pinch for 150 ms. Keep the tin supported")
         elif self.phase == "lift" and self.destination is None:
             if observation.clearance < 0.025 or observation.support_force > 0.4:
                 raise ValueError("Pinch did not lift the tin 25 mm clear of the table")

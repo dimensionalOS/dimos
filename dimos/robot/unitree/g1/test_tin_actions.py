@@ -735,3 +735,95 @@ def test_landing_with_light_support_preserves_the_pinch_and_feet(tin: Tin) -> No
             t, wrists, settled=True, observation=replace(reading, time=t, support_force=1.3)
         )
     assert program.openings == (1, 1) and program.phase == "release"
+
+
+@pytest.mark.parametrize(
+    "event", ["centred", "still_short", "contact", "unsupported", "missing", "far"]
+)
+def test_open_entry_measures_depth_before_closing(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, LEFT)
+    reading = area.latest[LEFT.name].observation
+    _phase(program, "lower")
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    # A shallow but laterally valid grasp from the second pickup after walking.
+    rotation = Rotation.from_euler("ZY", [-90, 54], degrees=True)
+    wrists.orientations[0] = rotation.as_quat(scalar_first=True)
+    short = 0.031 if event == "far" else 0.021
+    height = 0.021 if event == "far" else 0.027
+    wrists.positions[0] = (
+        np.asarray(reading.object_position)
+        + np.array([0.008, short, height])
+        - rotation.apply([0.158, 0, 0])
+    )
+    reading = replace(
+        reading,
+        robot_force=None if event == "missing" else 0.2 if event == "contact" else 0.0,
+        support_force=0.1 if event == "unsupported" else reading.support_force,
+    )
+    if event not in ("centred", "still_short"):
+        with pytest.raises(ValueError, match="Cannot centre"):
+            program.step(0.50, wrists, settled=True, observation=reading)
+        assert program.openings == (1, 1)
+        return
+    original = program.stages[program.index].target
+    trim = program.step(0.5, wrists, settled=True, observation=reading)
+    assert trim and trim.correction and isinstance(trim.walk, PlantedFeet)
+    assert program.phase == "lower" and program.openings == (1, 1)
+    delta = np.zeros_like(original.positions)
+    delta[0] = [-0.0052, -0.013, 0]
+    np.testing.assert_allclose(trim.target.positions, original.positions + delta)
+    np.testing.assert_array_equal(trim.target.orientations, original.orientations)
+    now = program.reference_end + 0.44
+    reading = replace(reading, time=now)
+    if event == "still_short":
+        with pytest.raises(ValueError, match="Cannot centre"):
+            program.step(now, wrists, settled=True, observation=reading)
+        assert program.openings == (1, 1)
+        return
+    wrists.positions[0] += delta[0]
+    close = program.step(now, wrists, settled=True, observation=reading)
+    assert close and close.walk is trim.walk
+    np.testing.assert_allclose(close.target.positions, trim.target.positions)
+    assert program.phase == "close" and program.openings[0] < 1
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize("event", ["steady", "decaying", "dip", "gap"])
+def test_preload_requires_margin_and_fresh_continuous_contact(tin: Tin, event: str) -> None:
+    area = ready()
+    _, program = _lift(area, tin)
+    _phase(program, "close")
+    program.reference_end = 0.32
+    reading = area.latest[tin.name].observation
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    for i in range(13):
+        if event == "gap" and i in (7, 8):
+            continue
+        now = 0.501 + i * 0.02
+        force = 4.9 - i * 0.15 if event == "decaying" else 4.9 if event == "dip" and i == 9 else 16
+        forces = (force, 0.0) if tin is LEFT else (0.0, force)
+        reading = replace(reading, time=now, finger_forces=forces)
+        if i == 12 and event != "steady":
+            with pytest.raises(ValueError, match="6 N"):
+                program.step(now, wrists, settled=True, observation=reading)
+            assert program.phase == "close"
+            return
+        program.step(now, wrists, settled=True, observation=reading)
+    assert program.phase == "lift"
+
+
+def test_recovery_explains_tilt_that_blocks_withdrawal() -> None:
+    area = ready()
+    run, _ = _hold(area, LEFT)
+    run.cancel("Grip lost", 0.53)
+    area.refresh()
+    for i in range(26):
+        t = 0.54 + i * 0.02
+        area.observe(tin_sample(LEFT, 100 + t, tilt=11.8), t, 100 + t)
+        area.observe(tin_sample(RIGHT, 100 + t), t, 100 + t)
+    menu = area.context(1.04, EDGE.root, QUAT, None)
+    with pytest.raises(ValueError, match="Left tin tilted past 4°.*Reset the simulation"):
+        menu.resolve(Action(verb="recover", target="tins"), menu.revision)

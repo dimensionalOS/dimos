@@ -163,6 +163,8 @@ class TinActions:
         transfer = self.transfer if active else None
         if _tilted(m, 8):
             raise ValueError(f"{TINS[name].label} tipped past 8°")
+        if transfer and transfer.phase == "lower" and _tilted(m, 3):
+            raise ValueError(f"{TINS[name].label} tilted during entry")
         if not transfer and abs(m.observation.clearance) > 0.01:
             raise ValueError(f"{TINS[name].label} left the work surface")
         delta = np.asarray(m.observation.object_position) - start.observation.object_position
@@ -273,6 +275,15 @@ class TinActions:
                 ):
                     reason = reason or "A suspended tin with opposing finger contact is required"
             elif not self._stable():
+                if self.state == "interrupted":
+                    for name, measurement in self.latest.items():
+                        limit = 4 if TINS[name] == self._reset_tin else 3
+                        if _tilted(measurement, limit):
+                            reason = reason or (
+                                f"{TINS[name].label} tilted past {limit}°. "
+                                "Cannot withdraw safely. Reset the simulation"
+                            )
+                            break
                 reason = (
                     reason or "Wait for both tins to stand still, supported and clear of the hands"
                 )
