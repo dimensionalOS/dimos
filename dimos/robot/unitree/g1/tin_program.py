@@ -221,6 +221,7 @@ class TinTransfer(PoseProgram):
         self._support_since: float | None = None
         self._held_since: float | None = None
         self._lowering = 0.0
+        self._final_depth: float | None = None
         self._adjusted_entry = False
         self._centered = False
         self._last_capture: float | None = None
@@ -234,7 +235,17 @@ class TinTransfer(PoseProgram):
         # Simulated Dex1 joint travel at the 67 mm cylinder is +10.2 mm.
         # A near-contact reference limits stored travel at the driver's
         # velocity limit. A full-close command takes over a second to undo.
-        return 1.0 if super().opening else 0.668
+        pinch = 0.668
+        if self.phase not in ("close", "release") or self._centered:
+            return 1.0 if super().opening else pinch
+        # The velocity limiter alone still strikes the rim. Ease into
+        # the last millimetres of contact and out of them on release.
+        elapsed = max(
+            0.0, self._previous_time - self.reference_end + self.stages[self.index].duration
+        )
+        if self.phase == "close":
+            return pinch + (1 - pinch) * float(max(0.0, 1 - elapsed / 1.64) ** 2.4)
+        return pinch + (1 - pinch) * min(1.0, elapsed / 1.3) ** 2
 
     @property
     def openings(self) -> tuple[float, float]:
@@ -395,8 +406,14 @@ class TinTransfer(PoseProgram):
             if correction is not None:
                 return correction
         elif self.phase == "close":
-            if self._held_since is None or observation.time - self._held_since < 0.15:
-                raise ValueError("Need 6 N opposing pinch for 150 ms. Keep the tin supported")
+            if self._held_since is None:
+                raise ValueError("Weak tin grip before lift. Need 6 N on both fingers")
+            if observation.time - self._held_since < 0.15:
+                # A 50 Hz control tick may skip a capture. Gather a fresh
+                # window at rest without closing further or starting lift.
+                if now >= self.reference_end + self.settle_seconds + 0.6:
+                    raise ValueError("Cannot verify 150 ms of continuous pinch before lift")
+                return None
         elif self.phase == "lift" and self.destination is None:
             if observation.clearance < 0.025 or observation.support_force > 0.4:
                 raise ValueError("Pinch did not lift the tin 25 mm clear of the table")
@@ -407,12 +424,21 @@ class TinTransfer(PoseProgram):
             # track substantially lower after a deep approach.
             assert self.destination is not None
             if self.tin.hand == LEFT.hand and self.destination[0] != self.pickup[0]:
-                self._lowering = 0.005 - float(np.clip(0.078 - observation.clearance, 0, 0.024))
+                # The left wrist tracks lower under load. Break its descent
+                # above the support so that touchdown is at low speed.
+                self._final_depth = 0.005 - float(np.clip(0.078 - observation.clearance, 0, 0.024))
+                self._lowering = self._final_depth - 0.022
         elif self.phase == "place":
             assert self.destination is not None
             delta = np.asarray(observation.object_position) - self.destination
             if np.linalg.norm(delta[:2]) > PLACEMENT_TOLERANCE:
                 raise ValueError("Tin missed the selected spot. Holding the grasp")
+            if self._final_depth is not None:
+                depth, self._final_depth = self._final_depth, None
+                if observation.support_force < 0.15 and observation.clearance > 0.001:
+                    self._lowering = depth
+                    self._support_since = None
+                    return self._update(now, 2.7, correction=True)
             if (
                 0.1 < observation.support_force < 0.8
                 and abs(observation.clearance) <= 0.003

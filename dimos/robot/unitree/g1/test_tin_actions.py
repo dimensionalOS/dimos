@@ -551,7 +551,13 @@ def test_tin_requires_continuous_support_before_opening(failure: str) -> None:
             return
         update = program.step(t, wrists, settled=True, observation=reading)
     if failure == "ok":
-        assert program.phase == "release" and program.openings == (1, 1)
+        assert program.phase == "release" and program.openings == (1, 0.668)
+        now = t + 0.5
+        program.step(now, wrists, settled=True, observation=replace(reading, time=now))
+        assert 0.668 < program.openings[1] < 0.8
+        now = t + 1.4
+        program.step(now, wrists, settled=True, observation=replace(reading, time=now))
+        assert program.openings == (1, 1)
     else:
         assert program.phase == "place" and program.openings[1] < 1
         if failure == "hover":
@@ -734,7 +740,7 @@ def test_landing_with_light_support_preserves_the_pinch_and_feet(tin: Tin) -> No
         program.step(
             t, wrists, settled=True, observation=replace(reading, time=t, support_force=1.3)
         )
-    assert program.openings == (1, 1) and program.phase == "release"
+    assert program.phase == "release" and 0.668 < program.openings[tin.hand] < 1
 
 
 @pytest.mark.parametrize(
@@ -786,7 +792,14 @@ def test_open_entry_measures_depth_before_closing(event: str) -> None:
     close = program.step(now, wrists, settled=True, observation=reading)
     assert close and close.walk is trim.walk
     np.testing.assert_allclose(close.target.positions, trim.target.positions)
-    assert program.phase == "close" and program.openings[0] < 1
+    assert program.phase == "close" and program.openings[0] == pytest.approx(1.0)
+    for elapsed in (0.25, 0.7, 1.2, 1.65):
+        before = program.openings[0]
+        program.step(
+            now + elapsed, wrists, settled=True, observation=replace(reading, time=now + elapsed)
+        )
+        assert 0.668 <= program.openings[0] < before
+    assert program.openings == (0.668, 1)
 
 
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
@@ -806,13 +819,37 @@ def test_preload_requires_margin_and_fresh_continuous_contact(tin: Tin, event: s
         force = 4.9 - i * 0.15 if event == "decaying" else 4.9 if event == "dip" and i == 9 else 16
         forces = (force, 0.0) if tin is LEFT else (0.0, force)
         reading = replace(reading, time=now, finger_forces=forces)
-        if i == 12 and event != "steady":
+        if i == 12 and event == "decaying":
             with pytest.raises(ValueError, match="6 N"):
                 program.step(now, wrists, settled=True, observation=reading)
             assert program.phase == "close"
             return
         program.step(now, wrists, settled=True, observation=reading)
+    if event in ("dip", "gap"):
+        assert program.phase == "close"
+        for i in range(13, 20):
+            now = 0.501 + i * 0.02
+            program.step(now, wrists, settled=True, observation=replace(reading, time=now))
     assert program.phase == "lift"
+
+
+def test_late_gaps_cannot_extend_the_grasp_indefinitely() -> None:
+    area = ready()
+    _, program = _lift(area, RIGHT)
+    _phase(program, "close")
+    reading = replace(area.latest[RIGHT.name].observation, finger_forces=(0.0, 16.3))
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    # One fresh, strong measurement every other 21 ms capture.
+    for i in range(15):
+        now = 0.43 + i * 0.042
+        assert (
+            program.step(now, wrists, settled=True, observation=replace(reading, time=now)) is None
+        )
+        assert program.phase == "close"
+    with pytest.raises(ValueError, match="150 ms"):
+        program.step(1.06, wrists, settled=True, observation=replace(reading, time=1.06))
+    assert program.phase == "close"
 
 
 def test_recovery_explains_tilt_that_blocks_withdrawal() -> None:
@@ -827,3 +864,43 @@ def test_recovery_explains_tilt_that_blocks_withdrawal() -> None:
     menu = area.context(1.04, EDGE.root, QUAT, None)
     with pytest.raises(ValueError, match="Left tin tilted past 4°.*Reset the simulation"):
         menu.resolve(Action(verb="recover", target="tins"), menu.revision)
+
+
+@pytest.mark.parametrize("event", ["air", "early_support", "miss"])
+def test_finish_left_setdown_slowly_without_driving_into_early_support(event: str) -> None:
+    area = ready()
+    _, program = _hold(area, LEFT)
+    program.choose("tin_2_out")
+    _phase(program, "move")
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    assert program.destination is not None
+    goal = program.destination.copy()
+    reading = ObjectObservation(
+        1, tuple(goal + np.array([0.0, 0.0, 0.062])), (16, 0), 0, 0.062, robot_force=32
+    )
+    upper = program.step(1, wrists, settled=True, observation=reading)
+    assert upper and isinstance(upper.walk, PlantedFeet)
+    now = program.reference_end + 0.43
+    if event == "early_support":
+        reading = replace(
+            reading, time=now, object_position=tuple(goal), support_force=1.8, clearance=0.0006
+        )
+        assert program.step(now, wrists, settled=True, observation=reading) is None
+        assert program.phase == "place"
+        return
+    if event == "miss":
+        goal[0] += 0.034
+    reading = replace(
+        reading, time=now, object_position=tuple(goal + np.array([0, 0, 0.009])), clearance=0.009
+    )
+    if event == "miss":
+        with pytest.raises(ValueError, match="missed"):
+            program.step(now, wrists, settled=True, observation=reading)
+        return
+    final = program.step(now, wrists, settled=True, observation=reading)
+    assert final and final.correction and final.duration == 2.7
+    assert final.walk is upper.walk and program.openings == (0.668, 1)
+    delta = np.zeros_like(upper.target.positions)
+    delta[0, 2] = -0.022
+    np.testing.assert_allclose(final.target.positions, upper.target.positions + delta)
