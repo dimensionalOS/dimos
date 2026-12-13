@@ -63,6 +63,16 @@ def test_published_recording_is_read_without_the_repository(
     assert LegacyPickleStore[Timestamped](reference).load_one(0) == (1.0, "published")
 
 
+def test_save_to_reference_fails_before_creating_frames(tmp_path, monkeypatch):
+    reference = "0" * 32 + "/walk"
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(tmp_path / "published"))
+    monkeypatch.setattr(data, "STATE_DIR", tmp_path / "state")
+
+    with pytest.raises(PermissionError, match="read-only"):
+        LegacyPickleStore[Timestamped](reference).save(Timestamped(ts=1.0))
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_old_recordings_load_classes_from_the_deleted_unitree_webrtc_path(tmp_path: Path) -> None:
     # Protocol 2 names classes as "module\nname" text, so the old path can be swapped in.
     old = pickle.dumps((1.0, Vector(1.0, 2.0, 3.0)), protocol=2).replace(

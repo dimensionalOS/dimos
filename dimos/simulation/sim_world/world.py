@@ -69,7 +69,7 @@ from dimos.simulation.sim_world.body import (
 )
 from dimos.simulation.sim_world.premap import premap_cloud, without_objects
 from dimos.simulation.sim_world.scene_data import scene_files
-from dimos.utils.data import get_data, published_data_dir
+from dimos.utils.data import get_data, is_reference, published_data_dir
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -199,10 +199,16 @@ def display_xml(rig: Rig) -> str:
 def load_display_spec(path: Path) -> mujoco.MjSpec:
     """A robot display_xml saved, its assets fetched by the reference the file names."""
     spec = mujoco.MjSpec.from_file(str(path))
-    # A reference starts with the hash and the dataset.
-    root = get_data(Path(*Path(spec.meshdir).parts[:2])).parents[1]
-    spec.meshdir = f"{root}/{spec.meshdir}"
-    spec.texturedir = f"{root}/{spec.texturedir}"  # type: ignore[attr-defined]
+
+    # Older episodes stored paths relative to the data directory, before hash references.
+    def asset_dir(directory: str) -> str:
+        relative = Path(directory)
+        if relative.parts[:1] == ("go2_sim",):
+            relative = Path("f4a154d8be7ba9855c8292fde5e051dd") / relative
+        return str(get_data(relative)) if is_reference(relative) else directory
+
+    spec.meshdir = asset_dir(spec.meshdir)
+    spec.texturedir = asset_dir(spec.texturedir)  # type: ignore[attr-defined]
     return spec
 
 

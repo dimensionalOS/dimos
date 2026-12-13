@@ -14,11 +14,8 @@
 
 """
 Usage:
-    # fetch a sample Mid-360 capture (the reference names the file inside the
-    # dataset)
-    PCAP_PATH="$(python -c "from dimos.utils.data import get_data; print(get_data('d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap'))")"
-
-    # gen .db from pcap (defaults to <pcap>.db next to the pcap)
+    # Replay a published capture. The default database is written to the state directory.
+    PCAP_PATH="d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap"
     python -m dimos.hardware.sensors.lidar.pointlio.scripts.pcap_to_db --pcap "$PCAP_PATH"
 
     # add to existing .db (a missing --db is fetched via get_data before falling
@@ -41,12 +38,14 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
+import tempfile
 import time
 from typing import TYPE_CHECKING, Any
 
-from dimos.utils.data import generated_sibling, get_data, writable_data_path
+from dimos.utils.data import generated_sibling, get_data, is_reference, writable_data_path
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import MetaBlueprint
@@ -399,29 +398,29 @@ def _load_overrides(config: str) -> dict[str, Any]:
 
 
 def _resolve_db_path(args: argparse.Namespace, pcap_path: Path) -> Path:
-    """Where to record. Omitted --db -> <pcap>.db. A given --db that's missing is
-    fetched via get_data before falling back to building from scratch."""
+    """Append to a local database, making a writable copy of packaged data on first use."""
     if not args.db:
         return generated_sibling(pcap_path.with_suffix(".db"))
-    db_path = Path(args.db).expanduser().resolve()
-    if not db_path.exists():
+    source = Path(args.db).expanduser().absolute()
+    if not source.exists():
         try:
-            fetched = get_data(args.db)
-            if fetched.exists():
-                print(f"[pcap_to_db] fetched --db via get_data: {fetched}", flush=True)
-                return fetched.resolve()
-        except (
-            FileNotFoundError,
-            RuntimeError,
-            OSError,
-        ) as exc:  # not a published db -> build fresh
-            print(
-                f"[pcap_to_db] --db not found locally or via get_data ({exc}); "
-                "building from scratch",
-                file=sys.stderr,
-                flush=True,
-            )
-    return db_path
+            source = get_data(args.db)
+        except FileNotFoundError:
+            if is_reference(args.db):
+                raise
+            return source
+
+    destination = generated_sibling(source)
+    if destination != source and not destination.exists():
+        # Publish only a complete copy. Concurrent attempts must preserve the first writer's DB.
+        with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+            staged = Path(tmp) / destination.name
+            shutil.copyfile(source, staged)
+            try:
+                destination.hardlink_to(staged)
+            except FileExistsError:
+                pass
+    return destination
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -492,7 +491,8 @@ def main(argv: list[str]) -> int:
         "--db",
         default=None,
         help="target memory SQLite db. Existing -> append/align; missing -> built from "
-        "scratch. Omit to default to <pcap>.db next to the pcap.",
+        "scratch. Published databases are copied to the state directory before appending. "
+        "Omit to use <pcap>.db (in the state directory for a published capture).",
     )
     parser.add_argument(
         "--rate", type=float, default=1.0, help="replay-speed multiplier (default 1.0)"

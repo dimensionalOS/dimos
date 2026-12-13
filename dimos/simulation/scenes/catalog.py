@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from dimos.simulation.scene_assets.spec import ScenePackage, load_scene_package
-from dimos.utils.data import get_data, get_generated_data_dir
+from dimos.utils.data import get_data
 
 DEFAULT_SCENE = "office"
 _DISABLED_SCENE_NAMES = {"", "none", "off", "disabled", "false", "0"}
@@ -80,10 +80,7 @@ def resolve_scene_package(
 
 def _resolve_named_scene_package(name: str) -> ScenePackage:
     relative = Path(_PACKAGE_DIRS[name]) / "scene.meta.json"
-    # A package cooked on this machine replaces the published one.
-    metadata_path = get_generated_data_dir("scene_packages") / relative
-    if not metadata_path.exists():
-        metadata_path = _scene_package_dir() / relative
+    metadata_path = _scene_package_dir() / relative
     if not metadata_path.exists():
         raise FileNotFoundError(f"scene package '{name}' is not cooked yet: {metadata_path}")
     package = load_scene_package(metadata_path)

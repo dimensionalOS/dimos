@@ -88,7 +88,9 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         path = Path(self._name)
         if not path.is_absolute():
             # A published dataset is not generated here, and reading it needs no checkout.
-            if not for_write and is_reference(path):
+            if is_reference(path):
+                if for_write:
+                    raise PermissionError(f"Published recording {self._name} is read-only")
                 return get_data(self._name)
             path = get_generated_data_dir(self._name)
             if not for_write and not path.is_dir():

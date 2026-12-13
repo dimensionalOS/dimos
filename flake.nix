@@ -163,12 +163,15 @@
               hash = builtins.substring 0 32 sha256;
               archive = pkgs.fetchurl { url = "https://dimos-data.s3.us-east-2.amazonaws.com/${hash}.tar.gz"; inherit sha256; };
             in
-            pkgs.runCommand "dimos-data-${name}" { } ''
-              mkdir -p $out/${hash}
-              tar -xzf ${archive} -C $out/${hash}
-            '';
+            {
+              name = hash;
+              path = pkgs.runCommand "dimos-data-${name}" { } ''
+                mkdir -p $out
+                tar -xzf ${archive} -C $out
+              '';
+            };
 
-          data = pkgs.symlinkJoin { name = "dimos-sim-data"; paths = pkgs.lib.mapAttrsToList unpacked archives; };
+          data = pkgs.linkFarm "dimos-sim-data" (pkgs.lib.mapAttrsToList unpacked archives);
         in
         pkgs.writeShellApplication {
           name = "dimos-sim";

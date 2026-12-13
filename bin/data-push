@@ -140,9 +140,12 @@ def push_dataset(source: Path) -> tuple[str, str, int]:
 
 def report_older_references(name: str, reference: str, rewrite: bool) -> None:
     """List the tracked files that name another version of the dataset, or rewrite them."""
-    new = reference.encode()
+    new_hash = reference.split("/", 1)[0].encode()
+    filename = re.escape(name.encode())
+    if name.endswith(".db"):
+        filename = re.escape(name[:-3].encode()) + rb"(?:\.db)?"
     # The lookahead keeps `foo` from matching in `<hash>/foo.db` and `<hash>/foo_2`.
-    pattern = re.compile(rb"(?<![0-9a-f])[0-9a-f]{32}/" + re.escape(name.encode()) + rb"(?![\w.-])")
+    pattern = re.compile(rb"(?<![0-9a-f])[0-9a-f]{32}(?=/" + filename + rb"(?![\w.-]))")
     listed = subprocess.run(
         ["git", "grep", "-lIzE", "[0-9a-f]{32}/"],
         cwd=REPO_ROOT,
@@ -152,10 +155,10 @@ def report_older_references(name: str, reference: str, rewrite: bool) -> None:
     stale = []
     for file in filter(None, listed.stdout.split("\0")):
         content = (REPO_ROOT / file).read_bytes()
-        if set(pattern.findall(content)) - {new}:
+        if set(pattern.findall(content)) - {new_hash}:
             stale.append(file)
             if rewrite:
-                (REPO_ROOT / file).write_bytes(pattern.sub(new, content))
+                (REPO_ROOT / file).write_bytes(pattern.sub(new_hash, content))
     if stale and rewrite:
         log(f"Rewrote the references to older versions of {name} in:")
     elif stale:

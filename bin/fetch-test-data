@@ -5,6 +5,7 @@ set -euo pipefail
 { git grep -hIE '[0-9a-f]{32}/' -- 'dimos/*.py' || true; } | .venv/bin/python -c '
 import sys
 from dimos.utils.data import REFERENCE_PATTERN, get_data
-for reference in sorted(set(REFERENCE_PATTERN.findall(sys.stdin.read()))):
-    get_data(reference)
+references = REFERENCE_PATTERN.findall(sys.stdin.read())
+for archive_hash in sorted({ref.split("/", 1)[0] for ref in references}):
+    get_data(archive_hash)
 '

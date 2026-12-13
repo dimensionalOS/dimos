@@ -130,15 +130,26 @@ def test_generated_data_is_written_to_the_data_directory_of_a_checkout(
 
 
 def test_installed_package_keeps_local_data_in_the_state_directory_without_a_clone(
-    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:
     monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
     mocker.patch.object(data, "IS_CHECKOUT", False)
+    mocker.patch.object(data, "_get_user_data_dir", return_value=tmp_path)
     mocker.patch.object(data, "get_project_root", side_effect=AssertionError("clone"))
 
     assert data.get_generated_data_dir("scene_packages") == data.STATE_DIR / "scene_packages"
     with pytest.raises(FileNotFoundError, match="named by its reference"):
         data.get_data("no_such_recording.db")
+
+
+def test_installed_package_reuses_existing_generated_data(tmp_path, monkeypatch):
+    legacy = tmp_path / "repo" / "data"
+    (legacy / "walk").mkdir(parents=True)
+    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
+    monkeypatch.setattr(data, "IS_CHECKOUT", False)
+    monkeypatch.setattr(data, "_get_user_data_dir", lambda: tmp_path)
+
+    assert data.get_data("walk") == data.get_generated_data_dir("walk") == legacy / "walk"
 
 
 def test_resolve_named_path_appends_the_suffix_to_a_path(tmp_path: Path) -> None:
@@ -725,23 +736,38 @@ def test_archive_with_an_unsafe_member_is_not_unpacked(
     assert not (store.parent / "escaped").exists()
 
 
+@pytest.mark.parametrize("supports_range", [True, False])
 def test_download_resumes_after_a_dropped_connection(
-    store: Path, requests_mock: Mocker, mocker: MockerFixture
+    store: Path, requests_mock: Mocker, mocker: MockerFixture, supports_range: bool
 ) -> None:
     payload = os.urandom(4096)
     archive = _archive({"walk/notes.txt": payload})
     reference_hash = hashlib.sha256(archive).hexdigest()[:32]
     received = len(archive) // 2
+    total = len(archive)
+    retry = (
+        {
+            "content": archive[received:],
+            "status_code": 206,
+            "headers": {
+                "Content-Length": str(total - received),
+                "Content-Range": f"bytes {received}-{total - 1}/{total}",
+            },
+        }
+        if supports_range
+        else {"content": archive, "headers": {"Content-Length": str(total)}}
+    )
     requests_mock.get(
         f"{data.DATA_URL}/{reference_hash}.tar.gz",
         [
-            # The body ends before the announced length, as when the connection drops.
-            {"content": archive[:received], "headers": {"Content-Length": str(len(archive))}},
+            {"content": archive[:received], "headers": {"Content-Length": str(total)}},
+            # A misaligned Range response must be discarded before retrying.
             {
-                "content": archive[received:],
+                "content": b"wrong",
                 "status_code": 206,
-                "headers": {"Content-Length": str(len(archive) - received)},
+                "headers": {"Content-Range": f"bytes 0-4/{total}"},
             },
+            retry,
         ],
     )
     mocker.patch.object(data.time, "sleep")
@@ -751,6 +777,7 @@ def test_download_resumes_after_a_dropped_connection(
     assert notes.read_bytes() == payload
     assert [request.headers.get("Range") for request in requests_mock.request_history] == [
         None,
+        f"bytes={received}-",
         f"bytes={received}-",
     ]
 
@@ -794,6 +821,38 @@ def test_data_dir_setting_resolves_a_reference_without_a_download(
     with pytest.raises(FileNotFoundError, match=f"{reference}/video.*{tmp_path}"):
         data.get_data(f"{reference}/video")
     assert requests_mock.call_count == 0
+
+
+@pytest.mark.parametrize("setting", ["DIMOS_DATA_DIR", "DIMOS_DATA_CACHE"])
+def test_reference_must_stay_inside_its_archive(tmp_path, monkeypatch, setting):
+    root = tmp_path / _NO_ARCHIVE
+    root.mkdir()
+    outside = tmp_path / "other"
+    outside.touch()
+    (root / "link").symlink_to(outside)
+    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
+    monkeypatch.setenv(setting, str(tmp_path))
+
+    for member in ("../other", "link"):
+        with pytest.raises(ValueError, match="leaves its archive"):
+            data.get_data(f"{_NO_ARCHIVE}/{member}")
+
+
+def test_packaged_reference_can_use_a_linked_hash_directory(tmp_path, monkeypatch):
+    package = tmp_path / "package"
+    package.mkdir()
+    archive = tmp_path / "unpacked"
+    archive.mkdir()
+    (archive / "walk.db").touch()
+    (package / _NO_ARCHIVE).symlink_to(archive)
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(package))
+    monkeypatch.setattr(data, "STATE_DIR", tmp_path / "state")
+
+    recording = data.get_data(f"{_NO_ARCHIVE}/walk.db")
+
+    assert recording.resolve() == archive / "walk.db"
+    assert data.is_packaged_data(recording)
+    assert data.generated_sibling(recording) == tmp_path / "state" / _NO_ARCHIVE / "walk.db"
 
 
 def test_downloaded_data_is_read_only_for_the_helpers(

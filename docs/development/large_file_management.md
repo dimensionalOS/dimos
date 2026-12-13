@@ -167,7 +167,7 @@ To change a dataset, run the same command on the changed copy. It prints a new r
 
 ## Local and Generated Data
 
-A name that is not a reference is a path in `data/` of the checkout. That folder is not tracked by git. It is the place for a dataset you are still building and for output that dimOS generates. An installed package has no checkout and uses its state folder, `$XDG_STATE_HOME/dimos` (normally `~/.local/state/dimos`).
+A name that is not a reference is a path in `data/` of the checkout. That folder is not tracked by git. It is the place for a dataset you are still building and for output that dimOS generates. An upgraded installation continues using its managed checkout's `repo/data/` folder if it exists. A fresh installation uses its state folder, `$XDG_STATE_HOME/dimos` (normally `~/.local/state/dimos`).
 
 ```sh skip
 cp -r my_dataset/ data/      # get_data("my_dataset") finds it

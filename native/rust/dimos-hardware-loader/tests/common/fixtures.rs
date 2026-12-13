@@ -56,16 +56,13 @@ pub fn fixtures() -> PathBuf {
     DIR.get_or_init(unpack).clone()
 }
 
-/// Where get_data keeps what it downloads: $DIMOS_DATA_CACHE, else dimos/data in the user's cache folder.
+/// Keep test extractions separate from Python's read-only dataset store.
 fn store() -> PathBuf {
-    if let Some(dir) = std::env::var_os("DIMOS_DATA_CACHE") {
-        return dir.into();
-    }
     let cache = match std::env::var_os("XDG_CACHE_HOME") {
         Some(dir) => PathBuf::from(dir),
         None => PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".cache"),
     };
-    cache.join("dimos/data")
+    cache.join("dimos/rust-test-fixtures")
 }
 
 fn unpack() -> PathBuf {
@@ -96,8 +93,13 @@ fn unpack() -> PathBuf {
             .arg(&archive)
             .arg("-C")
             .arg(staging.join("unpacked")));
-        // another test, or get_data, may have renamed its copy in first
-        let _ = std::fs::rename(staging.join("unpacked"), &unpacked);
+        if let Err(error) = std::fs::rename(staging.join("unpacked"), &unpacked) {
+            // Another test process may already have published the same archive.
+            assert!(
+                unpacked.join(NAME).is_dir(),
+                "publishing {unpacked:?}: {error}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&staging);
     }
     unpacked.join(NAME)

@@ -115,7 +115,7 @@ the sidecar gives a shared prototype key.
 Cook the office package for Rerun:
 
 ```bash
-EXAMPLE=$(uv run python -c "from dimos.utils.data import get_data; print(get_data('4b08239f9487ca193aee98d42b5d80bd/office_scene_cooking_example'))")
+EXAMPLE=$(DIMOS_LOG_LEVEL=ERROR uv run python -c "from dimos.utils.data import get_data; print(get_data('4b08239f9487ca193aee98d42b5d80bd/office_scene_cooking_example'))")
 uv run --extra scene python -m dimos.experimental.scene_cooking.cook \
   "$EXAMPLE/dimos_office_mesh.glb" \
   --cook-spec "$EXAMPLE/dimos_office_mesh.cook.json" \
@@ -179,13 +179,13 @@ to `~/.local/state/dimos/scene_packages/<key>`.
 
 ## Load
 
-Runtime consumers ask for the package representation they support:
+Pass the directory of a locally cooked scene. The name `office` selects the published package.
 
 ```python
 from dimos.simulation.scene_assets.spec import load_scene_package
 from dimos.simulation.scenes.catalog import resolve_scene_package
 
-package = resolve_scene_package("office")
+package = resolve_scene_package("data/scene_packages/dimos_office")
 # or: package = load_scene_package("data/scene_packages/dimos_office/scene.meta.json")
 
 rerun_glb = package.browser_visual_path("rerun")
@@ -198,7 +198,7 @@ Run the G1 GR00T WBC blueprint with a cooked package:
 
 ```bash
 dimos --simulation mujoco \
-  --scene-package office \
+  --scene-package data/scene_packages/dimos_office \
   --viewer rerun \
   --n-workers 12 \
   run unitree-g1-groot-wbc \

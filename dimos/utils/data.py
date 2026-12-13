@@ -165,8 +165,15 @@ def _explicit_data_dir() -> Path | None:
 
 
 def get_data_dir(extra_path: str | None = None) -> Path:
-    """Where local and generated data is: DIMOS_DATA_DIR, data/ of a checkout, or the state directory."""
-    data_dir = _explicit_data_dir() or (DIMOS_PROJECT_ROOT / "data" if IS_CHECKOUT else STATE_DIR)
+    """Locate local and generated data, preserving an existing installation's data directory."""
+    data_dir = _explicit_data_dir()
+    if data_dir is None:
+        if IS_CHECKOUT:
+            data_dir = DIMOS_PROJECT_ROOT / "data"
+        else:
+            # Keep recordings created by older wheel installations in their original location.
+            legacy = _get_user_data_dir() / "repo" / "data"
+            data_dir = legacy if legacy.is_dir() else STATE_DIR
     return data_dir / extra_path if extra_path else data_dir
 
 
@@ -196,7 +203,9 @@ def _read_only_roots() -> list[Path]:
 def is_packaged_data(path: str | Path) -> bool:
     path = Path(path)
     return any(
-        path.resolve().is_relative_to(root) or path.parent.resolve().is_relative_to(root)
+        Path(os.path.abspath(path)).is_relative_to(root)
+        or path.resolve().is_relative_to(root)
+        or path.parent.resolve().is_relative_to(root)
         for root in _read_only_roots()
     )
 
@@ -212,12 +221,13 @@ def writable_data_path(path: str | Path) -> Path:
 
 def generated_sibling(path: Path) -> Path:
     """Redirect output normally written next to a packaged input to the state directory."""
-    parent = path.parent.resolve()
     for root in _read_only_roots():
-        if parent.is_relative_to(root):
-            path = writable_data_path(STATE_DIR / parent.relative_to(root) / path.name)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            return path
+        # A packaged hash directory may itself be a link into a Nix store.
+        for parent in (path.parent.resolve(), Path(os.path.abspath(path.parent))):
+            if parent.is_relative_to(root):
+                path = writable_data_path(STATE_DIR / parent.relative_to(root) / path.name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                return path
     return writable_data_path(path)
 
 
@@ -355,7 +365,22 @@ def _download(url: str, archive: Path) -> str:
                             "was never published with bin/data-push."
                         )
                     response.raise_for_status()
-                    total = done + int(response.headers["Content-Length"])
+                    if response.status_code == 206:
+                        content_range = response.headers.get("Content-Range", "")
+                        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
+                        if not match or int(match[1]) != done:
+                            raise requests.ConnectionError(
+                                f"Unexpected Content-Range: {content_range}"
+                            )
+                        total = int(match[3])
+                    else:
+                        # Some mirrors answer a Range request with the entire archive.
+                        if done:
+                            out.seek(0)
+                            out.truncate()
+                            digest = hash_bytes()
+                            done = 0
+                        total = int(response.headers["Content-Length"])
                     if limit and total > int(limit):
                         raise RuntimeError(
                             f"{url} has {total} bytes, and DIMOS_DATA_MAX_DOWNLOAD_BYTES allows "
@@ -407,18 +432,26 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         _remove_tree(staging)
 
 
-def _get_stored_data(reference: Path) -> Path:
+def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
     """Resolve ``<hash>/<path in the archive>`` in the store, downloading the archive once."""
     reference_hash = reference.parts[0]
-    store = _data_store()
+    store = explicit or _data_store()
     unpacked = store / reference_hash
-    if not unpacked.is_dir():
+    if ".." in reference.parts:
+        raise ValueError(f"Reference leaves its archive: {reference}")
+    if explicit is None and not unpacked.is_dir():
         store.mkdir(parents=True, exist_ok=True)
         with FileLock(store / f".{reference_hash}.lock"):
             if not unpacked.is_dir():  # another process may have fetched it meanwhile
                 _fetch_archive(reference_hash, store)
     path = store / reference
+    if not path.resolve().is_relative_to(unpacked.resolve()):
+        raise ValueError(f"Reference leaves its archive: {reference}")
     if not path.exists():
+        if explicit is not None:
+            raise FileNotFoundError(
+                f"Data '{reference}' not found in {explicit}, the directory set by DIMOS_DATA_DIR"
+            )
         holds = ", ".join(sorted(entry.name for entry in unpacked.iterdir()))
         raise FileNotFoundError(f"'{reference}' is not in its archive, which holds: {holds}")
     return path
@@ -434,7 +467,7 @@ def get_data(name: str | Path) -> Path:
     DIMOS_DATA_CACHE). ``bin/data-push`` publishes a dataset and prints its reference.
 
     Any other name is a path in the directory of local and generated data: ``data/``
-    of a checkout, or the state directory of an installed package.
+    of a checkout, or the installed package's local data directory.
 
     When DIMOS_DATA_DIR is set, the path is looked up in that directory and
     nothing else happens: no download and no write.
@@ -449,8 +482,8 @@ def get_data(name: str | Path) -> Path:
             DIMOS_DATA_MAX_DOWNLOAD_BYTES allows.
     """
     explicit = _explicit_data_dir()
-    if explicit is None and is_reference(name):
-        return _get_stored_data(Path(name))
+    if is_reference(name):
+        return _get_stored_data(Path(name), explicit)
 
     data_dir = get_data_dir()
     file_path = data_dir / name
