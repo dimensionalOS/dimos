@@ -700,7 +700,8 @@ def test_interrupted_pinches_must_be_supported_before_reset(event: str) -> None:
     recovery = Action(verb="recover", target="tins")
     if event != "supported":
         assert all(o.reason for o in menu.offers)
-        with pytest.raises(ValueError, match="support"):
+        reason = "outside the selected fingers" if event == "wrong_hand" else "support"
+        with pytest.raises(ValueError, match=reason):
             menu.resolve(recovery, menu.revision)
         return
     assert menu.resolve(recovery, menu.revision).label == "Release and reset"
@@ -1517,6 +1518,44 @@ def test_return_from_the_aisle_keeps_the_left_palm_clear_of_the_near_rim() -> No
     delta = lower.target.positions - program.stages[program.index].target.positions
     np.testing.assert_allclose(delta[0], [0.0, 0.010, 0.005])
     np.testing.assert_allclose(delta[1:], 0)
+
+
+@pytest.mark.parametrize("event", ["centred", "still_deep", "contact"])
+def test_open_jaws_clear_the_palm_before_closing(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, RIGHT)
+    _phase(program, "lower")
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    sample = area.latest[RIGHT.name].observation
+    # In a replay the can was centred laterally but only 149 mm along
+    # the finger plane. The base of the gripper hit the rim on release.
+    rotation = Rotation.from_euler("ZY", [-90, 49.5], degrees=True)
+    wrists.orientations[1] = rotation.as_quat(scalar_first=True)
+    wrists.positions[1] = sample.object_position - rotation.apply([0.176, 0.00025, -0.02324])
+    if event == "contact":
+        with pytest.raises(ValueError, match="palm"):
+            program.step(0.5, wrists, settled=True, observation=replace(sample, robot_force=0.8))
+        assert program.phase == "lower" and program.openings == (1, 1)
+        return
+    before = program.stages[program.index].target
+    trim = program.step(0.5, wrists, settled=True, observation=sample)
+    assert trim and trim.correction and program.openings == (1, 1)
+    shift = trim.target.positions - before.positions
+    assert 0.005 < shift[1, 1] < 0.008
+    assert shift[1, 2] == 0
+    np.testing.assert_array_equal(shift[[0, 2]], 0)
+    now = program.reference_end + 0.44
+    sample = replace(sample, time=now)
+    if event == "still_deep":
+        with pytest.raises(ValueError, match="palm"):
+            program.step(now, wrists, settled=True, observation=sample)
+        assert program.phase == "lower" and program.openings == (1, 1)
+        return
+    wrists.positions[1] += shift[1]
+    close = program.step(now, wrists, settled=True, observation=sample)
+    assert close and close.walk is trim.walk and program.phase == "close"
+    np.testing.assert_allclose(close.target.positions, trim.target.positions)
 
 
 @pytest.mark.parametrize("event", ["centred", "still_shallow", "touched", "steep", "return"])

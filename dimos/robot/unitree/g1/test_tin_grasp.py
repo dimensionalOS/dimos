@@ -367,3 +367,51 @@ def test_right_tin_returns_to_its_pickup_in_two_stages() -> None:
     assert final and final.correction and program.phase == "place"
     assert above.target.positions[1, 2] - final.target.positions[1, 2] == pytest.approx(0.017)
     assert program.openings[1] < 1 and final.walk is above.walk
+    # Support must persist before the opening hand unloads along its own
+    # axis. The other hand, torso and stance should not move.
+    for i in range(1, 161):
+        t = now + i * 0.02
+        release = program.step(
+            t,
+            wrists,
+            settled=True,
+            observation=replace(sample, time=t, clearance=0.0006, support_force=2.3),
+        )
+        if release:
+            break
+    assert release and program.phase == "release" and release.walk is final.walk
+    delta = release.target.positions - final.target.positions
+    axis = Rotation.from_quat(final.target.orientations[1], scalar_first=True)
+    np.testing.assert_allclose(axis.inv().apply(delta[1]), [-0.006, 0, 0], atol=1e-8)
+    np.testing.assert_array_equal(delta[[0, 2]], 0)
+
+
+def test_palm_contact_during_release_disables_withdrawal_with_reason() -> None:
+    area = ready()
+    run, transfer = _hold(area, RIGHT)
+    transfer.choose("tin_1_home")
+    area.start(Action(verb="place", target="tin_1_home"), run)
+    _phase(transfer, "release")
+    for i in range(27):
+        t = 0.54 + i * 0.02
+        item = tin_sample(RIGHT, 100 + t, hand="right", finger_force=1.18, support=2.58)
+        contacts = item.snapshot.contacts
+        palm = contacts[-1].model_copy(
+            update={"body_b": "main/right_hand/base", "normal_force_n": 0.8}
+        )
+        frame = item.model_copy(
+            update={"snapshot": item.snapshot.model_copy(update={"contacts": (*contacts, palm)})}
+        )
+        area.observe(frame, t, 100 + t)
+        area.observe(tin_sample(LEFT, 100 + t), t, 100 + t)
+        if i == 0:
+            with pytest.raises(ValueError, match="outside the selected fingers"):
+                area.fresh(t)
+            assert area.problem
+            run.cancel(area.problem, t)
+            area.refresh()
+    assert area.state == "interrupted"
+    menu = area.context(t, EDGE.root, QUAT, None)
+    assert "0.8 N contact outside the selected fingers" in menu.detail
+    with pytest.raises(ValueError, match="Withdrawal blocked"):
+        menu.resolve(Action(verb="recover", target="tins"), menu.revision)

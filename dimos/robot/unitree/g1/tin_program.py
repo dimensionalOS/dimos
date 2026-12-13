@@ -431,6 +431,14 @@ class TinTransfer(PoseProgram):
         return (1.0, self.opening) if self.tin.hand else (self.opening, 1.0)
 
     @property
+    def _right_table_pinch(self) -> bool:
+        return (
+            self.tin.hand == RIGHT.hand
+            and not self.grasp.station.counter
+            and not self.grasp.sideways
+        )
+
+    @property
     def entry_shift(self) -> FloatArray:
         return self._bias[:2].copy()
 
@@ -755,6 +763,12 @@ class TinTransfer(PoseProgram):
                 # home. Approach that support from 8 mm above instead.
                 height = (0.005 if outward else 0.003) if hand else (0.0 if outward else 0.008)
                 pos[hand, 2] += height - self._lowering
+                if self.phase == "release" and not outward and self._right_table_pinch:
+                    # Once the table supports the can, unload along the tool
+                    # axis as the jaws open. Holding the deep return pose
+                    # lets the palm settle onto the rim before retraction.
+                    wrist = Rotation.from_quat(base.orientations[hand], scalar_first=True)
+                    pos[hand] -= wrist.apply([JAW_MARGIN / 2, 0, 0])
         return KeypointPoses(pos, base.orientations)
 
     def _open_trim(
@@ -775,13 +789,7 @@ class TinTransfer(PoseProgram):
 
     def release_shift(self, actual: KeypointPoses, reading: ObjectObservation) -> FloatArray | None:
         """Clear the rim after a missed right-hand table entry with open fingers."""
-        if (
-            self.tin.hand != RIGHT.hand
-            or self.grasp.station.counter
-            or self.grasp.sideways
-            or reading.robot_force is None
-            or reading.robot_force <= 0.2
-        ):
+        if not self._right_table_pinch or reading.robot_force is None or reading.robot_force <= 0.2:
             return None
         shift = self._open_trim(actual, 4 + self.tin.hand, reading)
         if shift is None:
@@ -798,7 +806,7 @@ class TinTransfer(PoseProgram):
         rotation = Rotation.from_quat(wrists.orientations[hand], scalar_first=True)
         delta = np.asarray(reading.object_position) - wrists.positions[hand]
         x, side, z = rotation.inv().apply(delta)
-        if hand == RIGHT.hand and not self.grasp.station.counter and not self.grasp.sideways:
+        if self._right_table_pinch:
             # At the wrist pitch used for the table, a can centered between
             # the fingers can still be resting on the tips. Project its axis
             # into the finger plane and reserve room for slip during travel.
@@ -823,10 +831,13 @@ class TinTransfer(PoseProgram):
                     self._bias[:2] += shift
                     self._adjusted_entry = True
                     return self._update(now, 0.8, correction=True)
-            if depth > 0.164:
+            # Keep the projected axis within 6 mm of the nominal pinch
+            # on either side. Too deep a grip can put the palm on the rim
+            # as the fingers close or as the load returns to the table.
+            if not 0.152 <= depth <= 0.164:
                 if (
                     self._adjusted_entry
-                    or depth > 0.196
+                    or not 0.145 <= depth <= 0.196
                     or not 0.170 <= x <= 0.198
                     or abs(side) > 0.011
                     or reading.robot_force is None
@@ -834,9 +845,8 @@ class TinTransfer(PoseProgram):
                     or not 1 <= reading.support_force <= 2.7
                     or abs(reading.clearance) > 0.003
                 ):
-                    raise ValueError(
-                        f"Tin at fingertip edge ({depth * 1000:.0f} mm). Line up again"
-                    )
+                    edge = "palm" if depth < 0.152 else "fingertip edge"
+                    raise ValueError(f"Tin at {edge} ({depth * 1000:.0f} mm). Line up again")
                 shift = delta - rotation.apply(PINCH)
                 self._bias[:2] += shift[:2] * min(
                     1.0, 0.025 / max(1e-6, float(np.linalg.norm(shift[:2])))
@@ -990,11 +1000,7 @@ class TinTransfer(PoseProgram):
             # track substantially lower after a deep approach.
             assert self.destination is not None
             outward = self.destination[0] != self.pickup[0]
-            if outward or (
-                self.tin.hand == RIGHT.hand
-                and not self.grasp.station.counter
-                and not self.grasp.sideways
-            ):
+            if outward or self._right_table_pinch:
                 # Slow the final descent above the support. A deep right
                 # reach can strike the table even when returning in place.
                 # The left wrist tracks lower under load.

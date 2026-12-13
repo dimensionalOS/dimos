@@ -618,7 +618,14 @@ class TinActions:
                     reason = reason or f"{TINS[name].label} on the floor in the approach path"
             reset = self._reset_tin
             if reset:
-                reason = reason or self._withdrawal_obstacle(reset, self.latest[reset.name])
+                sample = self.latest[reset.name]
+                reason = reason or self._withdrawal_obstacle(reset, sample)
+                outside = sample.robot_force - sample.pad_loads[reset.hand]
+                if outside > 0.2:
+                    reason = reason or (
+                        f"{reset.label} has {outside:.1f} N contact outside the selected fingers. "
+                        "Withdrawal blocked"
+                    )
             if held:
                 reading = self.latest[held.tin.name].observation
                 if (
