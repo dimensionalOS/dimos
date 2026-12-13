@@ -368,9 +368,11 @@ class _Stride:
             )
         if forward < 0:
             return cls(
-                seconds=0.54, sway=0.055, lift=0.110, half_width=0.096, lead=0.0, rollover=0.25
+                seconds=0.54, sway=0.055, lift=0.110, half_width=0.110, lead=0.0, rollover=0.25
             )
-        return cls(seconds=0.60, sway=0.046, lift=0.085, half_width=0.110)
+        # Near a tick of command delay, a larger lateral shift can
+        # unload both feet at full forward speed.
+        return cls(seconds=0.60, sway=0.038, lift=0.085, half_width=0.110)
 
 
 class _WalkingSteps:
@@ -418,9 +420,11 @@ class _WalkingSteps:
         if carrying and command[0] < -0.10:
             self.first = 1
         elif not carrying and abs(command[0]) > abs(command[1]) + 0.015:
-            # Keep the leading foot loaded after a reversal. Ignore the
-            # small natural stagger when starting with level feet.
-            self.first = int(stagger * np.sign(command[0]) < -0.024)
+            # Start with the trailing foot. In a nearly square G1 stance
+            # the left foot sits slightly ahead. Keep that ordering within
+            # the deadband so backing up unloads the left foot first.
+            front_foot = int(stagger >= -0.024)
+            self.first = front_foot if command[0] < 0 else 1 - front_foot
         self.next_step = 0
         self.preview: list[_Footstep] = []
         self.offset = np.zeros((3, 3))
@@ -546,7 +550,7 @@ class _WalkingSteps:
         if not self.carrying:
             # Contralateral arm swing. At right toe-off the right arm is
             # forward. The wrists return to centre at mid-swing.
-            amplitude = (0.040 if command[0] > 0.1 else 0.018) * command[0] / 0.20
+            amplitude = (0.040 if command[0] > 0 else 0.018) * command[0] / 0.20
             arm = amplitude * np.cos(np.pi * cycle) * (1 - 2 * self.first)
             arm *= minimum_jerk(times / (0.66 * stride.seconds))
             swing = np.column_stack(

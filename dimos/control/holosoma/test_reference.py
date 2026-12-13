@@ -453,18 +453,55 @@ def test_walk_accelerates_through_a_consistent_preview_then_stops_on_release(
     np.testing.assert_allclose(released.positions[:, 0], np.tile(before, (len(offsets), 1)))
 
 
-@pytest.mark.parametrize("direction", [1.0, -1.0])
-def test_first_stride_keeps_the_leading_foot_planted(
-    reference: GlobalReference, direction: float
+@pytest.mark.parametrize(
+    ("direction", "stagger", "planted"),
+    [
+        (1.0, 0.0, 3),
+        (-1.0, 0.0, 2),
+        (-1.0, 0.01, 2),
+        (-1.0, 0.08, 2),
+        (-1.0, -0.08, 3),
+        (1.0, -0.08, 2),
+    ],
+)
+def test_start_and_reverse_load_opposite_feet_unless_already_staggered(
+    reference: GlobalReference, direction: float, stagger: float, planted: int
 ) -> None:
     stance = _stance(reference)
-    # This fixture faces north. Put the right ankle ahead in the commanded direction.
-    stance.positions[2, 1] += 0.08 * direction
+    stance.positions[3, 1] += stagger
     for _ in range(17):
         step = reference.drive(np.array([0.2 * direction, 0, 0]), 0.02, [0, 8], stance=stance)
     assert step.mode == "five_point"
-    np.testing.assert_allclose(step.positions[0, 2], stance.positions[2])
-    assert step.positions[0, 3, 2] > 0.095
+    np.testing.assert_allclose(step.positions[0, planted], stance.positions[planted])
+    swinging = 3 if planted == 2 else 2
+    assert step.positions[0, swinging, 2] > 0.095
+
+
+def test_forward_weight_transfer_stays_inside_the_delayed_tracking_envelope(
+    reference: GlobalReference,
+) -> None:
+    # The simulation sweeps include 18 ms of command delay. Excursions
+    # reaching 40 mm let the tracker unload both feet on a long stride.
+    stance = _stance(reference)
+    transfers = []
+    for _ in range(84):
+        step = reference.drive(np.array([0.20, 0, 0]), 0.02, [0, 8], stance=stance)
+        if step.mode == "five_point":
+            delta = step.positions[0, 1] - reference.window(np.zeros(3), [0]).positions[0, 1]
+            transfers.append(reference.rotation.inv().apply(delta)[1])
+    assert 0.03 < max(transfers) < 0.04
+    assert -0.04 < min(transfers) < -0.03
+
+
+def test_small_stick_change_does_not_jump_the_wrist_across_the_preview(
+    reference: GlobalReference,
+) -> None:
+    stance = _stance(reference)
+    for _ in range(34):
+        step = reference.drive(np.array([0.0999, 0, 0]), 0.02, [0, 1], stance=stance)
+    changed = reference.drive(np.array([0.1001, 0, 0]), 0.02, [0, 1], stance=stance)
+    assert changed.mode == step.mode == "five_point"
+    np.testing.assert_allclose(changed.positions[0, 4:6], step.positions[1, 4:6], atol=0.0001)
 
 
 def test_free_wrists_counter_swing_then_settle_to_calibrated_pose(
