@@ -165,7 +165,7 @@ def _landing(
     surface = COUNTER if y > 1.4 else TABLE
     # Name the actual patch. A delayed click cannot mean a new destination.
     z = surface.height + (DIAMETER if sideways else HEIGHT) / 2
-    dx, dy = tin.landing_offset(z)
+    dx, dy = tin.landing_offset(z, sideways=sideways)
     # Pelvis sway can cross a 20 mm grid boundary between preview and
     # confirmation. Keep that exact world point inside a 16 mm radius,
     # within the placement tolerance. Recheck support and clutter below.

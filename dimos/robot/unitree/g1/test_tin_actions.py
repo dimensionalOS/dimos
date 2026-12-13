@@ -1285,7 +1285,8 @@ def test_walking_replaces_the_original_spots_with_a_measured_landing(
         return
     (offer,) = [o for o in menu.offers if not o.reason]
     assert offer.verb == "place" and offer.position is not None
-    depth = 0.04 if tin is LEFT and location == "counter" else 0
+    # The 20 mm grid snaps the compensated right-hand descent to the next patch.
+    depth = (0.04 if tin is LEFT else 0.02) if location == "counter" else 0
     assert offer.position[:2] == pytest.approx((target[0], target[1] + depth))
     assert offer.position[2] == pytest.approx(0.9685 if location == "counter" else 0.776)
     action = Action(verb="place", target=offer.target)
@@ -1580,7 +1581,7 @@ def test_place_keeps_confirmed_patch_across_sway_but_rejects_a_new_location() ->
     sample(0.54, -1.154)
     first = area.context(0.54, root, QUAT, None)
     (place,) = [offer for offer in first.offers if not offer.reason]
-    assert place.position == pytest.approx((-1.16, 2.36, 0.9685))
+    assert place.position == pytest.approx((-1.16, 2.38, 0.9685))
     action = Action(verb="place", target=place.target)
     sample(0.56, -1.1497)
     assert (
@@ -1596,7 +1597,7 @@ def test_place_keeps_confirmed_patch_across_sway_but_rejects_a_new_location() ->
 
 
 @pytest.mark.parametrize(
-    ("gap", "tilt", "dz"), [(0.10, 1, 0.026), (0.10, 5, 0.015), (0.02, 2, 0.007)]
+    ("gap", "tilt", "dz"), [(0.12, 1, 0.026), (0.12, 5, 0.015), (0.095, 1, 0.012), (0.02, 2, 0.007)]
 )
 def test_loaded_counter_descent_limits_pitch_and_final_contact_speed(
     gap: float,
@@ -1626,7 +1627,8 @@ def test_loaded_counter_descent_limits_pitch_and_final_contact_speed(
     correction = transfer.step(0.56, wrists, settled=True, observation=sample)
     assert correction and correction.correction
     dx = -0.006 if gap > 0.035 else 0
-    np.testing.assert_allclose(correction.target.positions[1], (dx, 0, -dz))
+    dy = -0.0084 if gap > 0.035 else 0
+    np.testing.assert_allclose(correction.target.positions[1], (dx, dy, -dz))
     assert transfer.phase == "place" and transfer.openings[1] < 1
     run.cancel("Tin tipped past 8°", 0.57)
     area.refresh()

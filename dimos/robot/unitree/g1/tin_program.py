@@ -138,10 +138,20 @@ class Tin:
         targets = self.destinations
         return {targets["outward"]: side, targets["original_spot"]: np.asarray(position)}
 
-    def landing_offset(self, z: float) -> FloatArray:
-        # The left grip settles 4 cm farther onto the counter as the arm
-        # lowers. Include that displacement in the offered point up front.
-        return np.array([0.0, 0.04 if self.hand == 0 and z > COUNTER.height else 0.0])
+    def landing_offset(self, z: float, *, sideways: bool = False) -> FloatArray:
+        """Expected displacement along the counter normal during descent.
+
+        The measured arm arc depends on the loaded wrist. Account for it
+        both when offering a patch and when centring above that same point.
+        The flat right-hand grasp follows a different arc.
+        """
+        forward = 0.0
+        if z > COUNTER.height:
+            if self.hand == LEFT.hand:
+                forward = 0.040
+            elif not sideways:
+                forward = 0.024
+        return np.array([0.0, forward])
 
     def transfer(
         self,
@@ -393,6 +403,7 @@ class TinTransfer(PoseProgram):
         self._adjustments = 0
         self._level = Rotation.identity()
         self._trim = np.zeros(3)
+        self._fold = 0.0
         self.destination: FloatArray | None = None
         self._bias = np.zeros(3)
         self._support_since: float | None = None
@@ -459,6 +470,31 @@ class TinTransfer(PoseProgram):
         error = np.array([axis[1], -axis[0], 0.0])
         return -axis[2] * error if self.grasp.sideways else error
 
+    def _carry_pose(
+        self, pos: FloatArray, quat: FloatArray, trim: FloatArray, y: float, lifted: float
+    ) -> None:
+        """Level around the grasp and bring a table pickup in for walking."""
+        hand = self.tin.hand
+        wrist = Rotation.from_quat(quat[hand], scalar_first=True)
+        correction = Rotation.from_rotvec(trim - self._trim)
+        if not (self.grasp.sideways or self.grasp.station.counter):
+            # A straight-ahead right wrist loses grip depth during a pivot.
+            # Fold in on lift, then recover the reach over the last 38 cm
+            # of travel. At full reach the tin is 42 cm ahead of the base.
+            u = float(np.clip((COUNTER.y[0] - 0.42 - y) / 0.38, 0.0, 1.0))
+            fold = lifted * u * u * (3 - 2 * u)
+            change = fold - self._fold
+            self._fold = fold
+            pos[hand, 0] -= (0.024 if hand == LEFT.hand else 0.012) * change
+            if hand == RIGHT.hand:
+                correction = correction * Rotation.from_euler("z", 40 * change, degrees=True)
+            # Swing the wrist about the centre of the pinched cylinder.
+            # Rotating about the wrist sweeps the load across the finger pads.
+            radius = wrist.apply([0.18, 0.0, -0.015])
+            pos[hand] += radius - correction.apply(radius)
+        quat[hand] = (correction * wrist).as_quat(scalar_first=True)
+        self._trim = trim
+
     def drive(
         self, anchor: GlobalReference, sample: Measurement, command: FloatArray, dt: float
     ) -> FloatArray:
@@ -509,9 +545,8 @@ class TinTransfer(PoseProgram):
         )
         if hand == LEFT.hand:
             pos[2] += torso.apply([-0.015 * fraction, 0, 0])
-        wrist = Rotation.from_quat(quat[hand], scalar_first=True)
-        quat[hand] = (Rotation.from_rotvec(trim - self._trim) * wrist).as_quat(scalar_first=True)
-        self._trim = trim
+        origin = sample.frame.rotation.apply(anchor.position) + sample.frame.origin
+        self._carry_pose(pos, quat, trim, origin[1], min(self._rise / above_table, 1.0))
         anchor.set_three_point(pos, quat)
         velocity = command.copy()
         limit = 0.06 if self._rise < 0.09 else 0.14
@@ -519,7 +554,6 @@ class TinTransfer(PoseProgram):
         velocity[2] = np.clip(velocity[2], -0.20, 0.20)
         # Limit the walking anchor at the two facing worktops. Keep turns,
         # sideways travel and backing out available right up to either lip.
-        origin = sample.frame.rotation.apply(anchor.position) + sample.frame.origin
         yaw = Rotation.from_euler("z", rotation.as_euler("xyz")[2])
         planar = yaw.apply([*velocity[:2], 0])
         if -2.40 < origin[0] < -0.06 and 0.42 < origin[1] < 2.25:
@@ -547,10 +581,11 @@ class TinTransfer(PoseProgram):
         yaw = Rotation.from_euler("z", heading)
         root = hold.positions[2].copy()
         root[2] = EDGE.root[2]
-        # Draw back from the high lip before lowering the extended left
-        # hand. At the approach stance the open fingers meet the counter.
-        if self.tin.hand == LEFT.hand and goal[2] > COUNTER.height:
-            root -= yaw.apply([0.14, 0, 0])
+        # Clear the high lip with both hands still raised. At a deep
+        # approach either open gripper can catch as it swings down.
+        if goal[2] > COUNTER.height:
+            retreat_m = 0.14 if self.tin.hand == LEFT.hand else 0.115
+            root -= yaw.apply([retreat_m, 0, 0])
         if not self.carried:
             root = self.grasp.station.root
         rest = KeypointPoses(
@@ -618,7 +653,10 @@ class TinTransfer(PoseProgram):
         tilt = 0.0
         if obs.clearance > (0.035 if high_right else 0.008):
             shift[:2] = -(0.6 if high_right else 1.0) * np.clip(
-                delta[:2] + self.tin.landing_offset(self.destination[2]), -0.014, 0.014
+                delta[:2]
+                + self.tin.landing_offset(self.destination[2], sideways=self.grasp.sideways),
+                -0.014,
+                0.014,
             )
             if deep_left:
                 # The last 4 cm of descent added about 12 mm of lateral
@@ -636,6 +674,11 @@ class TinTransfer(PoseProgram):
             self._level = Rotation.from_rotvec(adjustment) * self._level
         if high_right:
             step = 0.026 if tilt < 0.04 else 0.015
+            # Brake before the elbow swings through the last hand span.
+            # Near the surface a long descent can drive the far rim into
+            # the counter before the support force is measured again.
+            if obs.clearance < 0.106:
+                step = min(step, 0.012)
             if obs.clearance <= 0.035:
                 step = 0.007
             shift[2] = -min(step, max(0.0015, obs.clearance * 0.48 + 0.0007))

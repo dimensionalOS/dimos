@@ -19,7 +19,8 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.models import MODEL_DIR
-from dimos.control.holosoma.policy import KeypointPoses
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, ProgramExecution
 from dimos.robot.unitree.g1.test_tin_actions import (
@@ -908,3 +909,82 @@ def test_loaded_table_descent_centres_in_air_before_taking_the_next_step(
     assert 0 < descent.target.positions[0, 0] <= 0.014
     assert descent.target.positions[0, 2] == pytest.approx(-drop)
     assert transfer.openings[0] < 1
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+def test_counter_withdrawal_clears_the_lip_before_lowering_the_hands(tin: Tin) -> None:
+    _, transfer = _hold(ready(), tin)
+    transfer.carried = True
+    pose = _neutral()
+    heading = Rotation.from_euler("z", 90, degrees=True)
+    pose.positions[:] = [-1.28, 1.98, 0.79]
+    pose.orientations[:] = heading.as_quat(scalar_first=True)
+    pose.positions[4 + tin.hand, 2] = 1.14
+    landing = np.array([-1.18, 2.44, 0.9685])
+    station = transfer.land(pose, _neutral(), landing)
+    retreat, rest = transfer.stages[-2:]
+    assert (retreat.name, rest.name) == ("return", "align")
+    # At 1.98 m the open right finger caught the counter during "align".
+    assert 1.80 < station.root[1] < 1.88
+    assert retreat.target.positions[tin.hand, 2] > 1.30
+    assert retreat.target.positions[2, 1] == pytest.approx(station.root[1])
+    np.testing.assert_array_equal(rest.target.positions[2], station.root)
+    np.testing.assert_array_equal(transfer.destination, landing)
+
+
+def test_landing_arc_follows_the_hand_and_grasp_at_the_high_surface() -> None:
+    right = replace(LEFT, hand=RIGHT.hand)
+    np.testing.assert_allclose(right.landing_offset(0.9685), (0, 0.024))
+    np.testing.assert_array_equal(right.landing_offset(0.946, sideways=True), (0, 0))
+    np.testing.assert_array_equal(right.landing_offset(0.776), (0, 0))
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+def test_loaded_turn_folds_about_the_pinched_tin_and_recovers_reach(tin: Tin) -> None:
+    area = ready()
+    _, program = _hold(area, tin)
+    program.carried = True
+    reading = area.fresh(0.52)
+    hand = 4 + tin.hand
+    neutral = _neutral()
+    neutral.orientations[hand] = Rotation.from_euler("y", 52, degrees=True).as_quat(
+        scalar_first=True
+    )
+    anchor = GlobalReference(neutral, EDGE.root, QUAT)
+    backward = np.array([-0.2, 0, 0])
+
+    def centre() -> FloatArray:
+        wrist = Rotation.from_quat(anchor.local_orientations[hand], scalar_first=True)
+        return np.asarray(
+            anchor.local_positions[hand] + wrist.apply([0.18, 0.0, -0.015]), dtype=np.float64
+        )
+
+    initial = centre()
+    before = initial
+    for _ in range(60):
+        program.drive(anchor, reading, backward, 0.02)
+        current = centre()
+        # The pinch should rise straight into the carry, without a lateral sweep.
+        assert np.linalg.norm(current - before) <= 0.0026
+        assert current[1] == pytest.approx(initial[1], abs=1e-8)
+        before = current
+    assert 0.010 < initial[0] - before[0] < 0.032
+    assert before[2] == pytest.approx(initial[2] + 0.13)
+    # Tilt feedback cannot rotate the load out of the selected patch.
+    tilted = replace(
+        reading,
+        observation=replace(
+            reading.observation,
+            object_orientation=tuple(
+                Rotation.from_euler("x", 4, degrees=True).as_quat(scalar_first=True)
+            ),
+        ),
+    )
+    for _ in range(12):
+        program.drive(anchor, tilted, np.array([0.0, 0.0, 0.25]), 0.02)
+    np.testing.assert_allclose(centre(), before, atol=1e-8)
+    for y in np.linspace(1.48, 1.95, 190):
+        anchor.position[1] = y
+        program.drive(anchor, reading, np.array([0.2, 0, 0]), 0.02)
+    np.testing.assert_allclose(centre(), initial + np.array([0.0, 0.0, 0.13]), atol=1e-8)
+    assert program.waiting and program.openings[tin.hand] < 0.67
