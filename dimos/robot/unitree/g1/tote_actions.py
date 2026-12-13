@@ -792,7 +792,7 @@ class ToteActions:
                     method="Lower both hands and verify support before releasing",
                 ),
             )
-            reading = reason or f"{self.site.label} held · {blocked or surface}"
+            reading = reason or f"{self.site.label} held · {blocked or surface.name}"
         return ActionContext(
             possession=possession,
             drive_reason=self.drive_reason,

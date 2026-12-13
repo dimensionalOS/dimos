@@ -1033,6 +1033,7 @@ def test_manual_tote_place_predicts_only_the_calibrated_counter_drop(
     menu = kitchen.context(1.28, pose.positions[0], pose.orientations[0], None)
     (landing,) = menu.offers
     assert landing.position and not landing.reason
+    assert menu.detail == f"Sand tote held · {landing.object_name}"
     kitchen.start(landing, run, previous=pose)
     hold, hover, place, *_ = run.program.stages
     assert hover.name == "preplace"
