@@ -38,7 +38,12 @@ from dimos.robot.unitree.g1.kitchen_workspace import (
     Separation,
     Station,
 )
-from dimos.robot.unitree.g1.manipulation import PoseProgram, PoseStage, ProgramExecution
+from dimos.robot.unitree.g1.manipulation import (
+    PoseProgram,
+    PoseStage,
+    ProgramExecution,
+    ReferenceUpdate,
+)
 from dimos.robot.unitree.g1.tin_program import (
     AWAY,
     DIAMETER,
@@ -55,6 +60,9 @@ from dimos.robot.unitree.g1.tin_program import (
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Possession
+
+_APPROACH_DEPTH = (-0.039, 0.016)
+_APPROACH_HEADING = 0.083
 
 
 def _tilted(m: Measurement, degrees: float, sideways: bool = False) -> bool:
@@ -184,12 +192,12 @@ def _alignment(root: FloatArray, quat: FloatArray, station: Station = EDGE) -> s
     _, angle = station.errors(root, quat)
     forward, lateral, _ = Rotation.from_euler("z", station.heading).inv().apply(root - station.root)
     offset = abs(lateral)
-    if angle > 0.083:
+    if angle > _APPROACH_HEADING:
         return f"Line up at the tins first. Heading error {np.degrees(angle):.1f}°"
     if offset > 0.037:
         return f"Line up at the tins first. Sideways offset {offset * 100:.1f} cm"
-    if not -0.039 <= forward <= 0.016:
-        depth = float(np.clip(forward, -0.039, 0.016) - forward)
+    if not _APPROACH_DEPTH[0] <= forward <= _APPROACH_DEPTH[1]:
+        depth = float(np.clip(forward, *_APPROACH_DEPTH) - forward)
         direction = "far from" if depth > 0 else "close to"
         return f"Line up at the tins first. {abs(depth) * 1000:.1f} mm too {direction} the edge"
     return None
@@ -206,6 +214,43 @@ def _approach_reason(grasp: TinGrasp, root: FloatArray, quat: FloatArray) -> str
     if angle > 0.81:
         return station.guidance(quat)
     return None
+
+
+class _LineUp(PoseProgram):
+    """Correct a small stance miss once, with both hands clear of the table."""
+
+    def __init__(self, stages: tuple[PoseStage, ...], station: Station) -> None:
+        super().__init__(stages, settle_seconds=0.85)
+        self.station = station
+        self._corrected = False
+
+    def correct(self, now: float, pose: KeypointPoses) -> ReferenceUpdate | None:
+        if (
+            self._corrected
+            or self.phase != "align"
+            or now < self.reference_end + self.settle_seconds
+        ):
+            return None
+        root, quat = pose.positions[0], pose.orientations[0]
+        if self.station.alignment(root, quat) or not _alignment(root, quat, self.station):
+            return None
+        goal = self.stages[-1].target
+        if np.max(np.linalg.norm(pose.positions[4:6] - goal.positions[:2], axis=1)) > 0.11:
+            return None
+        # The sparse tracker can settle just short of the stance. Repeating
+        # the nominal wrist/torso target leaves the same error indefinitely.
+        # Move the folded pose toward the centre of the depth band. Keep
+        # the original entry checks and never command the reach here.
+        yaw = Rotation.from_euler("z", self.station.heading)
+        forward, lateral, _ = yaw.inv().apply(self.station.root - root)
+        if abs(self.station.turn(quat)) > _APPROACH_HEADING:
+            return None
+        delta = np.array([forward + sum(_APPROACH_DEPTH) / 2, lateral, 0.0])
+        delta *= min(0.8, 0.026 / max(float(np.linalg.norm(delta)), 1e-6))
+        self._corrected = True
+        self.reference_end = now + 1.3
+        target = KeypointPoses(goal.positions + yaw.apply(delta), goal.orientations)
+        return ReferenceUpdate(target, 1.3, correction=True)
 
 
 class TinActions:
@@ -974,7 +1019,9 @@ class TinActions:
         # At the end of the walk the pelvis can still oscillate 5 mm
         # through the entry limit for half a second. Hold the final pose
         # through that transient, then check the original entry band.
-        return PoseProgram(stages, settle_seconds=0.85 if action.verb == "approach" else 0.38)
+        if action.verb == "approach":
+            return _LineUp(stages, self.station)
+        return PoseProgram(stages, settle_seconds=0.38)
 
     def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
         if action.verb != "place":

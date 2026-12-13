@@ -652,10 +652,11 @@ class TinTransfer(PoseProgram):
         # After a previous pickup the feet can finish closer to the table.
         # The left pad then lands short and to the right of the rim. Trim
         # the approach before entry, bounded by the open finger margin.
-        if hand == LEFT.hand and x > 0.008 and y < -0.005 and x <= 0.018:
-            # At the far side of the entry band, bringing the forearm
-            # straight down sweeps the base into the near rim.
-            self._bias[1:] = (0.018, 0.005)
+        if hand == LEFT.hand and 0.008 < x <= 0.018 and y < 0.005:
+            # The near rim meets the palm before the pads when the
+            # approach finishes on the outside of the can. Keep one
+            # open-jaw margin in depth, including on a second pickup.
+            self._bias[1:] = (min(0.018, JAW_MARGIN - y), 0.005)
         elif hand == LEFT.hand and -0.018 <= x < -0.010 and -0.010 <= y <= 0:
             # At the initial stance the left palm descends into the near
             # rim unless the measured approach is pulled back before entry.
@@ -665,9 +666,9 @@ class TinTransfer(PoseProgram):
         elif (
             hand == LEFT.hand
             and not self._adjusted_reach
-            and (x < -0.018 or y > 0.028)
-            and -0.036 <= x <= 0.018
-            and -0.010 <= y <= 0.035
+            and (abs(x) > 0.018 or y > 0.028)
+            and abs(x) <= 0.036
+            and -0.022 <= y <= 0.035
             and 0.110 <= z <= 0.155
             and reading.robot_force is not None
             and 0 <= reading.robot_force < 0.15
@@ -675,8 +676,9 @@ class TinTransfer(PoseProgram):
             and abs(reading.clearance) <= 0.003
             and np.linalg.norm(np.asarray(reading.object_position) - self.pickup) <= 0.003
         ):
-            # One horizontal trim above the rim. Keep both feet planted and
-            # fingers open, then remeasure against the original entry band.
+            # A return from walking can miss on either side. Move only
+            # above a stationary tin, then remeasure against the original
+            # entry band before descending with the same planted feet.
             trim = np.array([-x, 0.008 - y])
             trim *= min(0.75, 0.022 / np.linalg.norm(trim))
             target = self.stages[self.index].target
@@ -786,7 +788,7 @@ class TinTransfer(PoseProgram):
                     )
                 shift = delta - rotation.apply(PINCH)
                 self._bias[:2] += shift[:2] * min(
-                    1.0, 0.020 / max(1e-6, float(np.linalg.norm(shift[:2])))
+                    1.0, 0.025 / max(1e-6, float(np.linalg.norm(shift[:2])))
                 )
                 self._adjusted_entry = True
                 return self._update(now, 0.96, correction=True)

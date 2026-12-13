@@ -129,6 +129,10 @@ class PoseProgram:
         )
         self._previous_time = now
 
+    def correct(self, now: float, pose: KeypointPoses) -> ReferenceUpdate | None:
+        """Optionally refine a body target from the measured full pose before advancing."""
+        return None
+
     def step(
         self,
         now: float,
@@ -209,7 +213,11 @@ class ProgramExecution:
             settled = bool(np.all(linear < 0.03) and np.all(angular < 0.1))
         self.last_tick, self.last_wrists = now, wrists
         try:
-            update = self.program.step(now, wrists, settled=settled, observation=self.observation)
+            update = self.program.correct(now, keypoints)
+            if update is None:
+                update = self.program.step(
+                    now, wrists, settled=settled, observation=self.observation
+                )
             self.corrected = bool(update and update.correction)
         except ValueError as error:
             # An infeasible task reference cancels this program. The caller
