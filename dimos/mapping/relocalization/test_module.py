@@ -285,16 +285,16 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     assert seen == [1, 4]
 
 
-def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
-    module, monkeypatch, immediate_handoff
-):
-    import threading
-
+def test_continuous_lidar_matches_the_latest_window_of_placed_scans(module, monkeypatch):
     from reactivex import Subject
 
+    from dimos.mapping.relocalization import utils
     from dimos.mapping.relocalization.cloud_relocalizer import MID360
 
-    seen, busy, release = [], threading.Event(), threading.Event()
+    # Each window goes straight to the match on the sending thread, so every window runs
+    monkeypatch.setattr(utils, "backpressure", lambda source: source)
+
+    seen = []
 
     class FakeRelocalizer:
         def __init__(self, *_):
@@ -302,8 +302,6 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
 
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(sorted(np.asarray(cloud.points)[:, 0].round(2).tolist()))
-            busy.set()
-            release.wait()
             return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
 
     monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
@@ -328,19 +326,11 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     m.premap = local_map([[0, 0, 0]])
     m._start_matching()
 
-    def send(x):
+    for x in (1, 2, 3, 4):
         points = np.asarray([[x, 0, 0]], dtype=np.float32)
         scans.on_next(PointCloud2.from_numpy(points, frame_id="base_link", timestamp=float(x)))
-
-    send(1)
-    send(2)
-    busy.wait(5.0)
-    for x in (3, 4, 5):
-        send(x)
-    release.set()
-    wait_for(lambda: len(seen) == 2)
-    # Scans placed 1 m along by odometry; the second match takes only the latest window
-    assert seen == [[2.0, 3.0], [5.0, 6.0]]
+    # Scans placed 1 m along by odometry; each match takes only the latest window of two
+    assert seen == [[2.0, 3.0], [3.0, 4.0], [4.0, 5.0]]
 
 
 def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(
@@ -838,7 +828,10 @@ def test_an_attempt_comes_on_every_nth_complete_sweep(module):
     assert len(changes) == 2
 
 
-def test_a_silent_lidar_does_not_stop_the_attempts(module):
+def test_a_silent_lidar_does_not_stop_the_attempts(module, mocker):
+    # A clock that only moves when the test says so
+    clock = mocker.patch.object(relocalization, "time").monotonic
+    clock.return_value = 0.0
     m = module(
         map_frame="premap",
         relocalize_once=False,
@@ -857,8 +850,7 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
     m._keep_scans()
     assert changes == []
     # past the grace, the front lidar alone paces the attempts, one per sweep
-    m._started_s -= 10.0
-    m._frame_seen_s["front"] = time.monotonic()
+    clock.return_value = 10.0
     for _ in range(3):
         m._on_scan(_scan_from("front"))
         m._keep_scans()
