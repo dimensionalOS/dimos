@@ -444,6 +444,36 @@ def at_counter(
     return obj.model_copy(update={"snapshot": obj.snapshot.model_copy(update={"pose": pose})})
 
 
+@pytest.mark.parametrize("x", [-0.86, -1.26])
+def test_step_back_checks_the_selected_counter_spot_and_withdraws_straight(x: float) -> None:
+    actions = ToteActions()
+    actions.state = "placed"
+    actions.destination = np.array([x, 2.58, 0.9125])
+    actions.destination_quat = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+    root = np.array([0.12 - x, 0.08 - 2.13, 0.785])
+    quat = Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+    step = Action(verb="step_back", target="counter")
+    # Run a824 released the load 5 mm from its marker, 48 mm from the
+    # scripted route. The next step was checking the wrong destination.
+    placed = at_counter(1.0, x=x - 0.002)
+    pose = (x - 0.002, 2.585, *placed.snapshot.pose[2:])
+    actions.observe(
+        placed.model_copy(update={"snapshot": placed.snapshot.model_copy(update={"pose": pose})}),
+        1.0,
+        1.0,
+    )
+    context = actions.context(1.0, root, quat, None)
+    offer = context.resolve(step, context.revision)
+    assert offer.position is not None and offer.position == pytest.approx((x, 1.86, 0))
+    actions.prepare_move(step, standing(), standing(), 1.0, 0.25, 1)
+    assert actions.station is not None
+    np.testing.assert_allclose(actions.station.floor, offer.position)
+    actions.observe(at_counter(1.02, x=x + 0.06), 1.02, 1.02)
+    moved = actions.context(1.02, root, quat, None)
+    with pytest.raises(ValueError, match="stable, released tote"):
+        moved.resolve(step, moved.revision)
+
+
 def test_retreat_after_a_slip_needs_continuous_support_and_never_awards_a_delivery() -> None:
     actions = ToteActions()
     actions.state = "interrupted"

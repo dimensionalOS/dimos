@@ -384,6 +384,15 @@ class ToteActions:
         else:
             self._released_since = None
 
+    def _counter_retreat(self) -> Station:
+        # A manual landing can be anywhere on the clear strip. Withdraw
+        # along its normal, without crossing back to the scripted marker.
+        # An interrupted transfer still needs the surveyed recovery area.
+        stand = COUNTER_STAND.copy()
+        if self.state == "placed":
+            stand[0] = self.destination[0]
+        return Station(stand, np.pi / 2, True)
+
     def _counter_recovery(self) -> str | None:
         if self._resting_since is None or self.last_capture - self._resting_since < 0.5:
             return "Wait for steady support on the clear counter"
@@ -490,7 +499,7 @@ class ToteActions:
         pickup_reason = approach_reason = back_reason = withdraw_reason = None
         outside_stance = False
         station = Station.table(position)
-        retreat = Station(COUNTER_STAND, np.pi / 2, True)
+        retreat = self._counter_retreat()
         releasing = bool(obj and obj.robot_force > 0.5 and self.state == "interrupted")
         detail = f"Waiting for the {self.site.label.lower()}"
         if obj:
@@ -535,7 +544,7 @@ class ToteActions:
             back_reason = retreat.admission(robot, rotation, obj, releasing=releasing)
             if self.state == "interrupted":
                 back_reason = back_reason or self._counter_recovery()
-            elif not obj.released_at(TASK_COUNTER, COUNTER_QUAT):
+            elif not obj.released_at(self.destination, self.destination_quat):
                 back_reason = back_reason or "Need a stable, released tote at the counter"
             left, right = obs.finger_forces
             detail = f"Grip L {left:.1f} N · R {right:.1f} N · Support {obs.support_force:.1f} N"
@@ -809,7 +818,7 @@ class ToteActions:
         if target == "table":
             station = Station.table(np.asarray(position), step_back=action.verb == "step_back")
         elif target == "counter" and self.site is SAND and not measurement.table_fixture:
-            station = Station(COUNTER_STAND, np.pi / 2, True)
+            station = self._counter_retreat()
         else:
             raise ValueError("No matching approach in the current workspace")
         self.station = station

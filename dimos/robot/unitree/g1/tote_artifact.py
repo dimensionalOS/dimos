@@ -53,8 +53,14 @@ def tote_contract() -> bytes:
         "observations": ["joint state", "IMU", "root odometry", "both grippers", "fresh tote pose"],
         "capabilities": ["GlobalMocap", "Dex1-1 left", "Dex1-1 right", "simulation"],
         "gripper": "normalized opening: 0 closed, 1 open; existing Dex calibration",
-        "lifecycle": "explicit activation; one transfer; stop/drive/mode/gripper takeover cancels",
-        "reset": "new episode requires explicit robot/world reset; no automatic retry",
+        "lifecycle": (
+            "Explicit activation. A verified interactive lift can continue through manual driving. "
+            "Stop, gripper takeover or a competing control mode interrupts the transfer."
+        ),
+        "reset": (
+            "An episode reset is explicit. Confirmed separation can free the hands in the same "
+            "episode. Every retry requires a new request."
+        ),
         "privileged_inputs": ["simulator object pose", "simulator root odometry"],
         "feedback_inputs": "when enabled: continuous object pose, solved opposing-finger forces, support force, clearance; simulator only",
         "model": assets["models"]["global_mocap"],
