@@ -202,7 +202,7 @@ def _trial_stages(
     source: KeypointPoses,
     settings: dict[str, Any],
 ) -> tuple[PoseStage, ...]:
-    if table_fixture(settings) is not None:
+    if table_fixture(settings, source=source.positions[0]) is not None:
         return table_stages(
             candidate, initial, source, np.asarray(settings["destination_position"])
         )

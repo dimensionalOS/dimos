@@ -366,6 +366,41 @@ def test_placement_samples_are_stable_across_observations_and_resolve_to_the_exa
     np.testing.assert_allclose(place.object_goal.positions[0], [-0.47, -0.01, 0.72])
 
 
+def test_fixed_exclusion_applies_to_the_specific_sweep_while_holding() -> None:
+    layout = TableFixture.model_validate(
+        {
+            "video_sha256": "0" * 64,
+            "survey_sha256": "a" * 64,
+            "table_m": [2, 0.94, 0.72],
+            "rim_envelope_m": [0.30, 0.20, 0.15],
+            "pickup_m": [0.71, 0.13],
+            "yaw_rad": 0,
+            "clear_interval_m": [-0.15, 0.04],
+            "clear_depth_m": [-0.05, 0.05],
+            "review": "Mug and handle marked in three views",
+            "scale_sensitivity": 0.01,
+            "landmark_sensitivity_m": 0.002,
+            "fit_error_m": 0.003,
+            "obstacles": [
+                {"landmark": "mug", "offset_m": [-0.317, -0.363], "size_m": [0.19, 0.12, 0.12]}
+            ],
+        }
+    )
+    actions = ToteActions()
+    actions.observe(scene().model_copy(update={"table_fixture": layout}), 1, 100)
+    actions.prepare(standing(), 1)
+    actions.state = "lifted"
+    raised = scene(100.02, height=0.8, support=0, grip=15).model_copy(
+        update={"table_fixture": layout}
+    )
+    actions.observe(raised, 1.02, 100.02)
+    ctx = actions.context(1.02, np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0]), None)
+    for target in ("table_left", "table_left_near50", "table_l130_away50"):
+        ctx.resolve(Action(verb="place", target=target), ctx.revision)
+    with pytest.raises(ValueError, match="blocked by mug"):
+        ctx.resolve(Action(verb="place", target="table_left_away50"), ctx.revision)
+
+
 def test_a_moved_object_can_block_an_existing_choice_even_with_the_same_revision() -> None:
     actions = ToteActions()
     root, quat = np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0])

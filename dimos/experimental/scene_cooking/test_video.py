@@ -121,6 +121,7 @@ def test_checked_table_overlay_refuses_stale_inputs(tmp_path: Path) -> None:
     for names, x, dx, dy, z in [(TABLE, 0, 0.65, 0.45, 3), (RIM, 0.32, 0.15, 0.10, 2.85)]:
         corners = [(x + dx, dy, z), (x + dx, -dy, z), (x - dx, -dy, z), (x - dx, dy, z)]
         points.update(zip(names, corners, strict=True))
+    points["mug"] = (0.0, 0.30, 2.9)
     clicks = {name: project(model, xyz) for name, xyz in points.items()}
     checks = {name: marks.pop(image) for name, marks in clicks.items()}
     review = Review(
@@ -140,6 +141,17 @@ def test_checked_table_overlay_refuses_stale_inputs(tmp_path: Path) -> None:
     x, y = checks["rim_a"]
     row, col = int(y), int(x)
     assert (overlay[-480:][row - 3 : row + 4, col - 3 : col + 4] > 100).any()
+    cluttered = fit_table(
+        path,
+        clear_interval_m=(-0.15, 0.0),
+        review=fixture.review,
+        obstacles_m={"mug": (0.18, 0.12, 0.12)},
+    )
+    marked = review_table(tmp_path, image, cluttered)
+    assert np.count_nonzero(marked != overlay) > 400
+    moved = cluttered.obstacles[0].model_copy(update={"offset_m": (-0.15, -0.30)})
+    with pytest.raises(ValueError, match="match the checked survey"):
+        review_table(tmp_path, image, cluttered.model_copy(update={"obstacles": (moved,)}))
     with pytest.raises(ValueError, match="independent image"):
         review_table(tmp_path, frames[0].image, fixture)
     with pytest.raises(ValueError, match="match the checked survey"):

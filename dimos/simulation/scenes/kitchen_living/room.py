@@ -259,6 +259,15 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
     cx, cy, _ = layout.top_center
     box("Architecture/floor", (cx, cy, -0.055), (length + 5, width + 5, 0.11), (0.22, 0.25, 0.27))
     prefix = "Furniture/SortingTable/"
+    # Each exclusion reuses the table's static collision and contact
+    # material. Copy the template before creating its visible cube.
+    for index, obstacle in enumerate(layout.obstacles):
+        path = prefix + f"obstacle_{index}_{obstacle.landmark.replace('-', '_')}"
+        source = pxr.Sdf.Path("/apartment/" + prefix + "top")
+        if not pxr.Sdf.CopySpec(layer, source, layer, pxr.Sdf.Path("/apartment/" + path)):
+            raise ValueError(f"Unable to build table exclusion for {obstacle.landmark}")
+        center = (*obstacle.xy, height + obstacle.size_m[2] / 2)
+        box(path, center, obstacle.size_m, (0.88, 0.24, 0.07))
     thickness = 0.045
     box(
         prefix + "top",

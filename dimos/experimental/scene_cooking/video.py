@@ -329,6 +329,7 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
             clear_interval_m=fixture.clear_interval_m,
             clear_depth_m=fixture.clear_depth_m,
             review=fixture.review,
+            obstacles_m={box.landmark: box.size_m for box in fixture.obstacles},
         )
         != fixture
     ):
@@ -338,7 +339,7 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
     model, indexed = _review_frames(folder, [image], sources)
     camera = model.views[image]
     frame = _frame_pixels(folder, indexed[image], camera)
-    table, rim, patch = project_fixture(survey, fixture, camera)
+    projection = project_fixture(survey, fixture, camera)
     legend = np.full((86, frame.shape[1], 3), (36, 27, 16), dtype=np.uint8)
     maximum = max(survey.image_errors_px[image].values())
     _label(
@@ -349,9 +350,9 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
     )
     for col, (name, polygon, color) in enumerate(
         (
-            ("Table", table, (213, 224, 122)),
-            ("Simulated rim", rim, (254, 192, 111)),
-            ("Allowed centres", patch, (72, 196, 255)),
+            ("Table", projection.table, (213, 224, 122)),
+            ("Simulated rim", projection.rim, (254, 192, 111)),
+            ("Reviewed centres", projection.patch, (72, 196, 255)),
         )
     ):
         # OpenCV draws on integer pixel centres, COLMAP on half-integers.
@@ -361,4 +362,11 @@ def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.
         x = 20 + col * min(235, frame.shape[1] // 3)
         cv2.line(legend, (x, 61), (x + 23, 61), color, 3, cv2.LINE_AA)
         _label(legend, name, (x + 33, 67), 0.53)
+    for label, faces in projection.obstacles.items():
+        edges = np.rint((faces - 0.5) * 16).astype(np.int32)
+        lines = [*edges, *edges.transpose(1, 0, 2).copy()]
+        cv2.polylines(frame, lines, True, (34, 25, 16), 4, cv2.LINE_AA, shift=4)
+        cv2.polylines(frame, lines, True, (82, 103, 255), 2, cv2.LINE_AA, shift=4)
+        x, y = np.min(faces, axis=(0, 1))
+        _label(frame, f"Keep clear / {label}", (max(0, int(x)), max(16, int(y) - 9)), 0.51)
     return np.vstack([legend, frame])

@@ -180,7 +180,7 @@ This keeps the goal on the measured support. A destination outside the
 reviewed area or from a different table height fails validation. A valid
 surface point can still be beyond the robot's reach.
 
- The loader translates the task to the existing simulation
+The loader translates the task to the existing simulation
 coordinates. It uses the estimated table dimensions, relative pickup and
 yaw. It retains the 300 × 200 × 150 mm tote template, a 0.85 kg mass,
 assumed floor, leg shapes, thickness and material parameters. The tabletop
@@ -192,7 +192,37 @@ spawn and `--kitchenliving.table-fixture=/absolute/path/to/fixture.json`.
 This replaces the rest of the apartment with the local proxy. Keep the
 original capture, sparse model, annotation and review together. The proxy
 is suitable for local simulation experiments only.
+### Preserve nearby clutter
 
+Review the complete approach, arm clearance and both ends of a move.
+The local proxy omits unmarked objects. For a fixed exclusion, mark
+one **top centre** as an additional point in the same survey, such as
+`mug`. Check it on unused images too. Supply the full conservative
+extent in metres along table X, table Y and up. Include handle reach on
+both sides of the centre, scale uncertainty and things the camera misses.
+If the object moves or the bounds are uncertain, clear or resurvey the
+area before rehearsal.
+
+```python
+layout = fit_table(
+    folder / "survey.json",
+    clear_interval_m=(-0.15, 0.06),
+    clear_depth_m=(-0.05, 0.05),
+    obstacles_m={"mug": (0.19, 0.12, 0.12)},
+    review="Synthetic mug rim checked from both sides. Envelope includes handle.",
+)
+(folder / "fixture.json").write_text(layout.model_dump_json(indent=2))
+```
+
+The box sits on the surface at the measured centre. It has static
+collision and matching visible geometry. A box cannot reproduce the
+contact response of a loose object. Desktop and the evaluator reject
+short transfers whose swept tote and gripper bounds overlap the box.
+The evaluator checks both nominal and settled starting positions. This
+conservative rectangle can exclude a spot reachable along another path.
+It says nothing about arm or whole-body clearance. Inspect the work area
+again after any change. An empty obstacle list preserves the original
+fixture encoding.
 
 ### See the proxy against an unused image
 
@@ -216,7 +246,7 @@ blue traces the **simulated** rim using the fixed proxy dimensions,
 and amber traces the approved range of tote centres at tabletop
 height. A line is expected if the review omitted depth. The overlay
 has no occlusion model. The amber mark does not include grippers or
-the outside of the tote. A mug near the proposed motion remains a
-potential obstacle even if the proxy fits. Exclude that part of the
-surface or model the obstruction before rehearsal. Keep all source
-images and overlays local.
+the outside of the tote. Red boxes mark the reviewed exclusions. Check
+that each one encloses the object in every unused view. Exclude any
+unmodelled obstruction from the work area before rehearsal. Keep all
+source images and overlays local.

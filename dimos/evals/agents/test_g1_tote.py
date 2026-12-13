@@ -14,6 +14,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -163,7 +164,7 @@ def test_surveyed_trial_observes_the_same_placement_goal_as_the_live_action() ->
     initial = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
     source = KeypointPoses(np.array([[-0.47, 0.075, 0.729]]), np.array([[1.0, 0, 0, 0]]))
     destination = [-0.47, -0.065, 0.729]
-    settings = {
+    settings: dict[str, Any] = {
         "table_fixture": {
             "table_m": [1.50, 0.90, 0.729],
             "rim_envelope_m": [0.30, 0.20, 0.15],
@@ -194,6 +195,20 @@ def test_surveyed_trial_observes_the_same_placement_goal_as_the_live_action() ->
         _trial_stages(
             candidate, initial, source, {**settings, "destination_quaternion": [1, 0, 0, 0]}
         )
+
+    # The nominal start just clears this box. A settled pickup 2 cm
+    # farther back no longer clears it along the same planned move.
+    measured = {
+        **dict(settings["table_fixture"]),
+        "obstacles": [
+            {"landmark": "tin", "offset_m": [-0.29, -0.35], "size_m": [0.18, 0.12, 0.12]}
+        ],
+    }
+    settings = {**settings, "table_fixture": measured}
+    _trial_stages(candidate, initial, source, settings)
+    moved = KeypointPoses(source.positions - [0.02, 0, 0], source.orientations)
+    with pytest.raises(ValueError, match="blocked by tin"):
+        _trial_stages(candidate, initial, moved, settings)
 
 
 def test_operator_wait_is_a_timed_part_of_the_surveyed_trial() -> None:

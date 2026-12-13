@@ -35,6 +35,7 @@ def fitted(tmp_path: Path) -> TableFixture:
         corners = np.array([[1, -1], [1, 1], [-1, 1], [-1, -1]]) * [depth / 2, width / 2] + [x, y]
         points.update({key: [a, b, z] for key, (a, b) in zip(names, corners, strict=True)})
     points.update(foot_left=[0.6, -0.3, 0], foot_right=[0.6, 0.3, 0])
+    points["mug"] = [0.11, -0.26, 0.808]
     rotation = Rotation.from_euler("zyx", [0.4, 0.8, -1.2])
     marks = {
         key: Landmark(
@@ -121,14 +122,51 @@ def test_image_projects_the_proxy_not_the_marks(fitted: TableFixture, tmp_path: 
             "height": 480,
         }
     )
-    table, rim, strip = project_fixture(survey, fitted, camera)
+    projection = project_fixture(survey, fitted, camera)
+    table, rim, strip = projection.table, projection.rim, projection.patch
     np.testing.assert_allclose(table, [[495, 340], [495, 140], [145, 140], [145, 340]])
     np.testing.assert_allclose(rim[0], [320 + 500 * 0.56 / 1.85, 240])
     np.testing.assert_allclose(strip[0], [422.5, 252.5])
     np.testing.assert_allclose(strip[[0, 1]], strip[[3, 2]])
     changed = fitted.model_copy(update={"yaw_rad": np.pi / 2, "clear_depth_m": (-0.05, 0.03)})
-    _, rotated, patch = project_fixture(survey, changed, camera)
+    turned = project_fixture(survey, changed, camera)
+    rotated, patch = turned.rim, turned.patch
     np.testing.assert_allclose(rotated[0], [320 + 500 * 0.51 / 1.85, 240 - 500 * 0.25 / 1.85])
     np.testing.assert_allclose(patch[:, 0], [430, 430, 410, 410])
+    assert "obstacles" not in fitted.model_dump()
+    sizes = {"mug": (0.18, 0.12, 0.12)}
+    fixed = fit_table(
+        tmp_path / "survey.json",
+        clear_interval_m=(-0.15, 0),
+        review=fitted.review,
+        obstacles_m=sizes,
+    )
+    assert fixed.obstacles[0].offset_m == pytest.approx((-0.30, -0.36))
+    assert fixed.obstacles[0].xy == pytest.approx((-0.77, -0.28))
+    faces = project_fixture(survey, fixed, camera).obstacles["mug"]
+    np.testing.assert_allclose(faces[0, 0], [370, 320])
+    np.testing.assert_allclose(faces[1, 0], [320 + 100 / 1.88, 240 + 160 / 1.88])
     with pytest.raises(ValueError, match="behind"):
         camera.project(2 * position + world.apply([0, 0, 1]))
+
+
+@pytest.mark.parametrize(
+    ("name", "extent", "reason"),
+    [
+        ("missing", (0.1, 0.1, 0.2), "separate"),
+        ("rim_b", (0.1, 0.1, 0.2), "separate"),
+        ("mug", (0.1, 0.1, 0.05), "above the surface"),
+        ("mug", (0.2, 0.5, 0.12), "outside the tabletop"),
+        ("mug", (0.2, 0.1, float("inf")), "finite"),
+    ],
+)
+def test_review_cannot_assign_arbitrary_or_incomplete_boxes(
+    fitted: TableFixture, tmp_path: Path, name: str, extent: tuple[float, float, float], reason: str
+) -> None:
+    with pytest.raises(ValueError, match=reason):
+        fit_table(
+            tmp_path / "survey.json",
+            clear_interval_m=(-0.15, 0),
+            review=fitted.review,
+            obstacles_m={name: extent},
+        )

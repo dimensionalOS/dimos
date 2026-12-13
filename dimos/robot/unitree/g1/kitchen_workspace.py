@@ -133,6 +133,47 @@ class TaskFrame:
         )
 
 
+def table_path_blocked(
+    source: FloatArray,
+    goal: FloatArray,
+    layout: TableFixture | None,
+    neighbors: tuple[NearbyBody, ...] = (),
+) -> str | None:
+    """Conservative sweep of the carried tote and both grippers on a short move.
+
+    The measured table may have fixed exclusions. The apartment reports
+    nearby movable bodies instead. Neither check covers the walk or arms.
+    """
+    # Allow ±0.1 rad yaw, open jaws outside both rims and tracking error.
+    # The local grasp raises the tote about 8 cm.
+    dx, dy, _ = SMALL_SIZE
+    mx, my = dx / 2 + 0.035, dy / 2 + 0.065
+    x0, x1 = sorted((source[0], goal[0]))
+    y0, y1 = sorted((source[1], goal[1]))
+    base = min(source[2], goal[2])
+    if layout is not None:
+        for box in layout.obstacles:
+            x, y = box.xy
+            lx, ly, _ = box.size_m
+            if (
+                x0 - mx <= x + lx / 2
+                and x1 + mx >= x - lx / 2
+                and y0 - my <= y + ly / 2
+                and y1 + my >= y - ly / 2
+            ):
+                return f"Path blocked by {box.landmark.replace('_', ' ')}"
+    for body in neighbors:
+        x, y, z = body.position
+        gap = hypot(
+            max(0, x0 - x - mx, x - x1 - mx),
+            max(0, y0 - y - my, y - y1 - my),
+            max(0, base - z - 0.02, z - base - 0.38),
+        )
+        if gap <= body.radius_m:
+            return f"Path blocked by {body.name.replace('_', ' ')}"
+    return None
+
+
 @dataclass(frozen=True)
 class Measurement:
     observation: ObjectObservation
@@ -255,29 +296,14 @@ class Measurement:
         )
 
     def blocked(self, source: FloatArray, goal: FloatArray) -> str | None:
-        """Check dynamic clutter over the local swept tote and gripper volume.
+        """Check the local scene over the local swept tote and gripper volume.
 
         The static aisle, reach and support are independently qualified. This
         check applies to short table moves only, never the walk to the counter.
         """
         if self.neighbors is None:
             return "Waiting for all movable objects"
-        # Allow ±0.1 rad yaw, the grippers outside both rims, and 2 cm of
-        # tracking margin. The local grasp raises the tote about 8 cm.
-        dx, dy, _ = SMALL_SIZE
-        x0, x1 = sorted((source[0], goal[0]))
-        y0, y1 = sorted((source[1], goal[1]))
-        base = min(source[2], goal[2])
-        for body in self.neighbors:
-            x, y, z = body.position
-            gap = hypot(
-                max(0, x0 - x - dx / 2 - 0.035, x - x1 - dx / 2 - 0.035),
-                max(0, y0 - y - dy / 2 - 0.065, y - y1 - dy / 2 - 0.065),
-                max(0, base - z - 0.02, z - base - 0.38),
-            )
-            if gap <= body.radius_m:
-                return f"Path blocked by {body.name.replace('_', ' ')}"
-        return None
+        return table_path_blocked(source, goal, self.table_fixture, self.neighbors)
 
     def resting_on_counter(self) -> bool:
         """Local withdrawal only. A tote at rest can still miss the delivery goal."""

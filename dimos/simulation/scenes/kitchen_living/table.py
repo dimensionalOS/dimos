@@ -30,6 +30,23 @@ SAGE_XY = (-1.94, 0.08)  # opposite end of the authored sorting table
 SMALL_SIZE = (0.30, 0.20, 0.15)
 
 
+class TableObstacle(BaseModel):
+    """Fixed exclusion on the support. Its landmark locates the top centre.
+
+    The author specifies a conservative size along the table axes. Include
+    handles, measurement error and any unobserved protrusions in this size.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    landmark: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,62}$")
+    offset_m: tuple[float, float]  # relative to the nominal pickup
+    size_m: tuple[Positive, Positive, Positive]
+
+    @property
+    def xy(self) -> tuple[float, float]:
+        return PICKUP_XY[0] + self.offset_m[0], PICKUP_XY[1] + self.offset_m[1]
+
+
 class TableFixture(BaseModel):
     """Task-scale proxy. X points out of the near table edge, Y to the operator's right.
 
@@ -53,6 +70,7 @@ class TableFixture(BaseModel):
     clear_interval_m: tuple[float, float]
     # Signed X offsets from pickup. Older surveys only checked the line at X=0.
     clear_depth_m: tuple[float, float] | None = None
+    obstacles: tuple[TableObstacle, ...] = Field(default=(), exclude_if=lambda v: not v)
     review: str = Field(min_length=10)
     # Sensitivity to omitting a view and maximum rectangle fit error.
     scale_sensitivity: float = Field(ge=0, le=0.02)
@@ -74,6 +92,18 @@ class TableFixture(BaseModel):
         c, s = abs(cos(self.yaw_rad)), abs(sin(self.yaw_rad))
         dx, dy, _ = SMALL_SIZE
         margin = 0.02 + max(self.landmark_sensitivity_m, self.fit_error_m)
+        if len({box.landmark for box in self.obstacles}) != len(self.obstacles):
+            raise ValueError("Each table obstacle needs a distinct landmark")
+        for box in self.obstacles:
+            ox, oy = box.offset_m
+            lx, ly, _ = box.size_m
+            if abs(x + ox) + lx / 2 > length / 2 or abs(y + oy) + ly / 2 > width / 2:
+                raise ValueError(f"{box.landmark} extends outside the tabletop")
+            if (
+                abs(ox) <= (dx * c + dy * s + lx) / 2 + margin
+                and abs(oy) <= (dx * s + dy * c + ly) / 2 + margin
+            ):
+                raise ValueError(f"{box.landmark} overlaps the pickup or its tracking margin")
         if (
             max(abs(x + back), abs(x + front)) + (dx * c + dy * s) / 2 + margin > length / 2
             or max(abs(y + low), abs(y + high)) + (dx * s + dy * c) / 2 + margin > width / 2

@@ -80,6 +80,26 @@ def test_measured_table_never_inherits_a_counter_goal() -> None:
     assert fixture is not None
     assert fixture.top_center == pytest.approx((-0.93, 0.08, 0.72))
 
+    mug = {"landmark": "mug", "offset_m": [-0.317, -0.363], "size_m": [0.19, 0.12, 0.12]}
+    workspace = {**patch.model_dump(), "obstacles": [mug]}
+    table_fixture({"table_fixture": workspace, "destination_position": [-0.47, -0.065, 0.72]})
+    with pytest.raises(ValueError, match="blocked by mug"):
+        table_fixture({"table_fixture": workspace, "destination_position": [-0.52, -0.065, 0.72]})
+    with pytest.raises(ValueError, match="overlaps the pickup"):
+        table_fixture(
+            {
+                "table_fixture": {**workspace, "obstacles": [{**mug, "offset_m": [0, 0]}]},
+                "destination_position": [-0.47, -0.065, 0.72],
+            }
+        )
+    with pytest.raises(ValueError, match="distinct"):
+        table_fixture(
+            {
+                "table_fixture": {**workspace, "obstacles": [mug, mug]},
+                "destination_position": [-0.47, -0.065, 0.72],
+            }
+        )
+
 
 @pytest.mark.parametrize("defect", ["none", "decimated", "shifted", "missing", "legacy"])
 def test_walking_replay_requires_all_contact_solves_on_each_applied_tick(

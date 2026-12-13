@@ -29,9 +29,11 @@ from dimos.simulation.scenes.kitchen_living.room import (
     KitchenLiving,
     KitchenLivingConfig,
     body_bounds,
+    measured_table,
     neighbors,
     scaled_totes,
 )
+from dimos.simulation.scenes.kitchen_living.table import TableFixture
 from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 
@@ -202,3 +204,54 @@ def test_emit_one_complete_frame_even_with_latest_delivery(scene: UsdModel) -> N
         assert received[0].ts == 4.2
     finally:
         kitchen.stop()
+
+
+def test_surveyed_box_reuses_static_collision_with_matching_visual(scene: UsdModel) -> None:
+    pxr = load_pxr()
+    stage = open_stage(scene.usd)
+    pxr.UsdGeom.Scope.Define(stage, "/apartment/Materials")
+    table = "Furniture/SortingTable/"
+    for name in ("Architecture/floor", table + "top", *(table + f"leg_{i}" for i in range(4))):
+        path = "/apartment/" + name
+        pxr.UsdGeom.Xform.Define(stage, path).AddTranslateOp()
+        shape = pxr.UsdGeom.Cube.Define(stage, path + "/collision")
+        shape.CreateSizeAttr(1)
+        shape.AddScaleOp()
+        pxr.UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
+    layout = TableFixture.model_validate(
+        {
+            "video_sha256": "0" * 64,
+            "survey_sha256": "a" * 64,
+            "table_m": [2, 0.94, 0.72],
+            "rim_envelope_m": [0.30, 0.20, 0.15],
+            "pickup_m": [0.71, 0.13],
+            "yaw_rad": 0,
+            "clear_interval_m": [-0.15, 0.04],
+            "review": "Mug and handle marked in three views",
+            "scale_sensitivity": 0.01,
+            "landmark_sensitivity_m": 0.002,
+            "fit_error_m": 0.003,
+            "obstacles": [
+                {
+                    "landmark": "coffee-mug",
+                    "offset_m": [-0.317, -0.363],
+                    "size_m": [0.19, 0.12, 0.12],
+                }
+            ],
+        }
+    )
+    base = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
+    result = measured_table(base, layout)
+    assert measured_table(result, layout) is result
+    assert "obstacle_0" not in measured_table(base, layout.model_copy(update={"obstacles": ()})).usd
+    with pytest.raises(ValueError, match="original room"):
+        measured_table(result, layout.model_copy(update={"obstacles": ()}))
+    inspect = open_stage(result.usd)
+    prim = inspect.GetPrimAtPath("/apartment/Furniture/SortingTable/obstacle_0_coffee_mug")
+    assert prim.GetChild("collision").HasAPI(pxr.UsdPhysics.CollisionAPI)
+    assert not prim.GetChild("visual").HasAPI(pxr.UsdPhysics.CollisionAPI)
+    np.testing.assert_allclose(prim.GetAttribute("xformOp:translate").Get(), [-0.787, -0.283, 0.78])
+    for key in ("collision", "visual"):
+        np.testing.assert_allclose(
+            prim.GetChild(key).GetAttribute("xformOp:scale").Get(), [0.19, 0.12, 0.12]
+        )

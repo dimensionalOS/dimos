@@ -28,6 +28,7 @@ import tempfile
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.constants import STATE_DIR
@@ -46,8 +47,9 @@ from dimos.evals.environments.lib.placement import PlacementLimits
 from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.robot.unitree.g1.kitchen_workspace import table_path_blocked
 from dimos.simulation.scenes.kitchen_living.room import ORIGINAL_TOTE_SCALE, ToteScale
-from dimos.simulation.scenes.kitchen_living.table import TableFixture
+from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, TableFixture
 
 PROTOCOL_PATH = Path(__file__).parents[1] / "suites" / "g1_tote_protocol.json"
 SOLVES_PER_TICK = 10
@@ -60,7 +62,9 @@ def protocol(path: Path = PROTOCOL_PATH) -> dict[str, Any]:
     return dict(json.loads(path.read_text()))
 
 
-def table_fixture(settings: dict[str, Any]) -> TableFixture | None:
+def table_fixture(
+    settings: dict[str, Any], *, source: NDArray[np.float64] | None = None
+) -> TableFixture | None:
     """Reject an apartment route or an unreviewed surface before creating a plant."""
     if "table_fixture" not in settings:
         return None
@@ -77,6 +81,9 @@ def table_fixture(settings: dict[str, Any]) -> TableFixture | None:
         raise ValueError(
             "Declare a placement on the surveyed table within the reviewed strip or patch"
         )
+    origin = np.asarray((*PICKUP_XY, layout.table_m[2])) if source is None else source
+    if reason := table_path_blocked(origin, destination, layout):
+        raise ValueError(reason)
     return layout
 
 

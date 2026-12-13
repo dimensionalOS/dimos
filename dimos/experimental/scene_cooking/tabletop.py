@@ -14,6 +14,7 @@
 
 """Fit one portable tabletop task to an offline, metric landmark survey."""
 
+from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 
@@ -21,7 +22,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.experimental.scene_cooking.landmarks import CameraView, MetricSurvey
-from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE, TableFixture
+from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE, TableFixture, TableObstacle
 
 # Starting at the left of the near edge, continue right then away from the operator.
 TABLE = ("near_left", "near_right", "far_right", "far_left")
@@ -55,12 +56,15 @@ def fit_table(
     clear_interval_m: tuple[float, float],
     review: str,
     clear_depth_m: tuple[float, float] | None = None,
+    obstacles_m: dict[str, tuple[float, float, float]] | None = None,
 ) -> TableFixture:
     """Locate a level support and tote using rim corners and two visible floor contacts.
 
     The two floor marks give a height under the level-support assumption.
     Review the approach separately. Hidden space, mass, inside rim geometry
-    and friction are not observable from these correspondences.
+    and friction are not observable from these correspondences. For each
+    fixed exclusion give a top centre landmark and reviewed full extents
+    in metres. Its box is aligned with the table and sits on the surface.
     """
     raw = path.read_bytes()
     survey = MetricSurvey.model_validate_json(raw)
@@ -85,6 +89,17 @@ def fit_table(
         or np.ptp(local[:, 2]) > 0.015
     ):
         raise ValueError("Inconsistent corner order or tilted tote")
+    obstacles = []
+    for key, extent in sorted((obstacles_m or {}).items()):
+        if key in names or key not in survey.landmarks:
+            raise ValueError(f"{key} needs a separate obstacle landmark")
+        landmark = survey.landmarks[key]
+        marks.append(landmark)
+        ox, oy, oz = (landmark.position_m - origin) @ basis.T
+        obstacle = TableObstacle(landmark=key, offset_m=(ox - x, oy - y), size_m=extent)
+        if not 0 < oz <= obstacle.size_m[2]:
+            raise ValueError(f"{key} top must be above the surface and inside its reviewed box")
+        obstacles.append(obstacle)
     return TableFixture(
         video_sha256=survey.video_sha256,
         survey_sha256=hashlib.sha256(raw).hexdigest(),
@@ -94,6 +109,7 @@ def fit_table(
         yaw_rad=float(np.arctan2(basis[1] @ rotation[0], basis[0] @ rotation[0])),
         clear_interval_m=clear_interval_m,
         clear_depth_m=clear_depth_m,
+        obstacles=tuple(obstacles),
         review=review,
         scale_sensitivity=survey.scale_sensitivity,
         landmark_sensitivity_m=max(pt.leave_one_out_m for pt in marks),
@@ -101,9 +117,19 @@ def fit_table(
     )
 
 
+@dataclass(frozen=True)
+class TableProjection:
+    """Image pixels for the proxy geometry. Each box has bottom and top faces."""
+
+    table: NDArray[np.float64]
+    rim: NDArray[np.float64]
+    patch: NDArray[np.float64]
+    obstacles: dict[str, NDArray[np.float64]]
+
+
 def project_fixture(
     survey: MetricSurvey, layout: TableFixture, camera: CameraView
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+) -> TableProjection:
     """Project the fitted table, simulated tote rim and allowed centres into a camera.
 
     Each polygon contains four pixels in near-left to far-left order.
@@ -128,4 +154,8 @@ def project_fixture(
     low, high = layout.clear_interval_m
     back, front = layout.clear_depth_m or (0.0, 0.0)
     patch = np.asarray([(front, low), (front, high), (back, high), (back, low)])
-    return table, rim, pixels(patch + layout.pickup_m)
+    boxes = {}
+    for box in layout.obstacles:
+        face = corners * box.size_m[:2] + box.offset_m + np.asarray(layout.pickup_m)
+        boxes[box.landmark] = np.stack((pixels(face), pixels(face, box.size_m[2])))
+    return TableProjection(table, rim, pixels(patch + layout.pickup_m), boxes)
