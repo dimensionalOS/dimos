@@ -327,6 +327,7 @@ class _Stride:
     half_width: float
     lead: float = 0.07
     rollover: float = 0.0  # toe-off to heel strike, radians
+    swing_advance: float = 0.0  # fraction of the swing at mid-height
     double_support: float = 0.06
     prepare: float = 0.07
     rise: float = 0.010
@@ -413,10 +414,17 @@ class _Stride:
                 lead=0.13 - 0.06 * fraction,
                 rollover=0.21,
             )
-        # Near a tick of command delay, a larger lateral shift can
-        # unload both feet at full forward speed.
+        # Bring the foot through a little earlier so it has time to
+        # slow down before contact. Ease off toward a diagonal step.
+        straight = 1.0 - abs(side) / forward
         return cls(
-            seconds=0.60, sway=0.038, lift=0.085, half_width=0.110, lead=0.03, ankle_x=-0.014
+            seconds=0.60,
+            sway=0.038,
+            lift=0.085 - 0.005 * straight,
+            half_width=0.110,
+            lead=0.03,
+            ankle_x=-0.014 - 0.008 * straight,
+            swing_advance=0.055 * straight,
         )
 
 
@@ -589,7 +597,12 @@ class _WalkingSteps:
         for step in self.preview:
             phase = (times - step.begin) / stride.seconds
             u = np.clip((phase - stride.double_support / 2) / (1 - stride.double_support), 0, 1)
-            alpha = minimum_jerk(u)[:, None]
+            # Shift horizontal progress without moving either endpoint
+            # or changing the time of peak clearance.
+            progress = u
+            if stride.swing_advance:
+                progress = u + stride.swing_advance * (4 * u * (1 - u)) ** 2
+            alpha = minimum_jerk(progress)[:, None]
             i = step.foot + 2
             pos[:, i] += (step.position - pos[:, i]) * alpha
             pos[:, i, 2] += step.height * (4 * u * (1 - u)) ** 2.25

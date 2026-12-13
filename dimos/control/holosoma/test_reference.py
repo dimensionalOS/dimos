@@ -537,6 +537,25 @@ def test_start_and_reverse_load_opposite_feet_unless_already_staggered(
     assert step.positions[0, swinging, 2] > 0.095
 
 
+def test_forward_swing_slows_before_touchdown(reference: GlobalReference) -> None:
+    stance = _stance(reference)
+    # This fixture faces +Y. The right foot swings first.
+    steps = [reference.drive(np.array([0.20, 0, 0]), 0.02, [0], stance=stance) for _ in range(44)]
+    path = np.array([step.positions[0, 2] for step in steps if step.mode == "five_point"])
+    high = path[:, 2] > 0.036
+    first, last = np.flatnonzero(high)[[0, -1]]
+    swing = path[first - 1 : last + 2]
+    travel = np.diff(swing[:, 1])
+    assert np.min(travel) >= -1e-10
+    assert np.max(swing[:, 2]) == pytest.approx(0.115, abs=0.001)
+    # At maximum clearance the foot has already covered more than
+    # half its distance. It can settle without another forward surge.
+    peak = np.isclose(swing[:, 2], np.max(swing[:, 2]))
+    fraction = (swing[peak, 1].mean() - swing[0, 1]) / travel.sum()
+    assert 0.55 < fraction < 0.65
+    assert travel[-5:].sum() < travel[:5].sum()
+
+
 def test_forward_weight_transfer_stays_inside_the_delayed_tracking_envelope(
     reference: GlobalReference,
 ) -> None:
