@@ -1,11 +1,95 @@
 # Contextual actions in Spatial Desktop
 
 December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `c8a18ceefc`, Spatial Desktop `pim/feat/contextual-actions` at
-`6976374`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
+at `d54822397e`, Spatial Desktop `pim/feat/contextual-actions` at
+`fe12d73`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
+
+## Build a routine from observed objects
+
+Use the [packaged kitchen command](#two-work-areas-in-one-room) below
+with `--kitchenliving.main-spawn=tin_approach`. It starts the existing
+blueprint facing the two tins. The selected policy is Holosoma
+GlobalMocap. The blueprint name still contains SONIC. Recording is off.
+
+1. In **Control → Routines → Objects**, compare the two tins with the two
+   totes. A marker identifies a measured object. The provider checks
+   stance, reach and support before offering an action. Focusing a
+   distant tote explains what needs to change. The cup, fruit and other
+   scenery have no manipulation provider here.
+2. With controls disarmed, open **Build → For each · Tins in strip**.
+   Choose **Pick**, then **Place → Outward**. Tap Pick to inspect the hand
+   used for each item. Name the routine **Spread tins** and save. Another
+   way to build the same loop is to select a tin and its placement in
+   the room and choose **Repeat for each**.
+3. Open **Saved → Review**. The first pair should name Right tin and
+   Right spot, the second Left tin and Left spot. Arm in Control and
+   choose **Run once**. Keep the tab visible and Control open.
+   **Results** shows each observed step. A stop leaves later steps
+   unexecuted. Inspect the recovery offered by the controller. After
+   recovery, review the current group again before requesting a new run.
+4. On completion, both tins should be outside the starting strip. The
+   group now has zero matches. The saved definition remains under
+   **Other routines** until the group is available again.
+
+The saved definition below has ID
+`48942cd15d1a2a9a67e448f17c645713fa2b6dc1c5dd829c553358ea0795933d`.
+
+```json
+{
+  "version": 2,
+  "name": "Spread tins",
+  "steps": [
+    {"verb": "pick", "target": "item"},
+    {"verb": "place", "target": "outward"}
+  ],
+  "for_each": "tins_in_strip"
+}
+```
+
+The agent reads `list_actions`, then calls `run_routine` with the saved
+ID, current revision and ordered targets from `resolved`. Membership can
+change without a new revision. Both clients must supply the complete
+reviewed list. The orchestrator freezes it at admission, checks the next
+step at dispatch and waits for a matching terminal observation. The menu
+retains up to 16 receipts for the current run. A new run replaces it.
+Existing version 1 sequences keep their IDs and explicit target binding.
+
+### Measurements for Spread tins
+
+The numbers below describe individual simulator runs. A controller receipt
+measures clearance at grasp confirmation. The lateral displacements
+compare sampled object positions before lift and after release.
+
+| Session suffix | Input | Result |
+| --- | --- | --- |
+| `e6b1` | Safari, first saved loop | Desktop requested cancellation during the first reach. The trigger was unresolved. A later feedback fault occurred separately. |
+| `5d2b` | Agent skill | Both tins transferred. Outward travel measured 84 and 92 mm. |
+| `e89b` | Safari | Two steps succeeded. The left approach stopped at 29 mm depth. After release and reset only the left tin remained. Its retry stopped 34 mm off centre. |
+| `84da` | Agent skill | After the open-hand correction was added, the second grip stopped at 199 mm reach. The upper limit remained 198 mm. |
+| `4eed` | Agent skill | Both tins transferred. Outward travel measured 85 and 83 mm. |
+| `c60b` | Safari, Review → Run once | All four steps confirmed. Outward travel measured 85 and 91 mm. |
+
+Run `20261213-153048-c60b` used the installed DimOS wheel at
+`d54822397e` with the live Desktop checkout. The tin program digest was
+`4f4dae9dca28903bfa2bcda91b8b673bf435a0fafc2173b67f73a8d25bc45471`.
+The operator zip selects the tote candidate and the wheel supplies the tin
+skill. Right and left grasp receipts showed 56 and 65 mm clearance and
+15.5 and 16.7 N grip respectively. Both placement receipts showed 0.0 N
+grip and 1.9 N support. The operator inspected all four results and
+disarmed. Subsequent UI changes added **Add** in Objects, reduced panel
+height and separated close placement markers. The failed attempts above
+preclude a reliability claim. This check covers neither physical sensing
+nor general navigation between a table and a counter.
+
+## Earlier operator trials
+
+The sections below retain their original control names. **Objects**
+replaces Actions and **Review** replaces Targets. The current room keeps
+ordinary prompts next to their objects. The lower strip appears for
+placement, execution or recovery.
 
 ## Choose a target in the room
 
