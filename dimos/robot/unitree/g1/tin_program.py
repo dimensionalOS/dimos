@@ -303,6 +303,12 @@ class TinTransfer(PoseProgram):
         above_table = 0.13
         extra = 0.28 if self.tin.hand else 0.13
         height = above_table + extra * float(np.clip((obs.object_position[1] - 1.05) / 0.65, 0, 1))
+        # The tracker can settle higher after a sidestep than after the
+        # pickup. Trim excess hover over the low table while stationary,
+        # leaving room for the operator to drive away with the same grasp.
+        if not command.any() and TABLE.contains(obs.object_position) and obs.clearance > 0.18:
+            correction = np.clip((obs.clearance - 0.19) * 1.8, 0.0, 0.04)
+            height = min(height, max(0.09, self._rise - correction * dt))
         rise = float(np.clip(height - self._rise, -0.12 * dt, 0.12 * dt))
         self._rise += rise
         # Correct the measured cylinder axis, leaving yaw free. Integrate in

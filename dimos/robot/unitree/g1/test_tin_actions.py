@@ -493,6 +493,25 @@ def test_carried_tin_leaves_pickup_lean_once_without_changing_grasp(tin: Tin, pi
     assert reference.local_positions[4 + tin.hand, 2] == pytest.approx(0.13)
 
 
+def test_stop_over_table_trims_excess_height_without_releasing() -> None:
+    area = ready()
+    _, program = _hold(area, LEFT)
+    program.carried = True
+    reference = GlobalReference(_neutral(), EDGE.root, QUAT)
+    sample = area.fresh(0.52)
+    for _ in range(60):
+        program.drive(reference, sample, np.array([0.0, 0.2, 0.0]), 0.02)
+    high = replace(sample, observation=replace(sample.observation, clearance=0.224))
+    wrist = reference.local_positions[4, 2]
+    stopped = program.drive(reference, high, np.zeros(3), 0.02)
+    np.testing.assert_array_equal(stopped, np.zeros(3))
+    assert 0 < wrist - reference.local_positions[4, 2] <= 0.00081
+    assert program.waiting and program.opening < 0.67
+    aisle = replace(high, observation=replace(high.observation, object_position=(-1.3, 0.6, 1.0)))
+    program.drive(reference, aisle, np.zeros(3), 0.02)
+    assert reference.local_positions[4, 2] == pytest.approx(wrist)
+
+
 @pytest.mark.parametrize(("tin", "lean"), [(RIGHT, 0.546), (LEFT, 0.611)])
 @pytest.mark.parametrize("spot", ["home", "out"])
 def test_resume_single_hand_after_measured_lean(tin: Tin, lean: float, spot: str) -> None:
