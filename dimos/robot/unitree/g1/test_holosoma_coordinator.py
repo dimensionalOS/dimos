@@ -499,6 +499,7 @@ def test_global_waits_for_root_before_releasing_simulation_startup(coordinator, 
         ("late", "capture expired"),
         ("future", "ahead of encoder clock"),
         ("dropout", "root pose expired"),
+        ("gyro_gap", "gyro capture gap"),
         ("position_jump", "discontinuity"),
         ("heading_jump", "discontinuity"),
         ("clock_reset", "moved backwards"),
@@ -524,6 +525,10 @@ def test_estimated_root_faults_stop_output_and_do_not_self_resume(coordinator, f
     elif fault == "dropout":
         clock.return_value += 0.15
         feedback(c, q, stamp=1.17, root=False)
+    elif fault == "gyro_gap":
+        clock.return_value += 0.024
+        msg.ts = 1.044
+        feedback(c, q, stamp=msg.ts, root=False)
     elif fault == "position_jump":
         msg.pose.pose.position.x += 0.5
     elif fault == "heading_jump":

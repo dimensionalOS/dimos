@@ -443,7 +443,85 @@ def _robot(
             else []
         )
 
-    control_stack = control()
+    prefix = f"{mounted}/" if mounted else ""
+
+    def with_control(
+        *localization_modules: Blueprint | MetaBlueprint, estimated_root: bool = False
+    ) -> MetaBlueprint:
+        robot = autoconnect(
+            body.blueprint(
+                attached_to=mounted,
+                kp=None if holosoma else tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
+                kd=None if holosoma else tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
+                **({"plant": "model15"} if simulation and (holosoma or switching) else {}),
+                **({"contact_rate_hz": 50.0} if switching else {}),
+                **({"joint_commands": declaration.joint_commands} if not simulation else {}),
+                **(
+                    {"network_interface": "eth0", "feedback_rate_hz": 100.0}
+                    if not simulation
+                    else {}
+                ),
+            ),
+            sensors,
+            *hands,
+            control(estimated_root=estimated_root),
+            *localization_modules,
+            HumanoidWebXRTeleopModule.blueprint(
+                input_timeout_s=0.15,
+                policy=policy,
+                policy_switching="stationary_hgpt" if switching else "off",
+            ),
+            ChoiceAtom(
+                name="recording", choices={"on": recording, "off": autoconnect()}, default="on"
+            ),
+        ).remappings(
+            [
+                (coordinator, "g1_motor_command", "motor_command"),
+                (coordinator, "g1_joint_state", "joint_state"),
+                (coordinator, "g1_imu", "imu"),
+                (coordinator, "g1_support_state", "support_state"),
+                (coordinator, "twist_command", "cmd_vel"),
+                (HumanoidWebXRTeleopModule, "tele_cmd_vel", "cmd_vel"),
+                (HumanoidWebXRTeleopModule, "left_controller_output", "left_cartesian_command"),
+                (HumanoidWebXRTeleopModule, "right_controller_output", "right_cartesian_command"),
+            ]
+        )
+        if simulation:
+            assert spawn is not None
+            robot = autoconnect(
+                scene.blueprint(object_pose_rate_hz=25 if kitchen_actions else 0),
+                # In this authored scene t* covers the totes and tins. The surveyed
+                # table retains one tote, so the selector still resolves there.
+                MujocoSim.blueprint(object_contact_rates={"t*": 50.0} if kitchen_actions else {}),
+                # Andrew's G1 mapper (#5640/#5641), registered to this scene's
+                # actual TF root. Mapping does not require autonomous navigation.
+                RayTracingVoxelMap.blueprint(
+                    voxel_size=0.08,
+                    max_range=15.0,
+                    global_emit_every=50,
+                    world_frame=spawn.frame.partition("/")[0],
+                ),
+                on_mount(
+                    robot,
+                    spawn,
+                    shared={
+                        "odom",
+                        "color_image",
+                        "camera_info",
+                        "lidar",
+                        "cmd_vel",
+                        "object_contacts",
+                    },
+                ),
+            )
+        # The estimated-root task integrates gyro samples between fixes.
+        # Keep a bounded burst (32 ms at 500 Hz) on the same IMU topic.
+        # The gyro still rejects any capture gap over 20 ms.
+        imu = ZenohTransport[Imu](
+            "dimos/g1/imu", Imu, queue_capacity=16 if estimated_root else 1, qos=QOS_LATEST_WINS
+        )
+        return robot.transports({(f"{prefix}imu", Imu): imu})
+
     if simulation:
 
         def lidar(rate_hz: float) -> Blueprint:
@@ -488,77 +566,16 @@ def _robot(
             ]
         )
         sources = {
-            "truth": autoconnect(control(), lidar(10)),
+            "truth": with_control(lidar(10)),
             # Same total Livox point rate, assembled into shorter scans so
             # localization has margin inside the unchanged root deadline.
-            "pointlio_validation": autoconnect(control(), lidar(20), localization),
+            "pointlio_validation": with_control(lidar(20), localization),
         }
         if policy.startswith("holosoma_global_"):
-            sources["pointlio"] = autoconnect(control(estimated_root=True), lidar(20), localization)
-        control_stack = autoconnect(
-            ChoiceAtom(name="localization", default="truth", choices=sources)
-        )
-
-    robot = autoconnect(
-        body.blueprint(
-            attached_to=mounted,
-            kp=None if holosoma else tuple(TRACK_KP if humanoid_gpt else SONIC_KP),
-            kd=None if holosoma else tuple(TRACK_KD if humanoid_gpt else SONIC_KD),
-            **({"plant": "model15"} if simulation and (holosoma or switching) else {}),
-            **({"contact_rate_hz": 50.0} if switching else {}),
-            **({"joint_commands": declaration.joint_commands} if not simulation else {}),
-            **({"network_interface": "eth0", "feedback_rate_hz": 100.0} if not simulation else {}),
-        ),
-        sensors,
-        *hands,
-        control_stack,
-        HumanoidWebXRTeleopModule.blueprint(
-            input_timeout_s=0.15,
-            policy=policy,
-            policy_switching="stationary_hgpt" if switching else "off",
-        ),
-        ChoiceAtom(name="recording", choices={"on": recording, "off": autoconnect()}, default="on"),
-    ).remappings(
-        [
-            (coordinator, "g1_motor_command", "motor_command"),
-            (coordinator, "g1_joint_state", "joint_state"),
-            (coordinator, "g1_imu", "imu"),
-            (coordinator, "g1_support_state", "support_state"),
-            (coordinator, "twist_command", "cmd_vel"),
-            (HumanoidWebXRTeleopModule, "tele_cmd_vel", "cmd_vel"),
-            (HumanoidWebXRTeleopModule, "left_controller_output", "left_cartesian_command"),
-            (HumanoidWebXRTeleopModule, "right_controller_output", "right_cartesian_command"),
-        ]
-    )
-    if simulation:
-        assert spawn is not None
-        robot = autoconnect(
-            scene.blueprint(object_pose_rate_hz=25 if kitchen_actions else 0),
-            # In this authored scene t* covers the totes and tins. The surveyed
-            # table retains one tote, so the selector still resolves there.
-            MujocoSim.blueprint(object_contact_rates={"t*": 50.0} if kitchen_actions else {}),
-            # Andrew's G1 mapper (#5640/#5641), registered to this scene's
-            # actual TF root. Mapping does not require autonomous navigation.
-            RayTracingVoxelMap.blueprint(
-                voxel_size=0.08,
-                max_range=15.0,
-                global_emit_every=50,
-                world_frame=spawn.frame.partition("/")[0],
-            ),
-            on_mount(
-                robot,
-                spawn,
-                shared={
-                    "odom",
-                    "color_image",
-                    "camera_info",
-                    "lidar",
-                    "cmd_vel",
-                    "object_contacts",
-                },
-            ),
-        )
-    prefix = f"{mounted}/" if mounted else ""
+            sources["pointlio"] = with_control(lidar(20), localization, estimated_root=True)
+        robot = autoconnect(ChoiceAtom(name="localization", default="truth", choices=sources))
+    else:
+        robot = with_control()
     return robot.transports(
         {
             ("cmd_vel", Twist): _latest("cmd_vel", Twist),
@@ -568,7 +585,6 @@ def _robot(
                 "g1/motor_command", MotorCommandArray
             ),
             (f"{prefix}joint_state", JointState): _latest("g1/joints", JointState),
-            (f"{prefix}imu", Imu): _latest("g1/imu", Imu),
             ("object_contacts", KitchenFrame): pZenohTransport(
                 ZenohTopic("dimos/scene/object_contacts", queue_capacity=1, qos=QOS_LATEST_WINS)
             ),

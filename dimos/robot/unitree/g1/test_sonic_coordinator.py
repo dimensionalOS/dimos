@@ -89,6 +89,7 @@ def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
     )
     assert ports[("main/g1sonicrecorder", "lidar_imu")] == ports[(estimator.name, "imu_raw")]
     assert ports[(control.name, "g1_imu")] == "main/imu"
+    assert bp.transport_map[("main/imu", Imu)].topic.queue_capacity == 1
     assert ports[(adapter.name, "lidar_odometry")] == ports[(estimator.name, "odometry")]
     assert ports[(adapter.name, "joint_state")] == ports[(control.name, "g1_joint_state")]
     assert ports[(adapter.name, "initial_world_odometry")] == "odom"
@@ -128,6 +129,11 @@ def test_pointlio_control_consumes_estimate_while_recording_truth_separately(
     estimator = next(a for a in bp.active_blueprints if a.module is PointLio)
     assert estimator.kwargs["lidar_meas_cov"] == 100.0
     assert ports[(control.name, "g1_odom")] == "main/estimated_odom"
+    imu = decode(encode(bp.transport_map[(ports[(control.name, "g1_imu")], Imu)]))
+    assert imu.topic.pattern == "dimos/g1/imu"
+    assert imu.topic.queue_capacity == 16
+    assert bp.transport_map[("main/joint_state", JointState)].topic.queue_capacity == 1
+    assert bp.transport_map[("main/motor_command", MotorCommandArray)].topic.queue_capacity == 1
     assert ports[("main/g1lio", "initial_world_odometry")] == "odom"
     assert ports[("main/g1sonicrecorder", "estimated_odom")] == "main/estimated_odom"
     assert ports.get(("main/g1sonicrecorder", "odom"), "odom") == "odom"
