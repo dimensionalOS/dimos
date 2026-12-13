@@ -22,6 +22,8 @@ import pytest
 
 av = pytest.importorskip("av")
 pytest.importorskip("pycolmap")
+from dimos.experimental.scene_cooking.landmarks import MetricLength, Reconstruction, Review, measure
+from dimos.experimental.scene_cooking.tabletop import RIM, TABLE, fit_table
 from dimos.experimental.scene_cooking.test_landmarks import cameras, project
 from dimos.experimental.scene_cooking.video import (
     Clip,
@@ -29,6 +31,7 @@ from dimos.experimental.scene_cooking.video import (
     extract_views,
     reconstruct,
     review_sheet,
+    review_table,
     sha256,
 )
 
@@ -58,8 +61,7 @@ def test_keep_best_frames_at_source_times_and_reject_mutated_views(tmp_path: Pat
         reconstruct(folder)
 
 
-@pytest.mark.parametrize("changed", ["anchor", "review", "clip"])
-def test_review_shows_real_pixels_and_checks_source_identity(tmp_path: Path, changed: str) -> None:
+def _review_clip(tmp_path: Path) -> tuple[Reconstruction, tuple[VideoFrame, ...]]:
     folder = tmp_path / "images"
     folder.mkdir()
     model = cameras()
@@ -86,6 +88,12 @@ def test_review_shows_real_pixels_and_checks_source_identity(tmp_path: Path, cha
     manifest.write_bytes(raw)
     model = model.model_copy(update={"views": images, "clip_sha256": sha256(manifest)})
     (tmp_path / "cameras.json").write_text(model.model_dump_json())
+    return model, clip.frames
+
+
+@pytest.mark.parametrize("changed", ["anchor", "review", "clip"])
+def test_review_shows_real_pixels_and_checks_source_identity(tmp_path: Path, changed: str) -> None:
+    model, frames = _review_clip(tmp_path)
     truth = project(model, (0.1, 0, 3))
     anchors = {"corner": {frames[i].image: truth[frames[i].image] for i in (0, -1)}}
     selected = [frames[i].image for i in (0, 2, 4)]
@@ -95,8 +103,47 @@ def test_review_shows_real_pixels_and_checks_source_identity(tmp_path: Path, cha
     assert np.all(fourth[100:120, 100:120] == 80)
     assert not np.all(anchor[100:120, 100:120] == 0)
     if changed == "clip":
-        manifest.write_bytes(raw + b" ")
+        manifest = tmp_path / "clip.json"
+        manifest.write_bytes(manifest.read_bytes() + b" ")
     else:
-        (folder / frames[-1 if changed == "anchor" else 4].image).write_bytes(b"altered")
+        (tmp_path / "images" / frames[-1 if changed == "anchor" else 4].image).write_bytes(
+            b"altered"
+        )
     with pytest.raises(ValueError, match="different selection|bytes have changed"):
         review_sheet(tmp_path, anchors, selected)
+
+
+def test_checked_table_overlay_refuses_stale_inputs(tmp_path: Path) -> None:
+    model, frames = _review_clip(tmp_path)
+    image = frames[3].image
+    # Camera sees the worktop from above. Its positive depth points down.
+    points = {"foot_left": (0.45, 0.3, 3.72), "foot_right": (0.45, -0.3, 3.72)}
+    for names, x, dx, dy, z in [(TABLE, 0, 0.65, 0.45, 3), (RIM, 0.32, 0.15, 0.10, 2.85)]:
+        corners = [(x + dx, dy, z), (x + dx, -dy, z), (x - dx, -dy, z), (x - dx, dy, z)]
+        points.update(zip(names, corners, strict=True))
+    clicks = {name: project(model, xyz) for name, xyz in points.items()}
+    checks = {name: marks.pop(image) for name, marks in clicks.items()}
+    review = Review(
+        camera_sha256=sha256(tmp_path / "cameras.json"),
+        observations=clicks,
+        references=(
+            MetricLength(start="near_left", end="near_right", length_m=0.9, source="tape"),
+        ),
+        image_checks={image: checks},
+    )
+    (tmp_path / "review.json").write_text(review.model_dump_json())
+    path = tmp_path / "survey.json"
+    path.write_text(measure(tmp_path).model_dump_json())
+    fixture = fit_table(path, clear_interval_m=(-0.15, 0.0), review="Flat test fixture")
+    overlay = review_table(tmp_path, image, fixture)
+    assert overlay.shape[0] > 480 and overlay.shape[1:] == (640, 3)
+    x, y = checks["rim_a"]
+    row, col = int(y), int(x)
+    assert (overlay[-480:][row - 3 : row + 4, col - 3 : col + 4] > 100).any()
+    with pytest.raises(ValueError, match="independent image"):
+        review_table(tmp_path, frames[0].image, fixture)
+    with pytest.raises(ValueError, match="match the checked survey"):
+        review_table(tmp_path, image, fixture.model_copy(update={"yaw_rad": 0.5}))
+    (tmp_path / "images" / image).write_bytes(b"altered")
+    with pytest.raises(ValueError, match="bytes have changed"):
+        review_table(tmp_path, image, fixture)

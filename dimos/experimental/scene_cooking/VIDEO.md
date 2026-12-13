@@ -192,3 +192,31 @@ spawn and `--kitchenliving.table-fixture=/absolute/path/to/fixture.json`.
 This replaces the rest of the apartment with the local proxy. Keep the
 original capture, sparse model, annotation and review together. The proxy
 is suitable for local simulation experiments only.
+
+
+### See the proxy against an unused image
+
+When you have `image_checks`, run this after fitting the fixture. The
+review needs the same camera file, marked points, selected JPEGs and
+survey used by the fixture. A changed source or a frame already used
+to fit a point cannot provide a confirmation.
+
+```python
+from dimos.experimental.scene_cooking.video import review_table
+
+for image in survey.image_errors_px:
+    annotated = review_table(folder, image, layout)
+    output = folder / ("inspect-" + Path(image).stem + ".png")
+    if not cv2.imwrite(str(output), annotated):
+        raise OSError(output)
+```
+
+Look at the fit from both ends of the table. Cyan traces the support,
+blue traces the **simulated** rim using the fixed proxy dimensions,
+and amber traces the approved range of tote centres at tabletop
+height. A line is expected if the review omitted depth. The overlay
+has no occlusion model. The amber mark does not include grippers or
+the outside of the tote. A mug near the proposed motion remains a
+potential obstacle even if the proxy fits. Exclude that part of the
+surface or model the obstruction before rehearsal. Keep all source
+images and overlays local.

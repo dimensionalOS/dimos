@@ -20,8 +20,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.experimental.scene_cooking.landmarks import Landmark, MetricSurvey
-from dimos.experimental.scene_cooking.tabletop import RIM, TABLE, fit_table
+from dimos.experimental.scene_cooking.landmarks import CameraView, Landmark, MetricSurvey
+from dimos.experimental.scene_cooking.tabletop import RIM, TABLE, fit_table, project_fixture
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
 
 
@@ -102,3 +102,33 @@ def test_only_explicit_review_can_extend_the_original_strip(fitted: TableFixture
     assert patch.destination(outward_m=-0.04, right_m=0.04) == pytest.approx((-0.51, 0.12, 0.708))
     with pytest.raises(ValueError, match="outside"):
         patch.destination(outward_m=-0.041)
+
+
+def test_image_projects_the_proxy_not_the_marks(fitted: TableFixture, tmp_path: Path) -> None:
+    survey = MetricSurvey.model_validate_json((tmp_path / "survey.json").read_bytes())
+    # Point an overhead camera down at the table from 2 m away, in this
+    # fixture's rotated and translated SfM coordinates. 1 model unit = 50 cm.
+    survey = survey.model_copy(update={"metres_per_unit": 0.5})
+    world = Rotation.from_euler("zyx", [0.4, 0.8, -1.2])
+    position = world.apply([0.0, 0.0, 2.708]) + np.array([4.0, 3.0, -2.0])
+    optical = Rotation.from_euler("x", np.pi) * world.inv()
+    camera = CameraView.model_validate(
+        {
+            "center": (2 * position).tolist(),
+            "camera_from_world": optical.as_matrix().tolist(),
+            "intrinsics": [500, 320, 240, 0],
+            "width": 640,
+            "height": 480,
+        }
+    )
+    table, rim, strip = project_fixture(survey, fitted, camera)
+    np.testing.assert_allclose(table, [[495, 340], [495, 140], [145, 140], [145, 340]])
+    np.testing.assert_allclose(rim[0], [320 + 500 * 0.56 / 1.85, 240])
+    np.testing.assert_allclose(strip[0], [422.5, 252.5])
+    np.testing.assert_allclose(strip[[0, 1]], strip[[3, 2]])
+    changed = fitted.model_copy(update={"yaw_rad": np.pi / 2, "clear_depth_m": (-0.05, 0.03)})
+    _, rotated, patch = project_fixture(survey, changed, camera)
+    np.testing.assert_allclose(rotated[0], [320 + 500 * 0.51 / 1.85, 240 - 500 * 0.25 / 1.85])
+    np.testing.assert_allclose(patch[:, 0], [430, 430, 410, 410])
+    with pytest.raises(ValueError, match="behind"):
+        camera.project(2 * position + world.apply([0, 0, 1]))

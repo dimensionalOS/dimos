@@ -52,6 +52,15 @@ class CameraView(BaseModel):
             raise ValueError("Invalid camera intrinsics")
         return self
 
+    def project(self, point: Point) -> Point:
+        """Map one point in unscaled reconstruction coordinates to the extracted image."""
+        if point.shape != (3,) or not np.isfinite(point).all():
+            raise ValueError("Expected a finite 3D point")
+        pixel = _project([self], point)[0]
+        if not np.isfinite(pixel).all():
+            raise ValueError("Point behind the camera")
+        return np.asarray(pixel, dtype=np.float64)
+
 
 class Reconstruction(BaseModel):
     """An indexed subset of a COLMAP model. Distances are still unscaled."""
@@ -312,7 +321,10 @@ def measure(folder: Path) -> MetricSurvey:
         for label, (x, y) in labels.items():
             if not (0 <= x < view.width and 0 <= y < view.height):
                 raise ValueError(f"{label} lies outside {image}")
-            prediction = _project([view], points[label].position)[0]
+            try:
+                prediction = view.project(points[label].position)
+            except ValueError as exc:
+                raise ValueError(f"{label} lies behind the camera in {image}") from exc
             if not np.all((0 <= prediction) & (prediction < (view.width, view.height))):
                 raise ValueError(f"{label} projects outside {image}")
             error_px = float(np.linalg.norm(prediction - (x, y)))

@@ -20,8 +20,8 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.experimental.scene_cooking.landmarks import MetricSurvey
-from dimos.simulation.scenes.kitchen_living.table import TableFixture
+from dimos.experimental.scene_cooking.landmarks import CameraView, MetricSurvey
+from dimos.simulation.scenes.kitchen_living.table import SMALL_SIZE, TableFixture
 
 # Starting at the left of the near edge, continue right then away from the operator.
 TABLE = ("near_left", "near_right", "far_right", "far_left")
@@ -99,3 +99,33 @@ def fit_table(
         landmark_sensitivity_m=max(pt.leave_one_out_m for pt in marks),
         fit_error_m=max(table_error, rim_error),
     )
+
+
+def project_fixture(
+    survey: MetricSurvey, layout: TableFixture, camera: CameraView
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Project the fitted table, simulated tote rim and allowed centres into a camera.
+
+    Each polygon contains four pixels in near-left to far-left order.
+    Use the proxy's actual dimensions. Connecting the clicked corners
+    would conceal tilt, template error and a reversed task frame.
+    """
+    top = np.asarray([survey.landmarks[key].position_m for key in TABLE])
+    _, basis, _ = _rectangle(top)
+    centre = top.mean(axis=0)
+
+    def pixels(xy: NDArray[np.float64], height: float = 0.0) -> NDArray[np.float64]:
+        world = centre + xy @ basis[:2] + height * basis[2]
+        return np.stack([camera.project(p / survey.metres_per_unit) for p in world])
+
+    corners = np.array([[1, -1], [1, 1], [-1, 1], [-1, -1]], dtype=np.float64) * 0.5
+    table = pixels(corners * layout.table_m[:2])
+    c, s = np.cos(layout.yaw_rad), np.sin(layout.yaw_rad)
+    rim = pixels(
+        (corners * SMALL_SIZE[:2]) @ np.array([[c, s], [-s, c]]) + layout.pickup_m,
+        SMALL_SIZE[2],
+    )
+    low, high = layout.clear_interval_m
+    back, front = layout.clear_depth_m or (0.0, 0.0)
+    patch = np.asarray([(front, low), (front, high), (back, high), (back, low)])
+    return table, rim, pixels(patch + layout.pickup_m)

@@ -31,10 +31,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dimos.experimental.scene_cooking.landmarks import (
     CameraView,
+    MetricSurvey,
     Pixel,
     Reconstruction,
+    Review,
+    measure,
     review_regions,
 )
+from dimos.experimental.scene_cooking.tabletop import fit_table, project_fixture
+from dimos.simulation.scenes.kitchen_living.table import TableFixture
 
 
 class VideoFrame(BaseModel):
@@ -248,39 +253,53 @@ def _patch(frame: cv2.typing.MatLike, center: tuple[int, int]) -> NDArray[np.uin
     return tile
 
 
-def review_sheet(
-    folder: Path, anchors: dict[str, dict[str, Pixel]], images: list[str]
-) -> NDArray[np.uint8]:
-    """Show image evidence for independent annotation. No predicted observations are exported."""
+def _review_frames(
+    folder: Path, images: list[str], sources: set[str]
+) -> tuple[Reconstruction, dict[str, VideoFrame]]:
     model = Reconstruction.model_validate_json((folder / "cameras.json").read_bytes())
     model.check()
     raw = (folder / "clip.json").read_bytes()
     if model.clip_sha256 != hashlib.sha256(raw).hexdigest():
         raise ValueError("Camera solution belongs to a different selection of frames")
     clip = Clip.model_validate_json(raw)
-    if not anchors or not images or len(set(images)) != len(images):
+    if not images or len(set(images)) != len(images):
         raise ValueError("Request landmarks and distinct images for review")
     indexed = {f.image: f for f in clip.frames}
-    requested = set(images).union(*anchors.values())
+    requested = set(images) | sources
     if (
         model.video_sha256 != clip.sha256
         or len(indexed) != len(clip.frames)
         or requested - (indexed.keys() & model.views.keys())
     ):
         raise ValueError("Review needs registered images from the same clip")
-    regions = {name: review_regions(model, pixels) for name, pixels in anchors.items()}
     for image in requested - set(images):
         if sha256(folder / "images" / image) != indexed[image].sha256:
             raise ValueError(f"{image} bytes have changed since extraction")
+    return model, indexed
+
+
+def _frame_pixels(folder: Path, frame: VideoFrame, camera: CameraView) -> NDArray[np.uint8]:
+    image = frame.image
+    raw = (folder / "images" / image).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != frame.sha256:
+        raise ValueError(f"{image} bytes have changed since extraction")
+    array = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if array is None or array.shape[:2] != (camera.height, camera.width):
+        raise ValueError(f"Image resolution changed for {image}")
+    return np.asarray(array, dtype=np.uint8)
+
+
+def review_sheet(
+    folder: Path, anchors: dict[str, dict[str, Pixel]], images: list[str]
+) -> NDArray[np.uint8]:
+    """Show image evidence for independent annotation. No predicted observations are exported."""
+    if not anchors:
+        raise ValueError("Request landmarks for review")
+    model, indexed = _review_frames(folder, images, set().union(*anchors.values()))
+    regions = {name: review_regions(model, pixels) for name, pixels in anchors.items()}
     columns = []
     for image in images:
-        raw = (folder / "images" / image).read_bytes()
-        if hashlib.sha256(raw).hexdigest() != indexed[image].sha256:
-            raise ValueError(f"{image} bytes have changed since extraction")
-        array = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
-        camera = model.views[image]
-        if array is None or array.shape[:2] != (camera.height, camera.width):
-            raise ValueError(f"Image resolution changed for {image}")
+        array = _frame_pixels(folder, indexed[image], model.views[image])
         rows = []
         for name, locations in regions.items():
             caption = np.full((30, 350, 3), (29, 23, 19), dtype=np.uint8)
@@ -295,3 +314,51 @@ def review_sheet(
                 rows.append(blank)
         columns.append(np.vstack(rows))
     return np.hstack(columns)
+
+
+def review_table(folder: Path, image: str, fixture: TableFixture) -> NDArray[np.uint8]:
+    """Draw the simulated geometry on a checked image excluded from the landmark fit."""
+    survey = measure(folder)
+    if image not in survey.image_errors_px:
+        raise ValueError(f"{image} needs an independent image check")
+    source = folder / "survey.json"
+    if (
+        MetricSurvey.model_validate_json(source.read_bytes()) != survey
+        or fit_table(
+            source,
+            clear_interval_m=fixture.clear_interval_m,
+            clear_depth_m=fixture.clear_depth_m,
+            review=fixture.review,
+        )
+        != fixture
+    ):
+        raise ValueError("The simulation fixture must match the checked survey")
+    review = Review.model_validate_json((folder / "review.json").read_bytes())
+    sources = set(review.image_checks).union(*review.observations.values())
+    model, indexed = _review_frames(folder, [image], sources)
+    camera = model.views[image]
+    frame = _frame_pixels(folder, indexed[image], camera)
+    table, rim, patch = project_fixture(survey, fixture, camera)
+    legend = np.full((86, frame.shape[1], 3), (36, 27, 16), dtype=np.uint8)
+    maximum = max(survey.image_errors_px[image].values())
+    _label(
+        legend,
+        f"Frame {indexed[image].frame_index}    /    Largest check error {maximum:.1f} px",
+        (20, 32),
+        0.62,
+    )
+    for col, (name, polygon, color) in enumerate(
+        (
+            ("Table", table, (213, 224, 122)),
+            ("Simulated rim", rim, (254, 192, 111)),
+            ("Allowed centres", patch, (72, 196, 255)),
+        )
+    ):
+        # OpenCV draws on integer pixel centres, COLMAP on half-integers.
+        xy = np.rint((polygon - 0.5) * 16).astype(np.int32)
+        cv2.polylines(frame, [xy], True, (34, 25, 16), 4, cv2.LINE_AA, shift=4)
+        cv2.polylines(frame, [xy], True, color, 2, cv2.LINE_AA, shift=4)
+        x = 20 + col * min(235, frame.shape[1] // 3)
+        cv2.line(legend, (x, 61), (x + 23, 61), color, 3, cv2.LINE_AA)
+        _label(legend, name, (x + 33, 67), 0.53)
+    return np.vstack([legend, frame])
