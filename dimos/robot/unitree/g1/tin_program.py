@@ -273,6 +273,10 @@ class TinTransfer(PoseProgram):
         # A near-contact reference limits stored travel at the driver's
         # velocity limit. A full-close command takes over a second to undo.
         pinch = 0.668
+        if self.carried and self.phase in ("lift", "place", "release"):
+            # Build a small grip margin as the load rises. Release starts
+            # from that same opening. Stationary pickups keep their calibration.
+            pinch -= 0.009 * min(1.0, self._rise / 0.10)
         if self.phase not in ("close", "release") or self._centered:
             return 1.0 if super().opening else pinch
         # The velocity limiter alone still strikes the rim. Ease into
@@ -317,6 +321,17 @@ class TinTransfer(PoseProgram):
             # during the lift to avoid swinging outward on descent.
             reach = max(0.0, self._rise - above_table) - max(0.0, self._rise - rise - above_table)
             pos[hand, 0] += 0.05 * reach / extra
+            # The shallow left grasp otherwise twists during weight transfer
+            # in the 10 degree pickup lean. Ease back to 3 degrees over the
+            # initial lift while keeping the pinch target in the same frame.
+            fraction = (
+                min(self._rise, above_table) - min(self._rise - rise, above_table)
+            ) / above_table
+            torso = Rotation.from_quat(quat[2], scalar_first=True)
+            quat[2] = (torso * Rotation.from_euler("y", -7 * fraction, degrees=True)).as_quat(
+                scalar_first=True
+            )
+            pos[2] += torso.apply([-0.015 * fraction, 0, 0])
         wrist = Rotation.from_quat(quat[hand], scalar_first=True)
         quat[hand] = (Rotation.from_rotvec(trim - self._trim) * wrist).as_quat(scalar_first=True)
         self._trim = trim

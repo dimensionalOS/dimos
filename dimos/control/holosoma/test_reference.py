@@ -319,6 +319,33 @@ def test_steps_overlap_and_planted_ankles_stay_in_world(
     np.testing.assert_array_equal(reference.position, before)
 
 
+def test_wrist_updates_during_carry_preserve_swing_and_reduce_load_sway(
+    reference: GlobalReference,
+) -> None:
+    stance = _stance(reference)
+    command = np.array([0.14, 0.0, 0.0])
+    indices = [4, 5, 1]
+    peak = 0.0
+    last = None
+    for _ in range(40):
+        target = reference.local_positions[indices]
+        target[1, 2] += 0.001
+        reference.set_three_point(target, reference.local_orientations[indices])
+        now = reference.drive(command, 0.02, [0, 1], stance=stance, carrying=True)
+        if now.mode == "five_point":
+            if last is not None:
+                np.testing.assert_allclose(now.positions[0, 2:4], last.positions[1, 2:4])
+            peak = max(peak, float(now.positions[0, 2:4, 2].max()))
+            local = reference.window(command, [0])
+            shift = now.positions[0] - local.positions[0]
+            assert np.linalg.norm(shift[5]) < np.linalg.norm(shift[1])
+            last = now
+    assert peak > 0.10
+    # Changing to a world trajectory supersedes the last walking window.
+    reference.set_world_three_point(stance.positions[indices], stance.orientations[indices])
+    assert reference.describe(stance, "episode")["reference_mode"] == "three_point"
+
+
 def test_steady_stick_variation_preserves_both_ankle_plans(reference: GlobalReference) -> None:
     stance = _stance(reference)
     for _ in range(14):
@@ -338,9 +365,18 @@ def test_reversal_keeps_input_and_drops_incompatible_steps(reference: GlobalRefe
         issued = reference.drive(forward, 0.02, [0, 3, 8], stance=stance)
     assert issued.mode == "five_point"
     original = reference.position.copy()
+    # The reversal is immediate. If a foot is raised, do not latch that
+    # height as a foothold even when the new direction is already steady.
+    stance.positions[2, 2] += 0.045
     for _ in range(32):
         assert reference.drive(-forward, 0.02, [0, 3, 8], stance=stance).mode == "three_point"
     np.testing.assert_allclose(reference.position, original - [0, 0.128, 0])
+    stance.positions[2, 2] = 0.035
+    stance.positions[2, 1] -= 0.10
+    for _ in range(3):
+        changed = reference.drive(-forward, 0.02, [0, 3, 8], stance=stance)
+    assert changed.mode == "five_point"
+    np.testing.assert_allclose(changed.positions[0, 2:4], stance.positions[2:4])
     # A short release never reintroduces the discarded foot plan.
     reference.drive(np.zeros(3), 0.02, [0], stance=stance)
     for _ in range(6):

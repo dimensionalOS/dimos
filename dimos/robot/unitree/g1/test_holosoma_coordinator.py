@@ -1574,11 +1574,16 @@ def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
     assert isinstance(task, G1HolosomaTask) and c._tick_loop is not None
     spawn = (*EDGE.root[:2], 0.0, *Rotation.from_euler("z", EDGE.heading).as_quat())
 
+    # The fixture keeps the joints at the checkpoint default. Put that
+    # specific stance on the floor instead of hovering the simulated feet.
+    assert task.kinematics is not None
+    height = 0.035 - task.kinematics.local(q).positions[2, 2]
+
     def observe(held: bool) -> None:
         assert c._tick_loop is not None
         clock.return_value += 0.02
         wall.return_value += 0.02
-        feedback(c, q, stamp=clock.return_value, position=(0.0, 0.0, 0.77))
+        feedback(c, q, stamp=clock.return_value, position=(0.0, 0.0, height))
         right = (
             tin_sample(RIGHT, wall.return_value, lift=0.052, hand="right", pinch=True, support=0)
             if held
@@ -1606,12 +1611,21 @@ def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
     before = task.global_reference.window(np.zeros(3), [0]).positions[0, 5].copy()
     assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"})
     velocity = Twist(linear=[-0.2, 0, 0])
+    first_opening = program.openings[1]
     c.twist_command.transport.publish(velocity)
     observe(True)
     assert task.execution.running and program.waiting and task.mode == "walk"
-    assert task.grippers[1].opening == program.openings[1]
+    assert task.grippers[1].opening == first_opening
     moved = task.global_reference.window(np.zeros(3), [0]).positions[0, 5]
     assert moved[0] < before[0] and moved[2] > before[2]
+    # Continue past the slow lift. Per-tick loads and wrist corrections must
+    # not reset the footstep clock or end the original grasp.
+    for _ in range(72):
+        c.twist_command.transport.publish(velocity)
+        observe(True)
+    assert task.status()["world_reference"]["reference_mode"] == "five_point"
+    assert task.grippers[1].opening == program.openings[1] <= first_opening
+    assert task.execution.running and program.waiting
     assert c.action_context().current == ctx.current
     assert all(o.reason for o in c.action_context().offers)
     if release == "stop":
@@ -1627,6 +1641,7 @@ def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
     observe(True)
     np.testing.assert_array_equal(task.global_reference.position, stopped)
     assert not task.command.any() and task.execution.running and program.waiting
+    assert task.status()["world_reference"]["reference_mode"] == "three_point"
     menu = c.action_context()
     with pytest.raises(ValueError, match="expired"):
         menu.resolve(Action(verb="place", target=RIGHT.name + "_out"), ctx.revision)
@@ -1687,10 +1702,12 @@ def test_walking_preview_never_outlives_the_drive_input(
     assert c._tick_loop is not None
     reset = mocker.spy(native, "reset")
     reference = mocker.spy(native, "set_reference")
+    assert task.kinematics is not None
+    height = 0.035 - task.kinematics.local(q).positions[2, 2]
 
     def tick(dt: float = 0.02) -> None:
         clock.return_value += dt
-        feedback(c, q, stamp=clock.return_value)
+        feedback(c, q, stamp=clock.return_value, position=(2, 3, height))
         assert c._tick_loop is not None
         c._tick_loop._tick()
 

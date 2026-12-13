@@ -1395,14 +1395,17 @@ class G1HolosomaTask(BaseControlTask):
                             self.command[:] = 0
                         keypoints = self.kinematics.world(self.current_q, root.position, quat)
                         stance = None
+                        carrying = False
                         if self.mode == "walk" and self.kitchen:
-                            stance = keypoints if self.kitchen.unloaded else None
+                            carrying = self.kitchen.carry is not None
+                            stance = keypoints if carrying or self.kitchen.unloaded else None
                             drive = self.kitchen.drive(self.global_reference, drive, state.dt)
                         sparse = self.global_reference.drive(
                             drive,
                             state.dt,
                             self.tracker.native.lookahead_offsets,
                             stance=stance,
+                            carrying=carrying,
                         )
                     self.tracker.set_reference(self.reference, self.frame, sparse=sparse)
                     self.last_reference_frame = self.frame
