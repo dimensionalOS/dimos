@@ -1,0 +1,2050 @@
+{
+  "source": {
+    "base": "0eb545268f1865b3d3b0fd67e0f79cab9d1e3eff",
+    "face": "7c5b01f38e041e0d0d8f18a50a61843b7dce554f"
+  },
+  "candidates": {
+    "far_base": {
+      "sha256": "f82fe3bfe84da26c0b3d017d15cc43d22b00ff59195ee9e2b1b2280e2787c52d"
+    },
+    "far_face": {
+      "sha256": "e531157e95021717849502e239012499f2b28a673e1ac62235b910cc083e2d8a"
+    },
+    "level_base": {
+      "sha256": "f82fe3bfe84da26c0b3d017d15cc43d22b00ff59195ee9e2b1b2280e2787c52d"
+    },
+    "level_face": {
+      "sha256": "e531157e95021717849502e239012499f2b28a673e1ac62235b910cc083e2d8a"
+    },
+    "near_base": {
+      "sha256": "f82fe3bfe84da26c0b3d017d15cc43d22b00ff59195ee9e2b1b2280e2787c52d"
+    },
+    "near_face": {
+      "sha256": "e531157e95021717849502e239012499f2b28a673e1ac62235b910cc083e2d8a"
+    }
+  },
+  "trials": [
+    {
+      "candidate": "far_base",
+      "split": "dev",
+      "seed": 1821,
+      "trial": "g1-tote-6t0qdkwk",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51694,
+        -0.06464,
+        0.71846
+      ],
+      "angle_error_rad": 0.03183,
+      "xy_mm": 3.08,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "simulated_s": 50.5,
+      "elapsed_s": 36.47,
+      "recording_sha256": "cb2cd31fdff65bd92e4fd446cc4d05ca0ac4af7e4f3f55335d7abaa7b5343f40",
+      "metrics_sha256": "a0822dd17d3cf9dd0fe9755b0cc6c0d7982db37743d4ac69151979de37eb72d8"
+    },
+    {
+      "candidate": "far_base",
+      "split": "dev",
+      "seed": 1822,
+      "trial": "g1-tote-dh9cxqee",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51556,
+        -0.06392,
+        0.71846
+      ],
+      "angle_error_rad": 0.0252,
+      "xy_mm": 4.57,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "simulated_s": 50.54,
+      "elapsed_s": 36.92,
+      "recording_sha256": "845669ef72e1ef896ed0e689db16e8bebcbe53e3aa83020bea34d933287381e0",
+      "metrics_sha256": "2b2cd719d0fcf69003b160b6c7653ca3f3d905f610c171119ec74b4c422f4898"
+    },
+    {
+      "candidate": "far_base",
+      "split": "heldout",
+      "seed": 61901,
+      "trial": "g1-tote-hbdbhosm",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51623,
+        -0.06566,
+        0.71846
+      ],
+      "angle_error_rad": 0.03403,
+      "xy_mm": 3.82,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.67,
+      "recording_sha256": "7a8ad28bf54f62b33e850f3ec79aef0b08b8068d159b457f29d9dde614b999f5",
+      "metrics_sha256": "91d756804f6857d905bf6c4df67d19658ca2dacd4c9956a3aad4f1ec69fc89cd"
+    },
+    {
+      "candidate": "far_base",
+      "split": "heldout",
+      "seed": 61902,
+      "trial": "g1-tote-lhkwjg9m",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Target miss 41.0 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "completed": false,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.56096,
+        -0.06406,
+        0.79006
+      ],
+      "angle_error_rad": 0.08357,
+      "xy_mm": 40.97,
+      "final_support_n": 0,
+      "final_robot_contact": true,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "simulated_s": 37.22,
+      "elapsed_s": 28.62,
+      "recording_sha256": "c6baa0720e51bb5253cbf1f6f34b6948151d38e8058e76d96d8f0dbd9cbe284b",
+      "metrics_sha256": "98d24d89a794ffffa4ff19b1cdc80da0752f23a6db34d11c370f6fee4c417c09"
+    },
+    {
+      "candidate": "far_base",
+      "split": "heldout",
+      "seed": 61903,
+      "trial": "g1-tote-j7vew_mj",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Target miss 35.9 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "completed": false,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.5556,
+        -0.06022,
+        0.79375
+      ],
+      "angle_error_rad": 0.08599,
+      "xy_mm": 35.92,
+      "final_support_n": 0,
+      "final_robot_contact": true,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "simulated_s": 37.22,
+      "elapsed_s": 29.69,
+      "recording_sha256": "d54e98cad38fae9e21070de5d4ceed073b88c6f119b952265d78aa5bb07dfc31",
+      "metrics_sha256": "6e1f7626152d69066f774a75111ade07a6cd770aa2eea7fa66ffe7f213ea716f"
+    },
+    {
+      "candidate": "far_base",
+      "split": "heldout",
+      "seed": 61904,
+      "trial": "g1-tote-vnvqkqoe",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51635,
+        -0.06471,
+        0.71846
+      ],
+      "angle_error_rad": 0.02394,
+      "xy_mm": 3.67,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "simulated_s": 50.46,
+      "elapsed_s": 38.75,
+      "recording_sha256": "468190b1ecf6c11ee253f86e2826b8419c888f4d4bd8fea3300b23fa53620c75",
+      "metrics_sha256": "f916446df43fdc8aa1c703a6504b04b4bb50da0d0e04694ecd1d210dca64bfe6"
+    },
+    {
+      "candidate": "far_face",
+      "split": "dev",
+      "seed": 1821,
+      "trial": "g1-tote-myz4l0ss",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51592,
+        -0.05834,
+        0.71846
+      ],
+      "angle_error_rad": 0.03267,
+      "xy_mm": 7.82,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        4,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        4,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.765553,
+      "simulated_s": 50.3,
+      "elapsed_s": 40.69,
+      "recording_sha256": "57e93e67a66c0e6db94befb743de25756990ef771f470aafd0b903ff1691a85a",
+      "metrics_sha256": "194ddacead73cff382dd4b4c29747abb87ed8811b50f1b9777eed31850c55962"
+    },
+    {
+      "candidate": "far_face",
+      "split": "dev",
+      "seed": 1822,
+      "trial": "g1-tote-t149yce7",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51703,
+        -0.05208,
+        0.71846
+      ],
+      "angle_error_rad": 0.02984,
+      "xy_mm": 13.26,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.717664,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.24,
+      "recording_sha256": "9e8ec1e487b03c15e70edcd6ac329068ef694cee8645941044f12725a0b41756",
+      "metrics_sha256": "99700df10dcdc78271906f099e7121cdae02ed8ff84808c4627d06aa48d26406"
+    },
+    {
+      "candidate": "far_face",
+      "split": "heldout",
+      "seed": 61901,
+      "trial": "g1-tote-d1ma2mxo",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.5153,
+        -0.05757,
+        0.71846
+      ],
+      "angle_error_rad": 0.03275,
+      "xy_mm": 8.79,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.742413,
+      "simulated_s": 50.3,
+      "elapsed_s": 36.31,
+      "recording_sha256": "ca532c0f6a3b3b943fd7ab2839bebdb0c09332d2666de06d3ccac56dc5dc9076",
+      "metrics_sha256": "ad41ce1f602385cef3ea62c3e3fc337712e25090e8c63fec851c049ee5f05473"
+    },
+    {
+      "candidate": "far_face",
+      "split": "heldout",
+      "seed": 61902,
+      "trial": "g1-tote-i22vh5kn",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51683,
+        -0.05737,
+        0.71846
+      ],
+      "angle_error_rad": 0.03479,
+      "xy_mm": 8.26,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        4
+      ],
+      "support_interruptions_after_opening_ms": [
+        4
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.714895,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.75,
+      "recording_sha256": "17d8d39a4b114cab3742bb9d7305e1da9f2465044f9b84c3301df83ab8416a3e",
+      "metrics_sha256": "9e8abb06c4a82528344e9b5df094a2c98bbf2f52f3b64043c117c78fbc1e66d2"
+    },
+    {
+      "candidate": "far_face",
+      "split": "heldout",
+      "seed": 61903,
+      "trial": "g1-tote-hkj60mtu",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51845,
+        -0.05192,
+        0.71846
+      ],
+      "angle_error_rad": 0.03019,
+      "xy_mm": 13.17,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        4,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        4,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.702756,
+      "simulated_s": 50.3,
+      "elapsed_s": 38,
+      "recording_sha256": "dcf036c5a62cb1d68269f244cec005d457cec02d2495d1127a8e9f191a5b6073",
+      "metrics_sha256": "219978a1249f644620381bde5e9ba7e7ccbb06646ef1acd403ebc1d005f5ff3e"
+    },
+    {
+      "candidate": "far_face",
+      "split": "heldout",
+      "seed": 61904,
+      "trial": "g1-tote-w9ar18h1",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.51641,
+        -0.05262,
+        0.71846
+      ],
+      "angle_error_rad": 0.02851,
+      "xy_mm": 12.89,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.727644,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.57,
+      "recording_sha256": "d3d1fc9f689f50fd5d46968d414682210ae2b1ef228e9e2a2e572fc90cadaee8",
+      "metrics_sha256": "524c482e04e0f011347178cf88af60b2037ac2066477ec0185a8c63e38767db7"
+    },
+    {
+      "candidate": "level_base",
+      "split": "dev",
+      "seed": 1821,
+      "trial": "g1-tote-pz4l2sjv",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46993,
+        -0.0699,
+        0.71846
+      ],
+      "angle_error_rad": 0.00502,
+      "xy_mm": 4.9,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.866617,
+      "simulated_s": 50.3,
+      "elapsed_s": 36.82,
+      "recording_sha256": "d94d89f231e446570d9e9dc16c36639075b84ede863ccaae9e28ea0c704ad6ea",
+      "metrics_sha256": "080f1b222ce8279499734b46d8016b2b6a9ad2c2700cfbec60251fc9d327051d"
+    },
+    {
+      "candidate": "level_base",
+      "split": "dev",
+      "seed": 1822,
+      "trial": "g1-tote-3rw_q7gp",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46612,
+        -0.07141,
+        0.71846
+      ],
+      "angle_error_rad": 0.01596,
+      "xy_mm": 7.49,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.826895,
+      "simulated_s": 51.68,
+      "elapsed_s": 37.87,
+      "recording_sha256": "5c96354250d17a96ad15f1bf8cf57cae71ecf156de71047aee61208394c7e569",
+      "metrics_sha256": "3019a8b4bf1d72d9d01a0e5723e4690897a894d586a1354155127be877bbe2f6"
+    },
+    {
+      "candidate": "level_base",
+      "split": "heldout",
+      "seed": 61901,
+      "trial": "g1-tote-4sw8ud8_",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.4669,
+        -0.07395,
+        0.71846
+      ],
+      "angle_error_rad": 0.01268,
+      "xy_mm": 9.47,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.882765,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.63,
+      "recording_sha256": "7fe83225d4a3ff9445ca7058baeff2650ec14a2c90deeca1258126b1071ed371",
+      "metrics_sha256": "11838165bfc6d0fec9754487bc5905347d59fb6c446643866b294c0b8ba0543b"
+    },
+    {
+      "candidate": "level_base",
+      "split": "heldout",
+      "seed": 61902,
+      "trial": "g1-tote-24lbcoju",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46852,
+        -0.06475,
+        0.71846
+      ],
+      "angle_error_rad": 0.0018,
+      "xy_mm": 1.5,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.755677,
+      "simulated_s": 50.3,
+      "elapsed_s": 38.53,
+      "recording_sha256": "82e628405187ed9b32994af5ee7817d6739cd71287d3836d652cc45d3910ee8e",
+      "metrics_sha256": "2aa1723496554d0ccfef7747d4257b73fe4efa7bbc89e49cfa98035aa9fa7875"
+    },
+    {
+      "candidate": "level_base",
+      "split": "heldout",
+      "seed": 61903,
+      "trial": "g1-tote-rt6vxm4h",
+      "passed": false,
+      "strict": false,
+      "reason": "preplace: Target miss 30.0 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "completed": false,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46367,
+        -0.09429,
+        0.75998
+      ],
+      "angle_error_rad": 0.08544,
+      "xy_mm": 29.97,
+      "final_support_n": 0,
+      "final_robot_contact": true,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.744756,
+      "simulated_s": 42.32,
+      "elapsed_s": 32.66,
+      "recording_sha256": "42f56bccd634627c73a23baa064a05999cc4c784a47f6943ed49190d3ee249af",
+      "metrics_sha256": "db34cc92f3f20de0f16fe4751f9bdf244371655b655e81df5507d03af1cd41ea"
+    },
+    {
+      "candidate": "level_base",
+      "split": "heldout",
+      "seed": 61904,
+      "trial": "g1-tote-90ok1tah",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46692,
+        -0.06958,
+        0.71846
+      ],
+      "angle_error_rad": 0.01121,
+      "xy_mm": 5.52,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        6,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        6,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.830548,
+      "simulated_s": 53.08,
+      "elapsed_s": 42.31,
+      "recording_sha256": "0b640e5452f4eacbf7f02844a505788ba20089716d29562f3f82a4be99a23c3e",
+      "metrics_sha256": "3c9173b5a1de360dcde737366b2ba5ffa08619f36421bc75f655bd30591c49b8"
+    },
+    {
+      "candidate": "level_face",
+      "split": "dev",
+      "seed": 1821,
+      "trial": "g1-tote-kw2wj236",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46717,
+        -0.06088,
+        0.71846
+      ],
+      "angle_error_rad": 0.04302,
+      "xy_mm": 5,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.765553,
+      "simulated_s": 49,
+      "elapsed_s": 41.09,
+      "recording_sha256": "2ee75fa9380dca129bd94a0dea5ffdd638d84d21cddd761de2ebd1ebb32b62fa",
+      "metrics_sha256": "bfb4be877100de4365a6bf82851e61ba6a2858a468b1602844eb8a45ce2dfcfa"
+    },
+    {
+      "candidate": "level_face",
+      "split": "dev",
+      "seed": 1822,
+      "trial": "g1-tote-juhge3ri",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46731,
+        -0.06493,
+        0.71846
+      ],
+      "angle_error_rad": 0.03223,
+      "xy_mm": 2.69,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.717664,
+      "simulated_s": 50.3,
+      "elapsed_s": 39.36,
+      "recording_sha256": "09cf33e1dd537838bdbdcad866282c04297227865130a61985de25ff9c43bfe8",
+      "metrics_sha256": "4e4e4b84a3d8196ce609b2741c3c652cd5f6c842b0b7f38b10509f5cbb41b6df"
+    },
+    {
+      "candidate": "level_face",
+      "split": "heldout",
+      "seed": 61901,
+      "trial": "g1-tote-af3md3xo",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46817,
+        -0.05574,
+        0.71846
+      ],
+      "angle_error_rad": 0.04731,
+      "xy_mm": 9.44,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.742413,
+      "simulated_s": 49,
+      "elapsed_s": 36.58,
+      "recording_sha256": "b8a30fb6591210b03ce739bc6dcb80f179c17b170e129af6f5edf7f8ca1575a1",
+      "metrics_sha256": "bd65c5593fdf8ed8916f54dff47cafa48f2dd3e3b61d4215a2b12aa08aadfa5d"
+    },
+    {
+      "candidate": "level_face",
+      "split": "heldout",
+      "seed": 61902,
+      "trial": "g1-tote-_svbdud4",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46732,
+        -0.06238,
+        0.71846
+      ],
+      "angle_error_rad": 0.05034,
+      "xy_mm": 3.74,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.714895,
+      "simulated_s": 49,
+      "elapsed_s": 37.29,
+      "recording_sha256": "9d24c683833bdab342f8b094b2d4adfb7c573a4d09ddd5f0ee864e516608bf52",
+      "metrics_sha256": "7d0498d45050627178de977a9f12e0c4922b0a91b989b43032118660edc165b3"
+    },
+    {
+      "candidate": "level_face",
+      "split": "heldout",
+      "seed": 61903,
+      "trial": "g1-tote-ai4rrn2u",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46411,
+        -0.06651,
+        0.71846
+      ],
+      "angle_error_rad": 0.02972,
+      "xy_mm": 6.08,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.702756,
+      "simulated_s": 50.3,
+      "elapsed_s": 40.03,
+      "recording_sha256": "41e782256147c56eba1b0046094dfc4213624fb826914276b6d53c8fff7c7ac0",
+      "metrics_sha256": "95744da496f68c0670182851cf26b58ec3d13276e54622c28f4e3c6bd22bf4d9"
+    },
+    {
+      "candidate": "level_face",
+      "split": "heldout",
+      "seed": 61904,
+      "trial": "g1-tote-nk_06ebc",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.46878,
+        -0.05802,
+        0.71846
+      ],
+      "angle_error_rad": 0.03552,
+      "xy_mm": 7.09,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.727644,
+      "simulated_s": 50.3,
+      "elapsed_s": 38.05,
+      "recording_sha256": "c7b04950a3ec2c95d685219058e2e4693a351010b94f9c17b8c33dacc7446a20",
+      "metrics_sha256": "81164ef3f482bd71f7fd6c2812a68ef17b7451f6db992454580a44f5fed8e65e"
+    },
+    {
+      "candidate": "near_base",
+      "split": "dev",
+      "seed": 1821,
+      "trial": "g1-tote-0o5yrs7o",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41466,
+        -0.06306,
+        0.71846
+      ],
+      "angle_error_rad": 0.03588,
+      "xy_mm": 5.68,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.866617,
+      "simulated_s": 50.3,
+      "elapsed_s": 38.27,
+      "recording_sha256": "a73897a4185be7913ea9407009f049eaec6c3b70ca51de179e8823af4c755882",
+      "metrics_sha256": "99f71db486aa2f756a63558af37e103392bdd6fb4e1ad5039d02af36b1f7a6f0"
+    },
+    {
+      "candidate": "near_base",
+      "split": "dev",
+      "seed": 1822,
+      "trial": "g1-tote-298vo0bc",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41316,
+        -0.06317,
+        0.71846
+      ],
+      "angle_error_rad": 0.03988,
+      "xy_mm": 7.08,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.826895,
+      "simulated_s": 50.3,
+      "elapsed_s": 36.41,
+      "recording_sha256": "530dacf15ffd87e5dae301a514b848f1ee5e495695fd731f771559a9e2d7c708",
+      "metrics_sha256": "6e8d31497260e77919d58d5b0a67e5c976eb749e09c7afe79f2134cbb62ff24b"
+    },
+    {
+      "candidate": "near_base",
+      "split": "heldout",
+      "seed": 61901,
+      "trial": "g1-tote-havsbubz",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41391,
+        -0.06388,
+        0.71846
+      ],
+      "angle_error_rad": 0.03594,
+      "xy_mm": 6.19,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.882765,
+      "simulated_s": 50.3,
+      "elapsed_s": 36.83,
+      "recording_sha256": "07dbaacf5b2785793b094b76a45fda07faec9ab9c44b6643d02cee33b4345af5",
+      "metrics_sha256": "ee1f62d1eebb2746436a514545e66a73c3300a6839c46b77ec55c9e70d6d4244"
+    },
+    {
+      "candidate": "near_base",
+      "split": "heldout",
+      "seed": 61902,
+      "trial": "g1-tote-x6y83nfq",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41266,
+        -0.063,
+        0.71846
+      ],
+      "angle_error_rad": 0.04609,
+      "xy_mm": 7.61,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.755677,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.98,
+      "recording_sha256": "298ebcea12e2844a0d050cd67923f1efcdc7c94b9572bbd011c4f99a03d6da9e",
+      "metrics_sha256": "c1fdc2feebfbdd64c288ad64f542cc0057c7b2d78a8912fe130caa575bde6a85"
+    },
+    {
+      "candidate": "near_base",
+      "split": "heldout",
+      "seed": 61903,
+      "trial": "g1-tote-c3d2ai33",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41336,
+        -0.06376,
+        0.71846
+      ],
+      "angle_error_rad": 0.05342,
+      "xy_mm": 6.76,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.744756,
+      "simulated_s": 50.3,
+      "elapsed_s": 39.1,
+      "recording_sha256": "d9c704b89dfdfeae2b96eb1a09d72b3a295b31e7458260b3c48a547e85ef6e73",
+      "metrics_sha256": "c6fe7cb7cb1e88b165425866a62b251cd880c45d6794b8af3ca0d276e5921f34"
+    },
+    {
+      "candidate": "near_base",
+      "split": "heldout",
+      "seed": 61904,
+      "trial": "g1-tote-9383bwta",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41364,
+        -0.06328,
+        0.71846
+      ],
+      "angle_error_rad": 0.03328,
+      "xy_mm": 6.58,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.830548,
+      "simulated_s": 50.3,
+      "elapsed_s": 38.65,
+      "recording_sha256": "206269cf6f2b42994680e551b612a7ba24da7fdcab7b280b34e3af46a3592041",
+      "metrics_sha256": "5357b1e9ba817aeca3c27a02aa890fa2f9f94bd31a01d831364f6f887eae950e"
+    },
+    {
+      "candidate": "near_face",
+      "split": "dev",
+      "seed": 1821,
+      "trial": "g1-tote-hntfh6ar",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41252,
+        -0.06475,
+        0.71846
+      ],
+      "angle_error_rad": 0.04569,
+      "xy_mm": 7.48,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.765553,
+      "simulated_s": 50.3,
+      "elapsed_s": 38.72,
+      "recording_sha256": "10abcd7af82b2f711babe8da371bc658819ca604a2773a60abb65948470cbed3",
+      "metrics_sha256": "f45acfff957bf6c7d2cda48b3e3ab5631e0dff45dd4f1a81a40854f250badca7"
+    },
+    {
+      "candidate": "near_face",
+      "split": "dev",
+      "seed": 1822,
+      "trial": "g1-tote-k2sn4aen",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41358,
+        -0.06236,
+        0.71846
+      ],
+      "angle_error_rad": 0.04763,
+      "xy_mm": 6.95,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        4,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        4,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.717664,
+      "simulated_s": 50.3,
+      "elapsed_s": 36.85,
+      "recording_sha256": "a580e8f82acea76145d121059be22799e0856a915fb17a50b9b30e414ef9f3cb",
+      "metrics_sha256": "1a60f9441a3935be091090f7ab1ab9e8f122816dfd64bec44a88a4e512a38c31"
+    },
+    {
+      "candidate": "near_face",
+      "split": "heldout",
+      "seed": 61901,
+      "trial": "g1-tote-4hzn3z7f",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41315,
+        -0.06479,
+        0.71846
+      ],
+      "angle_error_rad": 0.04734,
+      "xy_mm": 6.85,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.742413,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.05,
+      "recording_sha256": "cf95d23a39f7b234afe81d180c9f77ff095e24ee5a79bd383454136ca9cc25c5",
+      "metrics_sha256": "3d2f5712f68312c4c97ece32fa2a2807709ba3a338f49e4fe93e3d88a8ac9917"
+    },
+    {
+      "candidate": "near_face",
+      "split": "heldout",
+      "seed": 61902,
+      "trial": "g1-tote-81zgrpdl",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41323,
+        -0.06281,
+        0.71846
+      ],
+      "angle_error_rad": 0.05527,
+      "xy_mm": 7.12,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.714895,
+      "simulated_s": 50.3,
+      "elapsed_s": 37.35,
+      "recording_sha256": "0e99ebb32de1cf67679587485602efbe543657cd66c041843f4e11bd1bc24662",
+      "metrics_sha256": "f8943aed3262b004c90070b1cff4000fc26e55c072314f9eed977ec430afa092"
+    },
+    {
+      "candidate": "near_face",
+      "split": "heldout",
+      "seed": 61903,
+      "trial": "g1-tote-54z_wlca",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.41465,
+        -0.06066,
+        0.71846
+      ],
+      "angle_error_rad": 0.04736,
+      "xy_mm": 6.89,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        6,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        6,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.702756,
+      "simulated_s": 50.3,
+      "elapsed_s": 38.71,
+      "recording_sha256": "cedafe5e90c0a42d0d4f2ebfea07db64619d5793ef50c665199fdbb57444af7a",
+      "metrics_sha256": "3f6f0c95968d9e255a4715d0a9db38137659734f11118be390e0c753edefe3f7"
+    },
+    {
+      "candidate": "near_face",
+      "split": "heldout",
+      "seed": 61904,
+      "trial": "g1-tote-dfhdmw54",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "completed": true,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "final_position_m": [
+        -0.4135,
+        -0.06481,
+        0.71846
+      ],
+      "angle_error_rad": 0.04778,
+      "xy_mm": 6.5,
+      "final_support_n": 8.339,
+      "final_robot_contact": false,
+      "pre_place_contact_ms": 0,
+      "pre_place_peak_n": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 0.727644,
+      "simulated_s": 50.3,
+      "elapsed_s": 38.41,
+      "recording_sha256": "acb4756b67311f87b3580cac6eace369d7a64fd251e32a985539a5d67be5c834",
+      "metrics_sha256": "240f2373d51735e3b3792c12fbc607dad4e0288651b6d3f4447ad60651566c4d"
+    }
+  ],
+  "protocols": {
+    "far": {
+      "sha256": "6a786e4228614fd9fc1cf6ab4f569bc7f0cdba950fae46769782adc82ef98ce5",
+      "rules": {
+        "version": 14,
+        "declared_before_search": "2026-12-13 02:29:13 UTC",
+        "task": "Deliver the tote 145 mm left with 5 s of choice time, at the reviewed far depth. Hold on the measured table, fully released for one second.",
+        "controller": "holosoma_global_mocap",
+        "training_seeds": [
+          1821,
+          1822
+        ],
+        "heldout_seeds": [
+          61901,
+          61902,
+          61903,
+          61904
+        ],
+        "maximum_candidates": 1,
+        "maximum_simulated_seconds_per_trial": 60,
+        "initial_joint_noise_rad": 0.003,
+        "object_xy_noise_m": 0.01,
+        "object_yaw_noise_rad": 0.035,
+        "lift_clearance_m": 0.05,
+        "lift_dwell_s": 0.5,
+        "transport_distance_m": 0.11,
+        "placement_position_tolerance_m": 0.03,
+        "placement_angle_tolerance_rad": 0.15,
+        "placement_linear_speed_m_s": 0.02,
+        "placement_angular_speed_rad_s": 0.1,
+        "release_dwell_s": 1,
+        "support_force_max_during_lift_n": 0.5,
+        "gripper_contact_force_max_after_release_n": 0.5,
+        "pelvis_height_min_m": 0.45,
+        "joint_velocity_max_rad_s": 35,
+        "acceptance": "Full physical workflow including a 110 mm minimum displacement, final position within 30 mm per axis, stable support for 1 s. Separately report support and grip interruptions at 500 Hz.",
+        "allowed_candidate_changes": [
+          "Pickup stance and torso heading and pitch for deeper local targets only."
+        ],
+        "fixed": [
+          "task criteria",
+          "heldout cases",
+          "physics/collision geometry",
+          "model weights",
+          "trained gains",
+          "actuator limits"
+        ],
+        "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending",
+        "destination_position": [
+          -0.52,
+          -0.06499999999999999,
+          0.7178550359712568
+        ],
+        "scope": "Synthetic survey, five manually marked views. A level table with floor, proxy tote and known 940 mm front edge. No counter, no physical rollout.",
+        "tote_scale": [
+          0.75,
+          0.6666666666666666,
+          0.75
+        ],
+        "baseline": "Small tote operator candidate at 0eb545268f. Compare with the paired pickup and shared torso reach at 7c5b01f38e. Do not mix with the zero second earlier comparisons.",
+        "selection": "Three paired target depths, two development starts, four fresh starts per target. One attempt per cell. Freeze before any new start. Require no lost workflow passes on any depth and no lost aggregate strict passes on reserve to support a combined table and counter default. Report successes on the entire panel, not just the best target. A strict pass requires a workflow pass, no unsupported time and no pinch interruption longer than 40 ms. No changes to the task, grading or plant.",
+        "variant": "holosoma_global_mocap",
+        "record_substeps": true,
+        "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately.",
+        "name": "shared-pickup-far",
+        "table_fixture": {
+          "schema_version": 1,
+          "video_sha256": "b00e8f29a95d64f396c287b4d50413473991e207083e7d7e14c5254eb5e8741e",
+          "survey_sha256": "9dd17bd2771ae7b4894f38c12a71c25857b3d7e8daa4971c23bebe5b3f0ab94b",
+          "table_m": [
+            2.109111018933631,
+            0.9377794379472632,
+            0.7178550359712568
+          ],
+          "rim_envelope_m": [
+            0.29821303514632796,
+            0.19791050671943108,
+            0.1578497493114492
+          ],
+          "pickup_m": [
+            0.7618517176623172,
+            0.13387225149068657
+          ],
+          "yaw_rad": 0.019062992873396956,
+          "clear_interval_m": [
+            -0.15,
+            0.06
+          ],
+          "clear_depth_m": [
+            -0.05,
+            0.05
+          ],
+          "review": "Synthetic task proxy. Front work area without clutter. Inspected full sweep up to 5 cm in both depth directions. No other objects in this proxy.",
+          "scale_sensitivity": 0.005921874374988505,
+          "landmark_sensitivity_m": 0.006311520598523122,
+          "fit_error_m": 0.007822754254580155
+        },
+        "lift_choice_wait_s": 5
+      }
+    },
+    "level": {
+      "sha256": "a62f99d855c79bf5bea9af472a7ba09e5976bba50354255a59d7911302441efe",
+      "rules": {
+        "version": 14,
+        "declared_before_search": "2026-12-13 02:29:13 UTC",
+        "task": "Deliver the tote 145 mm left with 5 s of choice time, at the reviewed level depth. Hold on the measured table, fully released for one second.",
+        "controller": "holosoma_global_mocap",
+        "training_seeds": [
+          1821,
+          1822
+        ],
+        "heldout_seeds": [
+          61901,
+          61902,
+          61903,
+          61904
+        ],
+        "maximum_candidates": 1,
+        "maximum_simulated_seconds_per_trial": 60,
+        "initial_joint_noise_rad": 0.003,
+        "object_xy_noise_m": 0.01,
+        "object_yaw_noise_rad": 0.035,
+        "lift_clearance_m": 0.05,
+        "lift_dwell_s": 0.5,
+        "transport_distance_m": 0.11,
+        "placement_position_tolerance_m": 0.03,
+        "placement_angle_tolerance_rad": 0.15,
+        "placement_linear_speed_m_s": 0.02,
+        "placement_angular_speed_rad_s": 0.1,
+        "release_dwell_s": 1,
+        "support_force_max_during_lift_n": 0.5,
+        "gripper_contact_force_max_after_release_n": 0.5,
+        "pelvis_height_min_m": 0.45,
+        "joint_velocity_max_rad_s": 35,
+        "acceptance": "Full physical workflow including a 110 mm minimum displacement, final position within 30 mm per axis, stable support for 1 s. Separately report support and grip interruptions at 500 Hz.",
+        "allowed_candidate_changes": [
+          "Pickup stance and torso heading and pitch for deeper local targets only."
+        ],
+        "fixed": [
+          "task criteria",
+          "heldout cases",
+          "physics/collision geometry",
+          "model weights",
+          "trained gains",
+          "actuator limits"
+        ],
+        "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending",
+        "destination_position": [
+          -0.47,
+          -0.06499999999999999,
+          0.7178550359712568
+        ],
+        "scope": "Synthetic survey, five manually marked views. A level table with floor, proxy tote and known 940 mm front edge. No counter, no physical rollout.",
+        "tote_scale": [
+          0.75,
+          0.6666666666666666,
+          0.75
+        ],
+        "baseline": "Small tote operator candidate at 0eb545268f. Compare with the paired pickup and shared torso reach at 7c5b01f38e. Do not mix with the zero second earlier comparisons.",
+        "selection": "Three paired target depths, two development starts, four fresh starts per target. One attempt per cell. Freeze before any new start. Require no lost workflow passes on any depth and no lost aggregate strict passes on reserve to support a combined table and counter default. Report successes on the entire panel, not just the best target. A strict pass requires a workflow pass, no unsupported time and no pinch interruption longer than 40 ms. No changes to the task, grading or plant.",
+        "variant": "holosoma_global_mocap",
+        "record_substeps": true,
+        "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately.",
+        "name": "shared-pickup-level",
+        "table_fixture": {
+          "schema_version": 1,
+          "video_sha256": "b00e8f29a95d64f396c287b4d50413473991e207083e7d7e14c5254eb5e8741e",
+          "survey_sha256": "9dd17bd2771ae7b4894f38c12a71c25857b3d7e8daa4971c23bebe5b3f0ab94b",
+          "table_m": [
+            2.109111018933631,
+            0.9377794379472632,
+            0.7178550359712568
+          ],
+          "rim_envelope_m": [
+            0.29821303514632796,
+            0.19791050671943108,
+            0.1578497493114492
+          ],
+          "pickup_m": [
+            0.7618517176623172,
+            0.13387225149068657
+          ],
+          "yaw_rad": 0.019062992873396956,
+          "clear_interval_m": [
+            -0.15,
+            0.06
+          ],
+          "clear_depth_m": [
+            -0.05,
+            0.05
+          ],
+          "review": "Synthetic task proxy. Front work area without clutter. Inspected full sweep up to 5 cm in both depth directions. No other objects in this proxy.",
+          "scale_sensitivity": 0.005921874374988505,
+          "landmark_sensitivity_m": 0.006311520598523122,
+          "fit_error_m": 0.007822754254580155
+        },
+        "lift_choice_wait_s": 5
+      }
+    },
+    "near": {
+      "sha256": "47e9d06e98c9923bbb3b3f09bbb6bafa5e97604102f1058bb85be7be372249fa",
+      "rules": {
+        "version": 14,
+        "declared_before_search": "2026-12-13 02:29:13 UTC",
+        "task": "Deliver the tote 145 mm left with 5 s of choice time, at the reviewed near depth. Hold on the measured table, fully released for one second.",
+        "controller": "holosoma_global_mocap",
+        "training_seeds": [
+          1821,
+          1822
+        ],
+        "heldout_seeds": [
+          61901,
+          61902,
+          61903,
+          61904
+        ],
+        "maximum_candidates": 1,
+        "maximum_simulated_seconds_per_trial": 60,
+        "initial_joint_noise_rad": 0.003,
+        "object_xy_noise_m": 0.01,
+        "object_yaw_noise_rad": 0.035,
+        "lift_clearance_m": 0.05,
+        "lift_dwell_s": 0.5,
+        "transport_distance_m": 0.11,
+        "placement_position_tolerance_m": 0.03,
+        "placement_angle_tolerance_rad": 0.15,
+        "placement_linear_speed_m_s": 0.02,
+        "placement_angular_speed_rad_s": 0.1,
+        "release_dwell_s": 1,
+        "support_force_max_during_lift_n": 0.5,
+        "gripper_contact_force_max_after_release_n": 0.5,
+        "pelvis_height_min_m": 0.45,
+        "joint_velocity_max_rad_s": 35,
+        "acceptance": "Full physical workflow including a 110 mm minimum displacement, final position within 30 mm per axis, stable support for 1 s. Separately report support and grip interruptions at 500 Hz.",
+        "allowed_candidate_changes": [
+          "Pickup stance and torso heading and pitch for deeper local targets only."
+        ],
+        "fixed": [
+          "task criteria",
+          "heldout cases",
+          "physics/collision geometry",
+          "model weights",
+          "trained gains",
+          "actuator limits"
+        ],
+        "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending",
+        "destination_position": [
+          -0.42,
+          -0.06499999999999999,
+          0.7178550359712568
+        ],
+        "scope": "Synthetic survey, five manually marked views. A level table with floor, proxy tote and known 940 mm front edge. No counter, no physical rollout.",
+        "tote_scale": [
+          0.75,
+          0.6666666666666666,
+          0.75
+        ],
+        "baseline": "Small tote operator candidate at 0eb545268f. Compare with the paired pickup and shared torso reach at 7c5b01f38e. Do not mix with the zero second earlier comparisons.",
+        "selection": "Three paired target depths, two development starts, four fresh starts per target. One attempt per cell. Freeze before any new start. Require no lost workflow passes on any depth and no lost aggregate strict passes on reserve to support a combined table and counter default. Report successes on the entire panel, not just the best target. A strict pass requires a workflow pass, no unsupported time and no pinch interruption longer than 40 ms. No changes to the task, grading or plant.",
+        "variant": "holosoma_global_mocap",
+        "record_substeps": true,
+        "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately.",
+        "name": "shared-pickup-near",
+        "table_fixture": {
+          "schema_version": 1,
+          "video_sha256": "b00e8f29a95d64f396c287b4d50413473991e207083e7d7e14c5254eb5e8741e",
+          "survey_sha256": "9dd17bd2771ae7b4894f38c12a71c25857b3d7e8daa4971c23bebe5b3f0ab94b",
+          "table_m": [
+            2.109111018933631,
+            0.9377794379472632,
+            0.7178550359712568
+          ],
+          "rim_envelope_m": [
+            0.29821303514632796,
+            0.19791050671943108,
+            0.1578497493114492
+          ],
+          "pickup_m": [
+            0.7618517176623172,
+            0.13387225149068657
+          ],
+          "yaw_rad": 0.019062992873396956,
+          "clear_interval_m": [
+            -0.15,
+            0.06
+          ],
+          "clear_depth_m": [
+            -0.05,
+            0.05
+          ],
+          "review": "Synthetic task proxy. Front work area without clutter. Inspected full sweep up to 5 cm in both depth directions. No other objects in this proxy.",
+          "scale_sensitivity": 0.005921874374988505,
+          "landmark_sensitivity_m": 0.006311520598523122,
+          "fit_error_m": 0.007822754254580155
+        },
+        "lift_choice_wait_s": 5
+      }
+    }
+  },
+  "initials": {
+    "1821": "9a0d76d56c326b832aec075d374c52b39f1b42c430c7d76bd102b776208bbdab",
+    "1822": "c8bac4b03c4ffc027cbb966941c0e786208026c0a90974cd3b8daad13645c2fc",
+    "61901": "5fd12f2be72cb5e940766f3b4fbd129abccbe879a9cc3af66accfe45a9809858",
+    "61902": "5cddc2f8a986c1fcd285269060ea41a130da9a563773af0de9a2b6bc69c3681f",
+    "61903": "bded723096707e533fd2a30b5c722fbd1ca2ad13f1f5fa1e2349a61bd9643c30",
+    "61904": "3fd99eaed679274bb2ba201da9ee9decf0e7e33833b6bf48dc62dcc4a8e4b720"
+  },
+  "plant": "5cee3dda93079b66dd06ae4a1120e50c721aa63e62851544fe994ad14515721c",
+  "scenes": {
+    "base": "df934ba0c03f1fcf668be642d4c7228666e2fde2796a694efb8e77ce9874af59",
+    "face": "17ea665ab9d8408ae331d0f639d0551546afe3219630ba97a2acbc465e021379"
+  },
+  "candidate_config": {
+    "name": "toward",
+    "hypothesis": "Restore the pickup with reach 445 mm and zero heel setback for all destinations. Share the remaining reach and bearing with the upper body after lift.",
+    "variant": "global_mocap",
+    "grasp_x": 0.11631906550518706,
+    "half_width": 0.0925,
+    "grasp_height": 0.249319065505187,
+    "pitch": 45,
+    "clear_height": 1.1,
+    "clear_x_shift": -0.18,
+    "torso_shift": [
+      -0.12,
+      0,
+      0
+    ],
+    "torso_pitch": 0,
+    "lift_shift": [
+      0,
+      0,
+      0.131
+    ],
+    "feedback_gain": 0.7,
+    "max_corrections": 2,
+    "settle_seconds": 0.5,
+    "close_seconds": 2,
+    "release_seconds": 1,
+    "max_offset": 0.12,
+    "max_angle_offset": 0.4,
+    "persistent_feedback": true,
+    "feedback_stages": [
+      "lower",
+      "carry",
+      "preplace",
+      "place"
+    ],
+    "correction_seconds": 1,
+    "object_pitch_lift": 0,
+    "object_lift_z": 0.17,
+    "transport": null,
+    "lift_pivot_height": 0.075,
+    "feedback": {},
+    "walk": {
+      "step_seconds": 0.56,
+      "swing_height": 0.106,
+      "double_support": 0.14,
+      "hand_sway_fraction": 0.35,
+      "counter_rise": 0.16,
+      "hover_clearance": 0.078,
+      "torso_advance": 0.07,
+      "descent_drift_per_m": [
+        0.3,
+        0.9
+      ],
+      "torso_yaw_gain": 0.35,
+      "smoothing_seconds": 0.07,
+      "touchdown_relief": 0
+    },
+    "pickup_steps": {
+      "reach": 0.445,
+      "stance_width": 0.24,
+      "heel_offset": 0,
+      "sway": 0.05,
+      "height": 0.14
+    },
+    "table_alignment_height": 0.055,
+    "table_reach_fraction": 1
+  },
+  "usd_canonical_sha256": "994b13dd7f649e5f535419656a149f7d9b7adb3f7d5a239c363eec522ea72237"
+}

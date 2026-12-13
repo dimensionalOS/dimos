@@ -73,3 +73,8 @@ session the budget in its protocol and evaluate candidate 1 on the
 development split only. Preserve all trials. Use the original release
 definition and the individual samples in the recorded substep streams
 to check the summary. Do not retry failed seeds or treat them as new tests.
+
+
+[The three-depth study](/docs/benchmarks/robot-loop-20261213/depth-comparison.md)
+tests the restored pickup and a turn toward the selected spot using a
+table reconstructed from video.
