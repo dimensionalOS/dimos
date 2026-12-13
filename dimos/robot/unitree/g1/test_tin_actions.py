@@ -19,7 +19,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.models import MODEL_DIR
-from dimos.control.holosoma.policy import KeypointPoses
+from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, ProgramExecution
@@ -992,11 +992,18 @@ def test_recovery_explains_tilt_that_blocks_withdrawal() -> None:
 
 
 def _dropped(
-    stamp: float, *, near: bool = False, hand: str = "", support: float = 1.86
+    stamp: float,
+    *,
+    near: bool = False,
+    hand: str = "",
+    support: float = 1.86,
+    tin: Tin = RIGHT,
+    position: tuple[float, float, float] | None = None,
 ) -> KitchenObject:
     # a74d measured a cylinder resting on its side far from the table.
-    sample = tin_sample(RIGHT, stamp, tilt=90, hand=hand, support=support)
-    position = (-1.30, 0.81, 0.0341) if near else (-2.98, 2.79, 0.0341)
+    sample = tin_sample(tin, stamp, tilt=90, hand=hand, support=support)
+    if position is None:
+        position = (-1.30, 0.81, 0.0341) if near else (-2.98, 2.79, 0.0341)
     snapshot = sample.snapshot.model_copy(
         update={
             "pose": (*position, *sample.snapshot.pose[3:]),
@@ -1006,6 +1013,124 @@ def _dropped(
         }
     )
     return sample.model_copy(update={"snapshot": snapshot})
+
+
+@pytest.mark.parametrize(
+    ("position", "speed", "available"),
+    [
+        ((-0.46, 2.36, 0.9466), 0.003, True),  # counter
+        ((-0.16, 2.36, 0.9466), 0.003, True),  # outside the landing patch
+        ((-0.41, 2.41, 0.0341), 0.014, True),  # b75b after rolling off the end
+        ((-0.41, 2.41, 0.0341), 0.030, False),
+        ((-0.46, 2.36, 0.9666), 0.003, False),  # unsupported height
+        ((-1.39, 0.17, 0.7541), 0.0, True),  # on its side at the original spot
+    ],
+)
+def test_detached_tin_cannot_be_selected_as_an_upright_target(
+    position: tuple[float, float, float], speed: float, available: bool
+) -> None:
+    area = ready()
+    run, _ = _hold(area, RIGHT)
+    run.cancel("Grip lost", 0.53)
+    area.refresh()
+    for i in range(26):
+        t = 0.54 + i * 0.02
+        dropped = _dropped(100 + t, position=position)
+        velocity = (speed, 0.0, 0.0, 0.0, speed / 0.0335, 0.0)
+        sample = dropped.snapshot.model_copy(update={"velocity": velocity})
+        area.observe(dropped.model_copy(update={"snapshot": sample}), t, t + 100)
+        area.observe(tin_sample(LEFT, 100 + t), t, t + 100)
+    ctx = area.context(1.04, EDGE.root, QUAT, None)
+    assert (ctx.state == "ready") == available
+    assert not area.in_selection(RIGHT, 1.04)
+    assert all(o.reason for o in ctx.offers if o.target == RIGHT.name)
+    left = next(o for o in ctx.offers if o.verb == "pick" and o.target == LEFT.name)
+    assert (left.reason is None) == available
+
+
+@pytest.mark.parametrize("event", ["contact", "unsupported", "gap", "spin"])
+def test_counter_drop_requires_continuous_separation(event: str) -> None:
+    area = ready()
+    run, _ = _hold(area, RIGHT)
+    run.cancel("Grip lost", 0.53)
+    area.refresh()
+    for i in range(26):
+        t = 0.54 + i * 0.02
+        if event == "gap" and i in (18, 19, 20):
+            continue
+        sample = _dropped(
+            100 + t,
+            position=(-0.46, 2.36, 0.9466),
+            hand="right" if i == 19 and event == "contact" else "",
+            support=0.0 if i == 19 and event == "unsupported" else 1.86,
+        )
+        if event == "spin" and i == 19:
+            snapshot = sample.snapshot.model_copy(update={"velocity": (0, 0, 0, 0, 5, 0)})
+            sample = sample.model_copy(update={"snapshot": snapshot})
+        area.observe(sample, t, t + 100)
+        area.observe(tin_sample(LEFT, 100 + t), t, t + 100)
+    ctx = area.context(1.04, EDGE.root, QUAT, None)
+    assert ctx.state == "interrupted" and all(o.reason for o in ctx.offers)
+    assert "settle clear of the hand on the counter" in ctx.detail
+
+
+@pytest.mark.parametrize("fallen,other", [(RIGHT, LEFT), (LEFT, RIGHT)])
+def test_counter_drop_releases_only_the_failed_grasp(fallen: Tin, other: Tin) -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    area = kitchen.tins
+    for i in range(26):
+        t = i * 0.02
+        for item in (RIGHT, LEFT):
+            kitchen.observe(tin_sample(item, 100 + t), t, 100 + t, EDGE.root)
+    run, _ = _hold(area, fallen)
+    assert kitchen.begin_walk()
+    area.observe(tin_sample(fallen, 100.54, tilt=16), 0.54, 100.54)
+    with pytest.raises(ValueError, match="tipped past 15°"):
+        area.fresh(0.54)
+    run.cancel(f"{fallen.label} tipped past 15°", 0.54)
+    area.refresh()
+    failed = area.current
+    assert failed and failed.state == "cancelled"
+    revision = area.revision
+
+    # b75b: the detached tin rolls about 3 mm/s along the counter.
+    def observe(t: float, root: FloatArray) -> None:
+        dropped = _dropped(100 + t, tin=fallen, position=(-0.46 + t * 0.003, 2.36, 0.9466))
+        kitchen.observe_frame(
+            KitchenFrame(objects=(dropped, tin_sample(other, 100 + t))), t, 100 + t, root
+        )
+
+    for i in range(26):
+        observe(0.56 + i * 0.02, np.array([-1.0, 1.94, 0.77]))
+    assert kitchen.unloaded and not run.running and kitchen.active is kitchen.totes
+    # Re-entering too close to the edge needs guidance, not a reset.
+    close = np.array([-1.10, 0.534, 0.78])
+    observe(1.07, close)
+    near = kitchen.context(1.07, close, QUAT, None)
+    assert "Back up about 18 cm" in near.detail
+    assert all(o.reason for o in near.offers)
+    observe(1.08, EDGE.root)
+    menu = kitchen.context(1.08, EDGE.root, QUAT, None)
+    assert menu.current and menu.current.id == failed.id and menu.current.state == "cancelled"
+    assert "tipped past 15°" in menu.current.detail
+    assert [o.target for o in menu.objects if o.collection] == [other.name]
+    assert not any(o.verb == "recover" for o in menu.offers)
+    with pytest.raises(ValueError, match="counter"):
+        menu.resolve(Action(verb="pick", target=fallen.name), menu.revision)
+    pick = Action(verb="pick", target=other.name)
+    with pytest.raises(ValueError, match="expired"):
+        menu.resolve(pick, revision)
+    assert menu.resolve(pick, menu.revision).produces == other.held
+    program = area.prepare(pick, _neutral(), _neutral(), 1.08, 0.25, 1)
+    assert isinstance(program, TinTransfer)
+    kitchen.start(pick, ProgramExecution(program, "map", 1.08, area.digest))
+    for i in range(1, 81):
+        t = 1.08 + i * 0.02
+        observe(t, EDGE.root)
+        assert area.fresh(t).observation.object_position[0] == other.x
+    area.observe(_dropped(102.70, tin=fallen, near=True), 2.70, 102.70)
+    with pytest.raises(ValueError, match="no longer clear"):
+        area.fresh(2.70)
 
 
 @pytest.mark.parametrize("event", ["floor", "contact", "unsupported", "gap", "footpath"])

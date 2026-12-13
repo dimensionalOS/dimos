@@ -74,11 +74,49 @@ def _on_floor(m: Measurement) -> bool:
     return abs(m.observation.clearance + float(TASK_OBJECT[2])) < 0.005
 
 
+def _drop_site(m: Measurement) -> str | None:
+    """Identify support geometry separately from eligibility for a new grasp."""
+    if _on_floor(m):
+        return "floor"
+    obs = m.observation
+    if obs.object_position[1] > 1.65:
+        # A tin can roll outside the reviewed landing patch. There the
+        # measurement still reports height relative to the sorting table.
+        gap = obs.clearance
+        if not COUNTER.contains(obs.object_position):
+            gap -= COUNTER.height - TABLE.height
+        if abs(gap) < 0.005:
+            return "counter"
+    if TABLE.contains(obs.object_position) and abs(obs.clearance) < 0.005 and _tilted(m, 80):
+        return "table"
+    return None
+
+
 def _clear_of_stance(m: Measurement) -> bool:
     # Cover the full approach and back-away corridor, including lateral
     # entry error. A dropped object in the footpath must still block a step.
     x, y, _ = m.observation.object_position
     return abs(x - float(EDGE.root[0])) > 0.80 or y < 0.0 or y > 1.65
+
+
+def _detached(m: Measurement) -> bool:
+    """A distant cylinder can roll slowly while the local grasp is clear."""
+    if m.robot_force > 0:
+        return False
+    if _clear_of_stance(m) and _tilted(m, 80):
+        # Bound both centre and rim speeds. A cylinder rolling at 14 mm/s
+        # already exceeds the angular limit for an upright placement.
+        return (
+            1.0 <= m.observation.support_force <= 2.7 and max(m.speed, m.spin * DIAMETER / 2) < 0.02
+        )
+    return _supported(m)
+
+
+def _out_of_reach(m: Measurement) -> str | None:
+    site = _drop_site(m)
+    if site == "table":
+        return "Tin tipped over. Choose an upright tin"
+    return f"On the {site}, out of reach" if site else None
 
 
 def _obstacle(m: Measurement, point: FloatArray) -> str | None:
@@ -194,11 +232,14 @@ class TinActions:
                     ),
                 )
             previous = self.latest.get(name)
-            if previous is not None and _on_floor(m) != _on_floor(previous):
+            site = _drop_site(m)
+            if previous is not None and site != _drop_site(previous):
                 self.settled.pop(name, None)
             self.latest[name] = m
             self.invalid.pop(name, None)
-            if _resting(m) or self._under_grip(name, m) or (_on_floor(m) and _supported(m)):
+            # Never count time in a supported pinch towards a detached drop.
+            settled = _detached(m) if site else _resting(m) or self._under_grip(name, m)
+            if settled:
                 self.settled.setdefault(name, stamp)
             else:
                 self.settled.pop(name, None)
@@ -207,16 +248,16 @@ class TinActions:
                     raise ValueError("Observation gap during the interaction")
                 self._watch(name, m)
             elif self.state == "interrupted" and self.selected and self.selected.name == name:
-                # The failed action stays failed. A supported, detached load
-                # on the floor no longer needs a table withdrawal or pins the
-                # robot to this work area. Never issue motion on observation.
-                if _on_floor(m) and self._settled(name):
+                # Retire the grasp without issuing motion or changing its outcome.
+                if site and self._settled(name):
                     self.state = "ready"
                     self.revision = uuid.uuid4().hex
                     if self.current:
-                        self.current = self.current.model_copy(
-                            update={"detail": f"{self.selected.label} dropped on the floor"}
+                        result = "dropped" if site == "floor" or _tilted(m, 3) else "resting"
+                        detail = (
+                            f"{self.current.detail}. {self.selected.label} {result} on the {site}"
                         )
+                        self.current = self.current.model_copy(update={"detail": detail})
                     self.selected = None
         except ValueError as exc:
             self.settled.pop(name, None)
@@ -234,8 +275,14 @@ class TinActions:
             raise ValueError("Work frame changed during the interaction")
         active = self.selected is not None and name == self.selected.name
         transfer = self.transfer if active else None
-        if not active and _on_floor(start):
-            if not (_on_floor(m) and _supported(m) and _clear_of_stance(m)):
+        if not active and (site := _drop_site(start)):
+            # Local clutter must stay put. A slow roll on another surface
+            # doesn't move through this reach. Still monitor contact and support.
+            clear = _clear_of_stance(m)
+            if site == "table":
+                at = np.asarray(m.observation.object_position)
+                clear = bool(np.linalg.norm(at - start.observation.object_position) <= 0.004)
+            if not (site == _drop_site(m) and _detached(m) and clear):
                 raise ValueError(f"{TINS[name].label} no longer clear of the work area")
             return
         limit = 15 if transfer and transfer.carried and transfer.waiting else 8
@@ -362,7 +409,7 @@ class TinActions:
             sample is not None
             and not self.invalid
             and 0 <= now - sample.observation.time <= MAX_AGE
-            and self._stable()
+            and self._settled(tin.name)
             and _resting(sample)
             and tin.in_strip(sample)
         )
@@ -397,11 +444,10 @@ class TinActions:
             elif not self._stable():
                 if self.state == "interrupted":
                     for name, measurement in self.latest.items():
-                        if _on_floor(measurement):
+                        if site := _drop_site(measurement):
                             if not self._settled(name):
-                                reason = (
-                                    reason
-                                    or f"Waiting for {TINS[name].label} to settle on the floor"
+                                reason = reason or (
+                                    f"Waiting for {TINS[name].label} to settle clear of the hand on the {site}"
                                 )
                             continue
                         limit = 4 if TINS[name] == self._reset_tin else 3
@@ -426,6 +472,11 @@ class TinActions:
             )
             if held and held.carried:
                 in_bounds = True
+            if not leaning and angle <= 0.32 and robot[1] < 0.63:
+                retreat = (EDGE.root[1] - robot[1]) * 100
+                reason = (
+                    reason or f"Too close to the table. Back up about {retreat:.0f} cm to line up"
+                )
             if not in_bounds or abs(robot[2] - 0.77) > 0.10 or turn.as_matrix()[2, 2] < 0.94:
                 reason = reason or (
                     "Moved outside the grasp area"
@@ -502,7 +553,7 @@ class TinActions:
                     "Slide right" if tin.hand else "Slide left",
                     tin.label,
                     np.asarray(obj.observation.object_position),
-                    "On the floor, out of reach" if _on_floor(obj) else tin.blocked(obj) or aligned,
+                    _out_of_reach(obj) or tin.blocked(obj) or aligned,
                     method="Push sideways, withdraw and check both objects",
                 )
         for tin in TINS.values():
@@ -515,9 +566,7 @@ class TinActions:
                 "Pick up",
                 tin.label,
                 np.asarray(obj.observation.object_position),
-                "On the floor, out of reach"
-                if _on_floor(obj)
-                else tin.pickup_reason(obj) or aligned,
+                _out_of_reach(obj) or tin.pickup_reason(obj) or aligned,
                 produces=tin.held,
                 method=("Right" if tin.hand else "Left") + " hand · reach, pinch and lift",
             )
