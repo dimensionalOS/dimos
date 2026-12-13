@@ -532,3 +532,37 @@ def test_open_left_hand_clears_the_counter_rim_before_drawing_back(offset: float
     assert update and program.phase == "retract" and program.openings == (1, 1)
     np.testing.assert_allclose(update.target.positions[0, :2], wrists.positions[0, :2])
     assert update.target.positions[0, 2] - wrists.positions[0, 2] > 0.112
+
+
+@pytest.mark.parametrize(
+    ("gap", "forward"),
+    [(0.0417, -0.0037), (0.0213, 0.0115), (0.006, 0.0151)],
+)
+def test_deep_left_landing_slows_over_the_patch_until_supported(gap: float, forward: float) -> None:
+    run, transfer = _hold(ready(), LEFT)
+    assert run.observation
+    transfer.carried = True
+    goal = np.asarray([-1.44, 2.42, 0.9685])
+    neutral = _neutral()
+    transfer.land(neutral, neutral, goal)
+    _phase(transfer, "place")
+    # At this approach the tin reached the marker over 40 mm above
+    # the counter. The original descent went through a 13.6 N impact.
+    sample = replace(
+        run.observation,
+        time=0.56,
+        object_position=tuple(goal + np.array([-0.0042, forward, gap])),
+        support_force=0,
+        clearance=gap,
+    )
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    correction = transfer.step(0.56, wrists, settled=True, observation=sample)
+    assert correction and correction.correction
+    dx, dy, dz = correction.target.positions[LEFT.hand]
+    assert -min(0.014, gap) <= dz < 0
+    if gap > 0.008:
+        assert 0 < dx <= 0.009 and -0.007 <= dy <= 0
+    else:
+        assert dx == dy == 0
+    assert transfer.phase == "place" and transfer.openings[LEFT.hand] < 1
+    np.testing.assert_array_equal(transfer.destination, goal)

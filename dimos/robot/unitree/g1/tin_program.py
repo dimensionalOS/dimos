@@ -596,11 +596,24 @@ class TinTransfer(PoseProgram):
         # The right wrist pitches at shoulder height. Dampen lateral
         # corrections while levelling, then descend vertically for the last
         # 35 mm. Sweeping sideways at contact can rock the rim.
+        # At a deep left reach the tin can arrive over the marker while
+        # still several centimetres up. The last part of the arm's arc
+        # drifts left and forward. Brake before that arc loads the rim.
+        deep_left = (
+            self._left_counter_landing
+            and obs.clearance < 0.048
+            and delta[1] > -0.25 * obs.clearance
+        )
         tilt = 0.0
         if obs.clearance > (0.035 if high_right else 0.008):
             shift[:2] = -(0.6 if high_right else 1.0) * np.clip(
                 delta[:2] + self.tin.landing_offset(self.destination[2]), -0.014, 0.014
             )
+            if deep_left:
+                # The last 4 cm of descent added about 12 mm of lateral
+                # drift. Leave the final 8 mm free of horizontal commands.
+                shift[0] = np.clip(0.012 - delta[0], -0.009, 0.009)
+                shift[1] = max(shift[1], -0.007)
             assert obs.object_orientation is not None
             up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
             error = self._level_error(up)
@@ -612,6 +625,8 @@ class TinTransfer(PoseProgram):
             if obs.clearance <= 0.035:
                 step = 0.007
             shift[2] = -min(step, max(0.0015, obs.clearance * 0.48 + 0.0007))
+        elif deep_left:
+            shift[2] = -min(0.014, max(0.0015, obs.clearance * 0.4 + 0.0007))
         elif self.tin.hand == LEFT.hand and high and obs.clearance < 0.048:
             shift[2] = -max(0.0015, obs.clearance * 0.56 + 0.0007)
         else:
