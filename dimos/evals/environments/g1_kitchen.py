@@ -68,7 +68,7 @@ class KitchenSample:
 
 
 class KitchenConfig(EnvironmentConfig):
-    scenario: Literal["reverse", "pivot", "weave", "return", "clear_table"]
+    scenario: Literal["reverse", "pivot", "weave", "return", "sidestep", "clear_table"]
     delay_steps: int = Field(default=0, ge=0, lt=SOLVES)
     output_root: Path = STATE_DIR / "evals" / "kitchen-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
@@ -77,9 +77,14 @@ class KitchenConfig(EnvironmentConfig):
     def ticks(self) -> int:
         return (
             HZ
-            * {"reverse": 4, "pivot": 12, "weave": 5, "return": 8, "clear_table": 245}[
-                self.scenario
-            ]
+            * {
+                "reverse": 4,
+                "pivot": 12,
+                "weave": 5,
+                "return": 8,
+                "sidestep": 9,
+                "clear_table": 245,
+            }[self.scenario]
         )
 
     def stick_sample(self, tick: int) -> tuple[float, float, float] | None:
@@ -90,12 +95,13 @@ class KitchenConfig(EnvironmentConfig):
             return None
         if tick == self.ticks:
             return 0.0, 0.0, 0.0
-        returning = self.scenario == "return" and tick >= 4 * HZ
+        returning = self.scenario in ("return", "sidestep") and tick >= 4 * HZ
         if returning:
-            # Release S, wait 200 ms, then start a fresh sequence with W.
+            # Reverse before the last step has landed for S → W. For Q → E,
+            # observe the entire stop, including the first footfall after release.
             if tick == 4 * HZ:
                 return 0.0, 0.0, 0.0
-            tick -= 4 * HZ + HZ // 5
+            tick -= 4 * HZ + (HZ if self.scenario == "sidestep" else HZ // 5)
             if tick < 0:
                 return None
         # Apply each input on the first controller tick after capture.
@@ -104,6 +110,8 @@ class KitchenConfig(EnvironmentConfig):
             return None
         if self.scenario in ("reverse", "return"):
             return (0.2 if returning else -0.2), 0.0, 0.0
+        if self.scenario == "sidestep":
+            return 0.0, -0.2 if returning else 0.2, 0.0
         if self.scenario == "pivot":
             return 0.0, 0.0, 0.25
         phase = frame * 0.066 * HZ / self.ticks
@@ -361,6 +369,13 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         metrics["crossings"] = crossings
         metrics["objects"] = {name: asdict(o) for name, o in motion[-1].objects.items()}
         return metrics
+
+    def drift(start: int) -> tuple[float, float]:
+        pause = slice(start, start + RELEASE)
+        travel = np.linalg.norm(xy[pause] - xy[start], axis=1)
+        turn = np.abs(yaw[pause] - yaw[start])
+        return float(travel.max()), float(turn.max())
+
     if len(motion) != config.ticks + RELEASE:
         checks.append("Missing drive or release interval")
     if config.scenario == "reverse" and (not -0.96 <= progress <= -0.60 or abs(turn) > 0.2):
@@ -372,6 +387,23 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         metrics.update(away_m=away, return_m=back)
         if not (0.60 <= away <= 0.96 and 0.56 <= back <= 0.91 and abs(turn) <= 0.2):
             checks.append("Missing return trip or heading")
+    if config.scenario == "sidestep" and len(motion) == config.ticks + RELEASE:
+        left = np.array([-np.sin(yaw[0]), np.cos(yaw[0])])
+        out = float((xy[4 * HZ] - xy[0]) @ left)
+        back = float((xy[5 * HZ] - xy[-1]) @ left)
+        pause, rotation = drift(4 * HZ)
+        metrics.update(
+            left_m=out, right_m=back, mid_release_travel_m=pause, mid_release_turn_rad=rotation
+        )
+        if not (
+            0.45 <= out <= 0.75
+            and 0.45 <= back <= 0.75
+            and abs(progress) <= 0.15
+            and abs(turn) <= 0.20
+        ):
+            checks.append("Missing lateral travel or heading")
+        if pause > 0.10 or rotation > 0.2:
+            checks.append("Excessive travel between sidesteps")
     if config.scenario == "weave":
         excursion = float(np.ptp(yaw))
         metrics["heading_range_rad"] = excursion
@@ -379,8 +411,7 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
             checks.append("Weave lost travel, steering or final heading")
     if config.scenario == "pivot" and (not 2.25 <= turn <= 3.6 or np.linalg.norm(delta) > 0.15):
         checks.append("Turn or pivot drift out of bounds")
-    coast = float(np.linalg.norm(xy[-RELEASE:] - xy[-RELEASE], axis=1).max())
-    yaw_coast = float(np.abs(yaw[-RELEASE:] - yaw[-RELEASE]).max())
+    coast, yaw_coast = drift(len(motion) - RELEASE)
     metrics.update(release_travel_m=coast, release_turn_rad=yaw_coast)
     if coast > 0.10 or yaw_coast > 0.2:
         checks.append("Excessive travel after release")

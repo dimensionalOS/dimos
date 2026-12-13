@@ -279,3 +279,31 @@ def test_return_to_table_releases_then_reverses_and_requires_both_legs() -> None
     assert grade["away_m"] == pytest.approx(0.8)
     assert grade["return_m"] == pytest.approx(0.76)
     assert grade["issues"] == ["Incomplete or low-clearance steps"]
+
+
+def test_sidestep_checks_both_directions_and_the_stop_between_them() -> None:
+    config = KitchenConfig(scenario="sidestep", delay_steps=9)
+    schedule = [config.stick_sample(t) for t in range(config.ticks + RELEASE)]
+    assert schedule[0] == (0.0, 0.2, 0.0)
+    assert schedule[4 * HZ : 5 * HZ] == [(0, 0, 0)] + [None] * (HZ - 1)
+    assert schedule[5 * HZ] == (0.0, -0.2, 0.0)
+    assert schedule[9 * HZ :] == [(0, 0, 0)] + [None] * (RELEASE - 1)
+
+    frames = _stationary(config)
+    assert "Missing lateral travel or heading" in kitchen_metrics(config, frames)["issues"]
+    # Facing south, a left step advances along the world's positive X axis.
+    for i, sample in enumerate(frames[SETTLE:]):
+        x = 0.15 * min(i / HZ, 4.0, max(0.0, 9.0 - i / HZ))
+        frames[i + SETTLE] = replace(sample, pelvis=(x, 0.0, 0.77), heading=-np.pi / 2)
+    grade = kitchen_metrics(config, frames)
+    assert grade["left_m"] == pytest.approx(0.60)
+    assert grade["right_m"] == pytest.approx(0.60)
+    assert grade["issues"] == ["Incomplete or low-clearance steps"]
+
+    middle = SETTLE + 4 * HZ + HZ // 2
+    frames[middle] = replace(frames[middle], pelvis=(0.74, 0.0, 0.77))
+    assert "Excessive travel between sidesteps" in kitchen_metrics(config, frames)["issues"]
+    frames[middle] = replace(frames[middle], pelvis=(0.60, 0.0, 0.77), heading=-np.pi / 2 + 0.25)
+    assert "Excessive travel between sidesteps" in kitchen_metrics(config, frames)["issues"]
+    frames[-1] = replace(frames[-1], pelvis=(0.60, 0.0, 0.77))
+    assert "Missing lateral travel or heading" in kitchen_metrics(config, frames)["issues"]

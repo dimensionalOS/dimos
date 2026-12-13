@@ -26,8 +26,15 @@ SUITE = [
         tags=frozenset({"g1", "kitchen", POLICY, scenario, f"delay_{delay * 2}ms"}),
         timeout_s=450 if scenario == "clear_table" else 60,
     )
-    for scenario in ("reverse", "pivot", "weave", "return", "clear_table")
-    # The right-hand approach tipped onto both toes at 4 ms even when
-    # the two endpoint cases completed the delivery.
-    for delay in ((0, 2, 8) if scenario == "clear_table" else (0, 8))
+    for scenario, delays in (
+        ("reverse", (0, 8)),
+        ("pivot", (0, 8)),
+        ("weave", (0, 8)),
+        ("return", (0, 8)),
+        # Releasing Q briefly unloaded both feet at 18 ms.
+        ("sidestep", (0, 8, 9)),
+        # Both heels rose on the right-hand approach at 4 ms.
+        ("clear_table", (0, 2, 8)),
+    )
+    for delay in delays
 ]
