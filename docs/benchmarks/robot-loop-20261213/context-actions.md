@@ -1,8 +1,8 @@
 # Contextual actions in Spatial Desktop
 
 December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `06e2514a44`, Spatial Desktop `pim/feat/contextual-actions` at
-`725c9e7`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
+at `c0c421314e`, Spatial Desktop `pim/feat/contextual-actions` at
+`15b562a`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
@@ -24,8 +24,8 @@ GlobalMocap. The blueprint name still contains SONIC. Recording is off.
    used for each item. Name the routine **Spread tins** and save. Another
    way to build the same loop is to select a tin and its placement in
    the room and choose **Repeat for each**.
-3. Open **Saved → Review**. The first pair should name Right tin and
-   Right spot, the second Left tin and Left spot. Arm in Control and
+3. Open **Saved → Review**. At the default spawn the pairs should be
+   Tin 1 with Right spot and Tin 2 with Left spot. Arm in Control and
    choose **Run once**. Keep the tab visible and Control open.
    **Results** shows each observed step. A stop leaves later steps
    unexecuted. Inspect the recovery offered by the controller. After
@@ -40,10 +40,10 @@ In the GlobalMocap kitchen simulation, arm in **Control**, select a tin
 and press **X**. Wait for **Pick** to finish before driving. The two
 original spots remain available until you walk.
 
-- To try a short carry with the right tin, hold **E** to sidestep right
-  for about two seconds. Use **Q** to sidestep left with the left tin.
+- To try a short carry with Tin 1 on the right, hold **E** to sidestep right
+  for about two seconds. Use **Q** to sidestep left with Tin 2.
   Release the key, check the marker and press **X** on **Place here**.
-- To try the counter with the right tin, back away with **S**, turn
+- To try the counter with Tin 1, back away with **S**, turn
   around with **A** or **D**, then use **W** to bring the tin over the
   clear section to the right of the sink. Release drive and check the
   offered surface before pressing **X**. Keep the route clear yourself.
@@ -86,6 +86,113 @@ controller trials varying approach depth, two finished with 1.9 N support
 and zero grip. One stopped on unexpected finger contact. Those trials
 did not use Desktop. The live route above used the right hand. Neither
 the visible browser nor the headset was tested for this carry.
+
+## Pick again at the counter
+
+Follow the [driving instructions](#driving-after-a-single-pickup) with
+Tin 1. After **Place here** finishes, focus Tin 1 in the scene or in
+**Control → Routines → Objects**. If the prompt says **Line up**, press
+**X** once and wait for stance verification. Confirm the same object and
+press **X** on **Pick up**. **Place back** returns it to this pickup spot.
+The agent uses `list_actions` and `run_action` with that observation's
+verb, target and revision. Refresh before every action. A changed hand,
+grasp, or material target movement invalidates the previous selection.
+
+The scene supplies cylinder poses and contacts. The shared
+[cylinder proposal](/dimos/manipulation/grasping/cylinder.py) uses the
+axis, dimensions, support height and aperture. G1 chooses a feasible
+stance and wrist, checks the open hand against neighbours and coordinates
+the feet, torso and fingers through the existing GlobalMocap task. The ID
+identifies the can. Hand and stance can change after a walk. Slide still
+uses the sorting strip.
+
+### What the runs showed
+
+The installed wheel at `1be10fbeeb` ran with Spatial Desktop `15b562a`
+in `20261213-191341-eb93`. A Node client used Desktop's keyboard handlers
+and WebRTC connection. The scene and G1 were simulated. Configured
+start was `tin_approach` and the target remained `tin_1` throughout.
+
+| Input | Observation |
+| --- | --- |
+| Arm, X on Pick up | 55 mm clear, opposing grip 14.2 N, support 0 N |
+| S, A, W with release after each key | 111 sampled hold readings, minimum opposing grip 14.16 N and maximum support 0 N |
+| X on Place here | From (−1.390, 0.170) to (−1.155, 2.375) m. Settled 16 mm from the confirmed patch. |
+| X on Line up, then X on Pick up | New receipt, 90 mm clear of the counter, opposing grip 18.9 N, support 0 N |
+| Agent Place back | Released with 1.9 N support. Hands returned to rest. |
+| Agent Pick up, then Place back | 93 mm lift, 19.3 N grip. Ended with 0 N grip and 1.9 N support. |
+
+In a repeat on `c0c421314e` (`20261213-192208-f15b`) the initial
+pickup cleared 56 mm and the loaded walk reached the counter. During
+**Place here** the tin tilted 8.035°. The controller stopped descent
+76 mm above the surface with 20 N grip and 0 N support. The operator
+had no supported release option in this pose. We reset simulation.
+The pickup receipt stayed successful and the placement was cancelled.
+
+An earlier installed run (`4cde`) interrupted closing on the counter
+when the support force exceeded 12 N. A separate failed replay showed
+a late step during descent. Moving the ankle targets for an upright right-hand
+counter reach 26 mm forward and centring the open hand before
+closing gave 95 mm and 94 mm second lifts at two different start times
+in isolated MuJoCo. This does not establish which disturbance triggered
+`4cde`. The 12 N stop remains active.
+
+### A lost hold
+
+Open **Results**. A completed pickup retains its own receipt. Possession
+records which action was active, observation times, hand, method, grip
+and support in newtons, clearance, tilt and commanded and measured finger
+travel. A failure freezes the first failing reading and stops dependent
+steps. A detached can needs 450 ms of continuous separation and support
+before another action can start. A supported pinch can require an explicit
+**Release and reset**. Nothing retries or substitutes the second can.
+
+In `e3b2`, the installed build captured a first failure during walking
+at 2.82 N grip, 0 N support and 3.47° tilt. The original lift had
+succeeded. Earlier observations in `8503` lacked that breakdown.
+
+### Limits and reproduction
+
+In isolated MuJoCo starts, swapping the positions of Tin 1 and Tin 2
+switched the selected hands. A repeat with
+both centred on their sides at the two XY positions observed in `8503`
+used a lengthwise axis and zero initial speed. In two separate starts
+the right hand lifted Tin 1 and Tin 2 by 88 mm each and set each back
+down. These are reconstructed poses. The original drops were not
+recorded in full. A different horizontal placement rolled past the
+25 mm acceptance radius and the action reported failure.
+
+At the second position, an inward roll at 2 mm/s caused contact outside
+the fingers at three different angles. A stationary control at each angle
+lifted. Revision `c0c421314e` checks the direction before offering Pick
+and checks drift again before descent. The inward case now returns a
+reason without a reach. In a separate case a slow outward roll at an
+initial 3 mm/s produced a 75 mm lift and a verified setdown. These are
+development cases. A held-out success rate is still missing.
+
+The current G1 method is calibrated for the kitchen's 67 × 112 mm
+cylinders and two reviewed support patches. It covers upright tins and
+a limited range of lengthwise horizontal poses. Only the right hand has
+a tested horizontal approach on the high counter. Floor, sink and
+crosswise pickups remain unavailable. A verified separation outside
+the pickup area can free the hand for another object. World poses and
+contacts come from MuJoCo. Unknown real objects, general navigation,
+autonomous Clear table, headset input and hardware transfer remain open.
+
+Run the regressions from the DimOS checkout with its test environment
+active. The second command needs the xArm7 MuJoCo assets. It exercises
+the shared proposal, xArm IK and measured contacts and lift in a small
+fixture. It does not exercise the full xArm driver or Desktop.
+
+```bash
+pytest -q dimos/control/holosoma dimos/robot/unitree/g1/test_holosoma_coordinator.py \
+  dimos/robot/unitree/g1/test_tin_actions.py dimos/robot/unitree/g1/test_tin_grasp.py \
+  dimos/robot/unitree/g1/test_tote_actions.py dimos/orchestration/test_action_routine.py \
+  dimos/manipulation/grasping/test_cylinder.py dimos/robot/unitree/g1/test_whole_body_blueprint.py
+pytest -q -m 'mujoco and self_hosted' dimos/robot/manipulators/xarm/test_sim_cylinder.py
+```
+
+## Earlier walking trials
 
 ### Footsteps during operator drive
 
