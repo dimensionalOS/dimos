@@ -16,7 +16,7 @@
 
 from typing import Annotated, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from dimos.spec.utils import Spec
 
@@ -35,7 +35,9 @@ class Action(BaseModel):
 class ActionObject(BaseModel):
     """Observed item in the scene. Visibility alone never authorizes an action.
 
-    A collection names a provider's measured selection, e.g. parts on a tray.
+    An item can belong to several measured collections at once, such as
+    parts on the table and parts within the sorting area. Order is the
+    provider's preference for offering a repeat in the editor.
     In a loop, "item" binds to this object's target. Other roles name
     object-relative destinations, each still checked against actual offers.
     """
@@ -46,8 +48,15 @@ class ActionObject(BaseModel):
     position: Position
     distance_m: float = Field(ge=0)
     hint: str = ""
-    collection: Identifier | None = None
+    collections: tuple[Identifier, ...] = ()
     destinations: dict[Identifier, Identifier] = Field(default_factory=dict)
+
+    @field_validator("collections")
+    @classmethod
+    def unique_collections(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(values)) != len(values):
+            raise ValueError("An object can appear only once in each collection")
+        return values
 
 
 class ActionOffer(Action):

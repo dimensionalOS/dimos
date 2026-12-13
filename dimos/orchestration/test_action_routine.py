@@ -171,6 +171,17 @@ def test_order_validation_and_persistence_without_starting(
     assert arm.calls == [] and skills.interaction_state()["run"] is None
 
 
+def test_collection_membership_is_unambiguous() -> None:
+    with pytest.raises(ValueError, match="only once"):
+        ActionObject(
+            target="part",
+            name="Part",
+            position=(0, 0, 0),
+            distance_m=1,
+            collections=("tray", "tray"),
+        )
+
+
 def test_collection_rechecks_bindings_then_runs_one_observed_item_at_a_time(
     owner: tuple[ContextualSkills, FixtureArm], tmp_path: Path
 ) -> None:
@@ -181,7 +192,7 @@ def test_collection_rechecks_bindings_then_runs_one_observed_item_at_a_time(
             name=name,
             position=(i, 0, 0),
             distance_m=i,
-            collection="tray",
+            collections=("tray",),
             destinations={"away": dest},
         )
         for i, (name, dest) in enumerate((("apple", "bin"), ("book", "shelf")))
@@ -227,7 +238,9 @@ def test_invalid_loop_cannot_guess_a_destination_or_leave_the_item_held(
 ) -> None:
     skills, arm = owner
     arm.objects = (
-        ActionObject(target="pen", name="Pen", position=(0, 0, 0), distance_m=1, collection="tray"),
+        ActionObject(
+            target="pen", name="Pen", position=(0, 0, 0), distance_m=1, collections=("tray",)
+        ),
     )
     pick = {"verb": "grasp", "target": "item"}
     with pytest.raises(ValueError, match="no destination"):

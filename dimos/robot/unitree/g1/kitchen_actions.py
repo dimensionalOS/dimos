@@ -194,7 +194,7 @@ class KitchenActions:
             if obj is None or obj.body_path != f"/apartment/{key}":
                 continue
             px, py, pz = obj.snapshot.pose[:3]
-            collection = None
+            collections: tuple[str, ...] = ()
             destinations = {}
             if key in TINS:
                 tin = TINS[key]
@@ -206,11 +206,14 @@ class KitchenActions:
                 )
                 if self.active is self.tins:
                     hint = ""
-                    if self.tins.in_selection(tin, now):
-                        collection = "tins_in_strip"
-                        destinations = tin.destinations
-                        if aisle:
-                            destinations["counter"] = f"{tin.name}/counter"
+                    if self.tins.on_table(tin, now):
+                        collections = ("tins_on_table",)
+                        if self.tins.upright_on_table(tin, now):
+                            if tin.in_strip(self.tins.latest[tin.name]):
+                                collections += ("tins_in_strip",)
+                                destinations = tin.destinations
+                            if aisle:
+                                destinations["counter"] = f"{tin.name}/counter"
             else:
                 site = SAND if key == SAND.tote else SAGE
                 name = site.label
@@ -224,7 +227,7 @@ class KitchenActions:
                     position=(px, py, pz),
                     distance_m=hypot(px - x, py - y),
                     hint=hint,
-                    collection=collection,
+                    collections=collections,
                     destinations=destinations,
                 )
             )

@@ -54,12 +54,11 @@ def kitchen() -> KitchenActions:
     return kitchen
 
 
-def test_surface_role_keeps_the_visit_and_crossing_in_the_review(kitchen: KitchenActions) -> None:
-    context = kitchen.context(0.5, EDGE.root, QUAT, None)
-    recipe = Routine(
+def _clear_table(collection: str = "tins_on_table") -> Routine:
+    return Routine(
         name="Clear table",
         version=2,
-        for_each="tins_in_strip",
+        for_each=collection,
         steps=(
             Action(verb="approach", target="item"),
             Action(verb="pick", target="item"),
@@ -67,6 +66,11 @@ def test_surface_role_keeps_the_visit_and_crossing_in_the_review(kitchen: Kitche
             Action(verb="place", target="counter"),
         ),
     )
+
+
+def test_surface_role_keeps_the_visit_and_crossing_in_the_review(kitchen: KitchenActions) -> None:
+    context = kitchen.context(0.5, EDGE.root, QUAT, None)
+    recipe = _clear_table("tins_in_strip")
     concrete = recipe.expand(context)
     assert concrete.steps == (
         VISIT,
@@ -86,6 +90,72 @@ def test_surface_role_keeps_the_visit_and_crossing_in_the_review(kitchen: Kitche
     with pytest.raises(ValueError, match="Pick up"):
         context.resolve(OUTBOUND, context.revision)
     assert context.resolve(VISIT, context.revision).produces == "ready"
+
+
+def test_table_collection_includes_a_settled_tin_outside_the_slide_strip(
+    kitchen: KitchenActions,
+) -> None:
+    for i in range(26, 54):
+        t = i * 0.02
+        frame = _frame(100 + t)
+        moved = tin_sample(RIGHT, 100 + t, position=(RIGHT.x, 0.195, 0.777))
+        kitchen.observe_frame(
+            KitchenFrame(objects=(*frame.objects[:2], moved, frame.objects[-1])),
+            t,
+            100 + t,
+            EDGE.root,
+        )
+    context = kitchen.context(1.06, EDGE.root, QUAT, None)
+    first, second = context.objects[:2]
+    assert first.collections == ("tins_on_table",)
+    assert second.collections == ("tins_on_table", "tins_in_strip")
+    assert first.destinations == {"counter": OUTBOUND.target}
+    assert second.destinations["outward"] == "tin_2_out"
+    assert context.resolve(VISIT, context.revision).produces == "ready"
+    recipe = _clear_table()
+    assert len(recipe.expand(context).steps) == 8
+    strip = recipe.model_copy(update={"for_each": "tins_in_strip"})
+    assert [step.target for step in strip.expand(context).steps] == [
+        "tin_2",
+        "tin_2",
+        "tin_2/counter",
+        "tin_2/counter",
+    ]
+    assert not kitchen.context(1.50, EDGE.root, QUAT, None).objects
+
+
+@pytest.mark.parametrize(
+    ("position", "collection_size"),
+    [
+        ((RIGHT.x, 0.02, 0.777), 2),  # On the table but too deep to grasp.
+        ((RIGHT.x, 2.44, 0.969), 1),  # Already delivered.
+        ((RIGHT.x, 0.17, 0.056), 1),  # Same XY, now on the floor.
+    ],
+)
+def test_table_membership_requires_the_support_and_never_omits_a_blocked_member(
+    kitchen: KitchenActions, position: tuple[float, float, float], collection_size: int
+) -> None:
+    for i in range(26, 54):
+        t = i * 0.02
+        frame = _frame(100 + t)
+        moved = tin_sample(RIGHT, 100 + t, position=position)
+        kitchen.observe_frame(
+            KitchenFrame(objects=(*frame.objects[:2], moved, frame.objects[-1])),
+            t,
+            100 + t,
+            EDGE.root,
+        )
+    context = kitchen.context(1.06, EDGE.root, QUAT, None)
+    matched = [o.target for o in context.objects if "tins_on_table" in o.collections]
+    if collection_size == 1:
+        assert matched == [LEFT.name]
+        assert len(_clear_table().expand(context).steps) == 4
+    else:
+        assert matched == [RIGHT.name, LEFT.name]
+        pick = next(o for o in context.offers if o.verb == "pick" and o.target == RIGHT.name)
+        assert pick.reason and "deep" in pick.reason
+        with pytest.raises(ValueError, match="unavailable for tin_1"):
+            _clear_table().expand(context)
 
 
 def test_empty_return_cannot_reopen_the_previous_result_when_the_feet_stop() -> None:

@@ -53,7 +53,7 @@ class Routine(BaseModel):
         """Freeze one observation's items in provider order before the first motion."""
         if self.for_each is None:
             return self
-        items = [obj for obj in context.objects if obj.collection == self.for_each]
+        items = [obj for obj in context.objects if self.for_each in obj.collections]
         if not items:
             raise ValueError("No matching objects in the current work area")
         if len({obj.target for obj in items}) != len(items):

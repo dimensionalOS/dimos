@@ -134,13 +134,13 @@ def test_room_observations_are_visible_outside_reach_but_only_local_tins_can_be_
         kitchen.observe_frame(frame, t, t, np.zeros(3))
     distant = kitchen.context(0.5, np.zeros(3), QUAT, None)
     assert {obj.target for obj in distant.objects} == {LEFT.name, RIGHT.name}
-    assert all(obj.hint and not obj.collection for obj in distant.objects)
+    assert all(obj.hint and not obj.collections for obj in distant.objects)
     assert not any(o.target in (LEFT.name, RIGHT.name) for o in distant.offers)
     frame = KitchenFrame(objects=tuple(tin_sample(tin, 0.52) for tin in (LEFT, RIGHT)))
     kitchen.observe_frame(frame, 0.52, 0.52, EDGE.root)
     nearby = kitchen.context(0.52, EDGE.root, QUAT, None)
     assert [obj.target for obj in nearby.objects] == [RIGHT.name, LEFT.name]
-    assert all(obj.collection == "tins_in_strip" for obj in nearby.objects)
+    assert all(obj.collections == ("tins_on_table", "tins_in_strip") for obj in nearby.objects)
     assert [obj.destinations["outward"] for obj in nearby.objects] == [
         f"{RIGHT.name}_out",
         f"{LEFT.name}_out",
@@ -1032,7 +1032,7 @@ def test_detached_tin_cannot_be_selected_as_an_upright_target(
         area.observe(tin_sample(LEFT, 100 + t), t, t + 100)
     ctx = area.context(1.04, EDGE.root, QUAT, None)
     assert (ctx.state == "ready") == available
-    assert not area.in_selection(RIGHT, 1.04)
+    assert not area.upright_on_table(RIGHT, 1.04)
     choices = [o for o in ctx.offers if o.target == RIGHT.name and not o.reason]
     if position[1] == 0.17:
         assert len(choices) == 1 and choices[0].verb == "pick"
@@ -1113,7 +1113,7 @@ def test_counter_drop_releases_only_the_failed_grasp(fallen: Tin, other: Tin) ->
     assert menu.possession and "tipped past 15°" in menu.possession.detail
     assert menu.possession.observed_at == pytest.approx(0.54)
     assert menu.possession.tilt_deg == pytest.approx(16)
-    assert [o.target for o in menu.objects if o.collection] == [other.name]
+    assert [o.target for o in menu.objects if o.collections] == [other.name]
     assert not any(o.verb == "recover" for o in menu.offers)
     with pytest.raises(ValueError, match="counter"):
         menu.resolve(Action(verb="pick", target=fallen.name), menu.revision)
@@ -1172,7 +1172,7 @@ def test_dropped_tin_requires_observed_separation_before_other_work(event: str) 
         return
     assert kitchen.unloaded and ctx.state == "ready" and ctx.revision != interrupted
     assert "dropped" in ctx.possession.detail and ctx.possession.state == "lost"
-    assert [o.target for o in ctx.objects if o.collection] == [LEFT.name]
+    assert [o.target for o in ctx.objects if o.collections] == [LEFT.name]
     assert not any(o.verb == "recover" for o in ctx.offers)
     with pytest.raises(ValueError, match="floor"):
         ctx.resolve(RIGHT_ACTION, ctx.revision)

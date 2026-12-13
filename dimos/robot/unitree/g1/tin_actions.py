@@ -657,17 +657,21 @@ class TinActions:
     def _stable(self) -> bool:
         return all(self._settled(name) for name in TINS)
 
-    def in_selection(self, tin: Tin, now: float) -> bool:
-        """Only settled tins still in the starting strip belong to the next batch."""
+    def on_table(self, tin: Tin, now: float) -> bool:
+        """A measured support relation, independent of reach and the requested skill."""
         sample = self.latest.get(tin.name)
         return (
             sample is not None
             and not self.invalid
             and 0 <= now - sample.observation.time <= MAX_AGE
             and self._settled(tin.name)
-            and _resting(sample)
-            and tin.in_strip(sample)
+            and TABLE.contains(sample.observation.object_position)
+            and abs(sample.observation.clearance) < 0.005
+            and _supported(sample)
         )
+
+    def upright_on_table(self, tin: Tin, now: float) -> bool:
+        return self.on_table(tin, now) and not _tilted(self.latest[tin.name], 3)
 
     def context(
         self,
@@ -850,7 +854,7 @@ class TinActions:
             plan = None
             blocked = approach_reason = None
             via = None
-            visit = aisle and self.in_selection(tin, now)
+            visit = aisle and self.upright_on_table(tin, now)
             returning = False
             if robot is not None and orientation is not None and not held and not running:
                 try:
@@ -1118,7 +1122,7 @@ class TinActions:
                 raise ValueError(issue)
         elif action.verb == "approach" and action.target in self._selection:
             name = action.target
-            if not self.in_selection(TINS[name], now):
+            if not self.upright_on_table(TINS[name], now):
                 return None
             goal = self._selection[name].station
             brake = 0.0
@@ -1189,7 +1193,7 @@ class TinActions:
                 raise ValueError(issue)
         else:
             name = receipt.action.target
-            if not self.in_selection(TINS[name], now):
+            if not self.upright_on_table(TINS[name], now):
                 raise ValueError("The destination tin left the selection")
             sample = self.latest[name]
         command = walk.advance(now, reference, sample, root, quat)
