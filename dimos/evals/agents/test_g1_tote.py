@@ -23,6 +23,7 @@ from dimos.evals.agents.g1_tote import (
     ToteReferenceSegment,
     ToteSubject,
     _finger_targets,
+    _lift_wait_ticks,
     _trial_stages,
     recorded_segment_start,
 )
@@ -193,3 +194,14 @@ def test_surveyed_trial_observes_the_same_placement_goal_as_the_live_action() ->
         _trial_stages(
             candidate, initial, source, {**settings, "destination_quaternion": [1, 0, 0, 0]}
         )
+
+
+def test_operator_wait_is_a_timed_part_of_the_surveyed_trial() -> None:
+    assert _lift_wait_ticks({}) == 0
+    settings = {"table_fixture": {}, "maximum_simulated_seconds_per_trial": 125}
+    assert _lift_wait_ticks({**settings, "lift_choice_wait_s": 62.5}) == 3125
+    with pytest.raises(ValueError, match="measured table"):
+        _lift_wait_ticks({"lift_choice_wait_s": 1})
+    for invalid in (-0.1, 0.015, 125, float("inf"), "60", True):
+        with pytest.raises(ValueError, match="lift choice"):
+            _lift_wait_ticks({**settings, "lift_choice_wait_s": invalid})

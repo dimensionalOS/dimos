@@ -173,6 +173,29 @@ def _hand_state(hand: Dex1Sim, stamp: float) -> JointState:
     )
 
 
+def _lift_wait_ticks(settings: dict[str, Any]) -> int:
+    """Replay the operator's deliberation at the verified pickup boundary."""
+    seconds = settings.get("lift_choice_wait_s", 0)
+    if (
+        isinstance(seconds, bool)
+        or not isinstance(seconds, (float, int))
+        or not np.isfinite(seconds)
+        or seconds < 0
+        or (
+            seconds
+            and (
+                "table_fixture" not in settings
+                or seconds >= settings["maximum_simulated_seconds_per_trial"]
+                or abs(round(seconds * 50) - seconds * 50) > 1e-8
+            )
+        )
+    ):
+        raise ValueError(
+            "A lift choice wait needs a measured table and whole 20 ms ticks within the trial"
+        )
+    return round(float(seconds) * 50)
+
+
 def _trial_stages(
     candidate: ToteCandidate,
     initial: KeypointPoses,
@@ -219,6 +242,7 @@ class ToteSubject(EvalSubject):
             raise ValueError("ToteSubject requires isolated ToteEnvironment without modules")
         with open_tote_candidate(self.config.candidate) as artifact:
             settings = protocol(environment.config.protocol_path)
+            _lift_wait_ticks(settings)
             if table_fixture(settings) is not None:
                 if self.config.reference_segment is not None:
                     raise ValueError("A measured table requires a fresh pickup")
@@ -272,6 +296,7 @@ class ToteSubject(EvalSubject):
     ) -> dict[str, Any]:
         p = env.task
         fixture = table_fixture(p)
+        choice_ticks = _lift_wait_ticks(p)
         if fixture is not None:
             candidate = candidate.for_table()
         plant = env.plant
@@ -567,6 +592,8 @@ class ToteSubject(EvalSubject):
                     p,
                 )
                 program = ToteProgram(candidate, stages, object_position=tuple(initial_tote))
+                if choice_ticks:
+                    program.stop_after = "lift"
                 manifest.update(
                     settled_initial_tote=initial_tote.tolist(),
                     initial_object_rotation=initial_rotation.tolist(),
@@ -603,6 +630,12 @@ class ToteSubject(EvalSubject):
                     )
                     manifest["execution_id"] = execution.execution_id
                     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+                if program.waiting:
+                    # Control, measurement and physics continue during the
+                    # pause. Resume on the requested tick, without a reset.
+                    choice_ticks -= 1
+                    if choice_ticks == 0:
+                        program.resume()
                 if program.candidate.feedback is not None:
                     sample = observer.sample(data, opening=program.opening)
                     execution.observation = ObjectObservation(
@@ -696,6 +729,7 @@ class ToteSubject(EvalSubject):
                     if segment is not None
                     else "prepare",
                     "failure": failure,
+                    "awaiting_choice": bool(program and program.waiting),
                     "qpos": data.qpos.tolist(),
                     "qvel": data.qvel.tolist(),
                     "pose": np.r_[state.position, state.quat].tolist(),
