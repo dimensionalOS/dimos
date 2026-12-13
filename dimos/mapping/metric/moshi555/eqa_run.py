@@ -18,9 +18,10 @@ Uses the local basic agent harness (thin OpenAI Responses loop — not DimOS Age
 Memory nominates places/candidates; answers about appearance and open-vocab identity are confirmed
 from selected frames via look / look_place / look_around / look_together — no open-vocab embedding bank.
 Configurations:
-  blind   no memory at all (OpenEQA's blind-LLM floor)
-  graph   query tools + pixel look tools (default)
-  look    alias of graph
+  blind       no memory at all (OpenEQA's blind-LLM floor)
+  graph       query tools + pixel look tools (default)
+  look        alias of graph
+  graph-pack  same tools as graph, plus the openai-frames uniform RGB pack in the user turn
 Grading is OpenEQA's LLM-Match: mean (mark - 1) / 4 in percent, per category.
 
 openai-frames baseline lives in ``eqa_frames.py`` and is intentionally separate.
@@ -83,6 +84,16 @@ LOOK_NOTE = (
     "\nPixel tools: look(id) object crops; look_around(id) neighbor context; "
     "look_place(room|near_id|t) area frames after abstain; look_together(a,b) co-visible pair view."
 )
+
+PACK_NOTE = (
+    "\nTrajectory RGB frames (uniform samples, labeled by time) are attached below. "
+    "Use them for coverage; still use tools to nominate ids and look* for crops when needed."
+)
+
+# Same pack as openai-frames (eqa_frames.FRAME_DT / LONG_EDGE).
+PACK_FRAME_DT = 4.0
+PACK_LONG_EDGE = 512
+PACK_CONFIG = "graph-pack"
 
 TOOLS = [
     dict(name="labels", description="Count of objects per label.", parameters=dict(type="object", properties={})),
@@ -183,6 +194,46 @@ def harness(agent_name: str = "eqa_memory") -> BasicAgentHarness:
     return BasicAgentHarness(
         model=MODEL, api_key=paths.openai_api_key(), max_rounds=MAX_ROUNDS, agent_name=agent_name,
     )
+
+
+_pack_cache: tuple[list[float], list[str]] | None = None
+
+
+def load_frame_pack() -> tuple[list[float], list[str]]:
+    """Reuse openai-frames pack cache (FRAME_DT=4, LONG_EDGE=512) under eqa_out()."""
+    global _pack_cache
+    if _pack_cache is not None:
+        return _pack_cache
+    cache = OUT / f"framepack-dt{PACK_FRAME_DT:g}-e{PACK_LONG_EDGE}.json"
+    if not cache.exists():
+        raise FileNotFoundError(
+            f"missing frame pack {cache}; run eqa_frames.py once to build it"
+        )
+    data = json.loads(cache.read_text(encoding="utf-8"))
+    _pack_cache = (data["times"], data["images"])
+    return _pack_cache
+
+
+def pack_user_content(question: str) -> list[dict]:
+    """User turn: same uniform trajectory frames as openai-frames, then the question."""
+    times, images = load_frame_pack()
+    content = [
+        dict(
+            type="input_text",
+            text=(
+                "These are frames from a robot's RGB camera as it walked through an indoor office "
+                f"for about 164 seconds (uniform sample every {PACK_FRAME_DT:g}s). "
+                "Each image is labeled with its time in seconds."
+            ),
+        ),
+    ]
+    for t, b64 in zip(times, images):
+        content += [
+            dict(type="input_text", text=f"t={t}s"),
+            dict(type="input_image", image_url=f"data:image/jpeg;base64,{b64}"),
+        ]
+    content.append(dict(type="input_text", text=f"Question: {question}"))
+    return content
 
 
 _views_cache: dict | None = None
@@ -425,8 +476,17 @@ def answer(memory, case, config):
         return text, trace.as_tool_list(), trace.as_dict()
 
     tools = [dict(type="function", **t) for t in TOOLS + LOOK_TOOLS]
-    items = [dict(role="system", content=ONTOLOGY + LOOK_NOTE),
-             dict(role="user", content=case["inputs"])]
+    if config == PACK_CONFIG:
+        system = ONTOLOGY + LOOK_NOTE + PACK_NOTE
+        items = [
+            dict(role="system", content=system),
+            dict(role="user", content=pack_user_content(case["inputs"])),
+        ]
+    else:
+        items = [
+            dict(role="system", content=ONTOLOGY + LOOK_NOTE),
+            dict(role="user", content=case["inputs"]),
+        ]
 
     def on_tool(name, args):
         if name == "look":
@@ -495,11 +555,15 @@ def run(config):
     OUT.mkdir(exist_ok=True)
     setup_otel(service_name=f"basic-agent-harness-{config}", trace_dir=OTEL / config)
     path = OUT / f"{config}.json"
-    done = json.loads(path.read_text()) if path.exists() else {}
-    cases = json.loads(QUESTIONS.read_text())
+    done = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    cases = json.loads(QUESTIONS.read_text(encoding="utf-8"))
     memory = SceneMemory()
     # Build every lazy index before threads share the memory.
     memory.class_embeddings, memory.graph, memory.lift, memory.parent, memory.poses  # noqa: B018
+    pack_meta = {}
+    if config == PACK_CONFIG:
+        times, images = load_frame_pack()
+        pack_meta = dict(frames=len(images), frame_dt=PACK_FRAME_DT, long_edge=PACK_LONG_EDGE)
 
     def one(case):
         if case["id"] in done:
@@ -507,14 +571,17 @@ def run(config):
         response, tool_trace, agent_trace = answer(memory, case, config)
         mark = grade(case, response)
         with lock:
-            done[case["id"]] = dict(
+            row = dict(
                 category=case["category"], question=case["inputs"],
                 reference=case["reference_outputs"]["answer"]["text"],
                 response=response, mark=mark, tool_calls=len(tool_trace),
                 trace=tool_trace, agent_trace=agent_trace, harness="basic_agent_harness",
-                otel_dir=str(otel_trace_dir()),
+                otel_dir=str(otel_trace_dir()), model=MODEL, config=config,
             )
-            path.write_text(json.dumps(done, indent=1))
+            if pack_meta:
+                row.update(pack_meta)
+            done[case["id"]] = row
+            path.write_text(json.dumps(done, indent=1), encoding="utf-8")
             print(f"{mark}  {case['id']}: {response[:90]!r}", flush=True)
 
     with ThreadPoolExecutor(WORKERS) as pool:
@@ -524,16 +591,22 @@ def run(config):
     for r in done.values():
         by[r["category"]].append((r["mark"] - 1) / 4 * 100)
     summary = {k: dict(n=len(v), score=round(float(np.mean(v)), 1)) for k, v in sorted(by.items())}
-    summary["all"] = dict(n=len(done), score=round(float(np.mean([(r["mark"] - 1) / 4 * 100 for r in done.values()])), 1),
-                          tool_calls_mean=round(float(np.mean([r["tool_calls"] for r in done.values()])), 1),
-                          otel_dir=str(otel_trace_dir()))
-    (OUT / f"{config}-summary.json").write_text(json.dumps(summary, indent=1))
+    summary["all"] = dict(
+        n=len(done),
+        score=round(float(np.mean([(r["mark"] - 1) / 4 * 100 for r in done.values()])), 1),
+        tool_calls_mean=round(float(np.mean([r["tool_calls"] for r in done.values()])), 1),
+        otel_dir=str(otel_trace_dir()),
+        model=MODEL,
+        config=config,
+        **pack_meta,
+    )
+    (OUT / f"{config}-summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     print(json.dumps(summary, indent=1))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", choices=["blind", "graph", "look"])
+    parser.add_argument("config", choices=["blind", "graph", "look", PACK_CONFIG])
     run(parser.parse_args().config)
 
 
