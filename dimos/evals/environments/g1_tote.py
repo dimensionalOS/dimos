@@ -44,10 +44,14 @@ from dimos.evals.environments.lib.gait import (
 )
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.environments.lib.placement import PlacementLimits
+from dimos.evals.environments.lib.recorded_actions import recorded_actions
 from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
 from dimos.evals.types import Outcome, RunningEnvironment, recording
+from dimos.imitation.dataprep.schema import Episode
+from dimos.memory.store.base import Store
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.robot.unitree.g1.kitchen_workspace import table_path_blocked
+from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAND, Measurement, table_path_blocked
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.room import ORIGINAL_TOTE_SCALE, ToteScale
 from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, TableFixture
 
@@ -214,6 +218,135 @@ class ToteEnvironment(Environment):
             settings=self.config,
             task=task,
         )
+
+
+def recorded_table_conditions(
+    store: Store,
+    episode: Episode,
+    place_id: str,
+    *,
+    wait_s: float,
+    transport_distance_m: float,
+) -> dict[str, Any]:
+    """Recover a measured table, selected goal and choice delay for a new evaluation.
+
+    This is the task the operator attempted. A failed placement can still
+    supply the goal. The recorded outcome never substitutes for the grade
+    of a fresh rollout. The caller supplies new seeds, budget and criteria.
+    """
+    actions = recorded_actions(store, episode)
+    index = next((i for i, a in enumerate(actions) if a.result.id == place_id), None)
+    if index is None or index == 0:
+        raise ValueError("Select a recorded placement preceded by its pickup")
+    pick, place = actions[index - 1 : index + 1]
+    if (
+        pick.result.action.verb != "pick"
+        or pick.result.action.target != SAND.tote
+        or pick.result.state != "succeeded"
+        or pick.offer is None
+        or pick.offer.position is None
+        or place.result.action.verb != "place"
+        or place.result.state == "running"
+        or place.offer is None
+        or place.offer.region != "pickup_table"
+        or place.offer.position is None
+        or pick.start_window_s is None
+        or pick.end_window_s is None
+        or place.start_window_s is None
+        or place.end_window_s is None
+        or not pick.run_id
+        or not place.run_id
+        or max(pick.max_gap_s, place.max_gap_s) > 0.5
+        or not pick.candidate_sha256
+        or pick.candidate_sha256 != place.candidate_sha256
+        or not (pick.source == place.source == "simulator_truth")
+        or not (pick.frame_id == place.frame_id == "apartment")
+    ):
+        raise ValueError(
+            "Require observed pickup and placement receipts from one simulated table candidate"
+        )
+
+    lo = place.start_window_s[0] - pick.end_window_s[1]
+    hi = place.start_window_s[1] - pick.end_window_s[0]
+    if (
+        isinstance(wait_s, bool)
+        or not max(0.0, lo) <= wait_s <= hi
+        or abs(round(wait_s * 50) - wait_s * 50) > 1e-8
+    ):
+        raise ValueError(
+            f"Choose whole 20 ms ticks in the observed wait window {lo:.4f} to {hi:.4f} s"
+        )
+    origin = np.asarray(pick.offer.position)
+    destination = np.asarray(place.offer.position)
+    if isinstance(transport_distance_m, bool) or not 0 < transport_distance_m <= np.linalg.norm(
+        destination[:2] - origin[:2]
+    ):
+        raise ValueError("Selected placement is shorter than the required transport distance")
+    # This evaluation starts at the surveyed pickup, not an arbitrary
+    # position left by a previous routine on the same table.
+    if np.linalg.norm(origin[:2] - PICKUP_XY) > 0.002:
+        raise ValueError("The recorded pickup moved from the surveyed start")
+
+    stream = "simulator_object_contacts"
+    if stream not in store.list_streams():
+        raise ValueError("Missing simulator object measurements")
+    start = episode.start_ts + pick.first_s
+    stop = episode.start_ts + place.first_s
+    layout: TableFixture | None = None
+    last = start
+    for row in store.streams[stream].time_range(start, stop):
+        if not 0 <= row.ts - last <= MAX_AGE:
+            raise ValueError("Gap in recorded table observations")
+        if not isinstance(row.data, KitchenFrame):
+            raise ValueError("Expected simulated kitchen measurements")
+        obj = next((o for o in row.data.objects if o.snapshot.entity == SAND.tote), None)
+        if (
+            obj is None
+            or obj.table_fixture is None
+            or obj.frame_id != pick.frame_id
+            or obj.neighbors != ()
+            or abs(obj.snapshot.ts - row.ts) > 1e-5
+        ):
+            raise ValueError("Missing or inconsistent surveyed object frame")
+        if layout is None:
+            layout = obj.table_fixture
+            first = Measurement.read(obj, row.ts).observation
+            # Compare the settled tote against the authored fixture, including
+            # tilt. The same orientation can have either quaternion sign.
+            half_yaw = layout.yaw_rad / 2
+            expected = (np.cos(half_yaw), 0.0, 0.0, np.sin(half_yaw))
+            if (
+                abs(first.object_position[2] - layout.table_m[2]) > 0.002
+                or first.object_orientation is None
+                or first.robot_force is None
+                or abs(np.dot(expected, first.object_orientation)) < np.cos(np.deg2rad(1) / 2)
+                or first.support_force <= 0.5
+                or first.robot_force > 0
+                or np.linalg.norm(np.asarray(first.object_position) - origin) > 0.002
+            ):
+                raise ValueError("The recorded pickup and object observations disagree")
+        elif layout != obj.table_fixture:
+            raise ValueError("Surveyed table changed during the transfer")
+        last = row.ts
+    if layout is None or stop - last > MAX_AGE:
+        raise ValueError("Incomplete recorded table observations")
+    conditions = {
+        "table_fixture": layout.model_dump(mode="json", exclude_none=True),
+        "destination_position": destination.tolist(),
+        "lift_choice_wait_s": wait_s,
+        "recorded_choice": {
+            "episode": episode.id,
+            "candidate_sha256": pick.candidate_sha256,
+            "pickup_id": pick.result.id,
+            "place_id": place.result.id,
+            "target": place.offer.target,
+            "placement_outcome": place.result.state,
+            "wait_window_s": [lo, hi],
+            "max_menu_gap_s": max(pick.max_gap_s, place.max_gap_s),
+        },
+    }
+    table_fixture(conditions, source=origin)
+    return conditions
 
 
 def recorded_walk_diagnostics(store: SqliteStore) -> dict[str, Any] | None:

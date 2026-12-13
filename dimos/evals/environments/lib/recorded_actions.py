@@ -104,7 +104,7 @@ def recorded_actions(store: Store, episode: Episode) -> tuple[RecordedAction, ..
         if not isinstance(menu, dict) or menu.get("version") != 2:
             raise ValueError("Unsupported recorded action menu")
         if "error" in menu:
-            if active is not None:
+            if active is not None and actions[active].result.state == "running":
                 actions[active] = replace(actions[active], start_window_s=None)
             active, previous, usable = None, t, False
             continue

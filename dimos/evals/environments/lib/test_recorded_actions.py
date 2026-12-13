@@ -186,3 +186,15 @@ def test_missing_stream_is_explicit(tmp_path: Path) -> None:
         pytest.raises(ValueError, match="action_menu"),
     ):
         recorded_actions(db, EPISODE)
+
+
+def test_later_menu_error_does_not_unobserve_a_completed_step(tmp_path: Path) -> None:
+    (a,) = _read(
+        tmp_path,
+        _sample(),
+        _sample("x"),
+        _sample("x", "succeeded"),
+        {"version": 2, "error": "offline"},
+    )
+    assert a.start_window_s == pytest.approx((0.05, 0.175))
+    assert a.end_window_s == pytest.approx((0.175, 0.30))
