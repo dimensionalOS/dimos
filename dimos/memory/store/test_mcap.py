@@ -739,6 +739,74 @@ def _write_ticks(path: Path, times: list[tuple[int, int]], metadata: dict[str, s
         writer.finish()
 
 
+@pytest.mark.parametrize(
+    "options", [{"use_chunking": False}, {"index_types": mcap_writer.IndexType.CHUNK}]
+)
+def test_ticks_without_message_indexes(tmp_path: Path, options: dict[str, Any]) -> None:
+    path = tmp_path / "ticks.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, **options)
+        writer.start(profile="dimos", library="test")
+        ticks_ch = writer.register_channel(topic="ticks", message_encoding="raw", schema_id=0)
+        other_ch = writer.register_channel(topic="other", message_encoding="raw", schema_id=0)
+        for ch, t, payload in (
+            (ticks_ch, 6, b"6a"),
+            (other_ch, 2, b"other"),
+            (ticks_ch, 1, b"1a"),
+            (ticks_ch, 6, b"6b"),
+            (ticks_ch, 1, b"1b"),
+            (ticks_ch, 2, b"2a"),
+            (ticks_ch, 2, b"2b"),
+        ):
+            writer.add_message(channel_id=ch, log_time=t * 10**9, publish_time=0, data=payload)
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        ticks = store.stream("ticks")
+        expected_rev = [
+            (5, 6.0, b"6b"),
+            (4, 6.0, b"6a"),
+            (3, 2.0, b"2b"),
+            (2, 2.0, b"2a"),
+            (1, 1.0, b"1b"),
+            (0, 1.0, b"1a"),
+        ]
+        assert [(o.id, o.ts, o.data) for o in ticks.order_by("id", desc=True)] == expected_rev
+        first, last = ticks.first(), ticks.last()
+        assert (first.id, first.ts, first.data) == (0, 1.0, b"1a")
+        assert (last.id, last.ts, last.data) == (5, 6.0, b"6b")
+        assert [
+            (o.id, o.ts, o.data) for o in ticks.order_by("id", desc=True).offset(2).limit(2)
+        ] == expected_rev[2:4]
+        assert ticks.limit(0).to_list() == []
+        newest = ticks.before(4).last()
+        assert (newest.id, newest.ts, newest.data) == (3, 2.0, b"2b")
+
+
+def test_unindexed_publish_time_ties_keep_log_order(tmp_path: Path) -> None:
+    path = tmp_path / "publish.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, index_types=mcap_writer.IndexType.CHUNK)
+        writer.start(profile="dimos", library="test")
+        channel = writer.register_channel(
+            topic="pub",
+            message_encoding="raw",
+            schema_id=0,
+            metadata={"dimos.observation_time": "publish_time"},
+        )
+        for log_s, pub_s, data in ((3, 2, b"a"), (1, 5, b"b"), (2, 2, b"c"), (4, 1, b"d")):
+            writer.add_message(channel, log_s * 10**9, data, pub_s * 10**9)
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        pub = store.stream("pub")
+        for desc in (False, True):
+            middle = pub.order_by("ts", desc=desc).offset(1).limit(2)
+            assert [(o.id, o.ts, o.data) for o in middle] == [(1, 2.0, b"c"), (2, 2.0, b"a")]
+        last = pub.last()
+        assert (last.id, last.ts, last.data) == (0, 5.0, b"b")
+
+
 def test_time_bound_stops_the_read_of_a_log_time_channel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

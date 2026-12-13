@@ -33,10 +33,12 @@ Read-only: no append, blobs, vectors, or embeddings. Payloads decode lazily on
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
+import heapq
 import io
 from math import inf, isfinite
 import os
@@ -396,12 +398,14 @@ class McapObservationStore(ObservationStore[Any]):
         count: int,
         size_bytes: Callable[[], int],
         observation_uses_publish_time: bool,
+        indexed: bool,
     ) -> None:
         super().__init__(name=name)
         self._path = path
         self._topic = topic
         self._codec = codec
         self._count = count
+        self._indexed = indexed
         self._size_bytes = size_bytes
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
@@ -412,15 +416,50 @@ class McapObservationStore(ObservationStore[Any]):
         return self.config.name
 
     def _iter(
-        self, reverse: bool = False, end_time: int | None = None
+        self,
+        reverse: bool = False,
+        end_time: int | None = None,
+        take: int | None = None,
     ) -> Iterator[Observation[Any]]:
-        from mcap.reader import make_reader  # optional mcap dependency
+        from mcap.reader import NonSeekingReader, make_reader  # optional mcap dependency
 
         decode, dtype, n = self._codec.decode, self._codec.payload_type, self._count
         with open(self._path, "rb") as f:
-            msgs = make_reader(f).iter_messages(
-                topics=[self._topic], end_time=end_time, reverse=reverse
-            )
+            if self._indexed:
+                msgs = make_reader(f).iter_messages(
+                    topics=[self._topic], end_time=end_time, reverse=reverse
+                )
+            else:
+                linear = NonSeekingReader(f).iter_messages(
+                    topics=[self._topic], end_time=end_time, log_time_order=False
+                )
+                if take is not None:
+                    if take <= 0:
+                        return
+                    count = 0
+
+                    def numbered() -> Iterator[tuple[int, Any]]:
+                        nonlocal count
+                        for row in linear:
+                            yield count, row
+                            count += 1
+
+                    # Include file position so reverse ties mirror indexed reverse reads.
+                    select = heapq.nlargest if reverse else heapq.nsmallest
+                    picked = select(
+                        take, numbered(), key=lambda item: (item[1][2].log_time, item[0])
+                    )
+                    if reverse:
+                        n = count
+                    msgs = (row for _, row in picked)
+                else:
+                    # Buffer the matching channel once, in log order. Reverse the sorted
+                    # rows so equal-time messages reverse too, just like indexed reads.
+                    rows = sorted(linear, key=lambda row: row[2].log_time)
+                    if reverse:
+                        n = len(rows)
+                        rows.reverse()
+                    msgs = iter(rows)
             for i, (_schema, _channel, message) in enumerate(msgs):
                 observation_time = (
                     message.publish_time
@@ -433,6 +472,43 @@ class McapObservationStore(ObservationStore[Any]):
                     data_type=dtype,
                     _loader=partial(decode, message.data),
                 )
+
+    def _iter_publish_top(self, *, reverse: bool, take: int) -> Iterator[Observation[Any]]:
+        """Select top ``take`` publish-time observations without buffering all payloads."""
+        from mcap.reader import NonSeekingReader  # optional mcap dependency
+
+        if take <= 0:
+            return
+        decode, dtype = self._codec.decode, self._codec.payload_type
+        log_keys: list[tuple[int, int]] = []
+        with open(self._path, "rb") as f:
+            linear = NonSeekingReader(f).iter_messages(topics=[self._topic], log_time_order=False)
+
+            def tracked() -> Iterator[tuple[int, Any]]:
+                for pos, row in enumerate(linear):
+                    log_keys.append((row[2].log_time, pos))
+                    yield pos, row
+
+            # Match StreamQuery.apply: order by float obs.ts, breaking ties by log-time id ASC.
+            sign = -1 if reverse else 1
+            select = heapq.nlargest if reverse else heapq.nsmallest
+            picked = select(
+                take,
+                tracked(),
+                key=lambda item: (
+                    item[1][2].publish_time / 1e9,
+                    sign * item[1][2].log_time,
+                    sign * item[0],
+                ),
+            )
+        log_keys.sort()
+        for pos, (_schema, _channel, message) in picked:
+            yield Observation(
+                id=bisect_left(log_keys, (message.log_time, pos)),
+                ts=message.publish_time / 1e9,
+                data_type=dtype,
+                _loader=partial(decode, message.data),
+            )
 
     def warn_if_unposed(self, q: StreamQuery) -> None:
         if any(isinstance(f, NearFilter) for f in q.filters):
@@ -464,14 +540,28 @@ class McapObservationStore(ObservationStore[Any]):
 
     def query(self, q: StreamQuery) -> Iterator[Observation[Any]]:
         end_time = self._end_time(q)
+        unfiltered = not q.filters and q.search_text is None and q.search_vec is None
+        take = (
+            None
+            if self._indexed or not unfiltered or q.limit_val is None
+            else (0 if q.limit_val <= 0 else q.limit_val + max(0, q.offset_val or 0))
+        )
         # MCAP is natively log-time ordered, so id ordering never needs a sort.
         # Native DimOS recordings expose publish_time as observation ts; source
         # time can differ from log/reception order and must use the generic sort.
         if q.order_field == "id" or (
             q.order_field == "ts" and not self._observation_uses_publish_time
         ):
-            # A reversed read numbers ids back from the channel's last message: read it whole.
-            it = self._iter(reverse=q.order_desc, end_time=None if q.order_desc else end_time)
+            # Only the indexed reverse iterator needs the full count to assign ids.
+            if q.order_desc and self._indexed:
+                end_time = None
+            it = self._iter(reverse=q.order_desc, end_time=end_time, take=take)
+            q = replace(q, order_field=None, order_desc=False)
+            return q.apply(it)
+        if q.order_field is None:
+            return q.apply(self._iter(end_time=end_time, take=take))
+        if q.order_field == "ts" and take is not None:
+            it = self._iter_publish_top(reverse=q.order_desc, take=take)
             q = replace(q, order_field=None, order_desc=False)
             return q.apply(it)
         return q.apply(self._iter(end_time=end_time))
@@ -523,6 +613,20 @@ class McapStore(Store):
         self._codecs = dict(codecs or {})
         name_of = {topic: name for name, topic in (streams or {}).items()}  # topic -> override
         summary, statistics = read_summary(self.config.path)
+        # SeekingReader skips chunks without message indexes, misses chunks omitted from
+        # chunk_indexes, and drops reverse=True when falling back without chunk indexes.
+        self._indexed = (
+            bool(summary.chunk_indexes)
+            and len(summary.chunk_indexes) == statistics.chunk_count
+            and all(
+                chunk.message_index_offsets
+                and statistics.message_start_time
+                <= chunk.message_start_time
+                <= chunk.message_end_time
+                <= statistics.message_end_time
+                for chunk in summary.chunk_indexes
+            )
+        )
         self._stream_topic: dict[str, str] = {}  # stream name -> topic
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
@@ -693,6 +797,7 @@ class McapStore(Store):
             topic=topic,
             codec=codec,
             count=self._available[name],
+            indexed=self._indexed,
             size_bytes=lambda: self._topic_bytes.get(topic, 0),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
         )
