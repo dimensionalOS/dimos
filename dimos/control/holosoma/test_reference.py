@@ -593,6 +593,33 @@ def test_loaded_pivot_uses_the_lowest_sole_and_corrects_only_the_next_swing(
             assert np.linalg.norm((restarted.positions - neutral.positions)[0, 1, :2]) <= 0.0611
 
 
+@pytest.mark.parametrize("braking_time", [0.78, 1.25])
+def test_loaded_approach_keeps_placing_feet_while_braking(
+    reference: GlobalReference, braking_time: float
+) -> None:
+    stance = _stance(reference)
+    for _ in range(24):
+        lift = reference.drive(np.array([0.06, 0, 0]), 0.02, [0], stance=stance, carrying=True)
+        assert lift.mode == "three_point"
+    for _ in range(60):
+        walk = reference.drive(np.array([0.14, 0, 0]), 0.02, [0], stance=stance, carrying=True)
+    assert walk.mode == "five_point"
+    # The fixture faces north. The approach used to drop both ankle
+    # targets while the wrists still had 10–16 cm to travel.
+    feet = walk.positions[0, 2:4, 1].copy()
+    speed = 0.14
+    while speed >= 0.060:
+        step = reference.drive(np.array([speed, 0, 0]), 0.02, [0], stance=stance, carrying=True)
+        assert step.mode == "five_point"
+        speed -= 0.02 * speed / braking_time
+    assert np.max(step.positions[0, 2:4, 1] - feet) > 0.05
+    fine = reference.drive(np.array([0.037, 0, 0]), 0.02, [0], stance=stance, carrying=True)
+    assert fine.mode == "three_point"
+    stopped = reference.position.copy()
+    reference.drive(np.zeros(3), 0.02, [0, 8], stance=stance, carrying=True)
+    np.testing.assert_array_equal(reference.position, stopped)
+
+
 def test_loaded_release_stops_travel_without_jumping_the_torso(reference: GlobalReference) -> None:
     stance = _stance(reference)
     velocity = np.array([0.14, 0.0, 0.0])

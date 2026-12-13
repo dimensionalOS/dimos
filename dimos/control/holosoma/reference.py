@@ -227,7 +227,9 @@ class GlobalReference:
         self._idle = self._idle + dt if not command.any() else 0.0
         compatible = (
             self._steady_command is not None
-            and _WalkingSteps.steady(self._steady_command, command, carrying)
+            and _WalkingSteps.steady(
+                self._steady_command, command, carrying, walking=self._steps is not None
+            )
             and (self._steps is None or self._steps.carrying == carrying)
         )
         # While steering, compare each stick sample with the preceding one.
@@ -410,14 +412,24 @@ class _WalkingSteps:
     REST = 0.52
 
     @staticmethod
-    def steady(initial: FloatArray, command: FloatArray, carrying: bool) -> bool:
+    def steady(initial: FloatArray, command: FloatArray, carrying: bool, *, walking: bool) -> bool:
         speed = float(np.linalg.norm(command[:2]))
         yaw = abs(float(command[2]))
         linear_change = float(np.linalg.norm(initial[:2] - command[:2]))
         turn_change = abs(float(initial[2] - command[2]))
         if carrying:
-            # The loaded controller also uses a slow initial lift and
-            # very small positioning moves. Leave its fine control intact.
+            # Braking from a loaded walk still moves the torso 10–16 cm
+            # below 0.125 m/s. Keep stepping under the load through that
+            # approach. A slow lift or a fine adjustment cannot start a gait.
+            if (
+                walking
+                and initial[0] >= 0.125
+                and 0.060 <= command[0] < initial[0]
+                and abs(initial[1] - command[1]) <= 0.025
+                and yaw <= 0.025
+                and turn_change <= 0.025
+            ):
+                return True
             return (
                 linear_change <= 0.025
                 and turn_change <= 0.025
