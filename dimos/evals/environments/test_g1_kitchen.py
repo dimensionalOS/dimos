@@ -307,3 +307,47 @@ def test_sidestep_checks_both_directions_and_the_stop_between_them() -> None:
     assert "Excessive travel between sidesteps" in kitchen_metrics(config, frames)["issues"]
     frames[-1] = replace(frames[-1], pelvis=(0.60, 0.0, 0.77))
     assert "Missing lateral travel or heading" in kitchen_metrics(config, frames)["issues"]
+
+
+def test_loaded_turn_reports_a_low_right_step_and_the_exact_impact(
+    deliveries: list[KitchenSample],
+) -> None:
+    config = KitchenConfig(scenario="clear_table")
+    idle = _stationary(KitchenConfig(scenario="reverse"))
+    frames = idle[:SETTLE] + [
+        replace(row, feet=idle[i + SETTLE].feet) for i, row in enumerate(deliveries)
+    ]
+    first = SETTLE + 2
+    for tick in range(HZ):
+        row = frames[first + tick]
+        assert row.receipt
+        feet = list(row.feet)
+        # One 120 ms swing, only 7 mm clear. Just before touchdown both
+        # soles are lightly loaded for one physics step.
+        for substep, sample in enumerate(feet):
+            i = tick * SOLVES + substep
+            if 40 <= i < 100:
+                feet[substep] = replace(
+                    sample,
+                    normal_force=(0.0 if i == 99 else 310.0, 0.0),
+                    clearance=(0.0, 0.007),
+                )
+            elif i == 100:
+                feet[substep] = replace(sample, normal_force=(0.0, 932.0))
+        frames[first + tick] = replace(
+            row, receipt=row.receipt.model_copy(update={"phase": "turn"}), feet=tuple(feet)
+        )
+
+    grade = kitchen_metrics(config, frames)
+    assert grade["issues"] == ["Unstable support or hard impact"]
+    (turn,) = grade["crossings"][0]["phases"]
+    assert turn["phase"] == "turn"
+    assert turn["start_s"] == pytest.approx(2 / HZ)
+    assert turn["steps_by_foot"] == (0, 0)
+    assert turn["landings_by_foot"] == (0, 1)
+    assert turn["unsupported_s"] == pytest.approx(0.002)
+    assert turn["first_unsupported_at_s"] == pytest.approx(0.198)
+    assert turn["peak_foot_force_n"] == 932.0
+    assert turn["peak_foot_force_at_s"] == pytest.approx(0.2)
+    assert grade["first_unsupported_at_s"] == pytest.approx(2 / HZ + 0.198)
+    assert grade["crossings"][1]["first_unsupported_at_s"] is None

@@ -306,23 +306,54 @@ def _walk_metrics(motion: Sequence[KitchenSample]) -> dict[str, Any]:
     # The existing gait reducer gates on load. Select the whole walk here,
     # and keep the original contact-qualified mask for the transport alone.
     whole = measure_gait([replace(s, loaded=True) for s in feet])
-    landings = [
-        landing for foot in (0, 1) for landing in measure_landings(feet, foot, timestep_s=dt)
-    ]
+    left, right = (measure_landings(feet, foot, timestep_s=dt) for foot in (0, 1))
+    landings = [*left, *right]
+    loads = np.asarray([s.normal_force for s in feet]).max(axis=1)
+    gaps = np.flatnonzero(loads < 10)
     steps = sum(whole.loaded_steps)
     return {
         "duration_s": seconds,
         "clear_steps": steps,
         "steps_by_foot": whole.loaded_steps,
         "landings": len(landings),
+        "landings_by_foot": (len(left), len(right)),
         "cadence_per_min": len(landings) * 60 / seconds,
         "min_swing_clearance_m": min((s.clearance_m for s in landings), default=None),
         "slip_m": sum(whole.loaded_slip_distance),
-        "unsupported_s": dt * sum(max(s.normal_force) < 10 for s in feet),
-        "peak_foot_force_n": max(max(s.normal_force) for s in feet),
+        "slip_by_foot_m": whole.loaded_slip_distance,
+        "unsupported_s": dt * len(gaps),
+        "first_unsupported_at_s": dt * int(gaps[0]) if len(gaps) else None,
+        "peak_foot_force_n": float(loads.max()),
+        "peak_foot_force_at_s": dt * int(loads.argmax()),
         "min_pelvis_m": min(s.pelvis[2] for s in motion),
         "torso": asdict(path),
     }
+
+
+def _crossings(motion: Sequence[KitchenSample]) -> list[dict[str, Any]]:
+    """Expose loaded turns separately from the empty return. A boundary step
+    belongs to the whole walk even when it spans two phase recordings.
+    """
+    crossings = []
+    for action, group in groupby(motion, key=lambda s: s.receipt.action if s.receipt else None):
+        if not action or action.verb not in ("approach", "navigate"):
+            continue
+        rows = list(group)
+        if len(rows) < HZ:
+            continue
+        phases = []
+        for phase, frames in groupby(rows, key=lambda s: s.receipt.phase if s.receipt else None):
+            segment = list(frames)
+            if len(segment) >= HZ:
+                phases.append(
+                    {
+                        "phase": phase,
+                        "start_s": segment[0].time - motion[0].time,
+                        **_walk_metrics(segment),
+                    }
+                )
+        crossings.append({"action": action.model_dump(), **_walk_metrics(rows), "phases": phases})
+    return crossings
 
 
 def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> dict[str, Any]:
@@ -360,13 +391,7 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         if metrics["counter_tip_deg"] > 4:
             checks.append("Both heels tipped up while setting down a load")
         metrics["carrying"] = asdict(measure_gait(feet))
-        crossings = []
-        for action, group in groupby(motion, key=lambda s: s.receipt.action if s.receipt else None):
-            if action and action.verb in ("approach", "navigate"):
-                rows = list(group)
-                if len(rows) >= HZ:
-                    crossings.append({"action": action.model_dump(), **_walk_metrics(rows)})
-        metrics["crossings"] = crossings
+        metrics["crossings"] = _crossings(motion)
         metrics["objects"] = {name: asdict(o) for name, o in motion[-1].objects.items()}
         return metrics
 

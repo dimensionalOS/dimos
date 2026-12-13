@@ -609,7 +609,9 @@ Use the same inputs, control rate, scene and delay when comparing versions.
 The velocity cases send a Twist every 66 ms, as in Spatial Desktop.
 Each release sends a single zero command. The weave exposes gait restarts
 during continuous stick adjustments that a fixed key cannot reproduce.
-The agent records the task's drive input with each pose for inspection.
+The `drive_input` field records the operator request. It can stay at
+zero during automatic navigation. Use the action phase and measured
+trajectory to assess that motion.
 
 All velocity cases require two clear swings per foot, at least
 80% of completed swings clear, less than or equal to 25 mm of summed
@@ -637,7 +639,19 @@ The trajectory links to the manifest and metrics. The manifest identifies
 the plant, scene, policy, software versions and delay. The `poses` stream
 contains measured state for replay. The `kitchen` stream contains ordered
 receipts, contacts, per-solve ground forces and torso poses for independent
-grading. Use `crossings` in the metrics to compare each trip without the
-long stationary grip and withdrawal periods. Slip is integrated tangential
-contact speed, which includes rotation on a planted foot. The replay shows
-the simulated state, independent of the desktop camera streams.
+grading. The replay shows the simulated state independently of the desktop
+camera streams.
+
+Compare the `crossings` in the metrics to separate the empty return from
+each loaded trip. Look inside `phases` for segments of at least one second.
+A slow turn can drag a foot even if the whole trip looks good. For example,
+`landings_by_foot` of `[9, 6]` and `steps_by_foot` of `[6, 0]` mean
+that none of the six right-foot swings cleared 15 mm. The pairs are in
+left, right order. A swing across a phase boundary can count on the whole
+trip but be absent from either phase. Slip integrates tangential contact
+speed and includes rotation on a planted foot.
+
+`first_unsupported_at_s` and `peak_foot_force_at_s` give offsets within
+the measured interval. The first is null if at least one sole stayed
+loaded throughout. To find a phase event in the replay, add its offset
+to the phase's `start_s` and the initial settlement time (`SETTLE / HZ`).
