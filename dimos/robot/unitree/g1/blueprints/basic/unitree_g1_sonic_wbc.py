@@ -62,6 +62,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
@@ -93,6 +94,8 @@ from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
 class G1SonicRecorderConfig(RecorderConfig):
     record_kitchen_actions: bool = False
+    # Full scans are several MB/s. Retain them only for localization replay.
+    record_lidar_inputs: bool = False
     db_path: str | Path = Field(
         default_factory=lambda: str(
             STATE_DIR / "recordings" / f"session_g1_sonic_{datetime.now():%Y%m%d_%H%M%S}.db"
@@ -117,6 +120,8 @@ class G1SonicRecorder(Recorder):
     odom: In[Odometry]
     estimated_odom: In[Odometry]
     lio_sensor_odometry: In[Odometry]
+    lidar: In[PointCloud2]
+    lidar_imu: In[Imu]
     position_command: In[JointState]
     motor_command: In[MotorCommandArray]
     policy_command_record: In[PolicyCommandRecord]
@@ -139,6 +144,9 @@ class G1SonicRecorder(Recorder):
 
     def _data_ports(self) -> dict[str, In[Any]]:
         ports = super()._data_ports()
+        if not self.config.record_lidar_inputs:
+            ports.pop("lidar", None)
+            ports.pop("lidar_imu", None)
         if not self.config.record_kitchen_actions:
             ports.pop("object_contacts", None)
             ports.pop("action_menu", None)
@@ -324,6 +332,8 @@ def _robot(
                 "odom",
                 "estimated_odom",
                 "lio_sensor_odometry",
+                "lidar",
+                "lidar_imu",
                 "position_command",
                 "motor_command",
                 "policy_command_record",
@@ -344,9 +354,9 @@ def _robot(
                 "action_menu",
                 "object_contacts",
             ],
-            stream_codecs={"status": "json", "action_menu": "json"},
+            stream_codecs={"status": "json", "action_menu": "json", "lidar": "lcm"},
         ),
-    )
+    ).remappings([(G1SonicRecorder, "lidar_imu", "lidar/imu")])
 
     def control(estimated_root: bool = False) -> MetaBlueprint:
         return autoconnect(

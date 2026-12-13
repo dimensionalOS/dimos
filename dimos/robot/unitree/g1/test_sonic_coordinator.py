@@ -83,6 +83,11 @@ def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
     ports = bp.remapping_map
     assert ports[(estimator.name, "lidar_raw")] == "lidar"
     assert ports[(estimator.name, "imu_raw")] == "main/lidar/imu"
+    assert (
+        ports.get(("main/g1sonicrecorder", "lidar"), "lidar")
+        == ports[(estimator.name, "lidar_raw")]
+    )
+    assert ports[("main/g1sonicrecorder", "lidar_imu")] == ports[(estimator.name, "imu_raw")]
     assert ports[(control.name, "g1_imu")] == "main/imu"
     assert ports[(adapter.name, "lidar_odometry")] == ports[(estimator.name, "odometry")]
     assert ports[(adapter.name, "joint_state")] == ports[(control.name, "g1_joint_state")]

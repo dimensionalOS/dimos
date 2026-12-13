@@ -128,12 +128,18 @@ def test_recorder_taps_the_body_and_operator_streams_used_by_control(
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_privileged_evidence_is_opt_in_for_the_recorder(enabled: bool) -> None:
-    recorder = G1SonicRecorder(record_kitchen_actions=enabled)
+@pytest.mark.parametrize("localization", [False, True])
+def test_recorder_can_select_privileged_evidence_and_raw_lidar_independently(
+    enabled: bool, localization: bool
+) -> None:
+    recorder = G1SonicRecorder(record_kitchen_actions=enabled, record_lidar_inputs=localization)
     try:
         ports = recorder._data_ports()
         assert ("object_contacts" in ports) is enabled
         assert ("action_menu" in ports) is enabled
+        assert ("lidar" in ports) is localization
+        assert ("lidar_imu" in ports) is localization
+        assert "estimated_odom" in ports
         assert "imu" in ports and "joint_state" in ports
     finally:
         recorder.stop()
