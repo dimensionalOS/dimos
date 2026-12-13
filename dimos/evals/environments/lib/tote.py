@@ -82,6 +82,8 @@ class ToteDynamics:
     """Physics-rate diagnostics, independent of the control-rate task grade."""
 
     substeps: int
+    preclose_contact_s: float | None
+    preclose_peak_support_n: float | None
     peak_torque_ratio: float
     over_limit_joint_steps: int
     seconds_at_limit: tuple[float, ...]
@@ -108,7 +110,9 @@ def measure_tote_dynamics(
 
     A pinch interruption means at least one pair is below the grip threshold
     before touchdown. Unsupported means neither robot contact nor support,
-    from the first lifted sample to the end of the observation.
+    from the first lifted sample to the end of the observation. Pre-close
+    measurements cover the initial fully open command through the tick
+    before closure starts. A carry segment starting closed has no approach.
     """
     t = np.asarray([s.time for s in steps])
     if (
@@ -152,6 +156,9 @@ def measure_tote_dynamics(
     pinch = np.min(force, axis=1) >= limits.grasp_force
     free = support <= limits.support_max_during_lift
     contact = np.array([s.robot_contact for s in steps], dtype=bool)
+    # A deep reach can press the gripper base into the rim before a
+    # successful pinch. Keep that observable even on a passing transfer.
+    close = first(opening < 1.0)
     lift = first(pinch & free & (clearance >= limits.lift_clearance))
     after_lift = np.arange(len(steps)) >= lift
     land = first(after_lift & (support >= 1.0))
@@ -162,6 +169,8 @@ def measure_tote_dynamics(
     touching = np.flatnonzero(after_lift & contact)
     return ToteDynamics(
         substeps=len(steps),
+        preclose_contact_s=float(contact[:close].sum()) * timestep if close else None,
+        preclose_peak_support_n=float(support[:close].max()) if close else None,
         peak_torque_ratio=float(ratio.max()),
         over_limit_joint_steps=int(np.count_nonzero(ratio > 1 + 1e-8)),
         seconds_at_limit=tuple(float(x) * timestep for x in at_limit.sum(axis=0)),

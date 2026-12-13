@@ -262,3 +262,22 @@ def test_a_gradual_release_still_counts_gaps_before_the_jaws_are_open(limits: To
     assert result.support_interruptions_from_release_s == (0.004,)
     assert result.support_interruptions_after_opening_s == ()
     assert result.unsupported_s == ()
+
+
+def test_reach_contact_is_separate_from_pinch_release_and_partial_clips(limits: ToteLimits) -> None:
+    initial = ToteSubstep(0, 0, (0, 0), 8.3, False, 1, np.zeros(1))
+    rows = [
+        initial,
+        replace(initial, time=0.002, robot_contact=True, support_force=21.4),
+        replace(initial, time=0.004),
+        replace(initial, time=0.006, opening=0.96, robot_contact=True, support_force=26),
+        replace(initial, time=0.008, opening=0, robot_contact=True, support_force=34),
+        replace(initial, time=0.010, opening=1, robot_contact=True, support_force=29),
+    ]
+    torques = np.array([[-5.0, 5.0]])
+    result = measure_tote_dynamics(rows, timestep=0.002, torque_limits=torques, limits=limits)
+    assert result.preclose_contact_s == 0.002
+    assert result.preclose_peak_support_n == 21.4
+    clip = measure_tote_dynamics(rows[4:], timestep=0.002, torque_limits=torques, limits=limits)
+    assert clip.preclose_contact_s is None
+    assert clip.preclose_peak_support_n is None
