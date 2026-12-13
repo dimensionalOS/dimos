@@ -358,6 +358,36 @@ def test_steady_stick_variation_preserves_both_ankle_plans(reference: GlobalRefe
     np.testing.assert_allclose(moved.orientations[:, 2:4], issued.orientations[[1, 2], 2:4])
 
 
+@pytest.mark.parametrize("direction", [-1.0, 1.0])
+def test_gradual_steering_keeps_the_support_foot_and_the_step_clock(
+    reference: GlobalReference, direction: float
+) -> None:
+    # Each correction is small. Together they cross the original stick
+    # position several times. Restarting at each crossing loses most steps.
+    stance = _stance(reference)
+    previous = None
+    swings = [0, 0]
+    for tick in range(250):
+        u = (tick // 3 * 3) / 250
+        command = np.array([0.18 * direction, 0.06 * np.sin(19 * u), 0.17 * np.sin(11 * u)])
+        step = reference.drive(command, 0.02, [0, 1, 8], stance=stance)
+        if tick < 3:
+            continue
+        assert step.mode == "five_point"
+        ankles = step.positions[0, 2:4]
+        if previous is not None:
+            for foot in range(2):
+                if previous[foot, 2] < 0.05 <= ankles[foot, 2]:
+                    swings[foot] += 1
+                if max(previous[foot, 2], ankles[foot, 2]) <= 0.0350001:
+                    np.testing.assert_allclose(ankles[foot], previous[foot], atol=1e-6)
+        previous = ankles
+    assert min(swings) >= 3
+    anchor = reference.position.copy()
+    assert reference.drive(np.zeros(3), 0.02, [0], stance=stance).mode == "three_point"
+    np.testing.assert_array_equal(reference.position, anchor)
+
+
 def test_reversal_keeps_input_and_drops_incompatible_steps(reference: GlobalReference) -> None:
     stance = _stance(reference)
     forward = np.array([0.2, 0.0, 0.0])
@@ -544,14 +574,14 @@ def test_loaded_pivot_uses_the_lowest_sole_and_corrects_only_the_next_swing(
         sway.append(reference.rotation.inv().apply(shift)[1])
         # Feed the same ankle height for both feet. On one side a 12°
         # toe-down pitch puts the front contact nearly on the floor.
-        stance.positions[2:4, 2] = 0.065
+        stance.positions[2:4, 2] = 0.069
         stance.orientations[dragging] = Rotation.from_euler("y", 12, degrees=True).as_quat(
             scalar_first=True
         )
     toward_support = np.asarray(sway) * (1 if dragging == 2 else -1)
-    assert np.max(toward_support[:60]) == pytest.approx(0.058, abs=0.001)
-    assert 0.072 < np.max(toward_support[-90:]) <= 0.0781
-    assert np.min(toward_support) == pytest.approx(-0.058, abs=0.001)
+    assert np.max(toward_support[:60]) == pytest.approx(0.061, abs=0.001)
+    assert 0.080 < np.max(toward_support[-90:]) <= 0.0881
+    assert np.min(toward_support) == pytest.approx(-0.061, abs=0.001)
     # A release still drops the feet and any correction learnt in this turn.
     stopped = reference.drive(np.zeros(3), 0.02, [0], stance=stance, carrying=True)
     assert stopped.mode == "three_point"
@@ -560,7 +590,7 @@ def test_loaded_pivot_uses_the_lowest_sole_and_corrects_only_the_next_swing(
         restarted = reference.drive(command, 0.02, [0], stance=stance, carrying=True)
         if restarted.mode == "five_point":
             neutral = reference.window(command, [0])
-            assert np.linalg.norm((restarted.positions - neutral.positions)[0, 1, :2]) <= 0.0581
+            assert np.linalg.norm((restarted.positions - neutral.positions)[0, 1, :2]) <= 0.0611
 
 
 def test_loaded_release_stops_travel_without_jumping_the_torso(reference: GlobalReference) -> None:
@@ -589,9 +619,9 @@ def test_loaded_release_stops_travel_without_jumping_the_torso(reference: Global
     np.testing.assert_allclose(current, neutral.positions[0, [1, 4, 5]])
 
 
-@pytest.mark.parametrize(("stagger", "peak"), [(0.015, 0.061), (-0.025, 0.066), (-0.075, 0.072)])
-def test_loaded_reverse_uses_initial_stagger_and_keeps_both_landings_level(
-    reference: GlobalReference, stagger: float, peak: float
+@pytest.mark.parametrize("stagger", [0.015, -0.025, -0.075])
+def test_loaded_reverse_keeps_the_first_transfer_bounded_with_staggered_feet(
+    reference: GlobalReference, stagger: float
 ) -> None:
     stance = _stance(reference)
     facing = Rotation.from_quat(stance.orientations[0], scalar_first=True)
@@ -611,16 +641,38 @@ def test_loaded_reverse_uses_initial_stagger_and_keeps_both_landings_level(
         neutral = reference.window(command, [0])
         shift = step.positions[0, 1] - neutral.positions[0, 1]
         shifts.append(reference.rotation.inv().apply(shift)[1])
+        stance.positions[2:4, 2] = 0.060
+        stance.orientations[2:4] = [1.0, 0, 0, 0]
         height = step.positions[0, 2:4, 2]
         if first is None and np.max(height) > 0.05:
             first = int(height.argmax())
     assert first == 1
-    assert min(shifts) == pytest.approx(-peak, abs=0.001)
-    assert max(shifts) == pytest.approx(peak, abs=0.001)
+    assert min(shifts) == pytest.approx(-0.054, abs=0.001)
+    assert max(shifts) == pytest.approx(0.054, abs=0.001)
     assert last is not None
     # Toe and heel stay level at the end of the swing.
     ankle = Rotation.from_quat(last.orientations[0, 2:4], scalar_first=True)
     np.testing.assert_allclose(ankle.apply([0, 0, 1]), [[0, 0, 1]] * 2, atol=1e-10)
+
+
+@pytest.mark.parametrize(("left_clearance", "expected"), [(0.025, 0.058), (0.055, 0.042)])
+def test_loaded_reverse_backs_off_if_the_other_sole_is_already_high(
+    reference: GlobalReference, left_clearance: float, expected: float
+) -> None:
+    stance = _stance(reference)
+    command = np.array([-0.14, 0.0, 0.0])
+    shifts = []
+    for _ in range(188):
+        issued = reference.drive(command, 0.02, [0, 1, 8], stance=stance, carrying=True)
+        if issued.mode != "five_point":
+            continue
+        # The right foot drags in both runs. Pushing harder when the
+        # opposite foot already clears 55 mm can unload both soles.
+        stance.positions[2:4, 2] = [0.035, 0.035 + left_clearance]
+        stance.orientations[2:4] = [1.0, 0, 0, 0]
+        shift = issued.positions[0, 1] - reference.window(command, [0]).positions[0, 1]
+        shifts.append(reference.rotation.inv().apply(shift)[1])
+    assert max(shifts[-70:]) == pytest.approx(expected, abs=0.001)
 
 
 def test_pivot_avoids_more_weight_shift_if_opposite_foot_is_already_high(
@@ -640,11 +692,11 @@ def test_pivot_avoids_more_weight_shift_if_opposite_foot_is_already_high(
         neutral = reference.window(velocity, [0])
         shift = issued.positions[0, 1] - neutral.positions[0, 1]
         shifts.append(reference.rotation.inv().apply(shift)[1])
-    assert np.max(np.abs(shifts)) == pytest.approx(0.058, abs=0.001)
+    assert np.max(np.abs(shifts)) == pytest.approx(0.061, abs=0.001)
     # Decrease the excessive swing on the next pair, leave the
     # already-loaded side alone, and preserve the original zero crossings.
-    assert min(shifts[-90:]) == pytest.approx(-0.046, abs=0.001)
-    assert max(shifts[-90:]) == pytest.approx(0.058, abs=0.001)
+    assert min(shifts[-90:]) == pytest.approx(-0.049, abs=0.001)
+    assert max(shifts[-90:]) == pytest.approx(0.061, abs=0.001)
 
 
 @pytest.mark.parametrize("yaw", [-0.25, 0.135])

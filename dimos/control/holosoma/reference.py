@@ -225,17 +225,22 @@ class GlobalReference:
         sparse = self._walk_window(command, offsets)
         settled = self._idle >= _WalkingSteps.REST
         self._idle = self._idle + dt if not command.any() else 0.0
-        if (
-            self._steady_command is None
-            or not _WalkingSteps.steady(self._steady_command, command, carrying)
-            or (self._steps is not None and self._steps.carrying != carrying)
-        ):
+        compatible = (
+            self._steady_command is not None
+            and _WalkingSteps.steady(self._steady_command, command, carrying)
+            and (self._steps is None or self._steps.carrying == carrying)
+        )
+        # While steering, compare each stick sample with the preceding one.
+        # Small corrections can add up to a turn without breaking stride.
+        # A load still requires the narrower envelope of the initial input.
+        if not compatible or not carrying:
+            self._steady_command = command.copy() if command.any() else None
+        if not compatible:
             if self._steps is not None and self._steps.carrying == carrying:
                 self._settling = self._steps.offset
                 self._settling_age = 0.0
             self._steps = None
             self._issued = None
-            self._steady_command = command.copy() if command.any() else None
             self._steady_time = _WalkingSteps.REST if settled else dt
         elif self._steps is None:
             # A reversal can catch the old swing in the air. Never use a
@@ -310,35 +315,34 @@ class _Stride:
     ankle_x: float = -0.023
 
     @classmethod
-    def select(cls, command: FloatArray, carrying: bool, stagger: float) -> "_Stride":
+    def select(cls, command: FloatArray, carrying: bool) -> "_Stride":
         forward, side, turn = command
         if carrying:
             # Keep the hands steady during weight transfer. A loaded
             # pivot needs full unloading even at a low yaw rate.
             if abs(turn) > 0.15:
                 return cls(
-                    seconds=0.60,
-                    sway=0.058,
+                    seconds=0.62,
+                    sway=0.061,
                     lift=0.120,
                     half_width=0.110,
                     lead=0.10,
-                    double_support=0.14,
+                    double_support=0.10,
                     prepare=0.105,
                     rise=0.007,
-                    wrist_share=0.42,
+                    wrist_share=0.58,
                 )
             if forward < -0.10:
-                # Back out with a flat foot under the loaded torso. The
-                # opening swing needs more weight transfer if the left
-                # ankle is already behind the right at the end of a reach.
+                # Back out on flat feet. Allow time to load the stance
+                # leg before lifting, even after a staggered reach.
                 return cls(
-                    seconds=0.56,
-                    sway=0.061 + min(0.011, 0.20 * max(0.0, -stagger)),
+                    seconds=0.54,
+                    sway=0.054,
                     lift=0.112,
-                    half_width=0.100,
-                    ankle_x=0.007,
-                    lead=0.10,
-                    prepare=0.06,
+                    half_width=0.110,
+                    ankle_x=-0.010,
+                    lead=0.11,
+                    prepare=0.105,
                     rise=0.007,
                     wrist_share=0.50,
                 )
@@ -347,6 +351,9 @@ class _Stride:
                 sway=0.041,
                 lift=0.092,
                 half_width=0.115,
+                # During descent the load can take the centre of mass
+                # to the front of the soles. Land under the reach.
+                ankle_x=0.007,
                 double_support=0.14,
                 prepare=0.105,
                 rise=0.007,
@@ -428,12 +435,13 @@ class _WalkingSteps:
         pos, quat = keypoint_arrays(stance.positions, stance.orientations, (6,), "walking stance")
         pelvis = Rotation.from_quat(quat[0], scalar_first=True)
         stagger = float(pelvis.inv().apply(pos[3] - pos[2])[0])
-        self.stride = _Stride.select(command, carrying, stagger)
+        self.stride = _Stride.select(command, carrying)
         # Keep the feedback mode fixed for a sequence, even if a small
         # steering correction takes the stick across the trigger speed.
         pivot = np.linalg.norm(command[:2]) < 0.06
         backing_across = command[0] < 0 and abs(command[1]) > 0.06
-        self.adapt_sway = abs(command[2]) > 0.15 if carrying else pivot or backing_across
+        self._loaded_reverse = carrying and command[0] < -0.10
+        self.adapt_sway = pivot or self._loaded_reverse or (not carrying and backing_across)
         self.positions = pos[2:4].copy()
         self.orientations = quat[2:4].copy()
         self.elapsed = dt
@@ -454,6 +462,22 @@ class _WalkingSteps:
         self._other_clearance = 0.0
         self._extra_sway = np.zeros(2)
 
+    def _correct_sway(self, previous: float) -> float:
+        """Bound the next transfer to keep the opposite sole loaded."""
+        if self._loaded_reverse:
+            # A high step on either side can turn the next backing step
+            # into a hop. Trim both transfers, without accumulating a bias.
+            high = max(0.0, max(self._clearance, self._other_clearance) - 0.035)
+            boost = min(0.004, 0.5 * max(0.0, 0.020 - self._clearance))
+            return max(-0.012, boost - 0.88 * high)
+        if self.carrying:
+            if self._other_clearance > 0.042:
+                return 0.0
+            return float(np.clip(0.7 * previous + 0.5 * (0.034 - self._clearance), -0.012, 0.027))
+        # The unloaded tracker responds more strongly to lateral shifts.
+        limit = 0.0 if self._other_clearance > 0.050 else 0.006
+        return float(np.clip(0.6 * previous + 0.24 * (0.027 - self._clearance), -0.008, limit))
+
     def observe_swing(self, stance: KeypointPoses) -> None:
         """Correct the next weight transfer using the lowest point on the moving sole."""
         index = math.floor((self.elapsed - self.stride.prepare) / self.stride.seconds)
@@ -465,22 +489,7 @@ class _WalkingSteps:
             # high first step needs less weight transfer on its next swing.
             if self._observed >= 0:
                 side = (self.first + self._observed) % 2
-                error = 0.027 - self._clearance
-                # If the other leg is already swinging high, more sway can
-                # unload both feet. Without a load the tracker responds more
-                # strongly. Keep the gain low and allow *both* high swings to
-                # settle, even during a long turn.
-                if self.carrying:
-                    self._extra_sway[side] = (
-                        0.0
-                        if self._other_clearance > 0.042
-                        else np.clip(0.7 * self._extra_sway[side] + 0.8 * error, -0.012, 0.020)
-                    )
-                else:
-                    limit = 0.0 if self._other_clearance > 0.050 else 0.006
-                    self._extra_sway[side] = np.clip(
-                        0.6 * self._extra_sway[side] + 0.24 * error, -0.008, limit
-                    )
+                self._extra_sway[side] = self._correct_sway(self._extra_sway[side])
             self._other_clearance = self._clearance
             self._observed = index
             self._clearance = 0.0
@@ -573,6 +582,20 @@ class _WalkingSteps:
         weight += command[1] * 0.08 * minimum_jerk(times / 0.30)
         matrix = anchor.rotation.as_matrix()
         heading = math.atan2(matrix[1, 0], matrix[0, 0]) + command[2] * (times - self.elapsed)
+        if not self.carrying:
+            # Steering can put an already committed foothold well inside
+            # the nominal stance. Recentre between the feet, then bias
+            # toward the support in proportion to this phase's transfer.
+            lateral = np.column_stack((-np.sin(heading), np.cos(heading)))
+            feet = np.sum((pos[:, 2:4, :2] - pos[:, 1:2, :2]) * lateral[:, None], axis=-1)
+            error = np.where(
+                weight > 0, feet[:, 1] - stride.half_width, feet[:, 0] + stride.half_width
+            )
+            transfer = np.minimum(1.0, np.abs(weight) / stride.sway)
+            correction = 0.25 * feet.mean(axis=1) + 0.5 * transfer * error
+            # Fade back to the calibrated pivot as translation stops.
+            travel = min(1.0, float(np.linalg.norm(command[:2])) / 0.075)
+            weight += travel * np.clip(correction, -0.052, 0.052) * minimum_jerk(times / 0.37)
         rise = stride.rise * intensity * np.sin(np.pi * cycle) ** 2
         shift = np.column_stack((-np.sin(heading) * weight, np.cos(heading) * weight, rise))
         pos[:, 1] += shift
