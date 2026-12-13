@@ -48,6 +48,14 @@ PLACEMENT_TOLERANCE = 0.025
 APPROACH = replace(EDGE, root=EDGE.root - [0.0, 0.012, 0.0])
 
 
+def _pinch_depth(rotation: Rotation, x: float, z: float) -> float:
+    """Distance from wrist to the upright can's axis in the finger plane."""
+    axis = rotation.inv().apply([0.0, 0.0, 1.0])
+    if axis[2] < 0.4:
+        raise ValueError("Wrist too steep for the upright pinch")
+    return float(x - z * axis[0] / axis[2])
+
+
 @dataclass(frozen=True)
 class Tin:
     name: str
@@ -695,7 +703,7 @@ class TinTransfer(PoseProgram):
             # The near rim meets the palm before the pads when the
             # approach finishes on the outside of the can. Keep one
             # open-jaw margin in depth, including on a second pickup.
-            self._bias[1:] = (min(0.018, JAW_MARGIN - y), 0.005)
+            self._bias[1:] = (min(0.023, JAW_MARGIN - y), 0.005)
         elif hand == LEFT.hand and -0.018 <= x < -0.010 and -0.010 <= y <= 0:
             # At the initial stance the left palm descends into the near
             # rim unless the measured approach is pulled back before entry.
@@ -719,7 +727,8 @@ class TinTransfer(PoseProgram):
             # entry band before descending with the same planted feet.
             nominal_xy = (0.008, -0.008) if hand == RIGHT.hand else (0.0, 0.008)
             trim = np.subtract(nominal_xy, (x, y))
-            trim *= min(1.0 if hand == RIGHT.hand else 0.75, 0.022 / np.linalg.norm(trim))
+            # The planted left wrist overshoots the lateral correction.
+            trim *= min(1.0 if hand == RIGHT.hand else 0.65, 0.022 / np.linalg.norm(trim))
             if hand == RIGHT.hand:
                 # The planted stance persists through the descent. Keep
                 # its measured correction and still verify the pinch.
@@ -854,10 +863,7 @@ class TinTransfer(PoseProgram):
             # At the wrist pitch used for the table, a can centered between
             # the fingers can still be resting on the tips. Project its axis
             # into the finger plane and reserve room for slip during travel.
-            axis = rotation.inv().apply([0.0, 0.0, 1.0])
-            if axis[2] < 0.4:
-                raise ValueError("Wrist too steep for the upright pinch")
-            depth = x - z * axis[0] / axis[2]
+            depth = _pinch_depth(rotation, x, z)
             # One open finger may graze the rim after a walk. Centre it
             # just as on release, only over a supported, unmoved cylinder.
             # The next settled reading must pass the original entry checks.
@@ -936,25 +942,33 @@ class TinTransfer(PoseProgram):
         if abs(side) > 0.011 or not 0.170 <= x <= 0.198:
             raise ValueError(f"Pinch off centre by {side * 1000:.0f} mm at {x * 1000:.0f} mm reach")
 
-        # A shallow left grip can tip the tin under load even when the
-        # centre lies between the fingers. Measure depth perpendicular to
-        # the table edge. The right arm's response differs.
+        if self.grasp.station.counter or hand != LEFT.hand:
+            return None
+        # A pitched wrist can be within 10 mm of the target in the table
+        # frame and still hold the can on the tips. Check both frames.
+        depth = _pinch_depth(rotation, x, z)
         across, short, _ = rotation.apply(PINCH) - delta
-        if self.grasp.station.counter or hand != LEFT.hand or short <= 0.018:
+        if short <= 0.018 and depth <= 0.170:
             return None
         if (
             self._adjusted_entry
-            or short > 0.029
+            or not 0.002 < short <= 0.029
+            or depth > 0.196
+            or np.linalg.norm(np.subtract(reading.object_position, self.pickup)) > 0.004
             or abs(across) > 0.012
             or reading.robot_force is None
             or not 0 <= reading.robot_force < 0.15
             or not 1.0 <= reading.support_force <= 2.7
             or abs(reading.clearance) > 0.003
         ):
-            raise ValueError(f"Left grip {short * 1000:.0f} mm short. Cannot centre before closing")
-        # Keep the feet planted and fingers open for one horizontal trim.
+            raise ValueError(
+                f"Left grip at {depth * 1000:.0f} mm depth, {short * 1000:.0f} mm short. "
+                "Cannot centre before closing"
+            )
+        # Centre across the jaws and aim 2 mm short of the ideal pad centre.
+        # Limit the forward travel with the fingers open to 21 mm.
         # The next settled reading must pass both geometry tests again.
-        self._bias[:2] += (-0.65 * across, 0.008 - short)
+        self._bias[:2] += (-across, max(-0.021, 0.002 - short))
         self._adjusted_entry = True
         return self._update(now, 0.96, correction=True)
 

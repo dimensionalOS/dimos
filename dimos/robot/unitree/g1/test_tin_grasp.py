@@ -344,6 +344,60 @@ def test_single_open_finger_correction_requires_fresh_entry(event: str) -> None:
     assert result and not result.correction and program.phase == "close"
 
 
+@pytest.mark.parametrize(
+    "event", ["centred", "still_short", "contact", "moved", "unsupported", "too_far"]
+)
+def test_left_pinch_checks_depth_in_the_finger_plane_before_carry(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, LEFT)
+    _phase(program, "lower")
+    sample = area.latest[LEFT.name].observation
+    if event == "contact":
+        sample = replace(sample, robot_force=0.25)
+    if event == "moved":
+        sample = replace(
+            sample, object_position=tuple(np.add(sample.object_position, (0.006, 0, 0)))
+        )
+    if event == "unsupported":
+        sample = replace(sample, support_force=0.0)
+
+    # Replayed a 4 mm reach error. Only 9.8 mm short in world Y,
+    # but the can was 175 mm down the fingers and tipped in the turn.
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    rotation = Rotation.from_euler("xyz", [2.744, 53.567, -86.981], degrees=True)
+    wrists.orientations[0] = rotation.as_quat(scalar_first=True)
+    wrists.positions[0] = sample.object_position - rotation.apply([0.18003, 0.00282, -0.00399])
+    if event == "too_far":
+        # A 16 mm miss put the projected axis beyond the correction limit.
+        rotation = Rotation.from_euler("xyz", [3.307, 52.681, -87.597], degrees=True)
+        wrists.orientations[0] = rotation.as_quat(scalar_first=True)
+        wrists.positions[0] = sample.object_position - rotation.apply([0.18763, 0.00685, 0.00655])
+    if event in ("contact", "moved", "unsupported", "too_far"):
+        with pytest.raises(ValueError, match="Cannot centre"):
+            program.step(0.5, wrists, settled=True, observation=sample)
+        assert program.phase == "lower" and program.openings == (1, 1)
+        return
+    original = program.stages[program.index].target
+    trim = program.step(0.5, wrists, settled=True, observation=sample)
+    assert trim and trim.correction and isinstance(trim.walk, PlantedFeet)
+    assert program.phase == "lower" and program.openings == (1, 1)
+    delta = trim.target.positions - original.positions
+    np.testing.assert_allclose(delta[0], [0.00353, -0.00781, 0], atol=2e-5)
+    np.testing.assert_array_equal(delta[1:], 0)
+    now = program.reference_end + 0.44
+    sample = replace(sample, time=now)
+    if event == "still_short":
+        with pytest.raises(ValueError, match="Cannot centre"):
+            program.step(now, wrists, settled=True, observation=sample)
+        assert program.phase == "lower" and program.openings == (1, 1)
+        return
+    rotation = Rotation.from_euler("xyz", [2.818, 53.397, -87.831], degrees=True)
+    wrists.orientations[0] = rotation.as_quat(scalar_first=True)
+    wrists.positions[0] = sample.object_position - rotation.apply([0.17782, 0.00626, -0.00845])
+    close = program.step(now, wrists, settled=True, observation=sample)
+    assert close and close.walk is trim.walk and program.phase == "close"
+
+
 def test_right_tin_returns_to_its_pickup_in_two_stages() -> None:
     area = ready()
     _, program = _hold(area, RIGHT)

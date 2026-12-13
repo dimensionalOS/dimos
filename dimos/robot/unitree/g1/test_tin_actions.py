@@ -969,7 +969,7 @@ def test_open_entry_measures_depth_before_closing(event: str) -> None:
     assert trim and trim.correction and isinstance(trim.walk, PlantedFeet)
     assert program.phase == "lower" and program.openings == (1, 1)
     delta = np.zeros_like(original.positions)
-    delta[0] = [-0.0052, -0.013, 0]
+    delta[0] = [-0.008, -0.019, 0]
     np.testing.assert_allclose(trim.target.positions, original.positions + delta)
     np.testing.assert_array_equal(trim.target.orientations, original.orientations)
     now = program.reference_end + 0.44
@@ -1527,7 +1527,12 @@ def test_upright_drop_on_table_releases_only_after_sustained_separation() -> Non
     assert not run.running
 
 
-def test_return_from_the_aisle_keeps_the_left_palm_clear_of_the_near_rim() -> None:
+@pytest.mark.parametrize(
+    "across,short,correction", [(0.0108, 0.002, 0.010), (0.01526, -0.0112, 0.023)]
+)
+def test_return_from_the_aisle_keeps_the_left_palm_clear_of_the_near_rim(
+    across: float, short: float, correction: float
+) -> None:
     area = ready()
     _, program = _lift(area, LEFT)
     _phase(program, "reach")
@@ -1535,11 +1540,11 @@ def test_return_from_the_aisle_keeps_the_left_palm_clear_of_the_near_rim() -> No
     wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
     # In a walking replay the left palm struck the near lip, even
     # though both fingers were clear at the end of the approach.
-    wrists.positions[0] = np.asarray(program.pickup) + np.array([0.0108 - 0.158, 0.002, 0.120])
+    wrists.positions[0] = np.asarray(program.pickup) + np.array([across - 0.158, short, 0.120])
     lower = program.step(0.5, wrists, settled=True, observation=sample)
     assert lower and isinstance(lower.walk, PlantedFeet) and program.openings == (1, 1)
     delta = lower.target.positions - program.stages[program.index].target.positions
-    np.testing.assert_allclose(delta[0], [0.0, 0.010, 0.005])
+    np.testing.assert_allclose(delta[0], [0.0, correction, 0.005])
     np.testing.assert_allclose(delta[1:], 0)
 
 
