@@ -985,6 +985,30 @@ def test_raising_a_tote_adds_reach_in_the_new_heading_to_both_hands() -> None:
     np.testing.assert_allclose(delta[0, 1:], [0.0, 0.18], atol=0.001)
 
 
+def test_manual_tote_place_keeps_one_marker_across_the_old_two_centimetre_boundary() -> None:
+    kitchen, run = lifted_tote()
+    assert kitchen.begin_walk()
+    pose = standing()
+    markers = []
+    for i, y in enumerate((0.089, 0.091, 0.096), start=1):
+        now = 1.26 + i / 50
+        measured = scene(99 + now, height=0.82, grip=15, support=0)
+        snapshot = measured.snapshot.model_copy(update={"pose": (-0.47, y, 0.82, 0, 0, 0, 1)})
+        kitchen.observe(
+            measured.model_copy(update={"snapshot": snapshot}), now, 99 + now, pose.positions[0]
+        )
+        menu = kitchen.context(now, pose.positions[0], pose.orientations[0], None)
+        (offer,) = menu.offers
+        assert offer.verb == "place" and not offer.reason
+        assert offer.position is not None
+        markers.append(offer)
+        position = kitchen.totes.fresh(now).observation.object_position
+        assert np.linalg.norm(np.subtract(offer.position[:2], position[:2])) < 0.007
+    assert len({marker.target for marker in markers}) == 1
+    assert markers[0].position == markers[-1].position
+    assert run.program.waiting
+
+
 def test_walk_invalidates_the_table_plan_and_binds_the_new_landing() -> None:
     kitchen, run = lifted_tote()
     area = kitchen.totes

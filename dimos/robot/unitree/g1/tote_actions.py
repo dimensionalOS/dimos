@@ -449,16 +449,19 @@ class ToteActions:
         height = m.table_fixture.table_m[2] if m.table_fixture else surface.height
         yaw = float(attitude.as_euler("xyz")[2])
         angle = np.deg2rad(5)
-        ix, iy = round(position[0] * 50), round(position[1] * 50)
+        # At a high worktop a 20 mm grid can ask both loaded wrists
+        # to move sideways by a full pad margin. Use centimetres and
+        # retain the selected spot while the load settles within it.
+        ix, iy = round(position[0] * 100), round(position[1] * 100)
         heading = round(yaw / angle)
         if self._preview:
             last = self._preview.positions[0]
             prev = Rotation.from_quat(self._preview.orientations[0], scalar_first=True)
-            if np.linalg.norm(last[:2] - position[:2]) <= 0.016 and height == last[2]:
-                ix, iy = round(last[0] * 50), round(last[1] * 50)
+            if np.linalg.norm(last[:2] - position[:2]) <= 0.009 and height == last[2]:
+                ix, iy = round(last[0] * 100), round(last[1] * 100)
             if (prev.inv() * Rotation.from_euler("z", yaw)).magnitude() < 0.06:
                 heading = round(prev.as_euler("xyz")[2] / angle)
-        goal = np.array([ix / 50, iy / 50, height])
+        goal = np.array([ix / 100, iy / 100, height])
         rot = Rotation.from_euler("z", heading * angle)
         landing = KeypointPoses(goal[None], rot.as_quat(scalar_first=True)[None])
         reason = self._grasp_issue()
@@ -472,7 +475,7 @@ class ToteActions:
         if not 0.03 <= position[2] - height <= 0.17:
             reason = reason or "Wait for carrying height"
         reason = reason or m.blocked(position, goal, yaw=heading * angle)
-        return f"here_{ix}_{iy}_{heading}", surface.name, landing, reason
+        return f"here_cm_{ix}_{iy}_{heading}", surface.name, landing, reason
 
     def _marks(self) -> dict[str, FloatArray]:
         layout = self.latest.table_fixture if self.latest else None
