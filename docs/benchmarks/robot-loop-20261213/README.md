@@ -141,3 +141,11 @@ after each release. The mapper used a locally built release executable.
 The installed environment used the workspace's pinned dependency
 overrides. This run does not establish a clean downstream install,
 reliable walking, estimated perception or transfer to hardware.
+
+
+## New observations of the same workspace
+
+[The repeat survey](/docs/benchmarks/robot-loop-20261213/repeat-survey.md)
+uses independently marked points, two held-out distances and a second
+assessment of alignment height. It includes the exact inputs and a
+500 Hz check for contact loss after opening the grippers.
