@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 import json
 import os
 import signal
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint
-    from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
+    from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.core.module import ModuleBase
 
 logger = setup_logger()
@@ -165,10 +165,9 @@ def run_coordinator(
     module_rpc_namespace: str | None = None,
     remote_module_refs: Mapping[tuple[str, str], tuple[type[ModuleBase] | frozenset[str], str]]
     | None = None,
-    remote_modules: Sequence[ModuleDescriptor] = (),
-    before_system_modules: Callable[[], None] | None = None,
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
+    coordinator_class: type[ModuleCoordinator] | None = None,
 ) -> None:
     """Build, serve RPC, call ``on_ready`` and loop until a signal; the caller owns any registry entry."""
     from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
@@ -180,14 +179,12 @@ def run_coordinator(
     # Build can launch detached viewers before a module fails to start. Arm the
     # sweep first so startup failures receive the same cleanup as normal exits.
     spawn_watchdog(run_id, log_dir=log_dir)
-    coordinator = ModuleCoordinator.build(
+    coordinator = (coordinator_class or ModuleCoordinator).build(
         blueprint,
         config,
         reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
         module_rpc_namespace=module_rpc_namespace,
         remote_module_refs=remote_module_refs,
-        remote_modules=remote_modules,
-        before_system_modules=before_system_modules,
     )
     try:
         if not coordinator.health_check():

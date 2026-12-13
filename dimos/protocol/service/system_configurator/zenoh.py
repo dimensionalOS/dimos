@@ -68,13 +68,15 @@ class MemlockConfiguratorLinux(SystemConfigurator):
             lines = LIMITS_FILE.read_text().splitlines()
         except OSError:
             return False
-        return any(
-            len(fields) == 4
-            and fields[0] in (self._user, "*")
-            and fields[2] == "memlock"
-            and fields[3] in ("unlimited", "infinity", "-1")
-            for fields in (line.split() for line in lines)
-        )
+        for line in lines:
+            # A limits.conf entry: <domain> <type> <item> <value>
+            match line.split():
+                case [domain, _, "memlock", ("unlimited" | "infinity" | "-1")] if domain in (
+                    self._user,
+                    "*",
+                ):
+                    return True
+        return False
 
     @staticmethod
     def _describe(value: int) -> str:

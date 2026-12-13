@@ -339,8 +339,6 @@ def test_run_fragment_runs_the_payload_through_run_coordinator(
         == f"runs/{fragment.run_id}/hosts/host-1/modules"
     )
     assert run.call_args.kwargs["remote_module_refs"] == {}
-    assert run.call_args.kwargs["remote_modules"] == ()
-    assert run.call_args.kwargs["before_system_modules"] is None
     run.call_args.kwargs["on_ready"](None)
     ready.send.assert_called_once_with((True, None))
     ready.close.assert_called_once_with()
@@ -403,7 +401,6 @@ def test_run_fragment_passes_remote_module_targets_to_coordinator(
 
     _run_fragment(fragment, tmp_path, mocker.MagicMock())
 
-    assert run.call_args.kwargs["remote_modules"] == (remote_provider,)
     assert [a.module for a in run.call_args.args[0].blueprints] == [RemoteConsumer]
     assert run.call_args.kwargs["remote_module_refs"] == {
         ("remoteconsumer", "provider"): (frozenset(RemoteProvider.rpcs), rpc_name),

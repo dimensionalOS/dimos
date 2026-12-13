@@ -40,6 +40,7 @@ from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.daemon import run_coordinator
 from dimos.core.global_config import global_config
 from dimos.hosted.config import HostConfig
+from dimos.hosted.coordinator import HostedModuleCoordinator
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.protocol import (
     HOST_CONTROL_RPC_NAME,
@@ -447,11 +448,15 @@ def _run_fragment(
                 rpc_name=run_coordinator_rpc_name(fragment.run_id, fragment.host_id),
                 module_rpc_namespace=run_module_rpc_namespace(fragment.run_id, fragment.host_id),
                 remote_module_refs=remote_module_refs,
-                remote_modules=payload.remote_modules,
-                before_system_modules=cleanup.enter_context(
-                    _other_hosts_wired(fragment.run_id, fragment.host_id, payload.other_host_ids)
-                ),
                 on_ready=on_ready,
+                coordinator_class=HostedModuleCoordinator.for_fragment(
+                    payload.remote_modules,
+                    cleanup.enter_context(
+                        _other_hosts_wired(
+                            fragment.run_id, fragment.host_id, payload.other_host_ids
+                        )
+                    ),
+                ),
             )
     except Exception as exc:
         with contextlib.suppress(OSError):
