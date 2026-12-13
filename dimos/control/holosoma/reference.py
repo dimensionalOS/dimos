@@ -613,13 +613,8 @@ class _WalkingSteps:
                 # torso, which may be offset from that new pivot.
                 centre[:2] += orientation.apply(anchor.local_positions[1])[:2]
             width, lift = stride.half_width, stride.lift
-            if self._sidestep and not self.carrying and side * command[1] > 0:
-                # The leading foot clears easily. Land it farther out and
-                # lower so there is room to stop on that foot if the stick
-                # is released at weight transfer. Fade toward a diagonal.
-                fraction = float(np.clip((abs(command[1]) - abs(command[0])) / 0.12, 0.0, 1.0))
-                width += 0.020 * fraction
-                lift -= 0.030 * fraction
+            if self._sidestep and not self.carrying:
+                width, lift = self._lateral_step(foot, centre, yaw, command)
             target = centre + Rotation.from_euler("z", yaw).apply(
                 [stride.ankle_x, side * width, 0.0]
             )
@@ -693,6 +688,32 @@ class _WalkingSteps:
             self.offset[1:] = stride.wrist_share * shift[0]
         pos[:, 4:6] += shift[:, None] * stride.wrist_share
         return SparseReference("five_point", pos, quat)
+
+    def _lateral_step(
+        self, foot: int, centre: FloatArray, yaw: float, command: FloatArray
+    ) -> tuple[float, float]:
+        """Return the lateral reach and lift of this swing in metres."""
+        stride = self.stride
+        side = 2 * foot - 1
+        fraction = float(np.clip((abs(command[1]) - abs(command[0])) / 0.12, 0.0, 1.0))
+        if side * command[1] <= 0:
+            # The trailing sole skims the ground as the feet come together.
+            return stride.half_width, stride.lift + 0.014 * fraction
+
+        # Give the leading foot room to brake, without lifting it as high.
+        width = stride.half_width + 0.010 * fraction
+        if self.next_step == 0:
+            # A quick reversal can start more than half a step wider than
+            # neutral. Bound the first landing from the planted foot so
+            # that the next step can bring the feet back under the body.
+            axis = side * np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+            support = self.positions[1 - foot]
+            travel = stride.seconds * abs(command[1])
+            if (self.positions[foot] - support) @ axis >= 2 * stride.half_width + travel / 2:
+                span = width + stride.half_width + 1.5 * travel
+                excess = (centre - support) @ axis + width - span
+                width -= fraction * max(0.0, excess)
+        return width, stride.lift - 0.030 * fraction
 
     def _free_arms(
         self,

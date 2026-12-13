@@ -726,13 +726,37 @@ def test_sidestep_shortens_the_leading_swing_and_responds_to_high_steps(
 
     lead, trail = np.max(heights, axis=0)
     assert 0.095 < lead < trail - 0.02
-    # 14 cm to the leading ankle, 12 cm to the trailing one, plus one step of travel.
-    assert max(widths[56:]) == pytest.approx(0.14 + 0.12 + 0.56 * 0.15, abs=0.001)
+    # 13 cm to the leading ankle, 12 cm to the trailing one, plus one step of travel.
+    assert max(widths[56:]) == pytest.approx(0.13 + 0.12 + 0.56 * 0.15, abs=0.001)
     # Excess clearance reduces transfer on the next swing of that foot.
     toward_support = -np.sign(side) * np.asarray(sway)
     settled = toward_support[56:112]
     assert toward_support[-56:].max() < settled.max() - 0.004
     assert toward_support[-56:].min() == pytest.approx(settled.min(), abs=0.001)
+
+
+@pytest.mark.parametrize("direction", [-1.0, 1.0])
+def test_first_sidestep_out_of_a_wide_stance_limits_reach_from_the_planted_foot(
+    reference: GlobalReference, direction: float
+) -> None:
+    # After reversing, the planted ankle can be 22 cm behind the
+    # reference. The other foot should not take a full step from there.
+    stance = _stance(reference)
+    leading, planted = (3, 2) if direction > 0 else (2, 3)
+    stance.positions[planted, 0] += direction * 0.12
+    command = np.array([0.0, direction * 0.2, 0.0])
+    spans = []
+    for _ in range(32):
+        step = reference.drive(command, 0.02, (0, 2, 4, 6, 8), stance=stance)
+        if step.mode != "five_point":
+            continue
+        feet = step.positions[0]
+        np.testing.assert_array_equal(feet[planted], stance.positions[planted])
+        spans.append(direction * (feet[planted, 0] - feet[leading, 0]))
+
+    assert spans[0] == pytest.approx(0.32)
+    assert spans[-1] == pytest.approx(0.13 + 0.12 + 1.5 * 0.56 * 0.15)
+    assert np.min(np.diff(spans)) >= -1e-10
 
 
 @pytest.mark.parametrize("side", [-0.13, 0.14])
