@@ -22,7 +22,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
-from dimos.control.holosoma.reference import FivePointTrajectory
+from dimos.control.holosoma.reference import FivePointTrajectory, GlobalReference
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.kitchen_workspace import SAGE, SAND, Measurement, TaskFrame
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
@@ -957,6 +957,32 @@ def test_floor_tote_blocks_only_a_step_across_it() -> None:
     with pytest.raises(ValueError, match="Step clear"):
         menu.resolve(Action(verb="pick", target=RIGHT.name), menu.revision)
     assert all(o.reason for o in menu.offers)
+
+
+def test_raising_a_tote_adds_reach_in_the_new_heading_to_both_hands() -> None:
+    kitchen, _ = lifted_tote()
+    assert kitchen.begin_walk()
+    start = standing()
+    anchor = GlobalReference(
+        start, np.zeros(3), Rotation.from_euler("z", -np.pi / 2).as_quat(scalar_first=True)
+    )
+    # At the counter the simulated pads slide out to their tips if the
+    # reach grows by only 32 mm over the 180 mm rise. Both hands should
+    # gain 5 to 6 cm in the new heading and retain the same separation.
+    initial = start.positions[4:].copy()
+    for i in range(200):
+        t = 1.28 + i * 0.02
+        height = 0.82 + anchor.local_positions[4, 2] - initial[0, 2]
+        frame = scene(99 + t, height=height, grip=15, support=0)
+        snapshot = frame.snapshot.model_copy(update={"pose": (-1.0, 1.94, height, 0, 0, 0, 1)})
+        kitchen.observe(
+            frame.model_copy(update={"snapshot": snapshot}), t, 99 + t, start.positions[0]
+        )
+        kitchen.drive(anchor, np.zeros(3), 0.02)
+    delta = anchor.local_positions[4:] - initial
+    np.testing.assert_allclose(delta[0], delta[1], atol=1e-10)
+    assert delta[0, 0] == pytest.approx(0.058, abs=0.005)
+    np.testing.assert_allclose(delta[0, 1:], [0.0, 0.18], atol=0.001)
 
 
 def test_walk_invalidates_the_table_plan_and_binds_the_new_landing() -> None:

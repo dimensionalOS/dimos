@@ -268,10 +268,11 @@ class ToteActions:
         quat[:2] = (change * Rotation.from_quat(quat[:2], scalar_first=True)).as_quat(
             scalar_first=True
         )
-        # Share the high reach with the torso. At the counter the wrists
-        # gain about 4 cm of reach while the torso rises about 13 mm.
+        # At the high counter the rim migrates towards the fingertips
+        # during the turn. Advance both wrists along the current heading
+        # by about 58 mm over the 180 mm rise. Undo it on the way down.
         pos[2] += rotation.inv().apply([0, 0, 0.06 * rise])
-        pos[:2] += rotation.inv().apply(yaw.apply([0.18 * rise, 0, 0]))
+        pos[:2] += rotation.inv().apply(yaw.apply([0.32 * rise, 0, 0]))
         reference.set_three_point(pos, quat)
         return velocity
 
