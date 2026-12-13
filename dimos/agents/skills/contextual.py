@@ -26,6 +26,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import threading
+import time
 from typing import Any
 import uuid
 
@@ -45,6 +46,15 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
+# Desktop already expires an unrefreshed menu after 1.2 s. The publisher
+# and first dispatch share a monotonic clock even across a remote browser.
+MENU_LIFETIME_MS = 1200
+
+
+def _menu_clock_ms() -> int:
+    return time.monotonic_ns() // 1_000_000
+
+
 class ContextualSkillsConfig(OrchestratorConfig):
     file: None = None
     routines: Path = CONFIG_DIR / "routines"
@@ -61,10 +71,19 @@ class _Run:
     detail: str = "Starting"
     pending: tuple[Call, str] | None = None
     cancelling: bool = False
+    request_id: str | None = None
+    menu_time_ms: int | None = None
+
+    def check_first_dispatch(self) -> None:
+        if self.step or self.menu_time_ms is None:
+            return
+        if not 0 <= _menu_clock_ms() - self.menu_time_ms <= MENU_LIFETIME_MS:
+            raise ValueError("Request expired before dispatch. Check the current actions.")
 
     def summary(self) -> dict[str, Any]:
         return {
             "id": self.id,
+            "request_id": self.request_id,
             "name": self.routine.name,
             "state": self.state,
             "step": self.step,
@@ -153,24 +172,62 @@ class ContextualSkills(Orchestrator):
             return {"id": key, **routine.model_dump(mode="json")}
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
-    def run_action(self, verb: str, target: str, revision: str) -> str:
+    def run_action(
+        self,
+        verb: str,
+        target: str,
+        revision: str,
+        request_id: str | None = None,
+        menu_time_ms: int | None = None,
+    ) -> str:
         """Start one available action using the verb, target and revision from list_actions. Returns a run ID. Check list_actions for measured completion."""
         return self._begin(
             "run_action",
             Routine(name="Single action", steps=(Action(verb=verb, target=target),)),
             revision,
+            request_id,
+            menu_time_ms,
         )
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
-    def run_routine(self, routine_id: str, revision: str, targets: list[str] | None = None) -> str:
+    def run_routine(
+        self,
+        routine_id: str,
+        revision: str,
+        targets: list[str] | None = None,
+        request_id: str | None = None,
+        menu_time_ms: int | None = None,
+    ) -> str:
         """Start a saved routine by its immutable ID and current scene revision from list_actions. Optionally replace its targets in step order. Check list_actions for progress."""
         with self._guard:
             saved = self._saved.get(routine_id)
         if saved is None:
             raise ValueError("Unknown routine version. Check list_actions.")
-        return self._begin("run_routine", saved.bind(targets), revision)
+        return self._begin("run_routine", saved.bind(targets), revision, request_id, menu_time_ms)
 
-    def _begin(self, tool: str, routine: Routine, revision: str) -> str:
+    def _begin(
+        self,
+        tool: str,
+        routine: Routine,
+        revision: str,
+        request_id: str | None,
+        menu_time_ms: int | None,
+    ) -> str:
+        # Agents read list_actions and use a revision. A streamed button
+        # press also carries the original menu clock and a per-press UUID.
+        if (request_id is None) != (menu_time_ms is None):
+            raise ValueError("Send the menu time and request ID together")
+        if request_id is not None and str(uuid.UUID(request_id)) != request_id:
+            raise ValueError("A request ID must be a canonical UUID")
+        job = _Run(
+            uuid.uuid4().hex,
+            routine,
+            tool,
+            revision,
+            request_id=request_id,
+            menu_time_ms=menu_time_ms,
+        )
+        job.check_first_dispatch()
         context = self._provider.action_context()
         context.resolve(routine.steps[0], revision)
         checked = routine.compile(context)
@@ -182,7 +239,7 @@ class ContextualSkills(Orchestrator):
                     raise ValueError("Waiting for confirmation that the previous action stopped")
             if self._thread is not None and self._thread.is_alive():
                 raise ValueError("The previous routine is finishing")
-            job = _Run(uuid.uuid4().hex, routine, tool, revision)
+            job.check_first_dispatch()
             self.start_tool(tool)
             try:
                 self._job = job
@@ -227,6 +284,7 @@ class ContextualSkills(Orchestrator):
                 action = Action.model_validate(call.args)
                 if job.pending or action != job.routine.steps[job.step]:
                     raise RuntimeError("Unexpected action from orchestrator")
+                job.check_first_dispatch()
                 result = self._provider.start_action(action, job.revision)
                 job.pending = (call, result.id)
                 job.step += 1
@@ -256,6 +314,7 @@ class ContextualSkills(Orchestrator):
             with self._guard:
                 job = self._job
                 pending = job.pending if job else None
+            observed_at = _menu_clock_ms()
             try:
                 context = await loop.run_in_executor(executor, self._provider.action_context)
             except Exception as error:
@@ -273,6 +332,7 @@ class ContextualSkills(Orchestrator):
                 if job and pending:
                     self._outcome(job, pending, context)
                 menu = self._menu(context)
+                menu["menu_time_ms"] = observed_at
             # Observers do not poll a motor worker or need command permission.
             if self.action_menu.transport is not None:
                 self.action_menu.publish(String(json.dumps(menu, ensure_ascii=False)))

@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import time
 from typing import Any
+import uuid
 
 import pytest
 
@@ -222,7 +223,9 @@ def test_public_menu_is_passive_and_loss_of_observation_cancels_pending(
     dispose = skills.action_menu.subscribe(lambda msg: messages.append(json.loads(msg.data)))
     try:
         wait_until(lambda: bool(messages), timeout=2)
-        assert messages[-1] == skills.interaction_state()
+        current = messages[-1].copy()
+        assert 0 < current.pop("menu_time_ms") <= time.monotonic_ns() // 1_000_000
+        assert current == skills.interaction_state()
         assert arm.calls == []
         skills.run_action("grasp", "part", "r0")
         wait_until(lambda: len(arm.calls) == 1, timeout=2)
@@ -234,3 +237,67 @@ def test_public_menu_is_passive_and_loss_of_observation_cancels_pending(
         assert "offline" in state(skills)["detail"]
     finally:
         dispose()
+
+
+def test_late_press_expires_for_both_live_actions_and_saved_routines(
+    owner: tuple[ContextualSkills, FixtureArm],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    skills, arm = owner
+    saved = skills.save_routine("Move part", STEPS)
+    press = str(uuid.uuid4())
+    monkeypatch.setattr("dimos.agents.skills.contextual._menu_clock_ms", lambda: 10_000)
+    for stamp in (8_799, 10_001):
+        with pytest.raises(ValueError, match="expired before dispatch"):
+            skills.run_action("grasp", "part", "r0", request_id=press, menu_time_ms=stamp)
+        with pytest.raises(ValueError, match="expired before dispatch"):
+            skills.run_routine(saved["id"], "r0", request_id=press, menu_time_ms=stamp)
+    with pytest.raises(ValueError, match="together"):
+        skills.run_action("grasp", "part", "r0", request_id=press)
+    with pytest.raises(ValueError, match="together"):
+        skills.run_action("grasp", "part", "r0", menu_time_ms=10_000)
+    assert arm.calls == [] and skills.interaction_state()["run"] is None
+
+
+def test_expiry_between_acceptance_and_first_dispatch_never_reaches_provider(
+    owner: tuple[ContextualSkills, FixtureArm],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    skills, arm = owner
+    timestamp = 10_000
+    monkeypatch.setattr("dimos.agents.skills.contextual._menu_clock_ms", lambda: timestamp)
+    launch = skills._start_engine
+
+    def delayed(checked: Any) -> None:
+        nonlocal timestamp
+        timestamp += 5_000
+        launch(checked)
+
+    monkeypatch.setattr(skills, "_start_engine", delayed)
+    press = str(uuid.uuid4())
+    run_id = skills.run_action("grasp", "part", "r0", request_id=press, menu_time_ms=timestamp)
+    wait_until(lambda: state(skills)["state"] == "failed", timeout=2)
+    result = state(skills)
+    assert result["id"] == run_id and result["request_id"] == press
+    assert "expired before dispatch" in result["detail"]
+    assert arm.calls == []
+
+
+def test_accepted_routine_echoes_the_press_and_rechecks_later_steps_normally(
+    owner: tuple[ContextualSkills, FixtureArm],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    skills, arm = owner
+    saved = skills.save_routine("Move part", STEPS)
+    stamp = 10_000
+    monkeypatch.setattr("dimos.agents.skills.contextual._menu_clock_ms", lambda: stamp)
+    press = str(uuid.uuid4())
+    run = skills.run_routine(saved["id"], "r0", request_id=press, menu_time_ms=stamp)
+    wait_until(lambda: len(arm.calls) == 1, timeout=2)
+    stamp += 20_000
+    arm.observe()
+    wait_until(lambda: len(arm.calls) == 2, timeout=2)
+    arm.observe()
+    wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
+    assert state(skills)["request_id"] == press
+    assert state(skills)["id"] == run != press
