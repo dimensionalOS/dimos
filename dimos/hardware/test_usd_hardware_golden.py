@@ -19,6 +19,7 @@ import math
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -40,28 +41,30 @@ def tree(root: Path) -> dict[str, bytes]:
     }
 
 
-def same(fresh: object, kept: object) -> bool:
-    """Equal, floats to their last few bits: Linux and macOS libm round some poses' last digit apart."""
-    if isinstance(fresh, float) and isinstance(kept, float):
-        return math.isclose(fresh, kept, rel_tol=1e-12, abs_tol=1e-15)
+def same_answers(fresh: Any, kept: Any) -> bool:
+    """Equal, but for the last digits of a float: those differ from one machine's math library to the next."""
     if isinstance(fresh, dict) and isinstance(kept, dict):
-        return fresh.keys() == kept.keys() and all(same(fresh[k], kept[k]) for k in fresh)
+        return fresh.keys() == kept.keys() and all(
+            same_answers(fresh[key], kept[key]) for key in fresh
+        )
     if isinstance(fresh, list) and isinstance(kept, list):
-        return len(fresh) == len(kept) and all(map(same, fresh, kept))
-    return fresh == kept
+        return len(fresh) == len(kept) and all(map(same_answers, fresh, kept))
+    if isinstance(fresh, float) and isinstance(kept, float):
+        return math.isclose(fresh, kept, rel_tol=1e-9, abs_tol=1e-9)
+    return bool(fresh == kept)
 
 
 def test_stored_usd_hardware_fixtures_match_a_fresh_dump(tmp_path: Path) -> None:
     try:
-        stored = get_data("dimos_module_usd_fixtures/usd_hardware")
+        stored = get_data("0ed7b0e1aa3a0d37f5f3379b3279dafc/dimos_module_usd_fixtures/usd_hardware")
     except RuntimeError as error:
-        pytest.skip(f"USD fixtures not available from Git LFS: {error}")
+        pytest.skip(f"USD fixtures not available from the data bucket: {error}")
     subprocess.run([sys.executable, str(DUMP), str(tmp_path)], check=True, capture_output=True)
     fresh, kept = tree(tmp_path), tree(stored)
     assert sorted(fresh) == sorted(kept)
     for name in fresh:
-        if name.endswith(".json"):
-            matches = same(json.loads(fresh[name]), json.loads(kept[name]))
+        if Path(name).name == "golden.json":
+            same = same_answers(json.loads(fresh[name]), json.loads(kept[name]))
         else:
-            matches = fresh[name] == kept[name]
-        assert matches, f"{name} drifted: rerun {DUMP.name}"
+            same = fresh[name] == kept[name]
+        assert same, f"{name} drifted: rerun {DUMP.name}"

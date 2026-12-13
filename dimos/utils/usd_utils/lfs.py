@@ -20,7 +20,7 @@ import re
 import subprocess
 from typing import TYPE_CHECKING
 
-from dimos.utils.data import _initialize_git_lfs, _is_lfs_pointer_file, get_project_root
+from dimos.utils.data import get_project_root
 
 if TYPE_CHECKING:
     from dimos.robot.assets.model import UsdModel
@@ -28,6 +28,38 @@ if TYPE_CHECKING:
 
 # An asset path as usda writes one.
 _ASSET_PATH = re.compile(r"@([^@\n]+)@")
+
+
+def _initialize_git_lfs(repo_root: Path) -> None:
+    missing: list[str] = []
+    for tool, command in (("git", ["git", "--version"]), ("git-lfs", ["git-lfs", "version"])):
+        try:
+            subprocess.run(command, capture_output=True, check=True, text=True)
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            missing.append(tool)
+    if missing:
+        raise RuntimeError(
+            f"Missing required tools: {', '.join(missing)}.\n\n"
+            "Git LFS installation instructions: https://git-lfs.github.io/"
+        )
+    subprocess.run(
+        ["git", "lfs", "install", "--local", "--skip-repo"],
+        cwd=repo_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+
+def _is_lfs_pointer_file(file_path: Path) -> bool:
+    try:
+        # A pointer is under 200 bytes and starts with the spec line.
+        if file_path.stat().st_size > 1024:
+            return False
+        with open(file_path, encoding="utf-8") as f:
+            return f.readline().strip().startswith("version https://git-lfs.github.com/spec/")
+    except (UnicodeDecodeError, OSError):
+        return False
 
 
 def pull_usd_assets(layers: Iterable[str], root: Path | None = None) -> None:
@@ -78,7 +110,7 @@ def pull_lfs_files(paths: Iterable[Path]) -> None:
     ]
     if fetchable:
         _initialize_git_lfs(repo_root)
-        # --exclude= overrides lfs.fetchexclude from .lfsconfig.
+        # --exclude= overrides a lfs.fetchexclude setting.
         subprocess.run(
             ["git", "lfs", "pull", "--include", ",".join(fetchable), "--exclude="],
             cwd=repo_root,

@@ -113,12 +113,12 @@ def test_eager_blob_query_streams_rows(tmp_path: Path) -> None:
 
 
 def test_repeated_stop_does_not_leak_connection_locks(tmp_path: Path) -> None:
-    before = len(_locks)
     store = SqliteStore(path=str(tmp_path / "stop.db"))
+    assert id(store._registry_conn) in _locks
     store.stop()
     store.stop()
 
-    assert len(_locks) == before
+    assert id(store._registry_conn) not in _locks
 
 
 def _race_failing_append(
