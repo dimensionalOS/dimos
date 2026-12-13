@@ -684,9 +684,11 @@ def test_loaded_pivot_uses_the_lowest_sole_and_corrects_only_the_next_swing(
             scalar_first=True
         )
     toward_support = np.asarray(sway) * (1 if dragging == 2 else -1)
-    assert np.max(toward_support[:60]) == pytest.approx(0.061, abs=0.001)
-    assert 0.080 < np.max(toward_support[-90:]) <= 0.0881
-    assert np.min(toward_support) == pytest.approx(-0.061, abs=0.001)
+    assert np.max(toward_support[:60]) == pytest.approx(0.062, abs=0.001)
+    # Repeated low swings used to add up to 27 mm of extra
+    # transfer and unload both soles at the handoff.
+    assert 0.069 < np.max(toward_support[-90:]) <= 0.0731
+    assert np.min(toward_support) == pytest.approx(-0.062, abs=0.001)
     # A release still drops the feet and any correction learnt in this turn.
     stopped = reference.drive(np.zeros(3), 0.02, [0], stance=stance, carrying=True)
     assert stopped.mode == "three_point"
@@ -695,7 +697,7 @@ def test_loaded_pivot_uses_the_lowest_sole_and_corrects_only_the_next_swing(
         restarted = reference.drive(command, 0.02, [0], stance=stance, carrying=True)
         if restarted.mode == "five_point":
             neutral = reference.window(command, [0])
-            assert np.linalg.norm((restarted.positions - neutral.positions)[0, 1, :2]) <= 0.0611
+            assert np.linalg.norm((restarted.positions - neutral.positions)[0, 1, :2]) <= 0.0621
 
 
 @pytest.mark.parametrize("braking_time", [0.78, 1.25])
@@ -828,11 +830,11 @@ def test_pivot_avoids_more_weight_shift_if_opposite_foot_is_already_high(
         neutral = reference.window(velocity, [0])
         shift = issued.positions[0, 1] - neutral.positions[0, 1]
         shifts.append(reference.rotation.inv().apply(shift)[1])
-    assert np.max(np.abs(shifts)) == pytest.approx(0.061, abs=0.001)
+    assert np.max(np.abs(shifts)) == pytest.approx(0.062, abs=0.001)
     # Decrease the excessive swing on the next pair, leave the
     # already-loaded side alone, and preserve the original zero crossings.
-    assert min(shifts[-90:]) == pytest.approx(-0.049, abs=0.001)
-    assert max(shifts[-90:]) == pytest.approx(0.061, abs=0.001)
+    assert min(shifts[-90:]) == pytest.approx(-0.051, abs=0.001)
+    assert max(shifts[-90:]) == pytest.approx(0.062, abs=0.001)
 
 
 @pytest.mark.parametrize("yaw", [-0.25, 0.135])

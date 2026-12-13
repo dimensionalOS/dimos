@@ -342,10 +342,10 @@ class _Stride:
             if abs(turn) > 0.15:
                 return cls(
                     seconds=0.62,
-                    sway=0.061,
+                    sway=0.062,
                     lift=0.120,
                     half_width=0.110,
-                    lead=0.10,
+                    lead=0.14,
                     double_support=0.10,
                     prepare=0.105,
                     rise=0.007,
@@ -506,9 +506,12 @@ class _WalkingSteps:
             boost = 0.55 * max(0.0, 0.025 - self._clearance)
             return float(np.clip(boost - 0.75 * high, -0.022, 0.012))
         if self.carrying:
-            if self._other_clearance > 0.042:
-                return 0.0
-            return float(np.clip(0.7 * previous + 0.5 * (0.034 - self._clearance), -0.012, 0.027))
+            # The first two turning steps can barely clear. Do not
+            # compound that error into a hop when the next pair swings.
+            boost = 0.36 * max(0.0, 0.026 - self._clearance)
+            high = max(0.0, self._clearance - 0.035, self._other_clearance - 0.040)
+            limit = 0.0 if self._other_clearance > 0.042 else 0.011
+            return float(np.clip(0.44 * previous + boost - 0.62 * high, -0.011, limit))
         # The unloaded tracker responds more strongly to lateral shifts.
         limit = 0.0 if self._other_clearance > 0.050 else 0.006
         return float(np.clip(0.6 * previous + 0.24 * (0.027 - self._clearance), -0.008, limit))
