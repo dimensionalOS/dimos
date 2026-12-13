@@ -96,6 +96,7 @@ def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
     if policy.startswith("holosoma_"):
         assert ports[(control.name, "g1_odom")] == "odom"
     assert estimator.kwargs["sensor_frame_id"] == "lio_imu"
+    assert estimator.kwargs["lidar_meas_cov"] == 100.0
     assert lidar.kwargs["rate_hz"] == estimator.kwargs["scan_rate"] == 20
     assert adapter.kwargs["sensor_frame"] == "main/lio_imu"
     assert adapter.kwargs["world_frame"] == "main/odom"
@@ -124,6 +125,8 @@ def test_pointlio_control_consumes_estimate_while_recording_truth_separately(
     )
     control = next(a for a in bp.active_blueprints if a.name == "main/ControlCoordinator")
     ports = bp.remapping_map
+    estimator = next(a for a in bp.active_blueprints if a.module is PointLio)
+    assert estimator.kwargs["lidar_meas_cov"] == 100.0
     assert ports[(control.name, "g1_odom")] == "main/estimated_odom"
     assert ports[("main/g1lio", "initial_world_odometry")] == "odom"
     assert ports[("main/g1sonicrecorder", "estimated_odom")] == "main/estimated_odom"

@@ -462,6 +462,11 @@ def _robot(
                 # mapping preset; qualify accuracy and delivery age together.
                 filter_size_surf=0.1,
                 filter_size_map=0.2,
+                # Simulated Livox points all share one time. For such dense
+                # updates pointlio-core 22a5403 multiplies the information
+                # matrix by this value (sparse updates use it as variance).
+                # Calibrated by replay on indoor sim scans only.
+                lidar_meas_cov=100.0,
             ),
             G1Lio.blueprint(
                 mount_source="simulated_usd",
