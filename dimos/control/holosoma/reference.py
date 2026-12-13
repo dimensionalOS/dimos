@@ -334,7 +334,7 @@ class _Stride:
     ankle_x: float = -0.023
 
     @classmethod
-    def select(cls, command: FloatArray, carrying: bool) -> "_Stride":
+    def select(cls, command: FloatArray, carrying: bool, *, stagger: float) -> "_Stride":
         forward, side, turn = command
         if carrying:
             # Keep the hands steady during weight transfer. A loaded
@@ -352,11 +352,12 @@ class _Stride:
                     wrist_share=0.58,
                 )
             if forward < -0.10:
-                # Back out on flat feet. Allow time to load the stance
-                # leg before lifting, even after a staggered reach.
+                # Back out on flat feet. If the left foot already trails,
+                # transfer farther over the right before lifting it.
+                shift = float(np.clip(-0.28 * stagger, -0.006, 0.013))
                 return cls(
                     seconds=0.54,
-                    sway=0.054,
+                    sway=0.060 + shift,
                     lift=0.112,
                     half_width=0.110,
                     ankle_x=-0.010,
@@ -466,7 +467,7 @@ class _WalkingSteps:
         pos, quat = keypoint_arrays(stance.positions, stance.orientations, (6,), "walking stance")
         pelvis = Rotation.from_quat(quat[0], scalar_first=True)
         stagger = float(pelvis.inv().apply(pos[3] - pos[2])[0])
-        self.stride = _Stride.select(command, carrying)
+        self.stride = _Stride.select(command, carrying, stagger=stagger)
         # Keep the feedback mode fixed for a sequence, even if a small
         # steering correction takes the stick across the trigger speed.
         pivot = np.linalg.norm(command[:2]) < 0.06
@@ -498,11 +499,12 @@ class _WalkingSteps:
     def _correct_sway(self, previous: float) -> float:
         """Bound the next transfer to keep the opposite sole loaded."""
         if self._loaded_reverse:
-            # A high step on either side can turn the next backing step
-            # into a hop. Trim both transfers, without accumulating a bias.
-            high = max(0.0, max(self._clearance, self._other_clearance) - 0.035)
-            boost = min(0.004, 0.5 * max(0.0, 0.020 - self._clearance))
-            return max(-0.012, boost - 0.88 * high)
+            # A one-handed load can leave one foot dragging and the
+            # other clearing easily. Aim each sole at 25–30 mm. Couple
+            # the corrections only when the opposite step goes very high.
+            high = max(0.0, max(self._clearance, self._other_clearance - 0.026) - 0.030)
+            boost = 0.55 * max(0.0, 0.025 - self._clearance)
+            return float(np.clip(boost - 0.75 * high, -0.022, 0.012))
         if self.carrying:
             if self._other_clearance > 0.042:
                 return 0.0

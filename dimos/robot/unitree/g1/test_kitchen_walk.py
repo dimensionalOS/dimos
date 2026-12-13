@@ -25,7 +25,7 @@ from dimos.control.holosoma.reference import GlobalReference
 from dimos.orchestration.action_routine import Routine
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
-from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
+from dimos.robot.unitree.g1.kitchen_workspace import AISLE_TURN_Y, Station, TaskFrame
 from dimos.robot.unitree.g1.test_tin_actions import QUAT, _hold, _neutral, _start, ready, tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import far_tote, scene
 from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT, Tin
@@ -381,6 +381,18 @@ def test_verify_the_expected_hand_lane_before_crossing_and_during_travel(
         kitchen.tins.walk_command(
             0.56, GlobalReference(_neutral(), EDGE.root, QUAT), EDGE.root, QUAT
         )
+
+
+@pytest.mark.parametrize(("gap", "speed"), [(0.18, 0.14), (0.072, 0.10), (0.02, 0.05), (0, 0)])
+def test_loaded_aisle_walk_brakes_into_turn(gap: float, speed: float) -> None:
+    walk = AisleWalk(COUNTER_STANCE, 0.5)
+    position = EDGE.root.copy()
+    position[1] = AISLE_TURN_Y - gap
+    reference = GlobalReference(_neutral(), position, QUAT)
+    velocity = walk.advance(0.54, reference, ready().fresh(0.54), position, QUAT)
+    assert velocity is not None
+    np.testing.assert_allclose(velocity, [-speed, 0, 0], atol=1e-8)
+    assert walk.phase is (WalkPhase.STOP if gap == 0 else WalkPhase.BACK)
 
 
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])

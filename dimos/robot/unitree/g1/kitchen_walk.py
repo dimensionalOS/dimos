@@ -117,7 +117,12 @@ class AisleWalk:
         speed, rate = (0.14, 0.20) if self.goal.counter else (0.20, 0.25)
         elapsed = now - self.since
         if self.phase is WalkPhase.BACK:
-            if sign * (AISLE_TURN_Y - p[1]) > speed * 0.01:
+            remaining = sign * (AISLE_TURN_Y - p[1])
+            if remaining > speed * 0.01:
+                if self.goal.counter:
+                    # Ease out over the last loaded backstep. Leave enough
+                    # speed to cross the stop band between samples.
+                    speed = min(speed, max(0.050, remaining / 0.72))
                 return np.array([-speed, 0.0, 0.0])
             self.phase = WalkPhase.STOP
         elif self.phase is WalkPhase.STOP:

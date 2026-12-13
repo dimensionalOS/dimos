@@ -751,9 +751,11 @@ def test_loaded_release_stops_travel_without_jumping_the_torso(reference: Global
     np.testing.assert_allclose(current, neutral.positions[0, [1, 4, 5]])
 
 
-@pytest.mark.parametrize("stagger", [0.015, -0.025, -0.075])
+@pytest.mark.parametrize(
+    ("stagger", "transfer"), [(0.075, 0.054), (0.015, 0.056), (-0.025, 0.067), (-0.075, 0.073)]
+)
 def test_loaded_reverse_keeps_the_first_transfer_bounded_with_staggered_feet(
-    reference: GlobalReference, stagger: float
+    reference: GlobalReference, stagger: float, transfer: float
 ) -> None:
     stance = _stance(reference)
     facing = Rotation.from_quat(stance.orientations[0], scalar_first=True)
@@ -779,15 +781,17 @@ def test_loaded_reverse_keeps_the_first_transfer_bounded_with_staggered_feet(
         if first is None and np.max(height) > 0.05:
             first = int(height.argmax())
     assert first == 1
-    assert min(shifts) == pytest.approx(-0.054, abs=0.001)
-    assert max(shifts) == pytest.approx(0.054, abs=0.001)
+    assert min(shifts) == pytest.approx(-transfer, abs=0.001)
+    assert max(shifts) == pytest.approx(transfer, abs=0.001)
     assert last is not None
     # Toe and heel stay level at the end of the swing.
     ankle = Rotation.from_quat(last.orientations[0, 2:4], scalar_first=True)
     np.testing.assert_allclose(ankle.apply([0, 0, 1]), [[0, 0, 1]] * 2, atol=1e-10)
 
 
-@pytest.mark.parametrize(("left_clearance", "expected"), [(0.025, 0.058), (0.055, 0.042)])
+@pytest.mark.parametrize(
+    ("left_clearance", "expected"), [(0.025, 0.072), (0.070, 0.063), (0.105, 0.038)]
+)
 def test_loaded_reverse_backs_off_if_the_other_sole_is_already_high(
     reference: GlobalReference, left_clearance: float, expected: float
 ) -> None:
@@ -798,8 +802,8 @@ def test_loaded_reverse_backs_off_if_the_other_sole_is_already_high(
         issued = reference.drive(command, 0.02, [0, 1, 8], stance=stance, carrying=True)
         if issued.mode != "five_point":
             continue
-        # The right foot drags in both runs. Pushing harder when the
-        # opposite foot already clears 55 mm can unload both soles.
+        # The right foot drags in each run. Once the opposite step
+        # is high enough to threaten support, brake both transfers.
         stance.positions[2:4, 2] = [0.035, 0.035 + left_clearance]
         stance.orientations[2:4] = [1.0, 0, 0, 0]
         shift = issued.positions[0, 1] - reference.window(command, [0]).positions[0, 1]
