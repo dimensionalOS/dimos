@@ -28,6 +28,7 @@ from dimos.experimental.scene_cooking.landmarks import (
     Review,
     Vec3,
     measure,
+    review_regions,
     triangulate,
 )
 
@@ -125,3 +126,48 @@ def test_mislabeled_landmark_identifies_the_view_to_recheck() -> None:
 def test_two_disconnected_halves_do_not_form_a_reviewable_task() -> None:
     with pytest.raises(ValueError, match="8 of 16"):
         cameras().model_copy(update={"total_views": 16}).check()
+
+
+def test_checked_ruler_cannot_pull_the_fit_towards_itself(tmp_path: Path, survey: Review) -> None:
+    length = MetricLength(start="one", end="three", length_m=1.48, source="second measurement")
+    path = tmp_path / "review.json"
+    path.write_text(survey.model_copy(update={"checks": (length,)}).model_dump_json())
+    survey_result = measure(tmp_path)
+    assert survey_result.metres_per_unit == pytest.approx(2)
+    assert survey_result.check_errors_m == pytest.approx((0.020,))
+    wrong = length.model_copy(update={"length_m": 1.40})
+    path.write_text(survey.model_copy(update={"checks": (wrong,)}).model_dump_json())
+    with pytest.raises(ValueError, match=r"one to three differs by \+100.0 mm"):
+        measure(tmp_path)
+
+
+def test_same_ruler_in_reverse_cannot_be_a_check(survey: Review) -> None:
+    opposite = survey.references[0].model_copy(update={"start": "two", "end": "one"})
+    with pytest.raises(ValueError, match="different pair"):
+        Review.model_validate({**survey.model_dump(), "checks": [opposite]})
+
+
+def test_review_regions_exclude_anchors_and_do_not_establish_a_survey() -> None:
+    model = cameras()
+    truth = project(model, (0.13, 0.21, 3.2))
+    anchors = {name: truth[name] for name in ("0", "7")}
+    regions = review_regions(model, anchors)
+    assert set(regions) == set(truth) - anchors.keys()
+    for name, center in regions.items():
+        assert all(coordinate % 10 == 0 for coordinate in center)
+        assert np.max(np.abs(np.asarray(center) - truth[name])) <= 5
+    with pytest.raises(ValueError, match="three registered"):
+        triangulate(model, anchors)
+    with pytest.raises(ValueError, match="two distinct"):
+        review_regions(model, {"0": truth["0"]})
+    with pytest.raises(ValueError, match="parallax"):
+        review_regions(model, {name: truth[name] for name in ("0", "1")})
+
+
+def test_projected_patches_skip_cameras_facing_the_wrong_way() -> None:
+    model = cameras()
+    marks = project(model, (0, 0, 3))
+    model.views["4"] = model.views["4"].model_copy(
+        update={"camera_from_world": ((-1, 0, 0), (0, 1, 0), (0, 0, -1))}
+    )
+    assert "4" not in review_regions(model, {i: marks[i] for i in ("0", "7")})

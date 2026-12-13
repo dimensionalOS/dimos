@@ -25,10 +25,16 @@ from typing import Literal
 import av
 import cv2
 import numpy as np
+from numpy.typing import NDArray
 import pycolmap as pc
 from pydantic import BaseModel, ConfigDict, Field
 
-from dimos.experimental.scene_cooking.landmarks import CameraView, Reconstruction
+from dimos.experimental.scene_cooking.landmarks import (
+    CameraView,
+    Pixel,
+    Reconstruction,
+    review_regions,
+)
 
 
 class VideoFrame(BaseModel):
@@ -210,3 +216,82 @@ def reconstruct(folder: Path, *, threads: int = 4) -> Reconstruction:
     (folder / "cameras.json").write_text(solution.model_dump_json(indent=2))
     solution.check()
     return solution
+
+
+def _label(tile: NDArray[np.uint8], text: str, origin: tuple[int, int], size: float = 0.36) -> None:
+    cv2.putText(tile, text, origin, cv2.FONT_HERSHEY_SIMPLEX, size, (205, 228, 237), 1, cv2.LINE_AA)
+
+
+def _patch(frame: cv2.typing.MatLike, center: tuple[int, int]) -> NDArray[np.uint8]:
+    """Enlarge a local image crop with absolute pixel rulers in the margins."""
+    x, y = center
+    radius, zoom = 25, 6
+    top, left = 26, 38
+    size = (2 * radius + 1) * zoom
+    bottom, right = top + size, left + size
+    yy, xx = np.mgrid[y - radius : y + radius + 1, x - radius : x + radius + 1]
+    crop = cv2.remap(frame, xx.astype(np.float32), yy.astype(np.float32), cv2.INTER_NEAREST)
+    tile = np.full((342, 350, 3), (36, 30, 26), dtype=np.uint8)
+    tile[top:bottom, left:right] = cv2.resize(crop, (size, size), interpolation=cv2.INTER_NEAREST)
+    for shift in range(-24, 25, 2):
+        # COLMAP indexes pixel boundaries at integers and centres at half integers.
+        offset = zoom * (radius + shift)
+        horizontal, vertical = left + offset, top + offset
+        length = 5 if shift % 10 == 0 else 2
+        tile[top - length : top, horizontal] = 215
+        tile[bottom : bottom + length, horizontal] = 215
+        tile[vertical, left - length : left] = 215
+        tile[vertical, right : right + length] = 215
+        if shift % 10 == 0:
+            _label(tile, str(x + shift), (horizontal - 13, 16))
+            _label(tile, str(y + shift), (1, vertical + 4))
+    return tile
+
+
+def review_sheet(
+    folder: Path, anchors: dict[str, dict[str, Pixel]], images: list[str]
+) -> NDArray[np.uint8]:
+    """Show image evidence for independent annotation. No predicted observations are exported."""
+    model = Reconstruction.model_validate_json((folder / "cameras.json").read_bytes())
+    model.check()
+    raw = (folder / "clip.json").read_bytes()
+    if model.clip_sha256 != hashlib.sha256(raw).hexdigest():
+        raise ValueError("Camera solution belongs to a different selection of frames")
+    clip = Clip.model_validate_json(raw)
+    if not anchors or not images or len(set(images)) != len(images):
+        raise ValueError("Request landmarks and distinct images for review")
+    indexed = {f.image: f for f in clip.frames}
+    requested = set(images).union(*anchors.values())
+    if (
+        model.video_sha256 != clip.sha256
+        or len(indexed) != len(clip.frames)
+        or requested - (indexed.keys() & model.views.keys())
+    ):
+        raise ValueError("Review needs registered images from the same clip")
+    regions = {name: review_regions(model, pixels) for name, pixels in anchors.items()}
+    for image in requested - set(images):
+        if sha256(folder / "images" / image) != indexed[image].sha256:
+            raise ValueError(f"{image} bytes have changed since extraction")
+    columns = []
+    for image in images:
+        raw = (folder / "images" / image).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != indexed[image].sha256:
+            raise ValueError(f"{image} bytes have changed since extraction")
+        array = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        camera = model.views[image]
+        if array is None or array.shape[:2] != (camera.height, camera.width):
+            raise ValueError(f"Image resolution changed for {image}")
+        rows = []
+        for name, locations in regions.items():
+            caption = np.full((30, 350, 3), (29, 23, 19), dtype=np.uint8)
+            _label(caption, f"{name}   /   frame {indexed[image].frame_index}", (12, 21), 0.54)
+            rows.append(caption)
+            if image in locations:
+                rows.append(_patch(array, locations[image]))
+            else:
+                blank = np.full((342, 350, 3), (36, 30, 26), dtype=np.uint8)
+                reason = "Anchor" if image in anchors[name] else "Outside image"
+                _label(blank, reason, (92, 170), 0.63)
+                rows.append(blank)
+        columns.append(np.vstack(rows))
+    return np.hstack(columns)

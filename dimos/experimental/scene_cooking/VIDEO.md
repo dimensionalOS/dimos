@@ -12,7 +12,10 @@ aisle and floor contacts. See the same features from both sides. A pan
 from one spot gives poor depth. Avoid zoom, lens switches and digital
 stabilization that changes the field of view. Leave a ruler or tape along a
 long edge and include its ends. A known tabletop width can work too.
-A second independent dimension is useful for checking the scale.
+A second independent dimension lets you check the scale. Measure it
+separately. A long rigid edge is preferable to a short or flexible handle.
+Include the floor beside at least two legs. Aim to see a single corner of
+each foot from multiple viewpoints. The nearest point moves as you walk.
 
 ## Recover camera views
 
@@ -44,6 +47,29 @@ and [Schönberger and Frahm](https://www.cv-foundation.org/openaccess/content_cv
 Use pixel coordinates (column, row) from the extracted JPEGs. Give each
 distinctive physical corner one label across at least three registered
 views. Favor five or more well-separated angles. Skip occluded corners.
+When clicking in a JPEG, the top left pixel centre is at (0.5, 0.5) in
+[COLMAP coordinates](https://colmap.github.io/database.html#keypoints-and-descriptors).
+
+To inspect a candidate feature in additional views, mark two well-spaced
+views first. Replace the image names and pixels here with actual selections.
+
+```python
+import cv2
+from dimos.experimental.scene_cooking.video import review_sheet
+
+anchors = {
+    "rule_start": {"frame_00000003.jpg": (451, 320), "frame_00000103.jpg": (430, 335)},
+    "rule_end": {"frame_00000003.jpg": (725, 322), "frame_00000103.jpg": (601, 263)},
+}
+patches = review_sheet(folder, anchors, ["frame_00000047.jpg", "frame_00000084.jpg"])
+cv2.imwrite(str(folder / "check.png"), patches)
+```
+
+The margins show the original image coordinates. Small ticks are two pixels
+apart. The grid centres are rounded to multiples of ten. Inspect the feature
+and enter a new observation manually. A crop can show a different object,
+an occlusion or a blur. The two anchor clicks alone never qualify a point.
+
 Put the reviewed correspondences and reference lengths in `review.json`
 alongside `cameras.json`. Illustrative data follows.
 
@@ -66,6 +92,14 @@ from dimos.experimental.scene_cooking.landmarks import measure
 survey = measure(folder)
 (folder / "survey.json").write_text(survey.model_dump_json(indent=2))
 ```
+
+When you have another measurement, add a `checks` array to `review.json`
+using the same fields as `references`. Use a different pair of observed
+landmarks. Prefer endpoints independent of the scale reference. The
+solver uses only `references` to fit scale. A check differing by more
+than 3% stops the fit. `survey.check_errors_m` gives the reconstructed
+distance minus the measured length in order. An empty list means scale
+has no external check. An erroneous scale can still pass a single-ruler fit.
 
 The first checks require a connected reconstruction covering at least
 three quarters of the selected frames with sufficient structure. Each

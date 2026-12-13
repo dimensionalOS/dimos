@@ -89,6 +89,17 @@ class Review(BaseModel):
     camera_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     observations: dict[Name, dict[str, Pixel]] = Field(min_length=2)
     references: tuple[MetricLength, ...] = Field(min_length=1)
+    checks: tuple[MetricLength, ...] = ()
+
+    @model_validator(mode="after")
+    def unique_lengths(self) -> Self:
+        segments: set[frozenset[str]] = set()
+        for length in (*self.references, *self.checks):
+            pair = frozenset((length.start, length.end))
+            if len(pair) != 2 or pair in segments:
+                raise ValueError("Each measurement must cover a different pair of landmarks")
+            segments.add(pair)
+        return self
 
 
 @dataclass(frozen=True)
@@ -116,6 +127,7 @@ class MetricSurvey(BaseModel):
     video_sha256: str
     metres_per_unit: float = Field(gt=0)
     reference_errors_m: tuple[float, ...]
+    check_errors_m: tuple[float, ...] = ()
     scale_sensitivity: float = Field(ge=0)
     landmarks: dict[str, Landmark]
 
@@ -131,10 +143,30 @@ def _intersect(centres: Point, rays: Point) -> Point:
     )
 
 
-def triangulate(solution: Reconstruction, pixels: dict[str, Pixel]) -> Triangulation:
-    """Intersect bearings, refine in the distorted images, check each held-out view."""
-    if len(pixels) < 3:
-        raise ValueError("Mark the same feature in at least three registered views")
+@dataclass(frozen=True)
+class _Fit:
+    position: Point
+    max_reprojection_px: float
+    max_parallax_deg: float
+    centres: Point
+    rays: Point
+
+
+def _project(views: list[CameraView], xyz: Point) -> Point:
+    """Distorted SIMPLE_RADIAL projection, with NaN rows behind the optical plane."""
+    rotations = np.array([view.camera_from_world for view in views])
+    centres = np.array([view.center for view in views])
+    optical = np.einsum("ijk,ik->ij", rotations, xyz - centres)
+    depth = optical[:, 2:]
+    normalized = optical[:, :2] / np.where(depth > 0, depth, np.nan)
+    f, cx, cy, k = np.array([view.intrinsics for view in views]).T
+    gain = f * (1 + k * np.sum(normalized**2, axis=1))
+    return np.asarray(np.column_stack((cx, cy)) + normalized * gain[:, None], dtype=np.float64)
+
+
+def _fit(solution: Reconstruction, pixels: dict[str, Pixel]) -> _Fit:
+    if len(pixels) < 2:
+        raise ValueError("Locate the feature in two distinct views first")
     if missing := pixels.keys() - solution.views.keys():
         raise ValueError(f"Unregistered views {sorted(missing)}")
     views = [solution.views[name] for name in pixels]
@@ -160,35 +192,59 @@ def triangulate(solution: Reconstruction, pixels: dict[str, Pixel]) -> Triangula
         )
 
     def errors(x: Point) -> Point:
-        optical = np.einsum("ijk,ik->ij", rotations, x - positions)
-        normalized = optical[:, :2] / optical[:, 2:]
-        gain = focal * (1 + radial * np.sum(normalized**2, axis=1))
-        return np.asarray((center + normalized * gain[:, None] - samples).ravel(), dtype=np.float64)
+        return (_project(views, x) - samples).ravel()
 
-    estimate = least_squares(errors, _intersect(positions, rays), loss="soft_l1")
-    if not estimate.success or np.any(
-        np.sum((estimate.x - positions) * rotations[:, 2], axis=1) <= 0
-    ):
+    start = _intersect(positions, rays)
+    if not np.all(np.isfinite(errors(start))):
         raise ValueError("Landmark does not project in front of every camera")
-    residuals = np.linalg.norm(errors(estimate.x).reshape(-1, 2), axis=1)
+    estimate = least_squares(errors, start, loss="soft_l1")
+    if not estimate.success or not np.all(np.isfinite(estimate.fun)):
+        raise ValueError("Unable to fit the selected bearings")
+    residuals = np.linalg.norm(estimate.fun.reshape(-1, 2), axis=1)
     idx = int(np.argmax(residuals))
     if residuals[idx] > 4:
         raise ValueError(
             f"Recheck {list(pixels)[idx]} ({residuals[idx]:.1f} px reprojection error)"
         )
+    return _Fit(estimate.x, float(residuals[idx]), parallax, positions, rays)
+
+
+def review_regions(
+    solution: Reconstruction, anchors: dict[str, Pixel]
+) -> dict[str, tuple[int, int]]:
+    """Approximate crop centres in unused views. Never count them as measured pixels."""
+    fit = _fit(solution, anchors)
+    views = list(solution.views.values())
+    regions = {}
+    for (name, view), (x, y) in zip(
+        solution.views.items(), _project(views, fit.position), strict=True
+    ):
+        if name not in anchors and 0 <= x < view.width and 0 <= y < view.height:
+            # Show only a patch on an absolute grid. A prediction should not
+            # influence which pixel in that patch a reviewer calls the corner.
+            regions[name] = (10 * round(float(x) / 10), 10 * round(float(y) / 10))
+    return regions
+
+
+def triangulate(solution: Reconstruction, pixels: dict[str, Pixel]) -> Triangulation:
+    """Intersect bearings, refine in the distorted images, check each held-out view."""
+    if len(pixels) < 3:
+        raise ValueError("Mark the same feature in at least three registered views")
+    fitted = _fit(solution, pixels)
+    positions, rays = fitted.centres, fitted.rays
     # This sensitivity measures agreement of the selected views. It cannot
     # reveal a wrong length reference, a warped map or a moving object.
     estimates = np.array(
         [
             _intersect(np.delete(positions, i, axis=0), np.delete(rays, i, axis=0))
-            for i in range(len(views))
+            for i in range(len(pixels))
         ]
     )
     return Triangulation(
-        position=estimate.x,
-        max_reprojection_px=float(residuals[idx]),
-        max_parallax_deg=parallax,
-        leave_one_out=float(np.max(np.linalg.norm(estimates - estimate.x, axis=1))),
+        position=fitted.position,
+        max_reprojection_px=fitted.max_reprojection_px,
+        max_parallax_deg=fitted.max_parallax_deg,
+        leave_one_out=float(np.max(np.linalg.norm(estimates - fitted.position, axis=1))),
     )
 
 
@@ -207,28 +263,40 @@ def measure(folder: Path) -> MetricSurvey:
             points[name] = triangulate(model, pixels)
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from exc
-    distances = []
-    spread = []
-    for ref in review.references:
+
+    def baseline(ref: MetricLength) -> tuple[float, float]:
         if ref.start not in points or ref.end not in points:
             raise ValueError(f"Missing scale endpoints {ref.start}, {ref.end}")
         left, right = points[ref.start], points[ref.end]
         length = float(np.linalg.norm(left.position - right.position))
         if length <= 0 or (left.leave_one_out + right.leave_one_out) / length > 0.08:
             raise ValueError("Scale baseline is too short or landmarks are inconsistent")
-        distances.append(length)
-        spread.append((left.leave_one_out + right.leave_one_out) / length)
+        return length, (left.leave_one_out + right.leave_one_out) / length
+
+    distances, spread = zip(*(baseline(ref) for ref in review.references), strict=True)
     known = np.array([ref.length_m for ref in review.references])
     scale = float(np.median(known / distances))
     error = np.asarray(distances) * scale - known
     if np.any(np.abs(error) / known > 0.03):
         raise ValueError("Scale references disagree by more than 3 percent")
+    # These comparisons cannot improve the fit, even when the error is small.
+    checks = []
+    for check in review.checks:
+        distance, _ = baseline(check)
+        delta = distance * scale - check.length_m
+        if abs(delta) > 0.03 * check.length_m:
+            raise ValueError(
+                f"Check {check.start} to {check.end} differs by {1000 * delta:+.1f} mm"
+                " (over 3 percent). Recheck the images and lengths"
+            )
+        checks.append(delta)
     return MetricSurvey(
         video_sha256=model.video_sha256,
         camera_sha256=review.camera_sha256,
         review_sha256=hashlib.sha256(evidence).hexdigest(),
         metres_per_unit=scale,
         reference_errors_m=tuple(error.tolist()),
+        check_errors_m=tuple(checks),
         scale_sensitivity=max(spread),
         landmarks={
             name: Landmark(

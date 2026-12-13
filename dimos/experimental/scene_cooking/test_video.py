@@ -16,12 +16,21 @@
 
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
 av = pytest.importorskip("av")
 pytest.importorskip("pycolmap")
-from dimos.experimental.scene_cooking.video import extract_views, reconstruct, sha256
+from dimos.experimental.scene_cooking.test_landmarks import cameras, project
+from dimos.experimental.scene_cooking.video import (
+    Clip,
+    VideoFrame,
+    extract_views,
+    reconstruct,
+    review_sheet,
+    sha256,
+)
 
 
 def test_keep_best_frames_at_source_times_and_reject_mutated_views(tmp_path: Path) -> None:
@@ -47,3 +56,47 @@ def test_keep_best_frames_at_source_times_and_reject_mutated_views(tmp_path: Pat
     first.write_bytes(b"changed")
     with pytest.raises(ValueError, match="bytes have changed"):
         reconstruct(folder)
+
+
+@pytest.mark.parametrize("changed", ["anchor", "review", "clip"])
+def test_review_shows_real_pixels_and_checks_source_identity(tmp_path: Path, changed: str) -> None:
+    folder = tmp_path / "images"
+    folder.mkdir()
+    model = cameras()
+    images = {f"frame_{i:08d}.jpg": view for i, view in enumerate(model.views.values())}
+    frames = []
+    for i, name in enumerate(images):
+        path = folder / name
+        assert cv2.imwrite(str(path), np.full((480, 640, 3), i * 20, np.uint8))
+        frames.append(
+            VideoFrame(
+                image=name, sha256=sha256(path), frame_index=i, timestamp_s=i * 0.25, sharpness=0
+            )
+        )
+    clip = Clip(
+        sha256=model.video_sha256,
+        frames=tuple(frames),
+        width=640,
+        height=480,
+        rotation_deg=0,
+        requested_hz=4,
+    )
+    raw = clip.model_dump_json().encode()
+    manifest = tmp_path / "clip.json"
+    manifest.write_bytes(raw)
+    model = model.model_copy(update={"views": images, "clip_sha256": sha256(manifest)})
+    (tmp_path / "cameras.json").write_text(model.model_dump_json())
+    truth = project(model, (0.1, 0, 3))
+    anchors = {"corner": {frames[i].image: truth[frames[i].image] for i in (0, -1)}}
+    selected = [frames[i].image for i in (0, 2, 4)]
+    result = review_sheet(tmp_path, anchors, selected)
+    anchor, second, fourth = np.hsplit(result, 3)
+    assert np.all(second[100:120, 100:120] == 40)
+    assert np.all(fourth[100:120, 100:120] == 80)
+    assert not np.all(anchor[100:120, 100:120] == 0)
+    if changed == "clip":
+        manifest.write_bytes(raw + b" ")
+    else:
+        (folder / frames[-1 if changed == "anchor" else 4].image).write_bytes(b"altered")
+    with pytest.raises(ValueError, match="different selection|bytes have changed"):
+        review_sheet(tmp_path, anchors, selected)
