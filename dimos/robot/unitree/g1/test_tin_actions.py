@@ -22,7 +22,8 @@ from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
-from dimos.robot.unitree.g1.tin_actions import AWAY, EDGE, LEFT, RIGHT, Tin, TinActions
+from dimos.robot.unitree.g1.tin_actions import TinActions
+from dimos.robot.unitree.g1.tin_program import AWAY, EDGE, LEFT, RIGHT, Tin
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,

@@ -59,7 +59,7 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ReferenceUpdate
 from dimos.robot.unitree.g1.test_tin_actions import tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
-from dimos.robot.unitree.g1.tin_actions import EDGE, LEFT, RIGHT
+from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteFeedback, ToteProgram
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator

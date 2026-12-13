@@ -20,7 +20,8 @@ import uuid
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE
 from dimos.robot.unitree.g1.manipulation import PoseProgram
-from dimos.robot.unitree.g1.tin_actions import RIGHT, TINS, TinActions
+from dimos.robot.unitree.g1.tin_actions import TinActions
+from dimos.robot.unitree.g1.tin_program import RIGHT, TINS
 from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, KitchenObject
 from dimos.spec.actions import Action
