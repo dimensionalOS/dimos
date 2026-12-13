@@ -6,6 +6,10 @@ Object state, opposing contact and stance come from the simulator during
 execution. The trial asks the G1 to lift the tote, move it 145 mm left
 and put it down. Walking to a counter is a [separate check](/docs/benchmarks/robot-loop-20261213/context-actions.md).
 
+See [operator choice](/docs/benchmarks/robot-loop-20261213/operator-choice.md)
+for the later comparison that starts from a point selected in Spatial
+Desktop and uses two independent sets of fresh starting states.
+
 ## Inspect the geometry
 
 Follow the [capture and landmark guide](/dimos/experimental/scene_cooking/VIDEO.md)

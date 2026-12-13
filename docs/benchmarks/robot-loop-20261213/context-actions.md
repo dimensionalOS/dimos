@@ -100,6 +100,10 @@ dimos --transport zenoh --viewer none --dtop run unitree-g1-sonic-wbc \
   '--kitchenliving.tote-scale=[0.75,0.6666666666666666,0.75]'
 ```
 
+For a staged data directory include the Mid-360 pattern at
+`go2_sim/mid360_pattern.npz` alongside the robot and room assets.
+Without it the lidar scan task fails even if the cameras work.
+
 Open Spatial Desktop. The task view follows the robot. Map returns to the
 existing layers. Use Control to arm the simulator. The deck shows a current
 choice, availability, measured forces, progress and cancellation. Use
@@ -233,6 +237,11 @@ The tin plan comes from the installed code. The zip selects the tote
 program. No waypoint was sent directly to the running task.
 
 ## Inspect the saved episode
+
+[Review a sequence and recover its evaluation conditions](/docs/benchmarks/robot-loop-20261213/operator-choice.md)
+describes the Record panel, the receipt reader and the comparison using
+the chosen spot. The lower-level inspection below also works on early
+episodes without routine IDs.
 
 Change `--choice recording=off` to `--choice recording=on`. Press R
 before driving and again after the last result appears. Stop the
