@@ -152,8 +152,8 @@ class GlobalReference:
         self._issued: SparseReference | None = None
         self._steady_command: FloatArray | None = None
         self._velocity = np.zeros(3)
-        self._swing = np.zeros(3)
-        self._swing_age = math.inf
+        self._settling = np.zeros((3, 3))
+        self._settling_age = math.inf
         self._idle = _WalkingSteps.REST
         self._steady_time = 0.0
 
@@ -230,9 +230,9 @@ class GlobalReference:
             or not _WalkingSteps.steady(self._steady_command, command, carrying)
             or (self._steps is not None and self._steps.carrying != carrying)
         ):
-            if self._steps is not None and not carrying:
-                self._swing = self._steps.swing
-                self._swing_age = 0.0
+            if self._steps is not None and self._steps.carrying == carrying:
+                self._settling = self._steps.offset
+                self._settling_age = 0.0
             self._steps = None
             self._issued = None
             self._steady_command = command.copy() if command.any() else None
@@ -246,17 +246,21 @@ class GlobalReference:
             if ready and np.max(np.abs(heels)) <= 0.005:
                 self._steps = _WalkingSteps(stance, command, dt, carrying=carrying)
         else:
+            if carrying and abs(command[2]) > 0.15:
+                self._steps.observe_swing(stance)
             self._issued = self._steps.window(self, sparse, command, dt, offsets)
             return self._issued
 
-        # Drop ankle tracking immediately. Relax only the free arm swing
-        # without modifying the anchor or the operator's wrist calibration.
-        self._swing_age += dt
-        if not carrying and self._swing_age < 0.21:
-            t = self._swing_age + np.asarray(offsets) / CONTROL_RATE
-            swing = (1 - minimum_jerk(t / 0.21))[:, None] * self._swing
-            sparse.positions[:, 4] -= swing
-            sparse.positions[:, 5] += swing
+        # Drop ankle targets and travel immediately. Relax the last arm
+        # swing or loaded weight shift without changing wrist calibration.
+        # Removing the entire offset on release can tip a held object.
+        self._settling_age += dt
+        duration = 0.26 if carrying else 0.21
+        if self._settling_age < duration:
+            t = self._settling_age + np.asarray(offsets) / CONTROL_RATE
+            decay = (1 - minimum_jerk(t / duration))[:, None, None]
+            sparse.positions[:, [1, 4, 5]] += decay * self._settling[None]
+            self._issued = sparse
         return sparse
 
     def describe(self, actual: KeypointPoses, frame_id: str | None) -> dict[str, Any]:
@@ -303,9 +307,10 @@ class _Stride:
     prepare: float = 0.07
     rise: float = 0.010
     wrist_share: float = 1.0
+    ankle_x: float = -0.023
 
     @classmethod
-    def select(cls, command: FloatArray, carrying: bool) -> "_Stride":
+    def select(cls, command: FloatArray, carrying: bool, stagger: float) -> "_Stride":
         forward, side, turn = command
         if carrying:
             # Keep the hands steady during weight transfer. A loaded
@@ -323,13 +328,16 @@ class _Stride:
                     wrist_share=0.42,
                 )
             if forward < -0.10:
+                # Back out with a flat foot under the loaded torso. The
+                # opening swing needs more weight transfer if the left
+                # ankle is already behind the right at the end of a reach.
                 return cls(
-                    seconds=0.54,
-                    sway=0.056,
+                    seconds=0.56,
+                    sway=0.061 + min(0.011, 0.20 * max(0.0, -stagger)),
                     lift=0.112,
                     half_width=0.100,
-                    lead=0.0,
-                    rollover=0.24,
+                    ankle_x=0.007,
+                    lead=0.10,
                     prepare=0.06,
                     rise=0.007,
                     wrist_share=0.50,
@@ -399,21 +407,57 @@ class _WalkingSteps:
         self, stance: KeypointPoses, command: FloatArray, dt: float, *, carrying: bool
     ) -> None:
         self.carrying = carrying
-        self.stride = _Stride.select(command, carrying)
         pos, quat = keypoint_arrays(stance.positions, stance.orientations, (6,), "walking stance")
+        pelvis = Rotation.from_quat(quat[0], scalar_first=True)
+        stagger = float(pelvis.inv().apply(pos[3] - pos[2])[0])
+        self.stride = _Stride.select(command, carrying, stagger)
         self.positions = pos[2:4].copy()
         self.orientations = quat[2:4].copy()
         self.elapsed = dt
         self.first = int(command[1] > 0 or (command[1] == 0 and command[2] > 0))
-        if not carrying and abs(command[0]) > abs(command[1]) + 0.015:
+        if carrying and command[0] < -0.10:
+            self.first = 1
+        elif not carrying and abs(command[0]) > abs(command[1]) + 0.015:
             # Keep the leading foot loaded after a reversal. Ignore the
             # small natural stagger when starting with level feet.
-            pelvis = Rotation.from_quat(quat[0], scalar_first=True)
-            stagger = pelvis.inv().apply(pos[3] - pos[2])[0]
             self.first = int(stagger * np.sign(command[0]) < -0.024)
         self.next_step = 0
         self.preview: list[_Footstep] = []
-        self.swing = np.zeros(3)
+        self.offset = np.zeros((3, 3))
+        self._observed = -1
+        self._clearance = 0.0
+        self._other_clearance = 0.0
+        self._extra_sway = np.zeros(2)
+
+    def observe_swing(self, stance: KeypointPoses) -> None:
+        """Learn the weight transfer needed to clear each sole during a loaded turn."""
+        index = math.floor((self.elapsed - self.stride.prepare) / self.stride.seconds)
+        if index < 0:
+            return
+        if index != self._observed:
+            # Let the first pair settle. A new gain applies to that foot's
+            # next swing, still beyond the tracker's 160 ms preview.
+            if self._observed >= 2:
+                side = (self.first + self._observed) % 2
+                error = 0.027 - self._clearance
+                # If the other leg is already swinging high, more sway can
+                # unload both feet. Return this side to nominal transfer.
+                self._extra_sway[side] = (
+                    0.0
+                    if self._other_clearance > 0.042
+                    else np.clip(0.7 * self._extra_sway[side] + 0.8 * error, 0, 0.020)
+                )
+            self._other_clearance = self._clearance
+            self._observed = index
+            self._clearance = 0.0
+        # The G1 ankle can rise 30 mm with both toes still dragging.
+        # Project the four 5 mm sole spheres onto the flat floor using FK.
+        body = 2 + (self.first + index) % 2
+        up = Rotation.from_quat(stance.orientations[body], scalar_first=True).as_matrix()[2]
+        heel = -0.05 * up[0] - 0.025 * abs(up[1])
+        toe = 0.12 * up[0] - 0.030 * abs(up[1])
+        low = stance.positions[body, 2] - 0.030 * up[2] - 0.005 + min(heel, toe)
+        self._clearance = max(self._clearance, float(low))
 
     def window(
         self,
@@ -452,7 +496,7 @@ class _WalkingSteps:
                 # torso, which may be offset from that new pivot.
                 centre[:2] += orientation.apply(anchor.local_positions[1])[:2]
             target = centre + Rotation.from_euler("z", yaw).apply(
-                [-0.023, side * stride.half_width, 0.0]
+                [stride.ankle_x, side * stride.half_width, 0.0]
             )
             target[2] = self.ANKLE_HEIGHT
             toe = Rotation.from_euler("z", yaw + side * 0.06).as_quat(scalar_first=True)
@@ -487,6 +531,11 @@ class _WalkingSteps:
             * np.sin(np.pi * (cycle + stride.lead))
             * minimum_jerk(times / 0.12)
         )
+        if self.carrying and abs(command[2]) > 0.15:
+            # Positive sway unloads the right foot. Vary only the amplitude,
+            # preserving the zero crossings and the current support timing.
+            extra = np.where(weight >= 0, self._extra_sway[0], self._extra_sway[1])
+            weight += extra * weight / stride.sway
         weight += command[1] * 0.08 * minimum_jerk(times / 0.30)
         matrix = anchor.rotation.as_matrix()
         heading = math.atan2(matrix[1, 0], matrix[0, 0]) + command[2] * (times - self.elapsed)
@@ -504,7 +553,11 @@ class _WalkingSteps:
             )
             pos[:, 4] -= swing
             pos[:, 5] += swing
-            self.swing = swing[0].copy()
+            self.offset[1] = -swing[0]
+            self.offset[2] = swing[0]
+        else:
+            self.offset[0] = shift[0]
+            self.offset[1:] = stride.wrist_share * shift[0]
         pos[:, 4:6] += shift[:, None] * stride.wrist_share
         return SparseReference("five_point", pos, quat)
 
