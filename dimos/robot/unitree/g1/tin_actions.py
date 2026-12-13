@@ -133,14 +133,20 @@ def _obstacle(m: Measurement, point: FloatArray) -> str | None:
 
 
 def _landing(
-    m: Measurement, tin: Tin, sideways: bool = False
+    m: Measurement, tin: Tin, sideways: bool = False, preview: FloatArray | None = None
 ) -> tuple[str, str, FloatArray, str | None]:
     x, y, _ = m.observation.object_position
     surface = COUNTER if y > 1.4 else TABLE
     # Name the actual patch. A delayed click cannot mean a new destination.
     z = surface.height + (DIAMETER if sideways else HEIGHT) / 2
     dx, dy = tin.landing_offset(z)
-    ix, iy = round((x + dx) * 50), round((y + dy) * 50)
+    # Pelvis sway can cross a 20 mm grid boundary between preview and
+    # confirmation. Keep that exact world point inside a 16 mm radius,
+    # within the placement tolerance. Recheck support and clutter below.
+    centre = np.asarray([x + dx, y + dy, z])
+    if preview is not None and np.linalg.norm(centre - preview) <= 0.016:
+        centre = preview
+    ix, iy = round(centre[0] * 50), round(centre[1] * 50)
     point = np.array([ix / 50, iy / 50, z])
     key = f"{tin.name}/here/{ix}/{iy}"
     reason = None
@@ -208,6 +214,7 @@ class TinActions:
         self.commanded_finger_m: float | None = None
         self.measured_finger_m: float | None = None
         self._selection: dict[str, TinGrasp] = {}
+        self._preview: FloatArray | None = None
 
     def _evidence(
         self,
@@ -230,6 +237,7 @@ class TinActions:
             pickup=self.current if acquiring or not previous else previous.pickup,
             acquired_at=obs.time if acquiring or not previous else previous.acquired_at,
             observed_at=obs.time,
+            observed_action_id=self.current.id,
             state=state,
             gripper="left" if tin.hand == 0 else "right",
             method=self.transfer.grasp.method,
@@ -714,7 +722,9 @@ class TinActions:
             if grasp and grasp.tin.name == tin.name and self.state == tin.held:
                 tin = grasp.tin
             if grasp and grasp.place_here and tin is grasp.tin and self.state == tin.held:
-                key, name, goal, blocked = _landing(obj, tin, grasp.grasp.sideways)
+                key, name, goal, blocked = _landing(obj, tin, grasp.grasp.sideways, self._preview)
+                if not running and not reason and not blocked:
+                    self._preview = goal
                 if running and self.current and grasp.destination is not None:
                     key, goal = self.current.action.target, grasp.destination
                 offer(
@@ -863,6 +873,7 @@ class TinActions:
                     self.latest[self.transfer.tin.name],
                     self.transfer.tin,
                     self.transfer.grasp.sideways,
+                    self._preview,
                 )
                 if blocked or action.target != key:
                     raise ValueError(blocked or "The tin moved away from the selected spot")
@@ -939,6 +950,7 @@ class TinActions:
         if action.verb != "place":
             self.initial = self.latest.copy()
             self._separated_since = None
+            self._preview = None
             self.touched = False
             self.problem = None
             if isinstance(execution.program, TinTransfer):

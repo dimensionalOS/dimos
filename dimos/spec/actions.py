@@ -95,6 +95,9 @@ class Possession(BaseModel):
     pickup: ActionResult
     acquired_at: float
     observed_at: float
+    # Identifies the action that owned this measurement, including a
+    # placement that failed after its prerequisite pickup succeeded.
+    observed_action_id: Identifier | None = None
     state: Literal["held", "unconfirmed", "lost", "released"]
     gripper: Identifier
     method: str

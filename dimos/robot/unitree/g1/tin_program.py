@@ -575,19 +575,30 @@ class TinTransfer(PoseProgram):
         # millimetres. Never open on elapsed time or commanded height.
         self._adjustments += 1
         shift = np.zeros(3)
-        if obs.clearance > 0.008:
-            shift[:2] = -np.clip(
+        high = self.destination[2] > COUNTER.height
+        high_right = (
+            high and self.tin.hand == RIGHT.hand and self.carried and not self.grasp.sideways
+        )
+        # The right wrist pitches at shoulder height. Dampen lateral
+        # corrections while levelling, then descend vertically for the last
+        # 35 mm. Sweeping sideways at contact can rock the rim.
+        tilt = 0.0
+        if obs.clearance > (0.035 if high_right else 0.008):
+            shift[:2] = -(0.6 if high_right else 1.0) * np.clip(
                 delta[:2] + self.tin.landing_offset(self.destination[2]), -0.014, 0.014
             )
             assert obs.object_orientation is not None
             up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
-            tilt = np.clip(self._level_error(up) * 0.8, -0.065, 0.065)
-            self._level = Rotation.from_rotvec(tilt) * self._level
-        if (
-            self.tin.hand == LEFT.hand
-            and self.destination[2] > COUNTER.height
-            and obs.clearance < 0.048
-        ):
+            error = self._level_error(up)
+            tilt = float(np.linalg.norm(error))
+            adjustment = np.clip(error * (0.95 if high_right else 0.8), -0.065, 0.065)
+            self._level = Rotation.from_rotvec(adjustment) * self._level
+        if high_right:
+            step = 0.026 if tilt < 0.04 else 0.015
+            if obs.clearance <= 0.035:
+                step = 0.007
+            shift[2] = -min(step, max(0.0015, obs.clearance * 0.48 + 0.0007))
+        elif self.tin.hand == LEFT.hand and high and obs.clearance < 0.048:
             shift[2] = -max(0.0015, obs.clearance * 0.56 + 0.0007)
         else:
             shift[2] = -min(0.033, max(0.002, obs.clearance * 1.18 + 0.0015))

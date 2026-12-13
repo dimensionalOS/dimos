@@ -1606,3 +1606,73 @@ def test_open_jaws_reserve_fingertip_margin_before_carrying(event: str) -> None:
     close = program.step(now, wrists, settled=True, observation=sample)
     assert close and close.walk is trim.walk and program.phase == "close"
     np.testing.assert_allclose(close.target.positions, trim.target.positions)
+
+
+def test_place_keeps_confirmed_patch_across_sway_but_rejects_a_new_location() -> None:
+    area = ready()
+    _, program = _hold(area, RIGHT)
+    program.carried = True
+    root = np.array([-1.24, 1.95, 0.78])
+
+    def sample(t: float, x: float) -> None:
+        held = tin_sample(RIGHT, 100 + t, hand="right", pinch=True, support=0)
+        snapshot = held.snapshot.model_copy(update={"pose": (x, 2.353, 1.104, 0, 0, 0, 1)})
+        area.observe(held.model_copy(update={"snapshot": snapshot}), t, 100 + t)
+        area.observe(tin_sample(LEFT, 100 + t), t, 100 + t)
+
+    # Live run 5b8d jittered across -1.150 while the operator pressed X.
+    sample(0.54, -1.154)
+    first = area.context(0.54, root, QUAT, None)
+    (place,) = [offer for offer in first.offers if not offer.reason]
+    assert place.position == pytest.approx((-1.16, 2.36, 0.9685))
+    action = Action(verb="place", target=place.target)
+    sample(0.56, -1.1497)
+    assert (
+        area.context(0.56, root, QUAT, None).resolve(action, first.revision).position
+        == place.position
+    )
+    sample(0.58, -1.112)
+    with pytest.raises(ValueError, match="moved"):
+        area.prepare(action, _neutral(), _neutral(), 0.58, 0.25, 1)
+    assert program.waiting and program.destination is None
+    with pytest.raises(ValueError, match="unavailable"):
+        area.context(0.58, root, QUAT, None).resolve(action, first.revision)
+
+
+@pytest.mark.parametrize(
+    ("gap", "tilt", "dz"), [(0.10, 1, 0.026), (0.10, 5, 0.015), (0.02, 2, 0.007)]
+)
+def test_loaded_counter_descent_limits_pitch_and_final_contact_speed(
+    gap: float,
+    tilt: float,
+    dz: float,
+) -> None:
+    area = ready()
+    run, transfer = _hold(area, RIGHT)
+    assert run.observation
+    goal = np.asarray([-1.14, 2.36, 0.9685])
+    transfer.carried = True
+    transfer.land(_neutral(), _neutral(), goal)
+    request = area.start(Action(verb="place", target="tin_1/here/-57/118"), run)
+    _phase(transfer, "place")
+    sample = replace(
+        run.observation,
+        time=0.56,
+        object_position=tuple(goal + np.array([0.010, 0, gap])),
+        object_orientation=tuple(
+            Rotation.from_euler("x", tilt, degrees=True).as_quat(scalar_first=True)
+        ),
+        support_force=0,
+        clearance=gap,
+    )
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    correction = transfer.step(0.56, wrists, settled=True, observation=sample)
+    assert correction and correction.correction
+    dx = -0.006 if gap > 0.035 else 0
+    np.testing.assert_allclose(correction.target.positions[1], (dx, 0, -dz))
+    assert transfer.phase == "place" and transfer.openings[1] < 1
+    run.cancel("Tin tipped past 8°", 0.57)
+    area.refresh()
+    assert area.possession and area.possession.observed_action_id == request.id
+    assert area.possession.pickup.state == "succeeded" and area.possession.state == "unconfirmed"
