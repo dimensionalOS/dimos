@@ -268,18 +268,22 @@ class GlobalReference:
         else:
             if self._steps.adapt_sway:
                 self._steps.observe_swing(stance)
-            self._issued = self._steps.window(self, sparse, command, dt, offsets)
-            return self._issued
+            sparse = self._steps.window(self, sparse, command, dt, offsets)
 
         # Drop ankle targets and travel immediately. Relax the last arm
         # swing or loaded weight shift without changing wrist calibration.
         # Removing the entire offset on release can tip a held object.
         self._settling_age += dt
-        duration = 0.26 if carrying else 0.21
+        # Allow 0.15 s extra for a full 30 mm rise. Keep lowering even
+        # if the next stride starts before the upper body has settled.
+        duration = 0.26 if carrying else 0.21 + 5.0 * self._settling[0, 2]
         if self._settling_age < duration:
             t = self._settling_age + np.asarray(offsets) / CONTROL_RATE
             decay = (1 - minimum_jerk(t / duration))[:, None, None]
-            sparse.positions[:, [1, 4, 5]] += decay * self._settling[None]
+            remaining = decay * self._settling[None]
+            sparse.positions[:, [1, 4, 5]] += remaining
+            if self._steps is not None:
+                self._steps.offset += remaining[0]
         self._issued = sparse
         return sparse
 
@@ -410,7 +414,9 @@ class _Stride:
             )
         # Near a tick of command delay, a larger lateral shift can
         # unload both feet at full forward speed.
-        return cls(seconds=0.60, sway=0.038, lift=0.085, half_width=0.110)
+        return cls(
+            seconds=0.60, sway=0.038, lift=0.085, half_width=0.110, lead=0.03, ankle_x=-0.014
+        )
 
 
 class _WalkingSteps:
@@ -479,6 +485,8 @@ class _WalkingSteps:
             # the deadband so backing up unloads the left foot first.
             front_foot = int(stagger >= -0.024)
             self.first = front_foot if command[0] < 0 else 1 - front_foot
+        self._forward = not carrying and command[0] > max(0.06, abs(command[1]))
+        self._extension = 0.0
         self.next_step = 0
         self.preview: list[_Footstep] = []
         self.offset = np.zeros((3, 3))
@@ -625,23 +633,55 @@ class _WalkingSteps:
         shift = np.column_stack((-np.sin(heading) * weight, np.cos(heading) * weight, rise))
         pos[:, 1] += shift
         if not self.carrying:
-            # Contralateral arm swing. At right toe-off the right arm is
-            # forward. The wrists return to centre at mid-swing.
-            amplitude = (0.040 if command[0] > 0 else 0.018) * command[0] / 0.20
-            arm = amplitude * np.cos(np.pi * cycle) * (1 - 2 * self.first)
-            arm *= minimum_jerk(times / (0.66 * stride.seconds))
-            swing = np.column_stack(
-                (arm * np.cos(heading), arm * np.sin(heading), np.zeros_like(arm))
-            )
-            pos[:, 4] -= swing
-            pos[:, 5] += swing
-            self.offset[1] = -swing[0]
-            self.offset[2] = swing[0]
+            self._free_arms(pos, command, times, cycle, heading, dt)
         else:
             self.offset[0] = shift[0]
             self.offset[1:] = stride.wrist_share * shift[0]
         pos[:, 4:6] += shift[:, None] * stride.wrist_share
         return SparseReference("five_point", pos, quat)
+
+    def _free_arms(
+        self,
+        pos: FloatArray,
+        command: FloatArray,
+        times: FloatArray,
+        cycle: FloatArray,
+        heading: FloatArray,
+        dt: float,
+    ) -> None:
+        """Straighten after the first step, preserving the operator's resting targets."""
+        period = self.stride.seconds
+        forward, side = command[:2]
+        tall = np.zeros_like(times)
+        if self._forward:
+            # Come up gradually over one left/right cycle. Ease down
+            # again on a turn into a sidestep without resetting either foot.
+            goal = np.clip((forward - max(0.08, abs(side))) / 0.12, 0, 1)
+            elapsed = np.maximum(0.0, times - max(period, self.elapsed - dt))
+            change = goal - self._extension
+            progress = self._extension + np.clip(
+                change, -elapsed / (2 * period), elapsed / (2 * period)
+            )
+            self._extension = float(progress[0])
+            tall = minimum_jerk(progress)
+
+        # The right arm advances with the left foot. The G1's open
+        # fingers need more clearance as they pass behind the hip.
+        amplitude = (0.040 if forward > 0 else 0.018) + 0.025 * tall
+        arm = amplitude * (forward / 0.20) * np.cos(np.pi * cycle) * (1 - 2 * self.first)
+        arm *= minimum_jerk(times / (0.66 * period))
+        front, left = np.cos(heading), np.sin(heading)
+        rise = 0.030 * tall
+        pos[:, 1, 2] += rise
+        self.offset[0, 2] = rise[0]
+        for wrist, sign in ((4, 1), (5, -1)):
+            reach = -sign * arm - 0.015 * tall
+            width = sign * tall * (0.015 + 0.55 * np.maximum(0.0, sign * arm))
+            shift = np.column_stack(
+                (front * reach - left * width, left * reach + front * width, -0.015 * tall)
+            )
+            pos[:, wrist] += shift
+            self.offset[wrist - 3] = shift[0]
 
 
 class FivePointTrajectory:

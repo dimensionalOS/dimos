@@ -564,6 +564,81 @@ def test_small_stick_change_does_not_jump_the_wrist_across_the_preview(
     np.testing.assert_allclose(changed.positions[0, 4:6], step.positions[1, 4:6], atol=0.0001)
 
 
+def test_sustained_forward_walk_relaxes_the_arms_without_moving_their_calibration(
+    reference: GlobalReference,
+) -> None:
+    stance = _stance(reference)
+    rest = reference.local_positions.copy()
+    forward = np.array([0.2, 0.0, 0.0])
+    swing = []
+    for tick in range(160):
+        now = reference.drive(forward, 0.02, [0, 1, 8], stance=stance)
+        if tick < 100:
+            continue
+        pose = now.positions[0]
+        offset = reference.rotation.inv().apply(pose[4:6] - pose[1]) - (rest[4:6] - rest[1])
+        swing.append(offset[0, 0] - offset[1, 0])
+        assert pose[1, 2] >= reference.position[2] + rest[1, 2] + 0.029
+        # Both wrists drop relative to the torso. The trailing hand
+        # swings farther out so the open fingers can pass the thigh.
+        assert np.all(offset[:, 2] < -0.040)
+        if abs(swing[-1]) > 0.08:
+            behind = int(swing[-1] > 0)
+            assert abs(offset[behind, 1]) > abs(offset[1 - behind, 1]) + 0.020
+    assert min(swing) < -0.12 and max(swing) > 0.12
+
+    position = reference.position.copy()
+    for _ in range(20):
+        stopped = reference.drive(np.zeros(3), 0.02, [0], stance=stance)
+        np.testing.assert_array_equal(reference.position, position)
+    np.testing.assert_array_equal(reference.local_positions, rest)
+    np.testing.assert_allclose(stopped.positions, reference.window(np.zeros(3), [0]).positions)
+
+
+def test_turning_a_forward_stride_into_a_sidestep_eases_the_arms_back(
+    reference: GlobalReference,
+) -> None:
+    stance = _stance(reference)
+    previous = None
+    for theta in [0.0] * 100 + list(np.linspace(0, np.pi / 2, 20)) + [np.pi / 2] * 65:
+        command = 0.20 * np.array([np.cos(theta), np.sin(theta), 0])
+        now = reference.drive(command, 0.02, [0, 1, 8], stance=stance)
+        height = now.positions[0, 4, 2] - now.positions[0, 1, 2]
+        if previous is not None:
+            assert abs(height - previous) < 0.002
+        previous = height
+    assert now.mode == "five_point"
+    rest = reference.local_positions
+    assert height == pytest.approx(rest[4, 2] - rest[1, 2])
+
+
+def test_reversing_keeps_lowering_the_shoulders_through_the_first_backstep(
+    reference: GlobalReference,
+) -> None:
+    stance = _stance(reference)
+    forward = np.array([0.2, 0.0, 0.0])
+    for _ in range(150):
+        stance.positions[0] = reference.position
+        reference.drive(forward, 0.02, [0, 1, 8], stance=stance)
+
+    rest = reference.position[2] + reference.local_positions[1, 2]
+    # The new feet start before the old upper-body motion has finished.
+    # Check the queued shoulder height on both sides of that transition.
+    forecast = None
+    stepping = False
+    for _ in range(23):
+        stance.positions[0] = reference.position
+        back = reference.drive(-forward, 0.02, [0, 1, 8], stance=stance)
+        height = back.positions[0, 1, 2]
+        if forecast is not None:
+            assert abs(height - forecast) < 0.002
+        if not stepping and back.mode == "five_point":
+            assert height > rest + 0.004
+            stepping = True
+        forecast = back.positions[1, 1, 2]
+    assert stepping and height <= rest + 0.0101
+
+
 def test_free_wrists_counter_swing_then_settle_to_calibrated_pose(
     reference: GlobalReference,
 ) -> None:
