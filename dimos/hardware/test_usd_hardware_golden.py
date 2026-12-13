@@ -15,9 +15,11 @@
 """The stored USD hardware fixtures (which the Rust port is checked against) still match what Python writes for them today."""
 
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -39,28 +41,30 @@ def tree(root: Path) -> dict[str, bytes]:
     }
 
 
-def rounded(value: object) -> object:
-    """Floats to 9 decimals: a normalized quaternion's last bit differs across platforms, and the Rust check allows 1e-6."""
-    if isinstance(value, float):
-        return round(value, 9) + 0.0
-    if isinstance(value, list):
-        return [rounded(item) for item in value]
-    if isinstance(value, dict):
-        return {key: rounded(item) for key, item in value.items()}
-    return value
+def same_answers(fresh: Any, kept: Any) -> bool:
+    """Equal, but for the last digits of a float: those differ from one machine's math library to the next."""
+    if isinstance(fresh, dict) and isinstance(kept, dict):
+        return fresh.keys() == kept.keys() and all(
+            same_answers(fresh[key], kept[key]) for key in fresh
+        )
+    if isinstance(fresh, list) and isinstance(kept, list):
+        return len(fresh) == len(kept) and all(map(same_answers, fresh, kept))
+    if isinstance(fresh, float) and isinstance(kept, float):
+        return math.isclose(fresh, kept, rel_tol=1e-9, abs_tol=1e-9)
+    return bool(fresh == kept)
 
 
 def test_stored_usd_hardware_fixtures_match_a_fresh_dump(tmp_path: Path) -> None:
     try:
-        stored = get_data("dimos_module_usd_fixtures/usd_hardware")
+        stored = get_data("0ed7b0e1aa3a0d37f5f3379b3279dafc/dimos_module_usd_fixtures/usd_hardware")
     except RuntimeError as error:
-        pytest.skip(f"USD fixtures not available from Git LFS: {error}")
+        pytest.skip(f"USD fixtures not available from the data bucket: {error}")
     subprocess.run([sys.executable, str(DUMP), str(tmp_path)], check=True, capture_output=True)
     fresh, kept = tree(tmp_path), tree(stored)
     assert sorted(fresh) == sorted(kept)
     for name in fresh:
-        if name.endswith(".json"):
-            same = rounded(json.loads(fresh[name])) == rounded(json.loads(kept[name]))
+        if Path(name).name == "golden.json":
+            same = same_answers(json.loads(fresh[name]), json.loads(kept[name]))
         else:
             same = fresh[name] == kept[name]
         assert same, f"{name} drifted: rerun {DUMP.name}"

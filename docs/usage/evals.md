@@ -527,7 +527,7 @@ scene using plain robot commands and observations (see Raw robot topics). Run it
 with Pi and `--set no_dimos=true --set max_steps=120`.
 
 `dimos.evals.suites.robosuite` provides six manipulation cases using
-recorded body poses. See `data/robosuite/README.md` in the downloaded data
+recorded body poses. See `README.md` in the downloaded `robosuite` data
 package for tasks, scene setup and usage; use `--tags <scene>` to select a case.
 
 ### Hardware

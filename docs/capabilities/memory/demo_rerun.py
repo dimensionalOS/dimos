@@ -28,8 +28,12 @@ from dimos.utils.data import get_data
 
 T = TypeVar("T")
 
-store = SqliteStore(path=get_data("go2_bigoffice.db"), read_only=True)
-global_map = pickle.loads(get_data("unitree_go2_bigoffice_map.pickle").read_bytes())
+store = SqliteStore(
+    path=get_data("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db"), read_only=True
+)
+global_map = pickle.loads(
+    get_data("68adb344ae040c3f94d61dd058beb39c/unitree_go2_bigoffice_map.pickle").read_bytes()
+)
 costmap = simple_inflate(general_occupancy(global_map), 0.05)
 
 clip = CLIPModel()
