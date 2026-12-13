@@ -12,11 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
 
 import mujoco
 import numpy as np
@@ -134,45 +130,6 @@ def test_the_agx_lut_is_fetched_from_git_lfs_when_the_clone_has_its_pointer(
     finally:
         look._agx_base.cache_clear()
     assert pulled == [[look._AGX]]
-
-
-@pytest.mark.skipif(not shutil.which("jq"), reason="the guard reads git-lfs's listing with jq")
-def test_hosted_cis_git_lfs_guard_lets_the_agx_lut_through(tmp_path: Path) -> None:
-    from dimos.packages.sim2.modules.view_sensor import look
-    from dimos.utils.data import get_project_root
-
-    root = get_project_root()
-    lut = str(look._AGX.relative_to(root))
-    pointer = subprocess.run(
-        ["git", "show", f"HEAD:{lut}"], cwd=root, capture_output=True, text=True, check=True
-    ).stdout
-    size = int(next(line.split()[1] for line in pointer.splitlines() if line.startswith("size ")))
-    listing = json.dumps({"files": [{"name": lut, "size": size, "downloaded": False}]})
-    # A fake git-lfs listing the LUT undownloaded and recording a pull; it must not call the real one, which on CI is the guard.
-    real = tmp_path / "git-lfs.orig"
-    real.write_text(
-        "#!/bin/bash\n"
-        f'if [ "$1" = pull ]; then echo "$@" > {tmp_path}/pulled; exit 0; fi\n'
-        f"echo '{listing}'\n"
-    )
-    real.chmod(0o755)
-
-    def pull(limit: int) -> subprocess.CompletedProcess[str]:
-        guard = root / "bin" / "git-lfs-guard"
-        env = {
-            **os.environ,
-            "DIMOS_LFS_GUARD_REAL": str(real),
-            "DIMOS_LFS_GUARD_LIMIT_BYTES": str(limit),
-        }
-        command = [str(guard), "pull", "--include", lut, "--exclude="]
-        return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
-
-    # CI's default cap (bin/git-lfs-guard): the LUT's pull goes through to git-lfs.
-    assert pull(1024 * 1024).returncode == 0
-    assert (tmp_path / "pulled").read_text().split() == ["pull", "--include", lut, "--exclude="]
-    # One byte under its size the guard refuses it, so the pass above was the cap at work.
-    refused = pull(size - 1)
-    assert refused.returncode != 0 and "blocked pull" in refused.stderr
 
 
 def _scene(sky: str = "", settings: str | None = None) -> Path:

@@ -192,7 +192,7 @@ def _agx_base() -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.fl
     """Blender's "AgX Base sRGB" LUT (57^3, [r, g, b] -> Rec.1886 code value), its Linear Rec.709 -> E-Gamut matrix and lg2 range."""
     from dimos.utils.usd_utils.lfs import pull_lfs_files
 
-    # A clone that skips LFS smudging has the LUT as a pointer; 336 KiB is under hosted CI's 1 MiB pull cap.
+    # A clone that skips LFS smudging has the LUT as a pointer.
     pull_lfs_files([_AGX])
     stored = np.load(_AGX)
     return (
