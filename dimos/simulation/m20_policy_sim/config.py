@@ -23,14 +23,15 @@ from typing import Any
 
 import numpy as np
 
+from dimos.constants import DIMOS_PROJECT_ROOT
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:  # Python 3.10: pyproject's tomli
     import tomli as tomllib
 
 CONFIG_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "robot/deeprobotics/m20/controller/rust/m20_controller.toml"
+    DIMOS_PROJECT_ROOT / "dimos/robot/deeprobotics/m20/controller/rust/m20_controller.toml"
 )
 # where m20tool setup unpacks the policies on the robot; off it, extract_policies.py's default
 BOARD_POLICY_DIR = Path("/var/opt/robot/data/m20_policies")

@@ -21,7 +21,9 @@ import re
 import sys
 
 MANIFEST = Path(__file__).with_name("data.tsv")
-CODE = MANIFEST.resolve().parents[2] / "dimos"
+ROOT = MANIFEST.resolve().parents[2]
+# The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
+CODE = [ROOT / "dimos", *sorted(ROOT.glob("packages/*/python/dimos"))]
 
 
 def main() -> None:
@@ -32,7 +34,9 @@ def main() -> None:
         help="print the SHA-256 of each reviewed archive for packaging",
     )
     args = parser.parse_args()
-    code = "".join(path.read_text(encoding="utf-8") for path in CODE.rglob("*.py"))
+    code = "".join(
+        path.read_text(encoding="utf-8") for folder in CODE for path in folder.rglob("*.py")
+    )
     archives: dict[str, str] = {}
     with MANIFEST.open(newline="", encoding="utf-8") as stream:
         for row in csv.DictReader(stream, delimiter="\t"):
@@ -56,7 +60,7 @@ def main() -> None:
             # The image holds this version of the archive, so the code has to ask for it.
             # The first 32 digits are the hash in a reference, as in "<hash>/<name>".
             if sha256[:32] not in code:
-                raise ValueError(f"No Python file below {CODE} names {sha256[:32]}/{name}")
+                raise ValueError(f"No Python file of dimos names {sha256[:32]}/{name}")
             if args.build_inputs and (
                 row["reviewed_by"] == "pending" or "NOASSERTION" in row["licence"]
             ):
