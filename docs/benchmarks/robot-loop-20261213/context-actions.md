@@ -36,6 +36,48 @@ after contact loss check for support and use the offered recovery. If
 there is no supported recovery, reset the simulation. The stop interrupts
 motion and is separate from dropping the object.
 
+## Walk up to the tins
+
+The standard apartment includes two tins at the long edge of the
+table. Use the same command below. From the sand tote, back away,
+sidestep right along the near edge, walk forward beside the table
+until both tins are opposite you and turn left. Stop when the prompt
+offers to line up with the tins. The robot must be standing still.
+Press X to approach. The end of the approach is the start of the
+manipulation routine.
+
+1. Point at the green tin in Room and click to select. C toggles a close
+   view. Z changes the preview between sliding and picking that same tin.
+   X confirms. After a successful lift, choose the spot 8 cm farther out
+   or return to the starting spot. Press X to place.
+2. Repeat for the orange tin, then choose Back away. The free hand stays
+   open. The opposite tin must stay in place during each move.
+3. In Spatial Desktop `b00b3aa`, **Routines → Use last actions** opens an
+   editable list of successful choices from this operator. Inspect each
+   target, name the routine and use Save. The draft keeps at most 16
+   actions from the current provider. Losing observations, driving or
+   interrupting a step breaks the sequence. A stationary pause during a
+   manual grasp adds no delay to the saved steps.
+4. Saved routines are ordinary DimOS action sequences. Start from the
+   matching view and check the first action is available. The runtime
+   resolves each step again after its predecessor succeeds. Selecting
+   **Run** starts execution. Do not retry a rejected step until the
+   reason is understood.
+
+In trial 5646 (DimOS `7263c5b0b8`, Spatial Desktop `edfe598`), both
+tins were lifted and set down in one browser session. The left tin
+moved 91.6 mm along the table and the right moved 86.3 mm in the
+opposite direction. Final vertical support was 1.86 N each. The 143.9 s
+marked episode held 1,433 frames per camera, 6,780 object observations
+and 7,150 policy commands. Two of those topics had no live rate on
+Desktop. Inspect the database to check completeness.
+
+This trial used the green tin first. A separate control-loop replay
+starting with orange tilted past the 8° limit during a 5 s hold. The
+wrist remained nearly fixed as the cylinder rotated in the pinch.
+The simulator uses a rigid can, known poses and measured contacts.
+These observations do not establish grasp tolerance on a physical can.
+
 ## Run
 
 ```sh
