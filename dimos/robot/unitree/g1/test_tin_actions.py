@@ -24,6 +24,7 @@ from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
 from dimos.robot.unitree.g1.tin_program import AWAY, EDGE, LEFT, RIGHT, Tin, TinTransfer
+from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
 from dimos.sim2.contacts import ContactForce, ContactSnapshot
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,
@@ -664,3 +665,59 @@ def test_clear_open_finger_from_rim_before_withdrawing(event: str) -> None:
     else:
         with pytest.raises(ValueError, match="still touching" if event == "late" else "open hand"):
             area.fresh(1.06)
+
+
+@pytest.mark.parametrize("event", ["centred", "side", "deep", "low"])
+def test_finish_the_step_above_the_rim_or_stop(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, LEFT)
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    reading = area.latest[LEFT.name].observation
+    _phase(program, "raise")
+    reach = program.step(0.5, wrists, settled=True, observation=reading)
+    assert reach and program.phase == "reach" and isinstance(reach.walk, PickupSteps)
+    # Captured clear approach and the offset just before a rim strike.
+    error = {
+        "centred": (0.008, 0.009, 0.122),
+        "side": (0.043, -0.023, 0.120),
+        "deep": (0.004, -0.047, 0.115),
+        "low": (0.004, -0.002, 0.094),
+    }[event]
+    wrists.orientations[0] = [1, 0, 0, 0]
+    wrists.positions[0] = np.asarray(reading.object_position) + error - np.array([0.158, 0, 0])
+    now = program.reference_end + 0.44
+    reading = replace(reading, time=now)
+    if event != "centred":
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(now, wrists, settled=True, observation=reading)
+        assert program.phase == "reach" and program.openings == (1, 1)
+        return
+    lower = program.step(now, wrists, settled=True, observation=reading)
+    assert lower and isinstance(lower.walk, PlantedFeet)
+    np.testing.assert_allclose(lower.walk.targets, reach.walk.stance(reach.target).targets)
+
+
+def test_landing_with_light_support_preserves_the_pinch_and_feet() -> None:
+    area = ready()
+    _, program = _hold(area, LEFT)
+    program.choose("tin_2_out")
+    _phase(program, "place")
+    assert program.destination is not None
+    reading = ObjectObservation(
+        1, tuple(program.destination), (14, 0), 0.25, 0.0006, robot_force=28
+    )
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    start = program.stages[program.index].target.positions.copy()
+    update = program.step(1, wrists, settled=True, observation=reading)
+    assert update and update.correction and isinstance(update.walk, PlantedFeet)
+    assert update.target.positions[0, 2] == pytest.approx(start[0, 2] - 0.003)
+    assert program.phase == "place" and program.openings[0] < 1
+    # Support must persist after the adjustment.
+    for i in range(60):
+        t = 1.02 + i * 0.02
+        program.step(
+            t, wrists, settled=True, observation=replace(reading, time=t, support_force=1.3)
+        )
+    assert program.openings == (1, 1) and program.phase == "release"

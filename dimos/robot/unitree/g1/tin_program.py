@@ -29,6 +29,7 @@ from dimos.robot.unitree.g1.manipulation import (
     PoseStage,
     ReferenceUpdate,
 )
+from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
 
 EDGE = Station(np.array([-1.30, 0.714, 0.77]), -np.pi / 2)
 AWAY = Station(EDGE.root + np.array([0.0, 0.32, 0.0]), EDGE.heading)
@@ -139,17 +140,16 @@ class Tin:
         # These are measured reference offsets for the asymmetric tracker
         # response of each arm. The physical alignment is checked below.
         wrist = Rotation.from_euler("ZY", [-90, 54], degrees=True)
-        offset = (0.0, 0.009, 0.072) if hand else (-0.017, -0.040, 0.015)
+        offset = (0.016, -0.016, 0.050) if hand else (-0.019, -0.031, 0.015)
         poses[hand] = np.asarray(position) + offset - wrist.apply(PINCH)
         quats[hand] = wrist.as_quat(scalar_first=True)
         poses[other, 1] -= 0.10
-        poses[2, 1] -= 0.19
+        poses[2, 1] -= 0.19 if hand else 0.162
         quats[2] = Rotation.from_euler("ZY", [-90, 10], degrees=True).as_quat(scalar_first=True)
-        poses[hand, 2] += 0.119
+        above = np.array([0.005, 0.005, 0.124] if hand else [-0.026, -0.001, 0.119])
+        poses[hand] += above
         add("reach", 4.0, True)
-        poses[hand, 2] -= 0.119
-        if not hand:
-            poses[hand, 0] += 0.011
+        poses[hand] -= above
         add("lower", 2.4, True)
         add("close", 1.8, False)
         # Counter pitch of the left hand under load. Rotate about the
@@ -223,6 +223,10 @@ class TinTransfer(PoseProgram):
         self._lowering = 0.0
         self._centered = False
         self._last_capture: float | None = None
+        # A late step during descent can move the wrist by more than
+        # the finger clearance. Finish the step above the rim and retain it.
+        self._approach = PickupSteps(heel_offset=0.048, height=0.104)
+        self._stance = self._approach.stance(next(s.target for s in stages if s.name == "reach"))
 
     @property
     def opening(self) -> float:
@@ -249,17 +253,28 @@ class TinTransfer(PoseProgram):
         rotation = Rotation.from_quat(wrists.orientations[hand], scalar_first=True)
         pad = wrists.positions[hand] + rotation.apply(PINCH)
         x, y, z = pad - self.pickup
-        if not 0.090 <= z <= 0.16 or abs(x) > 0.055 or abs(y) > 0.050:
-            raise ValueError("Wrist outside the measured pinch approach. Line up again")
-        # A long left reach can put the palm too far across the rim.
-        # Correct only before entry. Carry the offset through the grasp.
-        if not hand and y < -0.018:
-            self._bias[:] = (0.002, min(0.037, -0.9 * (y + 0.008)), 0.010)
-        if hand and y < -0.020:
-            self._bias[1] = min(0.026, -(y + 0.011) * 0.8)
-        error = (-0.013 if hand else 0.028) - x
-        if abs(error) > 0.005:
-            self._bias[0] += np.clip(error * (0.70 if hand else 0.25), -0.015, 0.015)
+        # After a previous pickup the feet can finish closer to the table.
+        # The left pad then lands short and to the right of the rim. Trim
+        # the approach before entry, bounded by the open finger margin.
+        if self.tin.hand == 0 and -0.029 <= x < -0.010 and 0.010 < y <= 0.028:
+            self._bias[:2] = (min(0.012, 0.32 * (0.007 - x)), max(-0.012, -0.75 * (y - 0.009)))
+        elif abs(x) > 0.018:
+            raise ValueError(
+                f"Wrist outside the entry band by the rim ({x * 1000:.0f} mm sideways)"
+            )
+        if abs(y) > 0.028 or not 0.098 <= z <= 0.16:
+            raise ValueError(
+                f"Wrist outside the entry band by the rim ({y * 1000:.0f} mm depth, {z * 1000:.0f} mm high)"
+            )
+
+    def _update(self, now: float, duration: float, *, correction: bool = False) -> ReferenceUpdate:
+        walk: PlantedFeet | PickupSteps | None = None
+        if self.phase == "reach":
+            walk = self._approach
+        elif self.phase not in ("raise", "return", "align"):
+            walk = self._stance
+        self.reference_end = now + duration
+        return ReferenceUpdate(self._target(), duration, correction=correction, walk=walk)
 
     def _target(self) -> KeypointPoses:
         base = self.stages[self.index].target
@@ -277,8 +292,10 @@ class TinTransfer(PoseProgram):
                 pos[hand, 0] += shift
                 pos[[1 - hand, 2], 0] += shift * 0.38
             if self.phase != "move":
-                depth = (0.006 if outward else 0.004) if hand else (0.0 if outward else 0.001)
-                pos[hand, 2] -= depth + self._lowering
+                # The left wrist relaxes onto the rim when opening at
+                # home. Approach that support from 8 mm above instead.
+                height = (0.005 if outward else 0.003) if hand else (0.0 if outward else 0.008)
+                pos[hand, 2] += height - self._lowering
         return KeypointPoses(pos, base.orientations)
 
     def _monitor(self, now: float, reading: ObjectObservation) -> None:
@@ -359,12 +376,23 @@ class TinTransfer(PoseProgram):
             # track substantially lower after a deep approach.
             assert self.destination is not None
             if self.tin.hand == LEFT.hand and self.destination[0] != self.pickup[0]:
-                self._lowering = -float(np.clip(0.078 - observation.clearance, 0, 0.024))
+                self._lowering = 0.005 - float(np.clip(0.078 - observation.clearance, 0, 0.024))
         elif self.phase == "place":
             assert self.destination is not None
             delta = np.asarray(observation.object_position) - self.destination
             if np.linalg.norm(delta[:2]) > PLACEMENT_TOLERANCE:
                 raise ValueError("Tin missed the selected spot. Holding the grasp")
+            if (
+                self.tin.hand == 0
+                and 0.1 < observation.support_force < 0.8
+                and abs(observation.clearance) <= 0.003
+                and self._lowering < 0.007
+            ):
+                # A tilted rim may just graze the surface while the fingers
+                # still carry most of the weight. Ease the load onto the table.
+                self._lowering = min(0.008, self._lowering + 0.003)
+                self._support_since = None
+                return self._update(now, 0.65, correction=True)
             if self._support_since is None or observation.time - self._support_since < 0.12:
                 # Close a residual gap progressively while maintaining the
                 # pinch. Never open in the air or extend the reach endlessly.
@@ -379,8 +407,7 @@ class TinTransfer(PoseProgram):
                     self._lowering = min(
                         0.009, self._lowering + min(0.006, observation.clearance + 0.0015)
                     )
-                    self.reference_end = now + 0.8
-                    return ReferenceUpdate(self._target(), 0.8, correction=True)
+                    return self._update(now, 0.8, correction=True)
                 if now > self.reference_end + 1.5:
                     raise ValueError("No sustained table support. Holding the grasp")
                 return None
@@ -407,14 +434,11 @@ class TinTransfer(PoseProgram):
                     raise ValueError("Open fingers still touching the tin")
                 self._bias[:2] += axis[:2] * np.clip(offset, -0.012, 0.012)
                 self._centered = True
-                self.reference_end = now + 0.8
-                return ReferenceUpdate(self._target(), 0.8, correction=True)
+                return self._update(now, 0.8, correction=True)
         self.index += 1
         if self.done:
             return None
-        duration = self.stages[self.index].duration
-        self.reference_end = now + duration
-        return ReferenceUpdate(self._target(), duration)
+        return self._update(now, self.stages[self.index].duration)
 
 
 class _Slide(PoseProgram):
