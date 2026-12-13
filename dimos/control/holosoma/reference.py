@@ -483,11 +483,11 @@ class _WalkingSteps:
         # Keep the feedback mode fixed for a sequence, even if a small
         # steering correction takes the stick across the trigger speed.
         pivot = np.linalg.norm(command[:2]) < 0.06
-        backing_across = command[0] < 0 and abs(command[1]) > 0.06
+        backing_across = not carrying and command[0] < 0 and abs(command[1]) > 0.06
         self._loaded_reverse = carrying and command[0] < -0.10
         self._loaded_pivot = carrying and pivot
-        across = abs(command[1]) > max(abs(command[0]), 0.10)
-        self.adapt_sway = pivot or self._loaded_reverse or (across if carrying else backing_across)
+        self._sidestep = abs(command[1]) > max(abs(command[0]), 0.10 if carrying else 0.06)
+        self.adapt_sway = pivot or self._loaded_reverse or self._sidestep or backing_across
         self.positions = pos[2:4].copy()
         self.orientations = quat[2:4].copy()
         self.elapsed = dt
@@ -612,12 +612,20 @@ class _WalkingSteps:
                 # reverse and in a pivot, keep the stance under the loaded
                 # torso, which may be offset from that new pivot.
                 centre[:2] += orientation.apply(anchor.local_positions[1])[:2]
+            width, lift = stride.half_width, stride.lift
+            if self._sidestep and not self.carrying and side * command[1] > 0:
+                # The leading foot clears easily. Land it farther out and
+                # lower so there is room to stop on that foot if the stick
+                # is released at weight transfer. Fade toward a diagonal.
+                fraction = float(np.clip((abs(command[1]) - abs(command[0])) / 0.12, 0.0, 1.0))
+                width += 0.020 * fraction
+                lift -= 0.030 * fraction
             target = centre + Rotation.from_euler("z", yaw).apply(
-                [stride.ankle_x, side * stride.half_width, 0.0]
+                [stride.ankle_x, side * width, 0.0]
             )
             target[2] = self.ANKLE_HEIGHT
             toe = Rotation.from_euler("z", yaw + side * 0.06).as_quat(scalar_first=True)
-            self.preview.append(_Footstep(begin, foot, target, toe, stride.lift * intensity))
+            self.preview.append(_Footstep(begin, foot, target, toe, lift * intensity))
             self.next_step += 1
 
         pos, quat = sparse.positions.copy(), sparse.orientations.copy()

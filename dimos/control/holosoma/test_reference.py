@@ -695,6 +695,46 @@ def test_loaded_pivot_brings_a_trailing_foot_through_before_turning_across_it(
     np.testing.assert_array_equal(step.positions[0, planted], stance.positions[planted])
 
 
+@pytest.mark.parametrize("side", [-0.20, 0.20])
+def test_sidestep_shortens_the_leading_swing_and_responds_to_high_steps(
+    reference: GlobalReference, side: float
+) -> None:
+    stance = _stance(reference)
+    velocity = np.array([0.0, side, 0.0])
+    leading, trailing = (3, 2) if side > 0 else (2, 3)
+    heights = []
+    widths = []
+    sway = []
+    previous = None
+    for _ in range(225):
+        step = reference.drive(velocity, 0.02, range(9), stance=stance)
+        if step.mode != "five_point":
+            continue
+        if previous is not None:
+            np.testing.assert_allclose(step.positions[:-1], previous.positions[1:], atol=1e-10)
+        previous = step
+        heights.append(step.positions[0, [leading, trailing], 2])
+        feet = step.positions[0, leading] - step.positions[0, trailing]
+        widths.append(np.sign(side) * reference.rotation.inv().apply(feet)[1])
+        neutral = reference.window(velocity, [0])
+        shift = step.positions[0, 1] - neutral.positions[0, 1]
+        sway.append(reference.rotation.inv().apply(shift)[1])
+        # Start with two settled cycles and then exaggerate only the leading swing.
+        stance.positions[leading, 2] = 0.062 if len(sway) < 112 else 0.095
+        stance.positions[trailing, 2] = 0.062
+        stance.orientations[2:4] = [1.0, 0, 0, 0]
+
+    lead, trail = np.max(heights, axis=0)
+    assert 0.095 < lead < trail - 0.02
+    # 14 cm to the leading ankle, 12 cm to the trailing one, plus one step of travel.
+    assert max(widths[56:]) == pytest.approx(0.14 + 0.12 + 0.56 * 0.15, abs=0.001)
+    # Excess clearance reduces transfer on the next swing of that foot.
+    toward_support = -np.sign(side) * np.asarray(sway)
+    settled = toward_support[56:112]
+    assert toward_support[-56:].max() < settled.max() - 0.004
+    assert toward_support[-56:].min() == pytest.approx(settled.min(), abs=0.001)
+
+
 @pytest.mark.parametrize("side", [-0.13, 0.14])
 def test_loaded_sidestep_transfers_before_lift_and_keeps_the_load_level(
     reference: GlobalReference, side: float
