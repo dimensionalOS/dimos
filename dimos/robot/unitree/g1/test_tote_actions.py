@@ -1009,6 +1009,45 @@ def test_manual_tote_place_keeps_one_marker_across_the_old_two_centimetre_bounda
     assert run.program.waiting
 
 
+@pytest.mark.parametrize(
+    ("point", "heading", "expected_xy"),
+    [
+        ((-0.92, 2.55, 1.0005), -85, (-0.0099, -0.0297)),
+        ((-0.92, 2.55, 1.0005), -45, (0.0, 0.0)),
+        ((-0.92, 2.55, 1.0725), -90, (0.0, 0.0)),
+        ((-0.47, 0.08, 0.808), -90, (0.0, 0.0)),
+    ],
+)
+def test_manual_tote_place_predicts_only_the_calibrated_counter_drop(
+    point: tuple[float, float, float], heading: int, expected_xy: tuple[float, float]
+) -> None:
+    kitchen, run = lifted_tote()
+    assert kitchen.begin_walk()
+    pose = standing()
+    measured = scene(100.28, height=point[2], grip=15, support=0)
+    orientation = Rotation.from_euler("z", heading, degrees=True).as_quat()
+    snapshot = measured.snapshot.model_copy(update={"pose": (*point, *orientation)})
+    kitchen.observe(
+        measured.model_copy(update={"snapshot": snapshot}), 1.28, 100.28, pose.positions[0]
+    )
+    menu = kitchen.context(1.28, pose.positions[0], pose.orientations[0], None)
+    (landing,) = menu.offers
+    assert landing.position and not landing.reason
+    kitchen.start(landing, run, previous=pose)
+    hold, hover, place, *_ = run.program.stages
+    assert hover.name == "preplace"
+    for stage in (hover, place):
+        # Both wrists move together. The reviewed point and the torso
+        # stay put, including for a rotated approach or the other surface.
+        shift = stage.target.positions - hold.target.positions
+        np.testing.assert_allclose(shift[:2, :2], [expected_xy] * 2, atol=1e-8)
+        np.testing.assert_array_equal(shift[2], np.zeros(3))
+        assert stage.object_goal is not None
+        np.testing.assert_allclose(stage.object_goal.positions[0, :2], point[:2])
+    np.testing.assert_allclose(kitchen.totes.destination, landing.position)
+    assert not run.program.opening
+
+
 def test_walk_invalidates_the_table_plan_and_binds_the_new_landing() -> None:
     kitchen, run = lifted_tote()
     area = kitchen.totes

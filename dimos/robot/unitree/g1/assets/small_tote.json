@@ -1,10 +1,10 @@
 {
-  "name": "toward",
-  "hypothesis": "Restore the pickup with reach 445 mm and zero heel setback for all destinations. Share the remaining reach and bearing with the upper body after lift.",
+  "name": "rim_20u5a45",
+  "hypothesis": "Advance 20 mm along the two tool axes to leave room for the tote rim to migrate during transport. Lift the open approach by 5 mm to keep the palm clear of the rim. Advance the torso 45 mm at the scripted hover to keep wrist corrections within reach.",
   "variant": "global_mocap",
-  "grasp_x": 0.11631906550518706,
+  "grasp_x": 0.1021769298814561,
   "half_width": 0.0925,
-  "grasp_height": 0.249319065505187,
+  "grasp_height": 0.24017692988145606,
   "pitch": 45,
   "clear_height": 1.1,
   "clear_x_shift": -0.18,
@@ -46,7 +46,7 @@
     "hand_sway_fraction": 0.35,
     "counter_rise": 0.16,
     "hover_clearance": 0.078,
-    "torso_advance": 0.07,
+    "torso_advance": 0.045,
     "descent_drift_per_m": [
       0.3,
       0.9

@@ -625,7 +625,12 @@ class ToteProgram(PoseProgram):
         )
 
     def land(
-        self, previous: KeypointPoses, observed: ObjectObservation, destination: KeypointPoses
+        self,
+        previous: KeypointPoses,
+        observed: ObjectObservation,
+        destination: KeypointPoses,
+        *,
+        counter_aligned: bool,
     ) -> None:
         """Continue a manual carry from the last wrist targets, preserving the rim grasp."""
         if not self.carried or not self.waiting or observed.object_orientation is None:
@@ -641,9 +646,16 @@ class ToteProgram(PoseProgram):
         hold = KeypointPoses(pos.copy(), rot.copy())
         pos[:2] = goal + turn.apply(pos[:2] - origin)
         rot[:2] = (turn * Rotation.from_quat(rot[:2], scalar_first=True)).as_quat(scalar_first=True)
+        height = self.candidate.table_alignment_height or 0.045
+        walk = self.candidate.walk
+        drop = origin[2] - goal[2] - height
+        if counter_aligned and walk is not None and 0 < drop <= walk.hover_clearance:
+            # The first descent to hover moves the tote forward before
+            # feedback can centre it. Reuse the calibrated drift for this
+            # part of the drop. Keep the operator's object goal fixed.
+            pos[:2, :2] += walk.descent_correction(np.array([0.0, 0.0, -drop]))
         raised = pos.copy()
         raised[:2, 2] += 0.15
-        height = self.candidate.table_alignment_height or 0.045
         hover = pos.copy()
         hover[:2, 2] += height
         aligned = KeypointPoses(

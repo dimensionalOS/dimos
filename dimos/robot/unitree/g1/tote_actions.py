@@ -42,6 +42,7 @@ from dimos.robot.unitree.g1.kitchen_workspace import (
     Separation,
     Station,
     TaskFrame,
+    WorkSurface,
 )
 from dimos.robot.unitree.g1.manipulation import PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tote_artifact import load_tote_candidate
@@ -437,7 +438,7 @@ class ToteActions:
         position = np.asarray(obs.object_position)
         return evidence.blocked(position, position)
 
-    def _landing(self, m: Measurement) -> tuple[str, str, KeypointPoses, str | None]:
+    def _landing(self, m: Measurement) -> tuple[str, WorkSurface, KeypointPoses, str | None]:
         """Bind a manual placement to one observed patch, including the tote yaw."""
         obs = m.observation
         assert obs.object_orientation is not None
@@ -475,7 +476,7 @@ class ToteActions:
         if not 0.03 <= position[2] - height <= 0.17:
             reason = reason or "Wait for carrying height"
         reason = reason or m.blocked(position, goal, yaw=heading * angle)
-        return f"here_cm_{ix}_{iy}_{heading}", surface.name, landing, reason
+        return f"here_cm_{ix}_{iy}_{heading}", surface, landing, reason
 
     def _marks(self) -> dict[str, FloatArray]:
         layout = self.latest.table_fixture if self.latest else None
@@ -782,10 +783,10 @@ class ToteActions:
                     "place",
                     key,
                     "Place here",
-                    surface,
+                    surface.name,
                     landing.positions[0],
                     (self.state,),
-                    "placed" if surface == COUNTER.name else "set_down",
+                    "placed" if surface is COUNTER else "set_down",
                     blocked,
                     footprint=_footprint(landing.orientations[0]),
                     method="Lower both hands and verify support before releasing",
@@ -898,10 +899,20 @@ class ToteActions:
         elif execution.program.carried:
             if action.verb != "place" or previous is None or self.latest is None:
                 raise ValueError("The original route expired when walking began")
-            key, _, goal, blocked = self._landing(self.latest)
+            key, surface, goal, blocked = self._landing(self.latest)
             if blocked or target != key:
                 raise ValueError(blocked or "The tote moved away from the selected spot")
-            execution.program.land(self.latest.frame.task(previous), self.latest.observation, goal)
+            # The packaged counter drift was measured in this task frame.
+            # Do not rotate that calibration onto an unrelated approach.
+            reference = Rotation.from_quat(COUNTER_QUAT, scalar_first=True)
+            desired = Rotation.from_quat(goal.orientations[0], scalar_first=True)
+            execution.program.land(
+                self.latest.frame.task(previous),
+                self.latest.observation,
+                goal,
+                counter_aligned=surface is COUNTER
+                and (reference.inv() * desired).magnitude() <= PICKUP_ANGLE_RAD,
+            )
             self.destination, self.destination_quat = goal.positions[0], goal.orientations[0]
         elif target == "counter" and (
             self.site is SAGE or (self.latest and self.latest.table_fixture)
