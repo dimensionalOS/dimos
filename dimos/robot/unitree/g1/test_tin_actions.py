@@ -867,17 +867,23 @@ def test_recovery_explains_tilt_that_blocks_withdrawal() -> None:
 
 
 @pytest.mark.parametrize("event", ["air", "early_support", "miss"])
-def test_finish_left_setdown_slowly_without_driving_into_early_support(event: str) -> None:
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+def test_finish_setdown_slowly_without_driving_into_early_support(event: str, tin: Tin) -> None:
     area = ready()
-    _, program = _hold(area, LEFT)
-    program.choose("tin_2_out")
+    _, program = _hold(area, tin)
+    program.choose(f"{tin.name}_out")
     _phase(program, "move")
     neutral = _neutral()
     wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
     assert program.destination is not None
     goal = program.destination.copy()
     reading = ObjectObservation(
-        1, tuple(goal + np.array([0.0, 0.0, 0.062])), (16, 0), 0, 0.062, robot_force=32
+        1,
+        tuple(goal + np.array([0.0, 0.0, 0.062])),
+        (16, 0) if tin is LEFT else (0, 16),
+        0,
+        0.062,
+        robot_force=32,
     )
     upper = program.step(1, wrists, settled=True, observation=reading)
     assert upper and isinstance(upper.walk, PlantedFeet)
@@ -900,7 +906,7 @@ def test_finish_left_setdown_slowly_without_driving_into_early_support(event: st
         return
     final = program.step(now, wrists, settled=True, observation=reading)
     assert final and final.correction and final.duration == 2.7
-    assert final.walk is upper.walk and program.openings == (0.668, 1)
+    assert final.walk is upper.walk and program.openings[tin.hand] == 0.668
     delta = np.zeros_like(upper.target.positions)
-    delta[0, 2] = -0.022
+    delta[tin.hand, 2] = -0.022 if tin is LEFT else -0.017
     np.testing.assert_allclose(final.target.positions, upper.target.positions + delta)

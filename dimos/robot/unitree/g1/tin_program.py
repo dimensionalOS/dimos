@@ -423,11 +423,17 @@ class TinTransfer(PoseProgram):
             # Use achieved lift before descending. The loaded arm can
             # track substantially lower after a deep approach.
             assert self.destination is not None
-            if self.tin.hand == LEFT.hand and self.destination[0] != self.pickup[0]:
-                # The left wrist tracks lower under load. Break its descent
-                # above the support so that touchdown is at low speed.
-                self._final_depth = 0.005 - float(np.clip(0.078 - observation.clearance, 0, 0.024))
-                self._lowering = self._final_depth - 0.022
+            if self.destination[0] != self.pickup[0]:
+                # Break the outward descent above the support to limit
+                # touchdown speed. The left wrist tracks lower under load.
+                if self.tin.hand == LEFT.hand:
+                    self._final_depth = 0.005 - float(
+                        np.clip(0.078 - observation.clearance, 0, 0.024)
+                    )
+                    self._lowering = self._final_depth - 0.022
+                else:
+                    self._final_depth = 0.0
+                    self._lowering = -0.017
         elif self.phase == "place":
             assert self.destination is not None
             delta = np.asarray(observation.object_position) - self.destination
