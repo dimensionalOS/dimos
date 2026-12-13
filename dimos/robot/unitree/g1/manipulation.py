@@ -158,6 +158,7 @@ class ProgramExecution:
     finished_at: float | None = None
     observation: ObjectObservation | None = field(default=None, init=False)
     corrected: bool = field(default=False, init=False)
+    choice_seconds: float = field(default=0.0, init=False)
 
     def __post_init__(self) -> None:
         if self.maximum_duration not in (MAX_DURATION, COUNTER_DURATION):
@@ -177,8 +178,16 @@ class ProgramExecution:
         self.corrected = False
         if self.state != "running":
             return None
-        if now - self.started_at > self.maximum_duration:
-            self.cancel("Program exceeded its declared wall-time limit", now)
+        # A verified grasp can span several operator choices. Charge active
+        # motion, corrections and gate waits to the same finite budget. Only
+        # credit continuously monitored time at an explicit choice boundary.
+        # Neither the control clock nor the object/contact clock is paused.
+        if self.program.waiting and self.last_tick is not None:
+            interval = now - self.last_tick
+            if 0 < interval <= MAX_TICK_GAP:
+                self.choice_seconds += interval
+        if now - self.started_at - self.choice_seconds > self.maximum_duration:
+            self.cancel("Program exceeded its declared active wall-time limit", now)
             return None
         wrists = KeypointPoses(keypoints.positions[4:6], keypoints.orientations[4:6])
         settled = False
@@ -219,6 +228,8 @@ class ProgramExecution:
             "frame_id": self.frame_id,
             "candidate_sha256": self.candidate_sha256,
             "maximum_duration_s": self.maximum_duration,
+            "choice_wait_s": self.choice_seconds,
+            "awaiting_choice": self.running and self.program.waiting,
             "opening": self.program.opening,
             "physical_success": None,
         }

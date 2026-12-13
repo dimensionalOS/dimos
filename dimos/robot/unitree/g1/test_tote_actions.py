@@ -688,3 +688,49 @@ def test_prior_candidate_cannot_be_retargeted_to_a_depth_row() -> None:
     assert len([o for o in ctx.offers if o.region]) == 15
     with pytest.raises(ValueError, match="unavailable"):
         ctx.resolve(Action(verb="place", target="table_left_near50"), ctx.revision)
+
+
+@pytest.mark.parametrize("event", ["resume", "lost", "stale", "gap"])
+def test_choice_wait_preserves_motion_budget_and_contact_watchdogs(event: str) -> None:
+    actions = ToteActions()
+    actions.observe(scene(), 1, 100)
+    start = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    program = actions.prepare(start, 1)
+    run = ProgramExecution(program, "odom", 1, actions.digest)
+    actions.start(Action(verb="pick", target="tote_sand"), run)
+    program.index = 5
+    program.reference_end = 1.0
+    lifted = Measurement.read(scene(grip=12, support=0, height=0.86), 1.0).observation
+    for tick in range(3301):
+        now = 1.0 + tick * 0.02
+        run.observation = replace(lifted, time=now)
+        assert run.advance(now, start) is None
+    actions.refresh()
+    assert run.running and program.waiting and not program.opening
+    assert actions.state == "lifted"
+    assert run.status(67.0)["elapsed_s"] == 66
+    assert 64 < run.choice_seconds <= 66
+
+    if event == "resume":
+        actions.start(Action(verb="place", target="table_center"), run)
+        run.observation = replace(lifted, time=67.02)
+        assert run.advance(67.02, start) is not None
+        assert run.running and not program.waiting and not program.opening
+        assert program.phase == "carry"
+        return
+    if event == "lost":
+        for i in range(1, 51):
+            now = 67.0 + i * 0.02
+            run.observation = replace(lifted, time=now, finger_forces=(0.0, 12.0))
+            assert run.advance(now, start) is None
+        assert run.reason and "Lost bilateral" in run.reason
+    elif event == "stale":
+        run.observation = None
+        run.advance(67.02, start)
+        assert run.reason and "fresh" in run.reason
+    else:
+        run.advance(67.2, start)
+        assert run.reason and "clock" in run.reason
+    actions.refresh()
+    assert run.state == "cancelled" and actions.state == "interrupted"
+    assert not program.opening
