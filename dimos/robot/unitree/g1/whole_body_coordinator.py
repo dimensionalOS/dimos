@@ -729,6 +729,17 @@ class G1Dex1MotorCoordinator(G1MotorCoordinator):
     def action_context(self) -> ActionContext:
         """Read the action offers and last measured outcome from the active policy."""
         with self._intent_lock:
+            # The observer can start before task registration or stay up
+            # while the policy is stopped. Neither state offers motion.
+            if self._whole_body_task is None:
+                return ActionContext(
+                    revision="no-policy",
+                    frame_id="",
+                    source="unavailable",
+                    state="waiting",
+                    detail="Waiting for an active whole-body policy",
+                    offers=(),
+                )
             return self._action_owner().action_context()
 
     @rpc

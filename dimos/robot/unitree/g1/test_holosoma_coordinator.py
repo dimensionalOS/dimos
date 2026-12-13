@@ -1630,3 +1630,15 @@ def test_walking_preview_never_outlives_the_drive_input(
         np.testing.assert_array_equal(task.global_reference.position, anchor)
         assert task.status()["command_velocity"] == [0, 0, 0]
     reset.assert_not_called()
+
+
+def test_context_before_policy_registration_is_empty_and_rejects_motion() -> None:
+    coordinator = G1Dex1MotorCoordinator()
+    try:
+        context = coordinator.action_context()
+        assert context.state == "waiting"
+        assert context.offers == () and context.current is None
+        with pytest.raises(ValueError, match="does not supply contextual actions"):
+            coordinator.start_action(Action(verb="pick", target="tote_sand"), context.revision)
+    finally:
+        coordinator.stop()
