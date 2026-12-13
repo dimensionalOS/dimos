@@ -678,6 +678,50 @@ def test_free_wrists_counter_swing_then_settle_to_calibrated_pose(
     np.testing.assert_array_equal(reference.local_positions, calibrated)
 
 
+@pytest.mark.parametrize(
+    ("yaw", "stagger", "swing"),
+    [(-0.25, -0.06, 3), (0.25, 0.06, 2), (-0.25, -0.02, 2), (0.25, 0.02, 3)],
+)
+def test_loaded_pivot_brings_a_trailing_foot_through_before_turning_across_it(
+    reference: GlobalReference, yaw: float, stagger: float, swing: int
+) -> None:
+    stance = _stance(reference)
+    stance.positions[3, 1] += stagger
+    command = np.array([0.0, 0.0, yaw])
+    for _ in range(22):
+        step = reference.drive(command, 0.02, [0, 8], stance=stance, carrying=True)
+    assert step.positions[0, swing, 2] > 0.14
+    planted = 3 if swing == 2 else 2
+    np.testing.assert_array_equal(step.positions[0, planted], stance.positions[planted])
+
+
+@pytest.mark.parametrize("side", [-0.13, 0.14])
+def test_loaded_sidestep_transfers_before_lift_and_keeps_the_load_level(
+    reference: GlobalReference, side: float
+) -> None:
+    stance = _stance(reference)
+    command = np.array([0.0, side, 0.0])
+    swing = 3 if side > 0.0 else 2
+    heights = []
+    shifts = []
+    for _ in range(110):
+        step = reference.drive(command, 0.02, [0, 1, 8], stance=stance, carrying=True)
+        if step.mode != "five_point":
+            continue
+        neutral = reference.window(command, [0])
+        delta = step.positions[0] - neutral.positions[0]
+        np.testing.assert_allclose(delta[4:6], [delta[1] * 0.55] * 2, atol=1e-10)
+        heights.append(step.positions[0, swing, 2])
+        shifts.append(np.sign(side) * delta[1, 0])
+        # Feed back a trailing toe that never clears the floor.
+        stance.positions[swing, 2] = 0.060
+        stance.orientations[2:4] = [1.0, 0, 0, 0]
+    assert np.argmax(shifts[:25]) < np.argmax(heights[:25])
+    assert max(heights) == pytest.approx(0.133, abs=0.001)
+    # The next swing of the dragging foot gets more support.
+    assert min(shifts[73:]) < min(shifts[:60]) - 0.005
+
+
 @pytest.mark.parametrize(("yaw", "dragging"), [(0.20, 2), (-0.20, 3)])
 def test_loaded_pivot_uses_the_lowest_sole_and_corrects_only_the_next_swing(
     reference: GlobalReference, yaw: float, dragging: int
@@ -704,10 +748,11 @@ def test_loaded_pivot_uses_the_lowest_sole_and_corrects_only_the_next_swing(
         )
     toward_support = np.asarray(sway) * (1 if dragging == 2 else -1)
     assert np.max(toward_support[:60]) == pytest.approx(0.062, abs=0.001)
-    # Repeated low swings used to add up to 27 mm of extra
-    # transfer and unload both soles at the handoff.
-    assert 0.069 < np.max(toward_support[-90:]) <= 0.0731
-    assert np.min(toward_support) == pytest.approx(-0.062, abs=0.001)
+    # Stay conservative through the first pair before compensating
+    # for a persistently dragging toe on the same side.
+    assert np.max(toward_support[:120]) <= 0.0731
+    assert np.max(toward_support[-90:]) == pytest.approx(0.084, abs=0.001)
+    assert np.min(toward_support[:60]) == pytest.approx(-0.062, abs=0.001)
     # A release still drops the feet and any correction learnt in this turn.
     stopped = reference.drive(np.zeros(3), 0.02, [0], stance=stance, carrying=True)
     assert stopped.mode == "three_point"
@@ -850,10 +895,11 @@ def test_pivot_avoids_more_weight_shift_if_opposite_foot_is_already_high(
         shift = issued.positions[0, 1] - neutral.positions[0, 1]
         shifts.append(reference.rotation.inv().apply(shift)[1])
     assert np.max(np.abs(shifts)) == pytest.approx(0.062, abs=0.001)
-    # Decrease the excessive swing on the next pair, leave the
-    # already-loaded side alone, and preserve the original zero crossings.
+    # The first high left step must reduce the very next transfer
+    # to the right, even before observing the first dragging right toe.
+    assert max(shifts[:58]) == pytest.approx(0.051, abs=0.001)
     assert min(shifts[-90:]) == pytest.approx(-0.051, abs=0.001)
-    assert max(shifts[-90:]) == pytest.approx(0.062, abs=0.001)
+    assert max(shifts[-90:]) == pytest.approx(0.051, abs=0.001)
 
 
 @pytest.mark.parametrize("yaw", [-0.25, 0.135])

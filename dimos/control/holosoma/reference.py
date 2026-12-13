@@ -367,10 +367,14 @@ class _Stride:
                     rise=0.007,
                     wrist_share=0.50,
                 )
+            # A sidestep needs more time on the planted foot. Keep
+            # lengthwise travel unchanged as the load approaches the counter.
+            across = float(np.clip((abs(side) - abs(forward)) / 0.10, 0.0, 1.0))
             return cls(
-                seconds=0.52,
-                sway=0.041,
-                lift=0.092,
+                seconds=0.52 + across * (0.56 - 0.52),
+                sway=0.041 + across * (0.052 - 0.041),
+                lift=0.092 + across * (0.098 - 0.092),
+                lead=0.07 + across * (0.125 - 0.07),
                 half_width=0.115,
                 # During descent the load can take the centre of mass
                 # to the front of the soles. Land under the reach.
@@ -481,13 +485,22 @@ class _WalkingSteps:
         pivot = np.linalg.norm(command[:2]) < 0.06
         backing_across = command[0] < 0 and abs(command[1]) > 0.06
         self._loaded_reverse = carrying and command[0] < -0.10
-        self.adapt_sway = pivot or self._loaded_reverse or (not carrying and backing_across)
+        self._loaded_pivot = carrying and pivot
+        across = abs(command[1]) > max(abs(command[0]), 0.10)
+        self.adapt_sway = pivot or self._loaded_reverse or (across if carrying else backing_across)
         self.positions = pos[2:4].copy()
         self.orientations = quat[2:4].copy()
         self.elapsed = dt
         self.first = int(command[1] > 0 or (command[1] == 0 and command[2] > 0))
-        if carrying and command[0] < -0.10:
+        if self._loaded_reverse:
             self.first = 1
+        elif self._loaded_pivot:
+            # At the end of a backstep, the feet can be farther apart
+            # fore and aft than a step of yaw will take them. Bring the
+            # trailing foot through first instead of turning across it.
+            travel = 2 * self.stride.half_width * math.sin(abs(command[2]) * self.stride.seconds)
+            if abs(stagger) > travel:
+                self.first = int(stagger < 0)
         elif not carrying and abs(command[0]) > abs(command[1]) + 0.015:
             # Start with the trailing foot. In a nearly square G1 stance
             # the left foot sits slightly ahead. Keep that ordering within
@@ -513,6 +526,14 @@ class _WalkingSteps:
             high = max(0.0, max(self._clearance, self._other_clearance - 0.026) - 0.030)
             boost = 0.55 * max(0.0, 0.025 - self._clearance)
             return float(np.clip(boost - 0.75 * high, -0.022, 0.012))
+        if self._loaded_pivot and self._observed >= 2:
+            # A one-handed carry often leaves the same sole grazing
+            # the floor on every turn. Learn its extra transfer after
+            # seeing a full pair, then bleed it off on high swings.
+            boost = 0.52 * max(0.0, 0.028 - self._clearance)
+            high = max(0.0, self._clearance - 0.031, self._other_clearance - 0.043)
+            limit = 0.0 if self._other_clearance > 0.047 else 0.027
+            return float(np.clip(0.86 * previous + boost - 0.76 * high, -0.011, limit))
         if self.carrying:
             # The first two turning steps can barely clear. Do not
             # compound that error into a hop when the next pair swings.
@@ -541,12 +562,19 @@ class _WalkingSteps:
             self._clearance = 0.0
         # The G1 ankle can rise 30 mm with both toes still dragging.
         # Project the four 5 mm sole spheres onto the flat floor using FK.
-        body = 2 + (self.first + index) % 2
+        foot = (self.first + index) % 2
+        body = 2 + foot
         up = Rotation.from_quat(stance.orientations[body], scalar_first=True).as_matrix()[2]
         heel = -0.05 * up[0] - 0.025 * abs(up[1])
         toe = 0.12 * up[0] - 0.030 * abs(up[1])
         low = stance.positions[body, 2] - 0.030 * up[2] - 0.005 + min(heel, toe)
         self._clearance = max(self._clearance, float(low))
+        if self._loaded_pivot and self._clearance > 0.035:
+            # Brake the very next transfer before the weight changes
+            # sides. Waiting another pair can take both feet off the floor.
+            other = 1 - foot
+            limit = max(-0.011, 0.72 * (0.035 - self._clearance))
+            self._extra_sway[other] = min(self._extra_sway[other], limit)
 
     def window(
         self,
