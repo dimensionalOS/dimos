@@ -362,11 +362,34 @@ class Station:
         )
         return cls(np.array([x, float(position[1]), TASK_ROOT[2]]), np.pi)
 
-    def errors(self, root: FloatArray, quat: FloatArray) -> tuple[float, float]:
+    @property
+    def floor(self) -> FloatArray:
+        """Map anchor for the stance. The motion still targets the pelvis."""
+        return np.array([self.root[0], self.root[1], 0.0])
+
+    @property
+    def footprint(self) -> tuple[tuple[float, float], ...]:
+        """A directional floor marker. The point faces the work surface."""
+        forward = np.array([np.cos(self.heading), np.sin(self.heading)])
+        left = np.array([-forward[1], forward[0]])
+        # Show where to stand and face, without implying exact sole contacts.
+        outline = ((0.21, 0), (0.08, 0.15), (-0.12, 0.15), (-0.12, -0.15), (0.08, -0.15))
+        points = (x * forward + y * left for x, y in outline)
+        return tuple((float(p[0]), float(p[1])) for p in points)
+
+    def turn(self, quat: FloatArray) -> float:
+        """Shortest signed turn in radians from the measured facing direction."""
         yaw = Rotation.from_quat(quat, scalar_first=True).as_euler("xyz")[2]
-        return float(np.linalg.norm(root[:2] - self.root[:2])), abs(
-            float(np.arctan2(np.sin(yaw - self.heading), np.cos(yaw - self.heading)))
-        )
+        return float(np.arctan2(np.sin(self.heading - yaw), np.cos(self.heading - yaw)))
+
+    def guidance(self, quat: FloatArray) -> str:
+        turn = np.degrees(self.turn(quat))
+        if abs(turn) < 6:
+            return "Keep this heading"
+        return f"Turn {'left' if turn > 0 else 'right'} {abs(turn):.0f}° at the marker"
+
+    def errors(self, root: FloatArray, quat: FloatArray) -> tuple[float, float]:
+        return float(np.linalg.norm(root[:2] - self.root[:2])), abs(self.turn(quat))
 
     def alignment(self, root: FloatArray, quat: FloatArray) -> str | None:
         distance, angle = self.errors(root, quat)
@@ -390,9 +413,9 @@ class Station:
             return "An upright stance is required"
         if self.counter:
             if abs(x - self.root[0]) > 0.22 or not 1.65 <= y <= 2.25 or angle > 0.5:
-                return "Face the counter within the clear aisle"
+                return f"Use the counter aisle. {self.guidance(quat)}"
         elif not -0.08 <= x <= 1.05 or abs(y - self.root[1]) > 0.52 or angle > 1.15:
-            return "Drive to the approach aisle in front of the pickup table"
+            return f"Drive to the table aisle. {self.guidance(quat)}"
         return None
 
     def move(

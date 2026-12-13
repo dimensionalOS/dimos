@@ -28,7 +28,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
-from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, Measurement
+from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, Measurement, Station
 from dimos.robot.unitree.g1.manipulation import PoseProgram, PoseStage, ProgramExecution
 from dimos.robot.unitree.g1.tin_program import (
     APPROACH,
@@ -290,7 +290,7 @@ class TinActions:
                 reason = reason or (
                     "Moved outside the grasp area"
                     if leaning
-                    else "Face the tins from the clear side of the table"
+                    else f"Use the long edge. {EDGE.guidance(orientation)}"
                 )
             aligned = _alignment(robot, orientation)
             if distance > 0.19 or angle > 0.2:
@@ -305,12 +305,16 @@ class TinActions:
             target: str,
             label: str,
             name: str,
-            point: FloatArray,
+            point: FloatArray | Station,
             blocked: str | None = None,
             *,
             requires: str = "ready",
             produces: str = "ready",
         ) -> None:
+            footprint = None
+            if isinstance(point, Station):
+                footprint = point.footprint
+                point = point.floor
             unavailable = reason or blocked
             if running:
                 unavailable = "An action is running"
@@ -332,6 +336,7 @@ class TinActions:
                     if robot is not None
                     else None,
                     requires=(requires,),
+                    footprint=footprint,
                     produces=produces,
                     reason=unavailable,
                 )
@@ -343,7 +348,7 @@ class TinActions:
                 "tins",
                 "Release and reset" if self._reset_tin else "Reset stance",
                 "Sorting table",
-                EDGE.root,
+                EDGE,
                 requires="interrupted",
             )
         for tin in TINS.values():
@@ -391,8 +396,8 @@ class TinActions:
                 else "Tins outside the starting strip"
             )
             cleared = status + (". Walk to another side of the table" if back else ". Back away")
-        offer("approach", "tins", "Line up at tins", "Sorting table", EDGE.root, cleared)
-        offer("step_back", "tins", "Back away", "Sorting table", AWAY.root, back)
+        offer("approach", "tins", "Line up at tins", "Tins", EDGE, cleared)
+        offer("step_back", "tins", "Back away", "Sorting table", AWAY, back)
         if held:
             offers.sort(key=lambda item: bool(item.reason))
         elif not running and aligned:

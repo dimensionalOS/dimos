@@ -264,11 +264,16 @@ def test_slide_rejects_bad_stance_expiry_unknown_clutter_and_changed_dimensions(
     area = ready()
     for root in (np.array([-1.30, 0.686, 0.77]), np.array([-1.30, 0.81, 0.77])):
         ctx = area.context(0.5, root, QUAT, None)
-        assert ctx.offers[0].verb == "approach"
+        approach = ctx.offers[0]
+        assert approach.verb == "approach"
+        assert approach.position == pytest.approx((-1.30, 0.714, 0.0))
+        assert approach.footprint and approach.footprint[0] == pytest.approx((0.0, -0.21))
         with pytest.raises(ValueError, match="Line up"):
             ctx.resolve(RIGHT_ACTION, ctx.revision)
     with pytest.raises(ValueError, match="expired"):
         area.fresh(0.61)
+    ctx = area.context(0.5, EDGE.root, np.array([1.0, 0, 0, 0]), None)
+    assert ctx.offers[0].verb == "approach" and "Turn right 90°" in ctx.detail
     ctx = ready(clutter=True).context(0.5, EDGE.root, QUAT, None)
     with pytest.raises(ValueError, match="mug"):
         ctx.resolve(RIGHT_ACTION, ctx.revision)

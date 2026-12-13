@@ -115,8 +115,10 @@ def test_revalidate_selection_and_never_treat_an_old_frame_as_live() -> None:
     actions.observe(scene(), 50, 100)
     with pytest.raises(ValueError, match="expired"):
         actions.context(1.09, root, quat, None).resolve(pick, ctx.revision)
-    with pytest.raises(ValueError, match="approach"):
-        actions.context(1, root + np.array([0.25, 0, 0]), quat, None).resolve(pick, ctx.revision)
+    distant = actions.context(1, root + np.array([0.25, 0, 0]), quat, None)
+    assert distant.offers[0].verb == "approach" and distant.offers[0].reason
+    with pytest.raises(ValueError, match="Drive to the table aisle. Keep this heading"):
+        distant.resolve(pick, ctx.revision)
     actions.observe(scene(101).model_copy(update={"size": (0.4, 0.3, 0.2)}), 2, 101)
     with pytest.raises(ValueError, match="30 x 20"):
         actions.fresh(2)
@@ -506,7 +508,8 @@ def test_step_back_is_a_measured_move_and_an_unsupported_drop_follows_the_object
     step = Action(verb="step_back", target="table")
     ctx = actions.context(1, start.positions[0], start.orientations[0], None)
     offer = ctx.resolve(step, ctx.revision)
-    assert offer.position == pytest.approx((0.44, 0.08, 0.77))
+    assert offer.position == pytest.approx((0.44, 0.08, 0.0))
+    assert offer.footprint and offer.footprint[0] == pytest.approx((-0.21, 0.0))
     program = actions.prepare_move(step, start, neutral, 1, 0.25, 1)
     assert [s.name for s in program.stages] == ["align"]
     run = ProgramExecution(program, "odom", 1, actions.digest)
@@ -617,6 +620,9 @@ def test_change_edges_requires_proximity_fresh_evidence_and_a_new_selection() ->
     menu = actions.context(1, far, south, None)
     assert actions.site == SAGE and menu.revision != original
     assert menu.resolve(second, menu.revision).position == pytest.approx((-1.94, 0.08, 0.72))
+    line = menu.resolve(Action(verb="approach", target="tote_sage/table"), menu.revision)
+    assert line.position == pytest.approx((-2.53, 0.08, 0.0))
+    assert line.footprint and line.footprint[0] == pytest.approx((0.21, 0.0))
     assert all("counter" not in o.target for o in menu.offers)
     with pytest.raises(ValueError, match="expired"):
         menu.resolve(first, original)

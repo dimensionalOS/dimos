@@ -274,6 +274,7 @@ class ToteActions:
         position = TASK_OBJECT.copy()
         robot = None
         pickup_reason = approach_reason = back_reason = withdraw_reason = None
+        outside_stance = False
         station = Station.table(position)
         retreat = Station(COUNTER_STAND, np.pi / 2, True)
         releasing = bool(obj and obj.robot_force > 0.5 and self.state == "interrupted")
@@ -311,7 +312,9 @@ class ToteActions:
                     self.destination, self.destination_quat
                 ):
                     withdraw_reason = approach_reason
-            pickup_reason = approach_reason or station.alignment(robot, rotation)
+            alignment = station.alignment(robot, rotation)
+            outside_stance = alignment is not None
+            pickup_reason = approach_reason or alignment
             distance, turn = station.errors(robot, rotation)
             if distance > 0.21 or turn > 0.18:
                 withdraw_reason = withdraw_reason or "Line up at the table before backing away"
@@ -341,7 +344,7 @@ class ToteActions:
             target: str,
             label: str,
             name: str,
-            anchor: FloatArray,
+            anchor: FloatArray | Station,
             requires: tuple[str, ...],
             produces: str,
             blocked: str | None = None,
@@ -349,6 +352,9 @@ class ToteActions:
             region: str | None = None,
             footprint: tuple[tuple[float, float], ...] | None = None,
         ) -> ActionOffer:
+            if isinstance(anchor, Station):
+                footprint = anchor.footprint
+                anchor = anchor.floor
             if self.site.half_turn and footprint is not None:
                 footprint = tuple((-x, -y) for x, y in footprint)
             return ActionOffer(
@@ -409,7 +415,7 @@ class ToteActions:
                     "table",
                     "Release and reset" if releasing else "Reset stance",
                     "Pickup table",
-                    station.root,
+                    station,
                     ("interrupted",),
                     "ready",
                     approach_reason,
@@ -419,7 +425,7 @@ class ToteActions:
                     "counter",
                     "Release and retreat" if releasing else "Back away",
                     "Kitchen counter",
-                    retreat.root,
+                    retreat,
                     ("interrupted",),
                     "retreated",
                     back_reason,
@@ -489,8 +495,8 @@ class ToteActions:
                 "approach",
                 "table",
                 "Line up at table",
-                "Pickup stance",
-                station.root,
+                self.site.label,
+                station,
                 ("ready", "set_down"),
                 "ready",
                 approach_reason,
@@ -500,7 +506,7 @@ class ToteActions:
                 "table",
                 "Back away",
                 "Pickup table",
-                Station.table(position, step_back=True).root,
+                Station.table(position, step_back=True),
                 ("ready", "set_down"),
                 "ready",
                 withdraw_reason,
@@ -510,7 +516,7 @@ class ToteActions:
                 "counter",
                 "Step back",
                 "Kitchen counter",
-                retreat.root,
+                retreat,
                 ("placed",),
                 "delivered",
                 back_reason,
@@ -518,6 +524,9 @@ class ToteActions:
             *table_offers,
             *recovery,
         )
+        if self.state == "ready" and outside_stance:
+            # Show the stance first even while the operator is out of range.
+            offers = tuple(sorted(offers, key=lambda item: item.verb != "approach"))
         if self.site is SAGE or (obj and obj.table_fixture):
             # Neither the far edge nor a local survey has a reviewed carry route.
             offers = tuple(item for item in offers if item.target != self.site.target("counter"))
