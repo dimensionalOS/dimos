@@ -1,7 +1,7 @@
 # Contextual actions in Spatial Desktop
 
 December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `240fc4272d`, Spatial Desktop `pim/feat/contextual-actions` at
+at `06e2514a44`, Spatial Desktop `pim/feat/contextual-actions` at
 `725c9e7`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
@@ -86,6 +86,95 @@ controller trials varying approach depth, two finished with 1.9 N support
 and zero grip. One stopped on unexpected finger contact. Those trials
 did not use Desktop. The live route above used the right hand. Neither
 the visible browser nor the headset was tested for this carry.
+
+### Footsteps during operator drive
+
+DimOS `06e2514a44` keeps the ankle plan while the tin program adjusts the
+wrist. After a steering change, velocity integration continues immediately.
+Once the new direction holds for 200 ms (240 ms under load) the planner
+can resume from the measured stance when both ankle heights are within
+5 mm of the nominal floor stance. This is a geometric test. It does not
+measure contact. Release and expiry clear the ankle plan immediately.
+The five-point mode is Holosoma's. DimOS generates the stepping targets.
+
+We compared `b3b95dbadb` and `1d6aceb121` against `240fc4272d` with
+the same simulated G1, kitchen, initial joints and GlobalMocap checkpoint. Use the apartment
+plant and live coordinator at 50 Hz with a 2 ms MuJoCo timestep. Spawn at
+(−1.30, 0.72, 0.79) m facing −90°. The unloaded sequence starts at 2 s.
+Send back for 3.2 s, neutral for 0.12 s, left and right sidesteps for 2.25
+and 2.2 s, positive and negative turns for 3 s each and forward for 2.8 s.
+The loaded cases start Pick at 2 s. After the lift send back for 4.6 s,
+positive turn for 15.6 s and forward for 5.16 s with 0.12 s neutral between
+directions. Drive at 0.20 m/s or 0.25 rad/s before the carry limits.
+After 2 s at rest request the offered placement.
+
+| MuJoCo replay, one start each | Steps before → after | Combined slip before → after | Torso jerk before → after |
+| --- | ---: | ---: | ---: |
+| Unloaded steering | 11 → 20 | 0.82 → 0.36 m | 79 → 74 m/s³ |
+| Right tin to counter | 3 → 6 | 0.88 → 1.04 m | 87 → 70 m/s³ |
+| Left tin to counter | 1 → 11 | 1.24 → 0.94 m | 99 → 71 m/s³ |
+
+These measurements span driving through 0.38 s after release. Count
+completed swings with at least 80 ms below 10 N and 15 mm clearance.
+Sum contact slip across both feet. Jerk is the RMS magnitude of raw
+50 Hz torso third differences. In all three updated drive
+intervals, at least one foot carried 10 N at every physics step. Both new counter placements
+ended at 1.9 N support and zero grip. The prior left trial stopped on
+unexpected finger contact during withdrawal.
+
+The in-place turn still needs work. On the left carry, peak fore-aft
+ankle separation during turning fell from 41 to 18 cm. On the right
+carry it went from 28 to 12 cm, but slip during that turn increased from
+0.40 to 0.60 m. Neither loaded turn produced a qualifying swing. These
+are single development comparisons, with no claim of repeatability.
+
+The simulated tin program now releases the pickup lean as the tin rises.
+The right grasp comes upright. The left retains 3 degrees of pitch with
+a 15 mm setback. The virtual gripper closes a further 0.009 in normalized
+opening over the first 10 cm of requested lift. These are simulation
+calibrations for this object. Validation retained the grip, tilt, input
+expiry and support checks.
+
+The controller kept placement locked on a left sidestep because the
+measured clearance settled above 210 mm. While stationary over the
+sorting table the wrist can now trim excess height at up to 40 mm/s.
+Isolated 1.86 s sidesteps with the corresponding hand reached a supported
+table placement on each side.
+
+The first live Desktop runs used the installed WebRTC client and keyboard
+handlers in Node. On S, A and W the tracker reported five points, including
+both ankles. Every release zeroed drive. On `6013` the right hand ran out
+of descent travel on the counter. After coming upright on `597a`, the grip
+interrupted after W was released and the tin tipped on the counter.
+This did not happen in either of two isolated replays with that build.
+Neither test used the visible browser or physical controllers.
+
+With 850 ms between S, A and W, run `bc3e` on `06e2514a44` reached the
+counter holding the right tin at 20 N. The place request stopped during
+descent when tilt exceeded 8°. A similar MuJoCo replay (4.64 s back,
+15.62 s turn, 5.16 s forward, 900 ms pauses, 1.55 s before placement)
+reproduced the stop with normal, reduced and zero descent tilt correction.
+Increasing the planned pivot lift alone to 92 or 125 mm also failed to
+produce a clear swing in the right-hand replay. The controller retained
+the tilt limit throughout these tests.
+
+Removing the commanded lateral shift during pivots reduced right turn
+slip from 60 to 52 cm. It increased right route RMS torso jerk from
+70 to 83 m/s³ and the left placement stopped on unexpected finger contact.
+With full swing height and no lateral shift the right route finished in
+both timing cases, but the left placement still stopped. Neither variant
+produced a qualifying swing on the turn. Both experiments were discarded.
+
+In installed run `20261213-175545-c477` at `06e2514a44`, the same Desktop
+input path sent X to pick the right tin, E for 1.86 s and X to place.
+The active reference included both ankles, the velocity returned to zero
+on release and **Place here** targeted (−1.60, 0.14) m. The tin moved
+21 cm and settled at (−1.599, 0.140) m with 1.9 N support and no grip.
+After withdrawal, during alignment, a sample fell outside the accepted
+capture clock window (5 ms ahead to 100 ms old). The routine reported an
+interruption. The log does not distinguish early from late. The clock
+check remains in force. This test demonstrated a physical set-down in
+simulation, with an unsuccessful action receipt.
 
 #### Previous stationary behaviour
 
