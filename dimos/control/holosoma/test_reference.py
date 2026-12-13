@@ -388,6 +388,33 @@ def test_gradual_steering_keeps_the_support_foot_and_the_step_clock(
     np.testing.assert_array_equal(reference.position, anchor)
 
 
+def test_reversal_limits_the_first_step_while_the_body_is_still_coasting(
+    reference: GlobalReference,
+) -> None:
+    stance = _stance(reference)
+    forward = np.array([0.2, 0.0, 0.0])
+    for _ in range(18):
+        reference.drive(forward, 0.02, [0, 8], stance=stance)
+    start = reference.position.copy()
+    stance.positions[2, 2] += 0.045
+    for tick in range(32):
+        # Continued body travel in the rejected direction used to leave
+        # the reference over 12 cm away when foot planning resumed.
+        stance.positions[0] = start + np.array([0, min(0.06, tick * 0.005), 0])
+        before = reference.position.copy()
+        issued = reference.drive(-forward, 0.02, [0, 8], stance=stance)
+        assert issued.mode == "three_point"
+        assert reference.position[1] < before[1]
+        assert reference.position[1] >= start[1] - 0.016
+        # The diagnostics must follow the actual window after arm swing
+        # has settled, even if a foot is still in the air.
+        report = reference.describe(stance, "episode")
+        np.testing.assert_allclose(report["positions"], issued.positions[0, [4, 5, 1]])
+    stopped = reference.position.copy()
+    reference.drive(np.zeros(3), 0.02, [0, 8], stance=stance)
+    np.testing.assert_array_equal(reference.position, stopped)
+
+
 def test_reversal_keeps_input_and_drops_incompatible_steps(reference: GlobalReference) -> None:
     stance = _stance(reference)
     forward = np.array([0.2, 0.0, 0.0])
@@ -399,6 +426,9 @@ def test_reversal_keeps_input_and_drops_incompatible_steps(reference: GlobalRefe
     # height as a foothold even when the new direction is already steady.
     stance.positions[2, 2] += 0.045
     for tick in range(1, 33):
+        # A following pelvis permits the ordinary acceleration even
+        # while the old swing is airborne.
+        stance.positions[0] = reference.position
         previous = reference.position.copy()
         assert reference.drive(-forward, 0.02, [0, 3, 8], stance=stance).mode == "three_point"
         # Start moving in the new direction on the same tick, from zero

@@ -157,7 +157,9 @@ class GlobalReference:
         self._idle = _WalkingSteps.REST
         self._steady_time = 0.0
 
-    def _walk_command(self, command: FloatArray, dt: float, carrying: bool) -> FloatArray:
+    def _walk_command(
+        self, command: FloatArray, dt: float, stance: KeypointPoses, carrying: bool
+    ) -> FloatArray:
         """Ramp into a stride. Never integrate a released or reversed direction.
 
         A sidestep leaves less room to brake on the outer foot than a
@@ -175,7 +177,18 @@ class GlobalReference:
         speed /= max(1.0, speed / 0.20, abs(target[1]) / 0.15)
         target[:2] = direction * speed
         current = max(0.0, float(self._velocity[:2] @ direction))
-        self._velocity[:2] = direction * min(speed, current + _WalkingSteps.ACCELERATION * dt)
+        ramp = min(speed, current + _WalkingSteps.ACCELERATION * dt)
+        if self._steps is None and self._idle < _WalkingSteps.REST and speed > 0.075:
+            # When reversing in mid-swing the body can travel another 6 cm
+            # in the old direction. Until we have two feet to plan from,
+            # avoid adding a long catch-up step to that error. Keep a slow
+            # response in the new direction, never momentum in the old one.
+            matrix = self.rotation.as_matrix()
+            heading = math.atan2(matrix[1, 0], matrix[0, 0])
+            travel_axis = Rotation.from_euler("z", heading).apply([*direction, 0.0])
+            lead = float((self.position - stance.positions[0]) @ travel_axis)
+            ramp = min(ramp, max(0.015, (0.040 - lead) / 0.20))
+        self._velocity[:2] = direction * ramp
         self._velocity[2] = target[2]
         return target
 
@@ -220,7 +233,7 @@ class GlobalReference:
             self.advance(command, dt)
             return self.window(command, offsets)
 
-        command = self._walk_command(command, dt, carrying)
+        command = self._walk_command(command, dt, stance, carrying)
         self.advance(self._velocity, dt)
         sparse = self._walk_window(command, offsets)
         settled = self._idle >= _WalkingSteps.REST
@@ -267,7 +280,7 @@ class GlobalReference:
             t = self._settling_age + np.asarray(offsets) / CONTROL_RATE
             decay = (1 - minimum_jerk(t / duration))[:, None, None]
             sparse.positions[:, [1, 4, 5]] += decay * self._settling[None]
-            self._issued = sparse
+        self._issued = sparse
         return sparse
 
     def describe(self, actual: KeypointPoses, frame_id: str | None) -> dict[str, Any]:
