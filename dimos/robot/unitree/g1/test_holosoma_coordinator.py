@@ -59,7 +59,7 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ReferenceUpdate
 from dimos.robot.unitree.g1.test_tin_actions import tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
-from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
+from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT, TinTransfer
 from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteFeedback, ToteProgram
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
@@ -1554,6 +1554,78 @@ def test_operator_interaction_requires_measured_object_and_yields_to_takeover(
     c._tick_loop._tick()
     assert c.action_context().current.state == "cancelled"
     assert len(sent) == count + int(interrupt != "estop")
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"with_grippers": True, "interactive_kitchen": True}], indirect=True
+)
+@pytest.mark.parametrize("release", ["neutral", "expire", "stop"])
+def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
+    coordinator: tuple[
+        G1Dex1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
+    ],
+    mocker: MockerFixture,
+    release: str,
+) -> None:
+    c, _, clock, _, q = coordinator
+    wall = mocker.patch("time.time", return_value=100.0)
+    task = c._tasks["holosoma"]
+    assert isinstance(task, G1HolosomaTask) and c._tick_loop is not None
+    spawn = (*EDGE.root[:2], 0.0, *Rotation.from_euler("z", EDGE.heading).as_quat())
+
+    def observe(held: bool) -> None:
+        assert c._tick_loop is not None
+        clock.return_value += 0.02
+        wall.return_value += 0.02
+        feedback(c, q, stamp=clock.return_value, position=(0.0, 0.0, 0.77))
+        right = (
+            tin_sample(RIGHT, wall.return_value, lift=0.052, hand="right", pinch=True, support=0)
+            if held
+            else tin_sample(RIGHT, wall.return_value)
+        )
+        objects = tuple(
+            sample.model_copy(update={"main_pose": spawn})
+            for sample in (right, tin_sample(LEFT, wall.return_value))
+        )
+        c.object_contacts.transport.publish(KitchenFrame(objects=objects))
+        c._tick_loop._tick()
+
+    for _ in range(26):
+        observe(False)
+    c.start_action(Action(verb="pick", target=RIGHT.name), c.action_context().revision)
+    observe(False)
+    assert task.execution and isinstance(task.execution.program, TinTransfer)
+    program = task.execution.program
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "lift")
+    program.reference_end = 0
+    observe(True)
+    ctx = c.action_context()
+    assert ctx.state == RIGHT.held and ctx.drive_reason
+    velocity = Twist(linear=[0.1, 0, 0])
+    c.twist_command.transport.publish(velocity)
+    assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"}) is False
+    observe(True)
+    assert task.execution.running and program.waiting and task.reason == ctx.drive_reason
+    assert not task.command.any() and task.grippers[1].opening == program.openings[1]
+    place = Action(verb="place", target=RIGHT.name + "_out")
+    assert c.action_context().resolve(place, ctx.revision)
+    if release == "stop":
+        c.set_estop(True)
+        assert not task.execution.running
+        return
+    c.task_invoke("holosoma", "stop_motion")
+    assert not task.execution.running
+    c.twist_command.transport.publish(velocity)
+    assert not task.command.any()
+    if release == "neutral":
+        c.twist_command.transport.publish(Twist())
+    else:
+        clock.return_value += task.config.command_timeout + 0.02
+        feedback(c, q, stamp=clock.return_value, position=(0.0, 0.0, 0.77))
+        c._tick_loop._tick()
+    c.twist_command.transport.publish(velocity)
+    assert task.mode == "walk" and task.command[0] > 0
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)

@@ -435,6 +435,9 @@ class G1HolosomaTask(BaseControlTask):
             if mode == "hold":
                 self.stop_motion()
                 return True
+            if mode == "walk" and self.kitchen and (reason := self.kitchen.drive_reason):
+                self.reason = reason
+                return False
             if self.learned is not None:
                 return self._set_learned_mode(mode)
             now = time.perf_counter()
@@ -447,23 +450,8 @@ class G1HolosomaTask(BaseControlTask):
                 self.reason = "Need fresh joint feedback and world pelvis pose"
                 return False
             if mode == "three_point":
-                if not 0 <= now - self.buttons_at <= THREE_POINT_TIMEOUT:
-                    self.reason = "Need fresh controller buttons"
-                    return False
-                local = self.kinematics.local(self.current_q)
-                indices = [4, 5, 1]
-                robot_points = np.column_stack(
-                    [
-                        local.positions[indices],
-                        Rotation.from_quat(
-                            local.orientations[indices], scalar_first=True
-                        ).as_quat(),
-                    ]
-                )
-                try:
-                    self.points.calibrate(robot_points, now)
-                except ValueError as error:
-                    self.reason = str(error)
+                local = self._calibrate_points(now)
+                if local is None:
                     return False
                 self.global_reference = GlobalReference(
                     local, self.current_root.position, self.current_quat
@@ -490,29 +478,31 @@ class G1HolosomaTask(BaseControlTask):
             self.reason = None
             return True
 
+    def _calibrate_points(self, now: float) -> KeypointPoses | None:
+        if not 0 <= now - self.buttons_at <= THREE_POINT_TIMEOUT:
+            self.reason = "Need fresh controller buttons"
+            return None
+        assert self.kinematics is not None
+        local = self.kinematics.local(self.current_q)
+        indices = [4, 5, 1]
+        rotations = Rotation.from_quat(local.orientations[indices], scalar_first=True)
+        try:
+            self.points.calibrate(
+                np.column_stack([local.positions[indices], rotations.as_quat()]), now
+            )
+        except ValueError as error:
+            self.reason = str(error)
+            return None
+        return local
+
     def _set_learned_mode(self, mode: str) -> bool:
         assert self.learned is not None and self.kinematics is not None
         now = time.perf_counter()
         if not self.connection.ready_for_control():
             self.reason = "Need fresh joint feedback before selecting a reference mode"
             return False
-        if mode == "three_point":
-            if not 0 <= now - self.buttons_at <= THREE_POINT_TIMEOUT:
-                self.reason = "Need fresh controller buttons"
-                return False
-            local = self.kinematics.local(self.current_q)
-            indices = [4, 5, 1]
-            robot_points = np.column_stack(
-                [
-                    local.positions[indices],
-                    Rotation.from_quat(local.orientations[indices], scalar_first=True).as_quat(),
-                ]
-            )
-            try:
-                self.points.calibrate(robot_points, now)
-            except ValueError as error:
-                self.reason = str(error)
-                return False
+        if mode == "three_point" and self._calibrate_points(now) is None:
+            return False
         if not self.learned_active:
             self.learned.reset(np.r_[0, 0, DEFAULT_HEIGHT, self.current_quat, self.current_q])
         if mode == "three_point":
@@ -1094,11 +1084,14 @@ class G1HolosomaTask(BaseControlTask):
                 self.reason = "Tracking paused; L3 recalibrates, or select walk to retain the held wrist targets"
                 self.command[:] = 0
                 return
-            if (
-                values.any()
-                and self.mode not in ("walk", "three_point")
-                and not self.set_mode("walk")
+            moving = bool(values.any())
+            if self.kitchen and (
+                reason := self.kitchen.check_drive(moving, t_now, self.config.command_timeout)
             ):
+                self.reason = reason
+                self.command[:] = 0
+                return
+            if moving and self.mode not in ("walk", "three_point") and not self.set_mode("walk"):
                 return
             # Match the bounded speeds exercised in the sparse movement qualification.
             limits = np.array(
@@ -1110,7 +1103,7 @@ class G1HolosomaTask(BaseControlTask):
             )
             self.command = np.clip(values, -limits, limits)
             self.command_at = t_now
-            if values.any():
+            if moving:
                 self.reason = None
 
     def on_three_point_pose(self, pose: PoseStamped, t_now: float) -> None:

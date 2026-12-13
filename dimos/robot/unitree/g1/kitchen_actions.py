@@ -37,6 +37,22 @@ class KitchenActions:
         self.active: WorkArea = self.totes
         self._frame: KitchenFrame | None = None
         self._capture = -float("inf")
+        self._blocked_drive_at = -float("inf")
+
+    @property
+    def drive_reason(self) -> str | None:
+        return self.tins.drive_reason if self.active is self.tins else None
+
+    def check_drive(self, moving: bool, now: float, timeout: float) -> str | None:
+        """A held stick cannot start walking on release or loss of the load."""
+        if not moving:
+            self._blocked_drive_at = -float("inf")
+            return None
+        reason = self.drive_reason
+        if reason or now - self._blocked_drive_at <= timeout:
+            self._blocked_drive_at = now
+            return reason or "Release drive before walking"
+        return None
 
     @property
     def unloaded(self) -> bool:

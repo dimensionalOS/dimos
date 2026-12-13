@@ -43,6 +43,7 @@ from dimos.robot.unitree.g1.tin_program import (
     Tin,
     TinTransfer,
 )
+from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult
 
@@ -54,16 +55,28 @@ def _tilted(m: Measurement, degrees: float) -> bool:
     )
 
 
-def _resting(m: Measurement) -> bool:
+def _supported(m: Measurement) -> bool:
     obs = m.observation
     return (
-        abs(obs.clearance) < 0.005
-        and 1.0 <= obs.support_force <= 2.7
-        and m.speed < 0.02
-        and m.spin < 0.22
-        and m.robot_force < 0.2
-        and not _tilted(m, 3)
+        1.0 <= obs.support_force <= 2.7 and m.speed < 0.02 and m.spin < 0.22 and m.robot_force < 0.2
     )
+
+
+def _resting(m: Measurement) -> bool:
+    return abs(m.observation.clearance) < 0.005 and _supported(m) and not _tilted(m, 3)
+
+
+def _on_floor(m: Measurement) -> bool:
+    # Clearance is the *lowest* point relative to the table, including tilt.
+    # An object on its side is supported by the floor at apartment z=0.
+    return abs(m.observation.clearance + float(TASK_OBJECT[2])) < 0.005
+
+
+def _clear_of_stance(m: Measurement) -> bool:
+    # Cover the full approach and back-away corridor, including lateral
+    # entry error. A dropped object in the footpath must still block a step.
+    x, y, _ = m.observation.object_position
+    return abs(x - float(EDGE.root[0])) > 0.80 or y < 0.0 or y > 1.65
 
 
 def _alignment(root: FloatArray, quat: FloatArray) -> str | None:
@@ -135,9 +148,12 @@ class TinActions:
             m = Measurement.cylinder(
                 message, now - max(0.0, age), name, diameter=DIAMETER, height=HEIGHT
             )
+            previous = self.latest.get(name)
+            if previous is not None and _on_floor(m) != _on_floor(previous):
+                self.settled.pop(name, None)
             self.latest[name] = m
             self.invalid.pop(name, None)
-            if _resting(m) or self._under_grip(name, m):
+            if _resting(m) or self._under_grip(name, m) or (_on_floor(m) and _supported(m)):
                 self.settled.setdefault(name, stamp)
             else:
                 self.settled.pop(name, None)
@@ -145,6 +161,18 @@ class TinActions:
                 if gap > MAX_AGE:
                     raise ValueError("Observation gap during the interaction")
                 self._watch(name, m)
+            elif self.state == "interrupted" and self.selected and self.selected.name == name:
+                # The failed action stays failed. A supported, detached load
+                # on the floor no longer needs a table withdrawal or pins the
+                # robot to this work area. Never issue motion on observation.
+                if _on_floor(m) and self._settled(name):
+                    self.state = "ready"
+                    self.revision = uuid.uuid4().hex
+                    if self.current:
+                        self.current = self.current.model_copy(
+                            update={"detail": f"{self.selected.label} dropped on the floor"}
+                        )
+                    self.selected = None
         except ValueError as exc:
             self.settled.pop(name, None)
             if self.execution and self.execution.running:
@@ -161,6 +189,10 @@ class TinActions:
             raise ValueError("Work frame changed during the interaction")
         active = self.selected is not None and name == self.selected.name
         transfer = self.transfer if active else None
+        if not active and _on_floor(start):
+            if not (_on_floor(m) and _supported(m) and _clear_of_stance(m)):
+                raise ValueError(f"{TINS[name].label} no longer clear of the work area")
+            return
         if _tilted(m, 8):
             raise ValueError(f"{TINS[name].label} tipped past 8°")
         if transfer and transfer.phase == "lower" and _tilted(m, 3):
@@ -227,6 +259,19 @@ class TinActions:
             return self.execution.program
         return None
 
+    @property
+    def drive_reason(self) -> str | None:
+        # A tin is grasped at a fixed table stance. Planar drive would
+        # cancel the program and sweep the loaded wrist out of its volume.
+        transfer = self.transfer
+        if not (transfer and self.execution and self.execution.running):
+            return None
+        if transfer.waiting:
+            return "Place the tin before walking"
+        if transfer.phase in ("close", "lift", "move", "place", "release"):
+            return "Finish the tin transfer before walking"
+        return None
+
     def fresh(self, now: float) -> Measurement:
         if self.execution and self.execution.running and self.problem:
             raise ValueError(self.problem)
@@ -244,11 +289,11 @@ class TinActions:
             raise ValueError("Tin measurements disagree about the work frame")
         return self.latest[self.selected.name if self.selected else RIGHT.name]
 
+    def _settled(self, name: str) -> bool:
+        return name in self.settled and self.capture[name] - self.settled[name] >= 0.45
+
     def _stable(self) -> bool:
-        return all(
-            name in self.settled and self.capture[name] - self.settled[name] >= 0.45
-            for name in TINS
-        )
+        return all(self._settled(name) for name in TINS)
 
     def in_selection(self, tin: Tin, now: float) -> bool:
         """Only settled tins still in the starting strip belong to the next batch."""
@@ -278,6 +323,9 @@ class TinActions:
             turn = frame.rotation * Rotation.from_quat(quat, scalar_first=True)
             orientation = turn.as_quat(scalar_first=True)
             distance, angle = EDGE.errors(robot, orientation)
+            for name, measurement in self.latest.items():
+                if _on_floor(measurement) and not _clear_of_stance(measurement):
+                    reason = reason or f"{TINS[name].label} on the floor in the approach path"
             if held:
                 reading = self.latest[held.tin.name].observation
                 if (
@@ -289,6 +337,13 @@ class TinActions:
             elif not self._stable():
                 if self.state == "interrupted":
                     for name, measurement in self.latest.items():
+                        if _on_floor(measurement):
+                            if not self._settled(name):
+                                reason = (
+                                    reason
+                                    or f"Waiting for {TINS[name].label} to settle on the floor"
+                                )
+                            continue
                         limit = 4 if TINS[name] == self._reset_tin else 3
                         if _tilted(measurement, limit):
                             reason = reason or (
@@ -385,7 +440,7 @@ class TinActions:
                     "Slide right" if tin.hand else "Slide left",
                     tin.label,
                     np.asarray(obj.observation.object_position),
-                    tin.blocked(obj) or aligned,
+                    "On the floor, out of reach" if _on_floor(obj) else tin.blocked(obj) or aligned,
                     method="Push sideways, withdraw and check both objects",
                 )
         for tin in TINS.values():
@@ -398,7 +453,9 @@ class TinActions:
                 "Pick up",
                 tin.label,
                 np.asarray(obj.observation.object_position),
-                tin.pickup_reason(obj) or aligned,
+                "On the floor, out of reach"
+                if _on_floor(obj)
+                else tin.pickup_reason(obj) or aligned,
                 produces=tin.held,
                 method=("Right" if tin.hand else "Left") + " hand · reach, pinch and lift",
             )
@@ -432,6 +489,7 @@ class TinActions:
         if (
             not (running or reason)
             and self.state == "ready"
+            and all(_resting(m) for m in self.latest.values())
             and not any(tin.in_strip(self.latest[tin.name]) for tin in TINS.values())
         ):
             status = (
@@ -459,6 +517,7 @@ class TinActions:
             candidate_name="Tabletop tins",
             candidate_sha256=self.digest,
             state=self.state,
+            drive_reason=self.drive_reason,
             age_s=max(
                 (max(0.0, now - m.observation.time) for m in self.latest.values()), default=None
             ),
@@ -568,6 +627,8 @@ class TinActions:
             return "Hands did not return to rest"
         root, quat = pose.positions[0], pose.orientations[0]
         if self.selected and self.current.action.verb != "recover":
+            if not _resting(self.latest[self.selected.name]):
+                return "Tin did not settle upright on the table"
             if not self.touched:
                 return "No measured finger contact"
             if self.transfer:

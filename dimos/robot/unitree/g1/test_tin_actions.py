@@ -949,6 +949,80 @@ def test_recovery_explains_tilt_that_blocks_withdrawal() -> None:
         menu.resolve(Action(verb="recover", target="tins"), menu.revision)
 
 
+def _dropped(
+    stamp: float, *, near: bool = False, hand: str = "", support: float = 1.86
+) -> KitchenObject:
+    # a74d measured a cylinder resting on its side far from the table.
+    sample = tin_sample(RIGHT, stamp, tilt=90, hand=hand, support=support)
+    position = (-1.30, 0.81, 0.0341) if near else (-2.98, 2.79, 0.0341)
+    snapshot = sample.snapshot.model_copy(
+        update={
+            "pose": (*position, *sample.snapshot.pose[3:]),
+            "contacts": tuple(
+                c.model_copy(update={"point": position}) for c in sample.snapshot.contacts
+            ),
+        }
+    )
+    return sample.model_copy(update={"snapshot": snapshot})
+
+
+@pytest.mark.parametrize("event", ["floor", "contact", "unsupported", "gap", "footpath"])
+def test_dropped_tin_requires_observed_separation_before_other_work(event: str) -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    area = kitchen.tins
+    for i in range(26):
+        t = i * 0.02
+        for item in (RIGHT, LEFT):
+            kitchen.observe(tin_sample(item, 100 + t), t, 100 + t, EDGE.root)
+    run, _ = _hold(area, RIGHT)
+    run.cancel("Manual takeover", 0.53)
+    area.refresh()
+    interrupted = area.revision
+    for i in range(26):
+        if event == "gap" and i in (18, 19, 20):
+            continue
+        t = 0.54 + i * 0.02
+        dropped = _dropped(
+            100 + t,
+            near=event == "footpath",
+            hand="right" if event == "contact" else "",
+            support=0.0 if event == "unsupported" else 1.86,
+        )
+        kitchen.observe_frame(
+            KitchenFrame(objects=(dropped, tin_sample(LEFT, 100 + t))), t, 100 + t, EDGE.root
+        )
+        if i == 21:
+            assert not kitchen.unloaded
+    ctx = kitchen.context(1.04, EDGE.root, QUAT, None)
+    assert ctx.current and ctx.current.state == "cancelled" and not run.running
+    if event != "floor":
+        assert all(o.reason for o in ctx.offers)
+        if event == "footpath":
+            assert "approach path" in ctx.detail
+        else:
+            assert not kitchen.unloaded
+        return
+    assert kitchen.unloaded and ctx.state == "ready" and ctx.revision != interrupted
+    assert "dropped" in ctx.current.detail
+    assert [o.target for o in ctx.objects if o.collection] == [LEFT.name]
+    assert not any(o.verb == "recover" for o in ctx.offers)
+    with pytest.raises(ValueError, match="floor"):
+        ctx.resolve(RIGHT_ACTION, ctx.revision)
+    with pytest.raises(ValueError, match="expired"):
+        ctx.resolve(Action(verb="pick", target=LEFT.name), interrupted)
+    request = Action(verb="pick", target=LEFT.name)
+    assert ctx.resolve(request, ctx.revision)
+    program = area.prepare(request, _neutral(), _neutral(), 1.04, 0.25, 1)
+    assert isinstance(program, TinTransfer)
+    second = ProgramExecution(program, "map", 1.04, area.digest)
+    area.start(request, second)
+    area.observe(_dropped(101.06), 1.06, 101.06)
+    assert area.fresh(1.06).observation.object_position[0] == LEFT.x
+    area.observe(_dropped(101.08, near=True), 1.08, 101.08)
+    with pytest.raises(ValueError, match="no longer clear"):
+        area.fresh(1.08)
+
+
 @pytest.mark.parametrize("event", ["air", "early_support", "miss"])
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
 def test_finish_setdown_slowly_without_driving_into_early_support(event: str, tin: Tin) -> None:

@@ -96,6 +96,9 @@ class ActionContext(BaseModel):
     candidate_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     state: str
     detail: str
+    # A provider may reserve the current stance while manipulating a load.
+    # This explains its drive rejection. Enforcement stays with the controller.
+    drive_reason: str | None = None
     offers: tuple[ActionOffer, ...]
     objects: tuple[ActionObject, ...] = ()
     current: ActionResult | None = None

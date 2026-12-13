@@ -34,6 +34,22 @@ GlobalMocap. The blueprint name still contains SONIC. Recording is off.
    group now has zero matches. The saved definition remains under
    **Other routines** until the group is available again.
 
+### Driving after a single pickup
+
+The tin grasp uses a fixed stance at the table. After **Pick**, choose
+**Place** at the original or outward spot. Drive input during the pinch,
+lift or placement keeps the active grasp. Release the stick or key before
+confirming the placement. Once the hand has withdrawn, drive normally.
+Stop, emergency stop and deliberate gripper takeover still interrupt.
+
+In session `a74d` a drive input switched from the grasp to Walk. The
+right tin ended up on its side on the floor. Its tilt made even the
+unaffected left tin unavailable. Floor support now requires fresh measured
+separation from the robot and a 450 ms dwell. A tin near the feet still
+blocks the approach. A detached tin away from the work area is excluded
+from the next group. Check the stance and use **Line up at tins** if
+needed. This never initiates a move or a retry on its own.
+
 The saved definition below has ID
 `48942cd15d1a2a9a67e448f17c645713fa2b6dc1c5dd829c553358ea0795933d`.
 
