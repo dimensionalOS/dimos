@@ -227,6 +227,7 @@ class TinTransfer(PoseProgram):
         self._held_since: float | None = None
         self._lowering = 0.0
         self._final_depth: float | None = None
+        self._adjusted_reach = False
         self._adjusted_entry = False
         self._centered = False
         self._last_capture: float | None = None
@@ -265,7 +266,9 @@ class TinTransfer(PoseProgram):
         self.destination = goal.copy()
         self.waiting = False
 
-    def _align(self, wrists: KeypointPoses) -> None:
+    def _align(
+        self, now: float, wrists: KeypointPoses, reading: ObjectObservation
+    ) -> ReferenceUpdate | None:
         hand = self.tin.hand
         rotation = Rotation.from_quat(wrists.orientations[hand], scalar_first=True)
         pad = wrists.positions[hand] + rotation.apply(PINCH)
@@ -273,8 +276,37 @@ class TinTransfer(PoseProgram):
         # After a previous pickup the feet can finish closer to the table.
         # The left pad then lands short and to the right of the rim. Trim
         # the approach before entry, bounded by the open finger margin.
-        if self.tin.hand == 0 and -0.029 <= x < -0.010 and 0.010 < y <= 0.028:
+        if hand == LEFT.hand and -0.029 <= x < -0.010 and 0.010 < y <= 0.028:
             self._bias[:2] = (min(0.012, 0.32 * (0.007 - x)), max(-0.012, -0.75 * (y - 0.009)))
+        elif (
+            hand == LEFT.hand
+            and not self._adjusted_reach
+            and (x < -0.018 or y > 0.028)
+            and -0.036 <= x <= 0.018
+            and -0.010 <= y <= 0.035
+            and 0.110 <= z <= 0.155
+            and reading.robot_force is not None
+            and 0 <= reading.robot_force < 0.15
+            and 1 <= reading.support_force <= 2.7
+            and abs(reading.clearance) <= 0.003
+            and np.linalg.norm(np.asarray(reading.object_position) - self.pickup) <= 0.003
+        ):
+            # One horizontal trim above the rim. Keep both feet planted and
+            # fingers open, then remeasure against the original entry band.
+            trim = np.array([-x, 0.008 - y])
+            trim *= min(0.75, 0.022 / np.linalg.norm(trim))
+            target = self.stages[self.index].target
+            pos = target.positions.copy()
+            pos[hand, :2] += trim
+            self._adjusted_reach = True
+            duration = 0.96
+            self.reference_end = now + duration
+            return ReferenceUpdate(
+                KeypointPoses(pos, target.orientations),
+                duration,
+                correction=True,
+                walk=self._stance,
+            )
         elif abs(x) > 0.018:
             raise ValueError(
                 f"Wrist outside the entry band by the rim ({x * 1000:.0f} mm sideways)"
@@ -283,6 +315,7 @@ class TinTransfer(PoseProgram):
             raise ValueError(
                 f"Wrist outside the entry band by the rim ({y * 1000:.0f} mm depth, {z * 1000:.0f} mm high)"
             )
+        return None
 
     def _update(self, now: float, duration: float, *, correction: bool = False) -> ReferenceUpdate:
         walk: PlantedFeet | PickupSteps | None = None
@@ -405,7 +438,9 @@ class TinTransfer(PoseProgram):
         ):
             return None
         if self.phase == "reach":
-            self._align(observed_wrists)
+            correction = self._align(now, observed_wrists, observation)
+            if correction is not None:
+                return correction
         elif self.phase == "lower":
             correction = self._check_entry(now, observed_wrists, observation)
             if correction is not None:

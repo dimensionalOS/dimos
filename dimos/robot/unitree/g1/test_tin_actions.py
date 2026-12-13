@@ -737,6 +737,62 @@ def test_finish_the_step_above_the_rim_or_stop(event: str) -> None:
 
 
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize(
+    "event", ["side", "short", "miss", "contact", "missing", "loose", "moved", "low"]
+)
+def test_second_pick_rechecks_the_rim_from_planted_feet(tin: Tin, event: str) -> None:
+    area = ready()
+    _, program = _lift(area, tin)
+    _phase(program, "reach")
+    target = program.stages[program.index].target
+    before = target.positions.copy()
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    hand = tin.hand
+    reading = replace(
+        area.latest[tin.name].observation,
+        time=0.5,
+        robot_force=None if event == "missing" else (0.25 if event == "contact" else 0.0),
+        support_force=0.2 if event == "loose" else 1.8,
+    )
+    if event == "moved":
+        x, y, z = reading.object_position
+        reading = replace(reading, object_position=(x + 0.005, y, z))
+    wrists.orientations[hand] = [1, 0, 0, 0]
+    centred = np.asarray(program.pickup) - np.array([0.158, 0, 0])
+    error = (
+        (0.0, 0.029, 0.133)
+        if event == "short"
+        else (-0.034, 0.012, 0.101 if event == "low" else 0.130)
+    )
+    wrists.positions[hand] = centred + error
+    if tin == RIGHT or event not in ("side", "short", "miss"):
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(0.5, wrists, settled=True, observation=reading)
+        assert program.phase == "reach" and program.openings == (1, 1)
+        return
+    update = program.step(0.5, wrists, settled=True, observation=reading)
+    assert update and update.correction and isinstance(update.walk, PlantedFeet)
+    assert program.phase == "reach" and program.openings == (1, 1)
+    delta = update.target.positions - before
+    assert 0 < np.linalg.norm(delta) <= 0.022001
+    assert delta[hand, 1] < 0 if event == "short" else delta[hand, 0] > 0
+    delta[hand, :2] = 0
+    np.testing.assert_array_equal(delta, 0)
+    np.testing.assert_array_equal(target.positions, before)
+    now = program.reference_end + 0.45
+    reading = replace(reading, time=now)
+    if event == "miss":
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(now, wrists, settled=True, observation=reading)
+        assert program.phase == "reach" and program.openings == (1, 1)
+        return
+    wrists.positions[hand] = centred + np.array([0.006, 0.010, 0.123])
+    lower = program.step(now, wrists, settled=True, observation=reading)
+    assert lower and program.phase == "lower" and lower.walk is update.walk
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
 def test_landing_with_light_support_preserves_the_pinch_and_feet(tin: Tin) -> None:
     area = ready()
     _, program = _hold(area, tin)
