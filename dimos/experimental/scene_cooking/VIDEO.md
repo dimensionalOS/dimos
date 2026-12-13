@@ -139,7 +139,25 @@ layout = fit_table(
 
 X points out of the near edge and Y to the right as seen by the operator.
 The interval is the lateral range of allowed object **centres** relative
-to the pickup. The loader translates the task to the existing simulation
+to the pickup. A line review leaves depth fixed. If you have checked a
+whole rectangle, also pass `clear_depth_m=(-0.05, 0.05)` for up to 5 cm
+toward the back and 5 cm toward the operator. Inspect the complete sweep
+including fingers, neighbouring objects and clearance in that volume.
+All numbers here are examples for the synthetic kitchen.
+
+When preparing a new evaluation, derive the target from that same survey.
+
+```python
+target = layout.destination(right_m=-0.145)
+# Put layout.model_dump(mode="json", exclude_none=True) and target in the
+# new table_fixture and destination_position fields of the task protocol.
+```
+
+This keeps the goal on the measured support. A destination outside the
+reviewed area or from a different table height fails validation. A valid
+surface point can still be beyond the robot's reach.
+
+ The loader translates the task to the existing simulation
 coordinates. It uses the estimated table dimensions, relative pickup and
 yaw. It retains the 300 × 200 × 150 mm tote template, a 0.85 kg mass,
 assumed floor, leg shapes, thickness and material parameters. The tabletop

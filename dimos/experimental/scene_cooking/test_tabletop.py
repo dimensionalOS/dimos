@@ -76,6 +76,9 @@ def test_arbitrary_camera_world_fits_the_same_table_and_tote(fitted: TableFixtur
         ("landmark_sensitivity_m", 0.02),
         ("fit_error_m", 0.02),
         ("clear_interval_m", (0.05, 0.12)),
+        ("clear_depth_m", (0.01, 0.08)),
+        ("clear_depth_m", (-0.06, 0.13)),
+        ("clear_depth_m", (-1.0, 0.04)),
         ("clear_interval_m", (-0.15, 0.27)),
         ("rim_envelope_m", (0.35, 0.25, 0.15)),
         ("pickup_m", (0.63, 0.02)),
@@ -86,3 +89,16 @@ def test_refuse_an_uncertain_or_overhanging_fixture(
 ) -> None:
     with pytest.raises(ValueError):
         TableFixture.model_validate({**fitted.model_dump(), field: bad})
+
+
+def test_only_explicit_review_can_extend_the_original_strip(fitted: TableFixture) -> None:
+    assert fitted.destination(right_m=-0.145) == pytest.approx((-0.47, -0.065, 0.708))
+    with pytest.raises(ValueError, match="outside"):
+        fitted.destination(outward_m=0.01, right_m=-0.145)
+    patch = TableFixture.model_validate({**fitted.model_dump(), "clear_depth_m": (-0.04, 0.05)})
+    assert patch.destination(outward_m=0.05, right_m=-0.145) == pytest.approx(
+        (-0.42, -0.065, 0.708)
+    )
+    assert patch.destination(outward_m=-0.04, right_m=0.04) == pytest.approx((-0.51, 0.12, 0.708))
+    with pytest.raises(ValueError, match="outside"):
+        patch.destination(outward_m=-0.041)

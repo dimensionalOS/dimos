@@ -47,7 +47,7 @@ from dimos.evals.environments.lib.tote import ToteLimits, ToteResult, grade_tote
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.simulation.scenes.kitchen_living.room import ORIGINAL_TOTE_SCALE, ToteScale
-from dimos.simulation.scenes.kitchen_living.table import PICKUP_XY, TableFixture
+from dimos.simulation.scenes.kitchen_living.table import TableFixture
 
 PROTOCOL_PATH = Path(__file__).parents[1] / "suites" / "g1_tote_protocol.json"
 SOLVES_PER_TICK = 10
@@ -66,17 +66,17 @@ def table_fixture(settings: dict[str, Any]) -> TableFixture | None:
         return None
     layout = TableFixture.model_validate(settings["table_fixture"])
     destination = np.asarray(settings.get("destination_position", []), dtype=float)
-    low, high = layout.clear_interval_m
     if (
         destination.shape != (3,)
         or not np.isfinite(destination).all()
-        or abs(destination[0] - PICKUP_XY[0]) > 1e-6
-        or not low <= destination[1] - PICKUP_XY[1] <= high
+        or not layout.contains(float(destination[0]), float(destination[1]))
         or abs(destination[2] - layout.table_m[2]) > 1e-6
         or "destination_quaternion" in settings
         or "gait" in settings
     ):
-        raise ValueError("Declare a placement on the surveyed table within the reviewed strip")
+        raise ValueError(
+            "Declare a placement on the surveyed table within the reviewed strip or patch"
+        )
     return layout
 
 

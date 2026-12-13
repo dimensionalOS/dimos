@@ -49,7 +49,13 @@ def _rectangle(
     return size, axes, float(np.max(np.linalg.norm(residual, axis=1)))
 
 
-def fit_table(path: Path, *, clear_interval_m: tuple[float, float], review: str) -> TableFixture:
+def fit_table(
+    path: Path,
+    *,
+    clear_interval_m: tuple[float, float],
+    review: str,
+    clear_depth_m: tuple[float, float] | None = None,
+) -> TableFixture:
     """Locate a level support and tote using rim corners and two visible floor contacts.
 
     The two floor marks give a height under the level-support assumption.
@@ -87,6 +93,7 @@ def fit_table(path: Path, *, clear_interval_m: tuple[float, float], review: str)
         pickup_m=(float(x), float(y)),
         yaw_rad=float(np.arctan2(basis[1] @ rotation[0], basis[0] @ rotation[0])),
         clear_interval_m=clear_interval_m,
+        clear_depth_m=clear_depth_m,
         review=review,
         scale_sensitivity=survey.scale_sensitivity,
         landmark_sensitivity_m=max(pt.leave_one_out_m for pt in marks),

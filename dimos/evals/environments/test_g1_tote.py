@@ -52,9 +52,28 @@ def test_measured_table_never_inherits_a_counter_goal() -> None:
         "landmark_sensitivity_m": 0.004,
         "fit_error_m": 0.002,
     }
-    for xyz in [[-0.91, 2.56, 0.9125], [-0.47, -0.065, 0.76], [-0.47, -0.13, 0.72]]:
+    for xyz in [
+        [-0.52, -0.065, 0.72],
+        [-0.91, 2.56, 0.9125],
+        [-0.47, -0.065, 0.76],
+        [-0.47, -0.13, 0.72],
+    ]:
         with pytest.raises(ValueError, match="reviewed strip"):
             table_fixture({"table_fixture": layout, "destination_position": xyz})
+    patch = table_fixture(
+        {
+            "table_fixture": {**layout, "clear_depth_m": [-0.05, 0.05]},
+            "destination_position": [-0.52, -0.065, 0.72],
+        }
+    )
+    assert patch is not None
+    assert patch.destination(outward_m=-0.05, right_m=-0.145) == pytest.approx(
+        (-0.52, -0.065, 0.72)
+    )
+    with pytest.raises(ValueError, match="reviewed strip"):
+        table_fixture(
+            {"table_fixture": patch.model_dump(), "destination_position": [-0.53, -0.065, 0.72]}
+        )
     fixture = table_fixture(
         {"table_fixture": layout, "destination_position": [-0.47, -0.065, 0.72]}
     )

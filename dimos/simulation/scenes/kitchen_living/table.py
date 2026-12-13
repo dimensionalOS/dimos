@@ -51,6 +51,8 @@ class TableFixture(BaseModel):
     # Reviewed allowed CENTRES relative to pickup along the Y axis. The
     # author must inspect the full object and gripper sweep at each end.
     clear_interval_m: tuple[float, float]
+    # Signed X offsets from pickup. Older surveys only checked the line at X=0.
+    clear_depth_m: tuple[float, float] | None = None
     review: str = Field(min_length=10)
     # Sensitivity to omitting a view and maximum rectangle fit error.
     scale_sensitivity: float = Field(ge=0, le=0.02)
@@ -65,18 +67,35 @@ class TableFixture(BaseModel):
         if any(abs(a - b) > 0.015 for a, b in zip(self.rim_envelope_m, SMALL_SIZE, strict=True)):
             raise ValueError("Observed envelope is incompatible with the small tote proxy")
         low, high = self.clear_interval_m
-        if not low <= 0 <= high:
-            raise ValueError("The reviewed strip must include the pickup position")
+        back, front = self.clear_depth_m or (0.0, 0.0)
+        if not low <= 0 <= high or not back <= 0 <= front:
+            raise ValueError("The reviewed strip or patch must include the pickup position")
         x, y = self.pickup_m
         c, s = abs(cos(self.yaw_rad)), abs(sin(self.yaw_rad))
         dx, dy, _ = SMALL_SIZE
         margin = 0.02 + max(self.landmark_sensitivity_m, self.fit_error_m)
         if (
-            abs(x) + (dx * c + dy * s) / 2 + margin > length / 2
+            max(abs(x + back), abs(x + front)) + (dx * c + dy * s) / 2 + margin > length / 2
             or max(abs(y + low), abs(y + high)) + (dx * s + dy * c) / 2 + margin > width / 2
         ):
             raise ValueError("Tote footprint or reviewed movement exceeds the support")
         return self
+
+    def contains(self, x: float, y: float) -> bool:
+        """Whether the requested tote centre is in the reviewed patch in task coordinates."""
+        back, front = self.clear_depth_m or (0.0, 0.0)
+        low, high = self.clear_interval_m
+        u, v = x - PICKUP_XY[0], y - PICKUP_XY[1]
+        return back - 1e-8 <= u <= front + 1e-8 and low - 1e-8 <= v <= high + 1e-8
+
+    def destination(
+        self, *, outward_m: float = 0.0, right_m: float = 0.0
+    ) -> tuple[float, float, float]:
+        """Resolve a local placement at this survey's measured height."""
+        x, y = PICKUP_XY[0] + outward_m, PICKUP_XY[1] + right_m
+        if not self.contains(x, y):
+            raise ValueError("Destination outside the reviewed strip or patch")
+        return x, y, self.table_m[2]
 
     @property
     def top_center(self) -> tuple[float, float, float]:

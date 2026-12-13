@@ -28,7 +28,7 @@ from dimos.experimental.scene_cooking.tabletop import fit_table
 spec = json.loads(Path("table_protocol.json").read_text())["table_fixture"]
 fixture = fit_table(Path("survey.json"), clear_interval_m=(-0.15, 0.06),
                     review=spec["review"])
-assert fixture.model_dump(mode="json") == spec
+assert fixture.model_dump(mode="json", exclude_none=True) == spec
 (Path(os.environ["WORK"]) / "fixture.json").write_text(fixture.model_dump_json(indent=2))
 PY
 ```
