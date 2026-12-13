@@ -757,6 +757,40 @@ class TinTransfer(PoseProgram):
                 pos[hand, 2] += height - self._lowering
         return KeypointPoses(pos, base.orientations)
 
+    def _open_trim(
+        self, pose: KeypointPoses, wrist: int, reading: ObjectObservation
+    ) -> FloatArray | None:
+        """Recenter the open jaws horizontally by at most one finger margin."""
+        if (
+            reading.robot_force is None
+            or not 0 <= reading.robot_force <= 3
+            or reading.finger_forces[self.tin.hand] > 0.2
+        ):
+            return None
+        axis = Rotation.from_quat(pose.orientations[wrist], scalar_first=True).as_matrix()[:, 1]
+        offset = float((np.asarray(reading.object_position) - pose.positions[wrist]) @ axis)
+        if not 0.006 < abs(offset) <= 0.020:
+            return None
+        return np.asarray(axis[:2] * np.clip(offset, -JAW_MARGIN, JAW_MARGIN), dtype=np.float64)
+
+    def release_shift(self, actual: KeypointPoses, reading: ObjectObservation) -> FloatArray | None:
+        """Clear the rim after a missed right-hand table entry with open fingers."""
+        if (
+            self.tin.hand != RIGHT.hand
+            or self.grasp.station.counter
+            or self.grasp.sideways
+            or reading.robot_force is None
+            or reading.robot_force <= 0.2
+        ):
+            return None
+        shift = self._open_trim(actual, 4 + self.tin.hand, reading)
+        if shift is None:
+            return None
+        # The table faces south. Leave half an open-jaw margin for the
+        # palm as the planted pickup switches to an upper-body reference.
+        shift[1] += JAW_MARGIN / 2
+        return shift
+
     def _check_entry(
         self, now: float, wrists: KeypointPoses, reading: ObjectObservation
     ) -> ReferenceUpdate | None:
@@ -772,6 +806,23 @@ class TinTransfer(PoseProgram):
             if axis[2] < 0.4:
                 raise ValueError("Wrist too steep for the upright pinch")
             depth = x - z * axis[0] / axis[2]
+            # One open finger may graze the rim after a walk. Centre it
+            # just as on release, only over a supported, unmoved cylinder.
+            # The next settled reading must pass the original entry checks.
+            if (
+                not self._adjusted_entry
+                and 0.011 < abs(side) <= 0.020
+                and 0.170 <= x <= 0.198
+                and 0.145 <= depth <= 0.164
+                and 1 <= reading.support_force <= 2.7
+                and abs(reading.clearance) <= 0.003
+                and np.linalg.norm(np.subtract(reading.object_position, self.pickup)) <= 0.004
+            ):
+                shift = self._open_trim(wrists, hand, reading)
+                if shift is not None:
+                    self._bias[:2] += shift
+                    self._adjusted_entry = True
+                    return self._update(now, 0.8, correction=True)
             if depth > 0.164:
                 if (
                     self._adjusted_entry
@@ -938,9 +989,15 @@ class TinTransfer(PoseProgram):
             # Use achieved lift before descending. The loaded arm can
             # track substantially lower after a deep approach.
             assert self.destination is not None
-            if self.destination[0] != self.pickup[0]:
-                # Break the outward descent above the support to limit
-                # touchdown speed. The left wrist tracks lower under load.
+            outward = self.destination[0] != self.pickup[0]
+            if outward or (
+                self.tin.hand == RIGHT.hand
+                and not self.grasp.station.counter
+                and not self.grasp.sideways
+            ):
+                # Slow the final descent above the support. A deep right
+                # reach can strike the table even when returning in place.
+                # The left wrist tracks lower under load.
                 if self.tin.hand == LEFT.hand:
                     self._final_depth = 0.005 - float(
                         np.clip(0.078 - observation.clearance, 0, 0.024)
@@ -997,22 +1054,10 @@ class TinTransfer(PoseProgram):
             if observation.robot_force > 0.2:
                 # The wrist may relax onto one side of the upright cylinder
                 # after opening. Centre the open fingers before withdrawing.
-                hand = self.tin.hand
-                axis = Rotation.from_quat(
-                    observed_wrists.orientations[hand], scalar_first=True
-                ).as_matrix()[:, 1]
-                offset = float(
-                    (np.asarray(observation.object_position) - observed_wrists.positions[hand])
-                    @ axis
-                )
-                if (
-                    self._centered
-                    or observation.finger_forces[hand] > 0.2
-                    or observation.robot_force > 3
-                    or not 0.006 < abs(offset) <= 0.020
-                ):
+                trim = self._open_trim(observed_wrists, self.tin.hand, observation)
+                if self._centered or trim is None:
                     raise ValueError("Open fingers still touching the tin")
-                self._bias[:2] += axis[:2] * np.clip(offset, -0.012, 0.012)
+                self._bias[:2] += trim
                 self._centered = True
                 return self._update(now, 0.8, correction=True)
         self.index += 1

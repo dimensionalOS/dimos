@@ -21,8 +21,16 @@ from scipy.spatial.transform import Rotation
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
-from dimos.robot.unitree.g1.manipulation import ProgramExecution
-from dimos.robot.unitree.g1.test_tin_actions import QUAT, _neutral, _phase, ready, tin_sample
+from dimos.robot.unitree.g1.manipulation import ObjectObservation, ProgramExecution
+from dimos.robot.unitree.g1.test_tin_actions import (
+    QUAT,
+    _hold,
+    _lift,
+    _neutral,
+    _phase,
+    ready,
+    tin_sample,
+)
 from dimos.robot.unitree.g1.tin_actions import TinActions
 from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT, Tin, TinTransfer
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
@@ -233,3 +241,129 @@ def test_counter_pick_checks_direction_of_roll_before_approaching(speed: float) 
     with pytest.raises(ValueError, match="rolled toward the palm"):
         program.step(0.5, wrists, settled=True, observation=sample)
     assert program.phase == "reach" and program.openings == (1, 1)
+
+
+@pytest.mark.parametrize("event", ["clear", "blocked", "intrusion"])
+def test_open_finger_recovery_checks_withdrawal_instead_of_sliding(event: str) -> None:
+    area = ready()
+    # The right hand approaches Tin 2 after Tin 1 was placed to its right.
+    root = np.array([-1.12, 0.714, 0.77])
+    menu = area.context(0.5, root, QUAT, None)
+    pick = Action(verb="pick", target=LEFT.name)
+    assert menu.resolve(pick, menu.revision)
+    program = area.prepare(pick, _neutral(), _neutral(), 0.5, 0.25, 1)
+    assert isinstance(program, TinTransfer) and program.tin.hand == RIGHT.hand
+    run = ProgramExecution(program, "map", 0.5, area.digest)
+    area.start(pick, run)
+    _phase(program, "lower")
+    run.cancel("Pinch off centre", 0.52)
+    area.refresh()
+    for i in range(26):
+        t = 0.54 + 0.02 * i
+        sample = tin_sample(
+            LEFT, 100 + t, hand="right", finger_force=1.25, support=2.08, clutter=event == "blocked"
+        )
+        area.observe(sample, t, 100 + t)
+        area.observe(tin_sample(RIGHT, 100 + t), t, 100 + t)
+    m = area.latest[LEFT.name]
+    assert program.tin.sweep_reason(m, m.observation.object_position)
+    action = Action(verb="recover", target="tins")
+    menu = area.context(1.04, root, QUAT, None)
+    if event == "blocked":
+        with pytest.raises(ValueError, match="blocked by mug"):
+            menu.resolve(action, menu.revision)
+        return
+    assert menu.resolve(action, menu.revision).label == "Release and reset"
+    start = _neutral()
+    start.positions[:] = root
+    start.orientations[:] = QUAT
+    wrist = RIGHT.hand + 4
+    start.positions[wrist] = [-1.198, 0.274, 0.92]
+    recovery = area.prepare(action, start, _neutral(), 1.04, 0.25, 1, actual=start)
+    assert recovery is not None
+    release, unload = recovery.stages[:2]
+    trim = release.target.positions - start.positions[[4, 5, 1]]
+    np.testing.assert_allclose(trim[RIGHT.hand], [-0.012, 0.006, 0], atol=1e-8)
+    np.testing.assert_array_equal(trim[[0, 2]], 0)
+    np.testing.assert_allclose(unload.target.positions[:, :2], release.target.positions[:, :2])
+    assert unload.target.positions[RIGHT.hand, 2] - release.target.positions[
+        RIGHT.hand, 2
+    ] == pytest.approx(0.070)
+    area.start(action, ProgramExecution(recovery, "map", 1.04, area.digest))
+    recovery.index = 1
+    assert recovery.phase == "unload"
+    area.observe(
+        tin_sample(LEFT, 101.06, hand="right", finger_force=1.25, clutter=event == "intrusion"),
+        1.06,
+        101.06,
+    )
+    if event == "intrusion":
+        with pytest.raises(ValueError, match="blocked by mug"):
+            area.fresh(1.06)
+    else:
+        area.fresh(1.06)
+
+
+@pytest.mark.parametrize("event", ["corrected", "miss", "pinch", "loaded", "moved", "unsupported"])
+def test_single_open_finger_correction_requires_fresh_entry(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, RIGHT)
+    _phase(program, "lower")
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    sample = replace(area.latest[RIGHT.name].observation, robot_force=1.25, support_force=2.08)
+    if event == "pinch":
+        sample = replace(sample, finger_forces=(0.0, 0.7))
+    if event == "loaded":
+        sample = replace(sample, robot_force=3.1)
+    if event == "unsupported":
+        sample = replace(sample, support_force=0.0)
+    if event == "moved":
+        sample = replace(
+            sample, object_position=tuple(np.add(sample.object_position, (0.006, 0, 0)))
+        )
+    rotation = Rotation.from_euler("ZY", [-90, 50], degrees=True)
+    wrists.orientations[1] = rotation.as_quat(scalar_first=True)
+    wrists.positions[1] = sample.object_position - rotation.apply([0.181, -0.012, -0.017])
+    if event not in ("corrected", "miss"):
+        with pytest.raises(ValueError, match="off centre"):
+            program.step(0.5, wrists, settled=True, observation=sample)
+        assert program.phase == "lower" and program.openings == (1, 1)
+        return
+    before = program.stages[program.index].target.positions
+    update = program.step(0.5, wrists, settled=True, observation=sample)
+    assert update and update.correction and isinstance(update.walk, PlantedFeet)
+    shift = update.target.positions - before
+    np.testing.assert_allclose(shift[1], [-0.012, 0, 0], atol=1e-8)
+    np.testing.assert_array_equal(shift[[0, 2]], 0)
+    assert program.openings == (1, 1)
+    now = program.reference_end + 0.44
+    if event == "miss":
+        with pytest.raises(ValueError, match="off centre"):
+            program.step(now, wrists, settled=True, observation=replace(sample, time=now))
+        assert program.phase == "lower" and program.openings == (1, 1)
+        return
+    wrists.positions[1] += shift[1]
+    result = program.step(
+        now, wrists, settled=True, observation=replace(sample, time=now, robot_force=0)
+    )
+    assert result and not result.correction and program.phase == "close"
+
+
+def test_right_tin_returns_to_its_pickup_in_two_stages() -> None:
+    area = ready()
+    _, program = _hold(area, RIGHT)
+    program.choose("tin_1_home")
+    _phase(program, "move")
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    sample = ObjectObservation(1, program.pickup, (0, 14), 0, 0.055, robot_force=28)
+    above = program.step(1, wrists, settled=True, observation=sample)
+    assert above and program.phase == "place"
+    now = program.reference_end + 0.44
+    final = program.step(
+        now, wrists, settled=True, observation=replace(sample, time=now, clearance=0.011)
+    )
+    assert final and final.correction and program.phase == "place"
+    assert above.target.positions[1, 2] - final.target.positions[1, 2] == pytest.approx(0.017)
+    assert program.openings[1] < 1 and final.walk is above.walk

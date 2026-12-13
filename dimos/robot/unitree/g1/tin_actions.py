@@ -304,6 +304,13 @@ class TinActions:
             return self.selected
         return None
 
+    def _withdrawal_obstacle(self, tin: Tin, m: Measurement) -> str | None:
+        # Recovery opens in place and lifts vertically. A neighbouring tin
+        # can block the outward slide without obstructing the open jaws.
+        # A retry after a failed withdrawal still faces the same station.
+        grasp = self.transfer.grasp if self.transfer else TinGrasp(tin, self.station, False, 0.0)
+        return grasp.obstacle(m, m.observation.object_position)
+
     def _under_grip(self, name: str, m: Measurement) -> bool:
         tin = self._reset_tin
         if tin is None or tin.name != name or (self.execution and self.execution.running):
@@ -315,7 +322,7 @@ class TinActions:
             and m.speed < 0.02
             and m.spin < 0.22
             and not _tilted(m, 4)
-            and not tin.sweep_reason(m, m.observation.object_position)
+            and not self._withdrawal_obstacle(tin, m)
         )
 
     def observe(self, message: KitchenObject, now: float, wall: float) -> None:
@@ -439,6 +446,8 @@ class TinActions:
         if self.current and self.current.action.verb == "recover":
             assert self.execution
             phase = self.execution.program.phase
+            if blocked := self._withdrawal_obstacle(self.selected, m):
+                raise ValueError(blocked)
             if phase == "prepare" and m.observation.support_force < 1:
                 raise ValueError("Support changed before releasing the tin")
             if phase == "unload":
@@ -605,6 +614,9 @@ class TinActions:
             for name, measurement in self.latest.items():
                 if _on_floor(measurement) and not _clear_of_stance(measurement):
                     reason = reason or f"{TINS[name].label} on the floor in the approach path"
+            reset = self._reset_tin
+            if reset:
+                reason = reason or self._withdrawal_obstacle(reset, self.latest[reset.name])
             if held:
                 reading = self.latest[held.tin.name].observation
                 if (
@@ -622,7 +634,7 @@ class TinActions:
                                     f"Waiting for {TINS[name].label} to settle clear of the hand on the {site}"
                                 )
                             continue
-                        limit = 4 if TINS[name] == self._reset_tin else 3
+                        limit = 4 if reset and name == reset.name else 3
                         if _tilted(measurement, limit):
                             reason = reason or (
                                 f"{TINS[name].label} tilted past {limit}°. "
@@ -928,6 +940,32 @@ class TinActions:
             possession=possession,
         )
 
+    def _release_stages(
+        self, tin: Tin, hold: KeypointPoses, actual: KeypointPoses | None
+    ) -> tuple[PoseStage, PoseStage]:
+        sample = self.latest[tin.name]
+        if blocked := self._withdrawal_obstacle(tin, sample):
+            raise ValueError(blocked)
+        indices = [4, 5, 1]
+        pos, rot = hold.positions[indices], hold.orientations[indices]
+        # Leave a supported pinch in place while opening fully.
+        release_time, rise, lift_time = 1.8, 0.032, 1.0
+        transfer = self.transfer
+        if transfer and transfer.phase == "lower" and actual is not None:
+            # One already-open finger can rest on the rim after a missed
+            # entry. Unload the pad before moving the wrist vertically.
+            if (shift := transfer.release_shift(actual, sample.observation)) is not None:
+                pos[tin.hand, :2] += shift
+                # Clear the upper half of the 112 mm can slowly before
+                # returning to the folded pose. A shorter lift can drag a pad.
+                release_time, rise, lift_time = 0.8, 0.070, 2.4
+        lifted = pos.copy()
+        lifted[tin.hand, 2] += rise
+        return (
+            PoseStage("release", KeypointPoses(pos, rot), release_time, 1.0),
+            PoseStage("unload", KeypointPoses(lifted, rot), lift_time, 1.0),
+        )
+
     def prepare(
         self,
         action: Action,
@@ -996,23 +1034,13 @@ class TinActions:
         if action.verb == "recover":
             if not self._stable():
                 raise ValueError("Wait for stable support before resetting")
-            if self._reset_tin:
-                # A supported pinch can be released in place. Give the
-                # hand its full opening travel before the vertical retreat.
-                hold = frame.task(previous)
-                indices = [4, 5, 1]
-                target = KeypointPoses(hold.positions[indices], hold.orientations[indices])
-                # An open fingertip can still rest against the rim. Ease it
-                # vertically off the stationary, supported tin before requiring
-                # complete separation for the longer return to the body.
-                lifted = target.positions.copy()
-                lifted[self._reset_tin.hand, 2] += 0.032
-                unload = KeypointPoses(lifted, target.orientations)
-                stages = (
-                    PoseStage("release", target, 1.8, 1.0),
-                    PoseStage("unload", unload, 1.0, 1.0),
-                    *stages,
+            if reset_tin := self._reset_tin:
+                release, unload = self._release_stages(
+                    reset_tin,
+                    frame.task(previous),
+                    frame.task(actual) if actual is not None else None,
                 )
+                stages = (release, unload, *stages)
             else:
                 # Stay narrow until both hands are clear of the slide gap.
                 stages = (*(replace(s, opening=0.0) for s in stages[:-1]), stages[-1])
