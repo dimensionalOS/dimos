@@ -64,6 +64,7 @@ class KitchenSample:
     objects: dict[str, ObjectObservation]
     receipt: ActionResult | None
     possession: Possession | None
+    foot_pitch_deg: tuple[float, float]
 
 
 class KitchenConfig(EnvironmentConfig):
@@ -183,6 +184,18 @@ def _on_counter(obs: ObjectObservation, stamp: float) -> bool:
         and 1 <= obs.support_force <= 6
         and obs.robot_force <= 0.2
         and upright >= np.cos(np.deg2rad(5))
+    )
+
+
+def _counter_tip(samples: Sequence[KitchenSample]) -> float:
+    """Peak simultaneous forward pitch of the feet from braking to release."""
+    return max(
+        (
+            min(row.foot_pitch_deg)
+            for row in samples
+            if row.receipt and row.receipt.phase in ("settle", "at_counter", "place")
+        ),
+        default=0.0,
     )
 
 
@@ -331,6 +344,9 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         checks.append("Unstable support or hard impact")
     if config.scenario == "clear_table":
         checks.extend(_delivery_checks(motion))
+        metrics["counter_tip_deg"] = _counter_tip(motion)
+        if metrics["counter_tip_deg"] > 4:
+            checks.append("Both heels tipped up while setting down a load")
         metrics["carrying"] = asdict(measure_gait(feet))
         crossings = []
         for action, group in groupby(motion, key=lambda s: s.receipt.action if s.receipt else None):

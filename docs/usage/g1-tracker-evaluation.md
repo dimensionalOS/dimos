@@ -616,6 +616,10 @@ after an 8 Hz low-pass filter. The travel limits after release are 0.1 m
 and 0.2 rad. A clear swing unloads the sole below 10 N for at least 80 ms,
 reaches 15 mm clearance and ends in contact. All cases check for a pelvis
 below 0.68 m, both feet below 10 N together or one foot above 850 N.
+For Clear table, `counter_tip_deg` records the largest simultaneous
+forward pitch of both soles during arrival and placement. Both feet
+rolling onto the toes can still show substantial normal force. More
+than 4° on both at once fails the case even if a catch step works.
 These are regression criteria for this simulated plant. They do not
 establish hardware operating limits.
 

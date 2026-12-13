@@ -67,6 +67,7 @@ def deliveries() -> list[KitchenSample]:
                 objects={name: replace(obs, time=t) for name, obs in objects.items()},
                 receipt=receipt,
                 possession=hand,
+                foot_pitch_deg=(0.0, 0.0),
             )
         )
 
@@ -169,9 +170,41 @@ def _stationary(config: KitchenConfig) -> list[KitchenSample]:
             {},
             None,
             None,
+            (0.0, 0.0),
         )
         for t in range(SETTLE + config.ticks + RELEASE)
     ]
+
+
+@pytest.mark.parametrize(
+    ("phase", "pitch", "expected"),
+    [
+        ("walk", (9.0, 12.0), 0.0),
+        ("settle", (0.0, 12.0), 0.0),
+        ("settle", (9.0, 12.0), 9.0),
+        ("at_counter", (9.0, 6.0), 6.0),
+        ("place", (12.0, 5.0), 5.0),
+    ],
+)
+def test_a_successful_receipt_cannot_hide_a_tip_onto_both_toes(
+    deliveries: list[KitchenSample], phase: str, pitch: tuple[float, float], expected: float
+) -> None:
+    config = KitchenConfig(scenario="clear_table")
+    idle = _stationary(KitchenConfig(scenario="reverse"))
+    frames = idle[:SETTLE] + [
+        replace(row, feet=idle[i + SETTLE].feet) for i, row in enumerate(deliveries)
+    ]
+    index = SETTLE + HZ + (2 if phase == "place" else 0)
+    row = frames[index]
+    assert row.receipt
+    frames[index] = replace(
+        row, receipt=row.receipt.model_copy(update={"phase": phase}), foot_pitch_deg=pitch
+    )
+    metrics = kitchen_metrics(config, frames)
+    assert metrics["counter_tip_deg"] == expected
+    assert metrics["issues"] == (
+        ["Both heels tipped up while setting down a load"] if expected > 4 else []
+    )
 
 
 def test_stationary_body_does_not_win_on_jerk_and_slip() -> None:

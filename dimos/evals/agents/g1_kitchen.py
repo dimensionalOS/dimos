@@ -140,7 +140,7 @@ class KitchenSubject(EvalSubject):
         settings, plant = env.settings, env.plant
         backend = plant.backend
         model, data = backend.model, backend.data
-        root, torso = plant.body_ids[:2]
+        root, torso, left_ankle, right_ankle = plant.body_ids[:4]
         controller = plant.control.module(**plant.control.kwargs)
         if not isinstance(controller, G1Dex1MotorCoordinator):
             raise TypeError("Expected the paired G1 coordinator")
@@ -171,6 +171,11 @@ class KitchenSubject(EvalSubject):
         poses = env.store.stream("poses", dict, codec="pickle")
         feet: list[GaitSample] = []
         loaded = False
+
+        # The G1 ankle links point along the sole. Each row-major
+        # rotation's [2, 0] is the vertical component of that axis.
+        def pitch_deg(body: int) -> float:
+            return float(np.degrees(np.arcsin(np.clip(-data.xmat[body, 6], -1, 1))))
 
         def observe(start: float, state: mujoco.MjData) -> None:
             feet.append(observer.sample(state, loaded=loaded, solve_start=start))
@@ -234,6 +239,7 @@ class KitchenSubject(EvalSubject):
             )
             pelvis = tuple(state.position.tolist())
             chest = tuple(data.xpos[torso].tolist())
+            foot_pitch = pitch_deg(left_ankle), pitch_deg(right_ankle)
             poses.append(
                 {
                     "frame": tick,
@@ -266,6 +272,7 @@ class KitchenSubject(EvalSubject):
                 objects,
                 receipt,
                 tins.possession,
+                foot_pitch,
             )
             trace.append(sample, ts=stamp)
             samples.append(sample)
