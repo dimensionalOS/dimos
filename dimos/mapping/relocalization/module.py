@@ -264,8 +264,14 @@ class PremapModule(Module):
 
     def _scan_to_live(self, scan: PointCloud2) -> Transform | None:
         """The tf from *scan*'s frame to the live frame at its stamp; None (with a warning) when there is none."""
+        # A scan can land before the pose for its stamp: wait up to the same tolerance for it
         to_live = self.tfbuffer.get(
-            self._live_frame, scan.frame_id, scan.ts, self.config.scan_tf_tolerance_s
+            self._live_frame,
+            scan.frame_id,
+            scan.ts,
+            self.config.scan_tf_tolerance_s,
+            forward_tolerance=self.config.scan_tf_tolerance_s,
+            warn=False,
         )
         if to_live is None:
             logger.warning(

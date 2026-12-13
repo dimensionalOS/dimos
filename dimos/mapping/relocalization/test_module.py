@@ -317,7 +317,9 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
-        get=lambda parent, child, *_: odom if (parent, child) == ("map", "base_link") else None,
+        get=lambda parent, child, *_, **__: odom
+        if (parent, child) == ("map", "base_link")
+        else None,
         dispose=lambda: None,
     )
     scans = Subject()
@@ -376,7 +378,7 @@ def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(
     )
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     m._tf = SimpleNamespace(
-        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+        get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     scans = Subject()
     m.lidar = SimpleNamespace(observable=lambda: scans)
@@ -733,7 +735,9 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     m.tf = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
-        get=lambda parent, child, *_: odom if (parent, child) == ("map", "base_link") else None,
+        get=lambda parent, child, *_, **__: odom
+        if (parent, child) == ("map", "base_link")
+        else None,
         dispose=lambda: None,
     )
     scan = PointCloud2.from_numpy(np.asarray([[2, 0, 0]], dtype=np.float32), frame_id="base_link")
@@ -746,7 +750,7 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
 
 def test_clouds_without_a_transform_are_skipped(module):
     m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
-    m._tf = SimpleNamespace(get=lambda *_: None, dispose=lambda: None)
+    m._tf = SimpleNamespace(get=lambda *_, **__: None, dispose=lambda: None)
     scan = PointCloud2.from_numpy(np.zeros((1, 3), dtype=np.float32), frame_id="base_link")
     assert m._place_scan(scan) is None
     attempts = []
@@ -762,7 +766,9 @@ def test_folded_scans_are_kept_in_map_whatever_world_to_map_does(module):
     m.tf = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
-        get=lambda parent, child, *_: odom if (parent, child) == ("map", "base_link") else None,
+        get=lambda parent, child, *_, **__: odom
+        if (parent, child) == ("map", "base_link")
+        else None,
         dispose=lambda: None,
     )
     scan = PointCloud2.from_numpy(np.asarray([[2, 0, 0]], dtype=np.float32), frame_id="base_link")
@@ -798,7 +804,7 @@ def test_an_attempt_waits_for_a_scan_from_every_configured_frame(
         attempt_after_frames=attempt_after_frames,
     )
     m._tf = SimpleNamespace(
-        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+        get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     changes = []
     m._live_changed.subscribe(changes.append)
@@ -820,7 +826,7 @@ def test_an_attempt_comes_on_every_nth_complete_sweep(module):
         attempt_every_sweeps=3,
     )
     m._tf = SimpleNamespace(
-        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+        get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     changes = []
     m._live_changed.subscribe(changes.append)
@@ -842,7 +848,7 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
         silent_frame_after_s=3.0,
     )
     m._tf = SimpleNamespace(
-        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+        get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     changes = []
     m._live_changed.subscribe(changes.append)
