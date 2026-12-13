@@ -79,7 +79,8 @@ def resolve_scene_package(
 
 
 def _resolve_named_scene_package(name: str) -> ScenePackage:
-    metadata_path = _scene_package_dir() / _PACKAGE_DIRS[name] / "scene.meta.json"
+    relative = Path(_PACKAGE_DIRS[name]) / "scene.meta.json"
+    metadata_path = _scene_package_dir() / relative
     if not metadata_path.exists():
         raise FileNotFoundError(f"scene package '{name}' is not cooked yet: {metadata_path}")
     package = load_scene_package(metadata_path)
@@ -109,4 +110,4 @@ def _validate_package_artifacts(
 
 
 def _scene_package_dir() -> Path:
-    return get_data("scene_packages")
+    return get_data("e362afc6c6f712b07e570dacb06e9a6c/scene_packages")

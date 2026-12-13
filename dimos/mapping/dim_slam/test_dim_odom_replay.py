@@ -35,14 +35,14 @@ from dimos.memory.tf import StreamTF
 from dimos.utils.data import get_data
 
 # 12 s of alfred (D455) driving ~2.5 m: stereo IR pairs at 15 fps, camera infos, tf.
-SNIPPET = "alfred_stereo_short.db"
+SNIPPET = "76622d11dd08390922eb92e5912e4783/alfred_stereo_short.db"
 SNIPPET_STEREO_PAIRS = 179
 CAMERA_STREAMS = ("infrared_left", "infrared_right")
 CAMERA_FRAMES = ("camera_infra1_optical_frame", "camera_infra2_optical_frame")
 
 # 15 s of the same drive, no images: 3 s stationary (IMU bias init) then ~2.3 m of
 # driving. IMU at 400 Hz, wheel odometry at 48 Hz, tf.
-FUSION_SNIPPET = "alfred_fusion_short.db"
+FUSION_SNIPPET = "2f682fca9ba5a1fc8668685687bf24c7/alfred_fusion_short.db"
 IMU_FRAME = "camera_accel_optical_frame"
 # The D455's datasheet figures, as recorded in the drive's imu_info stream.
 FUSION_CONFIG = {
