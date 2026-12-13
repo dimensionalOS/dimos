@@ -710,6 +710,20 @@ class PointCloud2(Timestamped):
 
         msg = LCMPointCloud2.lcm_decode(data)
 
+        if msg.width < 0 or msg.height < 0 or msg.point_step < 0 or msg.row_step < 0:
+            raise ValueError(
+                f"Invalid PointCloud2 layout: {msg.width}x{msg.height}, "
+                f"point_step={msg.point_step}, row_step={msg.row_step}"
+            )
+        row_bytes = msg.width * msg.point_step
+        if (
+            msg.width > 0 and msg.height > 0 and (msg.point_step == 0 or msg.row_step < row_bytes)
+        ) or len(msg.data) != msg.height * msg.row_step:
+            raise ValueError(
+                f"Invalid PointCloud2 buffer: {msg.width}x{msg.height}, "
+                f"point_step={msg.point_step}, row_step={msg.row_step}, bytes={len(msg.data)}"
+            )
+
         if msg.width == 0 or msg.height == 0:
             pc = o3d.geometry.PointCloud()
             return cls(
@@ -776,6 +790,9 @@ class PointCloud2(Timestamped):
         num_points = msg.width * msg.height
         raw_data = msg.data
         point_step = msg.point_step
+        if msg.row_step > row_bytes:
+            rows = np.frombuffer(raw_data, dtype=np.uint8).reshape(msg.height, msg.row_step)
+            raw_data = rows[:, :row_bytes].tobytes()
 
         # Fast path for standard layout
         if x_offset == 0 and y_offset == 4 and z_offset == 8 and point_step >= 12:

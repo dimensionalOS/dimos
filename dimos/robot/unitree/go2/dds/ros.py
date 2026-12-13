@@ -221,7 +221,15 @@ _PF_DT = {1: "<i1", 2: "<u1", 3: "<i2", 4: "<u2", 5: "<i4", 6: "<u4", 7: "<f4", 
 def decode_pointcloud2(buf: bytes) -> PointCloud2:
     w: _Pc2Wire = cdr.decode(buf, _Pc2Wire)[0]
     ts, frame = _ts(w.header), w.header.frame_id
-    if w.point_step == 0 or w.data.size < w.point_step:
+    row_bytes = w.width * w.point_step
+    if (
+        w.height > 0 and w.width > 0 and (w.point_step == 0 or w.row_step < row_bytes)
+    ) or w.data.size != w.height * w.row_step:
+        raise ValueError(
+            f"Invalid PointCloud2 buffer: {w.width}x{w.height}, "
+            f"point_step={w.point_step}, row_step={w.row_step}, bytes={w.data.size}"
+        )
+    if w.height == 0 or w.width == 0:
         return PointCloud2.from_numpy(np.empty((0, 3), np.float32), frame, ts)
     dt = np.dtype(
         {
@@ -231,7 +239,10 @@ def decode_pointcloud2(buf: bytes) -> PointCloud2:
             "itemsize": w.point_step,
         }
     )
-    arr = w.data.view(dt)
+    data = w.data
+    if w.row_step > row_bytes:
+        data = data.reshape(w.height, w.row_step)[:, :row_bytes].reshape(-1)
+    arr = data.view(dt)
     xyz = np.stack([arr["x"], arr["y"], arr["z"]], axis=-1).astype(np.float32)
     names = set(dt.names or ())
 

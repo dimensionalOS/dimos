@@ -20,10 +20,13 @@ One test per message type — each prints a sample and checks the decode.
 from __future__ import annotations
 
 import importlib.util
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from dimos.memory.cli.dataset import open_store
+from dimos.memory.store.test_mcap import ros2_cloud, write_ros2_mcap
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -151,3 +154,39 @@ def test_read_contract(store: Go2McapStore) -> None:
     # mcap is ts-ascending, so desc just reverses — top item is the last obs
     assert s.order_by("ts", desc=True).first().ts == last.ts
     assert s.after(first.ts + 10).first().ts > first.ts + 10
+
+
+def test_lidar_skips_row_padding(tmp_path: Path) -> None:
+    path = tmp_path / "padded.mcap"
+    xyz = [(1, 2, 3), (4, 5, 6), (7, 8, 9), (10, 11, 12)]
+    rows = np.array(xyz, dtype="<f4").reshape(2, 2, 3)
+    msg = ros2_cloud(1.0, "lidar", *xyz)
+    msg.update(
+        height=2,
+        width=2,
+        row_step=27,
+        data=b"".join(row.tobytes() + b"\xde\xad\xbe" for row in rows),
+    )
+    write_ros2_mcap(path, [("rt/utlidar/cloud", "sensor_msgs/PointCloud2", 1.0, msg)])
+
+    with open_store(path) as store:
+        np.testing.assert_array_equal(store.streams.lidar.first().data.points_f32(), xyz)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"row_step": 4},
+        {"data": bytes(4)},
+        {"data": bytes(36)},
+        {"point_step": 0, "row_step": 0, "data": b""},
+    ],
+)
+def test_lidar_rejects_malformed_pointcloud2(tmp_path: Path, overrides: dict[str, object]) -> None:
+    path = tmp_path / "bad.mcap"
+    msg = ros2_cloud(1.0, "lidar", (1, 2, 3), (4, 5, 6))
+    msg.update(overrides)
+    write_ros2_mcap(path, [("rt/utlidar/cloud", "sensor_msgs/PointCloud2", 1.0, msg)])
+
+    with open_store(path) as store, pytest.raises(ValueError):
+        _ = store.streams.lidar.first().data

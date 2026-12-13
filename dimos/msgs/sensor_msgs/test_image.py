@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 from reactivex.testing import ReactiveTest, TestScheduler
 
+from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat, sharpness_barrier
 from dimos.utils.data import get_data
 
@@ -105,3 +106,42 @@ def test_jpeg_bytes_do_not_depend_on_the_pixel_layout(img: Image) -> None:
     rgba = Image(data=np.zeros((4, 6, 4), dtype=np.uint8), format=ImageFormat.RGBA)
     with pytest.warns(UserWarning):
         assert rgba.to_jpeg_bytes()[:2] == b"\xff\xd8"  # converts through to_rgb()
+
+
+@pytest.mark.parametrize(("dtype", "encoding"), [(np.uint8, "rgb8"), (np.float32, "32FC3")])
+def test_lcm_decode_skips_row_padding(dtype: type, encoding: str) -> None:
+    rgb = np.arange(18, dtype=dtype).reshape(2, 3, 3)
+    msg = LCMImage.lcm_decode(Image(rgb, format=ImageFormat.RGB).lcm_encode())
+    msg.encoding = encoding
+    msg.step = rgb[0].nbytes + 3
+    msg.data = b"".join(row.tobytes() + b"\xde\xad\xbe" for row in rgb)
+    msg.data_length = len(msg.data)
+
+    decoded = Image.lcm_decode(msg.lcm_encode())
+    assert decoded.data.flags["C_CONTIGUOUS"]
+    np.testing.assert_array_equal(decoded.data, rgb, strict=True)
+    assert decoded.to_bgr().shape == rgb.shape
+
+    roundtripped = Image.lcm_decode(decoded.lcm_encode())
+    np.testing.assert_array_equal(roundtripped.data, rgb, strict=True)
+    assert not roundtripped.data.flags["WRITEABLE"]
+
+
+@pytest.mark.parametrize(
+    "fmt", [ImageFormat.RGB, ImageFormat.BGR, ImageFormat.RGBA, ImageFormat.BGRA]
+)
+def test_lcm_encode_requires_a_matching_color_encoding(fmt: ImageFormat) -> None:
+    channels = 4 if fmt in (ImageFormat.RGBA, ImageFormat.BGRA) else 3
+    image = Image(np.ones((2, 3, channels), dtype=np.uint16), format=fmt)
+    with pytest.raises(ValueError, match="Unsupported LCM encoding"):
+        image.lcm_encode()
+
+
+@pytest.mark.parametrize(("height", "step"), [(-1, 9), (2, 1), (2, 12)])
+def test_lcm_decode_rejects_malformed_layout(height: int, step: int) -> None:
+    msg = LCMImage()
+    msg.height, msg.width, msg.encoding, msg.step = height, 3, "rgb8", step
+    msg.data = bytes(18 if height > 0 else 9)
+    msg.data_length = len(msg.data)
+    with pytest.raises(ValueError):
+        Image.lcm_decode(msg.lcm_encode())
