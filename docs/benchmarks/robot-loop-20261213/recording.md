@@ -24,6 +24,9 @@ whole manipulation episode. `motor_command` uses its own Unix timestamp.
 Policy evidence must match the timestamp and SHA-256 of the entire
 encoded command. Never carry the previous identity across a gap.
 
+For pose error, missing estimates and reception ages, see the
+[separate localization check](/docs/benchmarks/robot-loop-20261213/localization.md).
+
 ## Reproduce the check
 
 Use the existing DimOS Python environment and a recording you trust. This
