@@ -320,16 +320,21 @@ class Recorder(MemoryModule):
             else:
                 raise FileExistsError(f"Recording already exists: {db_path}")
 
-        if getattr(self.tf, "_transport", None) is not None:
+        ports = self._data_ports()
+        # Recording raw TF has its own subscription. A live lookup buffer is
+        # only needed when a data stream may request an attached pose.
+        if getattr(self.tf, "_transport", None) is not None and any(
+            name not in self.config.poseless_streams for name in ports
+        ):
             self._tf = self.tfbuffer
 
         self._prepare_streams()
 
-        if not self._data_ports() and not self.config.record_tf:
+        if not ports and not self.config.record_tf:
             logger.warning("Recorder has no In ports — nothing to record, subclass the Recorder")
             return
 
-        for name, port in self._data_ports().items():
+        for name, port in ports.items():
             stream_name = self.config.stream_remapping.get(name, name)
             codec = self.config.stream_codecs.get(stream_name)
             overrides = {"codec": codec} if codec is not None else {}

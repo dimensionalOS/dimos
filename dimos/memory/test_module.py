@@ -232,15 +232,36 @@ def test_recorder_finishes_an_active_append_before_closing_store(recorder, mocke
         assert [row.data for row in db.streams["values"]] == [23]
 
 
+@pytest.mark.parametrize("poseless", [True, False])
+def test_raw_tf_recording_only_builds_a_lookup_buffer_for_pose_queries(tmp_path, mocker, poseless):
+    recorder = NumberRecorder(
+        db_path=tmp_path / "tf.db", record_tf=True, poseless_streams=["values"] if poseless else []
+    )
+    for port in ("values", "tf"):
+        recorder.set_transport(port, LocalTransport())
+    lookup = mocker.patch.object(recorder, "_create_tfbuffer")
+    try:
+        recorder.start()
+        recorder.tf.transport.publish(
+            TFMessage(Transform(ts=10, frame_id="world", child_frame_id="base"))
+        )
+        if poseless:
+            lookup.assert_not_called()
+        else:
+            lookup.assert_called_once_with(recorder.tf)
+    finally:
+        recorder.stop()
+    with SqliteStore(path=recorder.config.db_path, read_only=True) as db:
+        assert [row.ts for row in db.streams["tf"]] == [10]
+
+
 @pytest.fixture
-def tf_recorder(tmp_path, mocker):
+def tf_recorder(tmp_path):
     instance = NumberRecorder(
         db_path=tmp_path / "tf.db", record_tf=True, poseless_streams=["values"]
     )
     for port in ("values", "tf"):
         instance.set_transport(port, LocalTransport())
-    # TF lookup is not involved in recording the incoming transform itself.
-    mocker.patch.object(instance, "_create_tfbuffer", return_value=mocker.Mock())
     try:
         instance.start()
         yield instance
