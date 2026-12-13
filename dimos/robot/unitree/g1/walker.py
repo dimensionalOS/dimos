@@ -103,7 +103,9 @@ class GrootPolicy:
 
 class G1WalkerConfig(ModuleConfig):
     # A factory, so importing the walker never pulls GR00T from LFS.
-    model_path: Path = Field(default_factory=lambda: LfsPath("groot"))
+    model_path: Path = Field(
+        default_factory=lambda: LfsPath("305ed4b8538cb8083d91518e687b184b/groot")
+    )
     # GR00T was trained stepping at 50 Hz.
     rate_hz: float = 50.0
     # Seconds a cmd_vel is followed for, as on the real G1.

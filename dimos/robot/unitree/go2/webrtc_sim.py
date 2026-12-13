@@ -69,7 +69,9 @@ SERVOS = ("x", "y", "yaw")
 class Go2WebRtcSimConfig(SimSensorConfig):
     # The kinematic Go2, with the frames the real one has on tf (its front camera, its optical frame, its L1) as plain prims.
     usd: UsdModel = Field(
-        default_factory=lambda: UsdModel.from_file(get_data("go2_sim_usd") / "go2_kinematic.usda")
+        default_factory=lambda: UsdModel.from_file(
+            get_data("8f8c37ba2b87348bcedda9a7f85f33e5/go2_sim_usd") / "go2_kinematic.usda"
+        )
     )
     # Its frames by the names the real Go2 gives them on tf.
     tf_frames_local: dict[str, str] = {

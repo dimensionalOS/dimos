@@ -644,14 +644,28 @@ def module_config(name: str) -> dict[str, Any]:
     return {"name": registry, "class": type_name(cls), "args": module_args(cls)}
 
 
+def unregistered_external_names() -> list[str]:
+    """Installed entry-point blueprints, less those the in-repo registry already names (a dimos/packages one is both m20 and dimos-m20.m20)."""
+    from dimos.robot.all_blueprints import all_blueprints, all_modules
+    from dimos.robot.external_blueprints import list_external_blueprints
+
+    registered = {
+        ref.replace(":", ".") for ref in [*all_blueprints.values(), *all_modules.values()]
+    }
+    return [
+        entry.qualified_name
+        for entry in list_external_blueprints()
+        if entry.target.replace(":", ".") not in registered
+    ]
+
+
 def blueprint_list() -> dict[str, Any]:
     from dimos.robot.all_blueprints import all_blueprints
-    from dimos.robot.external_blueprints import list_external_blueprint_names
 
     builtin = sorted(all_blueprints)
     return {
         "blueprints": [{"name": name, "kind": "builtin"} for name in builtin]
-        + [{"name": name, "kind": "external"} for name in list_external_blueprint_names()]
+        + [{"name": name, "kind": "external"} for name in unregistered_external_names()]
     }
 
 
@@ -689,7 +703,6 @@ def module_record(name: str, cls: Any) -> dict[str, Any]:
 
 def scan(request: Any) -> dict[str, Any]:
     from dimos.robot.all_blueprints import all_blueprints, all_modules
-    from dimos.robot.external_blueprints import list_external_blueprint_names
     from dimos.robot.get_all_blueprints import OptionalDependencyError, get_by_name, load_blueprint
     from experimental.gateway import choices
 
@@ -698,11 +711,7 @@ def scan(request: Any) -> dict[str, Any]:
     known = set(request.get("known") or [])
     names = request.get("blueprints")
     if names is None:
-        names = sorted(all_blueprints) + [
-            blueprint_name
-            for blueprint_name in list_external_blueprint_names()
-            if blueprint_name not in all_blueprints
-        ]
+        names = sorted(all_blueprints) + unregistered_external_names()
         emit({"kind": "names", "blueprints": names, "modules": sorted(all_modules)})
     per_file = Counter(path.split(":")[0] for path in all_blueprints.values())
 

@@ -43,7 +43,6 @@ from dimos.packages.sim2.protocols.scene import (
 )
 from dimos.packages.sim2.protocols.sim import compose_usds
 from dimos.robot.assets.model import UsdModel
-from dimos.utils.data import _is_lfs_pointer_file
 from dimos.utils.usd_utils import lfs
 from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -181,7 +180,7 @@ def test_a_mesh_the_layer_names_that_is_a_git_lfs_pointer_is_fetched_before_it_i
     pulled: list[list[Path]] = []
 
     def pull(paths: Iterable[Path]) -> None:
-        pulled.append(sorted(path for path in paths if _is_lfs_pointer_file(path)))
+        pulled.append(sorted(path for path in paths if lfs._is_lfs_pointer_file(path)))
         for path in pulled[-1]:
             path.write_bytes(b"PXR-USDC fetched")
 

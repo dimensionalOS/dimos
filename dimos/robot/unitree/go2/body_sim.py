@@ -37,7 +37,9 @@ GO2_JOINT_NAMES = tuple(
 class Go2BodySimConfig(SimBodyConfig):
     # The articulated Go2: its lidar and camera mounts (each x forward) and its IMU are Isaac Sim site prims of its USD.
     usd: UsdModel = Field(
-        default_factory=lambda: UsdModel.from_file(get_data("go2_sim_usd") / "go2.usda")
+        default_factory=lambda: UsdModel.from_file(
+            get_data("8f8c37ba2b87348bcedda9a7f85f33e5/go2_sim_usd") / "go2.usda"
+        )
     )
     joint_names: tuple[str, ...] = GO2_JOINT_NAMES
     imu_site: str | None = GO2_IMU

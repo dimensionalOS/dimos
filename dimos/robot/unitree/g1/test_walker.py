@@ -65,7 +65,7 @@ def test_it_commands_nothing_until_it_has_both_joint_states_and_an_imu_reading()
 
 @pytest.mark.self_hosted  # GR00T's ONNX policies are in Git LFS
 def test_standing_still_it_commands_every_joint_near_its_default_pose_on_wall_time() -> None:
-    policy = GrootPolicy(LfsPath("groot"))
+    policy = GrootPolicy(LfsPath("305ed4b8538cb8083d91518e687b184b/groot"))
     walker = G1Walker(instance_name=f"{ROBOT}/G1Walker")
     sent: list[JointState] = []
     try:

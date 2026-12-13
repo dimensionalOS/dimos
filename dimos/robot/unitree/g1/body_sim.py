@@ -52,7 +52,9 @@ def _groot_task() -> ModuleType:
 class G1BodySimConfig(SimBodyConfig):
     # The G1: its Mid-360 (upside down) and D435 mounts (each x forward) and its pelvis IMU are Isaac Sim site prims of its USD.
     usd: UsdModel = Field(
-        default_factory=lambda: UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
+        default_factory=lambda: UsdModel.from_file(
+            get_data("da44c8972aa41647f8c401e52bbbcbba/g1_sim_usd") / "g1.usda"
+        )
     )
     joint_names: tuple[str, ...] = tuple(G1_JOINT_NAMES)
     # GR00T's gains, as the real G1 runs them, read on use so the body loads without onnxruntime.

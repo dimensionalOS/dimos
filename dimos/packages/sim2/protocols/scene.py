@@ -337,7 +337,7 @@ class SpawnMounts(Mounts):
         if name.startswith("_"):
             raise AttributeError(name)
         if "_frames" not in vars(self) and name in self._declared._frames:
-            return getattr(self._declared, name)
+            return self._declared.__getattr__(name)
         self._read()
         return super().__getattr__(name)
 
