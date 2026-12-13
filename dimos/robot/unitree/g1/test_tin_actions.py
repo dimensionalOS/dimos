@@ -1676,3 +1676,71 @@ def test_loaded_counter_descent_limits_pitch_and_final_contact_speed(
     area.refresh()
     assert area.possession and area.possession.observed_action_id == request.id
     assert area.possession.pickup.state == "succeeded" and area.possession.state == "unconfirmed"
+
+
+def test_hand_is_empty_during_withdrawal_even_if_stance_fails() -> None:
+    area = ready()
+    run, transfer = _hold(area, RIGHT)
+    pickup = area.current
+    transfer.choose("tin_1_home")
+    placement = area.start(Action(verb="place", target="tin_1_home"), run)
+    _phase(transfer, "release")
+    for tin in (RIGHT, LEFT):
+        area.observe(tin_sample(tin, 100.54), 0.54, 100.54)
+    run.observation = area.fresh(0.54).observation
+    run.advance(0.54, _neutral())
+    area.refresh()
+    withdrawing = area.current
+    assert withdrawing and withdrawing.phase == "retract" and withdrawing.state == "running"
+    release = area.possession
+    assert release and release.pickup == pickup and release.observed_action_id == placement.id
+    assert (
+        release.state == "released"
+        and release.grip_n == 0
+        and release.support_n == pytest.approx(1.86)
+    )
+    run.cancel("Stopped while withdrawing", 0.56)
+    area.refresh()
+    assert area.possession == release
+    assert area.current and area.current.state == "cancelled"
+
+
+@pytest.mark.parametrize("load", [1.86, 7.0])
+def test_stopped_counter_pinch_requires_support_before_opening(load: float) -> None:
+    area = TinActions()
+    root = np.array([-1.26, 1.836, 0.77])
+    heading = Rotation.from_euler("z", 90, degrees=True).as_quat(scalar_first=True)
+
+    def observe(t: float, support: float, hand: str = "") -> None:
+        obj = tin_sample(RIGHT, 100 + t, hand=hand, pinch=bool(hand), support=support)
+        snapshot = obj.snapshot.model_copy(update={"pose": (-1.17, 2.38, 0.9691, 0, 0, 0, 1)})
+        area.observe(obj.model_copy(update={"snapshot": snapshot}), t, 100 + t)
+        area.observe(tin_sample(LEFT, 100 + t), t, 100 + t)
+
+    for i in range(26):
+        observe(i * 0.02, 1.86)
+    menu = area.context(0.5, root, heading, None)
+    action = Action(verb="pick", target=RIGHT.name)
+    menu.resolve(action, menu.revision)
+    program = area.prepare(action, _neutral(), _neutral(), 0.5, 0.25, 1)
+    assert isinstance(program, TinTransfer)
+    run = ProgramExecution(program, "map", 0.5, area.digest)
+    area.start(action, run)
+    _phase(program, "close")
+    observe(0.52, 13.4, "right")
+    with pytest.raises(ValueError, match="13.4 N exceeded 12 N during close") as err:
+        area.fresh(0.52)
+    run.cancel(str(err.value), 0.52)
+    area.refresh()
+    for i in range(26):
+        observe(0.54 + i * 0.02, load, "right")
+    menu = area.context(1.04, root, heading, None)
+    assert menu.state == "interrupted" and not run.running
+    assert menu.current and menu.current.state == "cancelled"
+    assert menu.possession is None
+    if load > 6:
+        assert all(o.reason for o in menu.offers)
+        return
+    enabled = [o for o in menu.offers if not o.reason]
+    assert len(enabled) == 1 and enabled[0].verb == "recover"
+    assert enabled[0].object_name == "Kitchen counter"

@@ -409,7 +409,13 @@ class TinTransfer(PoseProgram):
         self._first_capture: float | None = None
         # A late step during descent can move the wrist by more than
         # the finger clearance. Finish the step above the rim and retain it.
-        self._approach = PickupSteps(heel_offset=0.048, height=0.104)
+        # At the counter the loaded reach is near shoulder height. With
+        # the right hand, aim the feet 26 mm farther forward to finish
+        # the step before the open fingers descend past the rim.
+        high_right = (
+            self.grasp.station.counter and self.tin.hand == RIGHT.hand and not self.grasp.sideways
+        )
+        self._approach = PickupSteps(heel_offset=0.022 if high_right else 0.048, height=0.104)
         self._stance = self._approach.stance(next(s.target for s in stages if s.name == "reach"))
 
     @property
@@ -793,7 +799,10 @@ class TinTransfer(PoseProgram):
         if (
             self.grasp.station.counter
             and not self.grasp.sideways
-            and (abs(side) > 0.008 or not 0.174 <= x <= 0.195)
+            and (
+                abs(side) > (0.003 if hand == RIGHT.hand else 0.008)
+                or not 0.174 <= x <= (0.188 if hand == RIGHT.hand else 0.195)
+            )
         ):
             if (
                 not self._adjusted_entry
@@ -807,7 +816,8 @@ class TinTransfer(PoseProgram):
             ):
                 # A single open-jaw centring move. Keep the same feet and
                 # remeasure before closing. A displaced object needs a new pick.
-                shift = rotation.apply([x - 0.186, side, 0.0])
+                depth = 0.180 if hand == RIGHT.hand else 0.186
+                shift = rotation.apply([x - depth, side, 0.0])
                 self._bias += shift * min(0.85, 0.019 / np.linalg.norm(shift))
                 self._adjusted_entry = True
                 return self._update(now, 0.9, correction=True)

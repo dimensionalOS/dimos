@@ -305,7 +305,11 @@ class TinActions:
             self.latest[name] = m
             self.invalid.pop(name, None)
             # Never count time in a supported pinch towards a detached drop.
-            settled = _detached(m) if site else _resting(m) or self._under_grip(name, m)
+            settled = _detached(m) if site else _resting(m)
+            # A stopped pinch on the current counter can be opened in
+            # place once the load settles. It is not a detached object.
+            if not site or (site == "counter" and self.station.counter):
+                settled = settled or self._under_grip(name, m)
             if settled:
                 self.settled.setdefault(name, stamp)
             else:
@@ -434,7 +438,9 @@ class TinActions:
                 raise ValueError("Tin moved before finger contact")
         if transfer:
             if m.observation.support_force > 12:
-                raise ValueError("Excessive loading of the table during pickup or release")
+                raise ValueError(
+                    f"Support load {m.observation.support_force:.1f} N exceeded 12 N during {transfer.phase}"
+                )
             if transfer.carried or (transfer.place_here and transfer.destination is not None):
                 if transfer.waiting:
                     grip = m.observation.finger_forces[hand]
@@ -1051,6 +1057,17 @@ class TinActions:
                 )
                 self.possession = self._evidence("held", self._detail())
             elif current.phase != run.program.phase:
+                # The descent verifies support and separation before the
+                # retract stage. The placement still has to check its final
+                # position and stance, but the object is already released.
+                if (
+                    self.transfer
+                    and current.action.verb == "place"
+                    and run.program.phase == "retract"
+                    and self.possession
+                    and self.possession.state == "held"
+                ):
+                    self.possession = self._evidence("released", self._detail())
                 self.current = current.model_copy(
                     update={"phase": run.program.phase, "detail": self._detail()}
                 )
