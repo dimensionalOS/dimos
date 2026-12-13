@@ -19,6 +19,7 @@ and the ordinary G1 actuators move the robot. The tote remains a free body.
 """
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
@@ -120,6 +121,7 @@ class PickupSteps(BaseModel):
     heel_offset: FiniteFloat = Field(default=0.024, ge=0, le=0.06)
     sway: FiniteFloat = Field(default=0.036, ge=0.01, le=0.065)
     height: FiniteFloat = Field(default=0.105, ge=0.055, le=0.14)
+    lead_foot: Literal["right", "left"] | None = None
 
     def stance(self, goal: KeypointPoses) -> PlantedFeet:
         heading = float(
@@ -143,7 +145,12 @@ class PickupSteps(BaseModel):
         forward, left = landing_stance.forward, landing_stance.left
         ankles = start.positions[2:4]
         distance = landing_stance.approach_distance(ankles)
-        first = 2 if (ankles[0, :2] - ankles[1, :2]) @ forward <= 0 else 3
+        # On a staggered approach, bring the trailing foot through first.
+        # Near square, a grasp can choose which foot finishes the reach.
+        stagger = (ankles[0, :2] - ankles[1, :2]) @ forward
+        first = 2 if stagger <= 0 else 3
+        if self.lead_foot is not None and abs(stagger) < 0.045:
+            first = 2 if self.lead_foot == "right" else 3
         targets = landing_stance.targets
         # Never stretch a single swing to cover a long approach. A trailing
         # foot several centimetres behind the pelvis needs an extra pair.

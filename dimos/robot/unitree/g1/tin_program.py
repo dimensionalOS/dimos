@@ -434,7 +434,18 @@ class TinTransfer(PoseProgram):
         high_right = (
             self.grasp.station.counter and self.tin.hand == RIGHT.hand and not self.grasp.sideways
         )
-        self._approach = PickupSteps(heel_offset=0.022 if high_right else 0.048, height=0.104)
+        # A small stagger after a turn can flip the last weight transfer.
+        # Finish on the left foot so the left pads reach past the rim.
+        low_left = (
+            not self.grasp.station.counter
+            and self.tin.hand == LEFT.hand
+            and not self.grasp.sideways
+        )
+        self._approach = PickupSteps(
+            heel_offset=0.022 if high_right else 0.048,
+            height=0.104,
+            lead_foot="right" if low_left else None,
+        )
         self._stance = self._approach.stance(next(s.target for s in stages if s.name == "reach"))
 
     @property

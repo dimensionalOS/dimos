@@ -115,6 +115,8 @@ def test_same_pick_uses_pose_for_hand_and_stance(
     assert isinstance(program, TinTransfer)
     assert program.tin.name == tin.name and program.tin.hand == int(not left)
     assert program.pickup == pytest.approx(point)
+    expected_lead = "right" if left and not sideways and not counter else None
+    assert program._approach.lead_foot == expected_lead
     np.testing.assert_allclose(program.grasp.station.root, root)
     kitchen.start(action, ProgramExecution(program, "map", 0.5, kitchen.tins.digest))
     assert kitchen.tins.selected == program.tin

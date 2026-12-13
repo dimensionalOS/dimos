@@ -15,6 +15,7 @@
 """Regressions for loaded walking, rigid corrections and the release gate."""
 
 from dataclasses import replace
+from typing import Literal
 
 import numpy as np
 import pytest
@@ -423,6 +424,26 @@ def test_pickup_approach_uses_observed_feet_and_tote_relative_goal(pickup: Keypo
     start.positions[2, 2] += 0.04
     with pytest.raises(ValueError, match="flat"):
         candidate.pickup_steps.reference(start, target, 3.0)
+
+
+@pytest.mark.parametrize(
+    ("lead", "stagger", "first"),
+    [("right", 0.024, 0), ("left", -0.024, 1), ("right", 0.065, 1), (None, 0.024, 1)],
+)
+def test_pickup_lead_only_overrides_near_square_feet(
+    pickup: KeypointPoses, lead: Literal["right", "left"] | None, stagger: float, first: int
+) -> None:
+    target = KeypointPoses(
+        pickup.positions[[4, 5, 1]].copy(), pickup.orientations[[4, 5, 1]].copy()
+    )
+    steps = PickupSteps(lead_foot=lead)
+    stance = steps.stance(target)
+    pickup.positions[2:4, :2] = stance.targets - 0.12 * stance.forward
+    pickup.positions[2, :2] += stagger * stance.forward
+    path = steps.reference(pickup, target, 3.0).positions
+    raised = path[:, 2:4, 2] > 0.05
+    assert np.argmin(raised.argmax(axis=0)) == first
+    np.testing.assert_allclose(path[-1, 2:4, :2], stance.targets)
 
 
 def test_longer_pickup_approach_splits_both_swings(pickup: KeypointPoses) -> None:
