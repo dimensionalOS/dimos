@@ -50,6 +50,19 @@ blocks the approach. A detached tin away from the work area is excluded
 from the next group. Check the stance and use **Line up at tins** if
 needed. This never initiates a move or a retry on its own.
 
+In `20261213-163559-6d29` the installed DimOS wheel at `8b3f9f7717` ran
+with Spatial Desktop `725c9e7`. A Node test exercised the app's actual
+keyboard listeners and WebRTC client connected to Desktop. X lifted the
+right tin 56 mm. W produced one placement notice, zero commanded velocity
+and no change in grasp identity. After key release the same target was
+selected and X placed it 85 mm outward. S then commanded −0.2 m/s until
+release. X realigned the stance and the left pickup became available.
+This exercised neither a visible browser nor a headset. Separately, replay
+of 61 captured contact frames from `a74d` released the lock on the table
+without making the fallen object eligible for pickup.
+
+### Saved definition for Spread tins
+
 The saved definition below has ID
 `48942cd15d1a2a9a67e448f17c645713fa2b6dc1c5dd829c553358ea0795933d`.
 
