@@ -208,6 +208,10 @@ def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
     ]
     if not samples or any(r.receipt is None for r in samples):
         return ["Missing receipt during the routine"]
+    last = samples[-1].receipt
+    if last and last.state in ("cancelled", "failed"):
+        action = last.action
+        return [f"{action.verb} {action.target} {last.state} during {last.phase}. {last.detail}"]
     for name in TINS:
         start = samples[0].objects.get(name)
         if (

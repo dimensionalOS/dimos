@@ -123,6 +123,24 @@ def test_delivery_requires_a_continuous_receipt_chain(deliveries: list[KitchenSa
     assert _delivery_checks(deliveries) == ["Missing receipt during the routine"]
 
 
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_delivery_reports_why_it_stopped_before_counting_steps(
+    deliveries: list[KitchenSample], state: str
+) -> None:
+    step = next(
+        i for i, row in enumerate(deliveries) if row.receipt and row.receipt.id == "pick_tin_2"
+    )
+    row = deliveries[step]
+    assert row.receipt
+    stopped = row.receipt.model_copy(
+        update={"state": state, "phase": "lower", "detail": "Open hand touching the rim"}
+    )
+    deliveries[step:] = [replace(row, receipt=stopped)]
+    assert _delivery_checks(deliveries) == [
+        f"pick tin_2 {state} during lower. Open hand touching the rim"
+    ]
+
+
 @pytest.mark.parametrize("problem", ["other_hand", "lost_grip", "stale", "supported"])
 def test_one_missing_carry_observation_invalidates_success(
     deliveries: list[KitchenSample], problem: str
