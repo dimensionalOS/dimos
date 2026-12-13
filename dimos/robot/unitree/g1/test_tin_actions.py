@@ -698,22 +698,31 @@ def test_finish_the_step_above_the_rim_or_stop(event: str) -> None:
     np.testing.assert_allclose(lower.walk.targets, reach.walk.stance(reach.target).targets)
 
 
-def test_landing_with_light_support_preserves_the_pinch_and_feet() -> None:
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+def test_landing_with_light_support_preserves_the_pinch_and_feet(tin: Tin) -> None:
     area = ready()
-    _, program = _hold(area, LEFT)
-    program.choose("tin_2_out")
+    _, program = _hold(area, tin)
+    program.choose(f"{tin.name}_out")
     _phase(program, "place")
     assert program.destination is not None
     reading = ObjectObservation(
-        1, tuple(program.destination), (14, 0), 0.25, 0.0006, robot_force=28
+        1,
+        tuple(program.destination),
+        (0, 14) if tin.hand else (14, 0),
+        0.25,
+        0.0006,
+        robot_force=28,
     )
     neutral = _neutral()
     wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
     start = program.stages[program.index].target.positions.copy()
     update = program.step(1, wrists, settled=True, observation=reading)
     assert update and update.correction and isinstance(update.walk, PlantedFeet)
-    assert update.target.positions[0, 2] == pytest.approx(start[0, 2] - 0.003)
-    assert program.phase == "place" and program.openings[0] < 1
+    height = 0.005 if tin.hand else 0
+    assert update.target.positions[tin.hand, 2] == pytest.approx(
+        start[tin.hand, 2] + height - 0.003
+    )
+    assert program.phase == "place" and program.openings[tin.hand] < 1
     # Support must persist after the adjustment.
     for i in range(60):
         t = 1.02 + i * 0.02

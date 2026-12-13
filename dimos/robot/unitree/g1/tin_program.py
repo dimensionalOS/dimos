@@ -383,8 +383,7 @@ class TinTransfer(PoseProgram):
             if np.linalg.norm(delta[:2]) > PLACEMENT_TOLERANCE:
                 raise ValueError("Tin missed the selected spot. Holding the grasp")
             if (
-                self.tin.hand == 0
-                and 0.1 < observation.support_force < 0.8
+                0.1 < observation.support_force < 0.8
                 and abs(observation.clearance) <= 0.003
                 and self._lowering < 0.007
             ):
