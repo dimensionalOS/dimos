@@ -57,12 +57,15 @@ class AisleWalk:
     since: float = 0.0
     stable_since: float | None = None
     braking_time: float = 0.0
+    shift_lane: bool = False
 
     def blocked(self, sample: Measurement, root: FloatArray) -> str | None:
         """Both edges and the turning bay must stay clear throughout the walk."""
         x, y = root[:2]
         gx = self.goal.root[0]
-        if not (-1.64 < x < -0.98 and 0.47 < y < 2.10 and abs(gx - x) < 0.27):
+        if not (
+            -1.64 < x < -0.98 and -1.64 < gx < -0.98 and 0.47 < y < 2.10 and abs(gx - x) < 0.27
+        ):
             return "Outside the surveyed lane between the tins and counter"
         if sample.neighbors is None:
             return "Waiting for surrounding objects"
@@ -139,9 +142,14 @@ class AisleWalk:
                     # Ease out of the stride before the last weight transfer.
                     # Keep a finite crawl to reach the goal and stop there.
                     speed = min(speed, max(0.037, remaining / self.braking_time))
-                side = (
-                    0.0 if self.goal.counter else np.clip(self.goal.root[0] - p[0], -0.033, 0.033)
-                )
+                side = 0.0
+                if self.goal.counter and self.shift_lane:
+                    # Spread the change over the approach, including braking.
+                    # Facing north, body left points towards decreasing x.
+                    error = p[0] - self.goal.root[0]
+                    side = float(np.clip(error * speed / max(0.03, remaining), -0.023, 0.023))
+                elif not self.goal.counter:
+                    side = float(np.clip(self.goal.root[0] - p[0], -0.033, 0.033))
                 return np.array([speed, side, 0.0])
             self.phase = WalkPhase.ARRIVE
         elif self.phase is WalkPhase.ARRIVE:

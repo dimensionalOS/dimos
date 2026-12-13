@@ -192,14 +192,28 @@ def _landing(
     return key, surface.name, point, reason
 
 
-def _counter_station(tin: Tin, source: Station) -> Station:
+def _counter_walk(grasp: TinGrasp, sample: Measurement, now: float) -> AisleWalk:
+    """Bind the hand lane once, using the same geometry for preview and departure."""
+    tin = grasp.tin
     # The left arm approaches the lip lower. Its braking step settles
     # farther behind the walking anchor. Allow for that lost reach, then
     # check the measured patch at rest before making any placement offer.
     reach = 0.390 if tin.hand == RIGHT.hand else 0.378
-    root = source.root.copy()
+    root = grasp.station.root.copy()
     root[1] = COUNTER.y[0] + 0.044 - reach
-    return Station(root, np.pi / 2, counter=True)
+    goal = Station(root, np.pi / 2, counter=True)
+    brake = 1.25 if tin.hand == LEFT.hand else 0.0
+    if _obstacle(sample, _counter_patch(tin, goal)):
+        # Room for one extra hand width on the outside of this lane.
+        # Move the stance, never sweep a held object across the other one.
+        shift = np.array([-tin.direction * 0.09, 0.0, 0.0])
+        alternate = Station(root + shift, goal.heading, counter=True)
+        patch = _counter_patch(tin, alternate)
+        if COUNTER.contains((patch[0], patch[1], patch[2]), margin=0.04) and not _obstacle(
+            sample, patch
+        ):
+            return AisleWalk(alternate, now, braking_time=brake, shift_lane=True)
+    return AisleWalk(goal, now, braking_time=brake)
 
 
 def _counter_patch(tin: Tin, destination: Station) -> FloatArray:
@@ -329,6 +343,7 @@ class TinActions:
         self._preview: FloatArray | None = None
         self.walk: AisleWalk | None = None
         self._arrived_patch: str | None = None
+        self._shifted_lane = False
 
     def _evidence(
         self,
@@ -925,11 +940,17 @@ class TinActions:
                 post = f"{tin.held}_at_counter"
                 source = transporting.grasp if transporting else plan
                 if source and robot is not None and orientation is not None and not arrived:
-                    destination = _counter_station(source.tin, source.station)
+                    crossing = _counter_walk(source, obj, now)
+                    if transporting and not running and self._shifted_lane != crossing.shift_lane:
+                        # Reconfirm if another delivery changed the approach
+                        # between reviewing the destination and setting off.
+                        self._shifted_lane = crossing.shift_lane
+                        self.revision = uuid.uuid4().hex
+                    destination = crossing.goal
                     patch = _counter_patch(source.tin, destination)
                     obstacle = _obstacle(obj, patch)
                     if transporting and not obstacle:
-                        obstacle = AisleWalk(destination, now).departure(obj, robot, orientation)
+                        obstacle = crossing.departure(obj, robot, orientation)
                     offer(
                         "navigate",
                         target,
@@ -1115,27 +1136,25 @@ class TinActions:
                 or held.grasp.station.counter
             ):
                 raise ValueError("A verified upright table pickup is required")
-            goal = _counter_station(held.tin, held.grasp.station)
             name = held.tin.name
-            brake = 1.25 if held.tin.hand == LEFT.hand else 0.0
-            if issue := _obstacle(self.latest[name], _counter_patch(held.tin, goal)):
+            walk = _counter_walk(held.grasp, self.latest[name], now)
+            if issue := _obstacle(self.latest[name], _counter_patch(held.tin, walk.goal)):
                 raise ValueError(issue)
         elif action.verb == "approach" and action.target in self._selection:
             name = action.target
             if not self.upright_on_table(TINS[name], now):
                 return None
-            goal = self._selection[name].station
-            brake = 0.0
+            walk = AisleWalk(self._selection[name].station, now)
         else:
             return None
         pose = self.fresh(now).frame.task(actual)
         root, quat = pose.positions[0], pose.orientations[0]
-        if not goal.counter:
-            if _alignment(root, quat, goal) is None:
-                return AisleWalk(goal, now, WalkPhase.ALIGNED)
+        if not walk.goal.counter:
+            if _alignment(root, quat, walk.goal) is None:
+                walk.phase = WalkPhase.ALIGNED
+                return walk
             if root[1] <= 1.63:
                 return None
-        walk = AisleWalk(goal, now, braking_time=brake)
         if issue := walk.departure(self.latest[name], root, quat):
             raise ValueError(issue)
         return walk

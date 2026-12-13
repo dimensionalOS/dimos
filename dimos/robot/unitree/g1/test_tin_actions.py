@@ -1719,3 +1719,29 @@ def test_stopped_counter_pinch_requires_support_before_opening(load: float) -> N
     enabled = [o for o in menu.offers if not o.reason]
     assert len(enabled) == 1 and enabled[0].verb == "recover"
     assert enabled[0].object_name == "Kitchen counter"
+
+
+@pytest.mark.parametrize("offset", [-0.012, 0.012])
+def test_left_counter_approach_limits_final_descent_without_sweeping_the_rim(offset: float) -> None:
+    area = ready()
+    run, transfer = _hold(area, LEFT)
+    assert run.observation
+    goal = np.asarray([-1.40, 2.40, 0.9685])
+    transfer.carried = True
+    transfer.land(_neutral(), _neutral(), goal)
+    area.start(Action(verb="place", target="tin_2/here/-70/120"), run)
+    _phase(transfer, "place")
+    sample = replace(
+        run.observation,
+        time=0.56,
+        object_position=tuple(goal + np.array([0.010, offset, 0.012])),
+        object_orientation=(1.0, 0.0, 0.0, 0.0),
+        support_force=0,
+        clearance=0.012,
+    )
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
+    correction = transfer.step(0.56, wrists, settled=True, observation=sample)
+    assert correction and correction.correction
+    np.testing.assert_allclose(correction.target.positions[0], (0, 0, -0.003), atol=1e-10)
+    assert transfer.phase == "place" and transfer.openings[0] < 1

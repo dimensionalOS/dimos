@@ -28,7 +28,7 @@ from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
 from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
 from dimos.robot.unitree.g1.test_tin_actions import QUAT, _hold, _neutral, _start, ready, tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import far_tote, scene
-from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
+from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT, Tin
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, NearbyBody
 from dimos.spec.actions import Action
 
@@ -400,3 +400,46 @@ def test_low_left_carry_brakes_before_the_lip(gap: float, speed: float) -> None:
     assert velocity is not None
     np.testing.assert_allclose(velocity, [speed, 0, 0], atol=1e-8)
     assert walk.phase is (WalkPhase.ARRIVE if gap == 0 else WalkPhase.WALK)
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+def test_counter_approach_selects_room_beside_previous_delivery_then_pins_it(tin: Tin) -> None:
+    area = ready()
+    _, held = _hold(area, tin)
+    source = held.grasp.station.root.copy()
+    actual = _neutral()
+    actual.positions[0] = EDGE.root
+    actual.orientations[0] = QUAT
+    action = Action(verb="navigate", target=f"{tin.name}/counter")
+    # The last delivery is close enough to obstruct only the nominal lane.
+    item = NearbyBody(
+        name="delivery", position=(source[0] + tin.direction * 0.04, 2.4, 0.969), radius_m=0.075
+    )
+    original = area.context(0.52, EDGE.root, QUAT, None, aisle=True)
+    original.resolve(action, original.revision)
+    sample = replace(area.latest[tin.name], neighbors=(item,))
+    area.latest[tin.name] = sample
+    ctx = area.context(0.52, EDGE.root, QUAT, None, aisle=True)
+    with pytest.raises(ValueError, match="expired"):
+        ctx.resolve(action, original.revision)
+    offer = ctx.resolve(action, ctx.revision)
+    assert ctx.revision == area.context(0.52, EDGE.root, QUAT, None, aisle=True).revision
+    walk = area.plan_walk(action, actual, 0.52)
+    assert walk and offer.position
+    assert walk.goal.root[0] == pytest.approx(offer.position[0])
+    shift = source[0] - walk.goal.root[0]
+    assert 0.07 < shift * tin.direction <= 0.10
+    np.testing.assert_array_equal(held.grasp.station.root, source)
+    area.start_walk(action, walk)
+    walk.phase = WalkPhase.WALK
+    at = walk.goal.root + np.array([shift, -0.5, 0.0])
+    velocity = area.walk_command(0.52, GlobalReference(_neutral(), at, NORTH), at, NORTH)
+    assert velocity is not None
+    assert 0 < velocity[1] * tin.direction <= 0.025
+    # Even though the original lane is open now, do not switch in flight.
+    moved = item.model_copy(
+        update={"position": (walk.goal.root[0] - tin.direction * 0.14, 2.4, 0.969)}
+    )
+    area.latest[tin.name] = replace(sample, neighbors=(moved,))
+    with pytest.raises(ValueError, match="delivery"):
+        area.walk_command(0.52, GlobalReference(_neutral(), at, NORTH), at, NORTH)

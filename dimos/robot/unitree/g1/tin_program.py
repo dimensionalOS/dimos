@@ -723,6 +723,12 @@ class TinTransfer(PoseProgram):
                 shift[2] = 0.0
             else:
                 shift[2] = max(-0.025, shift[2])
+        if self._left_counter_landing and obs.clearance < 0.018:
+            # Avoid sweeping the rim as it makes contact. Keep correcting
+            # a deep reach if the last 8 mm of drift could miss the patch.
+            if np.linalg.norm(delta[:2]) <= PLACEMENT_TOLERANCE - 0.008:
+                shift[:2] = 0.0
+            shift[2] = max(shift[2], -0.003)
         self._bias += shift
         duration = max(0.45, float(np.linalg.norm(shift)) * 16)
         return self._update(now, duration, correction=True)
