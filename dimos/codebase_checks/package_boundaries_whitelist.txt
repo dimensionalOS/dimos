@@ -20,11 +20,6 @@ dimos/control/blueprints/mobile.py -> dimos.robot.flowbase.connection
 dimos/control/blueprints/mobile.py -> dimos.robot.manipulators.common.mock
 dimos/control/blueprints/mobile.py -> dimos.robot.unitree.keyboard_teleop
 dimos/control/calibration/_calibration_test_helpers.py -> dimos.robot.manipulators.damiao.robot
-dimos/control/calibration/blueprints.py -> dimos.robot.manipulators.damiao.connection
-dimos/control/calibration/blueprints.py -> dimos.robot.manipulators.damiao.damiao_blueprint
-dimos/control/calibration/module.py -> dimos.robot.manipulators.damiao.robot
-dimos/control/calibration/spec.py -> dimos.robot.manipulators.damiao.robot
-dimos/control/calibration/steps.py -> dimos.robot.manipulators.damiao.arm
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.config
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.pink_solver
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.pinocchio_ik
@@ -94,6 +89,7 @@ dimos/simulation/habitat/blueprints.py -> dimos.navigation.global_planner.viz
 dimos/simulation/habitat/blueprints.py -> dimos.navigation.local_planner.native
 dimos/simulation/habitat/blueprints.py -> dimos.navigation.movement_manager.movement_manager
 dimos/simulation/habitat/blueprints.py -> dimos.navigation.trajectory_follower.native
+dimos/simulation/m20_policy_sim/world.py -> dimos.robot.deeprobotics.m20.model
 dimos/simulation/m20_sim/body.py -> dimos.robot.deeprobotics.m20.model
 dimos/simulation/m20_sim/policy.py -> dimos.robot.deeprobotics.m20.model
 dimos/simulation/m20_sim/world.py -> dimos.navigation.embodiment.m20
@@ -127,11 +123,9 @@ dimos/agents/skills/test_teleop_skills.py -> dimos.control.tasks.operator_hold_t
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_skills
 dimos/agents/skills/test_teleop_skills.py -> dimos.manipulation.manipulation_spec
 dimos/agents/skills/test_unitree_skill_container.py -> dimos.robot.unitree.unitree_skill_container
-dimos/control/calibration/conftest.py -> dimos.robot.manipulators.damiao.connection
 dimos/control/calibration/conftest.py -> dimos.robot.manipulators.dual_openyam.config
 dimos/control/calibration/conftest.py -> dimos.robot.manipulators.seeed_b601_dm.config
 dimos/control/calibration/test_calibration.py -> dimos.robot.manipulators.dual_openyam.config
-dimos/control/calibration/test_calibration_blueprints.py -> dimos.robot.manipulators.damiao.connection
 dimos/control/calibration/test_calibration_blueprints.py -> dimos.robot.manipulators.damiao.damiao_blueprint
 dimos/control/calibration/test_calibration_blueprints.py -> dimos.robot.manipulators.openyam.connection
 dimos/control/connection/test_mock_joint_connection.py -> dimos.robot.manipulators.damiao._damiao_native_test_helpers
