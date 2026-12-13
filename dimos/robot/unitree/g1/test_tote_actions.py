@@ -734,3 +734,36 @@ def test_choice_wait_preserves_motion_budget_and_contact_watchdogs(event: str) -
     actions.refresh()
     assert run.state == "cancelled" and actions.state == "interrupted"
     assert not program.opening
+
+
+@pytest.mark.parametrize(
+    "event", ["released", "grip", "unverified", "moved", "clutter", "unsupported"]
+)
+def test_rotated_placement_allows_clear_retreat_without_authorising_another_grasp(
+    event: str,
+) -> None:
+    actions = ToteActions()
+    actions.state = "ready" if event == "unverified" else "set_down"
+    actions.destination = TASK_OBJECT.copy()
+    actions.destination_quat = np.array([1.0, 0, 0, 0])
+    obj = scene(grip=9 if event == "grip" else 0, support=0 if event == "unsupported" else 8)
+    pos = (-0.47, 0.03 if event == "moved" else 0.08, 0.72)
+    quat = Rotation.from_euler("z", -0.123).as_quat()
+    snapshot = obj.snapshot.model_copy(update={"pose": (*pos, *quat)})
+    obj = obj.model_copy(update={"snapshot": snapshot})
+    if event == "clutter":
+        mug = NearbyBody(name="mug", position=(-0.47, 0.245, 0.82), radius_m=0.045)
+        obj = obj.model_copy(update={"neighbors": (mug,)})
+    actions.observe(obj, 1, 100)
+    start = standing()
+    ctx = actions.context(1, start.positions[0], start.orientations[0], None)
+    retreat = Action(verb="step_back", target="table")
+    with pytest.raises(ValueError):
+        ctx.resolve(Action(verb="pick", target="tote_sand"), ctx.revision)
+    if event == "released":
+        with pytest.raises(ValueError, match="rotated 7.0"):
+            ctx.resolve(Action(verb="approach", target="table"), ctx.revision)
+        assert ctx.resolve(retreat, ctx.revision).reason is None
+    else:
+        with pytest.raises(ValueError):
+            ctx.resolve(retreat, ctx.revision)

@@ -55,6 +55,7 @@ def _point(vector: FloatArray) -> Position:
 
 # Rows share one region and never change the meaning of an existing
 # routine. The first row contains the original lateral positions.
+PICKUP_ANGLE_RAD = 0.10
 TABLE_OFFSETS_MM = {
     "table_left": 145,
     **{f"table_l{mm}": mm for mm in range(130, 0, -10)},
@@ -242,7 +243,6 @@ class ToteActions:
             abs(x - TASK_OBJECT[0]) > depth + 0.03
             or abs(z - TASK_OBJECT[2]) > 0.03
             or not TABLE_MARKS["table_left"][1] - 0.03 <= y <= TASK_OBJECT[1] + 0.03
-            or Rotation.from_quat(obs.object_orientation, scalar_first=True).magnitude() > 0.10
         ):
             return "The tote is outside the evaluated pickup region"
         if obs.support_force < 1 or evidence.speed > 0.02 or evidence.spin > 0.1:
@@ -296,8 +296,22 @@ class ToteActions:
                 approach_reason = (
                     approach_reason or "Keep clear of the stacked totes and face the far edge"
                 )
-            pickup_reason = approach_reason or station.alignment(robot, rotation)
             withdraw_reason = approach_reason
+            assert obs.object_orientation is not None
+            angle = Rotation.from_quat(obs.object_orientation, scalar_first=True).magnitude()
+            if angle > PICKUP_ANGLE_RAD:
+                # A stable release may be rotated beyond the next grasp's
+                # envelope. With clear hands we can still retreat along the
+                # reviewed aisle. Never use this exception for a new pickup.
+                approach_reason = approach_reason or (
+                    f"Tote rotated {np.degrees(angle):.1f}° from the grasp frame, "
+                    f"limit {np.degrees(PICKUP_ANGLE_RAD):.1f}°"
+                )
+                if self.state != "set_down" or not obj.released_at(
+                    self.destination, self.destination_quat
+                ):
+                    withdraw_reason = approach_reason
+            pickup_reason = approach_reason or station.alignment(robot, rotation)
             distance, turn = station.errors(robot, rotation)
             if distance > 0.21 or turn > 0.18:
                 withdraw_reason = withdraw_reason or "Line up at the table before backing away"
