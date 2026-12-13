@@ -1,9 +1,10 @@
 # Contextual actions in Spatial Desktop
 
 Updated December 14, 2026. **Simulation prototype.** DimOS
-`pim/feat/g1-tote-learning-loop` and Spatial Desktop
-`pim/feat/contextual-actions` at `b8267b0`. The December 13 results
-used DimOS `54f45864fa` and Spatial Desktop `7c6bdc2` unless noted. Reproduction requires the kitchen
+`pim/feat/g1-tote-learning-loop` at `d79c47bfd2` and Spatial Desktop
+`pim/feat/contextual-actions` at `73f7d6d`. The December 13 results
+used DimOS `54f45864fa` and Spatial Desktop `7c6bdc2` unless noted.
+Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
@@ -80,7 +81,7 @@ without attaching objects or resetting poses during a trial.
 
 ### Choosing the operator bundle
 
-The earlier `near45` recipe and the packaged `toward` recipe use different
+The earlier `near45` recipe and the subsequent `toward` recipe use different
 pickup steps. Two isolated returns with `near45` dropped the tote before
 the counter alignment began. Repeating each route with `toward` finished
 within 6 mm of the selected point. Both kept the same physics, model,
@@ -91,7 +92,7 @@ zero heel setback while keeping the 45 mm alignment height also finished
 within 5 mm. The corresponding `near45` start used 450 mm and 16 mm.
 The two pickup settings were tested as a pair. This agrees with the
 [earlier comparison](/docs/benchmarks/robot-loop-20261213/pickup-comparison.md) on scripted movement. The
-launch command below now seals the wheel's default `toward` parameters.
+launch command below now seals the wheel's default `rim_20u5a45` parameters.
 Rebuild a sealed bundle for the matching controller revision. Its contract
 includes the controller source hashes.
 
@@ -278,6 +279,56 @@ GlobalMocap. The blueprint name still contains SONIC. Recording is off.
    group now has zero matches. The saved definition remains under
    **Other routines** until the group is available again.
 
+### What changed in the operator walk
+
+The G1 still uses Holosoma GlobalMocap. DimOS generates the stepping and
+grasp references. A direction change can arrive while a foot is airborne.
+Preserve the planted foot, bound the next swing from the measured stance,
+and carry the last step through braking. Stopping while holding something
+also requires the load to settle. A zero command alone cannot confirm
+arrival. During the turn each tin stays near its grip. The right hand
+rises for the high worktop after clearing the turn.
+
+These are matched development replays of the same operator inputs in the
+kitchen. The earlier reference was `54f45864fa`. The updated reference was
+`dd86d497df`. The tracker, ground contacts, physics and motor gains were
+unchanged. A clear step spends at least 80 ms unloaded and clears 15 mm.
+Slip sums the two feet's contact travel, including pivot rotation.
+
+| Empty hands | Earlier | Updated |
+| --- | ---: | ---: |
+| Clear steps over eight recordings | 96 / 138 | 116 / 129 |
+| Mean slip per recording | 269 mm | 149 mm |
+| Mean of per-recording torso jerk RMS at 8 Hz low-pass | 49.2 m/s³ | 38.9 m/s³ |
+| Total time with both foot forces below 10 N | 112 ms | 0 ms |
+| Clear steps in reverse | 5 / 12 | 10 / 10 |
+| Peak torso jerk during a side step | 411 m/s³ | 542 m/s³ |
+
+The greatest changes were on reversals and short inputs. Straight ahead,
+both versions cleared every step. The new walk cleared more steps on the
+spot but slid 96 mm during a pivot, up from 90 mm. Low swings under load
+and abrupt side steps still merit inspection. For a repeatable comparison
+with known actuator latency, use the [kitchen suite](/docs/usage/g1-tracker-evaluation.md).
+It grades the steps, the grasp and the two final supports independently.
+Replay the measured poses when judging how the walking looks.
+
+### What the tote bundle controls
+
+The packaged small tote grip moves 20 mm farther along the two tool axes.
+The open approach is 5 mm higher. In the scripted delivery the torso
+advances 45 mm at hover. On a manual placement over the matching counter
+the first descent uses the existing drift calibration. The operator's
+marker stays fixed. The controller measures the tote again at hover before
+continuing. A different surface or a heading outside the calibrated range
+does not get this correction.
+
+On the two development starts, the longest loss of bilateral pinch was
+16 ms with this grip and 40 ms with the earlier one. Both programs finished
+both scripted deliveries. The longer of the two foot slip distances rose
+from 199 to 240 mm on one start and from 222 to 231 mm on the other.
+These are development comparisons in simulation. No held-out result or
+physical transfer is implied.
+
 ### Clear the table
 
 Start from the same **tin_approach** spawn. The simulation currently
@@ -308,6 +359,50 @@ An empty group means that no measured tin matches the selection.
 This is a reviewed route through the open aisle in the kitchen. Keep
 the path clear. A tin on its side, a blocked patch or an obstacle may
 prevent a crossing. There is no general obstacle planner here.
+
+#### Installed regression checks
+
+At `d79c47bfd2` the installed wheel passed all 11 kitchen cases. The
+registered delays are in milliseconds from sensing through simulated
+actuation. Each Clear table run includes two trips carrying a tin and
+one empty return.
+
+| Delay | Duration | Steps meeting clearance | Peak per-foot force | Simultaneous heel pitch |
+| --- | ---: | ---: | ---: | ---: |
+| 0 ms | 175.52 s | 79/101 | 669 N | 0.17° |
+| 4 ms | 174.78 s | 84/106 | 628 N | 0.14° |
+| 16 ms | 182.50 s | 91/114 | 566 N | 0.10° |
+
+In an earlier 16 ms run, the second pickup stopped with one open finger
+brushing the rim. The controller now allows one horizontal correction
+while the tin stays supported and the jaws stay open. It must observe
+clearance again before lowering. If a run stops, check the last action,
+stage and contact detail in the evaluation issues.
+
+#### Through Spatial Desktop and the agent skill
+
+The installed kitchen also completed the routine through the app and
+through the public agent skill on separate simulation starts. The app
+test used Node with a canvas, the existing controls and routine panels,
+and the Desktop WebRTC gateway. It activated the Arm, Saved, Review and
+Run once controls. It did not test a browser compositor or headset.
+
+| Entry point | Confirmed actions | Minimum grip over each crossing | Final distance between tin centres |
+| --- | ---: | ---: | ---: |
+| Spatial Desktop, run `4f0a` | 8/8 | 15.2 N right, 12.8 N left | 246 mm |
+| Registered agent skill, run `d09f` | 8/8 | 15.4 N right, 16.2 N left | 199 mm |
+
+An incomplete list of targets failed before any motion. The skill check
+called the registered method directly, without a language model. Both
+runs left two upright tins supported on the counter with no robot contact.
+The next review found no matching tins. These are measurements from the
+contact stream at about 48 Hz. The separate stepped evaluation samples
+ground reaction at 500 Hz.
+
+On a third start (`92a9`) the operator input path took the sand tote
+around the table and placed it within 9 mm of the selected point. Both
+grippers cleared. The final support was 8.3 N. A transient support peak
+of 34.4 N during release merits further testing.
 
 ### Driving after a single pickup
 
