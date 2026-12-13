@@ -1,8 +1,8 @@
 # Contextual actions in Spatial Desktop
 
 December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `d54822397e`, Spatial Desktop `pim/feat/contextual-actions` at
-`fe12d73`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
+at `240fc4272d`, Spatial Desktop `pim/feat/contextual-actions` at
+`725c9e7`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
@@ -70,6 +70,22 @@ the new table marker, with 1.9 N support and no measured grip. The
 previous attempt in `3dc0` stopped before reaching the tin because the
 contact stream exceeded the allowed observation gap. No cause was
 isolated for that gap. Neither session exercised the physical headset.
+
+In `20261213-171543-058f` the same Desktop input path ran against
+the installed wheel at `240fc4272d`. **X** lifted the right tin 56 mm.
+**S** for 4.6 s, **A** for 15.6 s and **W** for 5.2 s brought the same
+grasp to the kitchen counter. These timings describe one trial. Check
+the actual marker when driving. **X** placed the tin at (−1.108, 2.415)
+in apartment metres, 2.26 m from the start and 13 mm from the marker.
+The hand withdrew and the action returned to ready with 1.9 N support,
+zero grip and zero drive. A previous startup (`ab17`) crashed in OpenUSD
+while checking the robot asset. The unchanged build started on retry.
+
+Left-hand counter placement is less reliable. In three separate MuJoCo
+controller trials varying approach depth, two finished with 1.9 N support
+and zero grip. One stopped on unexpected finger contact. Those trials
+did not use Desktop. The live route above used the right hand. Neither
+the visible browser nor the headset was tested for this carry.
 
 #### Previous stationary behaviour
 
