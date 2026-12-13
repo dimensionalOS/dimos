@@ -583,13 +583,15 @@ as the G1 GlobalMocap kitchen simulation. No live stack is required.
 dimos evals run dimos.evals.suites.g1_kitchen --agent dimos.evals.agents.g1_kitchen
 ```
 
-Add `--tags reverse`, `--tags pivot`, `--tags weave` or `--tags clear_table` for one pair.
+Choose a scenario with `--tags reverse`, `--tags pivot`, `--tags weave`,
+`--tags return` or `--tags clear_table`.
 Each case runs on the declared apartment plant, including the wrist and hand
 masses. The subject steps the coordinator and both Dex1 drivers at 50 Hz.
 Feedback comes from the body mount, ground truth odometry and the scene's
-object contact stream. Motor commands reach the plant immediately or eight
-2 ms physics steps late, starting at the first tick. During a delay the
-previous motor targets remain in force. This exercises the simulation
+object contact stream. Each scenario runs with 0 and 16 ms of motor delay.
+Clear table also runs at 4 ms. That intermediate delay caught a forward
+tip at the counter that both endpoint scores missed. The delay applies from
+the first tick in 2 ms physics steps. Previous motor targets stay in force. This exercises the simulation
 boundary without rendering, workers or network traffic. Check keyboard,
 headset and stop behaviour separately on the installed stack.
 

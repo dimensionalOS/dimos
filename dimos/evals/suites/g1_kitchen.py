@@ -27,5 +27,7 @@ SUITE = [
         timeout_s=450 if scenario == "clear_table" else 60,
     )
     for scenario in ("reverse", "pivot", "weave", "return", "clear_table")
-    for delay in (0, 8)
+    # The right-hand approach tipped onto both toes at 4 ms even when
+    # the two endpoint cases completed the delivery.
+    for delay in ((0, 2, 8) if scenario == "clear_table" else (0, 8))
 ]
