@@ -1597,7 +1597,15 @@ def test_place_keeps_confirmed_patch_across_sway_but_rejects_a_new_location() ->
 
 
 @pytest.mark.parametrize(
-    ("gap", "tilt", "dz"), [(0.12, 1, 0.026), (0.12, 5, 0.015), (0.095, 1, 0.012), (0.02, 2, 0.007)]
+    ("gap", "tilt", "dz"),
+    [
+        (0.12, 1, 0.026),
+        (0.12, 4, 0.015),
+        (0.12, 5, 0.0),
+        (0.067, 6, 0.0),
+        (0.095, 1, 0.012),
+        (0.02, 2, 0.007),
+    ],
 )
 def test_loaded_counter_descent_limits_pitch_and_final_contact_speed(
     gap: float,
@@ -1626,9 +1634,16 @@ def test_loaded_counter_descent_limits_pitch_and_final_contact_speed(
     wrists = KeypointPoses(neutral.positions[4:6], neutral.orientations[4:6])
     correction = transfer.step(0.56, wrists, settled=True, observation=sample)
     assert correction and correction.correction
-    dx = -0.006 if gap > 0.035 else 0
-    dy = -0.0084 if gap > 0.035 else 0
-    np.testing.assert_allclose(correction.target.positions[1], (dx, dy, -dz))
+    dx = -0.006 if gap > 0.035 and dz else 0
+    dy = -0.0084 if gap > 0.035 and dz else 0
+    angle = Rotation.from_quat(correction.target.orientations[1], scalar_first=True)
+    if not dz:
+        assert angle.as_rotvec()[0] < -0.06
+    # The wrist moves as it levels. Check the requested displacement
+    # of the cylinder, including a pure rotation with no translation.
+    offset = np.array([0.18, 0.0, -0.015])
+    centre = correction.target.positions[1] + angle.apply(offset)
+    np.testing.assert_allclose(centre - offset, (dx, dy, -dz), atol=1e-10)
     assert transfer.phase == "place" and transfer.openings[1] < 1
     run.cancel("Tin tipped past 8°", 0.57)
     area.refresh()

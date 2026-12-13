@@ -318,7 +318,7 @@ class _Stride:
             if abs(turn) > 0.15:
                 return cls(
                     seconds=0.60,
-                    sway=0.068,
+                    sway=0.058,
                     lift=0.120,
                     half_width=0.110,
                     lead=0.10,
@@ -435,9 +435,10 @@ class _WalkingSteps:
         if index < 0:
             return
         if index != self._observed:
-            # Let the first pair settle. A new gain applies to that foot's
-            # next swing, still beyond the tracker's 160 ms preview.
-            if self._observed >= 2:
+            # Adjust the next swing of the foot we just measured. It is
+            # still beyond the tracker's 160 ms preview. An excessively
+            # high first step needs less weight transfer on its next swing.
+            if self._observed >= 0:
                 side = (self.first + self._observed) % 2
                 error = 0.027 - self._clearance
                 # If the other leg is already swinging high, more sway can
@@ -445,7 +446,7 @@ class _WalkingSteps:
                 self._extra_sway[side] = (
                     0.0
                     if self._other_clearance > 0.042
-                    else np.clip(0.7 * self._extra_sway[side] + 0.8 * error, 0, 0.020)
+                    else np.clip(0.7 * self._extra_sway[side] + 0.8 * error, -0.012, 0.020)
                 )
             self._other_clearance = self._clearance
             self._observed = index

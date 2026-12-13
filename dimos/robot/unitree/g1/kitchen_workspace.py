@@ -62,6 +62,8 @@ class WorkSurface:
 # Check the additional half-width for larger objects before offering a place.
 TABLE = WorkSurface("Sorting table", (-2.20, -0.26), (-0.44, 0.34), float(TASK_OBJECT[2]))
 COUNTER = WorkSurface("Kitchen counter", (-1.64, -0.18), (2.33, 2.85), float(TASK_COUNTER[2]))
+# Centre of the clear turning bay between the sorting table and counter.
+AISLE_TURN_Y = 1.21
 
 
 @dataclass(frozen=True)

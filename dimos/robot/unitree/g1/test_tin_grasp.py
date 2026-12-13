@@ -964,12 +964,22 @@ def test_loaded_turn_folds_about_the_pinched_tin_and_recovers_reach(tin: Tin) ->
     for _ in range(60):
         program.drive(anchor, reading, backward, 0.02)
         current = centre()
-        # The pinch should rise straight into the carry, without a lateral sweep.
-        assert np.linalg.norm(current - before) <= 0.0026
-        assert current[1] == pytest.approx(initial[1], abs=1e-8)
+        # Move the pinched cylinder on one straight line inboard while
+        # lifting. Yaw the wrist about the load rather than sweeping it.
+        assert np.linalg.norm(current - before) <= 0.14 * 0.02
+        progress = (current[2] - initial[2]) / 0.13
+        offset = np.array([-0.067, -0.034] if tin is LEFT else [-0.041, 0.0])
+        np.testing.assert_allclose(current[:2] - initial[:2], progress * offset, atol=1e-8)
         before = current
-    assert 0.010 < initial[0] - before[0] < 0.032
     assert before[2] == pytest.approx(initial[2] + 0.13)
+    # After backing out and again after going back toward the table,
+    # verify the actual grip centre. Only the right forearm needs to turn.
+    for y, dx in ((1.21, 0.029), (1.50, 0.029), (0.90, 0.0)):
+        anchor.position[1] = y
+        program.drive(anchor, reading, backward, 0.02)
+        np.testing.assert_allclose(
+            centre(), before + np.array([dx if tin is RIGHT else 0, 0, 0]), atol=1e-8
+        )
     # Tilt feedback cannot rotate the load out of the selected patch.
     tilted = replace(
         reading,
@@ -988,3 +998,104 @@ def test_loaded_turn_folds_about_the_pinched_tin_and_recovers_reach(tin: Tin) ->
         program.drive(anchor, reading, np.array([0.2, 0, 0]), 0.02)
     np.testing.assert_allclose(centre(), initial + np.array([0.0, 0.0, 0.13]), atol=1e-8)
     assert program.waiting and program.openings[tin.hand] < 0.67
+
+
+@pytest.mark.parametrize("event", ["centred", "still_low", "too_far", "touch", "moved"])
+def test_open_hand_remeasures_a_low_inboard_reach_before_descent(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, LEFT)
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    sample = area.latest[LEFT.name].observation
+    _phase(program, "raise")
+    reach = program.step(0.5, wrists, settled=True, observation=sample)
+    assert reach and program.phase == "reach"
+    now = program.reference_end + 0.44
+    centre = np.asarray(sample.object_position) - [0.158, 0, 0]
+    wrists.orientations[0] = [1, 0, 0, 0]
+    wrists.positions[0] = centre + np.array([-0.037, -0.020, 0.106])
+    sample = replace(sample, time=now)
+    if event == "touch":
+        sample = replace(sample, robot_force=0.25)
+    if event == "moved":
+        sample = replace(sample, object_position=(LEFT.x + 0.006, *sample.object_position[1:]))
+    if event == "too_far":
+        wrists.positions[0, 0] -= 0.007
+    if event in ("touch", "moved", "too_far"):
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(now, wrists, settled=True, observation=sample)
+        assert program.phase == "reach" and program.openings == (1, 1)
+        return
+    raised = program.step(now, wrists, settled=True, observation=sample)
+    assert raised and raised.correction and isinstance(raised.walk, PlantedFeet)
+    delta = raised.target.positions - reach.target.positions
+    np.testing.assert_allclose(delta, np.array([[0, 0, 0.016], [0, 0, 0], [0, 0, 0]]), atol=1e-8)
+    now = program.reference_end + 0.44
+    sample = replace(sample, time=now)
+    if event == "still_low":
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(now, wrists, settled=True, observation=sample)
+        assert program.openings == (1, 1)
+        return
+    wrists.positions[0] = centre + np.array([0.008, -0.021, 0.123])
+    lower = program.step(now, wrists, settled=True, observation=sample)
+    assert lower and lower.walk is raised.walk and program.phase == "lower"
+    np.testing.assert_allclose(program.entry_shift, [0, 0.012])
+    assert program.openings == (1, 1)
+
+
+def test_loaded_right_pick_uses_the_pad_margin_before_closing() -> None:
+    area = ready()
+    _, program = _lift(area, RIGHT)
+    _phase(program, "lower")
+    sample = area.latest[RIGHT.name].observation
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    rotation = Rotation.from_euler("ZY", [-90, 49], degrees=True)
+    wrists.orientations[1] = rotation.as_quat(scalar_first=True)
+    # This centred entry held at first. With 16 ms delay, a turn took the
+    # axis from 163 to 186 mm and the final steps took it past the tips.
+    wrists.positions[1] = sample.object_position - rotation.apply([0.184, -0.001, -0.018])
+    trim = program.step(0.5, wrists, settled=True, observation=sample)
+    assert trim and trim.correction and program.openings == (1, 1)
+    delta = trim.target.positions - program.stages[program.index].target.positions
+    assert -0.010 < delta[1, 1] < -0.006
+    # Do not keep nudging an otherwise valid grasp if the arm under-tracks.
+    now = program.reference_end + 0.45
+    close = program.step(now, wrists, settled=True, observation=replace(sample, time=now))
+    assert close and not close.correction and program.phase == "close"
+
+
+@pytest.mark.parametrize("event", ["settled", "miss", "contact"])
+def test_open_left_hand_waits_above_the_rim_after_crossing_the_centre(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, LEFT)
+    _phase(program, "reach")
+    sample = area.latest[LEFT.name].observation
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    centre = np.asarray(sample.object_position) - [0.158, 0, 0]
+    # The left grip swung from 27 mm inboard to 20 mm outboard while
+    # standing still. The open jaws have only 12 mm of margin either side.
+    wrists.positions[0] = np.add(centre, [-0.027, -0.008, 0.116])
+    first = program.step(0.52, wrists, settled=True, observation=replace(sample, time=0.52))
+    assert first and first.correction and program.phase == "reach"
+    now = program.reference_end + 0.44
+    wrists.positions[0] = np.add(centre, [0.020, -0.013, 0.108])
+    if event == "contact":
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(
+                now, wrists, settled=True, observation=replace(sample, time=now, robot_force=0.52)
+            )
+        return
+    second = program.step(now, wrists, settled=True, observation=replace(sample, time=now))
+    assert second and second.correction and second.walk is first.walk
+    delta = second.target.positions - program.stages[program.index].target.positions
+    np.testing.assert_allclose(delta[0], [-0.012, 0, 0], atol=1e-8)
+    assert program.phase == "reach" and program.openings == (1, 1)
+    now = program.reference_end + 0.44
+    if event == "miss":
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(now, wrists, settled=True, observation=replace(sample, time=now))
+        return
+    wrists.positions[0] = np.add(centre, [0.001, -0.016, 0.102])
+    lower = program.step(now, wrists, settled=True, observation=replace(sample, time=now))
+    assert lower and program.phase == "lower" and program.openings == (1, 1)
