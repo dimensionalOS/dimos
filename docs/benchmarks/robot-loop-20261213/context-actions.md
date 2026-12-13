@@ -1,7 +1,7 @@
 # Contextual actions in Spatial Desktop
 
 December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `1b317b239b`, Spatial Desktop `pim/feat/contextual-actions` at
+at `54f45864fa`, Spatial Desktop `pim/feat/contextual-actions` at
 `7c6bdc2`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
@@ -321,11 +321,104 @@ The hand withdrew and the action returned to ready with 1.9 N support,
 zero grip and zero drive. A previous startup (`ab17`) crashed in OpenUSD
 while checking the robot asset. The unchanged build started on retry.
 
-Left-hand counter placement is less reliable. In three separate MuJoCo
-controller trials varying approach depth, two finished with 1.9 N support
-and zero grip. One stopped on unexpected finger contact. Those trials
-did not use Desktop. The live route above used the right hand. Neither
-the visible browser nor the headset was tested for this carry.
+### Clearing the left fingers at the counter
+
+In early left-hand controller trials, two runs finished and one stopped
+on finger contact. In Desktop run `20261213-210040-bbbd` the operator
+carried Tin 2 to (−1.28, 2.44) m. Release was verified, then a finger
+caught the upper rim. In 100 samples after the stop the can stayed
+upright 2.4 mm from the marker. One finger still touched it at about
+0.12 N. The earlier force peak was not captured. Recovery still checked
+the original table stance.
+
+**If interrupted**, let the tin settle. When **Release and reset** is
+available, press **X**. This leaves the can on its support and withdraws
+the hand. The placement stays cancelled. If the tin is already detached,
+stable separation can free the interaction without motion. A loaded or
+tilted can or a blocked path can prevent recovery.
+
+- `a97bd1407d` checks the landing area during recovery. The open left
+  hand can centre once and lift vertically before drawing back.
+- `f32c42fde7` slows the descent when the tin reaches the marker early.
+- `e928f5b02d` checks grip depth in the finger plane on both sides
+  before lifting from the table. The left arm can correct once while
+  open and must pass a new measurement before closing.
+- `d8d6b0f550` updates grip evidence after recovery verifies separation.
+- `54f45864fa` increases pullback when the descending arm drifts both
+  forward and right. Unconditional pullback caused lateral misses.
+  Commands stay vertical for the last 8 mm. The target, 25 mm tolerance
+  and 12 N support stop stay fixed.
+
+| Controller build | Finished | Mean error | Maximum error | Peak sampled support |
+| --- | ---: | ---: | ---: | ---: |
+| Original motion | 2/14 | n/a | n/a | 13.6 N at stop |
+| `f32c42fde7` | 14/14 | 12.0 mm | 19.3 mm | 5.86 N |
+| `54f45864fa` | 14/14 | 11.3 mm | 19.1 mm | 5.86 N |
+
+Ten earlier stops involved renewed contact, one exceeded 12 N and one
+missed the marker. These are matched MuJoCo development cases in one
+kitchen. The final controller replay of the operator's marker finished
+within 10.1 mm.
+
+Replaying the post-stop observations offered recovery after stable
+support. A Node test of the Desktop controls with a mocked RPC sent
+one request on **X**. In MuJoCo, recovery cleared a light pad contact
+and refused a can leaning 7.1° on a finger. With a rejected pullback
+used to reproduce a miss, recovery waited for support, then verified
+zero grip and 1.86 N support.
+
+Shortening the left reach by 4 and 8 mm reproduced a slip after lift.
+The can axis crossed the finger plane at 175 and 182 mm from the wrist.
+The corrected grasps measured 166 and 167 mm. Both trips and a 12 mm
+perturbation finished. A 16 mm miss stopped with open fingers.
+
+<details>
+<summary>Controller replay inputs</summary>
+
+For the matched controller cases the local harness used 50 Hz control,
+ten 2 ms MuJoCo substeps per tick, simulator contacts and the kitchen
+tin start. It requested Tin 2 at 2 s, backed up at 0.06 m/s for 0.70 s
+and 0.14 m/s for 4 s, turned left at 0.20 rad/s, drove forward at
+0.14 m/s, stopped for 3 s and confirmed the current patch. The
+(turn, forward) durations in seconds were (15.70, 5.70), (15.70, 5.40),
+(15.70, 5.90), (15.70, 5.60), (15.50, 5.40), (15.45, 5.55),
+(15.60, 5.60), (15.15, 5.60), (15.25, 5.50), (15.05, 5.65),
+(15.35, 5.50), (15.30, 5.80), (15.05, 5.51), (15.10, 5.52).
+The 15.50 s turn included a 0.40 s right sidestep at 0.12 m/s
+before advancing. Desktop timings are separate. The deterministic
+regressions are in [test_tin_grasp.py](/dimos/robot/unitree/g1/test_tin_grasp.py).
+
+</details>
+
+### Desktop verification
+
+The installed tests exercised the keyboard handlers and real gateway
+from Node. They did not cover browser rendering, a headset or hardware.
+**X** picked Tin 2, **S** backed out, **A** turned, **W** approached
+the counter and **X** confirmed **Place here**.
+
+- On `f32c42fde7`, `6b3d` finished 22.6 mm from the marker and
+  returned to ready with no measured hand contact during withdrawal.
+  Earlier runs lost grip in transit (`6468`, `7890`), lost fresh
+  readings during closing (`4b47`) or missed the entry band (`65de`).
+  The slips lacked exact wrist measurements at closing.
+- On `e928f5b02d`, `52d6` arrived about 28 mm deep and stopped while
+  pinching. **X** on **Release and reset** returned to ready with
+  **Line up** available. The grip readout still showed 15.9 N, which
+  prompted the recovery evidence fix.
+- On `54f45864fa`, `e0be` faulted in hold during concurrent offline
+  starts. Joint and IMU readings exceeded 100 ms. Inference took 1.4 ms.
+  The cause of the data gap is unconfirmed.
+- After the batch, run `20261213-215203-04a8` on the same wheel reached
+  the marker from `52d6` at (−1.32, 2.40) m. Final error
+  was 10.9 mm. No hand contact was measured in 783 samples from the
+  observed withdrawal through rest. **Line up** was available again.
+  The descent differed between runs, so this alone cannot isolate the
+  effect of the correction.
+- On `20261213-215346-3503`, the pickup corrected from about
+  187 to 167 mm in the finger plane before closing. The tin lifted
+  61 mm. This run used a longer turn and a deeper target at
+  (−1.46, 2.50) m. The final error was 14.8 mm.
 
 ## Pick again at the counter
 
