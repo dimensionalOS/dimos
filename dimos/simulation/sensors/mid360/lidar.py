@@ -35,5 +35,7 @@ RETURNS = ReturnModel(
 
 def sim_mid360(raycaster: Raycaster, seed: int, occlusion: OcclusionMap | None = None) -> SimLidar:
     """The Mid-360 with the fitted pattern, shadowed by its mount's occlusion if given."""
-    pattern = Mid360Pattern.load(get_data("go2_sim") / "mid360_pattern.npz")
+    pattern = Mid360Pattern.load(
+        get_data("f4a154d8be7ba9855c8292fde5e051dd/go2_sim") / "mid360_pattern.npz"
+    )
     return SimLidar(raycaster, pattern, seed, RETURNS, occlusion)

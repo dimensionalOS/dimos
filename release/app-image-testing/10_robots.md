@@ -92,11 +92,11 @@ It proves that `dimos mem rerun` converts a recorded Go2 DDS session, writes the
    # vm
    cd ~/work
    export DIMOS_DATA_DIR=~/dimos-data
-   rm -f ~/.local/state/dimos/go2_dds_stairs.rrd
-   dimos mem rerun go2_dds_stairs.mcap --seconds 60 > rerun.log 2>&1; echo "exit=$?"
+   rm -f ~/.local/state/dimos/8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.rrd
+   dimos mem rerun 8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap --seconds 60 > rerun.log 2>&1; echo "exit=$?"
    tr '\r' '\n' < rerun.log | grep "^wrote\|opening"
    echo "streams=$(tr '\r' '\n' < rerun.log | grep '%' | awk '{print $1}' | sort -u | tr '\n' ' ')"
-   echo "bytes=$(stat -c %s ~/.local/state/dimos/go2_dds_stairs.rrd)"
+   echo "bytes=$(stat -c %s ~/.local/state/dimos/8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.rrd)"
    echo "in_data_folder=$(ls ~/dimos-data | grep -c '\.rrd$')"
    ```
 
@@ -110,7 +110,7 @@ It proves that `dimos mem rerun` converts a recorded Go2 DDS session, writes the
    echo "viewers=$(pgrep -f '[r]erun_cli/rerun .*go2_dds_stairs.rrd' | wc -l)"
    pkill -f '[r]erun_cli/rerun'; sleep 3
    echo "left=$(pgrep -f '[r]erun_cli/rerun' | wc -l)"
-   rm -f ~/.local/state/dimos/go2_dds_stairs.rrd
+   rm -f ~/.local/state/dimos/8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.rrd
    ```
 
    Wait up to 60 s.
@@ -120,8 +120,8 @@ Pass:
 - Step 1 prints `exit=0` and these two lines:
 
   ```text
-  wrote /home/tester/.local/state/dimos/go2_dds_stairs.rrd
-    opening /home/tester/.local/state/dimos/go2_dds_stairs.rrd in rerun
+  wrote /home/tester/.local/state/dimos/8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.rrd
+    opening /home/tester/.local/state/dimos/8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.rrd in rerun
   ```
 
 - Step 1 prints `streams=color_image_h264 imu lidar odom sportmodestate `, `bytes=N` with N of 30000000 or more, and `in_data_folder=0`.

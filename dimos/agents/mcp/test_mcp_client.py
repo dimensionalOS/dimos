@@ -182,7 +182,7 @@ class Visualizer(Module):
     @skill
     def take_a_picture(self) -> Image:
         """Takes a picture."""
-        return Image.from_file(get_data("cafe-smol.jpg")).to_rgb()
+        return Image.from_file(get_data("dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg")).to_rgb()
 
 
 def test_image(agent_setup):
