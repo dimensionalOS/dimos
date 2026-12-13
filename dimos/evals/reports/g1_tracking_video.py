@@ -42,6 +42,9 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
     model.vis.global_.offwidth, model.vis.global_.offheight = 640, 480
     model.vis.headlight.active = 1
     model.vis.headlight.diffuse[:] = 0.6
+    if manifest.get("follow_pelvis"):
+        # Keep the feet visible against the dark floor in the apartment.
+        model.vis.headlight.ambient[:] = 0.55
     camera = mujoco.MjvCamera()
     camera.distance, camera.azimuth, camera.elevation = 2.3, 20, -15
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -61,12 +64,16 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                     continue
                 if count == 0:
                     camera.lookat[:] = row["pose"][:3]
+                elif manifest.get("follow_pelvis"):
+                    # Follow the horizontal route. Keep height fixed so a dip
+                    # or fall remains visible in a long crossing.
+                    camera.lookat[:2] += 0.1 * (np.asarray(row["pose"][:2]) - camera.lookat[:2])
                 data.qpos[:], data.qvel[:], data.time = row["qpos"], row["qvel"], row["sim_time"]
                 mujoco.mj_forward(model, data)
                 renderer.update_scene(data, camera=camera)
                 # Pink markers are requested wrist positions in the recorded world frame.
                 walking = row.get("reference_mode") == "walk"
-                reference = None if walking else row["reference_keypoints"]
+                reference = None if walking else row.get("reference_keypoints")
                 for position in reference[4:6] if reference is not None else ():
                     geom = renderer.scene.geoms[renderer.scene.ngeom]
                     mujoco.mjv_initGeom(
@@ -79,6 +86,9 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                     )
                     renderer.scene.ngeom += 1
                 pixels = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
+                if "status" in row:
+                    # Keep captions legible as the camera passes the light walls.
+                    pixels[:56] //= 3
                 error = manifest.get("config", {}).get("root_error", {}).get("kind", "none")
                 if error != "none":
                     cv2.putText(
@@ -102,9 +112,14 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                 )
                 cv2.putText(
                     pixels,
-                    "Saved-state replay; walking velocity reference"
-                    if walking
-                    else "Saved-state replay; pink = wrist targets",
+                    row.get(
+                        "status",
+                        "Saved-state replay with velocity commands"
+                        if walking
+                        else "Saved-state replay with wrist targets in pink"
+                        if reference is not None
+                        else "Saved-state replay",
+                    ),
                     (12, 46),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.45,

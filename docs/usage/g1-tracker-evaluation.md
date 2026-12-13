@@ -573,3 +573,56 @@ Use the existing saved-state video command above. The manifest selects the `reac
 stream; `--stream reach` also reads earlier artifacts without that field. Pink
 markers are the moving reference, and the overlay shows the current stage and
 rejection reason. Dense comparison reports and approach scores remain separate.
+
+## Walking and repeated kitchen actions
+
+Run this suite with the same MuJoCo, USD and native Holosoma dependencies
+as the G1 GlobalMocap kitchen simulation. No live stack is required.
+
+```bash
+dimos evals run dimos.evals.suites.g1_kitchen --agent dimos.evals.agents.g1_kitchen
+```
+
+Add `--tags reverse`, `--tags pivot` or `--tags clear_table` for one pair.
+Each case runs on the declared apartment plant, including the wrist and hand
+masses. The subject steps the coordinator and both Dex1 drivers at 50 Hz.
+Feedback comes from the body mount, ground truth odometry and the scene's
+object contact stream. Motor commands reach the plant immediately or eight
+2 ms physics steps late, starting at the first tick. During a delay the
+previous motor targets remain in force. This exercises the simulation
+boundary without rendering, workers or network traffic. Check keyboard,
+headset and stop behaviour separately on the installed stack.
+
+| Case | Request | Evidence required |
+| --- | --- | --- |
+| `reverse` | Back up at 0.2 m/s for 4 s, release for 1 s | Travel 0.60–0.96 m and finish within 0.2 rad of the initial heading |
+| `pivot` | Turn at 0.25 rad/s for 12 s, release for 1 s | Turn 2.25–3.60 rad, end within 0.15 m of the start |
+| `clear_table` | Expand the table collection once, approach each tin, pick, navigate and place on the counter | Eight distinct completions in order. Opposing contacts on the selected hand throughout each crossing. Both tins upright and supported, free of contact with the robot for a second after withdrawal. |
+
+Use the same inputs, control rate, scene and delay when comparing versions.
+The two velocity cases also require two clear swings per foot, at least
+80% of completed swings clear, less than or equal to 25 mm of summed
+contact travel per second of input, and torso jerk at most 90 m/s³ RMS
+after an 8 Hz low-pass filter. The travel limits after release are 0.1 m
+and 0.2 rad. A clear swing unloads the sole below 10 N for at least 80 ms,
+reaches 15 mm clearance and ends in contact. All cases check for a pelvis
+below 0.68 m, both feet below 10 N together or one foot above 850 N.
+These are regression criteria for this simulated plant. They do not
+establish hardware operating limits.
+
+The runner prints the run directory and each case's score. Read the score
+and the recorded issues even on exit code zero. Use the existing renderer
+to inspect a saved trajectory at normal speed.
+
+```bash
+python -m dimos.evals.reports.g1_tracking_video /path/to/case/trajectory.json --output kitchen.mp4
+```
+
+The trajectory links to the manifest and metrics. The manifest identifies
+the plant, scene, policy, software versions and delay. The `poses` stream
+contains measured state for replay. The `kitchen` stream contains ordered
+receipts, contacts, per-solve ground forces and torso poses for independent
+grading. Use `crossings` in the metrics to compare each trip without the
+long stationary grip and withdrawal periods. Slip is integrated tangential
+contact speed, which includes rotation on a planted foot. The replay shows
+the simulated state, independent of the desktop camera streams.

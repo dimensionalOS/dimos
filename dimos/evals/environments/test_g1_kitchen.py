@@ -1,0 +1,183 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Test the grader without an ONNX process, native gains, or a full physics episode."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+pytest.importorskip("mujoco")
+pytest.importorskip("pxr")
+
+from dimos.evals.environments.g1_kitchen import (
+    HZ,
+    RELEASE,
+    SETTLE,
+    SOLVES,
+    KitchenConfig,
+    KitchenSample,
+    _delivery_checks,
+    kitchen_metrics,
+)
+from dimos.evals.environments.lib.gait import GaitSample
+from dimos.robot.unitree.g1.kitchen_workspace import COUNTER, TABLE
+from dimos.robot.unitree.g1.manipulation import ObjectObservation
+from dimos.robot.unitree.g1.tin_program import HEIGHT
+from dimos.spec.actions import Action, ActionResult, Possession
+
+
+@pytest.fixture
+def deliveries() -> list[KitchenSample]:
+    frames: list[KitchenSample] = []
+    objects = {
+        f"tin_{k + 1}": ObjectObservation(
+            time=0.0,
+            object_position=(x, 0.17, TABLE.height + HEIGHT / 2),
+            object_orientation=(1.0, 0.0, 0.0, 0.0),
+            finger_forces=(0.0, 0.0),
+            support_force=1.86,
+            robot_force=0,
+            clearance=0,
+        )
+        for k, x in enumerate((-1.39, -1.21))
+    }
+
+    def append(receipt: ActionResult, hand: Possession | None = None) -> None:
+        t = len(frames) / HZ
+        frames.append(
+            KitchenSample(
+                time=t,
+                pelvis=(0.0, 0.0, 0.76),
+                heading=0.0,
+                torso=(0.0, 0.0, 0.8),
+                feet=(),
+                objects={name: replace(obs, time=t) for name, obs in objects.items()},
+                receipt=receipt,
+                possession=hand,
+            )
+        )
+
+    for i, tin in enumerate(objects):
+        x = objects[tin].object_position[0]
+        approach, pick, navigate, place = (
+            ActionResult(
+                id=f"{verb}_{tin}",
+                action=Action(
+                    verb=verb, target=tin if verb in ("approach", "pick") else f"{tin}/counter"
+                ),
+                state="succeeded",
+                phase="ready",
+                detail="",
+            )
+            for verb in ("approach", "pick", "navigate", "place")
+        )
+        append(approach)
+        held = Possession(
+            pickup=pick,
+            acquired_at=len(frames) / HZ,
+            observed_at=len(frames) / HZ,
+            state="held",
+            gripper=("right", "left")[i],
+            method="pinch",
+            detail="",
+        )
+        objects[tin] = replace(
+            objects[tin], support_force=0.0, finger_forces=(0.0, 12.0) if i == 0 else (12.0, 0.0)
+        )
+        append(pick, held)
+        for t, y in enumerate(np.linspace(0.17, 2.44, HZ)):
+            objects[tin] = replace(objects[tin], object_position=(x, float(y), 1.1))
+            status = "succeeded" if t == HZ - 1 else "running"
+            append(navigate.model_copy(update={"state": status}), held)
+        objects[tin] = replace(
+            objects[tin],
+            object_position=(x, 2.44, COUNTER.height + HEIGHT / 2),
+            finger_forces=(0.0, 0.0),
+            support_force=1.86,
+        )
+        for _ in range(RELEASE + 1):
+            append(
+                place, held.model_copy(update={"state": "released", "observed_action_id": place.id})
+            )
+    return frames
+
+
+def test_delivery_requires_a_continuous_receipt_chain(deliveries: list[KitchenSample]) -> None:
+    assert _delivery_checks(deliveries) == []
+    assert _delivery_checks(deliveries[:-1]) == ["Missing observation after withdrawal"]
+    deliveries[2] = replace(deliveries[2], receipt=None)
+    assert _delivery_checks(deliveries) == ["Missing receipt during the routine"]
+
+
+@pytest.mark.parametrize("problem", ["other_hand", "lost_grip", "stale", "supported"])
+def test_one_missing_carry_observation_invalidates_success(
+    deliveries: list[KitchenSample], problem: str
+) -> None:
+    row = deliveries[HZ]
+    objects = row.objects.copy()
+    item = objects["tin_1"]
+    objects["tin_1"] = {
+        "other_hand": replace(item, finger_forces=(12.0, 0.0)),
+        "lost_grip": replace(item, finger_forces=(0.0, 2.9)),
+        "stale": replace(item, time=row.time - 0.5),
+        "supported": replace(item, support_force=1.9),
+    }[problem]
+    deliveries[HZ] = replace(row, objects=objects)
+    assert _delivery_checks(deliveries) == ["Unverified grip on tin_1 at 1.00 s"]
+
+
+def test_first_item_must_still_be_on_the_counter_after_second_release(
+    deliveries: list[KitchenSample],
+) -> None:
+    frames = deliveries[-1].objects
+    frames["tin_1"] = replace(frames["tin_1"], support_force=0.0)
+    assert _delivery_checks(deliveries) == ["tin_1 did not stay upright and free on the counter"]
+
+
+def test_held_object_cannot_be_substituted_for_release(deliveries: list[KitchenSample]) -> None:
+    row = deliveries[-1]
+    hand = row.possession
+    assert hand is not None
+    deliveries[-1] = replace(
+        row, possession=hand.model_copy(update={"observed_action_id": hand.pickup.id})
+    )
+    assert _delivery_checks(deliveries) == ["Unverified release or withdrawal of tin_2"]
+
+
+def test_stationary_body_does_not_win_on_jerk_and_slip() -> None:
+    config = KitchenConfig(scenario="reverse")
+    still = GaitSample(0, False, (155.0, 155.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0))
+    frames = [
+        KitchenSample(
+            t / HZ,
+            (0.0, 0.0, 0.77),
+            0.0,
+            (0.0, 0.0, 0.81),
+            tuple(replace(still, time=(t * SOLVES + k) / (HZ * SOLVES)) for k in range(SOLVES)),
+            {},
+            None,
+            None,
+        )
+        for t in range(SETTLE + config.ticks + RELEASE)
+    ]
+    grade = kitchen_metrics(config, frames)
+    assert grade["slip_m"] == 0 and grade["clear_steps"] == 0
+    assert grade["issues"] == [
+        "Reverse travel or final heading out of bounds",
+        "Incomplete or low-clearance steps",
+    ]
+    del frames[-2]
+    assert kitchen_metrics(config, frames)["issues"] == ["Non-contiguous controller recording"]
