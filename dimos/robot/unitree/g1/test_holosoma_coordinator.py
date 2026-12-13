@@ -59,7 +59,7 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, PoseStage, ReferenceUpdate
 from dimos.robot.unitree.g1.test_tin_actions import tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import scene as tote_scene
-from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT, TinTransfer
+from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
 from dimos.robot.unitree.g1.tote_program import ToteCandidate, ToteFeedback, ToteProgram
 from dimos.robot.unitree.g1.tote_walk import ToteWalk
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
@@ -1554,130 +1554,6 @@ def test_operator_interaction_requires_measured_object_and_yields_to_takeover(
     c._tick_loop._tick()
     assert c.action_context().current.state == "cancelled"
     assert len(sent) == count + int(interrupt != "estop")
-
-
-@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
-@pytest.mark.parametrize(
-    "coordinator", [{"with_grippers": True, "interactive_kitchen": True}], indirect=True
-)
-@pytest.mark.parametrize("release", ["neutral", "expire", "stop"])
-@pytest.mark.parametrize("tote", [False, True])
-def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
-    coordinator: tuple[
-        G1Dex1MotorCoordinator, list[MotorCommandArray], MagicMock, Tracker, NDArray[np.float64]
-    ],
-    mocker: MockerFixture,
-    release: str,
-    tote: bool,
-) -> None:
-    c, _, clock, _, q = coordinator
-    wall = mocker.patch("time.time", return_value=100.0)
-    task = c._tasks["holosoma"]
-    assert isinstance(task, G1HolosomaTask) and c._tick_loop is not None
-    spawn = (*EDGE.root[:2], 0.0, *Rotation.from_euler("z", EDGE.heading).as_quat())
-
-    # The fixture keeps the joints at the checkpoint default. Put that
-    # specific stance on the floor instead of hovering the simulated feet.
-    assert task.kinematics is not None
-    height = 0.035 - task.kinematics.local(q).positions[2, 2]
-
-    def observe(held: bool) -> None:
-        assert c._tick_loop is not None
-        clock.return_value += 0.02
-        wall.return_value += 0.02
-        feedback(c, q, stamp=clock.return_value, position=(0.0, 0.0, height))
-        if tote:
-            sample = (
-                tote_scene(wall.return_value, height=0.8, support=0, grip=15)
-                if held
-                else tote_scene(wall.return_value)
-            )
-            c.object_contacts.transport.publish(KitchenFrame(objects=(sample,)))
-            c._tick_loop._tick()
-            return
-        right = (
-            tin_sample(RIGHT, wall.return_value, lift=0.052, hand="right", pinch=True, support=0)
-            if held
-            else tin_sample(RIGHT, wall.return_value)
-        )
-        objects = tuple(
-            sample.model_copy(update={"main_pose": spawn})
-            for sample in (right, tin_sample(LEFT, wall.return_value))
-        )
-        c.object_contacts.transport.publish(KitchenFrame(objects=objects))
-        c._tick_loop._tick()
-
-    for _ in range(26):
-        observe(False)
-    pick = Action(verb="pick", target="tote_sand" if tote else RIGHT.name)
-    c.start_action(pick, c.action_context().revision)
-    observe(False)
-    assert task.execution and isinstance(
-        task.execution.program, ToteProgram if tote else TinTransfer
-    )
-    program = task.execution.program
-    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "lift")
-    program.reference_end = clock.return_value - 0.6
-    for _ in range(12 if tote else 1):
-        observe(True)
-    ctx = c.action_context()
-    assert ctx.state == ("lifted" if tote else RIGHT.held) and ctx.drive_reason is None
-    assert ctx.possession and ctx.possession.state == "held"
-    assert task.global_reference is not None
-    before = task.global_reference.window(np.zeros(3), [0]).positions[0, 5].copy()
-    # The first twist also selects walking implicitly, as with Desktop W/A/S/D.
-    if not tote or release == "expire":
-        assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"})
-    velocity = Twist(linear=[-0.2, 0, 0])
-    first_opening = program.openings[1]
-    c.twist_command.transport.publish(velocity)
-    observe(True)
-    assert task.execution.running and program.waiting and task.mode == "walk"
-    if tote:
-        assert task.grippers[0].opening == task.grippers[1].opening == 0
-    assert task.grippers[1].opening == first_opening
-    moved = task.global_reference.window(np.zeros(3), [0]).positions[0, 5]
-    assert moved[0] < before[0] and moved[2] > before[2]
-    # Continue past the slow lift. Per-tick loads and wrist corrections must
-    # not reset the footstep clock or end the original grasp.
-    for _ in range(72):
-        c.twist_command.transport.publish(velocity)
-        observe(True)
-    assert task.status()["world_reference"]["reference_mode"] == "five_point"
-    assert task.grippers[1].opening == program.openings[1] <= first_opening
-    assert task.execution.running and program.waiting
-    assert c.action_context().current == ctx.current
-    assert all(o.reason for o in c.action_context().offers)
-    if release == "stop":
-        c.set_estop(True)
-        assert not task.execution.running and not task.command.any()
-        return
-    if release == "neutral":
-        c.twist_command.transport.publish(Twist())
-    else:
-        for _ in range(8):
-            observe(True)
-    stopped = task.global_reference.position.copy()
-    observe(True)
-    np.testing.assert_array_equal(task.global_reference.position, stopped)
-    assert not task.command.any() and task.execution.running and program.waiting
-    assert task.status()["world_reference"]["reference_mode"] == "three_point"
-    menu = c.action_context()
-    with pytest.raises(ValueError, match="expired"):
-        menu.resolve(Action(verb="place", target=RIGHT.name + "_out"), ctx.revision)
-    place = next(o for o in menu.offers if not o.reason)
-    assert place.verb == "place" and place.object_name == "Sorting table"
-    c.start_action(Action(verb=place.verb, target=place.target), menu.revision)
-    observe(True)
-    assert task.mode == "trajectory" and task.execution.running
-    assert not program.waiting and program.phase == ("preplace" if tote else "place")
-    assert task.grippers[1].opening == program.openings[1] < 1
-    c.twist_command.transport.publish(velocity)
-    assert not task.command.any()
-    c.task_invoke("holosoma", "stop_motion")
-    assert not task.execution.running
-    c.twist_command.transport.publish(velocity)
-    assert not task.command.any()
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)

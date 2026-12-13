@@ -401,6 +401,7 @@ def test_one_snapshot_per_solve_preserves_both_tins_and_source_time() -> None:
     "first_depth,after_trim,final_depth,expected",
     [
         (0.7508, 0.7508, 0.7508, "succeeded"),
+        (0.6982, 0.721, 0.721, "succeeded"),
         (0.7583, 0.733, 0.733, "succeeded"),
         (0.7583, 0.7541, 0.735, "succeeded"),
         (0.7583, 0.7541, 0.7541, "failed"),
@@ -447,14 +448,15 @@ def test_wait_out_the_final_step_before_testing_tin_reach(
             assert update.correction and t >= end + program.settle_seconds
             assert program.openings == (1, 1) and program.phase == "align"
             delta = update.target.positions - program.stages[-1].target.positions
-            assert -0.02601 <= delta[0, 1] < 0
+            assert 0 < abs(delta[0, 1]) <= 0.02601
+            assert abs(first_depth + delta[0, 1] - 0.7255) < abs(first_depth - 0.7255)
             np.testing.assert_allclose(delta, np.tile([0, delta[0, 1], 0], (3, 1)), atol=1e-10)
             here.positions[4:6] = update.target.positions[:2]
             trims += 1
         area.refresh(here)
         if t < end + 0.55:
             assert run.running
-    assert trims == int(first_depth > 0.753)
+    assert trims == int(first_depth > 0.751 or first_depth < 0.700)
     if trims and after_trim > 0.753:
         assert program.reference_end + 1.05 <= t < end + 4
     assert area.current is not None

@@ -28,6 +28,8 @@ from scipy.spatial.transform import Rotation
 
 from dimos.autoresearch.artifact import digest
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.control.holosoma.reference import GlobalReference
+from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
 from dimos.robot.unitree.g1.kitchen_workspace import (
     COUNTER,
     MAX_AGE,
@@ -49,6 +51,7 @@ from dimos.robot.unitree.g1.tin_program import (
     DIAMETER,
     EDGE,
     HEIGHT,
+    LEFT,
     MIN_SLIDE,
     PLACEMENT_TOLERANCE,
     RIGHT,
@@ -189,7 +192,27 @@ def _landing(
     return key, surface.name, point, reason
 
 
-def _alignment(root: FloatArray, quat: FloatArray, station: Station = EDGE) -> str | None:
+def _counter_station(tin: Tin, source: Station) -> Station:
+    # The left arm approaches the lip lower. Its braking step settles
+    # farther behind the walking anchor. Allow for that lost reach, then
+    # check the measured patch at rest before making any placement offer.
+    reach = 0.390 if tin.hand == RIGHT.hand else 0.378
+    root = source.root.copy()
+    root[1] = COUNTER.y[0] + 0.044 - reach
+    return Station(root, np.pi / 2, counter=True)
+
+
+def _counter_patch(tin: Tin, destination: Station) -> FloatArray:
+    """Preview the hand's side of the counter. Verify the actual patch on arrival."""
+    # The half-turn mirrors the grasp across the starting lane. Reserve a
+    # hand's width to either side, leaving room for the second cylinder.
+    x = destination.root[0] - tin.direction * 0.10
+    return np.array([x, COUNTER.y[0] + 0.07, COUNTER.height + HEIGHT / 2])
+
+
+def _alignment(
+    root: FloatArray, quat: FloatArray, station: Station = EDGE, *, margin: float = 0.0
+) -> str | None:
     _, angle = station.errors(root, quat)
     forward, lateral, _ = Rotation.from_euler("z", station.heading).inv().apply(root - station.root)
     offset = abs(lateral)
@@ -197,10 +220,12 @@ def _alignment(root: FloatArray, quat: FloatArray, station: Station = EDGE) -> s
         return f"Line up at the tins first. Heading error {np.degrees(angle):.1f}°"
     if offset > 0.037:
         return f"Line up at the tins first. Sideways offset {offset * 100:.1f} cm"
-    if not _APPROACH_DEPTH[0] <= forward <= _APPROACH_DEPTH[1]:
-        depth = float(np.clip(forward, *_APPROACH_DEPTH) - forward)
+    lower, upper = _APPROACH_DEPTH[0] + margin, _APPROACH_DEPTH[1] - margin
+    if not lower <= forward <= upper:
+        depth = float(np.clip(forward, lower, upper) - forward)
         direction = "far from" if depth > 0 else "close to"
-        return f"Line up at the tins first. {abs(depth) * 1000:.1f} mm too {direction} the edge"
+        miss = f"{abs(depth) * 1000:.1f}" if abs(depth) >= 0.0001 else "<0.1"
+        return f"Line up at the tins first. {miss} mm too {direction} the edge"
     return None
 
 
@@ -251,7 +276,10 @@ class _LineUp(PoseProgram):
                 self._stepped = True
                 self.reference_end = now + 3.0
                 return ReferenceUpdate(goal, 3.0, correction=True, walk=self.approach)
-        if not _alignment(root, quat, self.station):
+        # At the boundary, a fraction of a millimetre of residual sway
+        # can invalidate Pick between two consecutive receipts. Aim inside
+        # the band. The final placement and pickup checks stay unchanged.
+        if not _alignment(root, quat, self.station, margin=0.002):
             return None
         if self._corrected:
             # The last weight transfer can still be in progress. Hold the
@@ -299,6 +327,8 @@ class TinActions:
         self.measured_finger_m: float | None = None
         self._selection: dict[str, TinGrasp] = {}
         self._preview: FloatArray | None = None
+        self.walk: AisleWalk | None = None
+        self._arrived_patch: str | None = None
 
     def _evidence(
         self,
@@ -591,6 +621,8 @@ class TinActions:
 
     @property
     def drive_reason(self) -> str | None:
+        if self.walk:
+            return "Stop the walk before taking over"
         transfer = self.transfer
         if not (transfer and self.execution and self.execution.running):
             return None
@@ -638,7 +670,13 @@ class TinActions:
         )
 
     def context(
-        self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
+        self,
+        now: float,
+        root: FloatArray,
+        quat: FloatArray,
+        reason: str | None,
+        *,
+        aisle: bool = False,
     ) -> ActionContext:
         held = (
             self.transfer
@@ -725,6 +763,9 @@ class TinActions:
             reason = reason or str(error)
         running = self.current and self.current.state == "running"
         offers: list[ActionOffer] = []
+        state = self.state
+        if held and self._arrived_patch:
+            state = f"{state}_at_counter"
 
         def offer(
             verb: str,
@@ -734,7 +775,7 @@ class TinActions:
             point: FloatArray | Station,
             blocked: str | None = None,
             *,
-            requires: str = "ready",
+            requires: str | tuple[str, ...] = "ready",
             produces: str = "ready",
             method: str | None = None,
             via: Action | None = None,
@@ -743,6 +784,7 @@ class TinActions:
             if isinstance(point, Station):
                 footprint = point.footprint
                 point = point.floor
+            allowed = (requires,) if isinstance(requires, str) else requires
             unavailable = reason or blocked
             if (
                 verb == "place"
@@ -754,7 +796,7 @@ class TinActions:
                 unavailable = self.possession.detail
             if running:
                 unavailable = "An action is running"
-            elif not unavailable and self.state != requires:
+            elif not unavailable and state not in allowed:
                 if self.state == "interrupted":
                     unavailable = "Reset the stance first"
                 elif held:
@@ -771,7 +813,7 @@ class TinActions:
                     distance_m=float(np.linalg.norm(robot[:2] - point[:2]))
                     if robot is not None
                     else None,
-                    requires=(requires,),
+                    requires=allowed,
                     footprint=footprint,
                     produces=produces,
                     method=method,
@@ -808,6 +850,8 @@ class TinActions:
             plan = None
             blocked = approach_reason = None
             via = None
+            visit = aisle and self.in_selection(tin, now)
+            returning = False
             if robot is not None and orientation is not None and not held and not running:
                 try:
                     if _on_floor(obj):
@@ -816,7 +860,15 @@ class TinActions:
                     choices[tin.name] = plan
                     approach_reason = _approach_reason(plan, robot, orientation)
                     blocked = approach_reason or _alignment(robot, orientation, plan.station)
-                    if blocked and not approach_reason:
+                    if visit and approach_reason and robot[1] > 1.63:
+                        returning = True
+                        approach_reason = AisleWalk(plan.station, now).departure(
+                            obj, robot, orientation
+                        )
+                    # A recipe may repeat from a different worktop. Even if
+                    # the first pickup is already in reach, declare its visit
+                    # so every later return can be reviewed before running.
+                    if (blocked or visit) and not approach_reason:
                         via = Action(verb="approach", target=tin.name)
                 except ValueError as exc:
                     blocked = str(exc)
@@ -831,35 +883,89 @@ class TinActions:
                 method=plan.method if plan else "Pinch across the cylinder and verify lift",
                 via=via,
             )
-            if plan and (blocked or not np.allclose(plan.station.root, EDGE.root, atol=0.005)):
+            if plan and (
+                visit or blocked or not np.allclose(plan.station.root, EDGE.root, atol=0.005)
+            ):
                 offer(
                     "approach",
                     tin.name,
-                    "Line up",
+                    "Walk back" if returning else "Line up",
                     tin.label,
                     plan.station,
-                    approach_reason or ("Already in reach" if not blocked else None),
-                    method=plan.method,
+                    approach_reason or ("Already in reach" if not (blocked or visit) else None),
+                    requires=("ready", "at_counter") if visit else "ready",
+                    method=(
+                        "Cross the aisle and line up for this tin"
+                        if returning
+                        else "Check reach and line up only if needed"
+                        if visit
+                        else plan.method
+                    ),
                 )
             # Driving retires the pickup-relative offers. Keep the accepted
             # destination fixed in the recording throughout a descent.
             grasp = self.transfer
             if grasp and grasp.tin.name == tin.name and self.state == tin.held:
                 tin = grasp.tin
+            # Keep the counter a surface role while authoring. Cross only
+            # from the matching table grasp. The selected patch is measured
+            # and pinned on arrival, before Place can become available.
+            transporting = held if held and held.tin.name == tin.name else None
+            arrived = self._arrived_patch if transporting else None
+            if visit or (
+                aisle
+                and transporting
+                and not (transporting.grasp.sideways or transporting.grasp.station.counter)
+            ):
+                target = f"{tin.name}/counter"
+                post = f"{tin.held}_at_counter"
+                source = transporting.grasp if transporting else plan
+                if source and robot is not None and orientation is not None and not arrived:
+                    destination = _counter_station(source.tin, source.station)
+                    patch = _counter_patch(source.tin, destination)
+                    obstacle = _obstacle(obj, patch)
+                    if transporting and not obstacle:
+                        obstacle = AisleWalk(destination, now).departure(obj, robot, orientation)
+                    offer(
+                        "navigate",
+                        target,
+                        "Walk to",
+                        COUNTER.name,
+                        destination,
+                        obstacle,
+                        requires=tin.held,
+                        produces=post,
+                        method="Back away, turn in the aisle and verify a clear landing over the counter",
+                    )
+                    offer(
+                        "place",
+                        target,
+                        "Place on",
+                        COUNTER.name,
+                        patch,
+                        "Walk to the counter with this tin first",
+                        requires=post,
+                        produces="at_counter",
+                        via=Action(verb="navigate", target=target),
+                        method="Lower onto the clear patch confirmed on arrival",
+                    )
             if grasp and grasp.place_here and tin is grasp.tin and self.state == tin.held:
                 key, name, goal, blocked = _landing(obj, tin, grasp.grasp.sideways, self._preview)
+                if arrived and arrived != key:
+                    blocked = "The tin moved away from the confirmed patch. Drive to select another"
                 if not running and not reason and not blocked:
                     self._preview = goal
                 if running and self.current and grasp.destination is not None:
                     key, goal = self.current.action.target, grasp.destination
                 offer(
                     "place",
-                    key,
+                    f"{tin.name}/counter" if arrived else key,
                     "Place here",
                     name,
                     goal,
                     blocked,
-                    requires=tin.held,
+                    requires=state if arrived else tin.held,
+                    produces="at_counter" if arrived else "ready",
                     method="Lower at the current position and verify support before releasing",
                 )
                 continue
@@ -918,7 +1024,7 @@ class TinActions:
         offer("approach", "tins", "Line up at tins", "Tins", EDGE, legacy or cleared)
         offer("step_back", "tins", "Back away", "Sorting table", AWAY, legacy or back)
         if held:
-            offers.sort(key=lambda item: bool(item.reason))
+            offers.sort(key=lambda item: (bool(item.reason), item.verb == "navigate"))
         elif not running and aligned:
             offers.sort(key=lambda item: item.verb not in ("approach", "recover"))
         elif (
@@ -959,8 +1065,12 @@ class TinActions:
                 detail = reason or self.possession.detail
         if running or held:
             detail = self._detail()
-        if held and held.place_here:
-            hint = next((o.reason for o in offers if held.tin.held in o.requires), None)
+        if self.walk and self.current:
+            detail = self.current.detail
+        elif held and held.place_here:
+            hint = next(
+                (o.reason for o in offers if o.verb == "place" and state in o.requires), None
+            )
             if hint:
                 detail = f"{held.tin.label} held · {hint}"
         possession = self.possession
@@ -979,7 +1089,7 @@ class TinActions:
             source="simulator_truth",
             candidate_name="Tabletop tins",
             candidate_sha256=self.digest,
-            state=self.state,
+            state=state,
             drive_reason=self.drive_reason,
             age_s=max(
                 (max(0.0, now - m.observation.time) for m in self.latest.values()), default=None
@@ -989,6 +1099,143 @@ class TinActions:
             current=self.current,
             possession=possession,
         )
+
+    def plan_walk(self, action: Action, actual: KeypointPoses, now: float) -> AisleWalk | None:
+        """Resolve only explicit travel. A normal Pick never walks across the room."""
+        if action.verb == "navigate":
+            held = self.carry
+            if (
+                not held
+                or action.target != f"{held.tin.name}/counter"
+                or held.grasp.sideways
+                or held.grasp.station.counter
+            ):
+                raise ValueError("A verified upright table pickup is required")
+            goal = _counter_station(held.tin, held.grasp.station)
+            name = held.tin.name
+            brake = 1.25 if held.tin.hand == LEFT.hand else 0.0
+            if issue := _obstacle(self.latest[name], _counter_patch(held.tin, goal)):
+                raise ValueError(issue)
+        elif action.verb == "approach" and action.target in self._selection:
+            name = action.target
+            if not self.in_selection(TINS[name], now):
+                return None
+            goal = self._selection[name].station
+            brake = 0.0
+        else:
+            return None
+        pose = self.fresh(now).frame.task(actual)
+        root, quat = pose.positions[0], pose.orientations[0]
+        if not goal.counter:
+            if _alignment(root, quat, goal) is None:
+                return AisleWalk(goal, now, WalkPhase.ALIGNED)
+            if root[1] <= 1.63:
+                return None
+        walk = AisleWalk(goal, now, braking_time=brake)
+        if issue := walk.departure(self.latest[name], root, quat):
+            raise ValueError(issue)
+        return walk
+
+    def start_walk(self, action: Action, walk: AisleWalk) -> ActionResult:
+        aligned = walk.phase is WalkPhase.ALIGNED
+        self.walk = None if aligned else walk
+        self._arrived_patch = None
+        self.current = ActionResult(
+            id=uuid.uuid4().hex,
+            action=action,
+            state="succeeded" if aligned else "running",
+            phase=walk.phase.value,
+            detail="Already in reach" if aligned else "Backing away from the worktop",
+        )
+        self.revision = uuid.uuid4().hex
+        return self.current
+
+    def stop_walk(self, reason: str, *, failed: bool = False) -> ActionResult:
+        assert self.current
+        self.walk = None
+        self.revision = uuid.uuid4().hex
+        self.current = self.current.model_copy(
+            update={
+                "state": "failed" if failed else "cancelled",
+                "detail": reason,
+            }
+        )
+        return self.current
+
+    def manual_drive(self) -> None:
+        if self._arrived_patch:
+            self._arrived_patch = None
+            self._preview = None
+            self.revision = uuid.uuid4().hex
+
+    def walk_command(
+        self, now: float, reference: GlobalReference, root: FloatArray, quat: FloatArray
+    ) -> FloatArray | None:
+        """Keep the original pickup alive. None hands this same visit to local alignment."""
+        walk = self.walk
+        receipt = self.current
+        assert walk and receipt
+        self.fresh(now)
+        if walk.goal.counter:
+            if not (held := self.carry) or self.problem:
+                raise ValueError(self.problem or "Lost the table grasp")
+            sample = self.latest[held.tin.name]
+            if issue := _obstacle(sample, _counter_patch(held.tin, walk.goal)):
+                raise ValueError(issue)
+        else:
+            name = receipt.action.target
+            if not self.in_selection(TINS[name], now):
+                raise ValueError("The destination tin left the selection")
+            sample = self.latest[name]
+        command = walk.advance(now, reference, sample, root, quat)
+        if command is not None:
+            if receipt.phase != walk.phase.value:
+                destination = COUNTER.name if walk.goal.counter else TABLE.name
+                self.current = receipt.model_copy(
+                    update={
+                        "phase": walk.phase.value,
+                        "detail": f"{destination} · {walk.phase.value.replace('_', ' ').capitalize()}",
+                    }
+                )
+            return command
+
+        if not walk.goal.counter:
+            approach = self._selection[receipt.action.target]
+            position = sample.frame.rotation.apply(root) + sample.frame.origin
+            orientation = (
+                sample.frame.rotation * Rotation.from_quat(quat, scalar_first=True)
+            ).as_quat(scalar_first=True)
+            if reason := _approach_reason(approach, position, orientation):
+                raise ValueError(reason)
+            self.walk = None
+            return None
+        held = self.carry
+        assert held
+        key, surface, point, reason = _landing(sample, held.tin)
+        # At a reversal even a swinging load can spend 100 ms below the
+        # placement thresholds. Verify one continuous quiet window using
+        # capture time, so polling a single good solve cannot confirm arrival.
+        captured = sample.observation.time
+        if reason or surface != COUNTER.name or sample.speed > 0.05 or sample.spin > 0.35:
+            walk.stable_since = None
+        elif walk.stable_since is None:
+            walk.stable_since = captured
+        if walk.stable_since is None or captured - walk.stable_since < 0.24:
+            if now - walk.since >= 4.0:
+                raise ValueError(reason or "The tin has not settled over the counter")
+            return np.zeros(3)
+        self._preview = point
+        self._arrived_patch = key
+        self.walk = None
+        self.revision = uuid.uuid4().hex
+        self.current = receipt.model_copy(
+            update={
+                "state": "succeeded",
+                "phase": "at_counter",
+                "detail": "Tin held over a clear counter patch",
+            }
+        )
+        return np.zeros(3)
 
     def _release_stages(
         self, tin: Tin, hold: KeypointPoses, actual: KeypointPoses | None
@@ -1038,8 +1285,13 @@ class TinActions:
                     self.transfer.grasp.sideways,
                     self._preview,
                 )
-                if blocked or action.target != key:
-                    raise ValueError(blocked or "The tin moved away from the selected spot")
+                if action.target == f"{self.transfer.tin.name}/counter":
+                    if self._arrived_patch != key:
+                        raise ValueError("The tin moved away from the confirmed counter patch")
+                elif action.target != key:
+                    raise ValueError("The tin moved away from the selected spot")
+                if blocked:
+                    raise ValueError(blocked)
                 self.station = self.transfer.land(frame.task(previous), neutral, goal)
             else:
                 self.transfer.choose(action.target)
@@ -1101,8 +1353,11 @@ class TinActions:
             return _LineUp(stages, self.station)
         return PoseProgram(stages, settle_seconds=0.38)
 
-    def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
+    def start(
+        self, action: Action, execution: ProgramExecution, *, visit_id: str | None = None
+    ) -> ActionResult:
         if action.verb != "place":
+            self._arrived_patch = None
             self.initial = self.latest.copy()
             self._separation = Separation()
             self._preview = None
@@ -1119,7 +1374,7 @@ class TinActions:
                 self.settled.pop(self.selected.name, None)
         self.execution = execution
         self.current = ActionResult(
-            id=uuid.uuid4().hex,
+            id=visit_id or uuid.uuid4().hex,
             action=action,
             state="running",
             phase=execution.program.phase,
@@ -1198,6 +1453,8 @@ class TinActions:
         ):
             return
         if run.running:
+            if self.walk is not None:
+                return
             if run.program.waiting and self.transfer and current.action.verb == "pick":
                 self.state = self.transfer.tin.held
                 self.revision = uuid.uuid4().hex
@@ -1222,6 +1479,7 @@ class TinActions:
                 )
             return
         issue = run.reason or "Motion stopped" if run.state == "cancelled" else self._result(actual)
+        self.walk = None
         self.state = "interrupted" if issue else "ready"
         if not issue and current.action.verb == "approach" and actual is not None:
             # Feet balanced and hands clear, but outside the tighter pickup

@@ -16,24 +16,23 @@
 
 from collections.abc import Mapping
 import hashlib
-from pathlib import Path
 import threading
 import time
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from holosoma_inference.tracking.reference import ReferenceMotion
 import numpy as np
-from pydantic import Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import TaskConfig
 from dimos.control.holosoma.kinematics import KeypointKinematics
-from dimos.control.holosoma.models import MODEL_DIR, Variant, model_path, setup_models
+from dimos.control.holosoma.models import model_path, setup_models
 from dimos.control.holosoma.policy import (
     CONTROL_RATE,
     JOINT_NAMES,
+    FloatArray,
     KeypointPoses,
     RootState,
     Tracker,
@@ -51,7 +50,6 @@ from dimos.control.holosoma.root_pose import (
     root_innovation,
     validate_root,
 )
-from dimos.control.sonic.models import sonic_model_directory
 from dimos.control.sonic.sonic_pipeline import DEFAULT_HEIGHT
 from dimos.control.task import (
     BaseControlTask,
@@ -60,6 +58,7 @@ from dimos.control.task import (
     JointCommandOutput,
     ResourceClaim,
 )
+from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig as HolosomaConfig
 from dimos.control.tasks.g1_holosoma_task.grippers import GripperTarget
 from dimos.core.introspection.module.info import ChoicesFrom
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
@@ -69,7 +68,6 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
-from dimos.protocol.service.spec import BaseConfig
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import (
     JOINT_VELOCITY_LIMIT,
@@ -77,6 +75,7 @@ from dimos.robot.unitree.g1.control_safety import (
     check_joint_velocities,
 )
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions, WorkArea
+from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
 from dimos.robot.unitree.g1.kitchen_workspace import TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution, ReferenceUpdate
 from dimos.robot.unitree.g1.motion_stream import LearnedMotionStream
@@ -91,58 +90,6 @@ from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointRefere
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-
-class HolosomaConfig(BaseConfig):
-    model_directory: Path = MODEL_DIR
-    motion_directory: Path = MODEL_DIR / "motions"
-    variant: Variant = "local"
-    simulation: bool = False
-    source: str = "g1"
-    learned_reference: bool = False
-    reference_planner_path: Path = Field(
-        default_factory=lambda: sonic_model_directory() / "planner_sonic.onnx"
-    )
-    root_source: Literal["simulator_truth", "pointlio"] = "simulator_truth"
-    root_alignment_source: Literal["simulator_truth", "simulator_truth_once"] = "simulator_truth"
-    root_frame: str = ""
-    pelvis_frame: str = ""
-    root_timeout: float = Field(default=0.15, gt=0.0)
-    root_future_tolerance: float = Field(default=0.01, ge=0.0)
-    root_position_innovation: float = Field(default=0.08, gt=0.0)
-    root_orientation_innovation: float = Field(default=0.15, gt=0.0)
-    tick_rate: float = Field(default=CONTROL_RATE, gt=0.0)
-    auto_arm: bool = False
-    auto_dry_run: bool = True
-    default_ramp_seconds: float = Field(default=3.0, ge=0.0)
-    clip_entry_tolerance: float = Field(default=0.15, gt=0.0)
-    command_timeout: float = Field(default=0.15, gt=0.0)
-    max_forward_speed: float = Field(default=0.2, gt=0.0)
-    max_lateral_speed: float = Field(default=0.2, gt=0.0)
-    max_yaw_speed: float = Field(default=0.25, gt=0.0)
-    world_target_linear_speed: float = Field(default=0.25, gt=0.0)
-    world_target_angular_speed: float = Field(default=1.0, gt=0.0)
-    gripper_sources: tuple[str, str] | None = None
-    interactive_kitchen: bool = False
-    tote_action_bundle: Path | None = None
-    tote_candidates: Path = Path(__file__).parents[3] / "evals/suites/g1_tote_candidates"
-
-    @model_validator(mode="after")
-    def root_contract(self) -> "HolosomaConfig":
-        if self.tote_action_bundle and not self.interactive_kitchen:
-            raise ValueError("A tote bundle requires interactive actions")
-        if self.interactive_kitchen and not (
-            self.simulation
-            and self.variant == "global_mocap"
-            and self.root_source == "simulator_truth"
-        ):
-            raise ValueError("Measured kitchen actions require GlobalMocap simulator truth")
-        expected = "simulator_truth_once" if self.root_source == "pointlio" else "simulator_truth"
-        if self.root_alignment_source != expected:
-            raise ValueError(f"{self.root_source} requires root_alignment_source={expected}")
-        if self.root_source == "pointlio" and (not self.simulation or self.variant == "local"):
-            raise ValueError("Point-LIO control is currently a Global simulation qualification")
-        return self
 
 
 class G1HolosomaTask(BaseControlTask):
@@ -797,6 +744,8 @@ class G1HolosomaTask(BaseControlTask):
             return execution.status(time.perf_counter())
 
     def _cancel_program(self, reason: str) -> None:
+        if self.kitchen and self.kitchen.tins.walk:
+            self.kitchen.tins.stop_walk(reason)
         if self.execution is not None:
             self.execution.cancel(reason, time.perf_counter())
             if self.actions and self.actions.execution is self.execution:
@@ -811,7 +760,7 @@ class G1HolosomaTask(BaseControlTask):
             target = self.grippers[index]
             changed = target.manual_opening is None or abs(value - target.manual_opening) > 0.01
             running = self.execution is not None and self.execution.state == "running"
-            if changed and running:
+            if changed and (running or (self.kitchen and self.kitchen.tins.walk)):
                 self._cancel_program("Operator gripper takeover")
                 self.stop_motion()
             target.manual_opening = value
@@ -880,31 +829,64 @@ class G1HolosomaTask(BaseControlTask):
         """Bind an offered action to the active policy."""
         with self.lock:
             self.action_context().resolve(action, revision)
-            assert self.kitchen and self.kinematics and self.current_root and self.odom
-            owner = self.kitchen.active
-            current = self.kinematics.world(
-                self.current_q, self.current_root.position, self.current_quat
+            return self._dispatch_action(action)
+
+    def _dispatch_action(self, action: Action, *, visit_id: str | None = None) -> ActionResult:
+        assert self.kitchen and self.kinematics and self.current_root and self.odom
+        owner = self.kitchen.active
+        current = self.kinematics.world(
+            self.current_q, self.current_root.position, self.current_quat
+        )
+        previous = current
+        if self.global_reference is not None:
+            held = self.global_reference.window(np.zeros(3), [0])
+            previous = KeypointPoses(held.positions[0], held.orientations[0])
+        program = self.kitchen.prepare(
+            action,
+            current,
+            previous,
+            self.kinematics.local(self.default_q),
+            time.perf_counter(),
+            self.config.world_target_linear_speed,
+            self.config.world_target_angular_speed,
+            completing_visit=visit_id is not None,
+        )
+        if isinstance(program, AisleWalk):
+            if program.phase is not WalkPhase.ALIGNED and not self.set_mode("walk"):
+                raise ValueError(self.reason or "Cannot enter Walk")
+            return self.kitchen.start(action, program)
+        if program is not None:
+            execution = self._begin_program(program, self.odom.frame_id, owner.digest)
+        elif self.execution and owner.execution is self.execution:
+            execution = self.execution
+        else:
+            raise ValueError("The original grasp is no longer active")
+        return self.kitchen.start(action, execution, previous=previous, visit_id=visit_id)
+
+    def _walk_command(self, now: float) -> FloatArray | None:
+        """A visit owns only this tick. Never latch its velocity on the operator input."""
+        if not self.kitchen or not self.kitchen.tins.walk:
+            return None
+        tins = self.kitchen.tins
+        try:
+            self._require_program_control()
+            if self.mode != "walk" or not self.global_reference or not self.current_root:
+                raise ValueError("Walking reference is no longer active")
+            if not self.kitchen.aisle_observed(now):
+                raise ValueError("Waiting for a complete, fresh view of the aisle")
+            velocity = tins.walk_command(
+                now, self.global_reference, self.current_root.position, self.current_quat
             )
-            previous = current
-            if self.global_reference is not None:
-                held = self.global_reference.window(np.zeros(3), [0])
-                previous = KeypointPoses(held.positions[0], held.orientations[0])
-            program = self.kitchen.prepare(
-                action,
-                current,
-                previous,
-                self.kinematics.local(self.default_q),
-                time.perf_counter(),
-                self.config.world_target_linear_speed,
-                self.config.world_target_angular_speed,
-            )
-            if program is not None:
-                execution = self._begin_program(program, self.odom.frame_id, owner.digest)
-            elif self.execution and owner.execution is self.execution:
-                execution = self.execution
-            else:
-                raise ValueError("The original grasp is no longer active")
-            return self.kitchen.start(action, execution, previous=previous)
+            if velocity is not None:
+                return self.config.bounded_drive(velocity)
+            # Finish the same visit with the existing measured line-up.
+            # A later Pick is still a separate, checked action.
+            assert tins.current
+            self._dispatch_action(tins.current.action, visit_id=tins.current.id)
+        except ValueError as exc:
+            self.reason = str(exc)
+            tins.stop_walk(self.reason, failed=True)
+        return None
 
     def cancel_action(self, action_id: str) -> ActionResult:
         with self.lock:
@@ -914,6 +896,12 @@ class G1HolosomaTask(BaseControlTask):
                 or self.actions.current.id != action_id
             ):
                 raise ValueError("The selected action is no longer current")
+            # A stale cancellation of a finished visit must not cancel the
+            # pickup that is keeping the tin in hand.
+            if self.actions.current.state != "running":
+                return self.actions.current
+            if self.kitchen and self.kitchen.tins.walk:
+                return self.kitchen.tins.stop_walk("Operator cancelled walking")
             if (
                 self.execution
                 and self.actions.execution is self.execution
@@ -1084,15 +1072,7 @@ class G1HolosomaTask(BaseControlTask):
                 return
             if moving and self.mode not in ("walk", "three_point") and not self.set_mode("walk"):
                 return
-            # Match the bounded speeds exercised in the sparse movement qualification.
-            limits = np.array(
-                [
-                    self.config.max_forward_speed,
-                    self.config.max_lateral_speed,
-                    self.config.max_yaw_speed,
-                ]
-            )
-            self.command = np.clip(values, -limits, limits)
+            self.command = self.config.bounded_drive(values)
             self.command_at = t_now
             if moving:
                 self.reason = None
@@ -1284,6 +1264,7 @@ class G1HolosomaTask(BaseControlTask):
                     self.kitchen.tins.measured_finger_m = state.joints.joint_positions.get(
                         gripper.joint
                     )
+                walk_command = self._walk_command(state.t_now)
                 self._advance_program(state.t_now)
                 target = self.current_q.copy()
                 policy_output = False
@@ -1398,6 +1379,8 @@ class G1HolosomaTask(BaseControlTask):
                         stance = None
                         carrying = False
                         if self.mode == "walk" and self.kitchen:
+                            if walk_command is not None:
+                                drive = walk_command
                             carrying = self.kitchen.carry is not None
                             stance = keypoints if carrying or self.kitchen.unloaded else None
                             drive = self.kitchen.drive(self.global_reference, drive, state.dt)

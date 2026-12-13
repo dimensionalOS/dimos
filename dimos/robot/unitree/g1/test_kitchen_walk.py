@@ -1,0 +1,318 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Exercise the same scene offers, receipts and observed walk used by a routine."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from dimos.control.holosoma.models import MODEL_DIR
+from dimos.control.holosoma.reference import GlobalReference
+from dimos.orchestration.action_routine import Routine
+from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
+from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
+from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
+from dimos.robot.unitree.g1.test_tin_actions import QUAT, _hold, _neutral, ready, tin_sample
+from dimos.robot.unitree.g1.test_tote_actions import far_tote, scene
+from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, NearbyBody
+from dimos.spec.actions import Action
+
+NORTH = Rotation.from_euler("z", np.pi / 2).as_quat(scalar_first=True)
+COUNTER_STANCE = Station(np.array([-1.30, 1.94, 0.77]), np.pi / 2, True)
+VISIT = Action(verb="approach", target=RIGHT.name)
+OUTBOUND = Action(verb="navigate", target="tin_1/counter")
+PLACE = Action(verb="place", target=OUTBOUND.target)
+
+
+def _frame(stamp: float) -> KitchenFrame:
+    first = tin_sample(RIGHT, stamp)
+    tote = scene(stamp).model_copy(update={"main_pose": first.main_pose})
+    return KitchenFrame(objects=(tote, far_tote(tote), first, tin_sample(LEFT, stamp)))
+
+
+@pytest.fixture
+def kitchen() -> KitchenActions:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    for i in range(26):
+        t = i * 0.02
+        kitchen.observe_frame(_frame(100 + t), t, 100 + t, EDGE.root)
+    return kitchen
+
+
+def test_surface_role_keeps_the_visit_and_crossing_in_the_review(kitchen: KitchenActions) -> None:
+    context = kitchen.context(0.5, EDGE.root, QUAT, None)
+    recipe = Routine(
+        name="Clear table",
+        version=2,
+        for_each="tins_in_strip",
+        steps=(
+            Action(verb="approach", target="item"),
+            Action(verb="pick", target="item"),
+            Action(verb="navigate", target="counter"),
+            Action(verb="place", target="counter"),
+        ),
+    )
+    concrete = recipe.expand(context)
+    assert concrete.steps == (
+        VISIT,
+        Action(verb="pick", target="tin_1"),
+        OUTBOUND,
+        PLACE,
+        Action(verb="approach", target="tin_2"),
+        Action(verb="pick", target="tin_2"),
+        Action(verb="navigate", target="tin_2/counter"),
+        Action(verb="place", target="tin_2/counter"),
+    )
+    concrete.compile(context)
+    with pytest.raises(ValueError, match="requires"):
+        recipe.model_copy(update={"steps": recipe.steps[1:]}).expand(context)
+    with pytest.raises(ValueError, match="requires"):
+        recipe.model_copy(update={"steps": (*recipe.steps[:2], recipe.steps[-1])}).expand(context)
+    with pytest.raises(ValueError, match="Pick up"):
+        context.resolve(OUTBOUND, context.revision)
+    assert context.resolve(VISIT, context.revision).produces == "ready"
+
+
+def test_visit_in_reach_is_an_immediate_receipt_without_steps(kitchen: KitchenActions) -> None:
+    ctx = kitchen.context(0.5, EDGE.root, QUAT, None)
+    ctx.resolve(VISIT, ctx.revision)
+    actual = _neutral()
+    actual.positions[0] = EDGE.root
+    actual.orientations[0] = QUAT
+    plan = kitchen.prepare(VISIT, actual, actual, _neutral(), 0.50, 0.2, 0.5)
+    assert isinstance(plan, AisleWalk)
+    receipt = kitchen.start(VISIT, plan)
+    after = kitchen.context(0.5, EDGE.root, QUAT, None)
+    assert receipt.state == "succeeded" and after.current == receipt
+    assert kitchen.tins.walk is None and kitchen.unloaded and kitchen.tins.execution is None
+    assert after.resolve(Action(verb="pick", target=RIGHT.name), after.revision).via == VISIT
+
+
+def test_frame_rounding_cannot_erase_the_next_visit_but_real_skew_does(
+    kitchen: KitchenActions,
+) -> None:
+    # Both stamps express 6104 ticks from the same clock, converted from
+    # seconds and nanoseconds respectively.
+    wall = 10 + 6104 * 0.02
+    kitchen.observe_frame(_frame(132.08), 0.52, wall, EDGE.root)
+    assert len(kitchen.context(0.52, EDGE.root, QUAT, None).objects) == 4
+    kitchen.observe_frame(_frame(132.11), 0.54, wall + 0.02, EDGE.root)
+    assert not kitchen.aisle_observed(0.54)
+    assert not kitchen.context(0.54, EDGE.root, QUAT, None).objects
+
+
+def test_walk_uses_actual_arrival_and_rotated_spawn_at_both_edges() -> None:
+    sample = ready().fresh(0.5)
+    frame = TaskFrame(np.array([1.3, -1.7, 0.0]), Rotation.from_euler("z", 1.3))
+    sample = replace(sample, frame=frame)
+    for goal, origin in ((COUNTER_STANCE, EDGE), (EDGE, COUNTER_STANCE)):
+        direction = Rotation.from_euler("z", origin.heading)
+        walk = AisleWalk(goal, 0.5)
+        reference = GlobalReference(
+            _neutral(),
+            frame.rotation.inv().apply(origin.root - frame.origin),
+            (frame.rotation.inv() * direction).as_quat(scalar_first=True),
+        )
+        phases = set()
+        for i in range(2000):
+            velocity = walk.advance(
+                0.5 + i * 0.02,
+                reference,
+                sample,
+                reference.position,
+                reference.rotation.as_quat(scalar_first=True),
+            )
+            phases.add(walk.phase)
+            if velocity is None:
+                break
+            assert np.linalg.norm(velocity[:2]) <= 0.21 and abs(velocity[2]) <= 0.25
+            reference.advance(velocity, 0.02)
+        assert phases == set(WalkPhase) - {WalkPhase.ALIGNED}
+        assert velocity is None
+        measured = frame.rotation.apply(reference.position) + frame.origin
+        np.testing.assert_allclose(measured, goal.root, atol=0.006)
+        assert (
+            abs(goal.turn((frame.rotation * reference.rotation).as_quat(scalar_first=True))) < 0.006
+        )
+
+
+def test_walk_refuses_moved_obstacles_tracking_error_and_stalls() -> None:
+    sample = ready().fresh(0.5)
+    walk = AisleWalk(COUNTER_STANCE, 0.5)
+    reference = GlobalReference(_neutral(), EDGE.root, QUAT)
+    assert walk.departure(sample, EDGE.root, QUAT) is None
+    assert walk.departure(sample, EDGE.root, NORTH)
+    obstacle = NearbyBody(name="fallen_tote", position=(-1.18, 1.65, 0.10), radius_m=0.24)
+    with pytest.raises(ValueError, match="fallen tote"):
+        walk.advance(0.52, reference, replace(sample, neighbors=(obstacle,)), EDGE.root, QUAT)
+    with pytest.raises(ValueError, match="surrounding"):
+        walk.advance(0.52, reference, replace(sample, neighbors=None), EDGE.root, QUAT)
+    with pytest.raises(ValueError, match="fell behind"):
+        walk.advance(0.52, reference, sample, EDGE.root + np.array([0, 0.20, 0]), QUAT)
+    with pytest.raises(ValueError, match="timed out"):
+        walk.advance(43.0, reference, sample, EDGE.root, QUAT)
+
+
+def test_drive_interrupts_the_walk_and_requires_release_preserving_the_lift(
+    kitchen: KitchenActions,
+) -> None:
+    area = kitchen.tins
+    execution, load = _hold(area, RIGHT)
+    pickup = area.current
+    assert pickup and kitchen.begin_walk()
+    receipt = kitchen.start(OUTBOUND, AisleWalk(COUNTER_STANCE, 0.52))
+    area.refresh()
+    assert area.current == receipt and area.possession and area.possession.pickup == pickup
+    assert kitchen.check_drive(True, 0.54, 0.10)
+    assert not area.walk and area.current and area.current.state == "cancelled"
+    assert area.current.id == receipt.id and area.possession.pickup == pickup
+    assert execution.running and kitchen.carry is load and load.waiting
+    assert kitchen.check_drive(True, 0.56, 0.10)
+    assert kitchen.check_drive(False, 0.58, 0.10) is None
+    assert kitchen.check_drive(True, 0.60, 0.10) is None
+
+
+def _holding_frame(t: float, point: tuple[float, float, float]) -> KitchenFrame:
+    contacts = tin_sample(RIGHT, 100 + t, hand="right", position=point, pinch=True, support=0)
+    return KitchenFrame(objects=(*_frame(100 + t).objects[:2], contacts, tin_sample(LEFT, 100 + t)))
+
+
+def test_crossing_proves_arrival_before_accepting_a_surface_and_keeps_the_patch(
+    kitchen: KitchenActions,
+) -> None:
+    area = kitchen.tins
+    execution, held = _hold(area, RIGHT)
+    original = area.current
+    assert original
+    kitchen.observe_frame(_holding_frame(0.54, (RIGHT.x, 0.17, 0.84)), 0.54, 100.54, EDGE.root)
+    ctx = kitchen.context(0.54, EDGE.root, QUAT, None)
+    outbound = ctx.resolve(OUTBOUND, ctx.revision)
+    assert outbound.produces == "holding_tin_1_at_counter"
+    with pytest.raises(ValueError, match="Walk to the counter"):
+        ctx.resolve(PLACE, ctx.revision)
+    actual = _neutral()
+    actual.positions[0] = EDGE.root
+    actual.orientations[0] = QUAT
+    plan = kitchen.prepare(OUTBOUND, actual, actual, _neutral(), 0.54, 0.2, 0.4)
+    assert isinstance(plan, AisleWalk) and kitchen.begin_walk()
+    receipt = kitchen.start(OUTBOUND, plan)
+    assert receipt.state == "running" and area.current == receipt
+    assert area.possession and area.possession.pickup == original
+    assert kitchen.drive_reason
+    # In a final stance, a fresh landing check must persist. No approach
+    # or explicit release can run concurrently with the walk.
+    plan.phase = WalkPhase.ARRIVE
+    plan.since = 0.01
+    root = plan.goal.root
+    anchor = GlobalReference(_neutral(), root, NORTH)
+    for i in range(17):
+        t = 0.56 + 0.02 * i
+        kitchen.observe_frame(_holding_frame(t, (-1.20, 2.38, 1.05)), t, 100 + t, root)
+        out = area.walk_command(t, anchor, root, NORTH)
+        np.testing.assert_array_equal(out, np.zeros(3))
+        if not area.walk:
+            break
+        assert kitchen.context(t, root, NORTH, None).current == receipt
+    arrived = kitchen.context(t, root, NORTH, None)
+    assert t >= 0.80 and arrived.current and arrived.current.state == "succeeded"
+    assert (
+        arrived.current.id == receipt.id
+        and arrived.possession
+        and arrived.possession.pickup == original
+    )
+    patch = arrived.resolve(PLACE, arrived.revision)
+    assert patch.position == pytest.approx((-1.20, 2.40, 0.9685))
+    assert held.waiting and execution.running
+    t += 0.02
+    kitchen.observe_frame(_holding_frame(t, (-1.14, 2.38, 1.05)), t, 100 + t, root)
+    with pytest.raises(ValueError, match="confirmed"):
+        kitchen.context(t, root, NORTH, None).resolve(PLACE, arrived.revision)
+    with pytest.raises(ValueError, match="confirmed"):
+        kitchen.prepare(PLACE, actual, actual, _neutral(), t, 0.2, 0.4)
+    assert held.waiting
+    kitchen.drive(anchor, np.array([-0.10, 0.0, 0.0]), 0.02)
+    moved = kitchen.context(t, root, NORTH, None)
+    assert moved.revision != arrived.revision
+    assert any(not item.reason and "/here/" in item.target for item in moved.offers)
+
+
+def test_navigation_refuses_an_incomplete_frame_without_falling_back_to_line_up(
+    kitchen: KitchenActions,
+) -> None:
+    _hold(kitchen.tins, RIGHT)
+    full = _holding_frame(0.54, (RIGHT.x, 0.17, 0.84))
+    kitchen.observe_frame(full, 0.54, 100.54, EDGE.root)
+    offered = kitchen.context(0.54, EDGE.root, QUAT, None)
+    offered.resolve(OUTBOUND, offered.revision)
+    partial = KitchenFrame(objects=_holding_frame(0.56, (RIGHT.x, 0.17, 0.84)).objects[2:])
+    kitchen.observe_frame(partial, 0.56, 100.56, EDGE.root)
+    actual = _neutral()
+    with pytest.raises(ValueError, match="complete, fresh view"):
+        kitchen.prepare(OUTBOUND, actual, actual, actual, 0.56, 0.2, 0.4)
+    assert not kitchen.tins.walk and kitchen.carry and kitchen.carry.waiting
+
+
+@pytest.mark.parametrize("event", ["before", "during"])
+def test_verify_the_expected_hand_lane_before_crossing_and_during_travel(
+    kitchen: KitchenActions,
+    event: str,
+) -> None:
+    _hold(kitchen.tins, RIGHT)
+    actual = _neutral()
+    actual.positions[0] = EDGE.root
+    actual.orientations[0] = QUAT
+    position = (RIGHT.x, 0.17, 0.84)
+    kitchen.observe_frame(_holding_frame(0.54, position), 0.54, 100.54, EDGE.root)
+    if event == "during":
+        plan = kitchen.prepare(OUTBOUND, actual, actual, _neutral(), 0.54, 0.2, 0.4)
+        assert isinstance(plan, AisleWalk) and kitchen.begin_walk()
+        kitchen.start(OUTBOUND, plan)
+    obstacle = NearbyBody(name="mug", position=(-1.19, 2.39, 0.96), radius_m=0.055)
+    a, b, right, left = _holding_frame(0.56, position).objects
+    frame = KitchenFrame(objects=(a, b, right.model_copy(update={"neighbors": (obstacle,)}), left))
+    kitchen.observe_frame(frame, 0.56, 100.56, EDGE.root)
+    if event == "before":
+        ctx = kitchen.context(0.56, EDGE.root, QUAT, None)
+        with pytest.raises(ValueError, match="mug"):
+            ctx.resolve(OUTBOUND, ctx.revision)
+        with pytest.raises(ValueError, match="mug"):
+            kitchen.prepare(OUTBOUND, actual, actual, actual, 0.56, 0.2, 0.4)
+        return
+    with pytest.raises(ValueError, match="mug"):
+        kitchen.tins.walk_command(
+            0.56, GlobalReference(_neutral(), EDGE.root, QUAT), EDGE.root, QUAT
+        )
+
+
+@pytest.mark.parametrize("gap,speed", [(0.23, 0.14), (0.10, 0.08), (0.02, 0.037), (0, 0)])
+def test_low_left_carry_brakes_before_the_lip(gap: float, speed: float) -> None:
+    area = ready()
+    _hold(area, LEFT)
+    actual = _neutral()
+    actual.positions[0] = EDGE.root
+    actual.orientations[0] = QUAT
+    action = Action(verb="navigate", target="tin_2/counter")
+    walk = area.plan_walk(action, actual, 0.52)
+    assert walk
+    walk.phase = WalkPhase.WALK
+    at = walk.goal.root - np.array([0, gap, 0])
+    reference = GlobalReference(_neutral(), at, NORTH)
+    velocity = walk.advance(0.54, reference, area.fresh(0.54), at, NORTH)
+    assert velocity is not None
+    np.testing.assert_allclose(velocity, [speed, 0, 0], atol=1e-8)
+    assert walk.phase is (WalkPhase.ARRIVE if gap == 0 else WalkPhase.WALK)

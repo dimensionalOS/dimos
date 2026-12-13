@@ -20,6 +20,7 @@ import uuid
 
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
 from dimos.control.holosoma.reference import GlobalReference
+from dimos.robot.unitree.g1.kitchen_walk import AisleWalk
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAGE, SAND, TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
@@ -75,6 +76,9 @@ class KitchenActions:
             self._blocked_drive_at = -float("inf")
             return None
         reason = self.drive_reason
+        if self.tins.walk is not None:
+            reason = "Walk cancelled. Release drive before taking over"
+            self.tins.stop_walk(reason)
         if (
             reason
             or now - self._blocked_drive_at <= timeout
@@ -104,6 +108,8 @@ class KitchenActions:
         if isinstance(transfer, ToteProgram):
             return self.totes.drive(reference, command, dt)
         if transfer:
+            if command.any() and not self.tins.walk:
+                self.tins.manual_drive()
             return transfer.drive(reference, self.tins.latest[transfer.tin.name], command, dt)
         return command
 
@@ -122,7 +128,10 @@ class KitchenActions:
         if self._frame and frame.ts <= self._frame.ts:
             return
         self._frame = frame
-        self._capture = now - (wall - frame.ts)
+        # Use the same capture convention as each object. Two conversions
+        # of one nanosecond stamp can straddle the current float by one ulp.
+        age = wall - frame.ts
+        self._capture = now - max(0.0, age) if age >= -0.005 else -float("inf")
         # One solve can both retire a dropped load and enable an unrelated
         # pickup. Never select using a mixture of the new and previous solve.
         for obj in frame.objects:
@@ -132,11 +141,31 @@ class KitchenActions:
                 self.totes.observe(obj, now, wall, root)
         self._select(now, root)
 
+    def aisle_observed(self, now: float) -> bool:
+        frame = self._frame
+        return bool(
+            frame
+            and 0 <= now - self._capture <= MAX_AGE
+            and frame.objects[0].frame_id == "apartment"
+            and frame.objects[0].snapshot.backend == "mujoco"
+            and {
+                o.snapshot.entity
+                for o in frame.objects
+                if o.body_path == f"/apartment/{o.snapshot.entity}"
+            }
+            == {*TINS, SAND.tote, SAGE.tote}
+        )
+
     def context(
         self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
     ) -> ActionContext:
         """Report observed objects across the room, keeping execution local to one stance."""
-        context = self.active.context(now, root, quat, reason)
+        frame = self._frame
+        aisle = self.aisle_observed(now)
+        if isinstance(self.active, TinActions):
+            context = self.active.context(now, root, quat, reason, aisle=aisle)
+        else:
+            context = self.active.context(now, root, quat, reason)
         # Releasing at a distant surface changes the nearest work area before
         # the orchestrator's next poll. Offers follow location, receipts follow
         # the action that actually ran.
@@ -147,7 +176,6 @@ class KitchenActions:
                     "possession": self._last_owner.possession,
                 }
             )
-        frame = self._frame
         if frame is None or not 0 <= now - self._capture <= MAX_AGE:
             return context
         first = frame.objects[0]
@@ -181,6 +209,8 @@ class KitchenActions:
                     if self.tins.in_selection(tin, now):
                         collection = "tins_in_strip"
                         destinations = tin.destinations
+                        if aisle:
+                            destinations["counter"] = f"{tin.name}/counter"
             else:
                 site = SAND if key == SAND.tote else SAGE
                 name = site.label
@@ -226,7 +256,7 @@ class KitchenActions:
         self._select(now, root)
 
     def _select(self, now: float, root: FloatArray | None) -> None:
-        if root is None or not self.unloaded:
+        if root is None or not self.unloaded or self.tins.walk is not None:
             return
         samples = [
             m
@@ -266,12 +296,19 @@ class KitchenActions:
             self.active.revision = uuid.uuid4().hex
 
     def start(
-        self, action: Action, execution: ProgramExecution, *, previous: KeypointPoses | None = None
+        self,
+        action: Action,
+        execution: ProgramExecution | AisleWalk,
+        *,
+        previous: KeypointPoses | None = None,
+        visit_id: str | None = None,
     ) -> ActionResult:
-        if isinstance(self.active, ToteActions):
+        if isinstance(execution, AisleWalk):
+            result = self.tins.start_walk(action, execution)
+        elif isinstance(self.active, ToteActions):
             result = self.active.start(action, execution, previous=previous)
         else:
-            result = self.active.start(action, execution)
+            result = self.active.start(action, execution, visit_id=visit_id)
         self._last_owner = self.active
         return result
 
@@ -284,11 +321,20 @@ class KitchenActions:
         now: float,
         linear: float,
         angular: float,
-    ) -> PoseProgram | None:
+        *,
+        completing_visit: bool = False,
+    ) -> PoseProgram | AisleWalk | None:
         if isinstance(self.active, TinActions):
+            if self.aisle_observed(now) and not completing_visit:
+                if walk := self.active.plan_walk(action, actual, now):
+                    return walk
+            if action.verb == "navigate":
+                raise ValueError("A crossing requires a complete, fresh view of the aisle")
             return self.active.prepare(
                 action, previous, neutral, now, linear, angular, actual=actual
             )
+        if action.verb == "navigate":
+            raise ValueError("A crossing requires a verified table grasp")
         if action.verb in FREE_MOVES:
             return self.active.prepare_move(action, previous, neutral, now, linear, angular)
         if action.verb == "pick":
