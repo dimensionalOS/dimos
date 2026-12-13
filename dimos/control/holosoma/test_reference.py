@@ -645,3 +645,56 @@ def test_pivot_avoids_more_weight_shift_if_opposite_foot_is_already_high(
     # already-loaded side alone, and preserve the original zero crossings.
     assert min(shifts[-90:]) == pytest.approx(-0.046, abs=0.001)
     assert max(shifts[-90:]) == pytest.approx(0.058, abs=0.001)
+
+
+@pytest.mark.parametrize("yaw", [-0.25, 0.135])
+def test_unloaded_turn_reduces_transfer_on_high_swings_and_keeps_the_lookahead(
+    reference: GlobalReference, yaw: float
+) -> None:
+    # Under a delayed command both feet could successively clear 5 cm
+    # and the whole robot started hopping halfway through a long turn.
+    stance = _stance(reference)
+    velocity = np.array([0.0, 0.0, yaw])
+    previous = None
+    lateral = []
+    for _ in range(220):
+        issued = reference.drive(velocity, 0.02, range(9), stance=stance)
+        if issued.mode != "five_point":
+            continue
+        if previous is not None:
+            np.testing.assert_allclose(issued.positions[:-1], previous.positions[1:], atol=1e-10)
+        previous = issued
+        stance.positions[2:4, 2] = 0.095
+        stance.orientations[2:4] = [1.0, 0, 0, 0]
+        neutral = reference.window(velocity, [0])
+        shift = issued.positions[0, 1] - neutral.positions[0, 1]
+        lateral.append(reference.rotation.inv().apply(shift)[1])
+    for sign in (-1, 1):
+        peak = sign * np.asarray(lateral)
+        assert 0.034 < peak[-90:].max() < peak[:60].max() - 0.004
+    before = reference.position.copy()
+    released = reference.drive(np.zeros(3), 0.02, [0], stance=stance)
+    assert released.mode == "three_point"
+    np.testing.assert_array_equal(reference.position, before)
+
+
+@pytest.mark.parametrize("side", [-1.0, 1.0])
+def test_neighbouring_reverse_diagonals_do_not_choose_different_landing_patterns(
+    reference: GlobalReference, side: float
+) -> None:
+    initial = _stance(reference)
+    commands = [np.asarray([-0.16, side * speed, 0.0]) for speed in [0.1599, 0.1601]]
+    traces = []
+    for command in commands:
+        anchor = GlobalReference(
+            KeypointPoses(reference.local_positions, reference.local_orientations),
+            reference.position,
+            reference.rotation.as_quat(scalar_first=True),
+        )
+        frames = [
+            anchor.drive(command, 0.02, [0], stance=initial).positions[0].copy() for _ in range(90)
+        ]
+        traces.append(np.asarray(frames))
+    # A sub-millimetre stick change used to change the weight-transfer
+    # timing and move the landing foot over a centimetre.
+    np.testing.assert_allclose(traces[0], traces[1], atol=0.001)

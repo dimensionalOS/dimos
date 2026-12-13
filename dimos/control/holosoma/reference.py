@@ -246,7 +246,7 @@ class GlobalReference:
             if ready and np.max(np.abs(heels)) <= 0.005:
                 self._steps = _WalkingSteps(stance, command, dt, carrying=carrying)
         else:
-            if carrying and abs(command[2]) > 0.15:
+            if self._steps.adapt_sway:
                 self._steps.observe_swing(stance)
             self._issued = self._steps.window(self, sparse, command, dt, offsets)
             return self._issued
@@ -354,21 +354,37 @@ class _Stride:
             )
         if np.linalg.norm(command[:2]) < 0.06:
             return cls(
-                seconds=0.60,
-                sway=0.050,
+                seconds=0.56,
+                sway=0.047,
                 lift=0.100,
                 half_width=0.115,
                 double_support=0.08,
                 prepare=0.09,
                 rise=0.009,
             )
-        if abs(side) >= abs(forward):
-            return cls(
-                seconds=0.56, sway=0.050, lift=0.102, half_width=0.120, lead=0.13, rollover=0.21
-            )
         if forward < 0:
+            # Backing diagonally crosses the old forward/side threshold
+            # on almost every stick correction. Blend the support timing
+            # and landing width by the lateral share of squared speed.
+            lateral = side**2 / (forward**2 + side**2)
             return cls(
-                seconds=0.54, sway=0.055, lift=0.110, half_width=0.110, lead=0.0, rollover=0.25
+                seconds=0.54 + 0.02 * lateral,
+                sway=0.055 - 0.007 * lateral,
+                lift=0.110 - 0.008 * lateral,
+                half_width=0.110 + 0.010 * lateral,
+                lead=0.13 * lateral,
+                rollover=0.25 - 0.04 * lateral,
+            )
+        if abs(side) >= forward:
+            # Ease off as the forward component unloads the trailing foot.
+            fraction = forward / abs(side)
+            return cls(
+                seconds=0.56,
+                sway=0.048 - 0.012 * fraction,
+                lift=0.102,
+                half_width=0.120,
+                lead=0.13 - 0.06 * fraction,
+                rollover=0.21,
             )
         # Near a tick of command delay, a larger lateral shift can
         # unload both feet at full forward speed.
@@ -413,6 +429,11 @@ class _WalkingSteps:
         pelvis = Rotation.from_quat(quat[0], scalar_first=True)
         stagger = float(pelvis.inv().apply(pos[3] - pos[2])[0])
         self.stride = _Stride.select(command, carrying, stagger)
+        # Keep the feedback mode fixed for a sequence, even if a small
+        # steering correction takes the stick across the trigger speed.
+        pivot = np.linalg.norm(command[:2]) < 0.06
+        backing_across = command[0] < 0 and abs(command[1]) > 0.06
+        self.adapt_sway = abs(command[2]) > 0.15 if carrying else pivot or backing_across
         self.positions = pos[2:4].copy()
         self.orientations = quat[2:4].copy()
         self.elapsed = dt
@@ -434,7 +455,7 @@ class _WalkingSteps:
         self._extra_sway = np.zeros(2)
 
     def observe_swing(self, stance: KeypointPoses) -> None:
-        """Learn the weight transfer needed to clear each sole during a loaded turn."""
+        """Correct the next weight transfer using the lowest point on the moving sole."""
         index = math.floor((self.elapsed - self.stride.prepare) / self.stride.seconds)
         if index < 0:
             return
@@ -446,12 +467,20 @@ class _WalkingSteps:
                 side = (self.first + self._observed) % 2
                 error = 0.027 - self._clearance
                 # If the other leg is already swinging high, more sway can
-                # unload both feet. Return this side to nominal transfer.
-                self._extra_sway[side] = (
-                    0.0
-                    if self._other_clearance > 0.042
-                    else np.clip(0.7 * self._extra_sway[side] + 0.8 * error, -0.012, 0.020)
-                )
+                # unload both feet. Without a load the tracker responds more
+                # strongly. Keep the gain low and allow *both* high swings to
+                # settle, even during a long turn.
+                if self.carrying:
+                    self._extra_sway[side] = (
+                        0.0
+                        if self._other_clearance > 0.042
+                        else np.clip(0.7 * self._extra_sway[side] + 0.8 * error, -0.012, 0.020)
+                    )
+                else:
+                    limit = 0.0 if self._other_clearance > 0.050 else 0.006
+                    self._extra_sway[side] = np.clip(
+                        0.6 * self._extra_sway[side] + 0.24 * error, -0.008, limit
+                    )
             self._other_clearance = self._clearance
             self._observed = index
             self._clearance = 0.0
@@ -536,7 +565,7 @@ class _WalkingSteps:
             * np.sin(np.pi * (cycle + stride.lead))
             * minimum_jerk(times / 0.12)
         )
-        if self.carrying and abs(command[2]) > 0.15:
+        if self.adapt_sway:
             # Positive sway unloads the right foot. Vary only the amplitude,
             # preserving the zero crossings and the current support timing.
             extra = np.where(weight >= 0, self._extra_sway[0], self._extra_sway[1])
