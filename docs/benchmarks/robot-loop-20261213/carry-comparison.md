@@ -141,3 +141,9 @@ Receipts include archive manifests, matched initial state identifiers,
 trial, metrics and recording hashes. Keep local recordings outside the
 source tree. A new build may produce different archive digests. Check the
 recorded component hashes and preserve the new receipts separately.
+
+
+[The follow-up](/docs/benchmarks/robot-loop-20261213/pickup-comparison.md)
+holds the current grasp fixed, then tests both pickup parameters
+independently. Check that comparison before using these historical
+results as a baseline for Desktop.
