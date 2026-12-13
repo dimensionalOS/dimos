@@ -59,14 +59,20 @@ def to_timestamp(ts: TimeLike) -> float:
     raise TypeError("unsupported timestamp type")
 
 
+def _sec_nanosec(ts: float) -> list[int]:
+    """The nearest ROS [sec, nanosec] to ``ts``, with nanosec in [0, 1e9)."""
+    sec = int(ts)
+    # Scale only the fraction: for a Unix time, ts * 1e9 is off by up to 128 ns.
+    carry, nanosec = divmod(round((ts - sec) * 1_000_000_000), 1_000_000_000)
+    return [sec + carry, nanosec]
+
+
 def to_ros_stamp(ts: TimeLike) -> ROSTime:
     """Convert TimeLike to a ROS-style timestamp dictionary."""
     if isinstance(ts, dict) and "sec" in ts and "nanosec" in ts:
         return ts
 
-    timestamp = to_timestamp(ts)
-    sec = int(timestamp)
-    nanosec = int((timestamp - sec) * 1_000_000_000)
+    sec, nanosec = _sec_nanosec(to_timestamp(ts))
     return ROSTime(sec=sec, nanosec=nanosec)
 
 
@@ -108,9 +114,7 @@ class Timestamped:
 
     def ros_timestamp(self) -> list[int]:
         """Convert timestamp to ROS-style list [sec, nanosec]."""
-        sec = int(self.ts)
-        nanosec = int((self.ts - sec) * 1_000_000_000)
-        return [sec, nanosec]
+        return _sec_nanosec(self.ts)
 
 
 T = TypeVar("T", bound=Timestamped)

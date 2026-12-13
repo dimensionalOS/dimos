@@ -67,6 +67,19 @@ def test_to_ros_stamp() -> None:
     assert abs(result.nanosec - 123456000) < 1000  # Allow small rounding error
 
 
+@pytest.mark.parametrize(
+    "ts, expected",
+    [
+        (1_700_000_000.1, [1_700_000_000, 99_999_905]),
+        (0.9999999999, [1, 0]),
+        (-0.25, [-1, 750_000_000]),
+    ],
+)
+def test_ros_stamp_is_the_nearest_normalized_nanosecond(ts: float, expected: list[int]) -> None:
+    stamp = to_ros_stamp(ts)
+    assert [stamp.sec, stamp.nanosec] == Timestamped(ts).ros_timestamp() == expected
+
+
 def test_to_datetime() -> None:
     """Test the to_datetime function with different input types."""
 

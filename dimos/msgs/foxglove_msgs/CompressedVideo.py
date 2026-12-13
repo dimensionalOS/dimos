@@ -23,6 +23,7 @@ decode in-viewer.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import math
 import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -81,8 +82,7 @@ class CompressedVideo(Timestamped):
 
     def lcm_encode(self) -> bytes:
         msg = LCMCompressedVideo()
-        msg.timestamp.sec = int(self.ts)
-        msg.timestamp.nanosec = int((self.ts - int(self.ts)) * 1e9)
+        msg.timestamp.sec, msg.timestamp.nanosec = self.ros_timestamp()
         msg.frame_id = self.frame_id
         msg.data = self.data.tobytes()
         msg.data_length = len(msg.data)
@@ -144,7 +144,7 @@ class _FrameDecoder:
     """Skip every packet that needs an earlier frame."""
 
     _min_interval: float
-    """Seconds of packet time between two published frames; 0 publishes all."""
+    """Nanoseconds of packet time between two published frames; 0 publishes all."""
 
     _context: VideoCodecContext | None
     """Open for ``_format``; None before the first packet and after ``flush``."""
@@ -155,8 +155,8 @@ class _FrameDecoder:
     _last_frame_id: str
     """The last packet's frame of reference, also used when flushing."""
 
-    _published_ts: float
-    """Packet time of the last published frame."""
+    _published_pts: float
+    """PTS of the last published frame, in nanoseconds; -inf before the first."""
 
     def __init__(
         self, keyframes_only: bool, min_interval: float, image_format: ImageFormat
@@ -167,7 +167,7 @@ class _FrameDecoder:
         self._context = None
         self._format = ""
         self._last_frame_id = ""
-        self._published_ts = float("-inf")
+        self._published_pts = float("-inf")
 
     def _open(self, format: str) -> VideoCodecContext:
         import av
@@ -194,9 +194,11 @@ class _FrameDecoder:
             self._context = self._open(packet.format)
             self._format = packet.format
         self._last_frame_id = packet.frame_id
-        # PTS carries the source packet's timestamp as integer nanoseconds.
+        # PTS carries the source packet's timestamp as the integer nanoseconds
+        # lcm_encode writes, so a packet decodes alike before and after LCM.
         encoded = av.Packet(packet.data.tobytes())
-        encoded.pts = round(packet.ts * 1e9)
+        sec, nanosec = packet.ros_timestamp()
+        encoded.pts = sec * 1_000_000_000 + nanosec
         return images + self._publishable(self._context, encoded, packet.frame_id)
 
     def flush(self) -> list[Image]:
@@ -222,11 +224,17 @@ class _FrameDecoder:
                 continue
             if frame.pts is None:
                 continue
-            ts = frame.pts / 1e9
+            # int / int rounds once; pts / 1e9 can be a float step off at Unix times.
+            ts = frame.pts / 1_000_000_000
+            # Stamps are whole nanoseconds, and a float Unix time (~1.7e9 s) resolves
+            # only 2**-22 s. A frame less than one such step short of the interval
+            # can't be told from one on time, so count the interval in whole steps.
+            step = max(1.0, math.ulp(ts) * 1e9)
+            interval = math.floor(self._min_interval // step * step)
             # A timestamp that runs backwards (a replay looping) publishes at once.
-            if 0 <= ts - self._published_ts < self._min_interval:
+            if 0 <= frame.pts - self._published_pts < interval:
                 continue
-            self._published_ts = ts
+            self._published_pts = frame.pts
             images.append(
                 Image.from_numpy(
                     frame.to_ndarray(format=_PIXEL_FORMATS[self._image_format]),
@@ -265,7 +273,7 @@ def decode_video(
         raise ValueError("max_hz must be positive")
     if image_format not in _PIXEL_FORMATS:
         raise ValueError(f"unsupported video image format: {image_format}")
-    min_interval = 0.0 if max_hz is None else 1.0 / max_hz
+    min_interval = 0.0 if max_hz is None else 1e9 / max_hz
 
     def _operator(source: Observable[CompressedVideo]) -> Observable[Image]:
         def _subscribe(

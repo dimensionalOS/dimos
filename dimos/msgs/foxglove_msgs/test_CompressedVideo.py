@@ -190,6 +190,44 @@ def test_decode_video_max_hz_caps_published_frames() -> None:
     assert _decode(_stream("h264"), max_hz=4) == _stamped(0, 8, 16)
 
 
+@pytest.mark.parametrize("start", [1000.0, 1_700_000_000.0])
+@pytest.mark.parametrize("rate", [10, 24])
+def test_decode_video_max_hz_keeps_a_stream_at_that_rate_before_and_after_lcm(
+    start: float, rate: int
+) -> None:
+    packets = tuple(
+        CompressedVideo(p.data, p.format, p.frame_id, start + i / rate)
+        for i, p in enumerate(_stream("h264"))
+    )
+    for stream in (packets, tuple(CompressedVideo.lcm_decode(p.lcm_encode()) for p in packets)):
+        for step in (1, 2):
+            result = _decode(stream, max_hz=rate / step)
+            assert [number for number, _ in result] == list(range(0, 24, step))
+            assert [ts for _, ts in result] == pytest.approx(
+                [p.ts for p in stream[::step]], abs=1e-9
+            )
+
+
+@pytest.mark.parametrize("start, early", [(1000.0, 1e-9), (1_700_000_000.0, 1e-6)])
+def test_decode_video_max_hz_drops_repeated_and_early_frames_but_not_a_rewind(
+    start: float, early: float
+) -> None:
+    times = [
+        start,
+        start,
+        start + 0.1 - early,
+        start + 0.1,
+        start - 1,
+        start - 0.9 - early,
+        start - 0.9,
+    ]
+    packets = tuple(
+        CompressedVideo(p.data, p.format, p.frame_id, ts)
+        for p, ts in zip(_stream("h264"), times, strict=False)
+    )
+    assert [number for number, _ in _decode(packets, max_hz=10)] == [0, 3, 4, 6]
+
+
 def test_decode_video_reopens_the_decoder_when_the_format_changes() -> None:
     packets = _stream("h264", b_frames=2) + _stream("av1")
 
