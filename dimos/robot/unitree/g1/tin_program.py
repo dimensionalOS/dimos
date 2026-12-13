@@ -621,7 +621,10 @@ class TinTransfer(PoseProgram):
                 # The last 4 cm of descent added about 12 mm of lateral
                 # drift. Leave the final 8 mm free of horizontal commands.
                 shift[0] = np.clip(0.012 - delta[0], -0.009, 0.009)
-                shift[1] = max(shift[1], -0.007)
+                # Drawing the bent arm back also moves the can left. Use the
+                # extra pullback only to cancel measured drift on both axes.
+                drift = max(0.0, min(delta[0], delta[1]))
+                shift[1] = max(shift[1], -0.007 - drift)
             assert obs.object_orientation is not None
             up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
             error = self._level_error(up)

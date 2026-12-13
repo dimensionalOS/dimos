@@ -650,10 +650,19 @@ def test_open_left_hand_clears_the_counter_rim_before_drawing_back(offset: float
 
 
 @pytest.mark.parametrize(
-    ("gap", "forward"),
-    [(0.0417, -0.0037), (0.0213, 0.0115), (0.006, 0.0151)],
+    ("gap", "across", "forward", "pullback"),
+    [
+        (0.0417, -0.0042, -0.0037, 0.007),
+        (0.0213, -0.0073, 0.0115, 0.007),
+        # 52d6 drifted right and forward together before landing 28 mm deep.
+        (0.0379, 0.0051, 0.0070, 0.0121),
+        (0.0159, 0.0104, 0.0207, 0.014),
+        (0.006, 0.0104, 0.0207, 0.0),
+    ],
 )
-def test_deep_left_landing_slows_over_the_patch_until_supported(gap: float, forward: float) -> None:
+def test_deep_left_landing_slows_over_the_patch_until_supported(
+    gap: float, across: float, forward: float, pullback: float
+) -> None:
     run, transfer = _hold(ready(), LEFT)
     assert run.observation
     transfer.carried = True
@@ -666,7 +675,7 @@ def test_deep_left_landing_slows_over_the_patch_until_supported(gap: float, forw
     sample = replace(
         run.observation,
         time=0.56,
-        object_position=tuple(goal + np.array([-0.0042, forward, gap])),
+        object_position=tuple(goal + np.array([across, forward, gap])),
         support_force=0,
         clearance=gap,
     )
@@ -675,9 +684,10 @@ def test_deep_left_landing_slows_over_the_patch_until_supported(gap: float, forw
     assert correction and correction.correction
     dx, dy, dz = correction.target.positions[LEFT.hand]
     assert -min(0.014, gap) <= dz < 0
+    assert dy == pytest.approx(-pullback)
     if gap > 0.008:
-        assert 0 < dx <= 0.009 and -0.007 <= dy <= 0
+        assert 0 < dx <= 0.009
     else:
-        assert dx == dy == 0
+        assert dx == 0
     assert transfer.phase == "place" and transfer.openings[LEFT.hand] < 1
     np.testing.assert_array_equal(transfer.destination, goal)
