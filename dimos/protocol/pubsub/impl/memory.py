@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
+import threading
 from typing import Any
 
 from dimos.protocol.encode import encoder as encode
@@ -21,34 +22,46 @@ from dimos.protocol.pubsub.encoders import PubSubEncoderMixin
 from dimos.protocol.pubsub.spec import PubSub
 
 
+@dataclass(slots=True)
+class _Registration:
+    callback: Callable[[Any, str], None]
+    active: bool = True
+
+
 class Memory(PubSub[str, Any]):
     def __init__(self) -> None:
-        self._map: defaultdict[str, list[Callable[[Any, str], None]]] = defaultdict(list)
+        self._map: dict[str, tuple[_Registration, ...]] = {}
+        self._lock = threading.Lock()
 
     def publish(self, topic: str, message: Any) -> None:
-        for cb in self._map[topic]:
-            cb(message, topic)
+        # Only subscription changes copy the tuple. A callback can cancel a later
+        # registration in this snapshot, but replacements start on the next publish.
+        for registration in self._map.get(topic, ()):
+            if registration.active:
+                registration.callback(message, topic)
 
     def subscribe(self, topic: str, callback: Callable[[Any, str], None]) -> Callable[[], None]:
-        self._map[topic].append(callback)
+        registration = _Registration(callback)
+        with self._lock:
+            self._map[topic] = (*self._map.get(topic, ()), registration)
+        return lambda: self._remove(topic, registration)
 
-        def unsubscribe() -> None:
-            try:
-                self._map[topic].remove(callback)
-                if not self._map[topic]:
-                    del self._map[topic]
-            except (KeyError, ValueError):
-                pass
-
-        return unsubscribe
+    def _remove(self, topic: str, registration: _Registration) -> None:
+        with self._lock:
+            if not registration.active:
+                return
+            registration.active = False
+            remaining = tuple(r for r in self._map[topic] if r is not registration)
+            if remaining:
+                self._map[topic] = remaining
+            else:
+                del self._map[topic]
 
     def unsubscribe(self, topic: str, callback: Callable[[Any, str], None]) -> None:
-        try:
-            self._map[topic].remove(callback)
-            if not self._map[topic]:
-                del self._map[topic]
-        except (KeyError, ValueError):
-            pass
+        for registration in self._map.get(topic, ()):
+            if registration.callback == callback:
+                self._remove(topic, registration)
+                return
 
 
 class MemoryWithJSONEncoder(PubSubEncoderMixin, Memory):  # type: ignore[type-arg]

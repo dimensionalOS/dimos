@@ -16,7 +16,8 @@
 
 import asyncio
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing, contextmanager
 import os
 import threading
 import time
@@ -327,6 +328,64 @@ def test_multiple_messages(
         received_messages = [r[0] for r in collector.results]
         assert len(received_messages) == len(messages_to_send)
         assert received_messages == messages_to_send
+
+
+async def test_async_subscribers_enqueue_on_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = threading.get_ident()
+    writers: list[int] = []
+    put = asyncio.Queue.put_nowait
+
+    def record_put(queue: asyncio.Queue[Any], value: Any) -> None:
+        writers.append(threading.get_ident())
+        put(queue, value)
+
+    monkeypatch.setattr(asyncio.Queue, "put_nowait", record_put)
+    bus = Memory()
+    async with bus.queue("frames") as queue, aclosing(bus.aiter("frames")) as messages:
+        first = asyncio.ensure_future(anext(messages))
+        await asyncio.sleep(0)  # Let the iterator subscribe before publishing.
+        await asyncio.to_thread(bus.publish, "frames", "sample")
+        assert await asyncio.wait_for(first, timeout=2) == "sample"
+        assert queue.get_nowait() == "sample"
+        assert writers == [owner, owner]
+
+
+async def test_queue_orders_worker_before_local_publish() -> None:
+    bus = Memory()
+    async with bus.queue("frames") as queue:
+        # Complete the worker publish without giving the loop a turn.
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(bus.publish, "frames", 1).result(timeout=2)
+        bus.publish("frames", 2)
+        assert queue.get_nowait() == 1
+        assert queue.get_nowait() == 2
+
+
+async def test_queue_bounds_scheduled_and_delivered_messages() -> None:
+    bus = Memory()
+    async with bus.queue("frames", max_pending=1) as queue:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(bus.publish, "frames", 1).result(timeout=2)
+            with pytest.raises(asyncio.QueueFull):
+                worker.submit(bus.publish, "frames", 2).result(timeout=2)
+            with pytest.raises(asyncio.QueueFull):
+                bus.publish("frames", 3)
+            assert await asyncio.wait_for(queue.get(), timeout=2) == 1
+            worker.submit(bus.publish, "frames", 4).result(timeout=2)
+            assert await asyncio.wait_for(queue.get(), timeout=2) == 4
+
+
+async def test_queue_exit_discards_scheduled_delivery() -> None:
+    bus = Memory()
+    async with bus.queue("frames") as queue:
+        # Leave before the loop gets a turn to run the worker's queued delivery.
+        worker = threading.Thread(target=bus.publish, args=("frames", "sample"))
+        worker.start()
+        worker.join(timeout=2)
+        assert not worker.is_alive()
+
+    await asyncio.sleep(0)
+    assert queue.empty()
 
 
 @pytest.mark.parametrize("pubsub_context, topic, values", testdata)
