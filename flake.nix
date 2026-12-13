@@ -301,8 +301,10 @@
           { vals.pkg=pkgs.cyclonedds; flags.ldLibraryGroup=true; flags.packageConfGroup=true; }
 
           ### Python packages: what uv.lock doesn't record (forPython: the packages it's for)
-          # the aarch64 wheel links libgfortran
-          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
+          # the aarch64 wheel links libgfortran and libidn2
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib pkgs.libidn2 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
+          # the x86_64 wheel links libidn2 and libusb-1.0
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.libidn2 pkgs.libusb1 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64; }
           # the x86_64 wheel ships an optional TBB threading layer
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
@@ -507,7 +509,8 @@
         ## for tools that install dimos elsewhere (dimos-propagate): the choosable categories, and dimos built with a choice of them
         lib = {
           categories = lib.genAttrs (builtins.filter (name: !(builtins.elem name [ "cpu" "cuda" "all" ])) (builtins.attrNames py.dimosPyproject.project.optional-dependencies)) (name: { description = name; });
-          env = { categories ? [ ], accel ? "cpu" }: py.envFor (categories ++ [ accel ]);
+          # web is always in: the gateway Desktop starts needs it
+          env = { categories ? [ ], accel ? "cpu" }: py.envFor (lib.unique ([ "web" ] ++ categories ++ [ accel ]));
         };
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         apps.tests = {
