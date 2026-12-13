@@ -333,9 +333,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(module, monk
     assert seen == [[2.0, 3.0], [3.0, 4.0], [4.0, 5.0]]
 
 
-def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(
-    module, monkeypatch, mocker
-):
+def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(module, monkeypatch):
     from reactivex import Subject
 
     from dimos.mapping.relocalization import utils
@@ -343,8 +341,6 @@ def test_continuous_lidar_window_matches_only_on_every_nth_complete_sweep(
 
     # Each window goes straight to the match on the sending thread, so every attempt the gate lets through runs
     monkeypatch.setattr(utils, "backpressure", lambda source: source)
-    # A stopped clock, so no lidar ever counts as silent
-    mocker.patch.object(relocalization, "time").monotonic.return_value = 0.0
 
     seen = []
 
@@ -828,29 +824,26 @@ def test_an_attempt_comes_on_every_nth_complete_sweep(module):
     assert len(changes) == 2
 
 
-def test_a_silent_lidar_does_not_stop_the_attempts(module, mocker):
-    # A clock that only moves when the test says so
-    clock = mocker.patch.object(relocalization, "time").monotonic
-    clock.return_value = 0.0
+def test_a_silent_lidar_does_not_stop_the_attempts(module):
     m = module(
         map_frame="premap",
         relocalize_once=False,
         live_cloud="lidar",
         lidar_live_map=True,
         attempt_after_frames=["front", "rear"],
-        silent_frame_after_s=3.0,
+        silent_frame_after_scans=3,
     )
     m._tf = SimpleNamespace(
         get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     changes = []
     m._live_changed.subscribe(changes.append)
-    # the rear lidar is just as quiet as one that never lased: front alone does not attempt before the grace ends
-    m._on_scan(_scan_from("front"))
-    m._keep_scans()
+    # the rear lidar never lased: two front scans are not yet enough to count it silent
+    for _ in range(2):
+        m._on_scan(_scan_from("front"))
+        m._keep_scans()
     assert changes == []
-    # past the grace, the front lidar alone paces the attempts, one per sweep
-    clock.return_value = 10.0
+    # from the third front scan on, the front lidar alone paces the attempts, one per sweep
     for _ in range(3):
         m._on_scan(_scan_from("front"))
         m._keep_scans()
