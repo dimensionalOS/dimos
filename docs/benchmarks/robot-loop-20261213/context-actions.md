@@ -1,8 +1,8 @@
 # Contextual actions in Spatial Desktop
 
 Updated December 14, 2026. **Simulation prototype.** DimOS
-`pim/feat/g1-tote-learning-loop` at `d79c47bfd2` and Spatial Desktop
-`pim/feat/contextual-actions` at `73f7d6d`. The December 13 results
+`pim/feat/g1-tote-learning-loop` at `bdc95f4fc6` and Spatial Desktop
+`pim/feat/contextual-actions` at `7b70a03`. The December 13 results
 used DimOS `54f45864fa` and Spatial Desktop `7c6bdc2` unless noted.
 Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
@@ -291,18 +291,18 @@ rises for the high worktop after clearing the turn.
 
 These are matched development replays of the same operator inputs in the
 kitchen. The earlier reference was `54f45864fa`. The updated reference was
-`dd86d497df`. The tracker, ground contacts, physics and motor gains were
+`c0f913ff9b`. The tracker, ground contacts, physics and motor gains were
 unchanged. A clear step spends at least 80 ms unloaded and clears 15 mm.
 Slip sums the two feet's contact travel, including pivot rotation.
 
 | Empty hands | Earlier | Updated |
 | --- | ---: | ---: |
 | Clear steps over eight recordings | 96 / 138 | 116 / 129 |
-| Mean slip per recording | 269 mm | 149 mm |
-| Mean of per-recording torso jerk RMS at 8 Hz low-pass | 49.2 m/s³ | 38.9 m/s³ |
+| Mean slip per recording | 269 mm | 150 mm |
+| Mean of per-recording torso jerk RMS at 8 Hz low-pass | 49.2 m/s³ | 38.4 m/s³ |
 | Total time with both foot forces below 10 N | 112 ms | 0 ms |
 | Clear steps in reverse | 5 / 12 | 10 / 10 |
-| Peak torso jerk during a side step | 411 m/s³ | 542 m/s³ |
+| Peak torso jerk during a side step | 411 m/s³ | 443 m/s³ |
 
 The greatest changes were on reversals and short inputs. Straight ahead,
 both versions cleared every step. The new walk cleared more steps on the
@@ -311,6 +311,39 @@ and abrupt side steps still merit inspection. For a repeatable comparison
 with known actuator latency, use the [kitchen suite](/docs/usage/g1-tracker-evaluation.md).
 It grades the steps, the grasp and the two final supports independently.
 Replay the measured poses when judging how the walking looks.
+
+#### Sidestepping and braking
+
+The sideways speed limit is now 0.15 m/s, down from 0.20 m/s. On the
+single Q recording the robot travels less far. The leading foot sets up
+the stop and the trailing foot needs to lift. When reversing from an
+already wide stance, limit the next step from the measured planted foot.
+This keeps the ankles from spreading farther apart on a quick reversal.
+
+In the kitchen suite at `c0f913ff9b`, `--tags sidestep` tests Q for
+4 s, a 1 s pause, E for 4 s, then another 1 s pause. The comparison
+is against `d79c47bfd2`. A gap counts time with both foot forces below
+10 N. The final runs each cleared 16/16 swings.
+
+| Actuator delay | Earlier gap | Updated gap | Earlier peak on one foot | Updated peak |
+| --- | ---: | ---: | ---: | ---: |
+| 0 ms | 0 ms | 0 ms | 536 N | 529 N |
+| 16 ms | 52 ms | 0 ms | 1,178 N | 601 N |
+| 18 ms | 120 ms | 0 ms | 1,290 N | 633 N |
+
+In 80 additional development traces, one sudden reversal and one mixed
+joystick input each had a single 2 ms sample below that force threshold.
+A turn holding a tin in the left hand can still drag the right foot.
+A successful task alone is insufficient to judge the gait.
+
+#### Viewing motion in Spatial Desktop
+
+In **Layers → Room motion**, choose **Latest** to inspect received
+poses or **Smooth** to interpolate between samples at a 32 ms delay.
+Room defaults to Smooth. The other model views, including XR, default to
+Latest. This choice affects drawing only. The physical measurements above
+come from simulation, independent of the display option. Check grasp
+timing against recorded contacts and timestamps.
 
 ### What the tote bundle controls
 
