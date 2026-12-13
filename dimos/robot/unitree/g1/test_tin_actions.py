@@ -397,11 +397,16 @@ def test_one_snapshot_per_solve_preserves_both_tins_and_source_time() -> None:
 
 
 @pytest.mark.parametrize(
-    "first_depth,final_depth,expected",
-    [(0.7508, 0.7508, "succeeded"), (0.7583, 0.733, "succeeded"), (0.7583, 0.7541, "failed")],
+    "first_depth,after_trim,final_depth,expected",
+    [
+        (0.7508, 0.7508, 0.7508, "succeeded"),
+        (0.7583, 0.733, 0.733, "succeeded"),
+        (0.7583, 0.7541, 0.735, "succeeded"),
+        (0.7583, 0.7541, 0.7541, "failed"),
+    ],
 )
 def test_wait_out_the_final_step_before_testing_tin_reach(
-    first_depth: float, final_depth: float, expected: str
+    first_depth: float, after_trim: float, final_depth: float, expected: str
 ) -> None:
     # Desktop trace 3c6f reached 0.7551 m before settling near 0.751 m.
     area = ready()
@@ -426,7 +431,12 @@ def test_wait_out_the_final_step_before_testing_tin_reach(
     trims = 0
     while run.running and t < end + 4:
         t += 0.02
-        here.positions[0, 1] = 0.7551 if t < end + 0.55 else (final_depth if trims else first_depth)
+        # In 6344 the first check after correction was 1.1 mm short.
+        # The same reference moved inside the band within another 0.2 s.
+        if trims:
+            here.positions[0, 1] = after_trim if t < program.reference_end + 1.05 else final_depth
+        else:
+            here.positions[0, 1] = 0.7551 if t < end + 0.55 else first_depth
         for tin in (LEFT, RIGHT):
             area.observe(tin_sample(tin, 100 + t), t, 100 + t)
         area.fresh(t)
@@ -443,6 +453,8 @@ def test_wait_out_the_final_step_before_testing_tin_reach(
         if t < end + 0.55:
             assert run.running
     assert trims == int(first_depth > 0.753)
+    if trims and after_trim > 0.753:
+        assert program.reference_end + 1.05 <= t < end + 4
     assert area.current is not None
     assert area.current.state == expected
     if expected == "failed":

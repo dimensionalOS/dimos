@@ -225,17 +225,19 @@ class _LineUp(PoseProgram):
         self._corrected = False
 
     def correct(self, now: float, pose: KeypointPoses) -> ReferenceUpdate | None:
-        if (
-            self._corrected
-            or self.phase != "align"
-            or now < self.reference_end + self.settle_seconds
-        ):
+        if self.phase != "align" or now < self.reference_end + self.settle_seconds:
             return None
         root, quat = pose.positions[0], pose.orientations[0]
         if self.station.alignment(root, quat) or not _alignment(root, quat, self.station):
             return None
         goal = self.stages[-1].target
         if np.max(np.linalg.norm(pose.positions[4:6] - goal.positions[:2], axis=1)) > 0.11:
+            return None
+        if self._corrected:
+            # The last weight transfer can still be in progress. Hold the
+            # same target for one final check, bounded from its end time.
+            # A persistent miss must fail the original entry checks.
+            self.settle_seconds = 1.4
             return None
         # The sparse tracker can settle just short of the stance. Repeating
         # the nominal wrist/torso target leaves the same error indefinitely.
