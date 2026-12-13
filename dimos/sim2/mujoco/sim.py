@@ -17,6 +17,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+import gc
 from threading import Event, Lock, Thread
 from typing import Any, ClassVar
 
@@ -74,17 +75,28 @@ class MujocoSim(SimWorld):
         await asyncio.to_thread(self._built.wait)
         backend, publisher = self._backend, self._publisher
         assert isinstance(backend, MujocoBackend) and publisher is not None
-        publisher.offer(self._first_frame)
-        backend.restart_clock()
-        # Held still until every held robot is commanded, with the clock running so the readings its policy waits on stay fresh.
-        held = True
-        while True:
-            if held and (not self._held or self._all_commanded.is_set()):
-                held = False
-                logger.info("sim2: every robot is being driven; starting the world")
-            _when, frame = backend.step(hold=held)
-            publisher.offer(frame)
-            await asyncio.sleep(backend.timestep)
+        # A burst of short-lived world messages can exceed CPython's 700
+        # object nursery every few frames. The resulting full collections
+        # stalled even the physics clock. This worker runs only MujocoSim.
+        # Leave collection enabled and preserve custom interpreter settings.
+        threshold = gc.get_threshold()[0]
+        if threshold == 700:
+            gc.set_threshold(7000)
+        try:
+            publisher.offer(self._first_frame)
+            backend.restart_clock()
+            # Held still until every held robot is commanded, with the clock running so the readings its policy waits on stay fresh.
+            held = True
+            while True:
+                if held and (not self._held or self._all_commanded.is_set()):
+                    held = False
+                    logger.info("sim2: every robot is being driven; starting the world")
+                _when, frame = backend.step(hold=held)
+                publisher.offer(frame)
+                await asyncio.sleep(backend.timestep)
+        finally:
+            if threshold == 700:
+                gc.set_threshold(threshold)
 
     def _applied(self, actions: list[Action]) -> None:
         if not self._all_commanded.is_set():

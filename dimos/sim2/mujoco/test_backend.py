@@ -14,6 +14,7 @@
 
 import asyncio
 import contextlib
+import gc
 from pathlib import Path
 import threading
 import time
@@ -325,6 +326,30 @@ async def _ran_for(backend: MujocoBackend, published: _Collect, seconds: float) 
     """Until the published world has run ``seconds`` of sim time, however long that takes on the wall."""
     while not published.world.frame or backend.data.time < seconds:
         await asyncio.sleep(backend.timestep)
+
+
+@pytest.mark.parametrize(("threshold", "stepping"), [(700, 7000), (9999, 9999)])
+def test_world_only_adjusts_default_nursery_while_stepping(
+    world: UsdModel, robot_model: UsdModel, threshold: int, stepping: int
+) -> None:
+    backend = MujocoBackend(world, [SimulatedRobot("dog", robot_model)])
+    published = _Collect()
+    previous = gc.get_threshold()
+    enabled = gc.isenabled()
+
+    async def run() -> None:
+        async with _looping(backend, published):
+            await asyncio.wait_for(_ran_for(backend, published, 0.0), timeout=5.0)
+            assert gc.get_threshold() == (stepping, *previous[1:])
+            assert gc.isenabled() == enabled
+
+    try:
+        gc.set_threshold(threshold)
+        asyncio.run(run())
+        assert gc.get_threshold() == (threshold, *previous[1:])
+        assert gc.isenabled() == enabled
+    finally:
+        gc.set_threshold(*previous)
 
 
 def test_a_held_robot_stands_still_on_a_running_clock_until_commanded_then_moves(
