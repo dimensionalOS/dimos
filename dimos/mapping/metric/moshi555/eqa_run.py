@@ -18,10 +18,11 @@ Uses the local basic agent harness (thin OpenAI Responses loop — not DimOS Age
 Memory nominates places/candidates; answers about appearance and open-vocab identity are confirmed
 from selected frames via look / look_place / look_around / look_together — no open-vocab embedding bank.
 Configurations:
-  blind       no memory at all (OpenEQA's blind-LLM floor)
-  graph       query tools + pixel look tools (default)
-  look        alias of graph
-  graph-pack  same tools as graph, plus the openai-frames uniform RGB pack in the user turn
+  blind        no memory at all (OpenEQA's blind-LLM floor)
+  graph        query tools + pixel look tools (default)
+  look         alias of graph
+  graph-pack   same tools as graph, plus the openai-frames uniform RGB pack in the user turn
+  pack-prompt  same pack + same system copy as graph-pack, tools off (prompt ablation)
 Grading is OpenEQA's LLM-Match: mean (mark - 1) / 4 in percent, per category.
 
 openai-frames baseline lives in ``eqa_frames.py`` and is intentionally separate.
@@ -94,6 +95,8 @@ PACK_NOTE = (
 PACK_FRAME_DT = 4.0
 PACK_LONG_EDGE = 512
 PACK_CONFIG = "graph-pack"
+PACK_PROMPT_CONFIG = "pack-prompt"  # arm D: pack + graph-pack system copy, no tools
+PACK_CONFIGS = frozenset({PACK_CONFIG, PACK_PROMPT_CONFIG})
 
 TOOLS = [
     dict(name="labels", description="Count of objects per label.", parameters=dict(type="object", properties={})),
@@ -475,6 +478,16 @@ def answer(memory, case, config):
         )
         return text, trace.as_tool_list(), trace.as_dict()
 
+    # Arm D: identical system copy + pack as graph-pack, but no tool loop.
+    if config == PACK_PROMPT_CONFIG:
+        system = ONTOLOGY + LOOK_NOTE + PACK_NOTE
+        items = [
+            dict(role="system", content=system),
+            dict(role="user", content=pack_user_content(case["inputs"])),
+        ]
+        text, trace = agent.complete(items, case_id=case["id"])
+        return text, trace.as_tool_list(), trace.as_dict()
+
     tools = [dict(type="function", **t) for t in TOOLS + LOOK_TOOLS]
     if config == PACK_CONFIG:
         system = ONTOLOGY + LOOK_NOTE + PACK_NOTE
@@ -557,11 +570,13 @@ def run(config):
     path = OUT / f"{config}.json"
     done = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     cases = json.loads(QUESTIONS.read_text(encoding="utf-8"))
-    memory = SceneMemory()
-    # Build every lazy index before threads share the memory.
-    memory.class_embeddings, memory.graph, memory.lift, memory.parent, memory.poses  # noqa: B018
+    memory = None
+    if config != PACK_PROMPT_CONFIG:
+        memory = SceneMemory()
+        # Build every lazy index before threads share the memory.
+        memory.class_embeddings, memory.graph, memory.lift, memory.parent, memory.poses  # noqa: B018
     pack_meta = {}
-    if config == PACK_CONFIG:
+    if config in PACK_CONFIGS:
         times, images = load_frame_pack()
         pack_meta = dict(frames=len(images), frame_dt=PACK_FRAME_DT, long_edge=PACK_LONG_EDGE)
 
@@ -606,7 +621,10 @@ def run(config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", choices=["blind", "graph", "look", PACK_CONFIG])
+    parser.add_argument(
+        "config",
+        choices=["blind", "graph", "look", PACK_CONFIG, PACK_PROMPT_CONFIG],
+    )
     run(parser.parse_args().config)
 
 
