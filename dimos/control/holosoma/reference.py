@@ -83,11 +83,7 @@ class GlobalReference:
             quaternion(root_orientation, "reference root orientation"), scalar_first=True
         )
 
-        self._steps: _WalkingSteps | None = None
-        self._issued: SparseReference | None = None
-        self._steady_command: FloatArray | None = None
-        self._idle = _WalkingSteps.PERIOD
-        self._steady_time = 0.0
+        self.clear_drive()
 
     def set_three_point(self, positions: FloatArray, orientations: FloatArray) -> None:
         """Update local wrist and torso poses without interrupting an ongoing step."""
@@ -152,11 +148,62 @@ class GlobalReference:
         return SparseReference("three_point", np.asarray(positions), np.asarray(orientations))
 
     def clear_drive(self) -> None:
-        self._steps = None
-        self._issued = None
-        self._steady_command = None
-        self._idle = _WalkingSteps.PERIOD
+        self._steps: _WalkingSteps | None = None
+        self._issued: SparseReference | None = None
+        self._steady_command: FloatArray | None = None
+        self._velocity = np.zeros(3)
+        self._swing = np.zeros(3)
+        self._swing_age = math.inf
+        self._idle = _WalkingSteps.REST
         self._steady_time = 0.0
+
+    def _walk_command(self, command: FloatArray, dt: float, carrying: bool) -> FloatArray:
+        """Ramp into a stride. Never integrate a released or reversed direction.
+
+        A sidestep leaves less room to brake on the outer foot than a
+        forward step. The load controller already limits its own velocity.
+        """
+        target = finite(command, (3,), "walking velocity").copy()
+        speed = float(np.linalg.norm(target[:2]))
+        if carrying or speed <= 0.05:
+            # Fine alignment commands already move at most 1 mm per tick.
+            self._velocity = target.copy()
+            return target
+
+        # Preserve the stick direction even when a diagonal hits a limit.
+        direction = target[:2] / speed
+        speed /= max(1.0, speed / 0.20, abs(target[1]) / 0.15)
+        target[:2] = direction * speed
+        current = max(0.0, float(self._velocity[:2] @ direction))
+        self._velocity[:2] = direction * min(speed, current + _WalkingSteps.ACCELERATION * dt)
+        self._velocity[2] = target[2]
+        return target
+
+    def _walk_window(self, target: FloatArray, offsets: Sequence[int]) -> SparseReference:
+        """Include acceleration in the tracker preview, even while turning.
+
+        Each future interval uses the same body-frame arc as advance().
+        Add only displacement above the current speed. This keeps overlapping
+        windows identical for a held input, without delaying its release.
+        """
+        velocity = self._velocity
+        preview = self.window(velocity, offsets)
+        remaining = target[:2] - velocity[:2]
+        increase = float(np.linalg.norm(remaining))
+        if increase < 1e-12 or not max(offsets):
+            return preview
+        ticks = np.arange(1, max(offsets) + 1)
+        ramp = ticks[:, None] * (_WalkingSteps.ACCELERATION / CONTROL_RATE)
+        dx, dy = (remaining * np.minimum(1.0, ramp / increase)).T
+        matrix = self.rotation.as_matrix()
+        turn = target[2] / CONTROL_RATE
+        heading = math.atan2(matrix[1, 0], matrix[0, 0]) + (ticks - 0.5) * turn
+        front, side = np.cos(heading), np.sin(heading)
+        delta = np.column_stack((front * dx - side * dy, side * dx + front * dy))
+        distance = np.vstack((np.zeros((1, 2)), np.cumsum(delta, axis=0)))
+        distance *= np.sinc(turn / (2 * np.pi)) / CONTROL_RATE
+        preview.positions[:, :, :2] += distance[list(offsets), None, :]
+        return preview
 
     def drive(
         self,
@@ -167,47 +214,50 @@ class GlobalReference:
         stance: KeypointPoses | None = None,
         carrying: bool = False,
     ) -> SparseReference:
-        """Always integrate the current input. Add ankle targets for steady strides.
-
-        A turn, reversal or release can invalidate a committed foothold. In
-        that case let the tracker choose its feet while steering changes.
-        Rejoin from measured feet once the new command has stabilised.
-        """
-        self.advance(command, dt)
-        sparse = self.window(command, offsets)
+        """Integrate steering now. Only issue foot targets from a measured stance."""
         if stance is None:
             self.clear_drive()
-            return sparse
+            self.advance(command, dt)
+            return self.window(command, offsets)
 
-        # From rest, confirm the input over two ticks. While already in
-        # motion, wait for a steady direction and a new stance.
-        settled = self._idle >= _WalkingSteps.PERIOD
+        command = self._walk_command(command, dt, carrying)
+        self.advance(self._velocity, dt)
+        sparse = self._walk_window(command, offsets)
+        settled = self._idle >= _WalkingSteps.REST
         self._idle = self._idle + dt if not command.any() else 0.0
         if (
             self._steady_command is None
-            or not _WalkingSteps.steady(self._steady_command, command)
+            or not _WalkingSteps.steady(self._steady_command, command, carrying)
             or (self._steps is not None and self._steps.carrying != carrying)
         ):
+            if self._steps is not None and not carrying:
+                self._swing = self._steps.swing
+                self._swing_age = 0.0
             self._steps = None
             self._issued = None
             self._steady_command = command.copy() if command.any() else None
-            self._steady_time = _WalkingSteps.PERIOD if settled else dt
-            return sparse
-        if self._steps is None:
+            self._steady_time = _WalkingSteps.REST if settled else dt
+        elif self._steps is None:
+            # A reversal can catch the old swing in the air. Never use a
+            # raised foot as a foothold. Allow two extra ticks under load.
             self._steady_time += dt
-            # During a reversal the old swing can still be in the air.
-            # Never turn that measured ankle into a stationary foothold.
-            # Allow two more control ticks for the arms to settle under load.
-            replan_after = 0.24 if carrying else 0.20
-            if (
-                self._steady_time < replan_after
-                or np.max(np.abs(stance.positions[2:4, 2] - _WalkingSteps.ANKLE_HEIGHT)) > 0.005
-            ):
-                return sparse
-            self._steps = _WalkingSteps(stance, command, dt, carrying=carrying)
-            return sparse
-        self._issued = self._steps.window(self, sparse, command, dt, offsets)
-        return self._issued
+            ready = self._steady_time >= (0.24 if carrying else 0.20)
+            heels = stance.positions[2:4, 2] - _WalkingSteps.ANKLE_HEIGHT
+            if ready and np.max(np.abs(heels)) <= 0.005:
+                self._steps = _WalkingSteps(stance, command, dt, carrying=carrying)
+        else:
+            self._issued = self._steps.window(self, sparse, command, dt, offsets)
+            return self._issued
+
+        # Drop ankle tracking immediately. Relax only the free arm swing
+        # without modifying the anchor or the operator's wrist calibration.
+        self._swing_age += dt
+        if not carrying and self._swing_age < 0.21:
+            t = self._swing_age + np.asarray(offsets) / CONTROL_RATE
+            swing = (1 - minimum_jerk(t / 0.21))[:, None] * self._swing
+            sparse.positions[:, 4] -= swing
+            sparse.positions[:, 5] += swing
+        return sparse
 
     def describe(self, actual: KeypointPoses, frame_id: str | None) -> dict[str, Any]:
         """Report the current reference without changing the walking plan or anchor."""
@@ -239,44 +289,131 @@ class _Footstep:
     height: float
 
 
-class _WalkingSteps:
-    """Short flat-floor preview for the G1 in GlobalMocap.
+@dataclass(frozen=True, kw_only=True)
+class _Stride:
+    """G1 flat-floor support timing in seconds, metres and fractions of a step."""
 
-    Only plan a swing when it enters the network's lookahead. Once shown,
-    its landing stays fixed during small steering corrections. A new
-    direction or release ends ankle tracking on the same tick.
+    seconds: float
+    sway: float
+    lift: float
+    half_width: float
+    lead: float = 0.07
+    rollover: float = 0.0  # toe-off to heel strike, radians
+    double_support: float = 0.06
+    prepare: float = 0.07
+    rise: float = 0.010
+    wrist_share: float = 1.0
+
+    @classmethod
+    def select(cls, command: FloatArray, carrying: bool) -> "_Stride":
+        forward, side, turn = command
+        if carrying:
+            # Keep the hands steady during weight transfer. A loaded
+            # pivot needs full unloading even at a low yaw rate.
+            if abs(turn) > 0.15:
+                return cls(
+                    seconds=0.60,
+                    sway=0.068,
+                    lift=0.120,
+                    half_width=0.110,
+                    lead=0.10,
+                    double_support=0.14,
+                    prepare=0.105,
+                    rise=0.007,
+                    wrist_share=0.42,
+                )
+            if forward < -0.10:
+                return cls(
+                    seconds=0.54,
+                    sway=0.056,
+                    lift=0.112,
+                    half_width=0.100,
+                    lead=0.0,
+                    rollover=0.24,
+                    prepare=0.06,
+                    rise=0.007,
+                    wrist_share=0.50,
+                )
+            return cls(
+                seconds=0.52,
+                sway=0.041,
+                lift=0.092,
+                half_width=0.115,
+                double_support=0.14,
+                prepare=0.105,
+                rise=0.007,
+                wrist_share=0.55,
+            )
+        if np.linalg.norm(command[:2]) < 0.06:
+            return cls(
+                seconds=0.60,
+                sway=0.050,
+                lift=0.100,
+                half_width=0.115,
+                double_support=0.08,
+                prepare=0.09,
+                rise=0.009,
+            )
+        if abs(side) >= abs(forward):
+            return cls(
+                seconds=0.56, sway=0.050, lift=0.102, half_width=0.120, lead=0.13, rollover=0.21
+            )
+        if forward < 0:
+            return cls(
+                seconds=0.54, sway=0.055, lift=0.110, half_width=0.096, lead=0.0, rollover=0.25
+            )
+        return cls(seconds=0.60, sway=0.046, lift=0.085, half_width=0.110)
+
+
+class _WalkingSteps:
+    """Commit a landing once it enters the model's lookahead.
+
+    Small steering corrections leave it planted. Release or reversal
+    discards it immediately, without forcing a swing through the floor.
     """
 
-    ANKLE_HEIGHT = 0.035  # G1 ankle roll frame above the level floor.
-    PERIOD = 0.52  # seconds per step
-    PREPARE = 0.105  # seconds before the first weight transfer
-    DOUBLE_SUPPORT = 0.14  # fraction of a step split across its ends
+    ANKLE_HEIGHT = 0.035
+    ACCELERATION = 0.30  # m/s², about one step to full forward speed
+    REST = 0.52
 
     @staticmethod
-    def steady(initial: FloatArray, command: FloatArray) -> bool:
-        """Only use landings in the tested speed range on a steady heading."""
-        velocity = float(np.linalg.norm(command[:2]))
+    def steady(initial: FloatArray, command: FloatArray, carrying: bool) -> bool:
+        speed = float(np.linalg.norm(command[:2]))
         yaw = abs(float(command[2]))
-        return (
-            float(np.linalg.norm(initial[:2] - command[:2])) <= 0.025
-            and abs(float(initial[2] - command[2])) <= 0.025
-            and (
-                (0.125 <= velocity <= 0.216 and yaw <= 0.105)
-                or (velocity <= 0.05 and 0.18 <= yaw <= 0.25)
+        linear_change = float(np.linalg.norm(initial[:2] - command[:2]))
+        turn_change = abs(float(initial[2] - command[2]))
+        if carrying:
+            # The loaded controller also uses a slow initial lift and
+            # very small positioning moves. Leave its fine control intact.
+            return (
+                linear_change <= 0.025
+                and turn_change <= 0.025
+                and (
+                    (0.125 <= speed <= 0.216 and yaw <= 0.105)
+                    or (speed <= 0.05 and 0.18 <= yaw <= 0.25)
+                )
             )
-        )
+        return (speed >= 0.075 or yaw >= 0.12) and linear_change <= 0.065 and turn_change <= 0.09
 
     def __init__(
         self, stance: KeypointPoses, command: FloatArray, dt: float, *, carrying: bool
     ) -> None:
         self.carrying = carrying
+        self.stride = _Stride.select(command, carrying)
         pos, quat = keypoint_arrays(stance.positions, stance.orientations, (6,), "walking stance")
         self.positions = pos[2:4].copy()
         self.orientations = quat[2:4].copy()
         self.elapsed = dt
         self.first = int(command[1] > 0 or (command[1] == 0 and command[2] > 0))
+        if not carrying and abs(command[0]) > abs(command[1]) + 0.015:
+            # Keep the leading foot loaded after a reversal. Ignore the
+            # small natural stagger when starting with level feet.
+            pelvis = Rotation.from_quat(quat[0], scalar_first=True)
+            stagger = pelvis.inv().apply(pos[3] - pos[2])[0]
+            self.first = int(stagger * np.sign(command[0]) < -0.024)
         self.next_step = 0
         self.preview: list[_Footstep] = []
+        self.swing = np.zeros(3)
 
     def window(
         self,
@@ -286,38 +423,47 @@ class _WalkingSteps:
         dt: float,
         offsets: Sequence[int],
     ) -> SparseReference:
-        # At the loaded turn limit (0.20 rad/s), use 60% of the weight
-        # transfer of a full stride. The feet move much less in a pivot.
-        yaw = abs(float(command[2]))
-        turn = yaw * 3.0 if self.carrying else yaw / 0.21
-        intensity = min(1.0, max(float(np.linalg.norm(command[:2])) / 0.13, turn))
+        stride = self.stride
+        # The loaded approach also accepts small simultaneous turns.
+        intensity = 1.0
+        if self.carrying:
+            intensity = min(
+                1.0, max(float(np.linalg.norm(command[:2])) / 0.13, abs(float(command[2])) / 0.20)
+            )
         self.elapsed += dt
         times = self.elapsed + np.asarray(offsets, dtype=np.float64) / CONTROL_RATE
-        while self.preview and self.preview[0].begin + self.PERIOD <= self.elapsed:
+        while self.preview and self.preview[0].begin + stride.seconds <= self.elapsed:
             done = self.preview.pop(0)
             self.positions[done.foot] = done.position
             self.orientations[done.foot] = done.orientation
 
-        while (begin := self.PREPARE + self.next_step * self.PERIOD) <= times.max():
+        while (begin := stride.prepare + self.next_step * stride.seconds) <= times.max():
             # A shorter first step ends below the projected body at touchdown.
             # Subsequent feet aim for the middle of the next support phase.
-            landing = begin + (1.0 if self.next_step == 0 else 1.5) * self.PERIOD
+            landing = begin + (1.0 if self.next_step == 0 else 1.5) * stride.seconds
             centre, orientation = anchor._project(command, max(0.0, landing - self.elapsed))
             matrix = orientation.as_matrix()
             yaw = math.atan2(matrix[1, 0], matrix[0, 0])
             foot = (self.first + self.next_step) % 2
             side = 2 * foot - 1
-            target = centre + Rotation.from_euler("z", yaw).apply([-0.023, side * 0.115, 0.0])
+            if self.carrying and (command[0] < -0.10 or abs(command[2]) > 0.15):
+                # Picking up reanchors the root at the measured pelvis. In
+                # reverse and in a pivot, keep the stance under the loaded
+                # torso, which may be offset from that new pivot.
+                centre[:2] += orientation.apply(anchor.local_positions[1])[:2]
+            target = centre + Rotation.from_euler("z", yaw).apply(
+                [-0.023, side * stride.half_width, 0.0]
+            )
             target[2] = self.ANKLE_HEIGHT
             toe = Rotation.from_euler("z", yaw + side * 0.06).as_quat(scalar_first=True)
-            self.preview.append(_Footstep(begin, foot, target, toe, 0.092 * intensity))
+            self.preview.append(_Footstep(begin, foot, target, toe, stride.lift * intensity))
             self.next_step += 1
 
         pos, quat = sparse.positions.copy(), sparse.orientations.copy()
         pos[:, 2:4], quat[:, 2:4] = self.positions, self.orientations
         for step in self.preview:
-            phase = (times - step.begin) / self.PERIOD
-            u = np.clip((phase - self.DOUBLE_SUPPORT / 2) / (1 - self.DOUBLE_SUPPORT), 0, 1)
+            phase = (times - step.begin) / stride.seconds
+            u = np.clip((phase - stride.double_support / 2) / (1 - stride.double_support), 0, 1)
             alpha = minimum_jerk(u)[:, None]
             i = step.foot + 2
             pos[:, i] += (step.position - pos[:, i]) * alpha
@@ -325,26 +471,41 @@ class _WalkingSteps:
             start = Rotation.from_quat(quat[:, i], scalar_first=True)
             end = Rotation.from_quat(step.orientation, scalar_first=True)
             delta = Rotation.from_rotvec((start.inv() * end).as_rotvec() * alpha)
-            quat[:, i] = (start * delta).as_quat(scalar_first=True)
+            ankle = start * delta
+            if stride.rollover:
+                # Pitch through the swing. Both endpoints stay flat.
+                pitch = stride.rollover * (1 - 2 * u) * (4 * u * (1 - u)) ** 1.8
+                ankle = ankle * Rotation.from_euler("y", pitch[:, None])
+            quat[:, i] = ankle.as_quat(scalar_first=True)
 
-        # Move the wrists and torso together over the supporting foot.
-        # Lead the swing by 7% of a step to begin unloading the foot.
-        cycle = (times - self.PREPARE) / self.PERIOD
+        # Shift the weight over the support before lifting the other foot.
+        cycle = (times - stride.prepare) / stride.seconds
         weight = (
             (1 - 2 * self.first)
-            * 0.041
+            * stride.sway
             * intensity
-            * np.sin(np.pi * (cycle + 0.07))
+            * np.sin(np.pi * (cycle + stride.lead))
             * minimum_jerk(times / 0.12)
         )
         weight += command[1] * 0.08 * minimum_jerk(times / 0.30)
         matrix = anchor.rotation.as_matrix()
         heading = math.atan2(matrix[1, 0], matrix[0, 0]) + command[2] * (times - self.elapsed)
-        rise = 0.007 * intensity * np.sin(np.pi * cycle) ** 2
+        rise = stride.rise * intensity * np.sin(np.pi * cycle) ** 2
         shift = np.column_stack((-np.sin(heading) * weight, np.cos(heading) * weight, rise))
         pos[:, 1] += shift
-        # Let the arms absorb part of the weight shift when transporting a load.
-        pos[:, 4:6] += shift[:, None] * (0.55 if self.carrying else 1.0)
+        if not self.carrying:
+            # Contralateral arm swing. At right toe-off the right arm is
+            # forward. The wrists return to centre at mid-swing.
+            amplitude = (0.040 if command[0] > 0.1 else 0.018) * command[0] / 0.20
+            arm = amplitude * np.cos(np.pi * cycle) * (1 - 2 * self.first)
+            arm *= minimum_jerk(times / (0.66 * stride.seconds))
+            swing = np.column_stack(
+                (arm * np.cos(heading), arm * np.sin(heading), np.zeros_like(arm))
+            )
+            pos[:, 4] -= swing
+            pos[:, 5] += swing
+            self.swing = swing[0].copy()
+        pos[:, 4:6] += shift[:, None] * stride.wrist_share
         return SparseReference("five_point", pos, quat)
 
 

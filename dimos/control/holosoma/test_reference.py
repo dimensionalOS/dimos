@@ -368,9 +368,13 @@ def test_reversal_keeps_input_and_drops_incompatible_steps(reference: GlobalRefe
     # The reversal is immediate. If a foot is raised, do not latch that
     # height as a foothold even when the new direction is already steady.
     stance.positions[2, 2] += 0.045
-    for _ in range(32):
+    for tick in range(1, 33):
+        previous = reference.position.copy()
         assert reference.drive(-forward, 0.02, [0, 3, 8], stance=stance).mode == "three_point"
-    np.testing.assert_allclose(reference.position, original - [0, 0.128, 0])
+        # Start moving in the new direction on the same tick, from zero
+        # speed. Do not retain momentum from the old reference.
+        assert previous[1] - reference.position[1] == pytest.approx(0.30 * tick * 0.02**2)
+    np.testing.assert_allclose(reference.position, original - [0, 0.06336, 0])
     stance.positions[2, 2] = 0.035
     stance.positions[2, 1] -= 0.10
     for _ in range(3):
@@ -392,8 +396,8 @@ def test_reversal_keeps_input_and_drops_incompatible_steps(reference: GlobalRefe
     np.testing.assert_allclose(again.positions[0, 2:4], stance.positions[2:4])
 
 
-@pytest.mark.parametrize("command", [(0.02, 0, 0), (0.2, 0.2, 0), (0.18, 0, -0.25)])
-def test_small_or_mixed_inputs_keep_original_integration(
+@pytest.mark.parametrize("command", [(0.02, 0, 0), (0, 0.035, -0.08)])
+def test_small_inputs_keep_original_integration(
     reference: GlobalReference, command: tuple[float, float, float]
 ) -> None:
     stance = _stance(reference)
@@ -404,3 +408,80 @@ def test_small_or_mixed_inputs_keep_original_integration(
         assert issued.mode == "three_point"
     np.testing.assert_allclose(issued.positions, target.positions)
     np.testing.assert_allclose(issued.orientations, target.orientations, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("command", "limit"),
+    [
+        ((0.2, 0.2, 0), 0.20),
+        ((0.18, 0, -0.25), 0.18),
+        ((0, -0.2, 0), 0.15),
+        ((0.12, 0.19, 0.15), 0.15 * np.hypot(0.12, 0.19) / 0.19),
+    ],
+)
+def test_walk_accelerates_through_a_consistent_preview_then_stops_on_release(
+    reference: GlobalReference, command: tuple[float, float, float], limit: float
+) -> None:
+    stance = _stance(reference)
+    requested = np.array(command, dtype=np.float64)
+    offsets = [0, 1, 2, 4, 8]
+    last = None
+    for _ in range(50):
+        before = reference.position.copy()
+        middle = reference.rotation * Rotation.from_rotvec([0.0, 0.0, 0.01 * command[2]])
+        issued = reference.drive(requested, 0.02, offsets, stance=stance)
+        travel = np.linalg.norm(reference.position - before)
+        direction = middle.inv().apply(reference.position - before)[:2] / travel
+        np.testing.assert_allclose(
+            direction, requested[:2] / np.linalg.norm(requested[:2]), atol=1e-10
+        )
+        if last is not None:
+            np.testing.assert_allclose(issued.positions[0, 0], last.positions[1, 0], atol=1e-12)
+            if last.mode == "five_point":
+                assert issued.mode == "five_point"
+                np.testing.assert_allclose(issued.positions[0], last.positions[1], atol=1e-12)
+        else:
+            assert 0 < travel < 0.001
+        last = issued
+    assert issued.mode == "five_point"
+    assert travel / 0.02 == pytest.approx(limit, abs=1e-6)
+    np.testing.assert_array_equal(requested, command)
+    before = reference.position.copy()
+    released = reference.drive(np.zeros(3), 0.02, offsets, stance=stance)
+    assert released.mode == "three_point"
+    np.testing.assert_array_equal(reference.position, before)
+    np.testing.assert_allclose(released.positions[:, 0], np.tile(before, (len(offsets), 1)))
+
+
+@pytest.mark.parametrize("direction", [1.0, -1.0])
+def test_first_stride_keeps_the_leading_foot_planted(
+    reference: GlobalReference, direction: float
+) -> None:
+    stance = _stance(reference)
+    # This fixture faces north. Put the right ankle ahead in the commanded direction.
+    stance.positions[2, 1] += 0.08 * direction
+    for _ in range(17):
+        step = reference.drive(np.array([0.2 * direction, 0, 0]), 0.02, [0, 8], stance=stance)
+    assert step.mode == "five_point"
+    np.testing.assert_allclose(step.positions[0, 2], stance.positions[2])
+    assert step.positions[0, 3, 2] > 0.095
+
+
+def test_free_wrists_counter_swing_then_settle_to_calibrated_pose(
+    reference: GlobalReference,
+) -> None:
+    stance = _stance(reference)
+    calibrated = reference.local_positions.copy()
+    velocity = np.array([0.2, 0, 0])
+    for _ in range(32):
+        step = reference.drive(velocity, 0.02, [0, 1], stance=stance)
+    rest = reference.window(np.zeros(3), [0, 1])
+    offset = step.positions[0, 4:6] - rest.positions[0, 4:6]
+    assert offset[0, 1] > 0.03 and offset[1, 1] < -0.03
+    stopped = reference.drive(np.zeros(3), 0.02, [0, 1], stance=stance)
+    assert stopped.mode == "three_point"
+    np.testing.assert_allclose(stopped.positions[0, 4:6, 1], step.positions[0, 4:6, 1], atol=0.001)
+    for _ in range(11):
+        stopped = reference.drive(np.zeros(3), 0.02, [0, 1], stance=stance)
+    np.testing.assert_allclose(stopped.positions, rest.positions)
+    np.testing.assert_array_equal(reference.local_positions, calibrated)
