@@ -143,6 +143,9 @@ class ToteCandidate(BaseModel):
     transport: ToteTransport | None = None
     walk: ToteWalk | None = None
     feedback: ToteFeedback | None = None
+    # A missing depth policy keeps the older, lateral-only action menu.
+    # An explicit zero permits depth with no torso pitch adjustment.
+    table_reach_fraction: FiniteFloat | None = Field(default=None, ge=0.0, le=1.0)
     table_alignment_height: FiniteFloat | None = Field(default=None, ge=0.02, le=0.06)
 
     def for_table(self) -> Self:
@@ -395,9 +398,20 @@ def table_stages(
     if np.linalg.norm(offset[:2]) > 0.19 or abs(offset[2]) > 0.015:
         raise ValueError("Placement falls outside the pickup table strip")
     lift = base[5].target
+    # Pitch the G1 toward longer reaches. Half the displacement is already
+    # allocated to the torso translation. The shoulder sits 248 mm above the
+    # tracked torso on this model. Preserve the world goals for both wrists.
+    orientations = lift.orientations.copy()
+    if candidate.table_reach_fraction and offset[0] < 0:
+        shoulder_travel = -0.5 * float(offset[0]) * candidate.table_reach_fraction
+        pitch = np.arcsin(min(shoulder_travel / 0.248, np.sin(0.20)))
+        torso = Rotation.from_quat(orientations[2], scalar_first=True)
+        orientations[2] = (torso * Rotation.from_euler("y", pitch)).as_quat(scalar_first=True)
     hover_height = 0.085
     result = list(base[:6])
     for stage in base[6:]:
+        adjusted = stage.target.orientations.copy()
+        adjusted[2] = orientations[2]
         pos = stage.target.positions.copy()
         pos[2] = lift.positions[2] + 0.5 * offset
         goal = None
@@ -415,7 +429,7 @@ def table_stages(
             result.append(
                 PoseStage(
                     "preplace",
-                    KeypointPoses(intermediate, stage.target.orientations),
+                    KeypointPoses(intermediate, adjusted),
                     2.0,
                     0.0,
                     KeypointPoses(
@@ -426,7 +440,7 @@ def table_stages(
         result.append(
             PoseStage(
                 stage.name,
-                KeypointPoses(pos, stage.target.orientations),
+                KeypointPoses(pos, adjusted),
                 stage.duration,
                 stage.opening,
                 goal,

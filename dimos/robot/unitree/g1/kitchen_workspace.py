@@ -34,6 +34,7 @@ from dimos.simulation.scenes.kitchen_living.table import (
 )
 
 MAX_AGE = 0.1
+TABLE_DEPTH_M = 0.05
 
 
 @dataclass(frozen=True)
@@ -323,9 +324,16 @@ class Station:
 
     @classmethod
     def table(cls, position: FloatArray, *, step_back: bool = False) -> "Station":
-        # Re-align with observed lateral displacement. Do not follow a tote
-        # that was dropped outside the supported pickup strip.
-        x = TASK_ROOT[0] + (0.32 if step_back else 0)
+        # Keep the original approach for small errors. Follow a changed row
+        # only within the surveyed reach. A dropped tote is never a waypoint.
+        advance = position[0] - TASK_OBJECT[0]
+        if abs(advance) <= 0.03:
+            advance = 0.0
+        x = (
+            TASK_ROOT[0]
+            + np.clip(advance, -TABLE_DEPTH_M, TABLE_DEPTH_M)
+            + (0.32 if step_back else 0)
+        )
         return cls(np.array([x, float(position[1]), TASK_ROOT[2]]), np.pi)
 
     def errors(self, root: FloatArray, quat: FloatArray) -> tuple[float, float]:

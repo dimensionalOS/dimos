@@ -266,3 +266,22 @@ def test_alignment_checks_an_airborne_load_and_freezes_at_unexpected_support(
 def test_table_alignment_requires_a_correctable_reference() -> None:
     with pytest.raises(ValidationError, match="alignment requires"):
         ToteCandidate(table_alignment_height=0.03)
+
+
+@pytest.mark.parametrize("x", [-0.52, -0.47, -0.42])
+def test_local_depth_prior_never_shifts_wrist_targets_or_orientation(x: float) -> None:
+    robot = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    source = KeypointPoses(np.array([[-0.47, 0.08, 0.729]]), np.array([[1.0, 0, 0, 0]]))
+    candidate = ToteCandidate(feedback=ToteFeedback())
+    destination = np.array([x, -0.065, 0.729])
+    nominal = table_stages(candidate, robot, source, destination)
+    leaned = table_stages(
+        candidate.model_copy(update={"table_reach_fraction": 0.5}), robot, source, destination
+    )
+    for i, (before, after) in enumerate(zip(nominal, leaned, strict=True)):
+        np.testing.assert_array_equal(before.target.positions, after.target.positions)
+        np.testing.assert_array_equal(before.target.orientations[:2], after.target.orientations[:2])
+        r0 = Rotation.from_quat(before.target.orientations[2], scalar_first=True)
+        r1 = Rotation.from_quat(after.target.orientations[2], scalar_first=True)
+        pitch = np.arcsin(0.0125 / 0.248) if i >= 6 and x < -0.47 else 0
+        np.testing.assert_allclose((r0.inv() * r1).as_rotvec(), [0, pitch, 0], atol=1e-10)

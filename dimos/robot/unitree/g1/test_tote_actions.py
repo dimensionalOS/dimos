@@ -308,6 +308,13 @@ def test_measured_table_limits_destinations_and_uses_actual_height() -> None:
     actions.observe(scene(height=0.736).model_copy(update={"table_fixture": fixture}), 1, 100)
     ctx = actions.context(1, root, quat, None)
     assert ctx.resolve(Action(verb="pick", target="tote_sand"), ctx.revision)
+    extended = fixture.model_copy(update={"clear_depth_m": (-0.05, 0.01)})
+    second = ToteActions()
+    second.observe(scene(height=0.736).model_copy(update={"table_fixture": extended}), 1, 100)
+    patch = {o.target: o for o in second.context(1, root, quat, None).offers if o.region}
+    assert patch["table_l80_away50"].position == pytest.approx((-0.52, 0, 0.736))
+    assert "table_l80_near50" not in patch
+    assert "table_l90_away50" not in patch
     assert actions.fresh(1).observation.clearance == pytest.approx(0)
     assert not any(o.target in {"counter", "table_left"} for o in ctx.offers)
     goal = next(o for o in ctx.offers if o.target == "table_center")
@@ -336,8 +343,12 @@ def test_placement_samples_are_stable_across_observations_and_resolve_to_the_exa
     root, quat = np.array([0.0, 0.0, 0.77]), np.array([1.0, 0, 0, 0])
     ctx = actions.context(1.02, root, quat, None)
     marks = [o for o in ctx.offers if o.region == "pickup_table"]
-    assert len(marks) == 15
-    assert (marks[0].target, marks[-1].target) == ("table_left", "table_center")
+    assert len(marks) == 45
+    assert (marks[0].target, marks[14].target) == ("table_left", "table_center")
+    assert len({o.target for o in marks}) == len(marks)
+    for name, x in (("table_l90_away50", -0.52), ("table_l90_near50", -0.42)):
+        choice = ctx.resolve(Action(verb="place", target=name), ctx.revision)
+        assert choice.position == pytest.approx((x, -0.01, 0.72))
     assert marks[0].footprint and len(marks[0].footprint) == 4
     np.testing.assert_allclose(np.ptp(marks[0].footprint, axis=0), [0.30, 0.20])
     requested = Action(verb="place", target="table_l90")
@@ -649,6 +660,8 @@ def test_same_measured_grasp_at_far_spawn_pins_the_load_and_reverses_the_place_a
         actions.start(Action(verb="place", target="source"), run)
     goal = Action(verb="place", target="tote_sage/table_left")
     assert menu.resolve(goal, menu.revision).position == pytest.approx((-1.94, 0.225, 0.72))
+    deeper = Action(verb="place", target="tote_sage/table_left_away50")
+    assert menu.resolve(deeper, menu.revision).position == pytest.approx((-1.89, 0.225, 0.72))
     actions.start(goal, run)
     np.testing.assert_allclose(actions.destination, [-0.47, -0.065, 0.72])
 
@@ -665,3 +678,13 @@ def test_recovery_can_withdraw_from_the_forward_reach_at_the_far_edge() -> None:
     ctx.resolve(recover, ctx.revision)
     with pytest.raises(ValueError, match="stacked"):
         actions.context(1, np.array([0, -0.3, 0.77]), quat, None).resolve(recover, ctx.revision)
+
+
+def test_prior_candidate_cannot_be_retargeted_to_a_depth_row() -> None:
+    actions = ToteActions()
+    actions.candidate = actions.candidate.model_copy(update={"table_reach_fraction": None})
+    actions.observe(scene(), 1, 100)
+    ctx = actions.context(1, np.array([0.0, 0.0, 0.77]), np.array([1.0, 0.0, 0.0, 0.0]), None)
+    assert len([o for o in ctx.offers if o.region]) == 15
+    with pytest.raises(ValueError, match="unavailable"):
+        ctx.resolve(Action(verb="place", target="table_left_near50"), ctx.revision)

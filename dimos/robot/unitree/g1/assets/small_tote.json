@@ -1,6 +1,6 @@
 {
-  "name": "stance",
-  "hypothesis": "Place both ankles under a deeper reach to counter the observed short step. Lift the unloaded foot earlier and higher.",
+  "name": "tabletop",
+  "hypothesis": "Align the tote in free space before lowering. At greater depth share the remaining reach with the shoulders to reduce stance shifts.",
   "variant": "global_mocap",
   "grasp_x": 0.11631906550518706,
   "half_width": 0.0925,
@@ -30,6 +30,7 @@
   "feedback_stages": [
     "lower",
     "carry",
+    "preplace",
     "place"
   ],
   "correction_seconds": 1,
@@ -55,10 +56,12 @@
     "touchdown_relief": 0
   },
   "pickup_steps": {
-    "reach": 0.445,
+    "reach": 0.45,
     "stance_width": 0.24,
-    "heel_offset": 0,
+    "heel_offset": 0.016,
     "sway": 0.05,
     "height": 0.14
-  }
+  },
+  "table_alignment_height": 0.055,
+  "table_reach_fraction": 0.5
 }

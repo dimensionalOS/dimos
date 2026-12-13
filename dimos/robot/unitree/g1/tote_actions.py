@@ -33,6 +33,7 @@ from dimos.robot.unitree.g1.kitchen_workspace import (
     MAX_AGE,
     SAGE,
     SAND,
+    TABLE_DEPTH_M,
     Measurement,
     Station,
     TaskFrame,
@@ -52,17 +53,31 @@ def _point(vector: FloatArray) -> Position:
     return float(vector[0]), float(vector[1]), float(vector[2])
 
 
-# Only the clear outer strip on the sorting table has been checked for this
-# tote, wrist reach and posture. The long loaded walk still starts at centre.
+# Rows share one region and never change the meaning of an existing
+# routine. The first row contains the original lateral positions.
 TABLE_OFFSETS_MM = {
     "table_left": 145,
     **{f"table_l{mm}": mm for mm in range(130, 0, -10)},
     "table_center": 0,
 }
 TABLE_MARKS = {
-    key: TASK_OBJECT - np.array([0.0, mm * 0.001, 0.0]) for key, mm in TABLE_OFFSETS_MM.items()
+    key + suffix: TASK_OBJECT + np.array([x, -mm * 0.001, 0.0])
+    for suffix, x in (("", 0.0), ("_away50", -TABLE_DEPTH_M), ("_near50", TABLE_DEPTH_M))
+    for key, mm in TABLE_OFFSETS_MM.items()
 }
-TABLE_LABELS = {"table_left": "Place left", "table_center": "Place at centre"}
+
+
+def _table_label(key: str, goal: FloatArray) -> str:
+    if key == "table_left":
+        return "Place left"
+    if key == "table_center":
+        return "Place at centre"
+    left = 100 * (TASK_OBJECT[1] - goal[1])
+    offset = 100 * (goal[0] - TASK_OBJECT[0])
+    if not offset:
+        return f"Place · {left:g} cm left"
+    depth = f"{abs(offset):g} cm " + ("closer" if offset > 0 else "away")
+    return f"{left:g} cm left · {depth}" if left else f"Place · {depth}"
 
 
 def _footprint(quat: FloatArray) -> tuple[tuple[float, float], ...]:
@@ -205,11 +220,11 @@ class ToteActions:
             raise ValueError("Tote measurements have expired")
         return self.latest
 
-    @staticmethod
-    def _table_reason(evidence: Measurement) -> str | None:
+    def _table_reason(self, evidence: Measurement) -> str | None:
         obs = evidence.observation
         assert obs.object_orientation is not None
         x, y, z = obs.object_position
+        depth = TABLE_DEPTH_M if self.candidate.table_reach_fraction is not None else 0.0
         if layout := evidence.table_fixture:
             if (
                 abs(layout.table_m[2] - TASK_OBJECT[2]) > 0.03
@@ -217,10 +232,15 @@ class ToteActions:
             ):
                 return "This grasp needs the reviewed table height and edge distance"
             low, high = layout.clear_interval_m
-            if not low - 0.03 <= y - TASK_OBJECT[1] <= high + 0.03:
-                return "Tote outside the reviewed strip"
+            back, front = layout.clear_depth_m or (0.0, 0.0)
+            if (
+                not low - 0.03 <= y - TASK_OBJECT[1] <= high + 0.03
+                or not back - 0.03 <= x - TASK_OBJECT[0] <= front + 0.03
+            ):
+                return "Tote outside the reviewed strip or patch"
         if (
-            max(abs(x - TASK_OBJECT[0]), abs(z - TASK_OBJECT[2])) > 0.03
+            abs(x - TASK_OBJECT[0]) > depth + 0.03
+            or abs(z - TASK_OBJECT[2]) > 0.03
             or not TABLE_MARKS["table_left"][1] - 0.03 <= y <= TASK_OBJECT[1] + 0.03
             or Rotation.from_quat(obs.object_orientation, scalar_first=True).magnitude() > 0.10
         ):
@@ -231,15 +251,16 @@ class ToteActions:
         return evidence.blocked(position, position)
 
     def _marks(self) -> dict[str, FloatArray]:
-        if not self.latest or not self.latest.table_fixture:
-            return TABLE_MARKS
-        layout = self.latest.table_fixture
-        low, high = layout.clear_interval_m
-        return {
-            key: np.array([goal[0], goal[1], layout.table_m[2]])
-            for key, goal in TABLE_MARKS.items()
-            if low - 1e-8 <= goal[1] - TASK_OBJECT[1] <= high + 1e-8
-        }
+        layout = self.latest.table_fixture if self.latest else None
+        marks = {}
+        for key, goal in TABLE_MARKS.items():
+            if goal[0] != TASK_OBJECT[0] and self.candidate.table_reach_fraction is None:
+                continue
+            if layout is None:
+                marks[key] = goal
+            elif layout.contains(float(goal[0]), float(goal[1])):
+                marks[key] = np.array([goal[0], goal[1], layout.table_m[2]])
+        return marks
 
     def context(
         self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
@@ -341,7 +362,7 @@ class ToteActions:
             else position
         )
         carry_reason = None
-        if abs(source[1] - TASK_OBJECT[1]) > 0.035:
+        if np.max(np.abs(source[:2] - TASK_OBJECT[:2])) > 0.035:
             carry_reason = "Return the tote to table centre before the long carry"
         footprint = None
         if obj:
@@ -355,7 +376,7 @@ class ToteActions:
             offer(
                 "place",
                 key,
-                TABLE_LABELS.get(key, f"Place · {TABLE_OFFSETS_MM[key] // 10} cm left"),
+                _table_label(key, goal),
                 "Pickup table",
                 goal,
                 ("lifted",),
