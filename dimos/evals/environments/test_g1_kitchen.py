@@ -157,10 +157,9 @@ def test_held_object_cannot_be_substituted_for_release(deliveries: list[KitchenS
     assert _delivery_checks(deliveries) == ["Unverified release or withdrawal of tin_2"]
 
 
-def test_stationary_body_does_not_win_on_jerk_and_slip() -> None:
-    config = KitchenConfig(scenario="reverse")
+def _stationary(config: KitchenConfig) -> list[KitchenSample]:
     still = GaitSample(0, False, (155.0, 155.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0))
-    frames = [
+    return [
         KitchenSample(
             t / HZ,
             (0.0, 0.0, 0.77),
@@ -173,6 +172,11 @@ def test_stationary_body_does_not_win_on_jerk_and_slip() -> None:
         )
         for t in range(SETTLE + config.ticks + RELEASE)
     ]
+
+
+def test_stationary_body_does_not_win_on_jerk_and_slip() -> None:
+    config = KitchenConfig(scenario="reverse")
+    frames = _stationary(config)
     grade = kitchen_metrics(config, frames)
     assert grade["slip_m"] == 0 and grade["clear_steps"] == 0
     assert grade["issues"] == [
@@ -203,3 +207,24 @@ def test_handheld_schedule_holds_between_samples_and_sends_one_release(scenario:
 def test_autonomous_walk_does_not_inject_a_stick() -> None:
     with pytest.raises(ValueError, match="crossing"):
         KitchenConfig(scenario="clear_table").stick_sample(0)
+
+
+def test_return_to_table_releases_then_reverses_and_requires_both_legs() -> None:
+    config = KitchenConfig(scenario="return")
+    schedule = [config.stick_sample(t) for t in range(config.ticks + RELEASE)]
+    assert schedule[0] == (-0.2, 0.0, 0.0)
+    assert schedule[4 * HZ] == (0.0, 0.0, 0.0)
+    assert not any(schedule[4 * HZ + 1 : 4 * HZ + 10])
+    assert schedule[4 * HZ + 10] == (0.2, 0.0, 0.0)
+    assert schedule[config.ticks :] == [(0, 0, 0)] + [None] * (RELEASE - 1)
+
+    frames = _stationary(config)
+    grade = kitchen_metrics(config, frames)
+    assert "Missing return trip or heading" in grade["issues"]
+    for i, sample in enumerate(frames[SETTLE:]):
+        x = -0.2 * min(i / HZ, 4.0) + 0.2 * np.clip(i / HZ - 4.2, 0.0, 3.8)
+        frames[i + SETTLE] = replace(sample, pelvis=(x, 0.0, 0.77))
+    grade = kitchen_metrics(config, frames)
+    assert grade["away_m"] == pytest.approx(0.8)
+    assert grade["return_m"] == pytest.approx(0.76)
+    assert grade["issues"] == ["Incomplete or low-clearance steps"]

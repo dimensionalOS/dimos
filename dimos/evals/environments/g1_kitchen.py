@@ -67,27 +67,42 @@ class KitchenSample:
 
 
 class KitchenConfig(EnvironmentConfig):
-    scenario: Literal["reverse", "pivot", "weave", "clear_table"]
+    scenario: Literal["reverse", "pivot", "weave", "return", "clear_table"]
     delay_steps: int = Field(default=0, ge=0, lt=SOLVES)
     output_root: Path = STATE_DIR / "evals" / "kitchen-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
 
     @property
     def ticks(self) -> int:
-        return HZ * {"reverse": 4, "pivot": 12, "weave": 5, "clear_table": 245}[self.scenario]
+        return (
+            HZ
+            * {"reverse": 4, "pivot": 12, "weave": 5, "return": 8, "clear_table": 245}[
+                self.scenario
+            ]
+        )
 
     def stick_sample(self, tick: int) -> tuple[float, float, float] | None:
-        """Hold the last Twist between Desktop's 66 ms samples, then release once."""
+        """Hold the last Twist between Desktop's 66 ms samples. Send releases immediately."""
         if self.scenario == "clear_table":
             raise ValueError("The autonomous crossing owns its velocity")
+        if tick > self.ticks:
+            return None
         if tick == self.ticks:
             return 0.0, 0.0, 0.0
+        returning = self.scenario == "return" and tick >= 4 * HZ
+        if returning:
+            # Release S, wait 200 ms, then start a fresh sequence with W.
+            if tick == 4 * HZ:
+                return 0.0, 0.0, 0.0
+            tick -= 4 * HZ + HZ // 5
+            if tick < 0:
+                return None
         # Apply each input on the first controller tick after capture.
         frame = tick * 1000 // (66 * HZ)
-        if tick > self.ticks or frame == (tick - 1) * 1000 // (66 * HZ):
+        if frame == (tick - 1) * 1000 // (66 * HZ):
             return None
-        if self.scenario == "reverse":
-            return -0.2, 0.0, 0.0
+        if self.scenario in ("reverse", "return"):
+            return (0.2 if returning else -0.2), 0.0, 0.0
         if self.scenario == "pivot":
             return 0.0, 0.0, 0.25
         phase = frame * 0.066 * HZ / self.ticks
@@ -330,6 +345,13 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         checks.append("Missing drive or release interval")
     if config.scenario == "reverse" and (not -0.96 <= progress <= -0.60 or abs(turn) > 0.2):
         checks.append("Reverse travel or final heading out of bounds")
+    if config.scenario == "return" and len(motion) == config.ticks + RELEASE:
+        heading = np.array([np.cos(yaw[0]), np.sin(yaw[0])])
+        away = float((xy[0] - xy[4 * HZ]) @ heading)
+        back = progress + away
+        metrics.update(away_m=away, return_m=back)
+        if not (0.60 <= away <= 0.96 and 0.56 <= back <= 0.91 and abs(turn) <= 0.2):
+            checks.append("Missing return trip or heading")
     if config.scenario == "weave":
         excursion = float(np.ptp(yaw))
         metrics["heading_range_rad"] = excursion
