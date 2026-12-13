@@ -14,9 +14,13 @@
 
 """The operator gripper topic has exactly one actuator command path per policy."""
 
+import gc
+from pathlib import Path
+
 import pytest
 
 from dimos.agents.skills.contextual import ContextualSkills
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
     G1SonicRecorder,
@@ -143,3 +147,22 @@ def test_recorder_can_select_privileged_evidence_and_raw_lidar_independently(
         assert "imu" in ports and "joint_state" in ports
     finally:
         recorder.stop()
+
+
+def test_recording_worker_restores_gc_on_stop(tmp_path: Path) -> None:
+    thresholds = gc.get_threshold()
+    recorder = G1SonicRecorder(db_path=tmp_path / "session.db", record_tf=False)
+    assert recorder.dedicated_worker
+    ports = recorder._data_ports()
+    for name in ports:
+        recorder.set_transport(name, LocalTransport())
+    try:
+        gc.set_threshold(700)
+        try:
+            recorder.start()
+            assert gc.get_threshold() == (7000, *thresholds[1:])
+        finally:
+            recorder.stop()
+        assert gc.get_threshold() == (700, *thresholds[1:])
+    finally:
+        gc.set_threshold(*thresholds)

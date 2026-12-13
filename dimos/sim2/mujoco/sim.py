@@ -17,7 +17,6 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-import gc
 from threading import Event, Lock, Thread
 from typing import Any, ClassVar
 
@@ -29,6 +28,7 @@ from dimos.core.module import ModuleConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.sim import Action, JointCommand, SimulatedRobot, SimWorld, merged
+from dimos.utils.generic import high_rate_worker_gc
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -75,14 +75,7 @@ class MujocoSim(SimWorld):
         await asyncio.to_thread(self._built.wait)
         backend, publisher = self._backend, self._publisher
         assert isinstance(backend, MujocoBackend) and publisher is not None
-        # A burst of short-lived world messages can exceed CPython's 700
-        # object nursery every few frames. The resulting full collections
-        # stalled even the physics clock. This worker runs only MujocoSim.
-        # Leave collection enabled and preserve custom interpreter settings.
-        threshold = gc.get_threshold()[0]
-        if threshold == 700:
-            gc.set_threshold(7000)
-        try:
+        with high_rate_worker_gc():
             publisher.offer(self._first_frame)
             backend.restart_clock()
             # Held still until every held robot is commanded, with the clock running so the readings its policy waits on stay fresh.
@@ -94,9 +87,6 @@ class MujocoSim(SimWorld):
                 _when, frame = backend.step(hold=held)
                 publisher.offer(frame)
                 await asyncio.sleep(backend.timestep)
-        finally:
-            if threshold == 700:
-                gc.set_threshold(threshold)
 
     def _applied(self, actions: list[Action]) -> None:
         if not self._all_commanded.is_set():

@@ -24,6 +24,7 @@ All headsets use the same WebXR input. Body tracking is requested as an
 optional capability, and A+X selects it when a complete body window exists.
 """
 
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 import platform
@@ -90,6 +91,7 @@ from dimos.simulation.scenes.office_555.room import Office555
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
+from dimos.utils.generic import high_rate_worker_gc
 
 
 class G1SonicRecorderConfig(RecorderConfig):
@@ -141,6 +143,12 @@ class G1SonicRecorder(Recorder):
     status: In[String]
     object_contacts: In[KitchenFrame]
     action_menu: In[String]
+
+    async def main(self) -> AsyncIterator[None]:
+        # A full collection in this dedicated recorder can hide several
+        # successive commands even while the control process stays healthy.
+        with high_rate_worker_gc():
+            yield
 
     def _data_ports(self) -> dict[str, In[Any]]:
         ports = super()._data_ports()

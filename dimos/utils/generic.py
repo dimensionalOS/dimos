@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+import gc
 import hashlib
 from ipaddress import ip_address
 import json
@@ -24,6 +26,28 @@ from typing import Any, Generic, TypeVar, overload
 import uuid
 
 import psutil
+
+
+@contextmanager
+def high_rate_worker_gc() -> Iterator[None]:
+    """Give transient message bursts more room in a dedicated Python worker.
+
+    This affects the whole interpreter. Use only in an isolated process.
+    With the CPython 700 allocation default, full collections interrupted
+    500 Hz simulation and high-rate recording for tens of milliseconds.
+    A tenfold young-generation budget keeps collection enabled and avoids
+    changing custom thresholds or how often older generations are visited
+    relative to the young generation.
+    """
+    threshold = gc.get_threshold()[0]
+    if threshold != 700:
+        yield
+        return
+    gc.set_threshold(7000)
+    try:
+        yield
+    finally:
+        gc.set_threshold(threshold)
 
 
 def get_local_ips(*, family: socket.AddressFamily = socket.AF_INET) -> list[tuple[str, str]]:
