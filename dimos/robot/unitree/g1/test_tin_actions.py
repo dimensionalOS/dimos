@@ -345,3 +345,40 @@ def test_one_snapshot_per_solve_preserves_both_tins_and_source_time() -> None:
     for other in (tin_sample(RIGHT, 1.22), b.model_copy(update={"frame_id": "another"})):
         with pytest.raises(ValueError, match="one solve"):
             KitchenFrame(objects=(a, other))
+
+
+@pytest.mark.parametrize("final_depth,expected", [(0.7508, "succeeded"), (0.7541, "failed")])
+def test_wait_out_the_final_step_before_testing_tin_reach(
+    final_depth: float, expected: str
+) -> None:
+    # Desktop trace 3c6f reached 0.7551 m before settling near 0.751 m.
+    area = ready()
+    request = Action(verb="approach", target="tins")
+    start = _neutral()
+    start.positions[:] = AWAY.root
+    start.orientations[:] = QUAT
+    program = area.prepare(request, start, _neutral(), 0.50, 0.25, 1.0)
+    run = ProgramExecution(program, "map", 0.50, area.digest)
+    area.start(request, run)
+    assert len(program.stages) == 1
+    assert run.advance(0.50, start)
+    end = program.reference_end
+    here = _neutral()
+    here.positions[4:6] = program.stages[-1].target.positions[:2]
+    here.positions[0] = EDGE.root
+    here.orientations[0] = QUAT
+    t = 0.50
+    while t < end + 1:
+        t += 0.02
+        here.positions[0, 1] = 0.7551 if t < end + 0.55 else final_depth
+        for tin in (LEFT, RIGHT):
+            area.observe(tin_sample(tin, 100 + t), t, 100 + t)
+        area.fresh(t)
+        run.advance(t, here)
+        area.refresh(here)
+        if t < end + 0.55:
+            assert run.running
+    assert area.current is not None
+    assert area.current.state == expected
+    if expected == "failed":
+        assert "1.1 mm too far" in area.current.detail

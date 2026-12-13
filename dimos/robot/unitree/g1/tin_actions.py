@@ -240,8 +240,15 @@ def _resting(m: Measurement) -> bool:
 
 def _alignment(root: FloatArray, quat: FloatArray) -> str | None:
     _, angle = EDGE.errors(root, quat)
-    if abs(root[0] - EDGE.root[0]) > 0.037 or not 0.698 <= root[1] <= 0.753 or angle > 0.083:
-        return "Line up at the tins first"
+    offset = abs(root[0] - EDGE.root[0])
+    if angle > 0.083:
+        return f"Line up at the tins first. Heading error {np.degrees(angle):.1f}°"
+    if offset > 0.037:
+        return f"Line up at the tins first. Sideways offset {offset * 100:.1f} cm"
+    if not 0.698 <= root[1] <= 0.753:
+        depth = float(root[1] - np.clip(root[1], 0.698, 0.753))
+        direction = "far from" if depth > 0 else "close to"
+        return f"Line up at the tins first. {abs(depth) * 1000:.1f} mm too {direction} the edge"
     return None
 
 
@@ -485,7 +492,10 @@ class TinActions:
         if action.verb == "recover":
             # Stay narrow until both hands are clear of the gap.
             stages = (*(replace(s, opening=0.0) for s in stages[:-1]), stages[-1])
-        return PoseProgram(stages, settle_seconds=0.38)
+        # At the end of the walk the pelvis can still oscillate 5 mm
+        # through the entry limit for half a second. Hold the final pose
+        # through that transient, then check the original entry band.
+        return PoseProgram(stages, settle_seconds=0.85 if action.verb == "approach" else 0.38)
 
     def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
         self.initial = self.latest.copy()
