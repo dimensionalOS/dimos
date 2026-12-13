@@ -657,6 +657,9 @@ class TinTransfer(PoseProgram):
                 self._bias += Rotation.from_euler("z", self.grasp.station.heading).apply(correction)
             return None
         x, y, z = pad - self.pickup
+        # The right palm can touch the near rim during descent even
+        # before the pad crosses the far side of the entry band.
+        far_edge = -0.018 if hand == RIGHT.hand else -0.028
         # After a previous pickup the feet can finish closer to the table.
         # The left pad then lands short and to the right of the rim. Trim
         # the approach before entry, bounded by the open finger margin.
@@ -672,11 +675,10 @@ class TinTransfer(PoseProgram):
         elif hand == LEFT.hand and -0.029 <= x < -0.010 and 0.010 < y <= 0.028:
             self._bias[:2] = (min(0.012, 0.32 * (0.007 - x)), max(-0.012, -0.75 * (y - 0.009)))
         elif (
-            hand == LEFT.hand
-            and not self._adjusted_reach
-            and (abs(x) > 0.018 or y > 0.028)
+            not self._adjusted_reach
+            and (abs(x) > 0.018 or not far_edge <= y <= 0.028)
             and abs(x) <= 0.036
-            and -0.022 <= y <= 0.035
+            and abs(y) <= 0.035
             and 0.110 <= z <= 0.155
             and reading.robot_force is not None
             and 0 <= reading.robot_force < 0.15
@@ -687,8 +689,13 @@ class TinTransfer(PoseProgram):
             # A return from walking can miss on either side. Move only
             # above a stationary tin, then remeasure against the original
             # entry band before descending with the same planted feet.
-            trim = np.array([-x, 0.008 - y])
-            trim *= min(0.75, 0.022 / np.linalg.norm(trim))
+            nominal_xy = (0.008, -0.008) if hand == RIGHT.hand else (0.0, 0.008)
+            trim = np.subtract(nominal_xy, (x, y))
+            trim *= min(1.0 if hand == RIGHT.hand else 0.75, 0.022 / np.linalg.norm(trim))
+            if hand == RIGHT.hand:
+                # The planted stance persists through the descent. Keep
+                # its measured correction and still verify the pinch.
+                self._bias[:2] = trim
             target = self.stages[self.index].target
             pos = target.positions.copy()
             pos[hand, :2] += trim
@@ -705,7 +712,7 @@ class TinTransfer(PoseProgram):
             raise ValueError(
                 f"Wrist outside the entry band by the rim ({x * 1000:.0f} mm sideways)"
             )
-        if abs(y) > 0.028 or not 0.098 <= z <= 0.16:
+        if not far_edge <= y <= 0.028 or not 0.098 <= z <= 0.16:
             raise ValueError(
                 f"Wrist outside the entry band by the rim ({y * 1000:.0f} mm depth, {z * 1000:.0f} mm high)"
             )

@@ -821,7 +821,20 @@ def test_finish_the_step_above_the_rim_or_stop(event: str) -> None:
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
 @pytest.mark.parametrize(
     "event",
-    ["side", "outside", "inside", "short", "miss", "contact", "missing", "loose", "moved", "low"],
+    [
+        "side",
+        "outside",
+        "inside",
+        "short",
+        "deep",
+        "far",
+        "miss",
+        "contact",
+        "missing",
+        "loose",
+        "moved",
+        "low",
+    ],
 )
 def test_second_pick_rechecks_the_rim_from_planted_feet(tin: Tin, event: str) -> None:
     area = ready()
@@ -846,12 +859,15 @@ def test_second_pick_rechecks_the_rim_from_planted_feet(tin: Tin, event: str) ->
     # On opposite approaches in a896 the open left wrist missed the
     # centre by +19 and -30 mm. Both stops preceded finger contact.
     error = {
+        # In d9ef the right pad overshot in depth by 31 and 29 mm.
+        "deep": (0.007, -0.031, 0.112),
+        "far": (0.007, -0.040, 0.112),
         "short": (0.0, 0.029, 0.133),
         "outside": (0.019, -0.009, 0.138),
         "inside": (-0.030, -0.012, 0.119),
     }.get(event, (-0.034, 0.012, 0.101 if event == "low" else 0.130))
     wrists.positions[hand] = centred + error
-    if tin == RIGHT or event not in ("side", "outside", "inside", "short", "miss"):
+    if event not in ("side", "outside", "inside", "short", "deep", "miss"):
         with pytest.raises(ValueError, match="entry band"):
             program.step(0.5, wrists, settled=True, observation=reading)
         assert program.phase == "reach" and program.openings == (1, 1)
@@ -862,6 +878,7 @@ def test_second_pick_rechecks_the_rim_from_planted_feet(tin: Tin, event: str) ->
     delta = update.target.positions - before
     assert 0 < np.linalg.norm(delta) <= 0.022001
     assert delta[hand, :2] @ error[:2] < 0
+    correction = delta[hand, :2].copy()
     delta[hand, :2] = 0
     np.testing.assert_array_equal(delta, 0)
     np.testing.assert_array_equal(target.positions, before)
@@ -875,6 +892,11 @@ def test_second_pick_rechecks_the_rim_from_planted_feet(tin: Tin, event: str) ->
     wrists.positions[hand] = centred + np.array([0.006, 0.010, 0.123])
     lower = program.step(now, wrists, settled=True, observation=reading)
     assert lower and program.phase == "lower" and lower.walk is update.walk
+    if hand == RIGHT.hand:
+        base = program.stages[program.index].target
+        np.testing.assert_allclose(
+            lower.target.positions[hand, :2] - base.positions[hand, :2], correction
+        )
 
 
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
