@@ -537,11 +537,23 @@ impl DimSlam {
         if self.unplaced_body.is_some() {
             self.place_body();
         }
-        match lock(&self.slam).as_mut() {
-            Some(slam) => slam.handle_cloud(&scan, &tf_lookup(&self.tf)),
+        let early = match lock(&self.slam).as_mut() {
+            Some(slam) => {
+                slam.push_cloud(&scan, &tf_lookup(&self.tf));
+                // timed tf already covers the sweep's end, so its deskewed cloud goes before the filter matches it
+                (self.config.publish_freq_sec > 0.0).then(|| slam.take_deskewed())
+            }
             None => return,
+        };
+        let mut took = start.elapsed().as_secs_f64();
+        if let Some(clouds) = early {
+            self.publish_deskewed(clouds).await;
         }
-        let took = start.elapsed().as_secs_f64();
+        let fusing = std::time::Instant::now();
+        if let Some(slam) = lock(&self.slam).as_mut() {
+            slam.fuse();
+        }
+        took += fusing.elapsed().as_secs_f64();
         let stats = &mut self.stats;
         stats.scans += 1;
         stats.scan_s += took;
@@ -640,6 +652,11 @@ impl DimSlam {
             }
             publish_pose(&self.odometry, &self.tf, self.config.publish_tf, &estimate).await;
         }
+        self.publish_deskewed(deskewed_clouds).await;
+    }
+
+    /// Publishes deskewed clouds, unless the body they should be cut by is not placed yet.
+    async fn publish_deskewed(&mut self, deskewed_clouds: Vec<dim_slam::DeskewedCloud>) {
         let masking = self.config.body_mask.enabled;
         for deskewed in deskewed_clouds {
             if masking && !self.body_placed {
