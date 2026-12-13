@@ -27,6 +27,7 @@ from numpy.typing import NDArray
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import limits as command_limits
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
+from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
@@ -35,6 +36,7 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.names import resolve
+from dimos.sim2.mujoco.sim import MujocoSim
 from dimos.sim2.sim import JointCommand, SimulatedRobotSpec, compose_usds, meeting
 from dimos.simulation.scenes.kitchen_living.room import (
     ORIGINAL_TOTE_SCALE,
@@ -256,13 +258,16 @@ class G1Plant:
     body_ids: tuple[int, ...]
     scene_sha256: str
     velocity_bounds: NDArray[np.float64]
+    body: G1BodySim
+    scene: KitchenLiving
+    control: BlueprintAtom
 
 
 def apartment_plant(
     resources: ExitStack,
     *,
     contact_rate_hz: float = 0.0,
-    policy: Literal["holosoma_local", "humanoid_gpt"] = "holosoma_local",
+    policy: Literal["holosoma_local", "holosoma_global_mocap", "humanoid_gpt"] = "holosoma_local",
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE,
     table_fixture: Path | None = None,
 ) -> G1Plant:
@@ -272,9 +277,10 @@ def apartment_plant(
     partial construction. This is physics-only; it does not render cameras or
     provide operator, transport, or real-time acceptance.
     """
-    blueprint = unitree_g1_sonic_wbc.solidify(
-        choices={"backend": "mujoco", "policy": policy, "scene": "kitchen_living"}
-    )
+    choices = {"backend": "mujoco", "policy": policy, "scene": "kitchen_living"}
+    if policy == "holosoma_global_mocap":
+        choices["localization"] = "truth"
+    blueprint = unitree_g1_sonic_wbc.solidify(choices=choices)
     parts = []
     for atom in blueprint.blueprints:
         if issubclass(atom.module, HardwareModule):
@@ -285,12 +291,20 @@ def apartment_plant(
                 overrides["tote_scale"] = tote_scale
                 if table_fixture is not None:
                     overrides.update(main_spawn="tote_approach", table_fixture=table_fixture)
+                elif policy == "holosoma_global_mocap":
+                    overrides["main_spawn"] = "tin_approach"
             part = atom.module(**{**atom.kwargs, **overrides})
             resources.callback(part.stop)
             parts.append(part)
     world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
     simulated = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
-    backend = MujocoBackend(world, simulated)
+    simulation = next(atom for atom in blueprint.blueprints if issubclass(atom.module, MujocoSim))
+    rates = simulation.kwargs.get("object_contact_rates")
+    backend = (
+        MujocoBackend(world, simulated, object_contact_rates=rates)
+        if rates
+        else MujocoBackend(world, simulated)
+    )
     resources.callback(backend.close)
     model = backend.model
     body_names = [model.body(i).name for i in range(model.nbody)]
@@ -314,4 +328,7 @@ def apartment_plant(
         body_ids,
         hashlib.sha256(world.usd.encode()).hexdigest(),
         velocity_bounds,
+        body=next(part for part in parts if isinstance(part, G1BodySim)),
+        scene=next(part for part in parts if isinstance(part, KitchenLiving)),
+        control=coordinator,
     )

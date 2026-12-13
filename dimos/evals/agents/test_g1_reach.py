@@ -65,6 +65,9 @@ def reach_motor_boundary(tmp_path, mocker, request):
         bodies,
         "test",
         np.tile([-30.0, 30.0], (29, 1)),
+        body=mocker.Mock(),
+        scene=mocker.Mock(),
+        control=mocker.Mock(),
     )
     checkpoint = tmp_path / "policy.onnx"
     checkpoint.write_bytes(b"not a neural model; inference boundary is mocked")

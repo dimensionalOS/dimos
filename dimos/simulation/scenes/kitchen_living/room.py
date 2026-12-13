@@ -418,14 +418,18 @@ class KitchenLiving(SimScene):
     async def main(self) -> AsyncIterator[None]:
         async for _ in super().main():
             if self.object_contacts.transport is not None:
-                self._radii, self._sizes = body_bounds(self.config.usd)
-                sx, sy, sz = self.config.tote_scale
-                for name in ("tote_sand", "tote_sage"):
-                    if name in self._radii:
-                        self._sizes[name] = (0.4 * sx, 0.3 * sy, 0.2 * sz)
-                _ = self._main_pose
-                self._world.on_frame(self._publish_objects)
+                self.observe_contacts(self._world)
             yield
+
+    def observe_contacts(self, world: WorldMirror) -> None:
+        """Publish synchronised contacts for this scene from a live or stepped world."""
+        self._radii, self._sizes = body_bounds(self.config.usd)
+        sx, sy, sz = self.config.tote_scale
+        for name in ("tote_sand", "tote_sage"):
+            if name in self._radii:
+                self._sizes[name] = (0.4 * sx, 0.3 * sy, 0.2 * sz)
+        _ = self._main_pose
+        world.on_frame(self._publish_objects)
 
     def _publish_objects(self, world: WorldMirror) -> None:
         # Only explicitly requested object measurements have this metadata.

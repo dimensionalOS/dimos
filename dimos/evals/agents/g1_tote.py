@@ -39,7 +39,7 @@ from dimos.control.holosoma.policy import JOINT_NAMES, KeypointPoses
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.g1_tracker import read_state
-from dimos.evals.agents.lib.g1_coordinator import SteppedG1
+from dimos.evals.agents.lib.g1_coordinator import SteppedG1, body_command
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_tote import (
@@ -80,7 +80,6 @@ from dimos.robot.unitree.g1.tote_program import (
     tote_stages,
 )
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
-from dimos.sim2.sim import JointCommand
 
 
 class ToteReferenceSegment(BaseModel):
@@ -662,17 +661,7 @@ class ToteSubject(EvalSubject):
             offset = len(substeps)
             backend.advance(
                 SOLVES_PER_TICK,
-                [
-                    JointCommand(
-                        "main",
-                        JOINT_NAMES,
-                        position=tuple(command.q),
-                        velocity=tuple(command.dq),
-                        effort=tuple(command.tau),
-                        kp=tuple(command.kp),
-                        kd=tuple(command.kd),
-                    )
-                ],
+                [body_command(command)],
                 on_substep=observe_solve if observe else None,
             )
             if substep_trace is not None and observe:

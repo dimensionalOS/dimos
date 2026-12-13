@@ -28,6 +28,7 @@ from dimos_lcm.world_msgs import WorldObservations
 import numpy as np
 
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.holosoma.policy import JOINT_NAMES
 from dimos.control.tick_loop import TickLoop
 from dimos.evals.agents.g1_tracker import State
 from dimos.hardware.end_effectors.unitree.dex1.model import FINGER_NAMES
@@ -41,7 +42,20 @@ from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import read_actions
+from dimos.sim2.sim import JointCommand, read_actions
+
+
+def body_command(command: MotorCommandArray) -> JointCommand:
+    """Apply the full policy PD command on the next physics interval."""
+    return JointCommand(
+        "main",
+        JOINT_NAMES,
+        position=tuple(command.q),
+        velocity=tuple(command.dq),
+        effort=tuple(command.tau),
+        kp=tuple(command.kp),
+        kd=tuple(command.kd),
+    )
 
 
 def _read_hand(hand: Dex1Sim, _: Any) -> None:
@@ -141,6 +155,7 @@ class SteppedG1:
         self.coordinator.g1_imu.transport.publish(
             Imu(
                 ts=stamp,
+                frame_id=odom.child_frame_id,
                 orientation=Quaternion(*state.quat[[1, 2, 3, 0]]),
                 angular_velocity=Vector3(*state.gyro),
             )
@@ -162,7 +177,10 @@ class SteppedG1:
             raise ValueError("Multiple body commands on a single coordinator tick")
         return self._commands[0] if self._commands else None
 
-    def write_hands(self) -> dict[str, float]:
+    def write_hands(self, *, required: bool = True) -> dict[str, float]:
+        """An idle driver can be silent. Partial or duplicate writes always fail."""
+        if not required and not any(self._hand_commands.values()):
+            return {}
         targets = finger_targets(self._hand_commands)
         for hand in self._hands:
             key = f"{hand.config.source}/finger_1/position"
