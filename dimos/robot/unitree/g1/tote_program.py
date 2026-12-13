@@ -398,22 +398,31 @@ def table_stages(
     if np.linalg.norm(offset[:2]) > 0.19 or abs(offset[2]) > 0.015:
         raise ValueError("Placement falls outside the pickup table strip")
     lift = base[5].target
-    # Pitch the G1 toward longer reaches. Half the displacement is already
-    # allocated to the torso translation. The shoulder sits 248 mm above the
-    # tracked torso on this model. Preserve the world goals for both wrists.
+    # The torso translates halfway to the new spot. For a deeper reach
+    # lean the shoulders (248 mm above the tracked torso) and share the
+    # remaining bearing with the arms. Preserve both world wrist goals.
+    torso_position = lift.positions[2] + 0.5 * offset
     orientations = lift.orientations.copy()
     if candidate.table_reach_fraction and offset[0] < 0:
         shoulder_travel = -0.5 * float(offset[0]) * candidate.table_reach_fraction
         pitch = np.arcsin(min(shoulder_travel / 0.248, np.sin(0.20)))
         torso = Rotation.from_quat(orientations[2], scalar_first=True)
-        orientations[2] = (torso * Rotation.from_euler("y", pitch)).as_quat(scalar_first=True)
+        # Fade out the turn with the lean at the edge of a lateral move.
+        # Outside the forward half-plane there is no useful heading target.
+        delta = torso.inv().apply(destination - torso_position)
+        yaw = 0.0
+        if delta[0] > 0:
+            yaw = float(np.clip(0.5 * np.arctan2(delta[1], delta[0]), -pitch, pitch))
+        orientations[2] = (torso * Rotation.from_euler("ZY", [yaw, pitch])).as_quat(
+            scalar_first=True
+        )
     hover_height = 0.085
     result = list(base[:6])
     for stage in base[6:]:
         adjusted = stage.target.orientations.copy()
         adjusted[2] = orientations[2]
         pos = stage.target.positions.copy()
-        pos[2] = lift.positions[2] + 0.5 * offset
+        pos[2] = torso_position
         goal = None
         if stage.name in ("carry", "place"):
             target = source.positions.copy() + offset

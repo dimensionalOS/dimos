@@ -27,6 +27,7 @@ from dimos.robot.unitree.g1.tote_program import (
     table_stages,
     tote_stages,
 )
+from dimos.robot.unitree.g1.tote_walk import PickupSteps
 
 
 def test_loaded_placement_preserves_both_grasps_until_release() -> None:
@@ -285,3 +286,32 @@ def test_local_depth_prior_never_shifts_wrist_targets_or_orientation(x: float) -
         r1 = Rotation.from_quat(after.target.orientations[2], scalar_first=True)
         pitch = np.arcsin(0.0125 / 0.248) if i >= 6 and x < -0.47 else 0
         np.testing.assert_allclose((r0.inv() * r1).as_rotvec(), [0, pitch, 0], atol=1e-10)
+
+
+@pytest.mark.parametrize("lateral", [-0.145, 0.0, 0.145])
+@pytest.mark.parametrize("forward", [0.05, 0.001, 0, -0.05])
+def test_deeper_spot_turns_torso_towards_load_only_after_pickup(
+    lateral: float, forward: float
+) -> None:
+    robot = KeypointPoses(np.zeros((6, 3)), np.tile([1.0, 0, 0, 0], (6, 1)))
+    source = KeypointPoses(np.array([[-0.47, 0.08, 0.729]]), np.array([[1.0, 0, 0, 0]]))
+    steps = PickupSteps(reach=0.445, heel_offset=0)
+    candidate = ToteCandidate(feedback=ToteFeedback(), pickup_steps=steps, table_reach_fraction=1.0)
+    destination = source.positions[0] + np.array([-forward, lateral, 0])
+    neutral = candidate.model_copy(update={"table_reach_fraction": 0.0})
+    flat = table_stages(neutral, robot, source, destination)
+    turning = table_stages(candidate, robot, source, destination)
+    for i, (before, after) in enumerate(zip(flat, turning, strict=True)):
+        np.testing.assert_array_equal(before.target.positions, after.target.positions)
+        np.testing.assert_array_equal(before.target.orientations[:2], after.target.orientations[:2])
+        if i < 6 or forward <= 0 or np.hypot(forward, lateral) <= 0.035:
+            np.testing.assert_array_equal(before.target.orientations, after.target.orientations)
+            continue
+        base = Rotation.from_quat(before.target.orientations[2], scalar_first=True)
+        leaned = Rotation.from_quat(after.target.orientations[2], scalar_first=True)
+        yaw, pitch, roll = (base.inv() * leaned).as_euler("ZYX")
+        assert np.isclose(roll, 0)
+        assert np.isclose(pitch, np.arcsin(0.5 * forward / 0.248))
+        assert abs(yaw) <= pitch + 1e-10
+        bearing = np.arctan2(-0.5 * lateral, steps.reach + 0.5 * forward)
+        assert np.isclose(yaw, np.clip(bearing / 2, -pitch, pitch))
