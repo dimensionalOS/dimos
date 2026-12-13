@@ -20,6 +20,7 @@ driven against the FOPDT sim plant -> benchmark records odom -> completion fires
 from __future__ import annotations
 
 from itertools import count
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +41,7 @@ from dimos.control.benchmarking.plant import (
     TwistBasePlantSim,
 )
 from dimos.control.benchmarking.score import load_recordings, score_dir, score_recordings
-from dimos.control.benchmarking.tuning import TuningConfig
+from dimos.control.benchmarking.tuning import OperatingPoint, TuningConfig, invert_tolerance
 from dimos.control.task import CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.rpp_path_follower_task.rpp_path_follower_task import (
     DEFAULT_ARTIFACT_PATH,
@@ -125,6 +126,19 @@ def test_malformed_recording_is_skipped_not_fatal(tmp_path):
     )
     opm = score_dir(tmp_path, tolerances_cm=[10], plots=False)
     assert len(opm.points) == 1
+
+
+def test_recommended_speed_must_pass_on_every_path():
+    points = [
+        OperatingPoint("line", 0.3, 0.08, 0.0, True),
+        OperatingPoint("line", 0.5, 0.0, 0.0, False),
+        OperatingPoint("line", 0.7, 0.0, 0.0, True),
+        OperatingPoint("bend", 0.3, 0.0, 0.0, True),
+        OperatingPoint("bend", 0.5, 0.0, 0.0, True),
+    ]
+    strict, loose = invert_tolerance(points, [5, 10])
+    assert strict.max_speed is None
+    assert (loose.max_speed, loose.binding_path) == (0.3, "line")
 
 
 def test_operator_stopped_run_is_excluded_from_scores(tmp_path, mocker):
@@ -279,6 +293,19 @@ def test_battery_registry_selects_fullpose_paths():
     assert max(p.position.y for p in crab.poses) > 1.0
     # "all" = tangent-heading battery + full-pose battery.
     assert set(BATTERIES["all"]()) == set(path_set()) | set(fullpose)
+
+
+@pytest.mark.parametrize("start", [_pose(), _pose(0.01, 0.01, 0.2)])
+def test_square_scores_the_arrival_heading_at_the_shared_endpoint(start):
+    from dimos.control.benchmarking.scoring import ExecutedTrajectory, TrajectoryTick, score_run
+
+    path = shift_path_to_start_at_pose(path_set()["square"], start)
+    executed = ExecutedTrajectory(
+        ticks=[TrajectoryTick(i * 0.1, pose, Twist(), Twist()) for i, pose in enumerate(path.poses)]
+    )
+    assert score_run(path, executed).heading_err_max == pytest.approx(0.0)
+    executed.ticks[-1].pose = path.poses[0]
+    assert score_run(path, executed).heading_err_max == pytest.approx(math.pi / 2)
 
 
 def test_anchor_shifts_path_to_pose():
