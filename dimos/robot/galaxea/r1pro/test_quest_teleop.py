@@ -1,0 +1,272 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The Quest arm rule: calibrated reach, grip, clutch, fine motion and the jump guard."""
+
+import json
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation, Slerp
+
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.robot.galaxea.r1pro._connection_test_fakes import LocalTransport
+from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_quest_teleop import quest_teleop_blueprint
+from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
+from dimos.robot.galaxea.r1pro.joylo import UPPER
+from dimos.robot.galaxea.r1pro.quest_teleop import R1ProQuestTeleop
+from dimos.teleop.webxr.controller_types import Hand
+
+# The operator faces the headset world's +y (robot axes): 90 deg left of its forward.
+FACING = Rotation.from_euler("z", 90, degrees=True)
+FORWARD, LEFT, UP = FACING.apply([1.0, 0, 0]), FACING.apply([0, 1.0, 0]), np.array([0, 0, 1.0])
+MIDDLE = np.array([0.3, -0.2, 1.4])
+SHOULDER = {"left": MIDDLE + 0.18 * LEFT, "right": MIDDLE - 0.18 * LEFT}
+REACH_M = 0.6
+WEBXR_FROM_ROBOT = np.array([[0, -1, 0], [0, 0, 1], [-1, 0, 0]])
+JOINTS = {name: R1PRO_HOME_POSE[name.removeprefix("r1pro/")] for name in UPPER}
+X = np.array([1.0, 0, 0])
+
+
+class Operator:
+    """Both Quest controllers and the robot's joints, sent to the module at each tick."""
+
+    def __init__(self, module: R1ProQuestTeleop) -> None:
+        self.m = module
+        self.clock = 0.0
+        self.hands = {s: (SHOULDER[s] + 0.3 * FORWARD - 0.3 * UP, FACING) for s in SHOULDER}
+        self.joy = {s: {"trigger": 0.0, "grip": 0.0, "stick": 0, "x": 0, "y": 0} for s in SHOULDER}
+
+    def tick(self, count: int = 1) -> None:
+        m = self.m
+        for _ in range(count):
+            self.clock += 0.02
+            m._on_feedback(
+                JointState(ts=time.time(), name=list(JOINTS), position=list(JOINTS.values()))
+            )
+            for side, (position, turn) in self.hands.items():
+                # Back to the browser's axes, undoing the module's +-90 deg grip turn.
+                grip = Rotation.from_euler("z", 90 if side == "left" else -90, degrees=True)
+                webxr = Rotation.from_matrix(WEBXR_FROM_ROBOT @ turn.as_matrix()) * grip.inv()
+                m._on_pose(
+                    PoseStamped(
+                        ts=time.time(),
+                        frame_id=side,
+                        position=(WEBXR_FROM_ROBOT @ position).tolist(),
+                        orientation=webxr.as_quat().tolist(),
+                    )
+                )
+                j = self.joy[side]
+                pressed = [j["trigger"] > 0.5, j["grip"] > 0.5, 0, j["stick"], j["x"], j["y"]]
+                m._on_joy(
+                    Joy(
+                        ts=time.time(),
+                        frame_id=side,
+                        axes=[0.0, 0.0, j["trigger"], j["grip"]],
+                        buttons=[int(b) for b in pressed],
+                    )
+                )
+            with m._lock:  # one pass of the module's 50 Hz loop
+                m._expire_stale_state(time.monotonic())
+                m._handle_engage()
+                for hand in Hand:
+                    if m._should_publish(hand):
+                        pose = m._get_output_pose(hand)
+                        if pose is not None:
+                            m._publish_msg(hand, pose)
+                m._publish_button_state(m._controllers[Hand.LEFT], m._controllers[Hand.RIGHT])
+
+    def move(self, side: str, position: np.ndarray, turn: Rotation | None = None) -> None:
+        """Move a hand in steps of at most 5 cm, as a real hand moves between samples."""
+        start, start_turn = self.hands[side]
+        slerp = Slerp([0, 1], Rotation.concatenate([start_turn, turn or start_turn]))
+        steps = max(1, int(np.ceil(np.linalg.norm(position - start) / 0.05)))
+        for i in range(1, steps + 1):
+            self.hands[side] = (start + i / steps * (position - start), slerp(i / steps))
+            self.tick()
+
+    def calibrate(self) -> None:
+        self.joy["left"]["stick"] = 1
+        self.tick()
+        self.joy["left"]["stick"] = 0
+        for pose in (SHOULDER, {s: SHOULDER[s] + REACH_M * FORWARD for s in SHOULDER}):
+            for side in SHOULDER:
+                self.move(side, pose[side], FACING)
+            self.tick(12)  # still for 0.24 s
+            for side in SHOULDER:
+                self.joy[side]["trigger"] = 1.0
+            self.tick()
+            for side in SHOULDER:
+                self.joy[side]["trigger"] = 0.0
+        assert self.status()["calibration"] == "calibrated"
+
+    def engage(self, side: str = "left") -> tuple[np.ndarray, Rotation]:
+        """Bring the hand to where the calibration puts the robot's tool, then grip."""
+        g, tool = self.m._geometry[side], self.measured(side)
+        turn = Rotation.from_matrix(tool[:3, :3])
+        wrist = tool[:3, 3] + turn.apply(g.tool_to_wrist)
+        out = (wrist - np.asarray(g.shoulder)) / self.m._calibration.scale[side]
+        hand = (
+            SHOULDER[side] + FACING.apply(out),
+            FACING * turn * Rotation.from_quat(g.neutral_orientation).inv(),
+        )
+        self.move(side, *hand)
+        self.joy[side]["grip"] = 1.0
+        self.tick()
+        assert self.status()[side] == "following"
+        return hand
+
+    def status(self) -> dict:
+        return json.loads(self.m.quest_teleop_status.transport.sent[-1].data)
+
+    def target(self, side: str = "left") -> np.ndarray:
+        """The tool pose the arm was last sent, in the robot's body frame."""
+        output = self.m.left_controller_output if side == "left" else self.m.right_controller_output
+        pose = output.transport.sent[-1]
+        target = np.eye(4)
+        target[:3, :3] = Rotation.from_quat(pose.orientation.to_list()).as_matrix()
+        target[:3, 3] = pose.position.to_list()
+        return np.linalg.inv(self.m._fk(self.m._body_chain, JOINTS)) @ target
+
+    def measured(self, side: str = "left") -> np.ndarray:
+        m = self.m
+        return np.linalg.inv(m._fk(m._body_chain, JOINTS)) @ m._fk(m._tool_chains[side], JOINTS)
+
+    def wrist(self, tool: np.ndarray, side: str = "left") -> np.ndarray:
+        turn = Rotation.from_matrix(tool[:3, :3])
+        return tool[:3, 3] + turn.apply(self.m._geometry[side].tool_to_wrist)
+
+
+@pytest.fixture
+def operator(mocker):
+    (atom,) = quest_teleop_blueprint().blueprints
+    module = R1ProQuestTeleop(**{**atom.kwargs, "calibrate_hold_s": 0.0})
+    for name in {**module.inputs, **module.outputs}:
+        module.set_transport(name, LocalTransport())
+    op = Operator(module)
+    # The module's clock moves 20 ms per tick, as its 50 Hz loop does.
+    mocker.patch(
+        "dimos.robot.galaxea.r1pro.quest_teleop.time",
+        SimpleNamespace(time=time.time, monotonic=lambda: op.clock),
+    )
+    try:
+        yield op
+    finally:
+        module.stop()
+
+
+def test_full_reach_maps_to_robot_reach_and_moves_turn_with_the_operator(operator):
+    op = operator
+    op.calibrate()
+    g, scale = op.m._geometry["left"], op.m._calibration.scale["left"]
+    assert op.status()["scale"]["left"] == pytest.approx(g.reach_m / REACH_M, abs=1e-3)
+    op.engage()
+    op.move("left", SHOULDER["left"] + REACH_M * FORWARD, FACING)
+    full = op.target()
+    assert op.wrist(full) == pytest.approx(np.asarray(g.shoulder) + g.reach_m * X, abs=1e-6)
+    neutral = Rotation.from_quat(g.neutral_orientation)
+    assert (Rotation.from_matrix(full[:3, :3]) * neutral.inv()).magnitude() < 1e-6
+    # Back 6 cm, left 4 cm, up 4 cm and 10 deg about the operator's forward.
+    hand = SHOULDER["left"] + REACH_M * FORWARD - 0.06 * FORWARD + 0.04 * LEFT + 0.04 * UP
+    op.move("left", hand, Rotation.from_rotvec(np.radians(10) * FORWARD) * FACING)
+    moved = op.target()
+    step = op.wrist(moved) - op.wrist(full)
+    assert step == pytest.approx(scale * np.array([-0.06, 0.04, 0.04]), abs=1e-6)
+    turn = Rotation.from_matrix(moved[:3, :3]) * Rotation.from_matrix(full[:3, :3]).inv()
+    assert turn.as_rotvec() == pytest.approx([np.radians(10), 0, 0], abs=1e-6)
+
+
+def test_grip_rejoins_on_the_same_tie_and_waits_when_the_hand_is_far(operator):
+    op = operator
+    op.calibrate()
+    start, _ = op.engage()
+    op.move("left", start + 0.05 * FORWARD)
+    before = op.target()
+    buttons = op.m.teleop_buttons.transport.sent[-1]
+    assert buttons.left_grip and buttons.right_grip  # the IK's deadman wants both
+    assert op.target("right") == pytest.approx(op.measured("right"), abs=1e-6)
+    op.joy["left"]["grip"] = 0.0
+    op.move("left", start + 0.08 * LEFT)
+    op.joy["left"]["grip"] = 1.0
+    op.tick()
+    assert op.status()["left"] == "following"
+    op.move("left", start + 0.05 * FORWARD)
+    assert op.target() == pytest.approx(before, abs=1e-6)
+    op.joy["left"]["grip"] = 0.0
+    op.move("left", start - 0.25 * FORWARD)  # inside the reach sphere, so nothing is clipped
+    op.joy["left"]["grip"] = 1.0
+    op.tick()
+    assert op.status()["left"] == "waiting for your hand"
+    assert op.target() == pytest.approx(op.measured(), abs=1e-6)
+
+
+def test_clutch_release_ties_the_hand_to_where_the_tool_is(operator):
+    op = operator
+    op.calibrate()
+    start, _ = op.engage()
+    scale = op.m._calibration.scale["left"]
+    op.joy["left"]["y"] = 1
+    op.move("left", start + 0.08 * UP)
+    assert op.status()["left"] == "clutch"
+    op.joy["left"]["y"] = 0
+    op.tick()
+    assert op.target() == pytest.approx(op.measured(), abs=1e-6)
+    op.move("left", start + 0.08 * UP + 0.05 * FORWARD)
+    expected = op.measured()
+    expected[:3, 3] += scale * 0.05 * X
+    assert op.target() == pytest.approx(expected, abs=1e-6)
+
+
+def test_fine_scales_position_from_the_press_without_jumps(operator):
+    op = operator
+    op.calibrate()
+    start, _ = op.engage()
+    scale, fine = op.m._calibration.scale["left"], op.m.config.fine_scale
+    at_press = op.target()
+    op.joy["left"]["x"] = 1
+    op.tick()
+    assert op.status()["left"] == "fine"
+    assert op.target() == pytest.approx(at_press, abs=1e-6)
+    # Back toward the body, inside the reach sphere, so nothing is clipped.
+    op.move("left", start - 0.08 * FORWARD)
+    expected = at_press.copy()
+    expected[:3, 3] -= fine * scale * 0.08 * X
+    assert op.target() == pytest.approx(expected, abs=1e-6)
+    op.joy["left"]["x"] = 0
+    op.tick()
+    assert op.target() == pytest.approx(expected, abs=1e-6)
+    op.move("left", start - 0.12 * FORWARD)
+    expected[:3, 3] -= scale * 0.04 * X
+    assert op.target() == pytest.approx(expected, abs=1e-6)
+
+
+def test_a_hand_jump_pauses_the_arm_until_the_grip_is_pressed_again(operator):
+    op = operator
+    op.calibrate()
+    start, turn = op.engage()
+    op.hands["left"] = (start + 0.2 * UP, turn)
+    op.tick()
+    assert op.status()["left"] == "paused: hand jumped, let go of the grip"
+    assert not op.m.teleop_buttons.transport.sent[-1].left_grip
+    op.move("left", start)
+    assert op.status()["left"].startswith("paused")
+    op.joy["left"]["grip"] = 0.0
+    op.tick()
+    op.joy["left"]["grip"] = 1.0
+    op.tick()
+    assert op.status()["left"] == "following"

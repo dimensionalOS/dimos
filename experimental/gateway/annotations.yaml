@@ -541,6 +541,12 @@ robots:
         r1pro-quest-collect:
           title: R1 Pro headset teleop + recording
           description: A Quest or Pico headset alone drives the physical R1 Pro; cameras and episodes are recorded on the robot.
+        r1pro-quest-teleop:
+          title: Quest teleop (arm driver)
+          description: Quest controllers drive the R1 Pro's arms through the r1pro-control driver after a two-pose body calibration, each arm on its own grip; grippers and base through HDAS.
+        r1pro-quest-teleop-collect:
+          title: Quest teleop (arm driver) + recording
+          description: Quest controllers drive the R1 Pro's arms through the r1pro-control driver, each arm on its own grip; cameras and episodes are recorded on the robot.
         r1pro-joylo-real:
           title: R1 Pro teleop, robot side only
           description: Control on the robot without cameras, headset or recording; one half of the earlier two-host launch.
