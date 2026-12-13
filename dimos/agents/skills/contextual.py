@@ -145,10 +145,19 @@ class ContextualSkills(Orchestrator):
                 "context": context.model_dump(mode="json"),
                 "run": self._job.summary() if self._job else None,
                 "routines": [
-                    {"id": key, **routine.model_dump(mode="json")}
-                    for key, routine in self._saved.items()
+                    self._preview(key, routine, context) for key, routine in self._saved.items()
                 ],
             }
+
+    @staticmethod
+    def _preview(key: str, routine: Routine, context: ActionContext) -> dict[str, Any]:
+        data = {"id": key, **routine.model_dump(mode="json", exclude_none=True)}
+        if routine.for_each:
+            try:
+                data["resolved"] = routine.expand(context).model_dump(mode="json")["steps"]
+            except ValueError as error:
+                data["reason"] = str(error)
+        return data
 
     @skill
     def list_actions(self) -> str:
@@ -156,10 +165,20 @@ class ContextualSkills(Orchestrator):
         return json.dumps(self.interaction_state(), ensure_ascii=False)
 
     @rpc
-    def save_routine(self, name: str, steps: list[dict[str, str]]) -> dict[str, Any]:
-        """Validate an ordered sequence of verb and target pairs and save a new immutable version. Does not move the robot."""
-        routine = Routine.model_validate({"name": name.strip(), "steps": steps})
-        routine.compile(self._provider.action_context())
+    def save_routine(
+        self, name: str, steps: list[dict[str, str]], for_each: str | None = None
+    ) -> dict[str, Any]:
+        """Save a checked sequence without motion. A collection uses item and destination roles."""
+        routine = Routine.model_validate(
+            {
+                "version": 1 if for_each is None else 2,
+                "name": name.strip(),
+                "steps": steps,
+                "for_each": for_each,
+            }
+        )
+        context = self._provider.action_context()
+        routine.expand(context).compile(context)
         with self._guard:
             key = routine.digest
             if key not in self._saved:
@@ -168,12 +187,12 @@ class ContextualSkills(Orchestrator):
                 path = directory / f"{key}.json"
                 temp = directory / f".{key}-{uuid.uuid4().hex}.tmp"
                 try:
-                    temp.write_text(routine.model_dump_json(indent=2) + "\n")
+                    temp.write_text(routine.model_dump_json(indent=2, exclude_none=True) + "\n")
                     temp.replace(path)
                 finally:
                     temp.unlink(missing_ok=True)
                 self._saved[key] = routine
-            return {"id": key, **routine.model_dump(mode="json")}
+            return self._preview(key, routine, context)
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     def run_action(
@@ -202,12 +221,12 @@ class ContextualSkills(Orchestrator):
         request_id: str | None = None,
         menu_time_ms: int | None = None,
     ) -> str:
-        """Start a saved routine by its immutable ID and current scene revision from list_actions. Optionally replace its targets in step order. Check list_actions for progress."""
+        """Start a saved routine using its ID and current revision. For collections send the exact resolved target list from list_actions. Ordinary routines allow replacement targets. Check list_actions for progress."""
         with self._guard:
             saved = self._saved.get(routine_id)
         if saved is None:
             raise ValueError("Unknown routine version. Check list_actions.")
-        return self._begin("run_routine", saved.bind(targets), revision, request_id, menu_time_ms)
+        return self._begin("run_routine", saved, revision, request_id, menu_time_ms, targets)
 
     def _begin(
         self,
@@ -216,6 +235,7 @@ class ContextualSkills(Orchestrator):
         revision: str,
         request_id: str | None,
         menu_time_ms: int | None,
+        targets: list[str] | None = None,
     ) -> str:
         # Agents read list_actions and use a revision. A streamed button
         # press also carries the original menu clock and a per-press UUID.
@@ -233,6 +253,15 @@ class ContextualSkills(Orchestrator):
         )
         job.check_first_dispatch()
         context = self._provider.action_context()
+        if routine.for_each:
+            # Selection can change without a new controller revision. Never add
+            # a new item, lose one, or silently change its destination on Run.
+            routine = routine.expand(context)
+            if targets != [step.target for step in routine.steps]:
+                raise ValueError("Review the current collection and confirm all resolved targets")
+        else:
+            routine = routine.bind(targets)
+        job.routine = routine
         context.resolve(routine.steps[0], revision)
         checked = routine.compile(context)
         with self._guard:

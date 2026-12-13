@@ -26,7 +26,7 @@ import pytest
 from dimos.agents.skills.contextual import ContextualSkills
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.orchestration.action_routine import Routine
-from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult
+from dimos.spec.actions import Action, ActionContext, ActionObject, ActionOffer, ActionResult
 from dimos.utils.testing.waiting import wait_until
 
 STEPS = [{"verb": "grasp", "target": "part"}, {"verb": "place", "target": "bin"}]
@@ -34,6 +34,7 @@ STEPS = [{"verb": "grasp", "target": "part"}, {"verb": "place", "target": "bin"}
 
 class FixtureArm:
     def __init__(self) -> None:
+        self.objects: tuple[ActionObject, ...] = ()
         self.state = "empty"
         self.last: ActionResult | None = None
         self.calls: list[Action] = []
@@ -51,7 +52,19 @@ class FixtureArm:
             state=self.state,
             detail="observation",
             current=self.last,
+            objects=self.objects,
             offers=(
+                *(
+                    ActionOffer(
+                        verb="grasp",
+                        target=obj.target,
+                        label="Pick",
+                        object_name=obj.name,
+                        requires=("empty",),
+                        produces="loaded",
+                    )
+                    for obj in self.objects
+                ),
                 ActionOffer(
                     verb="grasp",
                     target="part",
@@ -147,6 +160,68 @@ def test_order_validation_and_persistence_without_starting(
         == saved["id"]
     )
     assert arm.calls == [] and skills.interaction_state()["run"] is None
+
+
+def test_collection_rechecks_bindings_then_runs_one_observed_item_at_a_time(
+    owner: tuple[ContextualSkills, FixtureArm], tmp_path: Path
+) -> None:
+    skills, arm = owner
+    arm.objects = tuple(
+        ActionObject(
+            target=name,
+            name=name,
+            position=(i, 0, 0),
+            distance_m=i,
+            collection="tray",
+            destinations={"away": dest},
+        )
+        for i, (name, dest) in enumerate((("apple", "bin"), ("book", "shelf")))
+    )
+    steps = [{"verb": "grasp", "target": "item"}, {"verb": "place", "target": "away"}]
+    saved = skills.save_routine("Sort tray", steps, "tray")
+    key = saved["id"]
+    assert saved["steps"] == steps
+    stored = Routine.model_validate_json((tmp_path / f"{key}.json").read_bytes())
+    assert stored.digest == key and stored.for_each == "tray"
+    targets = [step["target"] for step in saved["resolved"]]
+    assert targets == ["apple", "bin", "book", "shelf"]
+    assert arm.calls == []
+    original = arm.objects
+    arm.objects = original[1:]
+    with pytest.raises(ValueError, match="confirm all"):
+        skills.run_routine(key, "r0", targets)
+    remaining = skills.interaction_state()["routines"][0]["resolved"]
+    assert [step["target"] for step in remaining] == ["book", "shelf"]
+    arm.objects = ()
+    assert "No matching" in skills.interaction_state()["routines"][0]["reason"]
+    assert arm.calls == []
+    arm.objects = original
+    skills.run_routine(key, "r0", targets)
+
+    def wait_for_call(expected: int) -> None:
+        wait_until(lambda: len(arm.calls) == expected, timeout=2)
+
+    for i, target in enumerate(targets, 1):
+        wait_for_call(i)
+        assert arm.calls[-1].target == target
+        arm.observe()
+    wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
+    assert state(skills)["steps"] == saved["resolved"]
+
+
+def test_invalid_loop_cannot_guess_a_destination_or_leave_the_item_held(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = owner
+    arm.objects = (
+        ActionObject(target="pen", name="Pen", position=(0, 0, 0), distance_m=1, collection="tray"),
+    )
+    pick = {"verb": "grasp", "target": "item"}
+    with pytest.raises(ValueError, match="no destination"):
+        skills.save_routine("Sort", [pick, {"verb": "place", "target": "bin"}], "tray")
+    with pytest.raises(ValueError, match="ready for the next"):
+        skills.save_routine("Hold all", [pick], "tray")
+    assert not arm.calls and not skills.interaction_state()["routines"]
 
 
 def test_waits_for_each_observed_success_and_rebinds_targets(

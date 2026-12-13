@@ -32,6 +32,24 @@ class Action(BaseModel):
     target: Identifier
 
 
+class ActionObject(BaseModel):
+    """Observed item in the scene. Visibility alone never authorizes an action.
+
+    A collection names a provider's measured selection, e.g. parts on a tray.
+    In a loop, "item" binds to this object's target. Other roles name
+    object-relative destinations, each still checked against actual offers.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    target: Identifier
+    name: str
+    position: Position
+    distance_m: float = Field(ge=0)
+    hint: str = ""
+    collection: Identifier | None = None
+    destinations: dict[Identifier, Identifier] = Field(default_factory=dict)
+
+
 class ActionOffer(Action):
     """An unavailable choice carries a reason instead of disappearing."""
 
@@ -51,6 +69,10 @@ class ActionOffer(Action):
     # the actual state, including evidence not represented by these labels.
     requires: tuple[Identifier, ...] = Field(min_length=1)
     produces: Identifier
+    # Optional explanation of the skill owner's implementation. A prerequisite
+    # is another concrete offer the author can include and review before saving.
+    method: str | None = None
+    via: Action | None = None
 
 
 class ActionResult(BaseModel):
@@ -75,6 +97,7 @@ class ActionContext(BaseModel):
     state: str
     detail: str
     offers: tuple[ActionOffer, ...]
+    objects: tuple[ActionObject, ...] = ()
     current: ActionResult | None = None
 
     def resolve(self, action: Action, revision: str) -> ActionOffer:

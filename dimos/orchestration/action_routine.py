@@ -18,11 +18,11 @@ import hashlib
 import json
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from dimos.orchestration.checks import CheckedDefinition, check
 from dimos.orchestration.definition import Activity, Node, OrchestratorDefinition, Transition
-from dimos.spec.actions import Action, ActionContext, ActionOffer
+from dimos.spec.actions import Action, ActionContext, ActionOffer, Identifier
 
 CANCEL = "Operator.cancel"
 
@@ -31,16 +31,52 @@ class Routine(BaseModel):
     """Only action arguments are editable. RPCs, resources and expressions are fixed."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 1
     name: str = Field(pattern=r"^[\w][\w .-]{0,62}$")
     steps: tuple[Action, ...] = Field(min_length=1, max_length=16)
+    for_each: Identifier | None = None
+
+    @model_validator(mode="after")
+    def check_version(self) -> Self:
+        if (self.for_each is None) != (self.version == 1):
+            raise ValueError("Only version 2 routines bind a collection")
+        if self.for_each and not any(step.target == "item" for step in self.steps):
+            raise ValueError("A loop must act on the selected item")
+        return self
 
     @property
     def digest(self) -> str:
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+        # Preserve the hashes of all existing version 1 files.
+        return hashlib.sha256(self.model_dump_json(exclude_none=True).encode()).hexdigest()
+
+    def expand(self, context: ActionContext) -> Self:
+        """Freeze one observation's items in provider order before the first motion."""
+        if self.for_each is None:
+            return self
+        items = [obj for obj in context.objects if obj.collection == self.for_each]
+        if not items:
+            raise ValueError("No matching objects in the current work area")
+        if len({obj.target for obj in items}) != len(items):
+            raise ValueError("Ambiguous object identity")
+        if len(items) * len(self.steps) > 16:
+            raise ValueError("Select fewer items or shorten the routine (16 actions per run)")
+        bound: list[Action] = []
+        for obj in items:
+            for step in self.steps:
+                target = obj.target if step.target == "item" else obj.destinations.get(step.target)
+                if target is None:
+                    raise ValueError(f"{obj.name} has no destination for {step.target}")
+                bound.append(Action(verb=step.verb, target=target))
+        routine = type(self)(name=self.name, steps=tuple(bound))
+        offers = routine.validate_order(context)
+        if offers[-1].produces not in offers[0].requires:
+            raise ValueError("Finish each item in a state ready for the next one")
+        return routine
 
     def bind(self, targets: list[str] | None) -> Self:
         """Optionally bind a new target for each step, subject to normal checks."""
+        if self.for_each:
+            raise ValueError("Resolve the collection before binding individual targets")
         if targets is None:
             return self
         if len(targets) != len(self.steps):
@@ -55,6 +91,8 @@ class Routine(BaseModel):
 
     def validate_order(self, context: ActionContext) -> tuple[ActionOffer, ...]:
         """Validate capability and order at authoring time. Live gates still apply per step."""
+        if self.for_each:
+            raise ValueError("Resolve the collection before validating physical steps")
         offers = {(a.verb, a.target): a for a in context.offers}
         result: list[ActionOffer] = []
         for i, step in enumerate(self.steps, start=1):
