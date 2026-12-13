@@ -750,7 +750,35 @@ class TinTransfer(PoseProgram):
         hand = self.tin.hand
         rotation = Rotation.from_quat(wrists.orientations[hand], scalar_first=True)
         delta = np.asarray(reading.object_position) - wrists.positions[hand]
-        x, side, _ = rotation.inv().apply(delta)
+        x, side, z = rotation.inv().apply(delta)
+        if hand == RIGHT.hand and not self.grasp.station.counter and not self.grasp.sideways:
+            # At the wrist pitch used for the table, a can centered between
+            # the fingers can still be resting on the tips. Project its axis
+            # into the finger plane and reserve room for slip during travel.
+            axis = rotation.inv().apply([0.0, 0.0, 1.0])
+            if axis[2] < 0.4:
+                raise ValueError("Wrist too steep for the upright pinch")
+            depth = x - z * axis[0] / axis[2]
+            if depth > 0.164:
+                if (
+                    self._adjusted_entry
+                    or depth > 0.196
+                    or not 0.170 <= x <= 0.198
+                    or abs(side) > 0.011
+                    or reading.robot_force is None
+                    or not 0 <= reading.robot_force < 0.15
+                    or not 1 <= reading.support_force <= 2.7
+                    or abs(reading.clearance) > 0.003
+                ):
+                    raise ValueError(
+                        f"Tin at fingertip edge ({depth * 1000:.0f} mm). Line up again"
+                    )
+                shift = delta - rotation.apply(PINCH)
+                self._bias[:2] += shift[:2] * min(
+                    1.0, 0.020 / max(1e-6, float(np.linalg.norm(shift[:2])))
+                )
+                self._adjusted_entry = True
+                return self._update(now, 0.96, correction=True)
         if (
             self.grasp.station.counter
             and not self.grasp.sideways

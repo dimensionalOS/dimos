@@ -1567,3 +1567,42 @@ def test_upright_drop_on_table_releases_only_after_sustained_separation() -> Non
     assert menu.resolve(Action(verb="pick", target=RIGHT.name), menu.revision)
     assert menu.resolve(Action(verb="pick", target=LEFT.name), menu.revision)
     assert not run.running
+
+
+@pytest.mark.parametrize("event", ["centred", "still_shallow", "touched", "steep"])
+def test_open_jaws_reserve_fingertip_margin_before_carrying(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, RIGHT)
+    _phase(program, "lower")
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    sample = area.latest[RIGHT.name].observation
+    # In the failing replay the cylinder looked centred from the side but
+    # intersected the jaw plane 173 mm from the wrist, near the end of the pad.
+    rotation = Rotation.from_euler("ZY", [-90, 90 if event == "steep" else 50], degrees=True)
+    wrists.orientations[1] = rotation.as_quat(scalar_first=True)
+    wrists.positions[1] = sample.object_position - rotation.apply([0.185, 0.003, -0.010])
+    if event in ("steep", "touched"):
+        sample = replace(sample, robot_force=0.25 if event == "touched" else 0)
+        with pytest.raises(ValueError, match="fingertip|too steep"):
+            program.step(0.5, wrists, settled=True, observation=sample)
+        assert program.openings == (1, 1)
+        return
+    before = program.stages[program.index].target
+    trim = program.step(0.5, wrists, settled=True, observation=sample)
+    assert trim and trim.correction and program.openings == (1, 1)
+    shift = trim.target.positions - before.positions
+    assert -0.012 < shift[1, 1] < -0.008
+    assert shift[1, 0] == pytest.approx(0.003)
+    assert shift[1, 2] == 0
+    now = program.reference_end + 0.44
+    sample = replace(sample, time=now)
+    if event == "still_shallow":
+        with pytest.raises(ValueError, match="fingertip"):
+            program.step(now, wrists, settled=True, observation=sample)
+        assert program.phase == "lower" and program.openings == (1, 1)
+        return
+    wrists.positions[1] += shift[1]
+    close = program.step(now, wrists, settled=True, observation=sample)
+    assert close and close.walk is trim.walk and program.phase == "close"
+    np.testing.assert_allclose(close.target.positions, trim.target.positions)
