@@ -1,0 +1,2095 @@
+{
+  "source": "0eb545268f1865b3d3b0fd67e0f79cab9d1e3eff",
+  "protocols": {
+    "delivery": {
+      "sha256": "d411d00c716c47f8fa358fb4245f895ae6c06951bd13aaaa565300067988841c",
+      "rules": {
+        "version": 13,
+        "declared_before_search": "2026-12-13 02:23:21 UTC",
+        "task": "Distinguish effects of pickup stance, turn and subsequent strides on counter transfer success and walking quality.",
+        "controller": "holosoma_global_mocap",
+        "training_seeds": [
+          1126,
+          1127,
+          1252,
+          1257
+        ],
+        "heldout_seeds": [
+          52831,
+          52832,
+          52833,
+          52834,
+          52835,
+          52836,
+          52837,
+          52838,
+          52839,
+          52840
+        ],
+        "maximum_candidates": 1,
+        "maximum_simulated_seconds_per_trial": 150,
+        "initial_joint_noise_rad": 0.003,
+        "object_xy_noise_m": 0.01,
+        "object_yaw_noise_rad": 0.035,
+        "lift_clearance_m": 0.05,
+        "lift_dwell_s": 0.5,
+        "transport_distance_m": 2,
+        "placement_position_tolerance_m": 0.03,
+        "placement_angle_tolerance_rad": 0.15,
+        "placement_linear_speed_m_s": 0.02,
+        "placement_angular_speed_rad_s": 0.1,
+        "release_dwell_s": 1,
+        "support_force_max_during_lift_n": 0.5,
+        "gripper_contact_force_max_after_release_n": 0.5,
+        "pelvis_height_min_m": 0.45,
+        "joint_velocity_max_rad_s": 35,
+        "acceptance": "Report full 50 Hz workflow passes and stricter deliveries separately. A stricter delivery requires a full pass, zero airborne time from lift onward at 500 Hz and no pinch interruption longer than 40 ms before first support. Report each support gap after opening. To describe a gait improvement require no loss in either pass count, zero falls or interventions, lower median torso and load RMS jerk at both bandwidths, fewer missed or extra contacts and no increase in median worst-foot slip. Count a missing walk as a failure and withhold gait claims if the walking data are incomplete. This is an exploratory comparison with no deployment decision.",
+        "allowed_candidate_changes": [
+          "First pair changes only pickup reach from 450 mm to 445 mm and heel setback from 16 mm to zero.",
+          "All further candidates use the restored pickup and change only loaded contact plan, timing, support preview and weight transfer."
+        ],
+        "fixed": [
+          "task criteria",
+          "heldout cases",
+          "physics/collision geometry",
+          "model weights",
+          "trained gains",
+          "actuator limits",
+          "placement and release",
+          "destination",
+          "step control and observation rates"
+        ],
+        "initial_observations": "Simulator truth with privileged measurements of tote poses, contacts and robot pose. Real measurements and transfer are pending.",
+        "destination_position": [
+          -0.91,
+          2.56,
+          0.9125
+        ],
+        "destination_quaternion": [
+          0.7071067811865476,
+          0,
+          0,
+          -0.7071067811865475
+        ],
+        "scope": "Matched simulator study of the same packaged tote program under several contact plans, with prerecorded problem seeds for development and a new reserve. Each arm uses the team's Session and the same evaluator. No deployment decision.",
+        "tote_scale": [
+          0.75,
+          0.6666666666666666,
+          0.75
+        ],
+        "gait": {
+          "minimum_loaded_steps_per_foot": 3,
+          "minimum_swing_seconds": 0.08,
+          "minimum_clearance_m": 0.015,
+          "maximum_loaded_seconds": 30,
+          "maximum_loaded_slip_distance_per_foot_m": 0.3
+        },
+        "baseline": "Default small_tote.json at 0eb545268f. The robot begins at the pickup table with measured simulator state. Every arm uses the same controller, model, scoring and 500 Hz diagnostics.",
+        "selection": "One session and candidate per arm. Prespecify match (unchanged current), aligned (earlier reach and feet), stride (aligned with contact preview), trail (stride with two shorter terminal approach strides). At most four further candidates on development starts only. Each must preserve the aligned pickup and use motion parameters only. Run all four development seeds. No repeated attempts. Retain all results. Compare match against aligned for recovery of delivery and strict passes. Compare all gait alternatives with aligned using the acceptance rule, including both jerk bands, slips and missed plus extra contacts. Rank eligible alternatives by strict count, deliveries, normalized sum of four median RMS values. Freeze match and aligned, and at most one qualifying gait, before any reserve. Spend the paired reserve only if aligned improves both pass counts and no participant falls or needs intervention. A counter win still requires an independent placement check on the local table.",
+        "variant": "holosoma_global_mocap",
+        "record_substeps": true,
+        "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately. Also report support contact before the place phase, and all support interruptions from first jaw motion even if this occurs before the grippers reach 90% commanded opening."
+      }
+    }
+  },
+  "reference": "dimos/robot/unitree/g1/assets/small_tote.json",
+  "candidates": {
+    "match": {
+      "archive": "f82fe3bfe84da26c0b3d017d15cc43d22b00ff59195ee9e2b1b2280e2787c52d",
+      "config_changes": {},
+      "protocol": "delivery",
+      "dev": {
+        "passes": 1,
+        "strict": 0,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 23,
+        "jerk": [
+          179.12,
+          70.66,
+          88.88,
+          55.24
+        ],
+        "slip": 256.5,
+        "peak": 1299.49,
+        "air_ms": 2,
+        "elapsed_s": 277.5
+      },
+      "heldout": {
+        "passes": 1,
+        "strict": 0,
+        "n": 10,
+        "data": 9,
+        "fall": 0,
+        "interventions": 0,
+        "events": 54,
+        "jerk": [
+          181.01,
+          69.69,
+          87.88,
+          54.17
+        ],
+        "slip": 235.47,
+        "peak": 1437.43,
+        "air_ms": 2,
+        "elapsed_s": 610.87
+      }
+    },
+    "aligned": {
+      "archive": "a0c12cf9d54dece4b64d8e90e65296ba328c6d25df6f54c081839dd6688cb7fa",
+      "config_changes": {
+        "name": "legacyfeet",
+        "hypothesis": "Restore both parameters of the earlier pickup stance",
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        }
+      },
+      "protocol": "delivery",
+      "dev": {
+        "passes": 3,
+        "strict": 3,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 27,
+        "jerk": [
+          178.55,
+          69.98,
+          86.16,
+          49.88
+        ],
+        "slip": 215.09,
+        "peak": 1208.29,
+        "air_ms": 6,
+        "elapsed_s": 315.55
+      },
+      "heldout": {
+        "passes": 4,
+        "strict": 0,
+        "n": 10,
+        "data": 10,
+        "fall": 0,
+        "interventions": 0,
+        "events": 69,
+        "jerk": [
+          175.17,
+          68.8,
+          88.41,
+          52.71
+        ],
+        "slip": 234.21,
+        "peak": 1205.07,
+        "air_ms": 14,
+        "elapsed_s": 665.8
+      }
+    }
+  },
+  "initial_states": {
+    "1126": {
+      "initial_state_sha256": "bb05ab03c40cd0d86440c7093e96ef19752efbc5f3625e3c191e82d09ce4dbb4",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "1127": {
+      "initial_state_sha256": "750bc4441423c0319ef05058dbc834396835d2d6ceba406cd42b2c3ae1396f9e",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "1252": {
+      "initial_state_sha256": "c6fa168319c22af768dc6d502356b001c574dd15d07d77d8d844e0604b70488b",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "1257": {
+      "initial_state_sha256": "5041f43434ce29c998636d1258bfc23ec2172ff1a8b84f334751c6494d118c42",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52831": {
+      "initial_state_sha256": "eb44eb42d970cbe476c8c5c7485c422ae3026ffc3cbf11d85295aeab8c2cc7ac",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52832": {
+      "initial_state_sha256": "6a2d962725d9a478e6c1515519276069391ae931927c46cc2ac2e8e5370e2bf6",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52833": {
+      "initial_state_sha256": "71a26b466dc5bb5fa91bfd4004eb24badf957deebfdbc12b96077f9c9d29fab7",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52834": {
+      "initial_state_sha256": "8e178bdd7a217a92b3a4f04dab8860e6c585ee9ebf8a65e0ea1028849d9813f0",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52835": {
+      "initial_state_sha256": "2c5656dc083b6ac9d2116ce5b511eed20d0c96868c6281c7c0f85cc74dda2507",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52836": {
+      "initial_state_sha256": "b60a97b42fefbec19ac0a6d6fb9464edc9bdb3ee13ee441ab923904480556e05",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52837": {
+      "initial_state_sha256": "6e002ae89ee906d97c1f44bdaf7c2bd8998020240b08efd79f594678a3fd573c",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52838": {
+      "initial_state_sha256": "007237b88c92a01bda340b1002cd09d0a0c5f181bfdad6cca662c01c598f9dda",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52839": {
+      "initial_state_sha256": "acd73107c1ec9cfb408282ecf41328baa1e759d646bcca0880adb00e85abd7dc",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52840": {
+      "initial_state_sha256": "3b0fdfd8dd5b7fc7e709506f2922a14d41554a6e7a206cffc89e7dbbca690276",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    }
+  },
+  "trials": [
+    {
+      "candidate": "match",
+      "seed": 1126,
+      "split": "dev",
+      "trial": "g1-tote-s22ygl44",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 24.36,
+      "angle_error_rad": 0.13148,
+      "pre_place_contact_ms": 614,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        236.72,
+        167.69
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 1.4,
+        "torso": [
+          171.87,
+          70.92
+        ],
+        "load": [
+          86.28,
+          52.94
+        ],
+        "peak": {
+          "torso": 1006.49,
+          "load": 323.65
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 65.19,
+      "recording_sha256": "44ee55755d729863b22e63a10b5269a0c9fe7e991b3f51449ff05a3a9a4ccbd7",
+      "metrics_sha256": "0e5f5c0987e3ef8d50bfceb80c5a846d05ea781be07ff4bb382c3459738b283f"
+    },
+    {
+      "candidate": "match",
+      "seed": 1127,
+      "split": "dev",
+      "trial": "g1-tote-1mzle4yx",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Orientation error 0.144 rad, limit 0.14 rad. Physical progress gate timed out, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 12.8,
+      "angle_error_rad": 0.14382,
+      "pre_place_contact_ms": 114,
+      "pinch_interruptions_ms": [
+        12,
+        10,
+        26
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        244.79,
+        157.18
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          182.26,
+          69.39
+        ],
+        "load": [
+          88.85,
+          54.81
+        ],
+        "peak": {
+          "torso": 1688.25,
+          "load": 482.04
+        }
+      },
+      "simulated_s": 42.26,
+      "elapsed_s": 66.8,
+      "recording_sha256": "68cbc6b91a1322268f31ff93bdeec648c1bd2b15800e4a53113715a93ebe37fc",
+      "metrics_sha256": "da48018a126f25d193e63e432d56b1afd927b904d25f4ef6c4cd0a55d5969e1e"
+    },
+    {
+      "candidate": "match",
+      "seed": 1252,
+      "split": "dev",
+      "trial": "g1-tote-w6td83mi",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Still supported by 4.9 N, limit 0.5 N. Physical progress gate timed out, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 80.09,
+      "angle_error_rad": 0.06906,
+      "pre_place_contact_ms": 2358,
+      "pinch_interruptions_ms": [
+        6
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        268.22,
+        154.9
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 2,
+        "extra": 3,
+        "minimum_swing_mm": 5.3,
+        "torso": [
+          175.99,
+          70.39
+        ],
+        "load": [
+          88.91,
+          55.67
+        ],
+        "peak": {
+          "torso": 998.51,
+          "load": 426.52
+        }
+      },
+      "simulated_s": 42.26,
+      "elapsed_s": 65.68,
+      "recording_sha256": "69fc0a4e79db945af5fd7767738ba2f9c88c6ec19cfd5f90daec3544fa9e4cbd",
+      "metrics_sha256": "d6929be77d5fb8117175c186e2d7dda458fa3c0fad43b5d0711942a12e48638a"
+    },
+    {
+      "candidate": "match",
+      "seed": 1257,
+      "split": "dev",
+      "trial": "g1-tote-g85qf8c0",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 18.75,
+      "angle_error_rad": 0.06082,
+      "pre_place_contact_ms": 10,
+      "pinch_interruptions_ms": [
+        4,
+        4,
+        2
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        377.44,
+        174.15
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 1.3,
+        "torso": [
+          211.38,
+          73.34
+        ],
+        "load": [
+          101.14,
+          58.37
+        ],
+        "peak": {
+          "torso": 1592.48,
+          "load": 526.31
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 79.83,
+      "recording_sha256": "eb5cd93d645108b1383001c3052e8dcdcfa8666bccb95e324ad4d193a6876840",
+      "metrics_sha256": "380f3fa221be2dd020324af0bc5831bb2f88410c295756fea2ced19303dbc3bd"
+    },
+    {
+      "candidate": "match",
+      "seed": 52831,
+      "split": "heldout",
+      "trial": "g1-tote-5f3rgccs",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Orientation error 0.143 rad, limit 0.14 rad. Physical progress gate timed out, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 13.27,
+      "angle_error_rad": 0.14284,
+      "pre_place_contact_ms": 80,
+      "pinch_interruptions_ms": [
+        12,
+        4,
+        4,
+        4,
+        2,
+        4,
+        4,
+        8
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        264.04,
+        135.17
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          181.13,
+          69.49
+        ],
+        "load": [
+          86.28,
+          53.75
+        ],
+        "peak": {
+          "torso": 1633.55,
+          "load": 437.99
+        }
+      },
+      "simulated_s": 42.26,
+      "elapsed_s": 69.77,
+      "recording_sha256": "e6aa942ae583eec2a087e900ced98a7650924a430096a7bfa7c5c5e392badf64",
+      "metrics_sha256": "eacc6ae5c9a144b01dfe34bb50506a06ce2e41e93c0573b24cb1a423c760adc0"
+    },
+    {
+      "candidate": "match",
+      "seed": 52832,
+      "split": "heldout",
+      "trial": "g1-tote-th2lrqds",
+      "passed": false,
+      "strict": false,
+      "reason": "Walk requires the apartment pickup stance and right counter",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 2511.34,
+      "angle_error_rad": 1.60722,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        13.86,
+        2.04
+      ],
+      "walk": null,
+      "simulated_s": 23.6,
+      "elapsed_s": 45.54,
+      "recording_sha256": "0dc6e56d5955a47a297081f68d0d4eb0007de1407b57e1a29f240ba99d899b42",
+      "metrics_sha256": "354bc7d04a8477a9949c6ec0d2d1d8dde14fbd8c1720f4a4090621a27666ebee"
+    },
+    {
+      "candidate": "match",
+      "seed": 52833,
+      "split": "heldout",
+      "trial": "g1-tote-b5xk681g",
+      "passed": false,
+      "strict": false,
+      "reason": "Lost bilateral grasp during carry. L 3.2 N, R 0.0 N after 0.16 s, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 138.75,
+      "angle_error_rad": 0.25736,
+      "pre_place_contact_ms": 2,
+      "pinch_interruptions_ms": [
+        6,
+        10,
+        2,
+        2,
+        4,
+        4,
+        22
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        207.19,
+        167.68
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          184.66,
+          70.27
+        ],
+        "load": [
+          87.88,
+          54.7
+        ],
+        "peak": {
+          "torso": 1842.44,
+          "load": 497.41
+        }
+      },
+      "simulated_s": 34.4,
+      "elapsed_s": 57.98,
+      "recording_sha256": "d61d4ec3b8eb72f72cd9e95b2703d35d1b5dd2f7894eb7e464e3f2834cae6338",
+      "metrics_sha256": "4e7b5c729c76373a3236c2ccec8bb7eced4a7ce4c848b67da8cd582521dd6b20"
+    },
+    {
+      "candidate": "match",
+      "seed": 52834,
+      "split": "heldout",
+      "trial": "g1-tote-l4m9j80f",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Orientation error 0.155 rad, limit 0.14 rad. Physical progress gate timed out, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 14.55,
+      "angle_error_rad": 0.15532,
+      "pre_place_contact_ms": 360,
+      "pinch_interruptions_ms": [
+        12,
+        2,
+        16,
+        6
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        235.47,
+        194.08
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          181.01,
+          69.02
+        ],
+        "load": [
+          90.43,
+          57.35
+        ],
+        "peak": {
+          "torso": 1549.35,
+          "load": 406.06
+        }
+      },
+      "simulated_s": 42.26,
+      "elapsed_s": 62.68,
+      "recording_sha256": "74b05694d1ce4a72b44c05d552b6ffaa4f2311e1e5c481d9e7c3f2c479913370",
+      "metrics_sha256": "b7c375b5505d9eed917043c7413087f29a44c49f4668a03a3ad80a25344f91e0"
+    },
+    {
+      "candidate": "match",
+      "seed": 52835,
+      "split": "heldout",
+      "trial": "g1-tote-0ui3947z",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 23.82,
+      "angle_error_rad": 0.12623,
+      "pre_place_contact_ms": 520,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        348.26,
+        144.45
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 1.5,
+        "torso": [
+          170.42,
+          71.06
+        ],
+        "load": [
+          87.19,
+          53.52
+        ],
+        "peak": {
+          "torso": 982.63,
+          "load": 338.04
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 59.18,
+      "recording_sha256": "b98813a27fcc94f6774214de5592f1776929bdca3ded9f6767b2f89ccd530bca",
+      "metrics_sha256": "f681dac86723e33b96c9704d0ffceed93115d6e878c404b5a1c286fb06fdee81"
+    },
+    {
+      "candidate": "match",
+      "seed": 52836,
+      "split": "heldout",
+      "trial": "g1-tote-hadx3vn0",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 19.42,
+      "angle_error_rad": 0.05648,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        10,
+        2,
+        2,
+        6,
+        4,
+        4,
+        2,
+        2
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        265.44,
+        216.39
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          190.81,
+          69.69
+        ],
+        "load": [
+          90.3,
+          53.94
+        ],
+        "peak": {
+          "torso": 1175.15,
+          "load": 375.12
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 72.65,
+      "recording_sha256": "c435f711bd31fb66c9a926d44c90c1e5fc6047fd2646a92c01fdfe7f0d86200d",
+      "metrics_sha256": "7f96325a972873270889de0b4fb61dd5822ed860b5b6b9de66dc1654e87321c7"
+    },
+    {
+      "candidate": "match",
+      "seed": 52837,
+      "split": "heldout",
+      "trial": "g1-tote-oplhch9_",
+      "passed": false,
+      "strict": false,
+      "reason": "Lost bilateral grasp during carry. L 19.3 N, R 0.0 N after 0.16 s, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 51.79,
+      "angle_error_rad": 0.17524,
+      "pre_place_contact_ms": 912,
+      "pinch_interruptions_ms": [
+        6,
+        2,
+        4,
+        4,
+        10,
+        22
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        198.13,
+        179.93
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 4.2,
+        "torso": [
+          201.18,
+          75.25
+        ],
+        "load": [
+          101.75,
+          65.26
+        ],
+        "peak": {
+          "torso": 1501.51,
+          "load": 377.78
+        }
+      },
+      "simulated_s": 39,
+      "elapsed_s": 59.08,
+      "recording_sha256": "19fc99a013c0f6415a856c3da5985e8478b552243607173ed38eb519e4f586fb",
+      "metrics_sha256": "16b498539f1be45efd6ee4bbd42eb41aaa382e1ebdc6243be3d463062a49ff81"
+    },
+    {
+      "candidate": "match",
+      "seed": 52838,
+      "split": "heldout",
+      "trial": "g1-tote-fopuw8sg",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 13.29,
+      "angle_error_rad": 0.11766,
+      "pre_place_contact_ms": 18,
+      "pinch_interruptions_ms": [
+        10,
+        2,
+        2,
+        4,
+        4,
+        4,
+        2,
+        2
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        170.62,
+        203.04
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          177.84,
+          69.45
+        ],
+        "load": [
+          88.37,
+          52.96
+        ],
+        "peak": {
+          "torso": 1243.52,
+          "load": 471.26
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 59.67,
+      "recording_sha256": "ee0d14fad46ef6a7257470552eb002055d2d2dbc4bc33a29b458841007b0e64b",
+      "metrics_sha256": "f6765bc737f4d3187dadbd49422ad36287912acd51ec0fcef60566d6cd768b10"
+    },
+    {
+      "candidate": "match",
+      "seed": 52839,
+      "split": "heldout",
+      "trial": "g1-tote-f68vwpsi",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Target miss 81.8 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 81.85,
+      "angle_error_rad": 0.08431,
+      "pre_place_contact_ms": 1376,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        203.83,
+        213.16
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 3.1,
+        "torso": [
+          175.77,
+          69.4
+        ],
+        "load": [
+          86.98,
+          54.52
+        ],
+        "peak": {
+          "torso": 1437.43,
+          "load": 373.62
+        }
+      },
+      "simulated_s": 42.26,
+      "elapsed_s": 62.48,
+      "recording_sha256": "e7c6fedfcab4980122579e0bf1c3c622880c474de624c874757614007a9e6dcb",
+      "metrics_sha256": "e1ced7aaab8a8225ee07a14a696e19614b0e1e5c93335bcee66a5545784affad"
+    },
+    {
+      "candidate": "match",
+      "seed": 52840,
+      "split": "heldout",
+      "trial": "g1-tote-ge8mmrcw",
+      "passed": false,
+      "strict": false,
+      "reason": "carry: Height error 32.7 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 20.82,
+      "angle_error_rad": 0.13103,
+      "pre_place_contact_ms": 660,
+      "pinch_interruptions_ms": [],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        268.06,
+        181.06
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 3,
+        "torso": [
+          175.59,
+          69.84
+        ],
+        "load": [
+          86.98,
+          54.17
+        ],
+        "peak": {
+          "torso": 1014.62,
+          "load": 412.23
+        }
+      },
+      "simulated_s": 42.26,
+      "elapsed_s": 61.84,
+      "recording_sha256": "d714ce396d759699f8a33233885af21a9d8eaa41235c743282423a9ef53059bd",
+      "metrics_sha256": "f587a0c1d025fa01667a4652a4172f53bcdc3a606d3caa78a6cfbeeb2f4cb9ca"
+    },
+    {
+      "candidate": "aligned",
+      "seed": 1126,
+      "split": "dev",
+      "trial": "g1-tote-h7ttlr6v",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 15.93,
+      "angle_error_rad": 0.06874,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        4,
+        4,
+        2,
+        10,
+        2,
+        6
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        4
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        145.62,
+        199.29
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          179.74,
+          68.78
+        ],
+        "load": [
+          87.94,
+          50.47
+        ],
+        "peak": {
+          "torso": 1382.66,
+          "load": 333.1
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 79.7,
+      "recording_sha256": "c1f1a89090a135bd7866029d0a7a4b7e3b67847915969273cf2fc78dadd0910e",
+      "metrics_sha256": "66c831b9def4a36649d84ae481ef20c8a0925bf80cc4c005d3808eb6303042a6",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 942
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 1127,
+      "split": "dev",
+      "trial": "g1-tote-g7eb6f7j",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 18.56,
+      "angle_error_rad": 0.06379,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        40,
+        4
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        221.66,
+        210.6
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          177.36,
+          71.19
+        ],
+        "load": [
+          84.07,
+          49.29
+        ],
+        "peak": {
+          "torso": 1221.18,
+          "load": 359.33
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 77.6,
+      "recording_sha256": "b102bf6882aef9e48811e710ae2ffdf1d2f2f33d000e164f3bda69e48075ddb6",
+      "metrics_sha256": "050fb40abe33eb619f1fbc47acce55d4dbe6c7935c73a556ec5aafd62edf7357",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 941
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 1252,
+      "split": "dev",
+      "trial": "g1-tote-1djrvxcg",
+      "passed": true,
+      "strict": true,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 19.16,
+      "angle_error_rad": 0.0729,
+      "pre_place_contact_ms": 22,
+      "pinch_interruptions_ms": [
+        6,
+        28,
+        6,
+        10,
+        8,
+        22
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        264.17,
+        224.57
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          183.31,
+          71.28
+        ],
+        "load": [
+          84.37,
+          48.62
+        ],
+        "peak": {
+          "torso": 1153.38,
+          "load": 374.32
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 76.95,
+      "recording_sha256": "8bbd009a2557e5dc5ff2d8312bcfec228be6bb7e077177333f3a1ff5f253ab94",
+      "metrics_sha256": "ff7c7e5ad1a8323df23ead38746e7f1ea5ed781c18eae5e7a6ded22e7eac1616",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 939
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 1257,
+      "split": "dev",
+      "trial": "g1-tote-w5u1cwl6",
+      "passed": false,
+      "strict": false,
+      "reason": "object lost robot support while airborne",
+      "falls": 0,
+      "drops": 1,
+      "interventions": 0,
+      "xy_mm": 14.26,
+      "angle_error_rad": 0.05563,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        8,
+        2,
+        10,
+        2,
+        2,
+        16,
+        2,
+        12
+      ],
+      "unsupported_ms": [
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        191.92,
+        208.51
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          170.42,
+          67.18
+        ],
+        "load": [
+          88.29,
+          50.85
+        ],
+        "peak": {
+          "torso": 1195.39,
+          "load": 368.24
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 81.3,
+      "recording_sha256": "0638daffb9e46619cd609aee862911cd8a5b13acf62ce21da9d3fb3c3cc98f00",
+      "metrics_sha256": "0e7516e80e01c9559ceaed4d46f88956268994be3682c4aa0fee7edf4844f1e0",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 943
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52831,
+      "split": "heldout",
+      "trial": "g1-tote-gck1c8_y",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 15.84,
+      "angle_error_rad": 0.12288,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        2,
+        6,
+        2,
+        2,
+        2
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        168.55,
+        231.05
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          165.73,
+          68.29
+        ],
+        "load": [
+          88.57,
+          55.33
+        ],
+        "peak": {
+          "torso": 1172.7,
+          "load": 322.89
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 67.26,
+      "recording_sha256": "50d7a629f3fde69ac03f0e140bc68dc223bf51cc5173a5533b6781180a3dc8fd",
+      "metrics_sha256": "6db8f94d617169f13a9d46d608830010a49ccb58ebae6eabc1e61053d451f19d",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 941
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52832,
+      "split": "heldout",
+      "trial": "g1-tote-qnrn1nh1",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 14.63,
+      "angle_error_rad": 0.11435,
+      "pre_place_contact_ms": 2,
+      "pinch_interruptions_ms": [
+        2,
+        4,
+        2,
+        2,
+        12,
+        4,
+        10,
+        2,
+        8,
+        4
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        269.03,
+        221.72
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          179.62,
+          69.44
+        ],
+        "load": [
+          91.09,
+          55.84
+        ],
+        "peak": {
+          "torso": 1169.12,
+          "load": 350.56
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 67.54,
+      "recording_sha256": "556e9256997569198cd722e82c94d1fbfa02ffc26122e0eb3dcfd2b73be28006",
+      "metrics_sha256": "dd72dd832213b3e512a7ba0a086e48f23fdce1a463f1bb3efcafd9be42ac4a27",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 935
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52833,
+      "split": "heldout",
+      "trial": "g1-tote-ia0uvexp",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 13.94,
+      "angle_error_rad": 0.11658,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        4,
+        8,
+        12
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        179.57,
+        229.46
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          183.1,
+          72.38
+        ],
+        "load": [
+          86.61,
+          49.21
+        ],
+        "peak": {
+          "torso": 1237.44,
+          "load": 348.14
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 62.46,
+      "recording_sha256": "5503bb445c901635c3b61a2d11b886405550b481b095741f14a06df7f797f63b",
+      "metrics_sha256": "526209adbc2de138e6a6b904ae00362add5943fdc50268fef9506aa9d997c390",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 940
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52834,
+      "split": "heldout",
+      "trial": "g1-tote-a44m1g7_",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 16.77,
+      "angle_error_rad": 0.12365,
+      "pre_place_contact_ms": 8,
+      "pinch_interruptions_ms": [
+        4,
+        4
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        166.98,
+        175.39
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          169.31,
+          68.71
+        ],
+        "load": [
+          83.01,
+          49.1
+        ],
+        "peak": {
+          "torso": 1029.4,
+          "load": 350.1
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 59.27,
+      "recording_sha256": "3c2bc0fab878a7b7afa1623dd994b1400af209fc73772d41a5d1ea10fdc7f66c",
+      "metrics_sha256": "76da1e5aedca712e4352b7e888249db90bec518bd50ba4ba5c10362a9a77f99e",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 939
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52835,
+      "split": "heldout",
+      "trial": "g1-tote-07bbhj34",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 14.2,
+      "angle_error_rad": 0.07007,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        2,
+        10,
+        10,
+        2,
+        2
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        201.49,
+        173.09
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          172.11,
+          67.55
+        ],
+        "load": [
+          88,
+          50.02
+        ],
+        "peak": {
+          "torso": 1404.02,
+          "load": 381.63
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 73.28,
+      "recording_sha256": "22c6ea8c4e4e669522d6a4f33d5ba57f4b6a57d283da1b39476398618f7519c2",
+      "metrics_sha256": "7a9d6faef2d0a1f02e6609641765da8e6dedb6ddbd081952fc7464f4ac320991",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 943
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52836,
+      "split": "heldout",
+      "trial": "g1-tote-k2e8ghki",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 15.31,
+      "angle_error_rad": 0.11069,
+      "pre_place_contact_ms": 38,
+      "pinch_interruptions_ms": [
+        4,
+        2,
+        2,
+        2,
+        16,
+        10,
+        2,
+        6,
+        16,
+        12
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        147.22,
+        221.61
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          178.22,
+          68.46
+        ],
+        "load": [
+          89.43,
+          51.9
+        ],
+        "peak": {
+          "torso": 1312.43,
+          "load": 309.8
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 59.88,
+      "recording_sha256": "92da029b73d2ca56e5294325b6c68e4c582cd5631bc2497777c8ab22e8fabda0",
+      "metrics_sha256": "d3de1f2f143df8cdf5ddf939af124fdaffb15f27d466ab37056d3b3760619f6e",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 942
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52837,
+      "split": "heldout",
+      "trial": "g1-tote-qpn5sc_m",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 15.73,
+      "angle_error_rad": 0.06338,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        4,
+        4,
+        10,
+        2,
+        6,
+        10,
+        2,
+        4,
+        10,
+        4
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        256.68,
+        169.9
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          168.17,
+          67.5
+        ],
+        "load": [
+          88.26,
+          53.93
+        ],
+        "peak": {
+          "torso": 1379.51,
+          "load": 444.2
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 72.96,
+      "recording_sha256": "bf4048f69077809c8d4de9ead58d9313cd986031cf165b786bc49d1953aa77eb",
+      "metrics_sha256": "865bcf177fdff08edbda6068a36d42b81258be41abab12bb64f5166e9e3b64c4",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 940
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52838,
+      "split": "heldout",
+      "trial": "g1-tote-_jx6evxh",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 10.12,
+      "angle_error_rad": 0.06004,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        2,
+        2,
+        38
+      ],
+      "unsupported_ms": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        197.71,
+        252.46
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 5,
+        "minimum_swing_mm": 0,
+        "torso": [
+          165.72,
+          68.89
+        ],
+        "load": [
+          89.71,
+          55.87
+        ],
+        "peak": {
+          "torso": 1017.77,
+          "load": 365.94
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 72.33,
+      "recording_sha256": "6f791cc6ec2007a49627bd11ba03edabf79fb96ee07ca7641ebf76773847dca1",
+      "metrics_sha256": "f2030ede8107ebeebc312399eefeef80e494a997bb837d3fc24d067fbe02fe75",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 945
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52839,
+      "split": "heldout",
+      "trial": "g1-tote-ilfs1qay",
+      "passed": false,
+      "strict": false,
+      "reason": "Descent correction exceeds configured grasp bounds",
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 15.71,
+      "angle_error_rad": 0.1225,
+      "pre_place_contact_ms": 20,
+      "pinch_interruptions_ms": [
+        6,
+        4,
+        2,
+        6
+      ],
+      "unsupported_ms": [],
+      "support_interruptions_from_release_ms": [],
+      "support_interruptions_after_opening_ms": [],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        273.72,
+        268.21
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 3,
+        "minimum_swing_mm": 0,
+        "torso": [
+          180.23,
+          72.42
+        ],
+        "load": [
+          85.36,
+          49.81
+        ],
+        "peak": {
+          "torso": 1024.83,
+          "load": 322.47
+        }
+      },
+      "simulated_s": 39.74,
+      "elapsed_s": 59.51,
+      "recording_sha256": "098d1c1fca387a2417c89c6adfead0dbb8f939a73128e6bda2eb91d13c57508f",
+      "metrics_sha256": "806ffe682c75ef474ce9907f01f4a5020b54b5e76d22f6997a9e53533bfafb5a",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 939
+      }
+    },
+    {
+      "candidate": "aligned",
+      "seed": 52840,
+      "split": "heldout",
+      "trial": "g1-tote-fi__w0_6",
+      "passed": true,
+      "strict": false,
+      "reason": null,
+      "falls": 0,
+      "drops": 0,
+      "interventions": 0,
+      "xy_mm": 11.57,
+      "angle_error_rad": 0.07904,
+      "pre_place_contact_ms": 0,
+      "pinch_interruptions_ms": [
+        2,
+        10,
+        2
+      ],
+      "unsupported_ms": [
+        2
+      ],
+      "support_interruptions_from_release_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2
+      ],
+      "support_interruptions_after_opening_ms": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        4,
+        2,
+        2,
+        2
+      ],
+      "over_limit_joint_steps": 0,
+      "peak_torque_ratio": 1,
+      "slip_mm": [
+        237.37,
+        209.04
+      ],
+      "walk": {
+        "planned": 13,
+        "miss": 3,
+        "extra": 4,
+        "minimum_swing_mm": 0,
+        "torso": [
+          184.79,
+          71.58
+        ],
+        "load": [
+          91.6,
+          53.52
+        ],
+        "peak": {
+          "torso": 1319.97,
+          "load": 451.03
+        }
+      },
+      "simulated_s": 49.24,
+      "elapsed_s": 71.31,
+      "recording_sha256": "d74cefebb6fa3d00bdb567314e44f5b092e246d329e587965c2fc3fadc742eb6",
+      "metrics_sha256": "c52755dc554f92f056acdba15a31654ff5e9467c6a99c6bc7e91995fa41d4267",
+      "first_change_vs_match": {
+        "command": 275,
+        "qpos": 276,
+        "object": 940
+      }
+    }
+  ]
+}

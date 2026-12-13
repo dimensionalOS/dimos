@@ -78,3 +78,8 @@ to check the summary. Do not retry failed seeds or treat them as new tests.
 [The three-depth study](/docs/benchmarks/robot-loop-20261213/depth-comparison.md)
 tests the restored pickup and a turn toward the selected spot using a
 table reconstructed from video.
+
+
+[The reserve comparison](/docs/benchmarks/robot-loop-20261213/stance-comparison.md)
+checks the restored pickup and six more changes to the walk. All six
+stops with the restored pickup on the reserve occurred before descent.
