@@ -90,9 +90,17 @@ class Review(BaseModel):
     observations: dict[Name, dict[str, Pixel]] = Field(min_length=2)
     references: tuple[MetricLength, ...] = Field(min_length=1)
     checks: tuple[MetricLength, ...] = ()
+    # Registered frames set aside for a visual check. Key each frame by filename.
+    image_checks: dict[str, dict[Name, Pixel]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def unique_lengths(self) -> Self:
+        used = {image for pixels in self.observations.values() for image in pixels}
+        for image, labels in self.image_checks.items():
+            if image in used:
+                raise ValueError(f"{image} already contributed to the landmark fit")
+            if not labels or labels.keys() - self.observations.keys():
+                raise ValueError(f"{image} needs checks of known landmarks")
         segments: set[frozenset[str]] = set()
         for length in (*self.references, *self.checks):
             pair = frozenset((length.start, length.end))
@@ -130,6 +138,9 @@ class MetricSurvey(BaseModel):
     check_errors_m: tuple[float, ...] = ()
     scale_sensitivity: float = Field(ge=0)
     landmarks: dict[str, Landmark]
+    image_errors_px: dict[str, dict[str, float]] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
 
 
 def _intersect(centres: Point, rays: Point) -> Point:
@@ -290,7 +301,26 @@ def measure(folder: Path) -> MetricSurvey:
                 " (over 3 percent). Recheck the images and lengths"
             )
         checks.append(delta)
+    # Use the independent clicks once, after triangulation. A camera may
+    # participate in SfM without contributing any marks to the fitted survey.
+    image_errors: dict[str, dict[str, float]] = {}
+    for image, labels in review.image_checks.items():
+        view = model.views.get(image)
+        if view is None:
+            raise ValueError(f"Unregistered check frame {image}")
+        image_errors[image] = {}
+        for label, (x, y) in labels.items():
+            if not (0 <= x < view.width and 0 <= y < view.height):
+                raise ValueError(f"{label} lies outside {image}")
+            prediction = _project([view], points[label].position)[0]
+            if not np.all((0 <= prediction) & (prediction < (view.width, view.height))):
+                raise ValueError(f"{label} projects outside {image}")
+            error_px = float(np.linalg.norm(prediction - (x, y)))
+            if error_px > 4:
+                raise ValueError(f"Check {label} on {image} missed by {error_px:.1f} px")
+            image_errors[image][label] = error_px
     return MetricSurvey(
+        image_errors_px=image_errors,
         video_sha256=model.video_sha256,
         camera_sha256=review.camera_sha256,
         review_sha256=hashlib.sha256(evidence).hexdigest(),

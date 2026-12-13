@@ -110,6 +110,29 @@ internal agreement. A wrong reference, a warped map or lens changes can
 still produce biased estimates. The scale reference cannot double as an
 independent test of the result. Inspect the remaining lengths.
 
+Reserve two or three well-separated registered frames before clicking any
+points. To test the fitted positions on other images, use `review_sheet`
+with the original observations and these unused filenames. Read the rulers
+immediately above and to the **left of the same tile**. Enter only clearly
+visible points. Add a field like this one to the review, replacing the
+example coordinates with measured pixels.
+
+```json
+{
+  "image_checks": {
+    "frame_00000084.jpg": {"rule_start": [442.5, 510.5], "rule_end": [811.5, 513.5]}
+  }
+}
+```
+
+Run `measure` again. The fit ignores these clicks. The check rejects frames
+used by any landmark, unregistered or invisible points and errors over
+4 pixels. Inspect `survey.image_errors_px` for each checked mark. A rejected
+check is evidence to inspect the images and assumptions. Record any second
+attempt separately. These checks share the camera solution and clip.
+They cannot independently establish metric scale or detect all lens bias.
+A survey with no image checks has no evidence from unused views.
+
 Metric positions still have arbitrary orientation and origin. Each
 scene author is responsible for defining its own axes, checking required
 geometry and choosing explicit collision and material assumptions.

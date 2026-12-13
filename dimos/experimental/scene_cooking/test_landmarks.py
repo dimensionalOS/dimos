@@ -171,3 +171,51 @@ def test_projected_patches_skip_cameras_facing_the_wrong_way() -> None:
         update={"camera_from_world": ((-1, 0, 0), (0, 1, 0), (0, 0, -1))}
     )
     assert "4" not in review_regions(model, {i: marks[i] for i in ("0", "7")})
+
+
+def test_unused_frame_does_not_change_triangulation_or_scale(
+    tmp_path: Path, survey: Review
+) -> None:
+    marks = {
+        name: {k: v for k, v in p.items() if k != "3"} for name, p in survey.observations.items()
+    }
+    path = tmp_path / "review.json"
+    baseline = survey.model_copy(update={"observations": marks})
+    path.write_text(baseline.model_dump_json())
+    original = measure(tmp_path)
+    assert "image_errors_px" not in original.model_dump()
+    x, y = survey.observations["one"]["3"]
+    check = {"3": {"one": (x + 1.0, y - 2.0)}}
+    path.write_text(baseline.model_copy(update={"image_checks": check}).model_dump_json())
+    result = measure(tmp_path)
+    assert result.landmarks == original.landmarks
+    assert result.metres_per_unit == original.metres_per_unit
+    assert result.image_errors_px["3"]["one"] == pytest.approx(np.sqrt(5))
+    assert result.review_sha256 != original.review_sha256
+    check["3"]["one"] = (x + 9.0, y)
+    path.write_text(baseline.model_copy(update={"image_checks": check}).model_dump_json())
+    with pytest.raises(ValueError, match="one on 3 missed by 9.0 px"):
+        measure(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("view", "code", "pixel", "why"),
+    [
+        ("1", "one", (300, 240), "already contributed"),
+        ("9", "one", (300, 240), "Unregistered"),
+        ("3", "absent", (300, 240), "known landmarks"),
+        ("3", "one", (320, -1), "lies outside"),
+    ],
+)
+def test_independent_pixels_require_an_unused_view(
+    tmp_path: Path, survey: Review, view: str, code: str, pixel: Pixel, why: str
+) -> None:
+    # Even a different mark in the same frame counts as a used view.
+    marks = {
+        name: {k: v for k, v in p.items() if k != "3"} for name, p in survey.observations.items()
+    }
+    del marks["one"]["1"]
+    trial = survey.model_copy(update={"observations": marks, "image_checks": {view: {code: pixel}}})
+    (tmp_path / "review.json").write_text(trial.model_dump_json())
+    with pytest.raises(ValueError, match=why):
+        measure(tmp_path)
