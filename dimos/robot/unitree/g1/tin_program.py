@@ -111,9 +111,14 @@ class Tin:
     def held(self) -> str:
         return f"holding_{self.name}"
 
+    @property
+    def destinations(self) -> dict[str, str]:
+        return {"outward": f"{self.name}_out", "original_spot": f"{self.name}_home"}
+
     def placements(self, position: tuple[float, float, float]) -> dict[str, FloatArray]:
         side = np.asarray(position) + np.array([self.direction * 0.080, 0, 0])
-        return {f"{self.name}_out": side, f"{self.name}_home": np.asarray(position)}
+        targets = self.destinations
+        return {targets["outward"]: side, targets["original_spot"]: np.asarray(position)}
 
     def pickup_reason(self, measurement: Measurement) -> str | None:
         x, y, _ = measurement.observation.object_position

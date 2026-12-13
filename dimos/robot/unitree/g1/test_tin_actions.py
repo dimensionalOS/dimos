@@ -124,6 +124,28 @@ def _start(area: TinActions) -> ProgramExecution:
     return run
 
 
+def test_room_observations_are_visible_outside_reach_but_only_local_tins_can_be_bound() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    for i in range(26):
+        t = i * 0.02
+        frame = KitchenFrame(objects=tuple(tin_sample(tin, t) for tin in (LEFT, RIGHT)))
+        kitchen.observe_frame(frame, t, t, np.zeros(3))
+    distant = kitchen.context(0.5, np.zeros(3), QUAT, None)
+    assert {obj.target for obj in distant.objects} == {LEFT.name, RIGHT.name}
+    assert all(obj.hint and not obj.collection for obj in distant.objects)
+    assert not any(o.target in (LEFT.name, RIGHT.name) for o in distant.offers)
+    frame = KitchenFrame(objects=tuple(tin_sample(tin, 0.52) for tin in (LEFT, RIGHT)))
+    kitchen.observe_frame(frame, 0.52, 0.52, EDGE.root)
+    nearby = kitchen.context(0.52, EDGE.root, QUAT, None)
+    assert [obj.target for obj in nearby.objects] == [RIGHT.name, LEFT.name]
+    assert all(obj.collection == "tins_in_strip" for obj in nearby.objects)
+    assert [obj.destinations["outward"] for obj in nearby.objects] == [
+        f"{RIGHT.name}_out",
+        f"{LEFT.name}_out",
+    ]
+    assert kitchen.context(0.8, EDGE.root, QUAT, None).objects == ()
+
+
 def test_tin_selection_is_local_and_never_uses_a_stale_tote_revision() -> None:
     kitchen = KitchenActions(None, MODEL_DIR)
     original = kitchen.active.revision
@@ -476,6 +498,7 @@ def test_resume_single_hand_after_measured_lean(tin: Tin, lean: float, spot: str
     moving = area.context(0.54, root, QUAT, None)
     offer = next(o for o in moving.offers if o.target == action.target)
     assert offer.reason and offer.position == chosen.position
+    assert offer.position is not None and program.destination is not None
     np.testing.assert_allclose(offer.position, program.destination)
 
 

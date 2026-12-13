@@ -14,17 +14,18 @@
 
 """Select the nearby kitchen work area between interactions, never during a grasp."""
 
+from math import hypot
 from pathlib import Path
 import uuid
 
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
-from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE
+from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAGE, SAND, TaskFrame
 from dimos.robot.unitree.g1.manipulation import PoseProgram
 from dimos.robot.unitree.g1.tin_actions import TinActions
 from dimos.robot.unitree.g1.tin_program import RIGHT, TINS
 from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, KitchenObject
-from dimos.spec.actions import Action
+from dimos.spec.actions import Action, ActionContext, ActionObject
 
 WorkArea = ToteActions | TinActions
 
@@ -34,6 +35,8 @@ class KitchenActions:
         self.totes = ToteActions(bundle, model_directory)
         self.tins = TinActions()
         self.active: WorkArea = self.totes
+        self._frame: KitchenFrame | None = None
+        self._capture = -float("inf")
 
     @property
     def unloaded(self) -> bool:
@@ -45,8 +48,65 @@ class KitchenActions:
     def observe_frame(
         self, frame: KitchenFrame, now: float, wall: float, root: FloatArray | None
     ) -> None:
+        if self._frame is None or frame.ts > self._frame.ts:
+            self._frame = frame
+            self._capture = now - (wall - frame.ts)
         for obj in frame.objects:
             self.observe(obj, now, wall, root)
+
+    def context(
+        self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
+    ) -> ActionContext:
+        """Report observed objects across the room, keeping execution local to one stance."""
+        context = self.active.context(now, root, quat, reason)
+        frame = self._frame
+        if frame is None or not 0 <= now - self._capture <= MAX_AGE:
+            return context
+        first = frame.objects[0]
+        if first.frame_id != context.frame_id or first.snapshot.backend != "mujoco":
+            return context
+        try:
+            transform = TaskFrame.from_object(first)
+        except ValueError:
+            return context
+        x, y, _ = transform.rotation.apply(root) + transform.origin
+        observed = {obj.snapshot.entity: obj for obj in frame.objects}
+        objects = []
+        # A stable order matters when both tins can be moved in one run.
+        for key in (*TINS, SAND.tote, SAGE.tote):
+            obj = observed.get(key)
+            if obj is None or obj.body_path != f"/apartment/{key}":
+                continue
+            px, py, pz = obj.snapshot.pose[:3]
+            collection = None
+            destinations = {}
+            if key in TINS:
+                tin = TINS[key]
+                name = tin.label
+                hint = "Face the long table edge"
+                if self.active is self.tins:
+                    hint = ""
+                    if self.tins.in_selection(tin, now):
+                        collection = "tins_in_strip"
+                        destinations = tin.destinations
+            else:
+                site = SAND if key == SAND.tote else SAGE
+                name = site.label
+                hint = "Face this end of the table"
+                if self.active is self.totes and self.totes.site is site:
+                    hint = ""
+            objects.append(
+                ActionObject(
+                    target=key,
+                    name=name,
+                    position=(px, py, pz),
+                    distance_m=hypot(px - x, py - y),
+                    hint=hint,
+                    collection=collection,
+                    destinations=destinations,
+                )
+            )
+        return context.model_copy(update={"objects": tuple(objects)})
 
     def observe(
         self, message: KitchenObject, now: float, wall: float, root: FloatArray | None

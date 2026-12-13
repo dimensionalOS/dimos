@@ -176,6 +176,17 @@ def test_far_edge_spawn_faces_the_opposite_direction_without_editing_the_source(
     assert scene.usd == original
 
 
+def test_tin_spawn_faces_the_middle_of_the_long_edge(scene: UsdModel) -> None:
+    pxr = load_pxr()
+    result = KitchenLivingConfig(usd=scene, main_spawn="tin_approach")
+    stage = open_stage(result.usd.usd)
+    pose = pxr.UsdGeom.Xformable(
+        stage.GetPrimAtPath("/apartment/spawns/main")
+    ).GetLocalTransformation()
+    np.testing.assert_allclose(pose.ExtractTranslation(), [-1.30, 0.72, 0], atol=1e-10)
+    np.testing.assert_allclose(pose.TransformDir(pxr.Gf.Vec3d(1, 0, 0)), [0, -1, 0], atol=1e-10)
+
+
 def test_emit_one_complete_frame_even_with_latest_delivery(scene: UsdModel) -> None:
     kitchen = KitchenLiving(usd=scene, main_spawn="tote_approach")
     received: list[KitchenFrame] = []

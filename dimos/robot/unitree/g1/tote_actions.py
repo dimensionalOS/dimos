@@ -351,6 +351,8 @@ class ToteActions:
             *,
             region: str | None = None,
             footprint: tuple[tuple[float, float], ...] | None = None,
+            method: str | None = None,
+            via: Action | None = None,
         ) -> ActionOffer:
             if isinstance(anchor, Station):
                 footprint = anchor.footprint
@@ -362,6 +364,8 @@ class ToteActions:
                 target=target if verb == "pick" else self.site.target(target),
                 label=label,
                 object_name=name,
+                method=method,
+                via=via,
                 position=_point(self.site.in_scene(anchor)),
                 region=self.site.target(region) if region else None,
                 footprint=footprint,
@@ -460,6 +464,7 @@ class ToteActions:
                 ("ready",),
                 "lifted",
                 pickup_reason,
+                method="Both hands · reach, grasp the rims and lift",
             ),
             offer(
                 "carry",
@@ -470,6 +475,7 @@ class ToteActions:
                 ("lifted",),
                 "at_counter",
                 carry_reason,
+                method="Follow the counter route while checking both grips",
             ),
             offer(
                 "place",
@@ -479,6 +485,8 @@ class ToteActions:
                 TASK_COUNTER,
                 ("at_counter",),
                 "placed",
+                method="Lower, release and verify counter support",
+                via=Action(verb="carry", target=self.site.target("counter")),
             ),
             offer(
                 "place",

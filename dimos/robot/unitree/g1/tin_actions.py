@@ -250,6 +250,18 @@ class TinActions:
             for name in TINS
         )
 
+    def in_selection(self, tin: Tin, now: float) -> bool:
+        """Only settled tins still in the starting strip belong to the next batch."""
+        sample = self.latest.get(tin.name)
+        return (
+            sample is not None
+            and not self.invalid
+            and 0 <= now - sample.observation.time <= MAX_AGE
+            and self._stable()
+            and _resting(sample)
+            and tin.in_strip(sample)
+        )
+
     def context(
         self, now: float, root: FloatArray, quat: FloatArray, reason: str | None
     ) -> ActionContext:
@@ -321,6 +333,7 @@ class TinActions:
             *,
             requires: str = "ready",
             produces: str = "ready",
+            method: str | None = None,
         ) -> None:
             footprint = None
             if isinstance(point, Station):
@@ -349,6 +362,7 @@ class TinActions:
                     requires=(requires,),
                     footprint=footprint,
                     produces=produces,
+                    method=method,
                     reason=unavailable,
                 )
             )
@@ -372,6 +386,7 @@ class TinActions:
                     tin.label,
                     np.asarray(obj.observation.object_position),
                     tin.blocked(obj) or aligned,
+                    method="Push sideways, withdraw and check both objects",
                 )
         for tin in TINS.values():
             obj = self.latest.get(tin.name)
@@ -385,6 +400,7 @@ class TinActions:
                 np.asarray(obj.observation.object_position),
                 tin.pickup_reason(obj) or aligned,
                 produces=tin.held,
+                method=("Right" if tin.hand else "Left") + " hand · reach, pinch and lift",
             )
             # A set-down is measured from the pickup, even after choose()
             # ends the wait. Keep the same location in the live menu and
@@ -402,7 +418,16 @@ class TinActions:
                     if key.endswith("_out")
                     else "Pick-up spot"
                 )
-                offer("place", key, "Place", name, goal, blocked, requires=tin.held)
+                offer(
+                    "place",
+                    key,
+                    "Place",
+                    name,
+                    goal,
+                    blocked,
+                    requires=tin.held,
+                    method="Lower, release and verify support",
+                )
         cleared = None
         if (
             not (running or reason)

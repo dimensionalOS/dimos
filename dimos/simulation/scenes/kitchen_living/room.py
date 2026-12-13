@@ -287,7 +287,7 @@ def measured_table(usd: UsdModel, layout: TableFixture) -> UsdModel:
 
 class KitchenLivingConfig(SimSceneConfig):
     usd: UsdModel = Field(default_factory=lambda: scene_usd(SCENE))
-    main_spawn: Literal["default", "tote_approach", "sage_approach"] = "default"
+    main_spawn: Literal["default", "tote_approach", "sage_approach", "tin_approach"] = "default"
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE
     table_fixture: Path | None = None
 
@@ -308,17 +308,20 @@ class KitchenLivingConfig(SimSceneConfig):
                     "A reviewed table needs the tote approach spawn and small tote scale"
                 )
             self.usd = measured_table(self.usd, self.layout)
-        if self.main_spawn in ("tote_approach", "sage_approach"):
+        if self.main_spawn != "default":
             pxr = load_pxr()
             layer = layer_from(
-                pxr, self.usd.usd, "kitchen-living tote approach", self.usd.asset_root
+                pxr, self.usd.usd, "kitchen-living table approach", self.usd.asset_root
             )
             stage = pxr.Usd.Stage.Open(layer)
             spawn = stage.GetPrimAtPath("/apartment/spawns/main")
             if not spawn:
                 raise ValueError("Apartment scene has no main spawn")
             transform = pxr.Gf.Matrix4d(1)
-            if self.main_spawn == "sage_approach":
+            if self.main_spawn == "tin_approach":
+                transform.SetRotate(pxr.Gf.Rotation(pxr.Gf.Vec3d(0, 0, 1), -90))
+                transform.SetTranslateOnly(pxr.Gf.Vec3d(-1.30, 0.72, 0))
+            elif self.main_spawn == "sage_approach":
                 x, y = SAGE_XY
                 transform.SetTranslateOnly(pxr.Gf.Vec3d(x - 0.59, y, 0))
             else:

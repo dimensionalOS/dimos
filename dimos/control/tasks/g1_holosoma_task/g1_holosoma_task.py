@@ -873,7 +873,7 @@ class G1HolosomaTask(BaseControlTask):
 
     def action_context(self) -> ActionContext:
         with self.lock:
-            if self.actions is None:
+            if self.kitchen is None:
                 raise ValueError("Contextual actions are disabled for this policy and scene")
             reason = None
             try:
@@ -883,12 +883,12 @@ class G1HolosomaTask(BaseControlTask):
             if (
                 self.execution
                 and self.execution.running
-                and self.actions.execution is not self.execution
+                and self.kitchen.active.execution is not self.execution
             ):
                 reason = "Another transfer is running"
             if self.mode == "three_point" or self.command.any():
                 reason = "Finish manual control and select Hold before starting an action"
-            return self.actions.context(
+            return self.kitchen.context(
                 time.perf_counter(),
                 self.current_root.position if self.current_root else np.zeros(3),
                 self.current_quat,
