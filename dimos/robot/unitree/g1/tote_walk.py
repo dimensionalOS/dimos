@@ -76,6 +76,18 @@ class PlantedFeet:
     def orientation(self, side: int) -> Rotation:
         return Rotation.from_euler("z", self.heading + side * np.deg2rad(6))
 
+    def approach_distance(self, ankles: FloatArray) -> float:
+        """Check the measured support before asking for the next pair of steps."""
+        if (
+            np.max(np.abs(ankles[:, 2] - _ANKLE_HEIGHT_M)) > 0.023
+            or (ankles[1, :2] - ankles[0, :2]) @ self.left < 0.115
+        ):
+            raise ValueError("Align both feet flat and clear before pickup")
+        distance = float(np.max(np.linalg.norm(self.targets - ankles[:, :2], axis=1)))
+        if distance > 0.34:
+            raise ValueError("Feet outside the pickup approach. Align before reaching")
+        return distance
+
     def reference(
         self, start: KeypointPoses, goal: KeypointPoses, duration: float
     ) -> FivePointTrajectory:
@@ -130,16 +142,9 @@ class PickupSteps(BaseModel):
         landing_stance = self.stance(goal)
         forward, left = landing_stance.forward, landing_stance.left
         ankles = start.positions[2:4]
-        if (
-            np.max(np.abs(ankles[:, 2] - _ANKLE_HEIGHT_M)) > 0.023
-            or (ankles[1, :2] - ankles[0, :2]) @ left < 0.115
-        ):
-            raise ValueError("Align both feet flat and clear before pickup")
+        distance = landing_stance.approach_distance(ankles)
         first = 2 if (ankles[0, :2] - ankles[1, :2]) @ forward <= 0 else 3
         targets = landing_stance.targets
-        distance = float(np.max(np.linalg.norm(targets - ankles[:, :2], axis=1)))
-        if distance > 0.34:
-            raise ValueError("Feet outside the pickup approach. Align before reaching")
         # Never stretch a single swing to cover a long approach. A trailing
         # foot several centimetres behind the pelvis needs an extra pair.
         count = 4 if distance > 0.225 else 2

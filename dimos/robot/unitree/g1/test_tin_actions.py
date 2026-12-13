@@ -424,6 +424,7 @@ def test_wait_out_the_final_step_before_testing_tin_reach(
     end = program.reference_end
     here = _neutral()
     here.positions[4:6] = program.stages[-1].target.positions[:2]
+    here.positions[2:4] = [[-1.433, 0.72, 0.035], [-1.167, 0.72, 0.035]]
     here.positions[0] = EDGE.root
     here.orientations[0] = QUAT
     t = 0.50
@@ -820,87 +821,6 @@ def test_finish_the_step_above_the_rim_or_stop(event: str) -> None:
 
 
 @pytest.mark.parametrize("tin", [LEFT, RIGHT])
-@pytest.mark.parametrize(
-    "event",
-    [
-        "side",
-        "outside",
-        "inside",
-        "short",
-        "deep",
-        "far",
-        "miss",
-        "contact",
-        "missing",
-        "loose",
-        "moved",
-        "low",
-    ],
-)
-def test_second_pick_rechecks_the_rim_from_planted_feet(tin: Tin, event: str) -> None:
-    area = ready()
-    _, program = _lift(area, tin)
-    _phase(program, "reach")
-    target = program.stages[program.index].target
-    before = target.positions.copy()
-    neutral = _neutral()
-    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
-    hand = tin.hand
-    reading = replace(
-        area.latest[tin.name].observation,
-        time=0.5,
-        robot_force=None if event == "missing" else (0.25 if event == "contact" else 0.0),
-        support_force=0.2 if event == "loose" else 1.8,
-    )
-    if event == "moved":
-        x, y, z = reading.object_position
-        reading = replace(reading, object_position=(x + 0.005, y, z))
-    wrists.orientations[hand] = [1, 0, 0, 0]
-    centred = np.asarray(program.pickup) - np.array([0.158, 0, 0])
-    # On opposite approaches in a896 the open left wrist missed the
-    # centre by +19 and -30 mm. Both stops preceded finger contact.
-    error = {
-        # In d9ef the right pad overshot in depth by 31 and 29 mm.
-        "deep": (0.007, -0.031, 0.112),
-        "far": (0.007, -0.040, 0.112),
-        "short": (0.0, 0.029, 0.133),
-        "outside": (0.019, -0.009, 0.138),
-        "inside": (-0.030, -0.012, 0.119),
-    }.get(event, (-0.034, 0.012, 0.101 if event == "low" else 0.130))
-    wrists.positions[hand] = centred + error
-    if event not in ("side", "outside", "inside", "short", "deep", "miss"):
-        with pytest.raises(ValueError, match="entry band"):
-            program.step(0.5, wrists, settled=True, observation=reading)
-        assert program.phase == "reach" and program.openings == (1, 1)
-        return
-    update = program.step(0.5, wrists, settled=True, observation=reading)
-    assert update and update.correction and isinstance(update.walk, PlantedFeet)
-    assert program.phase == "reach" and program.openings == (1, 1)
-    delta = update.target.positions - before
-    assert 0 < np.linalg.norm(delta) <= 0.022001
-    assert delta[hand, :2] @ error[:2] < 0
-    correction = delta[hand, :2].copy()
-    delta[hand, :2] = 0
-    np.testing.assert_array_equal(delta, 0)
-    np.testing.assert_array_equal(target.positions, before)
-    now = program.reference_end + 0.45
-    reading = replace(reading, time=now)
-    if event == "miss":
-        with pytest.raises(ValueError, match="entry band"):
-            program.step(now, wrists, settled=True, observation=reading)
-        assert program.phase == "reach" and program.openings == (1, 1)
-        return
-    wrists.positions[hand] = centred + np.array([0.006, 0.010, 0.123])
-    lower = program.step(now, wrists, settled=True, observation=reading)
-    assert lower and program.phase == "lower" and lower.walk is update.walk
-    if hand == RIGHT.hand:
-        base = program.stages[program.index].target
-        np.testing.assert_allclose(
-            lower.target.positions[hand, :2] - base.positions[hand, :2], correction
-        )
-
-
-@pytest.mark.parametrize("tin", [LEFT, RIGHT])
 def test_landing_with_light_support_preserves_the_pinch_and_feet(tin: Tin) -> None:
     area = ready()
     _, program = _hold(area, tin)
@@ -969,7 +889,7 @@ def test_open_entry_measures_depth_before_closing(event: str) -> None:
     assert trim and trim.correction and isinstance(trim.walk, PlantedFeet)
     assert program.phase == "lower" and program.openings == (1, 1)
     delta = np.zeros_like(original.positions)
-    delta[0] = [-0.008, -0.019, 0]
+    delta[0] = [-0.008, -0.021, 0.005]
     np.testing.assert_allclose(trim.target.positions, original.positions + delta)
     np.testing.assert_array_equal(trim.target.orientations, original.orientations)
     now = program.reference_end + 0.44
@@ -1527,11 +1447,9 @@ def test_upright_drop_on_table_releases_only_after_sustained_separation() -> Non
     assert not run.running
 
 
-@pytest.mark.parametrize(
-    "across,short,correction", [(0.0108, 0.002, 0.010), (0.01526, -0.0112, 0.023)]
-)
+@pytest.mark.parametrize("across,short", [(0.0108, 0.002), (0.01526, -0.0112)])
 def test_return_from_the_aisle_keeps_the_left_palm_clear_of_the_near_rim(
-    across: float, short: float, correction: float
+    across: float, short: float
 ) -> None:
     area = ready()
     _, program = _lift(area, LEFT)
@@ -1544,8 +1462,24 @@ def test_return_from_the_aisle_keeps_the_left_palm_clear_of_the_near_rim(
     lower = program.step(0.5, wrists, settled=True, observation=sample)
     assert lower and isinstance(lower.walk, PlantedFeet) and program.openings == (1, 1)
     delta = lower.target.positions - program.stages[program.index].target.positions
-    np.testing.assert_allclose(delta[0], [0.0, correction, 0.005])
+    np.testing.assert_allclose(delta[0], [0.0, 0.0, 0.036])
     np.testing.assert_allclose(delta[1:], 0)
+    # The measured palm, rather than the earlier torso offset, now
+    # determines the final correction. Both feet stay in the same stance.
+    now = program.reference_end + 0.45
+    rotation = Rotation.from_euler("ZY", [-90, 54], degrees=True)
+    wrists.orientations[0] = rotation.as_quat(scalar_first=True)
+    wrists.positions[0] = (
+        sample.object_position
+        - rotation.apply([0.184, 0, -0.016])
+        + np.array([0.005, -0.016, 0.022])
+    )
+    final = program.step(now, wrists, settled=True, observation=replace(sample, time=now))
+    assert final and final.correction and final.walk is lower.walk
+    np.testing.assert_allclose(
+        final.target.positions[0] - lower.target.positions[0], [-0.004, 0.0128, -0.0248], atol=1e-8
+    )
+    assert program.phase == "lower" and program.openings == (1, 1)
 
 
 @pytest.mark.parametrize("event", ["centred", "still_deep", "contact"])
@@ -1614,7 +1548,7 @@ def test_open_jaws_reserve_fingertip_margin_before_carrying(event: str) -> None:
         assert 0.020 < np.linalg.norm(shift[1]) <= 0.025001
         assert shift[1, 0] > 0 and shift[1, 1] < 0
     else:
-        assert -0.012 < shift[1, 1] < -0.008
+        assert -0.015 < shift[1, 1] < -0.013
         assert shift[1, 0] == pytest.approx(0.003)
     assert shift[1, 2] == 0
     now = program.reference_end + 0.44

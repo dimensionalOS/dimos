@@ -32,7 +32,7 @@ from dimos.robot.unitree.g1.test_tin_actions import (
     tin_sample,
 )
 from dimos.robot.unitree.g1.tin_actions import TinActions
-from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT, Tin, TinTransfer
+from dimos.robot.unitree.g1.tin_program import AWAY, EDGE, LEFT, RIGHT, Tin, TinTransfer
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,
@@ -345,7 +345,7 @@ def test_single_open_finger_correction_requires_fresh_entry(event: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "event", ["centred", "still_short", "contact", "moved", "unsupported", "too_far"]
+    "event", ["centred", "still_short", "tip", "contact", "moved", "unsupported", "too_far"]
 )
 def test_left_pinch_checks_depth_in_the_finger_plane_before_carry(event: str) -> None:
     area = ready()
@@ -382,7 +382,7 @@ def test_left_pinch_checks_depth_in_the_finger_plane_before_carry(event: str) ->
     assert trim and trim.correction and isinstance(trim.walk, PlantedFeet)
     assert program.phase == "lower" and program.openings == (1, 1)
     delta = trim.target.positions - original.positions
-    np.testing.assert_allclose(delta[0], [0.00353, -0.00781, 0], atol=2e-5)
+    np.testing.assert_allclose(delta[0], [0.00353, -0.01381, 0.008], atol=2e-5)
     np.testing.assert_array_equal(delta[1:], 0)
     now = program.reference_end + 0.44
     sample = replace(sample, time=now)
@@ -393,7 +393,15 @@ def test_left_pinch_checks_depth_in_the_finger_plane_before_carry(event: str) ->
         return
     rotation = Rotation.from_euler("xyz", [2.818, 53.397, -87.831], degrees=True)
     wrists.orientations[0] = rotation.as_quat(scalar_first=True)
-    wrists.positions[0] = sample.object_position - rotation.apply([0.17782, 0.00626, -0.00845])
+    if event == "tip":
+        # Previously accepted. At 166 mm projected depth the last pair of
+        # pad contacts can walk off the edge during the loaded pivot.
+        wrists.positions[0] = sample.object_position - rotation.apply([0.17782, 0.00626, -0.00845])
+        with pytest.raises(ValueError, match="Cannot centre"):
+            program.step(now, wrists, settled=True, observation=sample)
+        assert program.openings == (1, 1)
+        return
+    wrists.positions[0] = sample.object_position - rotation.apply([0.180, 0.002, -0.018])
     close = program.step(now, wrists, settled=True, observation=sample)
     assert close and close.walk is trim.walk and program.phase == "close"
 
@@ -691,3 +699,212 @@ def test_deep_left_landing_slows_over_the_patch_until_supported(
         assert dx == 0
     assert transfer.phase == "place" and transfer.openings[LEFT.hand] < 1
     np.testing.assert_array_equal(transfer.destination, goal)
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize("settles", [True, False])
+def test_last_step_allows_wrist_to_settle_before_testing_the_rim(tin: Tin, settles: bool) -> None:
+    area = ready()
+    _, program = _lift(area, tin)
+    _phase(program, "reach")
+    sample = area.latest[tin.name].observation
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    centred = np.asarray(program.pickup) - [0.158, 0, 0]
+    wrists.positions[tin.hand] = centred + np.array([0.041, 0, 0.13])
+    assert program.step(0.5, wrists, settled=False, observation=sample) is None
+    assert program.phase == "reach" and program.openings == (1, 1)
+
+    if settles:
+        wrists.positions[tin.hand] = centred + np.array([0.0, 0, 0.13])
+        lower = program.step(0.56, wrists, settled=True, observation=replace(sample, time=0.56))
+        assert lower and not lower.correction and program.phase == "lower"
+    else:
+        # Even with continuing motion, the approach must finish or fail.
+        for now in (0.56, 0.62, 0.68, 0.72):
+            assert (
+                program.step(now, wrists, settled=False, observation=replace(sample, time=now))
+                is None
+            )
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(0.76, wrists, settled=False, observation=replace(sample, time=0.76))
+        assert program.phase == "reach" and program.openings == (1, 1)
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize(
+    "event",
+    [
+        "side",
+        "outside",
+        "inside",
+        "short",
+        "deep",
+        "far",
+        "miss",
+        "contact",
+        "missing",
+        "loose",
+        "moved",
+        "low",
+    ],
+)
+def test_second_pick_rechecks_the_rim_from_planted_feet(tin: Tin, event: str) -> None:
+    area = ready()
+    _, program = _lift(area, tin)
+    _phase(program, "reach")
+    target = program.stages[program.index].target
+    before = target.positions.copy()
+    neutral = _neutral()
+    wrists = KeypointPoses(neutral.positions[4:6].copy(), neutral.orientations[4:6].copy())
+    hand = tin.hand
+    reading = replace(
+        area.latest[tin.name].observation,
+        time=0.5,
+        robot_force=None if event == "missing" else (0.25 if event == "contact" else 0.0),
+        support_force=0.2 if event == "loose" else 1.8,
+    )
+    if event == "moved":
+        x, y, z = reading.object_position
+        reading = replace(reading, object_position=(x + 0.005, y, z))
+    wrists.orientations[hand] = [1, 0, 0, 0]
+    centred = np.asarray(program.pickup) - np.array([0.158, 0, 0])
+    # On opposite approaches in a896 the open left wrist missed the
+    # centre by +19 and -30 mm. Both stops preceded finger contact.
+    error = {
+        # In d9ef the right pad overshot in depth by 31 and 29 mm.
+        "deep": (0.007, -0.031, 0.112),
+        "far": (0.007, -0.040, 0.112),
+        "short": (0.0, 0.029, 0.133),
+        "outside": (0.019, -0.009, 0.138),
+        "inside": (-0.030, -0.012, 0.119),
+    }.get(event, (-0.034, 0.012, 0.101 if event == "low" else 0.130))
+    wrists.positions[hand] = centred + error
+    if event not in ("side", "outside", "inside", "short", "deep", "miss"):
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(0.5, wrists, settled=True, observation=reading)
+        assert program.phase == "reach" and program.openings == (1, 1)
+        return
+    update = program.step(0.5, wrists, settled=True, observation=reading)
+    assert update and update.correction and isinstance(update.walk, PlantedFeet)
+    assert program.phase == "reach" and program.openings == (1, 1)
+    delta = update.target.positions - before
+    assert 0 < np.linalg.norm(delta) <= 0.022001
+    assert delta[hand, :2] @ error[:2] < 0
+    correction = delta[hand, :2].copy()
+    delta[hand, :2] = 0
+    np.testing.assert_array_equal(delta, 0)
+    np.testing.assert_array_equal(target.positions, before)
+    now = program.reference_end + 0.45
+    reading = replace(reading, time=now)
+    if event == "miss":
+        with pytest.raises(ValueError, match="entry band"):
+            program.step(now, wrists, settled=True, observation=reading)
+        assert program.phase == "reach" and program.openings == (1, 1)
+        return
+    wrists.positions[hand] = centred + np.array([0.006, 0.010, 0.123])
+    lower = program.step(now, wrists, settled=True, observation=reading)
+    assert lower and program.phase == "lower" and lower.walk is update.walk
+    if hand == RIGHT.hand:
+        base = program.stages[program.index].target
+        np.testing.assert_allclose(
+            lower.target.positions[hand, :2] - base.positions[hand, :2], correction
+        )
+
+
+@pytest.mark.parametrize("lands", [True, False])
+def test_line_up_checks_the_trailing_ankle_before_offering_the_next_reach(lands: bool) -> None:
+    area = ready()
+    action = Action(verb="approach", target="tins")
+    pose = _neutral()
+    pose.positions[:] = AWAY.root
+    pose.orientations[:] = QUAT
+    program = area.prepare(action, pose, _neutral(), 0.5, 0.25, 1)
+    assert program
+    run = ProgramExecution(program, "map", 0.50, area.digest)
+    area.start(action, run)
+    assert run.advance(0.50, pose)
+    pose.positions[4:6] = program.stages[-1].target.positions[:2]
+    pose.positions[0] = EDGE.root
+    # In the kitchen run the right ankle started 53 mm above the floor,
+    # then rose to 83 mm as the left arm came up.
+    pose.positions[2:4] = [[-1.394, 0.850, 0.053], [-1.181, 0.797, 0.035]]
+    updates = 0
+    for i in range(1, 551):
+        now = 0.5 + 0.02 * i
+        for tin in (LEFT, RIGHT):
+            area.observe(tin_sample(tin, 100 + now), now, 100 + now)
+        area.fresh(now)
+        update = run.advance(now, pose)
+        if update:
+            assert update.correction and isinstance(update.walk, PickupSteps)
+            assert program.openings == (1, 1)
+            updates += 1
+            if lands:
+                pose.positions[2:4] = [[-1.43, 0.719, 0.035], [-1.17, 0.719, 0.035]]
+            else:
+                pose.positions[2, 2] = 0.083
+        area.refresh(pose)
+        if not run.running:
+            break
+    assert updates == 1 and area.current
+    if lands:
+        assert area.current.state == "succeeded"
+    else:
+        assert area.current.state == "failed"
+        assert "feet flat" in area.current.detail
+        assert area.state == "ready"
+
+
+@pytest.mark.parametrize("event", ["contact", "moved", "unsupported", "miss"])
+def test_open_hand_never_continues_blindly_through_the_rim(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, RIGHT)
+    _phase(program, "reach")
+    sample = area.latest[RIGHT.name].observation
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    wrists.positions[1] = np.add(sample.object_position, (-0.158, 0, 0.12))
+    assert program.step(0.5, wrists, settled=True, observation=sample)
+    now = program.reference_end + 0.45
+    wrists.positions[1] = np.add(sample.object_position, (-0.184, 0, 0.052))
+    if event == "miss":
+        wrists.positions[1, 0] += 0.035
+    sample = replace(
+        sample,
+        time=now,
+        object_position=tuple(
+            np.add(sample.object_position, (0.008 if event == "moved" else 0, 0, 0))
+        ),
+        robot_force=0.25 if event == "contact" else 0.0,
+        support_force=0.0 if event == "unsupported" else 1.86,
+    )
+    with pytest.raises(ValueError, match="above the rim"):
+        program.step(now, wrists, settled=True, observation=sample)
+    assert program.openings == (1, 1) and program.phase == "lower"
+
+
+@pytest.mark.parametrize("offset, drop", [(0.019, 0.0), (0.008, 0.025)])
+def test_loaded_table_descent_centres_in_air_before_taking_the_next_step(
+    offset: float, drop: float
+) -> None:
+    area = ready()
+    run, transfer = _hold(area, LEFT)
+    assert run.observation
+    goal = np.asarray([-1.0, 0.16, 0.777])
+    transfer.carried = True
+    transfer.land(_neutral(), _neutral(), goal)
+    area.start(Action(verb="place", target="tin_2/here/-50/8"), run)
+    _phase(transfer, "place")
+    sample = replace(
+        run.observation,
+        time=0.56,
+        support_force=0,
+        clearance=0.055,
+        object_position=tuple(goal + np.array([-offset, 0, 0.055])),
+        object_orientation=(1.0, 0.0, 0.0, 0.0),
+    )
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    descent = transfer.step(0.56, wrists, settled=True, observation=sample)
+    assert descent and descent.correction and transfer.phase == "place"
+    assert 0 < descent.target.positions[0, 0] <= 0.014
+    assert descent.target.positions[0, 2] == pytest.approx(-drop)
+    assert transfer.openings[0] < 1

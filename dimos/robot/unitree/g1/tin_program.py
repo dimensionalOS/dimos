@@ -42,6 +42,8 @@ JAW_MARGIN = (OPENING - DIAMETER) / 2
 MIN_SLIDE = 0.055
 PAD = (0.163, 0.0, 0.0)
 PINCH = (0.158, 0.0, 0.0)
+# Stop short of the rim, then measure the final open-jaw approach.
+RIM_CLEARANCE = 0.036
 PLACEMENT_TOLERANCE = 0.025
 # At rest the tracker stops 2–5 cm short of the torso reference. Centre
 # the achieved stance in the measured wrist-entry band (0.698–0.753 m).
@@ -398,6 +400,7 @@ class TinTransfer(PoseProgram):
         self._lowering = 0.0
         self._final_depth: float | None = None
         self._adjusted_reach = False
+        self._above_rim = False
         self._adjusted_entry = False
         self._centered = False
         self._last_capture: float | None = None
@@ -642,6 +645,14 @@ class TinTransfer(PoseProgram):
             shift[2] = -max(0.0015, obs.clearance * 0.56 + 0.0007)
         else:
             shift[2] = -min(0.033, max(0.002, obs.clearance * 1.18 + 0.0015))
+        if not high:
+            # At the table the shoulder arc can take the tin outside the
+            # landing tolerance in one descent. Centre it while still
+            # airborne. Do not drag a supported rim to correct an error.
+            if obs.clearance > 0.010 and np.linalg.norm(delta[:2]) > 0.015:
+                shift[2] = 0.0
+            else:
+                shift[2] = max(-0.025, shift[2])
         self._bias += shift
         duration = max(0.45, float(np.linalg.norm(shift)) * 16)
         return self._update(now, duration, correction=True)
@@ -699,21 +710,7 @@ class TinTransfer(PoseProgram):
         # The right palm can touch the near rim during descent even
         # before the pad crosses the far side of the entry band.
         far_edge = -0.018 if hand == RIGHT.hand else -0.028
-        # After a previous pickup the feet can finish closer to the table.
-        # The left pad then lands short and to the right of the rim. Trim
-        # the approach before entry, bounded by the open finger margin.
-        if hand == LEFT.hand and 0.008 < x <= 0.018 and y < 0.005:
-            # The near rim meets the palm before the pads when the
-            # approach finishes on the outside of the can. Keep one
-            # open-jaw margin in depth, including on a second pickup.
-            self._bias[1:] = (min(0.023, JAW_MARGIN - y), 0.005)
-        elif hand == LEFT.hand and -0.018 <= x < -0.010 and -0.010 <= y <= 0:
-            # At the initial stance the left palm descends into the near
-            # rim unless the measured approach is pulled back before entry.
-            self._bias[1] = 0.023
-        elif hand == LEFT.hand and -0.029 <= x < -0.010 and 0.010 < y <= 0.028:
-            self._bias[:2] = (min(0.012, 0.32 * (0.007 - x)), max(-0.012, -0.75 * (y - 0.009)))
-        elif (
+        if (
             not self._adjusted_reach
             and (abs(x) > 0.018 or not far_edge <= y <= 0.028)
             and abs(x) <= 0.036
@@ -855,6 +852,38 @@ class TinTransfer(PoseProgram):
         shift[1] += JAW_MARGIN / 2
         return shift
 
+    def _approach_rim(
+        self, now: float, wrists: KeypointPoses, reading: ObjectObservation
+    ) -> ReferenceUpdate:
+        """Correct the last part of the descent from a measured open hand.
+
+        The planted torso tracks differently after a walk. At the table
+        pitch the nominal pad centre alone leaves too little room for the
+        palm. Aim the upright cylinder between the pads and below the rim,
+        then recheck the actual finger plane before closing.
+        """
+        hand = self.tin.hand
+        rotation = Rotation.from_quat(wrists.orientations[hand], scalar_first=True)
+        desired = rotation.apply([0.184, 0.0, -0.016])
+        correction = np.subtract(reading.object_position, wrists.positions[hand]) - desired
+        correction[2] += RIM_CLEARANCE
+        if (
+            reading.robot_force is None
+            or not 0 <= reading.robot_force < 0.15
+            or not 1 <= reading.support_force <= 2.7
+            or abs(reading.clearance) > 0.003
+            or np.linalg.norm(np.subtract(reading.object_position, self.pickup)) > 0.003
+            or np.linalg.norm(correction[:2]) > 0.030
+            or abs(correction[2]) > 0.030
+        ):
+            raise ValueError(
+                "Cannot centre open hand above the rim. Check support and line up again"
+            )
+        self._bias += np.clip(0.8 * correction, [-0.013, -0.012, -0.012], [0.013, 0.018, 0.015])
+        self._bias[2] -= RIM_CLEARANCE
+        self._above_rim = False
+        return self._update(now, 1.3, correction=True)
+
     def _check_entry(
         self, now: float, wrists: KeypointPoses, reading: ObjectObservation
     ) -> ReferenceUpdate | None:
@@ -900,7 +929,11 @@ class TinTransfer(PoseProgram):
                 ):
                     edge = "palm" if depth < 0.152 else "fingertip edge"
                     raise ValueError(f"Tin at {edge} ({depth * 1000:.0f} mm). Line up again")
-                shift = delta - rotation.apply(PINCH)
+                # Reserve an extra 6 mm of pad for a turn. In the loaded
+                # turn the cylinder works outwards along the finger. A palm
+                # correction still aims at the nominal centre.
+                target = (0.152, 0.0, 0.0) if depth > 0.164 else PINCH
+                shift = delta - rotation.apply(target)
                 self._bias[:2] += shift[:2] * min(
                     1.0, 0.025 / max(1e-6, float(np.linalg.norm(shift[:2])))
                 )
@@ -950,12 +983,12 @@ class TinTransfer(PoseProgram):
         # A pitched wrist can be within 10 mm of the target in the table
         # frame and still hold the can on the tips. Check both frames.
         depth = _pinch_depth(rotation, x, z)
-        across, short, _ = rotation.apply(PINCH) - delta
-        if short <= 0.018 and depth <= 0.170:
+        across, short, height = rotation.apply(PINCH) - delta
+        if short <= 0.018 and depth <= 0.160:
             return None
         if (
             self._adjusted_entry
-            or not 0.002 < short <= 0.029
+            or not -0.006 < short <= 0.029
             or depth > 0.196
             or np.linalg.norm(np.subtract(reading.object_position, self.pickup)) > 0.004
             or abs(across) > 0.012
@@ -968,10 +1001,11 @@ class TinTransfer(PoseProgram):
                 f"Left grip at {depth * 1000:.0f} mm depth, {short * 1000:.0f} mm short. "
                 "Cannot centre before closing"
             )
-        # Centre across the jaws and aim 2 mm short of the ideal pad centre.
-        # Limit the forward travel with the fingers open to 21 mm.
-        # The next settled reading must pass both geometry tests again.
-        self._bias[:2] += (-across, max(-0.021, 0.002 - short))
+        # The pitched left wrist puts the rim under the palm if we advance
+        # at constant height. Lift the open hand as we centre the pad,
+        # then remeasure before closing. Limit forward travel to 21 mm.
+        lift = np.clip(0.032 - height, 0.0, 0.008)
+        self._bias += (-across, max(-0.021, -0.004 - short), lift)
         self._adjusted_entry = True
         return self._update(now, 0.96, correction=True)
 
@@ -1035,10 +1069,22 @@ class TinTransfer(PoseProgram):
         ):
             return None
         if self.phase == "reach":
+            # The last foot transfer can keep moving the wrist above
+            # the rim. Give it a bounded settling window without
+            # changing the entry band or pausing contact checks.
+            if (
+                not self.grasp.station.counter
+                and not self.grasp.sideways
+                and not settled
+                and now < self.reference_end + self.settle_seconds + 0.32
+            ):
+                return None
             correction = self._align(now, observed_wrists, observation)
             if correction is not None:
                 return correction
         elif self.phase == "lower":
+            if self._above_rim:
+                return self._approach_rim(now, observed_wrists, observation)
             correction = self._check_entry(now, observed_wrists, observation)
             if correction is not None:
                 return correction
@@ -1133,6 +1179,10 @@ class TinTransfer(PoseProgram):
         self.index += 1
         if self.done:
             return None
+        if self.phase == "lower" and not self.grasp.sideways and not self.grasp.station.counter:
+            self._above_rim = True
+            self._bias[2] += RIM_CLEARANCE
+            return self._update(now, 1.72)
         return self._update(now, self.stages[self.index].duration)
 
 

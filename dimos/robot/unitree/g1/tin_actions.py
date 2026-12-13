@@ -58,6 +58,7 @@ from dimos.robot.unitree.g1.tin_program import (
     TinTransfer,
 )
 from dimos.robot.unitree.g1.tote_execution import TASK_OBJECT
+from dimos.robot.unitree.g1.tote_walk import PickupSteps
 from dimos.simulation.scenes.kitchen_living.observations import KitchenObject
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult, Possession
 
@@ -223,15 +224,34 @@ class _LineUp(PoseProgram):
         super().__init__(stages, settle_seconds=0.85)
         self.station = station
         self._corrected = False
+        self._stepped = False
+        self.approach = PickupSteps(heel_offset=0.017, height=0.102)
 
     def correct(self, now: float, pose: KeypointPoses) -> ReferenceUpdate | None:
         if self.phase != "align" or now < self.reference_end + self.settle_seconds:
             return None
         root, quat = pose.positions[0], pose.orientations[0]
-        if self.station.alignment(root, quat) or not _alignment(root, quat, self.station):
+        if self.station.alignment(root, quat):
             return None
         goal = self.stages[-1].target
         if np.max(np.linalg.norm(pose.positions[4:6] - goal.positions[:2], axis=1)) > 0.11:
+            return None
+        # A torso inside the pickup band can still be standing on one
+        # toe. With the wrists folded, let the trailing foot catch up
+        # before the arm raise shifts the weight onto the other foot.
+        if not self.station.counter and not self._stepped:
+            try:
+                distance = self.approach.stance(goal).approach_distance(pose.positions[2:4])
+            except ValueError:
+                # The last step may still be landing. Check once more at
+                # rest. A persistent miss must fail the action at completion.
+                self.settle_seconds = 1.4
+                return None
+            if distance > 0.035:
+                self._stepped = True
+                self.reference_end = now + 3.0
+                return ReferenceUpdate(goal, 3.0, correction=True, walk=self.approach)
+        if not _alignment(root, quat, self.station):
             return None
         if self._corrected:
             # The last weight transfer can still be in progress. Hold the
@@ -1208,6 +1228,12 @@ class TinActions:
             # envelope. Fail this step, leaving a fresh line-up available.
             pose = self.latest[RIGHT.name].frame.task(actual)
             issue = _alignment(pose.positions[0], pose.orientations[0], self.station)
+            if not issue and isinstance(run.program, _LineUp):
+                target = run.program.stages[-1].target
+                try:
+                    run.program.approach.stance(target).approach_distance(pose.positions[2:4])
+                except ValueError as exc:
+                    issue = str(exc)
         self.revision = uuid.uuid4().hex
         if self.transfer and self.possession and self.possession.state == "held":
             self.possession = self._evidence(
