@@ -1,0 +1,900 @@
+{
+  "checkout": "pim/feat/g1-tote-learning-loop",
+  "scope": "Development, editable checkout with lift_choice_wait_s as in 396822601d. Pre-close metrics replayed at 40c5728725 from the original substeps.",
+  "protocol": {
+    "version": 1,
+    "declared_before_search": "2026-12-13 00:47:54.728711+00:00",
+    "task": "Move the supported tote to the selected spot, verify the lift and one second of stable placement. XY tolerance 15 mm per axis.",
+    "controller": "holosoma_global_mocap",
+    "training_seeds": [
+      1911,
+      1912
+    ],
+    "heldout_seeds": [],
+    "maximum_candidates": 1,
+    "maximum_simulated_seconds_per_trial": 125,
+    "initial_joint_noise_rad": 0.003,
+    "object_xy_noise_m": 0.01,
+    "object_yaw_noise_rad": 0.035,
+    "lift_clearance_m": 0.05,
+    "lift_dwell_s": 0.5,
+    "transport_distance_m": 0.12838,
+    "placement_position_tolerance_m": 0.015,
+    "placement_angle_tolerance_rad": 0.15,
+    "placement_linear_speed_m_s": 0.02,
+    "placement_angular_speed_rad_s": 0.1,
+    "release_dwell_s": 1,
+    "support_force_max_during_lift_n": 0.5,
+    "gripper_contact_force_max_after_release_n": 0.5,
+    "pelvis_height_min_m": 0.45,
+    "joint_velocity_max_rad_s": 35,
+    "acceptance": "Development capability check. Minimum travel is nominal displacement less 25 mm for 10 mm initial object variation and 15 mm allowed terminal error. Require one second of stable support and clear hands. Report post-release gaps separately. Do not mix with the original 110 mm long-move benchmark.",
+    "allowed_candidate_changes": [
+      "grasp/reference poses",
+      "trajectory waypoints",
+      "timing",
+      "bounded feedback",
+      "task logic",
+      "retry strategy"
+    ],
+    "fixed": [
+      "task criteria",
+      "heldout cases",
+      "physics/collision geometry",
+      "model weights",
+      "trained gains",
+      "actuator limits"
+    ],
+    "initial_observations": "simulator_truth explicitly labelled; estimated observation and real transfer gates remain pending",
+    "destination_position": [
+      -0.42,
+      -0.06499999999999999,
+      0.7178550359712568
+    ],
+    "scope": "Synthetic survey, five manually marked views. A level table with floor, proxy tote and known 940 mm front edge. No counter, no physical rollout.",
+    "tote_scale": [
+      0.75,
+      0.6666666666666666,
+      0.75
+    ],
+    "baseline": "Development repeat of the same selected patch. Only verified operator wait differs. Candidate is frozen for this paired check.",
+    "selection": "Development validation. Do not select or claim generalisation on this set.",
+    "variant": "holosoma_global_mocap",
+    "record_substeps": true,
+    "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately.",
+    "name": "surface-close6",
+    "table_fixture": {
+      "schema_version": 1,
+      "video_sha256": "b00e8f29a95d64f396c287b4d50413473991e207083e7d7e14c5254eb5e8741e",
+      "survey_sha256": "9dd17bd2771ae7b4894f38c12a71c25857b3d7e8daa4971c23bebe5b3f0ab94b",
+      "table_m": [
+        2.109111018933631,
+        0.9377794379472632,
+        0.7178550359712568
+      ],
+      "rim_envelope_m": [
+        0.29821303514632796,
+        0.19791050671943108,
+        0.1578497493114492
+      ],
+      "pickup_m": [
+        0.7618517176623172,
+        0.13387225149068657
+      ],
+      "yaw_rad": 0.019062992873396956,
+      "clear_interval_m": [
+        -0.15,
+        0.06
+      ],
+      "clear_depth_m": [
+        -0.05,
+        0.05
+      ],
+      "review": "Synthetic task proxy. Front work area without clutter. Inspected full sweep up to 5 cm in both depth directions. No other objects in this proxy.",
+      "scale_sensitivity": 0.005921874374988505,
+      "landmark_sensitivity_m": 0.006311520598523122,
+      "fit_error_m": 0.007822754254580155
+    },
+    "lift_choice_wait_s": 6.8
+  },
+  "candidate_edits": {
+    "stock": {},
+    "deeper": {
+      "name": "rimbelow12",
+      "hypothesis": "Move the pad further below the measured top of the rim by 12 mm, controlling grip depth before lifting. Keep both wrists coupled and all gates, timeouts and physics unchanged.",
+      "grasp_height": 0.237319065505187
+    },
+    "compensated": {
+      "name": "rimraised12",
+      "hypothesis": "Engage the pads 12 mm deeper. Return to the original lift wrist height in the world so the object can clear support even after a measured slip.",
+      "grasp_height": 0.237319065505187,
+      "lift_shift": [
+        0,
+        0,
+        0.14300000000000002
+      ]
+    },
+    "deepest": {
+      "name": "rimraised20",
+      "hypothesis": "Engage the pads 20 mm deeper. Return to the original lift wrist height in the world so the object can clear support even after a measured slip.",
+      "grasp_height": 0.22931906550518702,
+      "lift_shift": [
+        0,
+        0,
+        0.151
+      ]
+    }
+  },
+  "cases": [
+    {
+      "candidate": "stock",
+      "patch": "near",
+      "name": "surface-close6",
+      "declared_before_search": "2026-12-13 00:47:54.728711+00:00",
+      "destination_position": [
+        -0.42,
+        -0.06499999999999999,
+        0.7178550359712568
+      ],
+      "lift_choice_wait_s": 6.8,
+      "results": [
+        {
+          "seed": 1911,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 6.8,
+          "tip_mm": [
+            [
+              20,
+              19.8,
+              17.6,
+              17.2
+            ],
+            [
+              17.3,
+              17.2,
+              15.8,
+              15.5
+            ]
+          ],
+          "grip_start_end": [
+            [
+              18.27,
+              18.2
+            ],
+            [
+              18.26,
+              18.2
+            ]
+          ],
+          "xy_mm": 7.43,
+          "yaw": -1.46,
+          "hold_loss_mm": 0.48,
+          "support_gap_ms": 8,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 2,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "088f330b84a88ff969504a35a1b887f520a75a911ba7b948625c8e13e9420a99",
+          "recording_sha256": "1ec6ae9f040f422a04ac70c1bfc3c0dbfb564617b5138430e82de28089a99968",
+          "metrics_sha256": "ef744b3ed1ec3dac7f1bbe9e3180d56c8bbde0fcf3b7d8c696408e3c3535a342",
+          "manifest_sha256": "d7ab4b6e92960ea2d05c33437bf3d51365712c934e04eba715d1b65de41fdebf",
+          "simulated_s": 52.1,
+          "duration_s": 36.11
+        },
+        {
+          "seed": 1912,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 6.8,
+          "tip_mm": [
+            [
+              20,
+              19.7,
+              17.7,
+              17.2
+            ],
+            [
+              17.4,
+              17.2,
+              15.9,
+              15.5
+            ]
+          ],
+          "grip_start_end": [
+            [
+              18.28,
+              18.19
+            ],
+            [
+              18.27,
+              18.22
+            ]
+          ],
+          "xy_mm": 7.48,
+          "yaw": -1.46,
+          "hold_loss_mm": 0.35,
+          "support_gap_ms": 4,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "088f330b84a88ff969504a35a1b887f520a75a911ba7b948625c8e13e9420a99",
+          "recording_sha256": "9198bccfa522f1030b78cb2c3f072dac3904fd1dab9fd667100272ade8339954",
+          "metrics_sha256": "458de687b82a4a3df74a74b3408abcafc05351a54e7f58b8519748d7985d738b",
+          "manifest_sha256": "99e195a4d4fa4d894b500845fcc9711da8f58729a077afe0fd428461114c7b98",
+          "simulated_s": 52.1,
+          "duration_s": 36.7
+        }
+      ]
+    },
+    {
+      "candidate": "stock",
+      "patch": "near",
+      "name": "surface-close62",
+      "declared_before_search": "2026-12-13 00:47:55.143745+00:00",
+      "destination_position": [
+        -0.42,
+        -0.06499999999999999,
+        0.7178550359712568
+      ],
+      "lift_choice_wait_s": 62.5,
+      "results": [
+        {
+          "seed": 1911,
+          "pass": false,
+          "physical": false,
+          "failure": "Lost bilateral grasp during carry. L 0.0 N, R 0.0 N after 0.16 s, holding pose",
+          "drops": 1,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              20,
+              19.8,
+              17.6,
+              17.2
+            ],
+            [
+              5.6,
+              5.2,
+              8,
+              7.4
+            ]
+          ],
+          "grip_start_end": [
+            [
+              18.27,
+              18.2
+            ],
+            [
+              18.59,
+              18.58
+            ]
+          ],
+          "xy_mm": 28.73,
+          "yaw": 7.66,
+          "hold_loss_mm": 11.19,
+          "support_gap_ms": 0,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 102,
+          "pinch_gaps_ms": 120,
+          "over_limit": 0,
+          "candidate_sha256": "088f330b84a88ff969504a35a1b887f520a75a911ba7b948625c8e13e9420a99",
+          "recording_sha256": "6c20d6e7500d90a745e68f8d553e01a3ae073b28c0f73a78a7b3fbdba42342e8",
+          "metrics_sha256": "b357a1336d92203da11e4bbf295395c1142d7ff65eeb3a7cb6f859f2fc523901",
+          "manifest_sha256": "35c6ecb3f6f541e9cc1a42e2c9759d940ee1b90b9c94a80a3c956a88e04e5d9a",
+          "simulated_s": 94.46,
+          "duration_s": 48.31
+        },
+        {
+          "seed": 1912,
+          "pass": false,
+          "physical": false,
+          "failure": "Lost bilateral grasp during carry. L 0.0 N, R 0.0 N after 0.16 s, holding pose",
+          "drops": 1,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              20,
+              19.7,
+              17.7,
+              17.2
+            ],
+            [
+              5.6,
+              5.2,
+              8.2,
+              7.5
+            ]
+          ],
+          "grip_start_end": [
+            [
+              18.28,
+              18.19
+            ],
+            [
+              18.61,
+              18.61
+            ]
+          ],
+          "xy_mm": 31.98,
+          "yaw": 7.72,
+          "hold_loss_mm": 11.08,
+          "support_gap_ms": 0,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 72,
+          "pinch_gaps_ms": 124,
+          "over_limit": 0,
+          "candidate_sha256": "088f330b84a88ff969504a35a1b887f520a75a911ba7b948625c8e13e9420a99",
+          "recording_sha256": "22e02e6bfda7f0c0a91eb5b3680466e08375354d3f8fe401636b7b95c8b50d73",
+          "metrics_sha256": "c7380099be0d33694f41703fe2ebb1f84397a673da31ee908e2f0c2d3ae98764",
+          "manifest_sha256": "37c8c61b62f0bbf4f0b7e5e8f7e4e690baa4b3a9c1dca9d41e154919f71ae528",
+          "simulated_s": 94.52,
+          "duration_s": 48.16
+        }
+      ]
+    },
+    {
+      "candidate": "deeper",
+      "patch": "near",
+      "name": "surface-below12",
+      "declared_before_search": "2026-12-13 00:49:33.639655+00:00",
+      "destination_position": [
+        -0.42,
+        -0.06499999999999999,
+        0.7178550359712568
+      ],
+      "lift_choice_wait_s": 62.5,
+      "results": [
+        {
+          "seed": 1911,
+          "pass": false,
+          "physical": false,
+          "failure": "lift: Clearance 47 mm below 50 mm minimum. Physical progress gate timed out, holding pose",
+          "drops": 0,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              29.3,
+              29.2,
+              27.5,
+              27.2
+            ],
+            [
+              11.9,
+              11.9,
+              14.3,
+              14
+            ]
+          ],
+          "grip_start_end": [
+            [
+              16.07,
+              15.03
+            ],
+            [
+              18.07,
+              18.05
+            ]
+          ],
+          "xy_mm": 153.01,
+          "yaw": 2.14,
+          "hold_loss_mm": 11.38,
+          "support_gap_ms": 0,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "02762afd3f10160d098165ed94189646a9f9ca55eff13eaf93a69bd367ea2ef0",
+          "recording_sha256": "aaaed20b0672a2200c97044759113b63624cab73012aa505d6de034e97be00a4",
+          "metrics_sha256": "6e73448a70e4b86594fec8a162ebd72c60c2e17673d2f2c00586235069b9e39c",
+          "manifest_sha256": "0d5984d5aab0e0719fb200383edb1791223c16f33c6dce3009bdc74de77624c2",
+          "simulated_s": 86.1,
+          "duration_s": 46.4
+        },
+        {
+          "seed": 1912,
+          "pass": false,
+          "physical": false,
+          "failure": "lift: Clearance 47 mm below 50 mm minimum. Physical progress gate timed out, holding pose",
+          "drops": 0,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              29.9,
+              29.8,
+              28.2,
+              27.8
+            ],
+            [
+              12.3,
+              12.3,
+              14.8,
+              14.5
+            ]
+          ],
+          "grip_start_end": [
+            [
+              15.97,
+              14.92
+            ],
+            [
+              18.06,
+              18.04
+            ]
+          ],
+          "xy_mm": 149.66,
+          "yaw": 2.18,
+          "hold_loss_mm": 11.42,
+          "support_gap_ms": 0,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "02762afd3f10160d098165ed94189646a9f9ca55eff13eaf93a69bd367ea2ef0",
+          "recording_sha256": "d27252697f0c02cfa27f594188fa1cc350cbbacb13691b815a9109d2352769f3",
+          "metrics_sha256": "16391848fc1cac19579cd83a339c981186f60bfeba8193cc0a5e5852cb34837b",
+          "manifest_sha256": "c2d2d54ffef49b3fa196c5bc393388b60dee887d8b42e808e1657a13d267d19a",
+          "simulated_s": 86.1,
+          "duration_s": 46.74
+        }
+      ]
+    },
+    {
+      "candidate": "compensated",
+      "patch": "near",
+      "name": "surface-shortR12",
+      "declared_before_search": "2026-12-13 00:51:45.709702+00:00",
+      "destination_position": [
+        -0.42,
+        -0.06499999999999999,
+        0.7178550359712568
+      ],
+      "lift_choice_wait_s": 6.8,
+      "results": [
+        {
+          "seed": 1911,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 6.8,
+          "tip_mm": [
+            [
+              29.3,
+              29.1,
+              27.7,
+              27.3
+            ],
+            [
+              25.9,
+              25.8,
+              25.5,
+              25.1
+            ]
+          ],
+          "grip_start_end": [
+            [
+              17.68,
+              15.33
+            ],
+            [
+              17.4,
+              15.62
+            ]
+          ],
+          "xy_mm": 6.29,
+          "yaw": -0.07,
+          "hold_loss_mm": 0.72,
+          "support_gap_ms": 8,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 2,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "36f058a06b5aee466c160ed0ccbb59229434c4daeeeb3f82e2e4f01e6d41e25b",
+          "recording_sha256": "b0461306fcf1247c504d56d65e88c3df6f4289a9b004c4283f646c0077b696d0",
+          "metrics_sha256": "6691a5f8e899d594d61fd412780b9c9bafb68a94329b8f6742573f0ac206f0ae",
+          "manifest_sha256": "8a560edefe0bcaf11a63ce789777ef5d2c3aad034ba2b484ba5167f239f45d2b",
+          "simulated_s": 52.1,
+          "duration_s": 35.78
+        },
+        {
+          "seed": 1912,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 6.8,
+          "tip_mm": [
+            [
+              29.9,
+              29.7,
+              28.3,
+              27.8
+            ],
+            [
+              26.6,
+              26.4,
+              26.1,
+              25.6
+            ]
+          ],
+          "grip_start_end": [
+            [
+              17.23,
+              15.32
+            ],
+            [
+              17.36,
+              15.55
+            ]
+          ],
+          "xy_mm": 6.21,
+          "yaw": -0.19,
+          "hold_loss_mm": 0.81,
+          "support_gap_ms": 6,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "36f058a06b5aee466c160ed0ccbb59229434c4daeeeb3f82e2e4f01e6d41e25b",
+          "recording_sha256": "9ee126ff9e6bc0f00c7643046996d1fcd06fbb413b57aa6731241bc7aab59927",
+          "metrics_sha256": "6cbc4dd2fd8a5363d8f5362bb6f91abeff440481ca45986b0ef1222cee7db631",
+          "manifest_sha256": "7be0c7dcebf533967de51b80e534374b2269e2b8457afea79ecdec6acd78760b",
+          "simulated_s": 52.1,
+          "duration_s": 36.86
+        }
+      ]
+    },
+    {
+      "candidate": "compensated",
+      "patch": "near",
+      "name": "surface-raised12",
+      "declared_before_search": "2026-12-13 00:50:34.472029+00:00",
+      "destination_position": [
+        -0.42,
+        -0.06499999999999999,
+        0.7178550359712568
+      ],
+      "lift_choice_wait_s": 62.5,
+      "results": [
+        {
+          "seed": 1911,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              29.3,
+              29.1,
+              27.7,
+              27.3
+            ],
+            [
+              11.8,
+              11.7,
+              15.2,
+              14.8
+            ]
+          ],
+          "grip_start_end": [
+            [
+              17.68,
+              15.33
+            ],
+            [
+              17.88,
+              17.89
+            ]
+          ],
+          "xy_mm": 3.74,
+          "yaw": -0.09,
+          "hold_loss_mm": 11.22,
+          "support_gap_ms": 16,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 4,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "36f058a06b5aee466c160ed0ccbb59229434c4daeeeb3f82e2e4f01e6d41e25b",
+          "recording_sha256": "6fa86e8680e05d5eb06f0306db77400baf77d03e02b395e153499e8af5dd7807",
+          "metrics_sha256": "32e173cd256950c79079a185c40c80a124b34948c733ea585c4c7fcdcaa004e1",
+          "manifest_sha256": "374023166a434c12a908836c2672a85bf12db3c01547532036afac89cce46caa",
+          "simulated_s": 109.96,
+          "duration_s": 58.28
+        },
+        {
+          "seed": 1912,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              29.9,
+              29.7,
+              28.3,
+              27.8
+            ],
+            [
+              12.2,
+              12.1,
+              15.6,
+              15.3
+            ]
+          ],
+          "grip_start_end": [
+            [
+              17.23,
+              15.32
+            ],
+            [
+              17.86,
+              17.88
+            ]
+          ],
+          "xy_mm": 7.96,
+          "yaw": -2.04,
+          "hold_loss_mm": 11.16,
+          "support_gap_ms": 8,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 2,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "36f058a06b5aee466c160ed0ccbb59229434c4daeeeb3f82e2e4f01e6d41e25b",
+          "recording_sha256": "5f877cb0f25fb38279adfe86ac60bc9c4bfa74d5dd4f758171c2ef98b82fab8c",
+          "metrics_sha256": "d54307f2d7ebe5331f091b99492dce0f7f6eb4540848642473d7f3651b36d53a",
+          "manifest_sha256": "5df0740d95372c155a2b7c4c84199846ca6e087f057263246ebf539930ec015d",
+          "simulated_s": 107.8,
+          "duration_s": 57.38
+        }
+      ]
+    },
+    {
+      "candidate": "compensated",
+      "patch": "far",
+      "name": "surface-awayR12",
+      "declared_before_search": "2026-12-13 00:53:19.591506+00:00",
+      "destination_position": [
+        -0.52,
+        -0.06499999999999999,
+        0.7178550359712568
+      ],
+      "lift_choice_wait_s": 6.8,
+      "results": [
+        {
+          "seed": 1911,
+          "pass": false,
+          "physical": false,
+          "failure": "carry: Target miss 37.7 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+          "drops": 0,
+          "fall": 0,
+          "wait": 6.8,
+          "tip_mm": [
+            [
+              29.3,
+              29.1,
+              27.7,
+              27.3
+            ],
+            [
+              25.9,
+              25.8,
+              25.5,
+              25.1
+            ]
+          ],
+          "grip_start_end": [
+            [
+              17.68,
+              15.33
+            ],
+            [
+              17.4,
+              15.62
+            ]
+          ],
+          "xy_mm": 37.72,
+          "yaw": 0.65,
+          "hold_loss_mm": 0.72,
+          "support_gap_ms": 0,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "36f058a06b5aee466c160ed0ccbb59229434c4daeeeb3f82e2e4f01e6d41e25b",
+          "recording_sha256": "2f6ab2e99338a4887035afbcff6c972caba3dbdabc8c71397b11b1daabc19cb2",
+          "metrics_sha256": "486a86679cf2e4d80aa989c6ba3fa24c6e07a6f8e9ce645f9c482cd968abdf1a",
+          "manifest_sha256": "8bbec58bcb11faaf2b6fee5ede9ea4f601a52c05451d87e368340ff798699292",
+          "simulated_s": 39.02,
+          "duration_s": 28.6
+        },
+        {
+          "seed": 1912,
+          "pass": false,
+          "physical": false,
+          "failure": "carry: Target miss 36.1 mm, limit 25 mm. Physical progress gate timed out, holding pose",
+          "drops": 0,
+          "fall": 0,
+          "wait": 6.8,
+          "tip_mm": [
+            [
+              29.9,
+              29.7,
+              28.3,
+              27.8
+            ],
+            [
+              26.6,
+              26.4,
+              26.1,
+              25.6
+            ]
+          ],
+          "grip_start_end": [
+            [
+              17.23,
+              15.32
+            ],
+            [
+              17.36,
+              15.55
+            ]
+          ],
+          "xy_mm": 36.12,
+          "yaw": 0.68,
+          "hold_loss_mm": 0.81,
+          "support_gap_ms": 0,
+          "preclose_peak_n": 8.34,
+          "preclose_contact_ms": 0,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "36f058a06b5aee466c160ed0ccbb59229434c4daeeeb3f82e2e4f01e6d41e25b",
+          "recording_sha256": "b3db550c7a28aa9461ada4b457507718b10340a760a20d6c10d9b679183304cc",
+          "metrics_sha256": "993bd8f6fd434724160a2f8e2eb0bedd22b64be6982f0ca9be1ce32fb51fdd05",
+          "manifest_sha256": "2b248fb3ae075c1f0c793ad12346f68137134a13744a34a66453db3c3daae72f",
+          "simulated_s": 39.02,
+          "duration_s": 28.64
+        }
+      ]
+    },
+    {
+      "candidate": "deepest",
+      "patch": "near",
+      "name": "surface-raised20",
+      "declared_before_search": "2026-12-13 00:50:34.936018+00:00",
+      "destination_position": [
+        -0.42,
+        -0.06499999999999999,
+        0.7178550359712568
+      ],
+      "lift_choice_wait_s": 62.5,
+      "results": [
+        {
+          "seed": 1911,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              32.1,
+              32,
+              32.3,
+              31.9
+            ],
+            [
+              14.6,
+              14.7,
+              16.7,
+              16.4
+            ]
+          ],
+          "grip_start_end": [
+            [
+              16.03,
+              16.69
+            ],
+            [
+              17.93,
+              17.89
+            ]
+          ],
+          "xy_mm": 3.86,
+          "yaw": -1.41,
+          "hold_loss_mm": 11.82,
+          "support_gap_ms": 4,
+          "preclose_peak_n": 23.97,
+          "preclose_contact_ms": 2782,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "f5a88224c03a9eccd707f5d066ef6df82b3afcdb72d9976ff1249289c0cdb475",
+          "recording_sha256": "ea20cc46ee16eff6a645c184b9066a6bed4d52f68e26e1371831cb9a2816b305",
+          "metrics_sha256": "1a0c506544af9afce3bcf67c6198577aa8a4122ca59d4c3b4971a0f309fbbc81",
+          "manifest_sha256": "134c98a0247b3c0b4aacb007e39192d913353c51dd19213e864a278f55830c61",
+          "simulated_s": 108,
+          "duration_s": 59.31
+        },
+        {
+          "seed": 1912,
+          "pass": true,
+          "physical": true,
+          "failure": "completed grasp, lift, transport and released placement",
+          "drops": 0,
+          "fall": 0,
+          "wait": 62.5,
+          "tip_mm": [
+            [
+              31.9,
+              31.8,
+              32.1,
+              31.7
+            ],
+            [
+              14.4,
+              14.5,
+              16.6,
+              16.4
+            ]
+          ],
+          "grip_start_end": [
+            [
+              16.18,
+              16.3
+            ],
+            [
+              17.95,
+              17.92
+            ]
+          ],
+          "xy_mm": 3.88,
+          "yaw": -1.46,
+          "hold_loss_mm": 11.8,
+          "support_gap_ms": 2,
+          "preclose_peak_n": 24.76,
+          "preclose_contact_ms": 2822,
+          "unsupported_ms": 0,
+          "pinch_gaps_ms": 0,
+          "over_limit": 0,
+          "candidate_sha256": "f5a88224c03a9eccd707f5d066ef6df82b3afcdb72d9976ff1249289c0cdb475",
+          "recording_sha256": "8bf30af1bb25ba4462999bc9d45dd51aceeb7ce21bf689a923a0b878f106831b",
+          "metrics_sha256": "2534c67fb25543d4ec321ddbdc2a837df903af30dcc8ee001c55dd649366fa6c",
+          "manifest_sha256": "a6c1a10fb4fe1ae4afd5ded5bec91db5a83b820865c650fc97f07d25b276d82a",
+          "simulated_s": 107.96,
+          "duration_s": 59.6
+        }
+      ]
+    }
+  ]
+}

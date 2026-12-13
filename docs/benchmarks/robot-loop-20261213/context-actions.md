@@ -7,6 +7,35 @@ at `c8a18ceefc`, Spatial Desktop `pim/feat/contextual-actions` at
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
 
+## Choose a target in the room
+
+**December 13 follow-up.** DimOS `40c5728725` and Spatial Desktop
+`ed6f5ea` add point selection and a bounded surface preview to this path.
+For the video-derived table, pass the reviewed `--kitchenliving.table-fixture`
+as described in the [survey guide](/dimos/experimental/scene_cooking/VIDEO.md).
+The unmodified apartment and the measured table are separate scenes.
+
+1. Open Control, choose Room and arm. Walk with W, A, S, D, Q and E.
+   Release the keys, face the intended surface and read the action prompt.
+2. Hover an available marker. Click to preview it or cycle with the
+   bracket keys. X confirms the selected action. Unavailable actions
+   explain which measurement or precondition is missing.
+3. For a table move, approach, pick and switch to placement. Use comma
+   and period for left and right, add Shift to change depth, or click
+   the grid. A second X confirms the visible spot. The controller checks
+   the measured object, obstruction and support evidence again.
+4. Check for verified release before backing away. In the apartment you
+   can also slide either tin from the long side, visit the other tote or
+   carry the sand tote to the counter. Use Saved → Targets to preview a
+   binding on another object before choosing Run once.
+
+Keep the time between picking and placing short. The [operator wait
+study](/docs/benchmarks/robot-loop-20261213/choice-pause.md) shows how a
+load can creep even when both pinch readings look good. In the simulation,
+after contact loss check for support and use the offered recovery. If
+there is no supported recovery, reset the simulation. The stop interrupts
+motion and is separate from dropping the object.
+
 ## Run
 
 ```sh
