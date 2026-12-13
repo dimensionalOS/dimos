@@ -181,3 +181,25 @@ def test_stationary_body_does_not_win_on_jerk_and_slip() -> None:
     ]
     del frames[-2]
     assert kitchen_metrics(config, frames)["issues"] == ["Non-contiguous controller recording"]
+
+
+@pytest.mark.parametrize("scenario", ["reverse", "weave", "pivot"])
+def test_handheld_schedule_holds_between_samples_and_sends_one_release(scenario: str) -> None:
+    config = KitchenConfig.model_validate({"scenario": scenario})
+    schedule = [config.stick_sample(t) for t in range(config.ticks + RELEASE)]
+    edges = [tick for tick, sample in enumerate(schedule[: config.ticks]) if sample is not None]
+    assert edges[0] == 0
+    assert set(np.diff(edges)) == {3, 4}
+    assert abs(len(edges) * 0.066 - config.ticks / HZ) < 0.066
+    assert schedule[config.ticks :] == [(0, 0, 0)] + [None] * (RELEASE - 1)
+    if scenario == "weave":
+        commands = np.array([schedule[tick] for tick in edges])
+        np.testing.assert_allclose(commands[:, 0], -0.18)
+        assert np.min(commands[:, 1]) < -0.06 and np.max(commands[:, 1]) > 0.06
+        assert np.min(commands[:, 2]) < -0.20 and np.max(commands[:, 2]) > 0.20
+        assert np.max(np.abs(np.diff(commands[:, 2]))) < 0.04
+
+
+def test_autonomous_walk_does_not_inject_a_stick() -> None:
+    with pytest.raises(ValueError, match="crossing"):
+        KitchenConfig(scenario="clear_table").stick_sample(0)

@@ -26,6 +26,6 @@ SUITE = [
         tags=frozenset({"g1", "kitchen", POLICY, scenario, f"delay_{delay * 2}ms"}),
         timeout_s=450 if scenario == "clear_table" else 60,
     )
-    for scenario in ("reverse", "pivot", "clear_table")
+    for scenario in ("reverse", "pivot", "weave", "clear_table")
     for delay in (0, 8)
 ]

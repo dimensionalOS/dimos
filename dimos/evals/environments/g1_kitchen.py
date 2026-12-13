@@ -67,22 +67,31 @@ class KitchenSample:
 
 
 class KitchenConfig(EnvironmentConfig):
-    scenario: Literal["reverse", "pivot", "clear_table"]
+    scenario: Literal["reverse", "pivot", "weave", "clear_table"]
     delay_steps: int = Field(default=0, ge=0, lt=SOLVES)
     output_root: Path = STATE_DIR / "evals" / "kitchen-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
 
     @property
     def ticks(self) -> int:
-        return HZ * {"reverse": 4, "pivot": 12, "clear_table": 245}[self.scenario]
+        return HZ * {"reverse": 4, "pivot": 12, "weave": 5, "clear_table": 245}[self.scenario]
 
-    @property
-    def velocity(self) -> tuple[float, float, float]:
+    def stick_sample(self, tick: int) -> tuple[float, float, float] | None:
+        """Hold the last Twist between Desktop's 66 ms samples, then release once."""
+        if self.scenario == "clear_table":
+            raise ValueError("The autonomous crossing owns its velocity")
+        if tick == self.ticks:
+            return 0.0, 0.0, 0.0
+        # Apply each input on the first controller tick after capture.
+        frame = tick * 1000 // (66 * HZ)
+        if tick > self.ticks or frame == (tick - 1) * 1000 // (66 * HZ):
+            return None
         if self.scenario == "reverse":
             return -0.2, 0.0, 0.0
         if self.scenario == "pivot":
             return 0.0, 0.0, 0.25
-        raise ValueError("The autonomous crossing owns its velocity")
+        phase = frame * 0.066 * HZ / self.ticks
+        return -0.18, 0.065 * float(np.sin(12 * phase)), 0.21 * float(np.sin(13 * phase))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -321,6 +330,11 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         checks.append("Missing drive or release interval")
     if config.scenario == "reverse" and (not -0.96 <= progress <= -0.60 or abs(turn) > 0.2):
         checks.append("Reverse travel or final heading out of bounds")
+    if config.scenario == "weave":
+        excursion = float(np.ptp(yaw))
+        metrics["heading_range_rad"] = excursion
+        if not -1.05 <= progress <= -0.70 or abs(turn) > 0.20 or not 0.08 <= excursion <= 0.45:
+            checks.append("Weave lost travel, steering or final heading")
     if config.scenario == "pivot" and (not 2.25 <= turn <= 3.6 or np.linalg.norm(delta) > 0.15):
         checks.append("Turn or pivot drift out of bounds")
     coast = float(np.linalg.norm(xy[-RELEASE:] - xy[-RELEASE], axis=1).max())

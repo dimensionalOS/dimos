@@ -205,10 +205,12 @@ class KitchenSubject(EvalSubject):
                     except ValueError as exc:
                         return str(exc)
             elif tick >= SETTLE:
-                x, y, yaw = settings.velocity if tick < SETTLE + settings.ticks else (0.0, 0.0, 0.0)
-                controller.twist_command.transport.publish(
-                    Twist(linear=[x, y, 0.0], angular=[0.0, 0.0, yaw])
-                )
+                stick = settings.stick_sample(tick - SETTLE)
+                if stick is not None:
+                    x, y, yaw = stick
+                    controller.twist_command.transport.publish(
+                        Twist(linear=[x, y, 0.0], angular=[0.0, 0.0, yaw])
+                    )
             command = io.tick()
             if task.fault_reason or command is None:
                 return task.fault_reason or "no body command"
@@ -240,6 +242,7 @@ class KitchenSubject(EvalSubject):
                     "qvel": data.qvel.copy(),
                     "pose": pelvis,
                     "reference_mode": task.mode,
+                    "drive_input": task.command.copy(),
                     "status": (
                         f"{receipt.action.verb} {receipt.action.target} / {receipt.phase} / {receipt.state}"
                         if receipt

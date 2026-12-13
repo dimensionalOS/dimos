@@ -583,7 +583,7 @@ as the G1 GlobalMocap kitchen simulation. No live stack is required.
 dimos evals run dimos.evals.suites.g1_kitchen --agent dimos.evals.agents.g1_kitchen
 ```
 
-Add `--tags reverse`, `--tags pivot` or `--tags clear_table` for one pair.
+Add `--tags reverse`, `--tags pivot`, `--tags weave` or `--tags clear_table` for one pair.
 Each case runs on the declared apartment plant, including the wrist and hand
 masses. The subject steps the coordinator and both Dex1 drivers at 50 Hz.
 Feedback comes from the body mount, ground truth odometry and the scene's
@@ -597,10 +597,16 @@ headset and stop behaviour separately on the installed stack.
 | --- | --- | --- |
 | `reverse` | Back up at 0.2 m/s for 4 s, release for 1 s | Travel 0.60–0.96 m and finish within 0.2 rad of the initial heading |
 | `pivot` | Turn at 0.25 rad/s for 12 s, release for 1 s | Turn 2.25–3.60 rad, end within 0.15 m of the start |
+| `weave` | Back up at 0.18 m/s for 5 s while changing strafe and turn inputs, then release for 1 s | Travel 0.70–1.05 m backwards, cover a 0.08–0.45 rad heading range and end within 0.20 rad of the initial heading |
 | `clear_table` | Expand the table collection once, approach each tin, pick, navigate and place on the counter | Eight distinct completions in order. Opposing contacts on the selected hand throughout each crossing. Both tins upright and supported, free of contact with the robot for a second after withdrawal. |
 
 Use the same inputs, control rate, scene and delay when comparing versions.
-The two velocity cases also require two clear swings per foot, at least
+The velocity cases send a Twist every 66 ms, as in Spatial Desktop.
+A single zero command ends the input. The weave exposes gait restarts
+during continuous stick adjustments that a fixed key cannot reproduce.
+The agent records the task's drive input with each pose for inspection.
+
+All three velocity cases require two clear swings per foot, at least
 80% of completed swings clear, less than or equal to 25 mm of summed
 contact travel per second of input, and torso jerk at most 90 m/s³ RMS
 after an 8 Hz low-pass filter. The travel limits after release are 0.1 m
