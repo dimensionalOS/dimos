@@ -386,7 +386,15 @@ class TinActions:
                 tin.pickup_reason(obj) or aligned,
                 produces=tin.held,
             )
-            start = held.pickup if held and tin is held.tin else obj.observation.object_position
+            # A set-down is measured from the pickup, even after choose()
+            # ends the wait. Keep the same location in the live menu and
+            # recording as the hand moves the object through the air.
+            grasp = self.transfer
+            start = (
+                grasp.pickup
+                if grasp and tin is grasp.tin and self.state == tin.held
+                else obj.observation.object_position
+            )
             blocked = tin.sweep_reason(obj, start)
             for key, goal in tin.placements(start).items():
                 name = (

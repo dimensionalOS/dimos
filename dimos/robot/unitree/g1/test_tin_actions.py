@@ -467,12 +467,16 @@ def test_resume_single_hand_after_measured_lean(tin: Tin, lean: float, spot: str
     with pytest.raises(ValueError, match="different tin"):
         program.choose("wrong_home")
     action = Action(verb="place", target=f"{tin.name}_{spot}")
-    menu.resolve(action, menu.revision)
+    chosen = menu.resolve(action, menu.revision)
     assert area.prepare(action, _neutral(), _neutral(), 0.52, 0.25, 1) is None
     area.start(action, run)
     assert run.advance(0.54, _neutral()) and program.phase == "move"
     assert area.execution is run and area.selected is tin
     assert not program.waiting and program.openings[1 - tin.hand] == 1
+    moving = area.context(0.54, root, QUAT, None)
+    offer = next(o for o in moving.offers if o.target == action.target)
+    assert offer.reason and offer.position == chosen.position
+    np.testing.assert_allclose(offer.position, program.destination)
 
 
 @pytest.mark.parametrize("event", ["stop", "slip", "obstruction", "expired", "missing"])
