@@ -1146,7 +1146,9 @@ class TinActions:
             name = action.target
             if not self.upright_on_table(TINS[name], now):
                 return None
-            walk = AisleWalk(self._selection[name].station, now)
+            # Stop over the last half-step. Cutting a full stride at the
+            # table can leave one foot unsettled under the next reach.
+            walk = AisleWalk(self._selection[name].station, now, braking_time=0.38)
         else:
             return None
         pose = self.fresh(now).frame.task(actual)

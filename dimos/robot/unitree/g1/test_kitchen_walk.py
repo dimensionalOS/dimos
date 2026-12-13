@@ -158,6 +158,26 @@ def test_table_membership_requires_the_support_and_never_omits_a_blocked_member(
             _clear_table().expand(context)
 
 
+@pytest.mark.parametrize(("gap", "speed"), [(0.12, 0.20), (0.038, 0.10), (0.011, 0.037), (0, 0)])
+def test_return_brakes_before_the_next_pickup(
+    kitchen: KitchenActions, gap: float, speed: float
+) -> None:
+    context = kitchen.context(0.5, COUNTER_STANCE.root, NORTH, None)
+    context.resolve(VISIT, context.revision)
+    actual = _neutral()
+    actual.positions[0] = COUNTER_STANCE.root
+    actual.orientations[0] = NORTH
+    plan = kitchen.prepare(VISIT, actual, actual, _neutral(), 0.50, 0.2, 0.5)
+    assert isinstance(plan, AisleWalk)
+    plan.phase = WalkPhase.WALK
+    at = plan.goal.root + np.array([0, gap, 0])
+    reference = GlobalReference(_neutral(), at, QUAT)
+    velocity = plan.advance(0.54, reference, kitchen.tins.fresh(0.54), at, QUAT)
+    assert velocity is not None
+    np.testing.assert_allclose(velocity, [speed, 0, 0], atol=1e-8)
+    assert plan.phase is (WalkPhase.ARRIVE if gap == 0 else WalkPhase.WALK)
+
+
 def test_empty_return_cannot_reopen_the_previous_result_when_the_feet_stop() -> None:
     area = ready()
     previous = _start(area)
