@@ -60,8 +60,8 @@ toml = "0.8"
 tract-onnx = "0.23"
 m20-ecan = { version = "0.3.3", optional = true }
 m20-battery = { version = "0.3.3", optional = true }
-dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2", optional = true }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1981d9b242852b6ba3abdcf4924ba09ecab69dc2", optional = true }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "318d7eb2320a7985b5385900bf261ce938099f83", optional = true }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "318d7eb2320a7985b5385900bf261ce938099f83", optional = true }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
 tracing = "0.1"
