@@ -161,8 +161,10 @@ class TinActions:
             raise ValueError("Work frame changed during the interaction")
         active = self.selected is not None and name == self.selected.name
         transfer = self.transfer if active else None
-        if _tilted(m, 8) or (not transfer and abs(m.observation.clearance) > 0.01):
-            raise ValueError(f"{TINS[name].label} tipped or left the work surface")
+        if _tilted(m, 8):
+            raise ValueError(f"{TINS[name].label} tipped past 8°")
+        if not transfer and abs(m.observation.clearance) > 0.01:
+            raise ValueError(f"{TINS[name].label} left the work surface")
         delta = np.asarray(m.observation.object_position) - start.observation.object_position
         if self.selected is None or not active:
             if m.robot_force > 0.2 or np.linalg.norm(delta) > 0.004:
@@ -172,17 +174,21 @@ class TinActions:
         if m.robot_force - m.pad_loads[hand] > 0.2:
             raise ValueError("Tin contact outside the selected fingers")
         if self.current and self.current.action.verb == "recover":
-            if (
-                self.execution
-                and self.execution.program.phase == "prepare"
-                and m.observation.support_force < 1
-            ):
+            assert self.execution
+            phase = self.execution.program.phase
+            if phase == "prepare" and m.observation.support_force < 1:
                 raise ValueError("Support changed before releasing the tin")
-            if (
-                m.robot_force > 0.2
-                and self.execution
-                and self.execution.program.phase not in ("prepare", "release")
-            ):
+            if phase == "unload":
+                if (
+                    m.observation.finger_forces[hand] > 0.2
+                    or m.robot_force > 3
+                    or not 1 <= m.observation.support_force <= 6
+                    or abs(m.observation.clearance) > 0.003
+                    or np.linalg.norm(delta) > 0.004
+                    or _tilted(m, 4)
+                ):
+                    raise ValueError("Cannot clear the open hand without moving the tin")
+            elif m.robot_force > 0.2 and phase not in ("prepare", "release"):
                 raise ValueError("Fingers still touching the tin during withdrawal")
             if np.linalg.norm(delta) > 0.015:
                 raise ValueError("Tin shifted during recovery")
@@ -448,7 +454,17 @@ class TinActions:
                 hold = frame.task(previous)
                 indices = [4, 5, 1]
                 target = KeypointPoses(hold.positions[indices], hold.orientations[indices])
-                stages = (PoseStage("release", target, 1.8, 1.0), *stages)
+                # An open fingertip can still rest against the rim. Ease it
+                # vertically off the stationary, supported tin before requiring
+                # complete separation for the longer return to the body.
+                lifted = target.positions.copy()
+                lifted[self._reset_tin.hand, 2] += 0.032
+                unload = KeypointPoses(lifted, target.orientations)
+                stages = (
+                    PoseStage("release", target, 1.8, 1.0),
+                    PoseStage("unload", unload, 1.0, 1.0),
+                    *stages,
+                )
             else:
                 # Stay narrow until both hands are clear of the slide gap.
                 stages = (*(replace(s, opening=0.0) for s in stages[:-1]), stages[-1])

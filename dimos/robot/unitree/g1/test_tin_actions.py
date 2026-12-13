@@ -45,6 +45,7 @@ def tin_sample(
     support: float = 1.86,
     lift: float = 0.0,
     pinch: bool = False,
+    finger_force: float = 4.2,
     tilt: float = 0.0,
     clutter: bool = False,
 ) -> KitchenObject:
@@ -63,7 +64,7 @@ def tin_sample(
                 body_b=f"main/{hand}_hand/finger_1",
                 point=point,
                 normal_on_b=(1, 0, 0),
-                normal_force_n=4.2,
+                normal_force_n=finger_force,
             )
         )
         if pinch:
@@ -619,3 +620,47 @@ def test_open_single_pad_can_be_centred_once_only() -> None:
     )
     with pytest.raises(ValueError, match="touching"):
         program.step(2.4, wrists, settled=True, observation=observation)
+
+
+@pytest.mark.parametrize("event", ["light", "pinched", "heavy", "drift", "unsupported", "late"])
+def test_clear_open_finger_from_rim_before_withdrawing(event: str) -> None:
+    area = ready()
+    run, _ = _hold(area, LEFT)
+    run.cancel("Stopped at the rim", 0.53)
+    area.refresh()
+    for i in range(26):
+        t = 0.54 + i * 0.02
+        area.observe(
+            tin_sample(LEFT, 100 + t, hand="left", finger_force=1.1, support=2.7), t, 100 + t
+        )
+        area.observe(tin_sample(RIGHT, 100 + t), t, 100 + t)
+    action = Action(verb="recover", target="tins")
+    start = _neutral()
+    start.positions[:] = EDGE.root
+    start.orientations[:] = QUAT
+    start.positions[4] = [-1.21, 0.26, 0.94]
+    program = area.prepare(action, start, _neutral(), 1.04, 0.25, 1)
+    assert program is not None
+    release, unload, withdraw = program.stages[:3]
+    assert (release.name, unload.name, withdraw.name) == ("release", "unload", "withdraw")
+    offset = np.zeros((3, 3))
+    offset[0, 2] = 0.032
+    np.testing.assert_allclose(unload.target.positions, release.target.positions + offset)
+    assert unload.opening == release.opening == 1
+    area.start(action, ProgramExecution(program, "map", 1.04, area.digest))
+    program.index = 2 if event == "late" else 1
+    sample = tin_sample(
+        LEFT,
+        101.06,
+        hand="left",
+        finger_force=4.2 if event == "heavy" else 1.2,
+        pinch=event == "pinched",
+        shift=0.005 if event == "drift" else 0,
+        support=0.4 if event == "unsupported" else 2.5,
+    )
+    area.observe(sample, 1.06, 101.06)
+    if event == "light":
+        area.fresh(1.06)
+    else:
+        with pytest.raises(ValueError, match="still touching" if event == "late" else "open hand"):
+            area.fresh(1.06)
