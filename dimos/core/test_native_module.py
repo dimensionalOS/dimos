@@ -42,7 +42,7 @@ from dimos.core.stream import IO, In, Out
 from dimos.core.testing import NATIVE_ECHO, make_prebuilt, native_launch_line, offline
 from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
-from dimos.core.transport_factory import make_transport, transport_topic
+from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
