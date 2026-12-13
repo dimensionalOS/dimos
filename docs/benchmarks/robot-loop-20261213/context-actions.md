@@ -1,11 +1,251 @@
 # Contextual actions in Spatial Desktop
 
 December 13, 2026. **Simulation prototype.** DimOS `pim/feat/g1-tote-learning-loop`
-at `c0c421314e`, Spatial Desktop `pim/feat/contextual-actions` at
-`15b562a`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
+at `1b317b239b`, Spatial Desktop `pim/feat/contextual-actions` at
+`7c6bdc2`. Earlier trials below identify their own inputs. Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
 operation with simulator truth. Keep the hardware backend out of this check.
+
+## Walking with a tote and switching objects
+
+Use the same [simulation and operator bundle](#two-work-areas-in-one-room).
+Face a tote at a reviewed table edge, line up if needed, and confirm
+**Pick up**. Wait for the measured bilateral lift. You have two choices.
+
+- From the original stance, choose the reviewed table return or, for the
+  centre sand pickup, **Carry to counter**. That route still asks for a
+  separate placement decision.
+- For manual steering, back away with **S** before turning. **Q** and
+  **E** sidestep. Moving the stick or pressing a drive key keeps the
+  original program monitoring both rims. Walking expires the fixed route
+  and return targets. Stop with the whole tote over a clear support and
+  confirm **Place here** with **X**. This binds one point and heading.
+  A delayed click cannot select a new spot. There is no automatic release.
+
+**After a drop**, stop driving while the load settles. **Grip unconfirmed**
+means the hands may still be touching it. Once the menu reports **Grip lost**,
+walk clear of the tote and face the cans at the long edge of the table.
+Select a can. If **Line up** appears, press **X**, wait for the stance
+check and press **X** again on **Pick up**. A can already in reach needs
+only the pickup confirmation. Leave the tote on the floor.
+
+The operator and agent see the same evidence. The pickup receipt records
+a completed lift. Possession separately reports both hands and the weaker
+opposed grip. A later interruption blocks dependent steps. Stable world
+support of at least 6 N, no robot contact, linear speed at most 2 cm/s
+and angular speed at most 0.1 rad/s for 0.45 s retire an interrupted tote
+grasp. A capture gap over 40 ms resets that interval. The tote can still
+obstruct a step. An unrelated clear object can be selected again. Floor
+pickup remains unavailable.
+
+### Recovery and carry evidence
+
+The old wheel (`c0c421314e`, run `8a54`) treated walking as a takeover,
+cancelled the verified pickup and stayed interrupted. With the tote on its
+side, 92 captured observations showed zero robot contact, 7.06 to 10.13 N
+of support and at most 5.6 mm/s of motion. The original code offered no
+action. On `059dc69c94` the same observations restored both tin line-ups
+after 0.46 s. Evaluating each proposed stance enabled its own pickup.
+
+These installed trials used the existing Spatial Desktop arm, keyboard,
+stick and gripper handlers from Node through the WebRTC gateway. They did
+not exercise a headset. The policy used real contact dynamics in MuJoCo,
+without attaching objects or resetting poses during a trial.
+
+- Run `a896` at `a875e5b445` placed Tin 1, walked around the table,
+  lifted the sand tote and kept both grips through a reverse and a 1.5 m
+  sidestep. Opening both grippers deliberately reproduced a drop. The
+  same pickup stayed successful and possession changed to lost. After
+  walking around the floor tote both tin line-ups returned. Two stance
+  attempts missed by 4 and 5 mm and two reaches stopped above the rim.
+  After repositioning, Tin 2 cleared the table by 55 mm with 14.2 N grip.
+  The outward path was blocked by Tin 1. Placing Tin 2 back at its original
+  spot finished with zero grip and 1.9 N support in the same session.
+- In `1ef7` a short manual sidestep and **Place here** left the sand tote
+  about 3 mm from its table marker. In `d558` the right grip failed
+  during alignment over the counter. The tote settled there and **Back
+  away** succeeded. This was a failed placement.
+- Revision `75bda886b7` allows one measured stance correction with both
+  hands folded. It checks the original entry band again. It also centres
+  the open gripper after approaching from either side. Two isolated
+  walking trials had stopped on a palm strike and shallow fingertips.
+  Repeating them lifted Tin 2 by 64 and 52 mm. In another trial a return
+  to the original spot exceeded 12 N of support and stopped. The load
+  limit remains active.
+
+### Choosing the operator bundle
+
+The earlier `near45` recipe and the packaged `toward` recipe use different
+pickup steps. Two isolated returns with `near45` dropped the tote before
+the counter alignment began. Repeating each route with `toward` finished
+within 6 mm of the selected point. Both kept the same physics, model,
+commands, feedback checks and clear counter.
+
+For the first start, changing only the pickup steps to 445 mm reach and
+zero heel setback while keeping the 45 mm alignment height also finished
+within 5 mm. The corresponding `near45` start used 450 mm and 16 mm.
+The two pickup settings were tested as a pair. This agrees with the
+[earlier comparison](/docs/benchmarks/robot-loop-20261213/pickup-comparison.md) on scripted movement. The
+launch command below now seals the wheel's default `toward` parameters.
+Rebuild a sealed bundle for the matching controller revision. Its contract
+includes the controller source hashes.
+
+In installed run `20261213-201804-a824` with `75bda886b7`, the same
+operator inputs used in `d558` placed the tote 5.4 mm from the selected
+counter target with 8.3 N support and no grip. The next **Step back**
+was blocked because it still checked the scripted point, 48 mm away
+in X. The retreat now checks the confirmed spot and withdraws in front
+of it. An interrupted placement retains the separate recovery check.
+
+Run `20261213-202125-19cd` on `a744671b38` repeated the counter drive and
+placed the tote 3.4 mm from the selected point. Both hands released
+and the counter supplied 8.3 N. **Step back** completed and the tote
+stayed at that point. This verifies the selected destination through
+withdrawal.
+
+Run `20261213-202317-0bb8` exercised the full return walk on this
+revision. Tin 1 was placed. The tote was deliberately dropped after a
+1.56 m sidestep. The interruption cleared 1.18 s after takeover, counting
+the fall and bounce. Both cans offered **Line up** again. The right
+hand approached Tin 2 and stopped 12 mm off centre before closing.
+A 62-frame sample showed one pad resting on the can with 1.24 to 1.25 N
+and no opposing contact. Tin 1 blocked a sideways slide. Using the same
+slide check for a vertical withdrawal incorrectly blocked recovery too.
+
+The follow-up at `8244eeec12` checks the open hand's withdrawal volume. A
+near miss on an upright tin can get one small correction with the
+fingers open. A second reading must meet the original entry checks.
+If a supported can still touches the open hand after a stop, choose
+**Release and reset** when offered. This opens the fingers, lifts the
+hand clear and returns the robot to a standing pose. It preserves the
+scene. Check the next **Line up** before trying again.
+
+In isolated MuJoCo trials, a deliberately offset approach went from
+11.4 mm off centre to 2.2 mm and lifted the tin 54 mm. Two forced stops
+tested recovery itself. The hand cleared the rim and returned to rest.
+Two separate returns to the pickup spot exceeded 12 N at touchdown
+before this revision. Both finished after splitting the last part of
+the right-hand descent into a slower stage. The load limit is unchanged.
+
+### Continuous switch between objects
+
+Installed run `20261213-203525-6344` used `8244eeec12`, Spatial Desktop
+`7c6bdc2` and the sealed `toward` pickup. Tin 1 lifted 55 mm and
+settled in the outward spot. The robot walked around the table and
+lifted the sand tote with both hands. The weaker grip measured
+17.9 N after a reverse and a 1.54 m sidestep. I then opened both hands
+to force the drop. The pickup kept its original ID and success. The
+menu returned to ready 2.71 s after takeover, including the fall and
+bounce. The tote stayed on the floor at (−0.030, 1.416).
+
+Both line-ups returned after walking back. **Line up** for Tin 2
+reported a 1.1 mm miss on the last weight transfer. Within 0.2 s,
+without another command, the robot was in reach. A new **Pick up**
+lifted Tin 2 by 52 mm with 15.0 N grip. **Place** at the pickup spot
+ended with 1.9 N support and no grip. The scene ran continuously.
+
+At `059dc69c94`, a corrected stance still just outside the band gets
+one last check at 1.4 s after the target. An aligned stance can finish at 0.85 s.
+The target stays fixed. The same test that accepts a late weight
+transfer still rejects a persistent 1.1 mm miss.
+
+Run `20261213-204006-ceb4` used the installed wheel at `059dc69c94`
+and operator bundle
+`7a21c815f2f3fd9e9e39e2959b0e5c8ce26f6232a171e7754a52a130b024a7b7`.
+After placing Tin 1, the robot picked the sand tote and kept both
+grips through reverse and sidestep. Opening both hands put the tote
+on its side. A separate 15-frame sample measured 87.7° of tilt and
+only world contacts. The menu returned to ready 2.21 s after takeover.
+After the return walk, both tins offered **Line up**. The first
+line-up on Tin 2 succeeded. The right hand then lifted it 53 mm with
+12.9 N of grip, with a new pickup ID and zero table support.
+
+The subsequent **Place** back at the pickup spot stopped on the rim.
+In 62 frames the right gripper base pressed with 0.79 to 0.80 N,
+one finger with 1.18 N and the table with 2.58 N. The opposing grip
+had fallen to zero. The hand was still touching the can. This was
+a failed placement.
+
+At `75961b6a7e` the right hand checks both ends of the usable pad
+before closing on an upright tin. After the table takes the load
+at the original spot it backs off 6 mm along the tool axis while
+opening. A 7 mm deeper reach in isolated physics reproduced the base
+contact on release. The correction moved the projected pinch from
+149 to 157 mm along the tool. The can cleared the table by 56 mm
+and returned with zero grip and 1.9 N support. The nominal and 5 mm
+offset cases also passed. With a 9 mm offset the base already grazed
+the rim at entry and the contact stop still fired. Withdrawal stays
+blocked when other parts of the robot press on a tin. The menu now
+reports that force.
+
+Installed run `20261213-205034-d9ef` used `75961b6a7e` with
+Spatial Desktop `7c6bdc2` and the sealed `toward` bundle
+`bcd43812a0c7fec16fe4a5434aabe952db3984215c8782c7c27672f0b5feadf9`.
+Tin 1 cleared 55 mm and settled at its outward spot. After the walk
+around the table, the G1 lifted the sand tote, backed up 0.42 m and
+sidestepped 1.55 m. The weaker grip measured 15.9 N after the sidestep.
+Opening both hands caused a deliberate drop. After 2.59 s, including
+the fall and bounce, the grip changed from unconfirmed to lost.
+The tote stayed on the floor at (−0.074, 1.409).
+
+Both **Line up** offers returned. Two consecutive attempts aligned
+the feet and stopped the right pad 112 and 113 mm above the can.
+It overshot in depth by 31 and 29 mm. Backing up 16 cm with **S**
+made **Pick up** available directly. Tin 2 cleared 56 mm with 13.2 N
+of grip, then returned to within 5.5 mm of its original location
+with zero grip and 1.9 N support. Tin 1 and the dropped tote stayed
+in place through those attempts. There was no scene reset.
+
+In `1b317b239b` either open hand can make one correction from above
+an upright tin. It needs a stationary tin on the table and a high,
+unloaded wrist. The feet stay planted. Travel is bounded to 22 mm.
+The next observation must pass the entry check. The right gripper
+keeps the measured offset on descent and checks pinch depth again.
+
+Four isolated MuJoCo trials shifted the right reach by 22 to 26 mm in
+depth and 3 mm sideways. Three maintained the shift during descent
+and one removed it. Previously three stopped above the can and one
+hit the rim. All four corrected, lifted 55 to 56 mm and put the can
+back with 1.9 N of support. One evaluation process crashed in the
+ONNX Runtime telemetry thread during shutdown after writing its
+trajectory. Its independent rerun exited cleanly and produced a
+byte-identical trajectory.
+
+Run `20261213-205704-1846` used DimOS `1b317b239b` and Spatial Desktop
+`7c6bdc2`. The wheel SHA-256 was
+`f427b69b4fc933672d07a54aa6ca622545dd39355079460d38f7beb95d7f0d02`
+and the sealed operator bundle SHA-256 was
+`c44fb045815fa8c564a9b0c805c1b050953e1a7c341262afaf9756f6a78c936f`.
+
+The operator placed Tin 1 outward, walked around the sorting table
+and confirmed a two-handed lift of the sand tote. After backing up
+and sidestepping 1.55 m the weaker grip measured 18.1 N. Opening both
+hands put the tote on its side. The menu returned 2.42 s after takeover,
+including the fall. A separate 15-frame capture measured 87.7° tilt
+and only world contacts. The tote remained at (−0.058, 1.358).
+
+After the return walk both cans offered **Line up**. The first
+line-up and the first pickup on Tin 2 succeeded. The right hand
+lifted it 53 mm with 13.9 N grip and no contact with the table.
+The return to the pickup spot finished 6.4 mm from the original point
+with zero grip and 1.9 N of support. Tin 1 stayed in place and the
+floor tote shifted 0.3 mm. The tote retained its successful lift ID
+through the drop. Tin 2 got a new pickup ID. All selected actions
+completed on the first attempt without a scene reset. The right
+hand was already within the entry band in this run. The separate
+offset trials exercised the correction itself.
+
+The final build also replayed three captures from earlier sessions.
+Both cans offered **Line up** 0.46 s into the original floor trace.
+One open finger resting against the can allowed **Release and reset**
+at 0.48 s. The base touching the rim kept recovery blocked and showed
+0.8 N outside the fingers. The focused Python suite passed 621 tests.
+The separately selected encoder check also passed against the
+compiled G1 and Dex1-1 body. Spatial Desktop passed 272 tests. These runs
+used simulator truth and the Desktop input modules over WebRTC from
+Node. This test did not cover browser rendering, headset input or
+hardware.
 
 ## Build a routine from observed objects
 
@@ -180,7 +420,7 @@ contacts come from MuJoCo. Unknown real objects, general navigation,
 autonomous Clear table, headset input and hardware transfer remain open.
 
 Run the regressions from the DimOS checkout with its test environment
-active. The second command needs the xArm7 MuJoCo assets. It exercises
+active. The fourth command needs the xArm7 MuJoCo assets. It exercises
 the shared proposal, xArm IK and measured contacts and lift in a small
 fixture. It does not exercise the full xArm driver or Desktop.
 
@@ -188,7 +428,10 @@ fixture. It does not exercise the full xArm driver or Desktop.
 pytest -q dimos/control/holosoma dimos/robot/unitree/g1/test_holosoma_coordinator.py \
   dimos/robot/unitree/g1/test_tin_actions.py dimos/robot/unitree/g1/test_tin_grasp.py \
   dimos/robot/unitree/g1/test_tote_actions.py dimos/orchestration/test_action_routine.py \
-  dimos/manipulation/grasping/test_cylinder.py dimos/robot/unitree/g1/test_whole_body_blueprint.py
+  dimos/robot/unitree/g1/test_whole_body_blueprint.py \
+  dimos/robot/unitree/g1/test_{tote_program,tote_walk,tote_execution,tote_artifact}.py
+pytest -q dimos/manipulation/grasping/test_cylinder.py
+pytest -q -m self_hosted dimos/control/holosoma/test_kinematics.py
 pytest -q -m 'mujoco and self_hosted' dimos/robot/manipulators/xarm/test_sim_cylinder.py
 ```
 
@@ -517,12 +760,12 @@ artifacts or a fresh temporary one as shown here.
 ```sh
 WORK=$(mktemp -d)
 python -m dimos.robot.unitree.g1.tote_artifact \
-  docs/benchmarks/robot-loop-20261213/table-alignment.json "$WORK/operator.zip" \
+  dimos/robot/unitree/g1/assets/small_tote.json "$WORK/operator.zip" \
   --source-revision "$(git rev-parse HEAD)" --lockfile uv.lock
 dimos --transport zenoh --viewer none --dtop run unitree-g1-sonic-wbc \
   --choice backend=mujoco --choice policy=holosoma_global_mocap \
   --choice scene=kitchen_living --choice recording=off --choice localization=truth \
-  --kitchenliving.main-spawn=sage_approach \
+  --kitchenliving.main-spawn=tin_approach \
   '--kitchenliving.tote-scale=[0.75,0.6666666666666666,0.75]' \
   --main-controlcoordinator.tote-action-bundle="$WORK/operator.zip"
 ```
@@ -530,7 +773,7 @@ dimos --transport zenoh --viewer none --dtop run unitree-g1-sonic-wbc \
 - **Room** follows the robot. Arm in **Control**, use WASD and Q/E,
   release the keys and look for the prompt over an accessible object.
   X confirms the selected action. To work on the sand tote first use
-  `tote_approach` as the spawn.
+  `tote_approach` as the spawn. Use `sage_approach` for the far side.
 - After lifting, select a table placement with the brackets. Pick a
   position using a 3D mark, the slider, or comma and period. X commits.
   The table strip covers 15 sampled centres at each reviewed edge.
