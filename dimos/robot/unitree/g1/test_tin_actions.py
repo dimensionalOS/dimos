@@ -20,6 +20,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.models import MODEL_DIR
 from dimos.control.holosoma.policy import KeypointPoses
+from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.manipulation import ObjectObservation, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
@@ -468,6 +469,28 @@ def _hold(area: TinActions, tin: Tin) -> tuple[ProgramExecution, TinTransfer]:
     assert area.current and area.current.state == "succeeded"
     assert program.waiting and run.running and area.state == tin.held
     return run, program
+
+
+@pytest.mark.parametrize(("tin", "pitch"), [(RIGHT, 0.0), (LEFT, 3.0)])
+def test_carried_tin_leaves_pickup_lean_once_without_changing_grasp(tin: Tin, pitch: float) -> None:
+    area = ready()
+    _, program = _hold(area, tin)
+    program.carried = True
+    pose = _neutral()
+    pose.orientations[1] = Rotation.from_euler("y", 10, degrees=True).as_quat(scalar_first=True)
+    reference = GlobalReference(pose, EDGE.root, QUAT)
+    opening = program.opening
+    last = 10.0
+    for _ in range(90):
+        program.drive(reference, area.fresh(0.52), np.array([-0.2, 0, 0]), 0.02)
+        rotation = Rotation.from_quat(reference.local_orientations[1], scalar_first=True)
+        measured = rotation.as_euler("xyz", degrees=True)[1]
+        assert -1e-8 <= last - measured < 0.2
+        assert 0.65 < program.opening <= opening
+        assert program.openings[1 - tin.hand] == 1
+        last = measured
+    assert last == pytest.approx(pitch, abs=1e-6)
+    assert reference.local_positions[4 + tin.hand, 2] == pytest.approx(0.13)
 
 
 @pytest.mark.parametrize(("tin", "lean"), [(RIGHT, 0.546), (LEFT, 0.611)])
