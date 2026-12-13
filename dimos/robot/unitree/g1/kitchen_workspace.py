@@ -178,13 +178,17 @@ def table_path_blocked(
 class Measurement:
     observation: ObjectObservation
     robot_force: float
-    speed: float
+    velocity: tuple[float, float, float]  # linear velocity in the task frame
     spin: float
     frame: TaskFrame
     neighbors: tuple[NearbyBody, ...] | None
     table_fixture: TableFixture | None = None
     # Sum per hand for pushing. An opposing grip uses the smaller pad force.
     pad_loads: tuple[float, float] = (0.0, 0.0)
+
+    @property
+    def speed(self) -> float:
+        return hypot(*self.velocity)
 
     @classmethod
     def read(
@@ -247,10 +251,12 @@ class Measurement:
             if other == "world":
                 support += max(0.0, up) * contact.normal_force_n
         x, y, z, qx, qy, qz, qw = sample.pose
+        vx, vy, vz = sample.velocity[:3]
         attitude = Rotation.from_quat([qx, qy, qz, qw])
         nearby = message.neighbors
         if site and site.half_turn:
             x, y, z = site.in_task(np.array([x, y, z]))
+            vx, vy = -vx, -vy
             # Account for the opposite, equivalent lip. Preserve real pose
             # deviations, including pitch and roll, by changing both bases.
             attitude = HALF_TURN * attitude * HALF_TURN.inv()
@@ -287,7 +293,7 @@ class Measurement:
                 robot_force=robot,
             ),
             robot,
-            float(np.linalg.norm(sample.velocity[:3])),
+            (vx, vy, vz),
             float(np.linalg.norm(sample.velocity[3:])),
             TaskFrame.from_object(message, site),
             nearby,

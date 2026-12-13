@@ -38,6 +38,8 @@ EDGE = Station(np.array([-1.30, 0.714, 0.77]), -np.pi / 2)
 AWAY = Station(EDGE.root + np.array([0.0, 0.32, 0.0]), EDGE.heading)
 DIAMETER = 0.067
 HEIGHT = 0.112
+OPENING = 0.091
+JAW_MARGIN = (OPENING - DIAMETER) / 2
 MIN_SLIDE = 0.055
 PAD = (0.163, 0.0, 0.0)
 PINCH = (0.158, 0.0, 0.0)
@@ -313,7 +315,7 @@ class TinGrasp:
             height=HEIGHT,
             support_z=surface.height,
             heading=heading,
-            aperture=0.091,
+            aperture=OPENING,
             margin=0.009,
         )
         tool = proposal.pose.orientation.to_rotation_matrix()
@@ -329,6 +331,11 @@ class TinGrasp:
         # Minimise walking, never choose the hand from the object ID.
         if sideways and max(sample.speed, sample.spin * DIAMETER / 2) > 0.005:
             raise ValueError("Wait for the rolling tin to slow before picking")
+        # At the high counter only the right wrist has clearance. A tin
+        # rolling inward crosses the palm during the descent. Reserve one
+        # open-jaw margin over the roughly 14 s from raise to first contact.
+        if counter and sideways and rotation.inv().apply(sample.velocity)[1] * 14 > JAW_MARGIN:
+            raise ValueError("Wait for the tin to stop rolling toward the palm")
         choices: list[TinGrasp] = []
         blocked = "No clear standing room at this edge"
         for hand in (0, 1):
@@ -629,6 +636,13 @@ class TinTransfer(PoseProgram):
         pad = wrists.positions[hand] + rotation.apply(PINCH)
         if self.grasp.station.counter or self.grasp.sideways:
             drift = np.subtract(reading.object_position, self.pickup)
+            if (
+                self.grasp.sideways
+                and self.grasp.station.counter
+                and Rotation.from_euler("z", self.grasp.station.heading).inv().apply(drift)[1]
+                > JAW_MARGIN
+            ):
+                raise ValueError("Tin rolled toward the palm. Stop before descending")
             self._bias[:2] = drift[:2]
             if self.grasp.sideways and self._first_capture is not None:
                 # A shallow roll can move a full jaw margin during descent.
@@ -637,7 +651,7 @@ class TinTransfer(PoseProgram):
                 if elapsed > 1:
                     velocity = drift[:2] / elapsed
                     self._bias[:2] += velocity * min(
-                        3.2, 0.012 / max(1e-6, float(np.linalg.norm(velocity)))
+                        3.2, JAW_MARGIN / max(1e-6, float(np.linalg.norm(velocity)))
                     )
             forward, side, height = (
                 Rotation.from_euler("z", self.grasp.station.heading).inv().apply(pad - self.pickup)

@@ -91,6 +91,16 @@ def _drop_site(m: Measurement) -> str | None:
             gap -= COUNTER.height - TABLE.height
         if abs(gap) < 0.005:
             return "counter"
+        # A detached cylinder can settle below the counter lip (e.g. in
+        # the sink). It cannot be picked there, but it no longer occupies
+        # the hand. As for a floor drop, require continuous world support
+        # and separation before freeing the other work area.
+        if (
+            not COUNTER.contains(obs.object_position)
+            and obs.object_position[1] >= COUNTER.y[0]
+            and gap < -0.005
+        ):
+            return "lower surface outside the work area"
     if TABLE.contains(obs.object_position) and abs(obs.clearance) < 0.005 and _tilted(m, 80):
         return "table"
     return None
@@ -116,11 +126,12 @@ def _detached(m: Measurement) -> bool:
     return _supported(m)
 
 
-def _out_of_reach(m: Measurement) -> str | None:
-    site = _drop_site(m)
-    if site == "table":
-        return "Tin tipped over. Choose an upright tin"
-    return f"On the {site}, out of reach" if site else None
+def _slide_reason(m: Measurement) -> str | None:
+    if _on_floor(m):
+        return "On the floor, out of reach"
+    if _drop_site(m):
+        return "Sliding requires an upright tin in the sorting strip"
+    return None
 
 
 def _obstacle(m: Measurement, point: FloatArray) -> str | None:
@@ -679,7 +690,7 @@ class TinActions:
                     "Slide right" if tin.hand else "Slide left",
                     tin.label,
                     np.asarray(obj.observation.object_position),
-                    _out_of_reach(obj) or legacy or tin.blocked(obj) or aligned,
+                    _slide_reason(obj) or legacy or tin.blocked(obj) or aligned,
                     method="Push sideways, withdraw and check both objects",
                 )
         for tin in TINS.values():
@@ -752,12 +763,18 @@ class TinActions:
             candidate = (
                 grasp.grasp if grasp and tin is grasp.tin and self.state == tin.held else plan
             )
+            # Preview the same hand-relative destination that would be
+            # used after pickup, including when the tins traded places.
+            if candidate:
+                tin = candidate.tin
             blocked = candidate.obstacle(obj, start) if candidate else tin.sweep_reason(obj, start)
             for key, goal in tin.placements(start).items():
                 if key.endswith("_out"):
                     if candidate and (candidate.station.counter or candidate.sideways):
                         continue
                     blocked = tin.sweep_reason(obj, start)
+                    if not TABLE.contains((goal[0], goal[1], goal[2])):
+                        blocked = "Outward spot is beyond the clear tabletop"
                 elif candidate:
                     blocked = candidate.obstacle(obj, start)
                 name = (
@@ -814,14 +831,20 @@ class TinActions:
             ):
                 self.revision = uuid.uuid4().hex
                 self._selection = choices
-        detail = (
-            reason
-            or (legacy if not any(not o.reason for o in offers) else None)
-            or cleared
-            or "Slide a tin or pick it up with one hand"
-        )
-        if legacy and any(not o.reason for o in offers):
-            detail = next(o.method or o.label for o in offers if not o.reason)
+        detail = reason or cleared or "Slide a tin or pick it up with one hand"
+        if legacy and not reason:
+            # At the counter an unavailable pickup must not send the
+            # operator across the room to line up for the tabletop slide.
+            available = next((o for o in offers if not o.reason), None)
+            if available:
+                detail = available.method or available.label
+            else:
+                nearest = min(
+                    (o for o in offers if o.verb == "pick"),
+                    key=lambda o: o.distance_m if o.distance_m is not None else float("inf"),
+                    default=None,
+                )
+                detail = (nearest.reason if nearest else None) or legacy
         if self.state == "interrupted" and self.current:
             detail = reason or self.current.detail
             if self.possession and self.possession.state == "unconfirmed":

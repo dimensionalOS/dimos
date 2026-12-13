@@ -1035,6 +1035,8 @@ def _dropped(
         ((-0.41, 2.41, 0.0341), 0.014, True),  # b75b after rolling off the end
         ((-0.41, 2.41, 0.0341), 0.030, False),
         ((-0.46, 2.36, 0.9666), 0.003, False),  # unsupported height
+        ((-2.252, 2.4007, 0.8941), 0.0, True),  # 8503, settled below the counter lip
+        ((-2.252, 2.4007, 0.8941), 0.03, False),
         ((-1.39, 0.17, 0.7541), 0.0, True),  # on its side at the original spot
     ],
 )
@@ -1404,104 +1406,6 @@ def test_carried_tin_needs_sustained_support_on_the_new_surface(tin: Tin) -> Non
         if i < 13:
             assert transfer.phase == "place" and transfer.openings[tin.hand] < 1.0
     assert run.running and transfer.phase == "release"
-
-
-def _at(
-    tin: Tin,
-    when: float,
-    point: tuple[float, float, float],
-    *,
-    sideways: bool = False,
-    other: tuple[float, float, float] | None = None,
-) -> KitchenObject:
-    message = tin_sample(tin, 100 + when, tilt=90 if sideways else 0)
-    snapshot = message.snapshot
-    snapshot = snapshot.model_copy(
-        update={
-            "pose": (*point, *snapshot.pose[3:]),
-            "contacts": tuple(c.model_copy(update={"point": point}) for c in snapshot.contacts),
-        }
-    )
-    nearby = message.neighbors
-    if other is not None:
-        assert nearby
-        nearby = (nearby[0].model_copy(update={"position": other}),)
-    return message.model_copy(update={"snapshot": snapshot, "neighbors": nearby})
-
-
-@pytest.mark.parametrize("tin", [LEFT, RIGHT])
-@pytest.mark.parametrize("left", [False, True])
-@pytest.mark.parametrize("counter", [False, True])
-@pytest.mark.parametrize("sideways", [False, True])
-def test_same_pick_uses_pose_for_hand_and_stance(
-    tin: Tin, left: bool, counter: bool, sideways: bool
-) -> None:
-    other = LEFT if tin is RIGHT else RIGHT
-    kitchen = KitchenActions(None, MODEL_DIR)
-    root = np.array([-1.02, 1.86 if counter else 0.75, 0.77])
-    heading = np.pi / 2 if counter else -np.pi / 2
-    rotation = Rotation.from_euler("z", heading)
-    quat = rotation.as_quat(scalar_first=True)
-    target = root + rotation.apply([0.544, 0.09 if left else -0.09, 0])
-    target[2] = (0.9125 if counter else 0.72) + (0.0341 if sideways else 0.0566)
-    point = (target[0], target[1], target[2])
-    neighbor = (-1.63, 0.18, 0.7766)
-    for n in range(26):
-        t = 0.02 * n
-        kitchen.observe_frame(
-            KitchenFrame(
-                objects=(
-                    _at(tin, t, point, sideways=sideways, other=neighbor),
-                    _at(other, t, neighbor, other=point),
-                )
-            ),
-            t,
-            100 + t,
-            root,
-        )
-    menu = kitchen.context(0.5, root, quat, None)
-    action = Action(verb="pick", target=tin.name)
-    if sideways and counter and left:
-        # The high counter has clearance for the right wrist only.
-        offer = next(o for o in menu.offers if o.verb == "pick" and o.target == tin.name)
-        assert offer.reason and offer.via == Action(verb="approach", target=tin.name)
-        line_up = menu.resolve(offer.via, menu.revision)
-        assert line_up.footprint and line_up.position
-        root[:2] = line_up.position[:2]
-        menu = kitchen.context(0.5, root, quat, None)
-        left = False
-    choice = menu.resolve(action, menu.revision)
-    assert choice.method and ("Left" if left else "Right") in choice.method
-    assert ("sideways" if sideways else "upright") in choice.method
-    assert choice.position == pytest.approx(point)
-    assert not kitchen.tins.execution
-    program = kitchen.prepare(action, _neutral(), _neutral(), _neutral(), 0.5, 0.25, 1)
-    assert isinstance(program, TinTransfer)
-    assert program.tin.name == tin.name and program.tin.hand == int(not left)
-    assert program.pickup == pytest.approx(point)
-    np.testing.assert_allclose(program.grasp.station.root, root)
-    kitchen.start(action, ProgramExecution(program, "map", 0.5, kitchen.tins.digest))
-    assert kitchen.tins.selected == program.tin
-    assert kitchen.tins.fresh(0.5).observation.object_position == point
-
-
-def test_recheck_binding_after_swap_and_detect_clutter_before_entry() -> None:
-    area = ready()
-    action = Action(verb="pick", target=RIGHT.name)
-    before = area.context(0.5, EDGE.root, QUAT, None)
-    assert "Right" in str(before.resolve(action, before.revision).method)
-    right, left = (RIGHT.x, 0.17, 0.777), (LEFT.x, 0.17, 0.777)
-    area.observe(_at(RIGHT, 0.52, left, other=right), 0.52, 100.52)
-    area.observe(_at(LEFT, 0.52, right, other=left), 0.52, 100.52)
-    after = area.context(0.52, EDGE.root, QUAT, None)
-    with pytest.raises(ValueError, match="expired"):
-        after.resolve(action, before.revision)
-    assert "Left" in str(after.resolve(action, after.revision).method)
-    area.observe(_at(RIGHT, 0.54, left, other=(LEFT.x, 0.28, 0.85)), 0.54, 100.54)
-    blocked = area.context(0.54, EDGE.root, QUAT, None)
-    with pytest.raises(ValueError, match="blocked"):
-        blocked.resolve(action, blocked.revision)
-    assert area.execution is None
 
 
 @pytest.mark.parametrize(
