@@ -28,6 +28,7 @@ all_modules: dict[str, str] = {
     "desk-static-tf-module": "dimos.perception.fiducial.blueprints.desk_marker_tf.DeskStaticTfModule",
     "detection2-d-module": "dimos.perception.detection.module2D.Detection2DModule",
     "detection3-d-module": "dimos.perception.detection.module3D.Detection3DModule",
+    "fiducial-detector": "dimos.perception.fiducial.detector.FiducialDetector",
     "marker-detection-stream-module": "dimos.perception.fiducial.marker_detection_stream_module.MarkerDetectionStreamModule",
     "marker-tf-module": "dimos.perception.fiducial.marker_tf_module.MarkerTfModule",
     "object-db-module": "dimos.perception.experimental.moduleDB.ObjectDBModule",

@@ -24,25 +24,30 @@ all_blueprints: dict[str, str] = {
     "mid360-pointlio-ray-trace": "dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints:mid360_pointlio_ray_trace",
     "mid360-pointlio-replay": "dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints:mid360_pointlio_replay",
     "mid360-pointlio-voxels": "dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints:mid360_pointlio_voxels",
+    "oak-camera-vis": "dimos.hardware.sensors.camera.oak.blueprints:oak_camera_vis",
     "orbbec-camera-vis": "dimos.hardware.sensors.camera.orbbec.blueprints:orbbec_camera_vis",
     "real-sense-camera-vis": "dimos.hardware.sensors.camera.realsense.blueprints:real_sense_camera_vis",
 }
 
 
 all_modules: dict[str, str] = {
+    "airy": "dimos.hardware.sensors.lidar.robosense.module.Airy",
     "gstreamer-camera-module": "dimos.hardware.sensors.camera.gstreamer.gstreamer_camera.GstreamerCameraModule",
     "hardware-module": "dimos.hardware.hardware_module.HardwareModule",
     "joycon-connection-module": "dimos.hardware.controllers.joycon.joycon_module.JoyconConnectionModule",
     "mid360-pcap-recorder": "dimos.hardware.sensors.lidar.virtual_mid360.recorder.Mid360PcapRecorder",
+    "oak-camera": "dimos.hardware.sensors.camera.oak.camera.OakCamera",
     "orbbec-camera": "dimos.hardware.sensors.camera.orbbec.camera.OrbbecCamera",
     "orbbec-mount-tf": "dimos.hardware.sensors.camera.orbbec.blueprints.OrbbecMountTf",
     "point-lio": "dimos.hardware.sensors.lidar.pointlio.module.PointLio",
     "pointlio-recorder": "dimos.hardware.sensors.lidar.pointlio.recorder.PointlioRecorder",
     "real-sense-camera": "dimos.hardware.sensors.camera.realsense.camera.RealSenseCamera",
     "real-sense-mount-tf": "dimos.hardware.sensors.camera.realsense.blueprints.RealSenseMountTf",
+    "rockchip-h264-cameras": "dimos.hardware.sensors.camera.rockchip_h264.module.RockchipH264Cameras",
     "v4-l2-camera": "dimos.hardware.sensors.camera.v4l2.module.V4L2Camera",
     "virtual-mid360": "dimos.hardware.sensors.lidar.virtual_mid360.module.VirtualMid360",
     "webcam-module": "dimos.hardware.sensors.camera.module.WebcamModule",
+    "yesense-imu": "dimos.hardware.sensors.imu.yesense.module.YesenseImu",
     "zed-camera": "dimos.hardware.sensors.camera.zed.camera.ZEDCamera",
 }
 
