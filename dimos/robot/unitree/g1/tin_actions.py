@@ -285,15 +285,21 @@ class TinActions:
         state: HoldState,
         detail: str,
     ) -> Possession:
-        assert self.selected and self.current and self.transfer
+        assert self.selected and self.current
         tin = self.selected
+        if self.transfer:
+            method = self.transfer.grasp.method
+        else:
+            # Release and reset keeps the method recorded at pickup.
+            assert self.current.action.verb == "recover" and self.possession
+            method = self.possession.method
         return self.latest[tin.name].evidence(
             self.current,
             self.possession,
             state,
             detail,
             hand=tin.hand,
-            method=self.transfer.grasp.method,
+            method=method,
             commanded_finger_m=self.commanded_finger_m,
             measured_finger_m=self.measured_finger_m,
         )
@@ -1206,6 +1212,20 @@ class TinActions:
         if self.transfer and self.possession and self.possession.state == "held":
             self.possession = self._evidence(
                 "unconfirmed" if issue else "released", issue or self._detail()
+            )
+        elif (
+            not issue
+            and current.action.verb == "recover"
+            and self.selected
+            and self.possession
+            and self.possession.state == "unconfirmed"
+            and self.possession.pickup.action.target == self.selected.name
+            and _detached(self.latest[self.selected.name])
+        ):
+            # A verified release updates the hand, preserving both the lift
+            # receipt and the interrupted placement's original outcome.
+            self.possession = self._evidence(
+                "released", f"{self.selected.label} released during recovery"
             )
         if current.state == "succeeded":
             # A later loss of contact does not undo the measured lift.

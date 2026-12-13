@@ -398,6 +398,67 @@ def test_left_pinch_checks_depth_in_the_finger_plane_before_carry(event: str) ->
     assert close and close.walk is trim.walk and program.phase == "close"
 
 
+@pytest.mark.parametrize("event", ["released", "cancelled", "contact"])
+def test_recovery_replaces_the_stopped_grip_reading_only_after_separation(event: str) -> None:
+    area = ready()
+    run, transfer = _hold(area, LEFT)
+    pickup = area.current
+    transfer.carried = True
+    pose = _neutral()
+    pose.positions[:] = [-1.25, 1.94, 0.77]
+    pose.orientations[:] = Rotation.from_euler("z", 82, degrees=True).as_quat(scalar_first=True)
+    area.station = transfer.land(pose, _neutral(), np.array([-1.32, 2.40, 0.9685]))
+    request = area.start(Action(verb="place", target="tin_2/here/-66/120"), run)
+    _phase(transfer, "place")
+    # 52d6 stopped outside 25 mm while still pinching on the counter.
+    spot = (-1.319, 2.428, 0.9691)
+    for i in range(27):
+        t = 0.54 + i * 0.02
+        area.observe(tin_sample(RIGHT, 100 + t), t, 100 + t)
+        area.observe(tin_sample(LEFT, 100 + t, position=spot, hand="left", pinch=True), t, 100 + t)
+        if i == 0:
+            run.cancel("Tin missed the selected spot. Holding the grasp", t)
+            area.refresh()
+    stopped = area.current
+    old = area.possession
+    assert old and old.state == "unconfirmed" and old.observed_action_id == request.id
+    action = Action(verb="recover", target="tins")
+    recovery = area.prepare(action, pose, _neutral(), 1.06, 0.25, 1, actual=pose)
+    assert recovery
+    reset = ProgramExecution(recovery, "map", 1.06, area.digest)
+    receipt = area.start(action, reset)
+    for i in range(26):
+        t = 1.08 + i * 0.02
+        area.observe(tin_sample(RIGHT, 100 + t), t, 100 + t)
+        area.observe(
+            tin_sample(
+                LEFT,
+                100 + t,
+                position=spot,
+                hand="left" if event == "contact" else "",
+                finger_force=0.1,
+            ),
+            t,
+            100 + t,
+        )
+    pose.positions[0] = area.station.root
+    pose.positions[4:6] = recovery.stages[-1].target.positions[:2]
+    if event == "cancelled":
+        reset.cancel("operator stop", 1.58)
+    else:
+        reset.state = "completed"
+    area.refresh(pose)
+    assert stopped and stopped.state == "cancelled" and stopped.id == request.id
+    if event != "released":
+        assert area.possession == old
+        return
+    assert area.current and area.current.state == "succeeded"
+    now = area.possession
+    assert now and now.state == "released" and now.pickup == pickup
+    assert now.observed_action_id == receipt.id and now.observed_at > old.observed_at
+    assert now.grip_n == 0 and now.support_n == pytest.approx(1.86)
+
+
 def test_right_tin_returns_to_its_pickup_in_two_stages() -> None:
     area = ready()
     _, program = _hold(area, RIGHT)
