@@ -422,7 +422,7 @@ class TinTransfer(PoseProgram):
         self._lowering = 0.0
         self._final_depth: float | None = None
         self._reach_correction: Literal["raise", "centre", "settle"] | None = None
-        self._above_rim = False
+        self._rim: Literal["approach", "recheck"] | None = None
         self._adjusted_entry = False
         self._centered = False
         self._last_capture: float | None = None
@@ -782,10 +782,15 @@ class TinTransfer(PoseProgram):
 
     def _clear_to_adjust(self, reading: ObjectObservation) -> bool:
         """The tin is stationary on its support and clear of the robot."""
-        return bool(
+        return (
             reading.robot_force is not None
             and 0 <= reading.robot_force < 0.15
-            and 1 <= reading.support_force <= 2.7
+            and self._on_pickup_spot(reading)
+        )
+
+    def _on_pickup_spot(self, reading: ObjectObservation) -> bool:
+        return bool(
+            1 <= reading.support_force <= 2.7
             and abs(reading.clearance) <= 0.003
             and np.linalg.norm(np.asarray(reading.object_position) - self.pickup) <= 0.003
         )
@@ -962,7 +967,12 @@ class TinTransfer(PoseProgram):
         return KeypointPoses(pos, base.orientations)
 
     def _open_trim(
-        self, pose: KeypointPoses, wrist: int, reading: ObjectObservation
+        self,
+        pose: KeypointPoses,
+        wrist: int,
+        reading: ObjectObservation,
+        *,
+        min_offset: float = 0.006,
     ) -> FloatArray | None:
         """Recenter the open jaws horizontally by at most one finger margin."""
         if (
@@ -973,7 +983,7 @@ class TinTransfer(PoseProgram):
             return None
         axis = Rotation.from_quat(pose.orientations[wrist], scalar_first=True).as_matrix()[:, 1]
         offset = float((np.asarray(reading.object_position) - pose.positions[wrist]) @ axis)
-        if not 0.006 < abs(offset) <= 0.020:
+        if not min_offset < abs(offset) <= 0.020:
             return None
         return np.asarray(axis[:2] * np.clip(offset, -JAW_MARGIN, JAW_MARGIN), dtype=np.float64)
 
@@ -1011,17 +1021,29 @@ class TinTransfer(PoseProgram):
         desired = rotation.apply([0.184, 0.0, -0.016])
         correction = np.subtract(reading.object_position, wrists.positions[hand]) - desired
         correction[2] += RIM_CLEARANCE
-        if (
-            not self._clear_to_adjust(reading)
-            or np.linalg.norm(correction[:2]) > 0.030
-            or abs(correction[2]) > 0.030
-        ):
+        in_range = np.linalg.norm(correction[:2]) <= 0.030 and abs(correction[2]) <= 0.030
+        if not in_range or not self._clear_to_adjust(reading):
+            # One finger can just brush the rim after a walk. Centre the
+            # open jaws horizontally once, keeping the hover height. The
+            # next measurement must be clear before any further descent.
+            if (
+                in_range
+                and self._rim == "approach"
+                and reading.robot_force is not None
+                and 0.15 <= reading.robot_force <= 0.8
+                and self._on_pickup_spot(reading)
+            ):
+                shift = self._open_trim(wrists, hand, reading, min_offset=0.011)
+                if shift is not None:
+                    self._bias[:2] += shift
+                    self._rim = "recheck"
+                    return self._update(now, 0.8, correction=True)
             raise ValueError(
                 "Cannot centre open hand above the rim. Check support and line up again"
             )
         self._bias += np.clip(0.8 * correction, [-0.013, -0.012, -0.012], [0.013, 0.018, 0.015])
         self._bias[2] -= RIM_CLEARANCE
-        self._above_rim = False
+        self._rim = None
         return self._update(now, 1.3, correction=True)
 
     def _check_entry(
@@ -1103,9 +1125,7 @@ class TinTransfer(PoseProgram):
                 and 0.166 <= x <= 0.211
                 and reading.robot_force is not None
                 and 0 <= reading.robot_force <= 0.8
-                and 1 <= reading.support_force <= 2.7
-                and abs(reading.clearance) <= 0.003
-                and np.linalg.norm(np.subtract(reading.object_position, self.pickup)) <= 0.003
+                and self._on_pickup_spot(reading)
             ):
                 # A single open-jaw centring move. Keep the same feet and
                 # remeasure before closing. A displaced object needs a new pick.
@@ -1249,7 +1269,7 @@ class TinTransfer(PoseProgram):
             if correction is not None:
                 return correction
         elif self.phase == "lower":
-            if self._above_rim:
+            if self._rim:
                 return self._approach_rim(now, observed_wrists, observation)
             correction = self._check_entry(now, observed_wrists, observation)
             if correction is not None:
@@ -1346,7 +1366,7 @@ class TinTransfer(PoseProgram):
         if self.done:
             return None
         if self.phase == "lower" and not self.grasp.sideways and not self.grasp.station.counter:
-            self._above_rim = True
+            self._rim = "approach"
             self._bias[2] += RIM_CLEARANCE
             return self._update(now, 1.72)
         return self._update(now, self.stages[self.index].duration)

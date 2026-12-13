@@ -858,6 +858,58 @@ def test_line_up_checks_the_trailing_ankle_before_offering_the_next_reach(lands:
         assert area.state == "ready"
 
 
+@pytest.mark.parametrize(
+    "event", ["clear", "touch_again", "moved", "weak_support", "hard_contact", "pinch", "unknown"]
+)
+def test_one_finger_brushing_a_stationary_rim_only_allows_a_horizontal_trim(event: str) -> None:
+    area = ready()
+    _, program = _lift(area, LEFT)
+    _phase(program, "reach")
+    sample = area.latest[LEFT.name].observation
+    wrists = KeypointPoses(np.zeros((2, 3)), np.tile([1.0, 0, 0, 0], (2, 1)))
+    wrists.positions[0] = np.add(sample.object_position, (-0.158, 0, 0.12))
+    hover = program.step(0.5, wrists, settled=True, observation=sample)
+    assert hover
+
+    # Last open hand reading after the return walk at 16 ms motor delay.
+    rotation = Rotation.from_euler("xyz", [0.4, 56.6, -87.9], degrees=True)
+    wrists.orientations[0] = rotation.as_quat(scalar_first=True)
+    wrists.positions[0] = sample.object_position - rotation.apply([0.209, -0.012, -0.027])
+    now = program.reference_end + 0.45
+    reading = replace(
+        sample,
+        time=now,
+        object_position=tuple(
+            np.add(sample.object_position, (0.005 if event == "moved" else 0, 0, 0))
+        ),
+        robot_force={"hard_contact": 1.5, "unknown": None}.get(event, 0.316),
+        support_force=0.3 if event == "weak_support" else 1.875,
+        finger_forces=(0.3 if event == "pinch" else 0.0, 0.0),
+    )
+    if event not in ("clear", "touch_again"):
+        with pytest.raises(ValueError, match="above the rim"):
+            program.step(now, wrists, settled=True, observation=reading)
+        return
+    trim = program.step(now, wrists, settled=True, observation=reading)
+    assert trim and trim.correction and isinstance(trim.walk, PlantedFeet)
+    delta = trim.target.positions - hover.target.positions
+    assert 0.011 < np.linalg.norm(delta[0, :2]) <= 0.012
+    assert delta[0, 0] < -0.011 and delta[0, 2] == 0
+    assert not delta[1:].any()
+    assert program.phase == "lower" and program.openings == (1, 1)
+    now = program.reference_end + 0.45
+    if event == "touch_again":
+        with pytest.raises(ValueError, match="above the rim"):
+            program.step(now, wrists, settled=True, observation=replace(reading, time=now))
+        return
+    wrists.positions[0] += delta[0]
+    lower = program.step(
+        now, wrists, settled=True, observation=replace(reading, time=now, robot_force=0.0)
+    )
+    assert lower and lower.target.positions[0, 2] < trim.target.positions[0, 2]
+    assert program.openings == (1, 1)
+
+
 @pytest.mark.parametrize("event", ["contact", "moved", "unsupported", "miss"])
 def test_open_hand_never_continues_blindly_through_the_rim(event: str) -> None:
     area = ready()
