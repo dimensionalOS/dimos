@@ -167,6 +167,7 @@ def run_coordinator(
     | None = None,
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
+    coordinator_class: type[ModuleCoordinator] | None = None,
 ) -> None:
     """Build, serve RPC, call ``on_ready`` and loop until a signal; the caller owns any registry entry."""
     from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
@@ -178,7 +179,7 @@ def run_coordinator(
     # Build can launch detached viewers before a module fails to start. Arm the
     # sweep first so startup failures receive the same cleanup as normal exits.
     spawn_watchdog(run_id, log_dir=log_dir)
-    coordinator = ModuleCoordinator.build(
+    coordinator = (coordinator_class or ModuleCoordinator).build(
         blueprint,
         config,
         reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,

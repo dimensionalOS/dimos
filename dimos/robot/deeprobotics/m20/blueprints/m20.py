@@ -191,8 +191,14 @@ def m20_dim_slam(
         camera_mode=None,
         odom_frame_id=MAP_FRAME,
         output_frame_id=constants.BASE_FRAME,
-        # m^2: Point-LIO's 0.01 jittered 4 mm per scan at rest on the Airys; 0.05 steadied it to 1.1 mm
-        lidars=[LidarConfig(frame_id=frame, point_variance=0.05) for frame in lidar_frames],
+        # point_variance 0.05: 1.1 mm per-scan jitter at rest (Point-LIO's 0.01: 4 mm); every 6th point (was 3rd): 48 ms/sweep on NOS was the whole core
+        lidars=[
+            # min_range 0: the Airy driver already drops points under its min_distance, and the body mask cuts the robot
+            LidarConfig(
+                frame_id=frame, point_variance=0.05, input_decimate=3, keep_every=2, min_range=0.0
+            )
+            for frame in lidar_frames
+        ],
         # an Airy IMU at rest (90 s, 200 Hz): gyro variance ~5e-7 rad^2/s^2, accel ~1e-4 m^2/s^4 per axis
         imus=[
             # Point-LIO's leveling: 100 samples, no gyro gate

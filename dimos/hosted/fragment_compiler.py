@@ -28,6 +28,7 @@ from dimos.core.coordination.blueprints import (
     HostedPlacement,
 )
 from dimos.core.coordination.module_coordinator import (
+    ModuleDescriptor,
     resolve_module_refs,
     stream_name_types,
     verify_no_name_conflicts,
@@ -96,6 +97,18 @@ def compile_fragments(
             )
             if assignments[consumer_name] == host_id and assignments[provider_name] != host_id
         )
+        remote_modules = tuple(
+            ModuleDescriptor(
+                class_name=atom.module.__name__,
+                qualified_path=f"{atom.module.__module__}.{atom.module.__name__}",
+                rpc_names=list(atom.module.rpcs),
+                rpc_name=run_module_rpc_name(run_id, assignments[atom.name], atom.name),
+                # The name its own coordinator gives it, the one an orchestrator file uses.
+                instance_name=atom.instance_name or atom.module.__name__,
+            )
+            for atom in atoms
+            if assignments[atom.name] != host_id
+        )
         local_blueprint = _local_blueprint(blueprint, local_atoms, disabled_atoms)
         local_overrides = {
             section: values
@@ -111,6 +124,9 @@ def compile_fragments(
                 overrides=local_overrides,
                 global_overrides=dict(global_overrides or {}),
                 remote_module_references=remote_references,
+                remote_modules=remote_modules,
+                other_host_ids=tuple(other for other in host_ids if other != host_id),
+                serves_coordinator=host_id == host_ids[0],
             ),
         )
 

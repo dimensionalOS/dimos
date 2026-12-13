@@ -127,8 +127,6 @@ def _run_hosted(
     from dimos.hosted.client import root_rpc
     from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
     from dimos.hosted.machine import local_host
-    from dimos.hosted.protocol import run_coordinator_rpc_name
-    from dimos.hosted.run_coordinator import serve_hosted_run_coordinator
     from dimos.protocol.service.zenohservice import split_csv
 
     local = local_host()
@@ -162,24 +160,10 @@ def _run_hosted(
                     typer.echo(f"{host:>16}  {module}")
                 typer.echo("Running; Ctrl-C stops every fragment")
                 entry.save()
-                served = None
-                if global_config.serve_coordinator_rpc:
-                    placed = set(placement.values())
-                    served = serve_hosted_run_coordinator(
-                        rpc,
-                        [
-                            run_coordinator_rpc_name(entry.run_id, d.host_id)
-                            for d in descriptors
-                            if d.name in placed
-                        ],
-                    )
                 try:
                     stop.wait()
                 except KeyboardInterrupt:
                     pass
-                finally:
-                    if served is not None:
-                        served.stop()
     except (RuntimeError, TimeoutError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -389,6 +373,8 @@ def run(
         if daemon:
             typer.echo("Error: a hosted blueprint runs in the foreground", err=True)
             raise typer.Exit(2)
+        # The root's own sessions take the blueprint's globals (zenoh_shm, ...) like each fragment.
+        global_config.update(**parsed_config.global_config_values())
         _run_hosted(
             blueprint,
             entry,
