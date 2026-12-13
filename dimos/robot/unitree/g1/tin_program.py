@@ -702,12 +702,13 @@ class TinTransfer(PoseProgram):
         )
         tilt = 0.0
         if obs.clearance > (0.035 if high_right else 0.008):
-            shift[:2] = -(0.6 if high_right else 1.0) * np.clip(
-                delta[:2]
-                + self.tin.landing_offset(self.destination[2], sideways=self.grasp.sideways),
-                -0.014,
-                0.014,
-            )
+            arc = self.tin.landing_offset(self.destination[2], sideways=self.grasp.sideways)
+            if self._left_counter_landing and not deep_left:
+                # The full 40 mm forecast is for the preview at carrying height.
+                # With only 10 mm left to fall, continuing to pull back can
+                # take a short reach outside the patch just as the rim lands.
+                arc[1] = min(arc[1], 0.60 * obs.clearance)
+            shift[:2] = -(0.6 if high_right else 1.0) * np.clip(delta[:2] + arc, -0.014, 0.014)
             if deep_left:
                 # The last 4 cm of descent added about 12 mm of lateral
                 # drift. Leave the final 8 mm free of horizontal commands.
@@ -716,6 +717,8 @@ class TinTransfer(PoseProgram):
                 # extra pullback only to cancel measured drift on both axes.
                 drift = max(0.0, min(delta[0], delta[1]))
                 shift[1] = max(shift[1], -0.007 - drift)
+            elif self._left_counter_landing:
+                shift[1] = min(0.009, shift[1])
             assert obs.object_orientation is not None
             up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
             error = self._level_error(up)

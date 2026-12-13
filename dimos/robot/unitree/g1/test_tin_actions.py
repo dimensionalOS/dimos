@@ -1721,7 +1721,7 @@ def test_stopped_counter_pinch_requires_support_before_opening(load: float) -> N
     assert enabled[0].object_name == "Kitchen counter"
 
 
-@pytest.mark.parametrize("offset", [-0.012, 0.012])
+@pytest.mark.parametrize("offset", [-0.022, -0.012, 0.012])
 @pytest.mark.parametrize("tilt", [-3, 0, 3])
 def test_left_counter_approach_limits_final_descent_without_sweeping_the_rim(
     offset: float, tilt: float
@@ -1752,5 +1752,7 @@ def test_left_counter_approach_limits_final_descent_without_sweeping_the_rim(
     angle = Rotation.from_quat(correction.target.orientations[0], scalar_first=True)
     offset_in_hand = np.array([0.18, 0.0, -0.015])
     centre = correction.target.positions[0] + angle.apply(offset_in_hand)
-    np.testing.assert_allclose(centre - offset_in_hand, (0, 0, -0.003), atol=1e-10)
+    # Just inside the rear edge there is no margin for the drift on release.
+    xy = (-0.010, 0.009) if offset < -0.020 else (0.0, 0.0)
+    np.testing.assert_allclose(centre - offset_in_hand, (*xy, -0.003), atol=1e-10)
     assert transfer.phase == "place" and transfer.openings[0] < 1
