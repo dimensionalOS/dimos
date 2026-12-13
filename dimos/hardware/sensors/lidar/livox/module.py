@@ -52,8 +52,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.spec import perception
 
-# The roles in tf_frames_local the native driver stamps its clouds and imu samples with.
-LIDAR_ROLE = "lidar_link"
+# The role in tf_frames_local the native driver stamps its imu samples with.
 IMU_ROLE = "imu_link"
 
 
@@ -66,7 +65,7 @@ class Mid360Config(NativeModuleConfig, HardwareModuleConfig):
     # The frames its clouds and imu samples are stamped with, by role.
     tf_frames_local: dict[str, str] = Field(
         default_factory=lambda: {
-            LIDAR_ROLE: "mid360/lidar_link",
+            "lidar_link": "mid360/lidar_link",
             IMU_ROLE: "mid360/lidar_link/imu_link",
         }
     )
