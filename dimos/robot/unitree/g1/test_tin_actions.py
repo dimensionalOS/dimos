@@ -1067,3 +1067,121 @@ def test_finish_setdown_slowly_without_driving_into_early_support(event: str, ti
     delta = np.zeros_like(upper.target.positions)
     delta[tin.hand, 2] = -0.022 if tin is LEFT else -0.017
     np.testing.assert_allclose(final.target.positions, upper.target.positions + delta)
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+@pytest.mark.parametrize("location", ["table", "counter", "aisle", "clutter", "lost", "stale"])
+def test_walking_replaces_the_original_spots_with_a_measured_landing(
+    tin: Tin, location: str
+) -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    area = kitchen.tins
+    for i in range(26):
+        t = i * 0.02
+        for item in (RIGHT, LEFT):
+            kitchen.observe(tin_sample(item, 100 + t), t, 100 + t, EDGE.root)
+    run, transfer = _hold(area, tin)
+    assert kitchen.begin_walk()
+    assert not kitchen.unloaded and kitchen.carry is transfer
+    root = np.array([-1.0, 1.94, 0.77])
+    target = {
+        "counter": (-1.0, 2.44, 1.05),
+        "aisle": (-1.0, 1.35, 0.90),
+        "clutter": (-1.30, 0.17, 0.91),
+    }.get(location, (-0.94, 0.20, 0.88))
+    sample = tin_sample(
+        tin, 100.54, hand="right" if tin.hand else "left", pinch=location != "lost", support=0.0
+    )
+    moved = sample.model_copy(
+        update={
+            "snapshot": sample.snapshot.model_copy(update={"pose": (*target, 0.0, 0.0, 0.0, 1.0)})
+        }
+    )
+    other = LEFT if tin is RIGHT else RIGHT
+    kitchen.observe_frame(
+        KitchenFrame(objects=(moved, tin_sample(other, 100.54))), 0.54, 100.54, root
+    )
+    menu = kitchen.context(0.54, root, QUAT, None)
+    assert kitchen.active is area
+    assert not any(o.target in tin.destinations.values() for o in menu.offers)
+    if location == "lost":
+        with pytest.raises(ValueError, match="Grasp interrupted"):
+            area.fresh(0.54)
+        assert all(o.reason for o in menu.offers)
+        return
+    if location == "stale":
+        assert all(o.reason for o in kitchen.context(0.8, root, QUAT, None).offers)
+        return
+    if location in ("clutter", "aisle"):
+        assert all(o.reason for o in menu.offers)
+        assert ("Move clear" if location == "clutter" else "Move the tin") in menu.detail
+        assert run.running and transfer.waiting and area.drive_reason is None
+        return
+    (offer,) = [o for o in menu.offers if not o.reason]
+    assert offer.verb == "place" and offer.position is not None
+    depth = 0.04 if tin is LEFT and location == "counter" else 0
+    assert offer.position[:2] == pytest.approx((target[0], target[1] + depth))
+    assert offer.position[2] == pytest.approx(0.9685 if location == "counter" else 0.776)
+    action = Action(verb="place", target=offer.target)
+    with pytest.raises(ValueError, match="moved"):
+        area.prepare(
+            Action(verb="place", target=tin.name + "_out"), _neutral(), _neutral(), 0.54, 0.25, 1
+        )
+    assert area.prepare(action, _neutral(), _neutral(), 0.54, 0.25, 1) is None
+    area.start(action, run)
+    run.observation = area.fresh(0.54).observation
+    update = run.advance(0.54, _neutral())
+    assert update and update.walk is None and transfer.phase == "place"
+    assert area.drive_reason and transfer.openings[tin.hand] < 1
+    assert transfer.destination is not None
+    np.testing.assert_array_equal(transfer.destination, offer.position)
+
+
+def test_walk_interruption_requires_new_input() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    area = kitchen.tins
+    for i in range(26):
+        t = i * 0.02
+        for item in (RIGHT, LEFT):
+            kitchen.observe(tin_sample(item, 100 + t), t, 100 + t, EDGE.root)
+    run, _ = _hold(area, RIGHT)
+    assert kitchen.begin_walk()
+    assert kitchen.check_drive(True, 0.53, 0.15) is None
+    run.cancel("Stopped while carrying", 0.54)
+    area.refresh()
+    assert kitchen.check_drive(True, 0.55, 0.15) == "Release drive before walking"
+    assert kitchen.check_drive(False, 0.56, 0.15) is None
+    assert kitchen.check_drive(True, 0.57, 0.15) is None
+
+
+def test_last_receipt_survives_a_change_of_work_area() -> None:
+    kitchen = KitchenActions(None, MODEL_DIR)
+    for i in range(26):
+        t = i * 0.02
+        for item in (RIGHT, LEFT):
+            kitchen.observe(tin_sample(item, 100 + t), t, 100 + t, EDGE.root)
+    area = kitchen.tins
+    run = ProgramExecution(RIGHT.slide(_neutral(), (RIGHT.x, 0.17, 0.777)), "map", 0.5, area.digest)
+    receipt = kitchen.start(RIGHT_ACTION, run)
+    area.touched = True
+    for i in range(26):
+        t = 0.52 + i * 0.02
+        for item in (RIGHT, LEFT):
+            kitchen.observe(
+                tin_sample(item, 100 + t, shift=0.1 if item is RIGHT else 0.0),
+                t,
+                100 + t,
+                EDGE.root,
+            )
+    run.state = "completed"
+    actual = _neutral()
+    actual.positions[0] = EDGE.root
+    actual.orientations[0] = QUAT
+    actual.positions[4:6] = run.program.stages[-1].target.positions[:2]
+    area.refresh(actual)
+    assert area.current and area.current.state == "succeeded"
+    kitchen.observe(tin_sample(RIGHT, 101.04, shift=0.1), 1.04, 101.04, np.zeros(3))
+    assert kitchen.active is kitchen.totes
+    menu = kitchen.context(1.04, np.zeros(3), QUAT, None)
+    assert menu.current and menu.current.id == receipt.id and menu.current.state == "succeeded"
+    assert all(o.target != RIGHT.name for o in menu.offers)

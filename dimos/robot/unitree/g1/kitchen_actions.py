@@ -19,13 +19,14 @@ from pathlib import Path
 import uuid
 
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, SAGE, SAND, TaskFrame
-from dimos.robot.unitree.g1.manipulation import PoseProgram
+from dimos.robot.unitree.g1.manipulation import PoseProgram, ProgramExecution
 from dimos.robot.unitree.g1.tin_actions import TinActions
-from dimos.robot.unitree.g1.tin_program import RIGHT, TINS
+from dimos.robot.unitree.g1.tin_program import RIGHT, TINS, TinTransfer
 from dimos.robot.unitree.g1.tote_actions import FREE_MOVES, ToteActions
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, KitchenObject
-from dimos.spec.actions import Action, ActionContext, ActionObject
+from dimos.spec.actions import Action, ActionContext, ActionObject, ActionResult
 
 WorkArea = ToteActions | TinActions
 
@@ -35,6 +36,8 @@ class KitchenActions:
         self.totes = ToteActions(bundle, model_directory)
         self.tins = TinActions()
         self.active: WorkArea = self.totes
+        self._last_owner: WorkArea | None = None
+        self._loaded_drive_at = -float("inf")
         self._frame: KitchenFrame | None = None
         self._capture = -float("inf")
         self._blocked_drive_at = -float("inf")
@@ -46,13 +49,48 @@ class KitchenActions:
     def check_drive(self, moving: bool, now: float, timeout: float) -> str | None:
         """A held stick cannot start walking on release or loss of the load."""
         if not moving:
+            self._loaded_drive_at = -float("inf")
             self._blocked_drive_at = -float("inf")
             return None
         reason = self.drive_reason
-        if reason or now - self._blocked_drive_at <= timeout:
+        if (
+            reason
+            or now - self._blocked_drive_at <= timeout
+            or (not self.carry and now - self._loaded_drive_at <= timeout)
+        ):
             self._blocked_drive_at = now
             return reason or "Release drive before walking"
+        if self.carry:
+            self._loaded_drive_at = now
         return None
+
+    @property
+    def carry(self) -> TinTransfer | None:
+        transfer = self.tins.transfer
+        if (
+            self.active is self.tins
+            and transfer
+            and transfer.waiting
+            and self.tins.execution
+            and self.tins.execution.running
+            and self.tins.state == transfer.tin.held
+        ):
+            return transfer
+        return None
+
+    def begin_walk(self) -> bool:
+        """Keep a verified grip across locomotion. Retire the stationary offers."""
+        if (transfer := self.carry) is None:
+            return False
+        if not transfer.carried:
+            transfer.carried = True
+            self.tins.revision = uuid.uuid4().hex
+        return True
+
+    def drive(self, reference: GlobalReference, command: FloatArray, dt: float) -> FloatArray:
+        if transfer := self.carry:
+            return transfer.drive(reference, self.tins.latest[transfer.tin.name], command, dt)
+        return command
 
     @property
     def unloaded(self) -> bool:
@@ -75,6 +113,11 @@ class KitchenActions:
     ) -> ActionContext:
         """Report observed objects across the room, keeping execution local to one stance."""
         context = self.active.context(now, root, quat, reason)
+        # Releasing at a distant surface changes the nearest work area before
+        # the orchestrator's next poll. Offers follow location, receipts follow
+        # the action that actually ran.
+        if self._last_owner is not None and self._last_owner is not self.active:
+            context = context.model_copy(update={"current": self._last_owner.current})
         frame = self._frame
         if frame is None or not 0 <= now - self._capture <= MAX_AGE:
             return context
@@ -150,6 +193,11 @@ class KitchenActions:
         if selected is not self.active:
             self.active = selected
             self.active.revision = uuid.uuid4().hex
+
+    def start(self, action: Action, execution: ProgramExecution) -> ActionResult:
+        result = self.active.start(action, execution)
+        self._last_owner = self.active
+        return result
 
     def prepare(
         self,

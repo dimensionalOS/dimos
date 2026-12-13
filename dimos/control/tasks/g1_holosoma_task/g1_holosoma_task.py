@@ -465,10 +465,10 @@ class G1HolosomaTask(BaseControlTask):
                 )
             elif mode == "walk" and self.reference_origin == "world_targets":
                 self.global_reference.reanchor(self.current_root.position, self.current_quat)
-            # Mode changes preserve native history and the current wrist target.
-            # Only explicit three-point calibration establishes a new target frame.
+            # Only three-point calibration replaces the wrist frame.
             self.global_reference.clear_drive()
-            self._cancel_program(f"Operator selected {mode}")
+            if not (mode == "walk" and self.kitchen and self.kitchen.begin_walk()):
+                self._cancel_program(f"Operator selected {mode}")
             self.mode = mode
             self.world_trajectory = None
             self.clip_name = None
@@ -876,8 +876,10 @@ class G1HolosomaTask(BaseControlTask):
                 and self.kitchen.active.execution is not self.execution
             ):
                 reason = "Another transfer is running"
-            if self.mode == "three_point" or self.command.any():
+            if self.mode == "three_point":
                 reason = "Finish manual control and select Hold before starting an action"
+            elif self.command.any():
+                reason = "Release drive before starting an action"
             return self.kitchen.context(
                 time.perf_counter(),
                 self.current_root.position if self.current_root else np.zeros(3),
@@ -913,7 +915,7 @@ class G1HolosomaTask(BaseControlTask):
                 execution = self.execution
             else:
                 raise ValueError("The original grasp is no longer active")
-            return owner.start(action, execution)
+            return self.kitchen.start(action, execution)
 
     def cancel_action(self, action_id: str) -> ActionResult:
         with self.lock:
@@ -1359,8 +1361,7 @@ class G1HolosomaTask(BaseControlTask):
                         sparse = self.world_trajectory.window(
                             self.trajectory_elapsed, self.tracker.native.lookahead_offsets
                         )
-                        # Save the executed reference, not a future endpoint,
-                        # for Stop, operator takeover or trajectory replacement.
+                        # Stop and takeover continue from the executed pose.
                         self.global_reference.set_world_three_point(
                             sparse.positions[0, [4, 5, 1]],
                             sparse.orientations[0, [4, 5, 1]],
@@ -1393,16 +1394,15 @@ class G1HolosomaTask(BaseControlTask):
                             drive[:] = 0
                             self.command[:] = 0
                         keypoints = self.kinematics.world(self.current_q, root.position, quat)
-                        unloaded = (
-                            self.mode == "walk"
-                            and self.kitchen is not None
-                            and self.kitchen.unloaded
-                        )
+                        stance = None
+                        if self.mode == "walk" and self.kitchen:
+                            stance = keypoints if self.kitchen.unloaded else None
+                            drive = self.kitchen.drive(self.global_reference, drive, state.dt)
                         sparse = self.global_reference.drive(
                             drive,
                             state.dt,
                             self.tracker.native.lookahead_offsets,
-                            stance=keypoints if unloaded else None,
+                            stance=stance,
                         )
                     self.tracker.set_reference(self.reference, self.frame, sparse=sparse)
                     self.last_reference_frame = self.frame

@@ -1601,31 +1601,48 @@ def test_driving_during_a_verified_table_grasp_keeps_the_placement_live(
     program.reference_end = 0
     observe(True)
     ctx = c.action_context()
-    assert ctx.state == RIGHT.held and ctx.drive_reason
-    velocity = Twist(linear=[0.1, 0, 0])
+    assert ctx.state == RIGHT.held and ctx.drive_reason is None
+    assert task.global_reference is not None
+    before = task.global_reference.window(np.zeros(3), [0]).positions[0, 5].copy()
+    assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"})
+    velocity = Twist(linear=[-0.2, 0, 0])
     c.twist_command.transport.publish(velocity)
-    assert c.task_invoke("holosoma", "set_mode", {"mode": "walk"}) is False
     observe(True)
-    assert task.execution.running and program.waiting and task.reason == ctx.drive_reason
-    assert not task.command.any() and task.grippers[1].opening == program.openings[1]
-    place = Action(verb="place", target=RIGHT.name + "_out")
-    assert c.action_context().resolve(place, ctx.revision)
+    assert task.execution.running and program.waiting and task.mode == "walk"
+    assert task.grippers[1].opening == program.openings[1]
+    moved = task.global_reference.window(np.zeros(3), [0]).positions[0, 5]
+    assert moved[0] < before[0] and moved[2] > before[2]
+    assert c.action_context().current == ctx.current
+    assert all(o.reason for o in c.action_context().offers)
     if release == "stop":
         c.set_estop(True)
-        assert not task.execution.running
+        assert not task.execution.running and not task.command.any()
         return
+    if release == "neutral":
+        c.twist_command.transport.publish(Twist())
+    else:
+        for _ in range(8):
+            observe(True)
+    stopped = task.global_reference.position.copy()
+    observe(True)
+    np.testing.assert_array_equal(task.global_reference.position, stopped)
+    assert not task.command.any() and task.execution.running and program.waiting
+    menu = c.action_context()
+    with pytest.raises(ValueError, match="expired"):
+        menu.resolve(Action(verb="place", target=RIGHT.name + "_out"), ctx.revision)
+    place = next(o for o in menu.offers if not o.reason)
+    assert place.verb == "place" and place.object_name == "Sorting table"
+    c.start_action(Action(verb=place.verb, target=place.target), menu.revision)
+    observe(True)
+    assert task.mode == "trajectory" and task.execution.running
+    assert not program.waiting and program.phase == "place"
+    assert task.grippers[1].opening == program.openings[1] < 1
+    c.twist_command.transport.publish(velocity)
+    assert not task.command.any()
     c.task_invoke("holosoma", "stop_motion")
     assert not task.execution.running
     c.twist_command.transport.publish(velocity)
     assert not task.command.any()
-    if release == "neutral":
-        c.twist_command.transport.publish(Twist())
-    else:
-        clock.return_value += task.config.command_timeout + 0.02
-        feedback(c, q, stamp=clock.return_value, position=(0.0, 0.0, 0.77))
-        c._tick_loop._tick()
-    c.twist_command.transport.publish(velocity)
-    assert task.mode == "walk" and task.command[0] > 0
 
 
 @pytest.mark.parametrize("tracker", ["global_mocap", "global_superodom"], indirect=True)

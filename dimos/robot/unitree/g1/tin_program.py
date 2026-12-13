@@ -22,6 +22,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.control.holosoma.policy import FloatArray, KeypointPoses
+from dimos.control.holosoma.reference import GlobalReference
 from dimos.robot.unitree.g1.kitchen_workspace import MAX_AGE, Measurement, Station
 from dimos.robot.unitree.g1.manipulation import (
     ObjectObservation,
@@ -29,6 +30,7 @@ from dimos.robot.unitree.g1.manipulation import (
     PoseStage,
     ReferenceUpdate,
 )
+from dimos.robot.unitree.g1.tote_execution import TASK_COUNTER, TASK_OBJECT
 from dimos.robot.unitree.g1.tote_walk import PickupSteps, PlantedFeet
 
 EDGE = Station(np.array([-1.30, 0.714, 0.77]), -np.pi / 2)
@@ -42,6 +44,25 @@ PLACEMENT_TOLERANCE = 0.025
 # At rest the tracker stops 2–5 cm short of the torso reference. Centre
 # the achieved stance in the measured wrist-entry band (0.698–0.753 m).
 APPROACH = replace(EDGE, root=EDGE.root - [0.0, 0.012, 0.0])
+
+
+@dataclass(frozen=True)
+class TinSurface:
+    """Reviewed flat parts of the apartment. Bounds exclude the sink and edges."""
+
+    name: str
+    x: tuple[float, float]
+    y: tuple[float, float]
+    height: float
+
+    def contains(self, point: tuple[float, float, float]) -> bool:
+        x, y, _ = point
+        return self.x[0] <= x <= self.x[1] and self.y[0] <= y <= self.y[1]
+
+
+# Keep a full tin radius, landing tolerance and additional margin from the lip.
+TABLE = TinSurface("Sorting table", (-2.20, -0.26), (-0.44, 0.34), float(TASK_OBJECT[2]))
+COUNTER = TinSurface("Kitchen counter", (-1.64, -0.18), (2.33, 2.85), float(TASK_COUNTER[2]))
 
 
 @dataclass(frozen=True)
@@ -119,6 +140,11 @@ class Tin:
         side = np.asarray(position) + np.array([self.direction * 0.080, 0, 0])
         targets = self.destinations
         return {targets["outward"]: side, targets["original_spot"]: np.asarray(position)}
+
+    def landing_offset(self, z: float) -> FloatArray:
+        # The left grip settles 4 cm farther onto the counter as the arm
+        # lowers. Include that displacement in the offered point up front.
+        return np.array([0.0, 0.04 if self.hand == 0 and z > COUNTER.height else 0.0])
 
     def pickup_reason(self, measurement: Measurement) -> str | None:
         x, y, _ = measurement.observation.object_position
@@ -221,6 +247,11 @@ class TinTransfer(PoseProgram):
         super().__init__(stages, settle_seconds=0.42)
         self.tin = tin
         self.pickup = position
+        self.carried = False
+        self._rise = 0.0
+        self._adjustments = 0
+        self._level = Rotation.identity()
+        self._trim = np.zeros(3)
         self.destination: FloatArray | None = None
         self._bias = np.zeros(3)
         self._support_since: float | None = None
@@ -257,6 +288,114 @@ class TinTransfer(PoseProgram):
     def openings(self) -> tuple[float, float]:
         return (1.0, self.opening) if self.tin.hand else (self.opening, 1.0)
 
+    def drive(
+        self, anchor: GlobalReference, sample: Measurement, command: FloatArray, dt: float
+    ) -> FloatArray:
+        """Transport the current pinch with the walking anchor, keeping the tin upright."""
+        obs = sample.observation
+        assert obs.object_orientation is not None
+        rotation = sample.frame.rotation * anchor.rotation
+        # The higher counter needs clearance before approaching its lip.
+        above_table = 0.13
+        extra = 0.28 if self.tin.hand else 0.13
+        height = above_table + extra * float(np.clip((obs.object_position[1] - 1.05) / 0.65, 0, 1))
+        rise = float(np.clip(height - self._rise, -0.12 * dt, 0.12 * dt))
+        self._rise += rise
+        # Correct the measured cylinder axis, leaving yaw free. Integrate in
+        # the moving anchor frame so the correction follows a change of heading.
+        up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
+        error = rotation.inv().apply([up[1], -up[0], 0])
+        if not command.any() and np.linalg.norm(error) < 0.035:
+            error[:] = 0
+        trim = np.clip(self._trim + np.clip(2.4 * error, -0.22, 0.22) * dt, -0.24, 0.24)
+        hand = self.tin.hand
+        indices = [4, 5, 1]
+        pos, quat = anchor.local_positions[indices], anchor.local_orientations[indices]
+        pos[hand] += rotation.inv().apply([0, 0, rise])
+        if self.tin.hand == LEFT.hand:
+            # At the higher surface the left elbow needs a longer reach
+            # during the lift to avoid swinging outward on descent.
+            reach = max(0.0, self._rise - above_table) - max(0.0, self._rise - rise - above_table)
+            pos[hand, 0] += 0.05 * reach / extra
+        wrist = Rotation.from_quat(quat[hand], scalar_first=True)
+        quat[hand] = (Rotation.from_rotvec(trim - self._trim) * wrist).as_quat(scalar_first=True)
+        self._trim = trim
+        anchor.set_three_point(pos, quat)
+        velocity = command.copy()
+        limit = 0.06 if self._rise < 0.09 else 0.14
+        velocity[:2] *= limit / max(limit, float(np.linalg.norm(command[:2])))
+        velocity[2] = np.clip(velocity[2], -0.20, 0.20)
+        # Limit the walking anchor at the two facing worktops. Keep turns,
+        # sideways travel and backing out available right up to either lip.
+        origin = sample.frame.rotation.apply(anchor.position) + sample.frame.origin
+        yaw = Rotation.from_euler("z", rotation.as_euler("xyz")[2])
+        planar = yaw.apply([*velocity[:2], 0])
+        if -2.40 < origin[0] < -0.06 and 0.42 < origin[1] < 2.25:
+            inward = np.clip(
+                planar[1], min(0, (0.56 - origin[1]) / 0.18), max(0, (2.03 - origin[1]) / 0.18)
+            )
+            if planar[1] != inward:
+                planar[1] = inward
+                velocity[:2] = yaw.inv().apply(planar)[:2]
+        return velocity
+
+    def land(self, previous: KeypointPoses, neutral: KeypointPoses, goal: FloatArray) -> None:
+        """Plan a fresh descent from the walking wrists, with no return to the pickup."""
+        if not self.carried or not self.waiting or self.destination is not None:
+            raise ValueError("No suspended tin to place")
+        indices = [4, 5, 1]
+        hold = KeypointPoses(previous.positions[indices], previous.orientations[indices])
+        heading = Rotation.from_quat(hold.orientations[2], scalar_first=True).as_euler("xyz")[2]
+        yaw = Rotation.from_euler("z", heading)
+        root = hold.positions[2].copy()
+        root[2] = EDGE.root[2]
+        rest = KeypointPoses(
+            root + yaw.apply(neutral.positions[indices]),
+            (yaw * Rotation.from_quat(neutral.orientations[indices], scalar_first=True)).as_quat(
+                scalar_first=True
+            ),
+        )
+        retreat = rest.positions.copy()
+        retreat[:, 2] = hold.positions[:, 2]
+        retreat[self.tin.hand, 2] = max(1.09, goal[2] + 0.36)
+        self.stages = (
+            *self.stages[: self.index + 1],
+            PoseStage("place", hold, 0.15, 0),
+            PoseStage("release", hold, 1.5, 1),
+            PoseStage("retract", hold, 2.2, 1),
+            PoseStage("return", KeypointPoses(retreat, rest.orientations), 4.0, 1),
+            PoseStage("align", rest, 4.9, 1),
+        )
+        self._bias[:] = 0
+        self.destination = goal.copy()
+        self.waiting = False
+
+    def _descend(self, now: float, obs: ObjectObservation) -> ReferenceUpdate | None:
+        assert self.destination is not None
+        delta = np.asarray(obs.object_position) - self.destination
+        if np.linalg.norm(delta[:2]) > 0.065:
+            raise ValueError("Tin no longer above the selected landing")
+        if obs.support_force >= 0.4:
+            return None
+        if self._adjustments >= 24 or self._bias[2] < -0.32:
+            raise ValueError("Unable to reach sustained support. Holding the tin")
+        # Close most of the measured gap, then ease through the final
+        # millimetres. Never open on elapsed time or commanded height.
+        self._adjustments += 1
+        shift = np.zeros(3)
+        if obs.clearance > 0.008:
+            shift[:2] = -np.clip(
+                delta[:2] + self.tin.landing_offset(self.destination[2]), -0.014, 0.014
+            )
+            assert obs.object_orientation is not None
+            up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
+            tilt = np.clip(np.array([up[1], -up[0], 0]) * 0.8, -0.065, 0.065)
+            self._level = Rotation.from_rotvec(tilt) * self._level
+        shift[2] = -min(0.033, max(0.002, obs.clearance * 1.18 + 0.0015))
+        self._bias += shift
+        duration = max(0.45, float(np.linalg.norm(shift)) * 16)
+        return self._update(now, duration, correction=True)
+
     def choose(self, target: str) -> None:
         if not self.waiting or self.phase != "lift" or self.destination is not None:
             raise ValueError("No verified tin grasp to resume")
@@ -276,7 +415,11 @@ class TinTransfer(PoseProgram):
         # After a previous pickup the feet can finish closer to the table.
         # The left pad then lands short and to the right of the rim. Trim
         # the approach before entry, bounded by the open finger margin.
-        if hand == LEFT.hand and -0.029 <= x < -0.010 and 0.010 < y <= 0.028:
+        if hand == LEFT.hand and -0.018 <= x < -0.010 and -0.010 <= y <= 0:
+            # At the initial stance the left palm descends into the near
+            # rim unless the measured approach is pulled back before entry.
+            self._bias[1] = 0.023
+        elif hand == LEFT.hand and -0.029 <= x < -0.010 and 0.010 < y <= 0.028:
             self._bias[:2] = (min(0.012, 0.32 * (0.007 - x)), max(-0.012, -0.75 * (y - 0.009)))
         elif (
             hand == LEFT.hand
@@ -319,7 +462,9 @@ class TinTransfer(PoseProgram):
 
     def _update(self, now: float, duration: float, *, correction: bool = False) -> ReferenceUpdate:
         walk: PlantedFeet | PickupSteps | None = None
-        if self.phase == "reach":
+        if self.carried:
+            walk = None
+        elif self.phase == "reach":
             walk = self._approach
         elif self.phase not in ("raise", "return", "align"):
             walk = self._stance
@@ -333,6 +478,19 @@ class TinTransfer(PoseProgram):
         hand = self.tin.hand
         pos = base.positions.copy()
         pos[hand] += self._bias
+        if self.carried:
+            if self.phase == "retract":
+                if self.destination is not None and self.destination[2] > COUNTER.height:
+                    # At shoulder height a vertical raise alone swings the
+                    # open fingers sideways. Withdraw along the tool axis.
+                    axis = Rotation.from_quat(base.orientations[hand], scalar_first=True)
+                    pos[hand] -= axis.apply([0.156, 0, 0])
+                else:
+                    pos[hand, 2] += 0.16
+            quat = base.orientations.copy()
+            wrist = Rotation.from_quat(quat[hand], scalar_first=True)
+            quat[hand] = (self._level * wrist).as_quat(scalar_first=True)
+            return KeypointPoses(pos, quat)
         if self.destination is not None and self.phase in ("move", "place", "release", "retract"):
             outward = self.destination[0] != self.pickup[0]
             if outward:
@@ -476,6 +634,8 @@ class TinTransfer(PoseProgram):
                     self._lowering = -0.017
         elif self.phase == "place":
             assert self.destination is not None
+            if self.carried and (update := self._descend(now, observation)):
+                return update
             delta = np.asarray(observation.object_position) - self.destination
             if np.linalg.norm(delta[:2]) > PLACEMENT_TOLERANCE:
                 raise ValueError("Tin missed the selected spot. Holding the grasp")

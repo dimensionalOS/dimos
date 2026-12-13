@@ -33,12 +33,14 @@ from dimos.robot.unitree.g1.manipulation import PoseProgram, PoseStage, ProgramE
 from dimos.robot.unitree.g1.tin_program import (
     APPROACH,
     AWAY,
+    COUNTER,
     DIAMETER,
     EDGE,
     HEIGHT,
     MIN_SLIDE,
     PLACEMENT_TOLERANCE,
     RIGHT,
+    TABLE,
     TINS,
     Tin,
     TinTransfer,
@@ -77,6 +79,38 @@ def _clear_of_stance(m: Measurement) -> bool:
     # entry error. A dropped object in the footpath must still block a step.
     x, y, _ = m.observation.object_position
     return abs(x - float(EDGE.root[0])) > 0.80 or y < 0.0 or y > 1.65
+
+
+def _obstacle(m: Measurement, point: FloatArray) -> str | None:
+    if m.neighbors is None:
+        return "Waiting for the surrounding objects"
+    for body in m.neighbors:
+        if np.linalg.norm(point[:2] - body.position[:2]) < body.radius_m + 0.096:
+            return f"Move clear of {body.name.replace('_', ' ')}"
+    return None
+
+
+def _landing(m: Measurement, tin: Tin) -> tuple[str, str, FloatArray, str | None]:
+    x, y, _ = m.observation.object_position
+    surface = COUNTER if y > 1.4 else TABLE
+    # Name the actual patch. A delayed click cannot mean a new destination.
+    z = surface.height + HEIGHT / 2
+    dx, dy = tin.landing_offset(z)
+    ix, iy = round((x + dx) * 50), round((y + dy) * 50)
+    point = np.array([ix / 50, iy / 50, z])
+    key = f"{tin.name}/here/{ix}/{iy}"
+    reason = None
+    if not surface.contains(m.observation.object_position) or not surface.contains(
+        (point[0], point[1], z)
+    ):
+        reason = f"Move the tin over the {surface.name.lower()}"
+    elif m.speed > 0.065 or m.spin > 0.5 or _tilted(m, 6):
+        reason = "Let the tin settle before placing"
+    elif not 0.012 <= m.observation.clearance <= 0.21:
+        reason = "Waiting for carrying height"
+    else:
+        reason = _obstacle(m, point)
+    return key, surface.name, point, reason
 
 
 def _alignment(root: FloatArray, quat: FloatArray) -> str | None:
@@ -148,6 +182,17 @@ class TinActions:
             m = Measurement.cylinder(
                 message, now - max(0.0, age), name, diameter=DIAMETER, height=HEIGHT
             )
+            if (
+                COUNTER.contains(m.observation.object_position)
+                and m.observation.object_position[2] > 0.5
+            ):
+                m = replace(
+                    m,
+                    observation=replace(
+                        m.observation,
+                        clearance=m.observation.clearance - (COUNTER.height - TABLE.height),
+                    ),
+                )
             previous = self.latest.get(name)
             if previous is not None and _on_floor(m) != _on_floor(previous):
                 self.settled.pop(name, None)
@@ -193,8 +238,9 @@ class TinActions:
             if not (_on_floor(m) and _supported(m) and _clear_of_stance(m)):
                 raise ValueError(f"{TINS[name].label} no longer clear of the work area")
             return
-        if _tilted(m, 8):
-            raise ValueError(f"{TINS[name].label} tipped past 8°")
+        limit = 15 if transfer and transfer.carried and transfer.waiting else 8
+        if _tilted(m, limit):
+            raise ValueError(f"{TINS[name].label} tipped past {limit}°")
         if transfer and transfer.phase == "lower" and _tilted(m, 3):
             raise ValueError(f"{TINS[name].label} tilted during entry")
         if not transfer and abs(m.observation.clearance) > 0.01:
@@ -240,14 +286,28 @@ class TinActions:
         if not self.touched and np.linalg.norm(delta) > 0.006:
             raise ValueError("Tin moved before finger contact")
         if transfer:
+            if m.observation.support_force > 12:
+                raise ValueError("Excessive loading of the table during pickup or release")
+            if transfer.carried:
+                if transfer.waiting and (
+                    m.observation.finger_forces[hand] < 3 or m.observation.support_force > 0.4
+                ):
+                    raise ValueError("Grasp interrupted during carry")
+                if transfer.destination is not None:
+                    if obstacle := _obstacle(m, transfer.destination):
+                        raise ValueError(obstacle)
+                    offset = (
+                        np.asarray(m.observation.object_position)[:2] - transfer.destination[:2]
+                    )
+                    if np.linalg.norm(offset) > 0.065:
+                        raise ValueError("Tin left the landing area")
+                return
             if (
                 not -0.035 <= self.selected.direction * delta[0] <= 0.135
                 or abs(delta[1]) > 0.045
                 or not -0.004 <= delta[2] <= 0.125
             ):
                 raise ValueError("Tin left the measured lift volume")
-            if m.observation.support_force > 12:
-                raise ValueError("Excessive loading of the table during pickup or release")
             if blocked := self.selected.sweep_reason(m, transfer.pickup):
                 raise ValueError(blocked)
         elif abs(delta[1]) > 0.05 or not -0.008 <= self.selected.direction * delta[0] <= 0.16:
@@ -261,13 +321,13 @@ class TinActions:
 
     @property
     def drive_reason(self) -> str | None:
-        # A tin is grasped at a fixed table stance. Planar drive would
-        # cancel the program and sweep the loaded wrist out of its volume.
         transfer = self.transfer
         if not (transfer and self.execution and self.execution.running):
             return None
         if transfer.waiting:
-            return "Place the tin before walking"
+            return None
+        if transfer.carried:
+            return "Finish placing the tin before walking"
         if transfer.phase in ("close", "lift", "move", "place", "release"):
             return "Finish the tin transfer before walking"
         return None
@@ -364,6 +424,8 @@ class TinActions:
                 and 0.63 <= robot[1] <= 1.31
                 and angle <= 0.81
             )
+            if held and held.carried:
+                in_bounds = True
             if not in_bounds or abs(robot[2] - 0.77) > 0.10 or turn.as_matrix()[2, 2] < 0.94:
                 reason = reason or (
                     "Moved outside the grasp area"
@@ -459,10 +521,24 @@ class TinActions:
                 produces=tin.held,
                 method=("Right" if tin.hand else "Left") + " hand · reach, pinch and lift",
             )
-            # A set-down is measured from the pickup, even after choose()
-            # ends the wait. Keep the same location in the live menu and
-            # recording as the hand moves the object through the air.
+            # Driving retires the pickup-relative offers. Keep the accepted
+            # destination fixed in the recording throughout a descent.
             grasp = self.transfer
+            if grasp and grasp.carried and tin is grasp.tin and self.state == tin.held:
+                key, name, goal, blocked = _landing(obj, tin)
+                if running and self.current and grasp.destination is not None:
+                    key, goal = self.current.action.target, grasp.destination
+                offer(
+                    "place",
+                    key,
+                    "Place here",
+                    name,
+                    goal,
+                    blocked,
+                    requires=tin.held,
+                    method="Lower at the current position and verify support before releasing",
+                )
+                continue
             start = (
                 grasp.pickup
                 if grasp and tin is grasp.tin and self.state == tin.held
@@ -510,6 +586,13 @@ class TinActions:
             and not any(o.verb == "slide" and not o.reason for o in offers)
         ):
             offers.sort(key=lambda item: item.verb != "step_back")
+        detail = reason or cleared or "Slide a tin or pick it up with one hand"
+        if running or held:
+            detail = self._detail()
+        if held and held.carried:
+            hint = next((o.reason for o in offers if held.tin.held in o.requires), None)
+            if hint:
+                detail = f"{held.tin.label} held · {hint}"
         return ActionContext(
             revision=self.revision,
             frame_id="apartment",
@@ -521,9 +604,7 @@ class TinActions:
             age_s=max(
                 (max(0.0, now - m.observation.time) for m in self.latest.values()), default=None
             ),
-            detail=self._detail()
-            if running or held
-            else reason or cleared or "Slide a tin or pick it up with one hand",
+            detail=detail,
             offers=tuple(offers),
             current=self.current,
         )
@@ -541,7 +622,15 @@ class TinActions:
         if action.verb == "place":
             if not self.execution or not self.execution.running or not self.transfer:
                 raise ValueError("The original tin grasp is no longer active")
-            self.transfer.choose(action.target)
+            if self.transfer.carried:
+                key, _, goal, blocked = _landing(
+                    self.latest[self.transfer.tin.name], self.transfer.tin
+                )
+                if blocked or action.target != key:
+                    raise ValueError(blocked or "The tin moved away from the selected spot")
+                self.transfer.land(frame.task(previous), neutral, goal)
+            else:
+                self.transfer.choose(action.target)
             return None
         if action.verb == "pick":
             tin = TINS[action.target]
@@ -639,6 +728,13 @@ class TinActions:
                     or np.linalg.norm(np.asarray(at)[:2] - goal_position[:2]) > PLACEMENT_TOLERANCE
                 ):
                     return "Tin did not settle on the chosen spot"
+                if self.transfer.carried:
+                    if (
+                        abs(root[2] - 0.77) > 0.10
+                        or Rotation.from_quat(quat, scalar_first=True).as_matrix()[2, 2] < 0.94
+                    ):
+                        return "Robot did not regain an upright stance"
+                    return None
             elif self._displacement() < MIN_SLIDE:
                 return "Tin moved less than 5.5 cm"
         if self.current.action.verb == "approach":

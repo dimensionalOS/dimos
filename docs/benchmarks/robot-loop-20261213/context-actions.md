@@ -36,11 +36,31 @@ GlobalMocap. The blueprint name still contains SONIC. Recording is off.
 
 ### Driving after a single pickup
 
-The tin grasp uses a fixed stance at the table. After **Pick**, choose
-**Place** at the original or outward spot. Drive input during the pinch,
-lift or placement keeps the active grasp. Release the stick or key before
-confirming the placement. Once the hand has withdrawn, drive normally.
-Stop, emergency stop and deliberate gripper takeover still interrupt.
+In the GlobalMocap kitchen simulation, arm in **Control**, select a tin
+and press **X**. Wait for **Pick** to finish before driving. The two
+original spots remain available until you walk.
+
+- To try a short carry with the right tin, hold **E** to sidestep right
+  for about two seconds. Use **Q** to sidestep left with the left tin.
+  Release the key, check the marker and press **X** on **Place here**.
+- To try the counter with the right tin, back away with **S**, turn
+  around with **A** or **D**, then use **W** to bring the tin over the
+  clear section to the right of the sink. Release drive and check the
+  offered surface before pressing **X**. Keep the route clear yourself.
+- The operator controls the walk. The provider checks the support patch
+  beneath the tin. It rejects the aisle, the edges and occupied spots.
+  A late selection cannot silently follow the hand to another patch.
+  Saved stationary placements still refer to the original table.
+
+The same execution monitors opposing finger contact, clearance and tilt
+across a drive and its expiry. Movement is limited to 0.14 m/s and
+0.20 rad/s under load, with a slower initial rise. Input during closing,
+lifting or landing needs a fresh press after the action. Stop, emergency
+stop and deliberate gripper takeover still interrupt. This uses simulator
+object poses and contacts. It provides no general obstacle avoidance,
+autonomous navigation or physical robot support.
+
+#### Previous stationary behaviour
 
 In session `a74d` a drive input switched from the grasp to Walk. The
 right tin ended up on its side on the floor. Its tilt made even the
