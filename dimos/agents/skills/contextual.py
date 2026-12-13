@@ -22,7 +22,7 @@ step transitions, timeouts, resource arbitration, cancellation and state.
 import asyncio
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import threading
@@ -40,7 +40,7 @@ from dimos.orchestration.action_routine import CANCEL, Routine
 from dimos.orchestration.checks import CheckedDefinition
 from dimos.orchestration.engine import Call, Effect, FaultReport, ReturnItem, Runtime, StreamItem
 from dimos.orchestration.orchestrator import Orchestrator, OrchestratorConfig
-from dimos.spec.actions import Action, ActionContext, ActionProvider
+from dimos.spec.actions import Action, ActionContext, ActionProvider, ActionResult
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -73,6 +73,9 @@ class _Run:
     # Keep the accepted provider ID after the pending call is retired.
     # Recordings can then join a routine step to its observed physical result.
     action_id: str | None = None
+    # A routine is bounded to 16 steps. Retain the actual terminal receipts
+    # so both clients can inspect earlier items after a later attempt stops.
+    results: list[ActionResult] = field(default_factory=list)
     cancelling: bool = False
     request_id: str | None = None
     menu_time_ms: int | None = None
@@ -94,6 +97,7 @@ class _Run:
             "total": len(self.routine.steps),
             "detail": self.detail,
             "steps": self.routine.model_dump(mode="json")["steps"],
+            "results": [result.model_dump(mode="json") for result in self.results],
         }
 
 
@@ -318,10 +322,13 @@ class ContextualSkills(Orchestrator):
                 if job.pending or action != job.routine.steps[job.step]:
                     raise RuntimeError("Unexpected action from orchestrator")
                 job.check_first_dispatch()
+                # If admission fails, report the attempted step without
+                # attributing the previous step's receipt to it.
+                job.step += 1
+                job.action_id = None
                 result = self._provider.start_action(action, job.revision)
                 job.pending = (call, result.id)
                 job.action_id = result.id
-                job.step += 1
                 job.detail = result.detail
                 self.tool_update(
                     job.tool, f"{job.step}/{len(job.routine.steps)} {action.verb} {action.target}"
@@ -333,7 +340,13 @@ class ContextualSkills(Orchestrator):
     def _cancel_pending(self, job: _Run) -> None:
         if job.pending:
             _, action_id = job.pending
-            self._provider.cancel_action(action_id)
+            result = self._provider.cancel_action(action_id)
+            if (
+                result.id == action_id
+                and result.action == job.routine.steps[job.step - 1]
+                and result.state != "running"
+            ):
+                job.results.append(result)
             job.pending = None
 
     def _cancel_all(self) -> None:
@@ -377,7 +390,11 @@ class ContextualSkills(Orchestrator):
                 return
             call, action_id = pending
             result = context.current
-            if result is None or result.id != action_id:
+            if (
+                result is None
+                or result.id != action_id
+                or result.action != job.routine.steps[job.step - 1]
+            ):
                 job.detail = "The action was replaced by another operator"
                 job.pending = None
                 self._add(ReturnItem(call, raised=True))
@@ -385,6 +402,7 @@ class ContextualSkills(Orchestrator):
             if result.state == "running":
                 job.detail = result.phase
                 return
+            job.results.append(result)
             job.detail = result.detail
             job.pending = None
             job.revision = context.revision

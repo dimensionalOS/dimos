@@ -207,6 +207,10 @@ def test_collection_rechecks_bindings_then_runs_one_observed_item_at_a_time(
         arm.observe()
     wait_until(lambda: state(skills)["state"] == "succeeded", timeout=2)
     assert state(skills)["steps"] == saved["resolved"]
+    results = state(skills)["results"]
+    assert [r["action"] for r in results] == saved["resolved"]
+    assert [r["id"] for r in results] == ["1", "2", "3", "4"]
+    assert all(r["state"] == "succeeded" and r["detail"] == "measured" for r in results)
 
 
 def test_invalid_loop_cannot_guess_a_destination_or_leave_the_item_held(
@@ -268,8 +272,31 @@ def test_failed_precondition_outcome_or_cancel_stops_chain(
     assert state(skills)["state"] == ("cancelled" if reason == "cancel" else "failed")
     assert len(arm.calls) == 1
     assert arm.cancels == (["1"] if reason == "cancel" else [])
+    run_state = state(skills)
+    assert len(run_state["results"]) == 1
+    assert run_state["results"][0]["id"] == "1"
     if reason == "unavailable":
         assert "bin occupied" in state(skills)["detail"]
+        assert run_state["step"] == 2 and run_state["action_id"] is None
+        assert run_state["results"][0]["state"] == "succeeded"
+    else:
+        assert run_state["results"][0]["state"] == run_state["state"]
+
+
+def test_a_matching_receipt_id_cannot_confirm_a_different_action(
+    owner: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = owner
+    key = skills.save_routine("Store", STEPS)["id"]
+    skills.run_routine(key, "r0")
+    wait_until(lambda: arm.last is not None, timeout=2)
+    assert arm.last
+    arm.last = arm.last.model_copy(
+        update={"action": Action(verb="grasp", target="different"), "state": "succeeded"}
+    )
+    wait_until(lambda: state(skills)["state"] == "failed", timeout=2)
+    assert len(arm.calls) == 1
+    assert state(skills)["results"] == []
 
 
 def test_old_cancel_and_stale_trigger_cannot_take_over_next_run(
