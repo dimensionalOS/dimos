@@ -1185,3 +1185,32 @@ def test_last_receipt_survives_a_change_of_work_area() -> None:
     menu = kitchen.context(1.04, np.zeros(3), QUAT, None)
     assert menu.current and menu.current.id == receipt.id and menu.current.state == "succeeded"
     assert all(o.target != RIGHT.name for o in menu.offers)
+
+
+@pytest.mark.parametrize("tin", [LEFT, RIGHT])
+def test_carried_tin_needs_sustained_support_on_the_new_surface(tin: Tin) -> None:
+    area = ready()
+    run, transfer = _hold(area, tin)
+    assert run.observation is not None
+    goal = np.array([-1.0, 2.44, 0.9685])
+    transfer.carried = True
+    transfer.land(_neutral(), _neutral(), goal)
+    _phase(transfer, "place")
+    previous = run.observation
+    # The first contact is interrupted just before the release decision.
+    # A fresh interval of continuous support must start after that gap.
+    transfer.reference_end = 0.30
+    for i in range(16):
+        t = 0.54 + 0.02 * i
+        support = 0.0 if i == 6 else 1.9
+        run.observation = replace(
+            previous,
+            time=t,
+            support_force=support,
+            object_position=(-1.0, 2.44, 0.9685),
+            clearance=0.0 if support else 0.002,
+        )
+        run.advance(t, _neutral())
+        if i < 13:
+            assert transfer.phase == "place" and transfer.openings[tin.hand] < 1.0
+    assert run.running and transfer.phase == "release"

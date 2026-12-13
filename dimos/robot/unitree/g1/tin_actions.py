@@ -587,6 +587,8 @@ class TinActions:
         ):
             offers.sort(key=lambda item: item.verb != "step_back")
         detail = reason or cleared or "Slide a tin or pick it up with one hand"
+        if self.state == "interrupted" and self.current:
+            detail = reason or self.current.detail
         if running or held:
             detail = self._detail()
         if held and held.carried:

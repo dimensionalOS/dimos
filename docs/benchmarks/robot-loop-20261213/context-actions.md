@@ -60,6 +60,17 @@ stop and deliberate gripper takeover still interrupt. This uses simulator
 object poses and contacts. It provides no general obstacle avoidance,
 autonomous navigation or physical robot support.
 
+In run `20261213-171023-8ffc` the installed wheel at `ae94d6f0f9` ran with
+Spatial Desktop `725c9e7`. A Node client used Desktop's existing WebRTC
+gateway, the app's keyboard listeners and its stick method. **X** lifted
+the right tin 55 mm. **S**, rightward stick input and **W** moved the
+robot with the same grasp. Each release returned commanded velocity to
+zero. **X** placed the tin 21 cm from its starting point, within 2 mm of
+the new table marker, with 1.9 N support and no measured grip. The
+previous attempt in `3dc0` stopped before reaching the tin because the
+contact stream exceeded the allowed observation gap. No cause was
+isolated for that gap. Neither session exercised the physical headset.
+
 #### Previous stationary behaviour
 
 In session `a74d` a drive input switched from the grasp to Walk. The

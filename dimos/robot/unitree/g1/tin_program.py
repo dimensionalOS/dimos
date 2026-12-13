@@ -239,7 +239,7 @@ class Tin:
 
 
 class TinTransfer(PoseProgram):
-    """Continue a verified single-handed hold into one of two set-downs."""
+    """Monitor a single-handed grip through stationary placement or operator travel."""
 
     def __init__(
         self, stages: tuple[PoseStage, ...], tin: Tin, position: tuple[float, float, float]
@@ -349,6 +349,10 @@ class TinTransfer(PoseProgram):
         yaw = Rotation.from_euler("z", heading)
         root = hold.positions[2].copy()
         root[2] = EDGE.root[2]
+        # Draw back from the high lip before lowering the extended left
+        # hand. At the approach stance the open fingers meet the counter.
+        if self.tin.hand == LEFT.hand and goal[2] > COUNTER.height:
+            root -= yaw.apply([0.14, 0, 0])
         rest = KeypointPoses(
             root + yaw.apply(neutral.positions[indices]),
             (yaw * Rotation.from_quat(neutral.orientations[indices], scalar_first=True)).as_quat(
@@ -391,7 +395,14 @@ class TinTransfer(PoseProgram):
             up = Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[:, 2]
             tilt = np.clip(np.array([up[1], -up[0], 0]) * 0.8, -0.065, 0.065)
             self._level = Rotation.from_rotvec(tilt) * self._level
-        shift[2] = -min(0.033, max(0.002, obs.clearance * 1.18 + 0.0015))
+        if (
+            self.tin.hand == LEFT.hand
+            and self.destination[2] > COUNTER.height
+            and obs.clearance < 0.048
+        ):
+            shift[2] = -max(0.0015, obs.clearance * 0.56 + 0.0007)
+        else:
+            shift[2] = -min(0.033, max(0.002, obs.clearance * 1.18 + 0.0015))
         self._bias += shift
         duration = max(0.45, float(np.linalg.norm(shift)) * 16)
         return self._update(now, duration, correction=True)
@@ -484,7 +495,11 @@ class TinTransfer(PoseProgram):
                     # At shoulder height a vertical raise alone swings the
                     # open fingers sideways. Withdraw along the tool axis.
                     axis = Rotation.from_quat(base.orientations[hand], scalar_first=True)
-                    pos[hand] -= axis.apply([0.156, 0, 0])
+                    if hand == LEFT.hand:
+                        pos[hand] -= axis.apply([0.12, 0.080, 0])
+                        pos[hand, 2] += 0.04
+                    else:
+                        pos[hand] -= axis.apply([0.156, 0, 0])
                 else:
                     pos[hand, 2] += 0.16
             quat = base.orientations.copy()
@@ -646,7 +661,8 @@ class TinTransfer(PoseProgram):
                     self._support_since = None
                     return self._update(now, 2.7, correction=True)
             if (
-                0.1 < observation.support_force < 0.8
+                not self.carried
+                and 0.1 < observation.support_force < 0.8
                 and abs(observation.clearance) <= 0.003
                 and self._lowering < 0.007
             ):
