@@ -26,7 +26,7 @@ from dimos.orchestration.action_routine import Routine
 from dimos.robot.unitree.g1.kitchen_actions import KitchenActions
 from dimos.robot.unitree.g1.kitchen_walk import AisleWalk, WalkPhase
 from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
-from dimos.robot.unitree.g1.test_tin_actions import QUAT, _hold, _neutral, ready, tin_sample
+from dimos.robot.unitree.g1.test_tin_actions import QUAT, _hold, _neutral, _start, ready, tin_sample
 from dimos.robot.unitree.g1.test_tote_actions import far_tote, scene
 from dimos.robot.unitree.g1.tin_program import EDGE, LEFT, RIGHT
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame, NearbyBody
@@ -86,6 +86,20 @@ def test_surface_role_keeps_the_visit_and_crossing_in_the_review(kitchen: Kitche
     with pytest.raises(ValueError, match="Pick up"):
         context.resolve(OUTBOUND, context.revision)
     assert context.resolve(VISIT, context.revision).produces == "ready"
+
+
+def test_empty_return_cannot_reopen_the_previous_result_when_the_feet_stop() -> None:
+    area = ready()
+    previous = _start(area)
+    previous.state = "completed"
+    assert area.current
+    area.current = area.current.model_copy(update={"state": "succeeded"})
+    receipt = area.start_walk(VISIT, AisleWalk(EDGE, 0.6))
+    # Switching from the walk to the line-up stops the old reference.
+    # No final pose is supplied for the already completed manipulation.
+    area.refresh()
+    assert area.current == receipt and receipt.state == "running"
+    assert area.state == "ready" and area.execution is None
 
 
 def test_visit_in_reach_is_an_immediate_receipt_without_steps(kitchen: KitchenActions) -> None:

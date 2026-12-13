@@ -1137,6 +1137,11 @@ class TinActions:
         return walk
 
     def start_walk(self, action: Action, walk: AisleWalk) -> ActionResult:
+        # A loaded crossing still belongs to the running grasp. An empty
+        # return must detach the completed placement, or changing to the
+        # line-up reference can re-evaluate that old result without a pose.
+        if self.execution and not self.execution.running:
+            self.execution = None
         aligned = walk.phase is WalkPhase.ALIGNED
         self.walk = None if aligned else walk
         self._arrived_patch = None
