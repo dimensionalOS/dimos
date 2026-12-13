@@ -1,0 +1,525 @@
+{
+  "source": "0eb545268f1865b3d3b0fd67e0f79cab9d1e3eff",
+  "protocols": {
+    "descent": {
+      "sha256": "dce37be5ff584ecd4fc308d230e8348d56efae7e2521e24ec24dbbea059bd3bb",
+      "rules": {
+        "version": 15,
+        "declared_before_search": "2026-12-13 02:46:23 UTC",
+        "task": "Retain the recovered pickup and counter gait. Isolate excessive wrist offsets when approaching the support.",
+        "controller": "holosoma_global_mocap",
+        "training_seeds": [
+          52832,
+          52834,
+          72450,
+          72451
+        ],
+        "heldout_seeds": [
+          76101,
+          76102,
+          76103,
+          76104,
+          76105,
+          76106,
+          76107,
+          76108,
+          76109,
+          76110
+        ],
+        "maximum_candidates": 1,
+        "maximum_simulated_seconds_per_trial": 150,
+        "initial_joint_noise_rad": 0.003,
+        "object_xy_noise_m": 0.01,
+        "object_yaw_noise_rad": 0.035,
+        "lift_clearance_m": 0.05,
+        "lift_dwell_s": 0.5,
+        "transport_distance_m": 2,
+        "placement_position_tolerance_m": 0.03,
+        "placement_angle_tolerance_rad": 0.15,
+        "placement_linear_speed_m_s": 0.02,
+        "placement_angular_speed_rad_s": 0.1,
+        "release_dwell_s": 1,
+        "support_force_max_during_lift_n": 0.5,
+        "gripper_contact_force_max_after_release_n": 0.5,
+        "pelvis_height_min_m": 0.45,
+        "joint_velocity_max_rad_s": 35,
+        "acceptance": "Report full 50 Hz workflow passes and stricter deliveries separately. A stricter delivery requires a full pass, zero airborne time from lift onward at 500 Hz and no pinch interruption longer than 40 ms before first support. Report each support gap after opening. To describe a gait improvement require no loss in either pass count, zero falls or interventions, lower median torso and load RMS jerk at both bandwidths, fewer missed or extra contacts and no increase in median worst-foot slip. Count a missing walk as a failure and withhold gait claims if the walking data are incomplete. This is an exploratory comparison with no deployment decision.",
+        "allowed_candidate_changes": [
+          "First pair changes only pickup reach from 450 mm to 445 mm and heel setback from 16 mm to zero.",
+          "All further candidates use the restored pickup and change only loaded contact plan, timing, support preview and weight transfer."
+        ],
+        "fixed": [
+          "task criteria",
+          "heldout cases",
+          "physics/collision geometry",
+          "model weights",
+          "trained gains",
+          "actuator limits",
+          "placement and release",
+          "destination",
+          "step control and observation rates"
+        ],
+        "initial_observations": "Simulator truth with privileged measurements of tote poses, contacts and robot pose. Real measurements and transfer are pending.",
+        "destination_position": [
+          -0.91,
+          2.56,
+          0.9125
+        ],
+        "destination_quaternion": [
+          0.7071067811865476,
+          0,
+          0,
+          -0.7071067811865475
+        ],
+        "scope": "Matched simulator study of the same packaged tote program under several contact plans, with prerecorded problem seeds for development and a new reserve. Each arm uses the team's Session and the same evaluator. No deployment decision.",
+        "tote_scale": [
+          0.75,
+          0.6666666666666666,
+          0.75
+        ],
+        "gait": {
+          "minimum_loaded_steps_per_foot": 3,
+          "minimum_swing_seconds": 0.08,
+          "minimum_clearance_m": 0.015,
+          "maximum_loaded_seconds": 30,
+          "maximum_loaded_slip_distance_per_foot_m": 0.3
+        },
+        "baseline": "prior15 is aligned with the table-only reach share of the independent table test. Walk and drop from aligned in v13. Training includes two retired wrist correction failures and two new cases.",
+        "selection": "One session and candidate per arm. Prespecify prior15, drift15 (change only lateral feedforward), drop15 (lower hover), posture15 (less torso advance). Up to four additional tries at descent, release or the preceding hover with unchanged grip, correction limits, control and walking route. Use four development seeds. Keep all outcomes. Never repeat a trial. Rank by strict deliveries, then 50 Hz deliveries, then fewer ms airborne, then less support interruption after opening, then smaller median final XY error. A challenger needs no falls or interventions, no loss in either pass count, at least one additional delivery, and no new contact during the hover on the development starts. Freeze the best such challenger and prior15 before any reserve. Withhold the pass and disclose any earlier contact if the score permits release after a premature landing. A simulator-only placement study, no change to physical or evaluation limits.",
+        "variant": "holosoma_global_mocap",
+        "record_substeps": true,
+        "diagnostics": "Each isolated MuJoCo substep records contact and applied joint effort at 500 Hz. Pinch is at least 1 N on both pads of each hand. A support interruption is at most 0.5 N of upward force from the environment. Airborne additionally requires no robot contact. Report ankle saturation durations, final contact, terminal pose and slip separately. Also report support contact before the place phase, and all support interruptions from first jaw motion even if this occurs before the grippers reach 90% commanded opening."
+      }
+    }
+  },
+  "reference": "dimos/robot/unitree/g1/assets/small_tote.json",
+  "candidates": {
+    "prior15": {
+      "archive": "f7ba659aa9126dfa36f964856d9a6de47202502a200eb10889d26a796b840c05",
+      "config_changes": {
+        "name": "prior15",
+        "hypothesis": "Retain the approach and counter settings of aligned.",
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 0,
+        "strict": 0,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 241.35,
+        "peak": 990.43,
+        "air_ms": 0,
+        "elapsed_s": 251.69
+      },
+      "heldout": {
+        "passes": 7,
+        "strict": 1,
+        "n": 10,
+        "data": 10,
+        "fall": 0,
+        "interventions": 0,
+        "events": 64,
+        "jerk": [
+          179.35,
+          70.42,
+          86.75,
+          51.45
+        ],
+        "slip": 228.55,
+        "peak": 1234.64,
+        "air_ms": 24,
+        "elapsed_s": 692.2
+      }
+    },
+    "drift15": {
+      "archive": "217047eb23c7254fc45f7e1585c98a088e0dc6dbb235464b807d25f29f30e7b6",
+      "config_changes": {
+        "name": "drift15",
+        "hypothesis": "Reduce the predicted X and Y drift to leave room for the measured wrist offsets while keeping contact within the target.",
+        "walk": {
+          "descent_drift_per_m": [
+            0.2,
+            0.69
+          ]
+        },
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 3,
+        "strict": 2,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 241.95,
+        "peak": 990.43,
+        "air_ms": 2,
+        "elapsed_s": 296.48
+      }
+    },
+    "drop15": {
+      "archive": "7b3ded723059801a16c8a76eca81976ffd74bd12e652db91eecc85f36ea46f99",
+      "config_changes": {
+        "name": "drop15",
+        "hypothesis": "A shorter descent should reduce the additional correction. Check for early contact.",
+        "walk": {
+          "hover_clearance": 0.058
+        },
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 0,
+        "strict": 0,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 240.93,
+        "peak": 990.43,
+        "air_ms": 0,
+        "elapsed_s": 266.59
+      }
+    },
+    "posture15": {
+      "archive": "bfd00f9dde7253fdda72a6744454b44331b7326563b1d89c906d3f613ced70db",
+      "config_changes": {
+        "name": "posture15",
+        "hypothesis": "Share less of the reach with the torso to reduce the observed overshoot along Y.",
+        "walk": {
+          "torso_advance": 0.04
+        },
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 4,
+        "strict": 3,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 241.68,
+        "peak": 990.43,
+        "air_ms": 2,
+        "elapsed_s": 305.95
+      },
+      "heldout": {
+        "passes": 8,
+        "strict": 5,
+        "n": 10,
+        "data": 10,
+        "fall": 0,
+        "interventions": 0,
+        "events": 64,
+        "jerk": [
+          179.35,
+          70.42,
+          86.75,
+          51.45
+        ],
+        "slip": 228.5,
+        "peak": 1234.64,
+        "air_ms": 132,
+        "elapsed_s": 730.57
+      }
+    },
+    "relief15": {
+      "archive": "681a6bbf4b5ec8ef568d32e936559cf7bc77da48d26990668e75f0f7afcf17ec",
+      "config_changes": {
+        "name": "relief15",
+        "hypothesis": "Reduce the compressive landing preload by aiming both wrists 10 mm higher at touchdown.",
+        "walk": {
+          "torso_advance": 0.04,
+          "touchdown_relief": 0.01
+        },
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 4,
+        "strict": 2,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 241.74,
+        "peak": 990.43,
+        "air_ms": 6,
+        "elapsed_s": 302.76
+      }
+    },
+    "soft15": {
+      "archive": "a94ec295d92c7c003903918c0f0aa23b1e7375dcfc2f408a5982c2f19fbac6b6",
+      "config_changes": {
+        "name": "soft15",
+        "hypothesis": "Test another 10 mm of landing relief without withdrawing early.",
+        "walk": {
+          "torso_advance": 0.04,
+          "touchdown_relief": 0.02
+        },
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 4,
+        "strict": 2,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 241.79,
+        "peak": 990.43,
+        "air_ms": 16,
+        "elapsed_s": 302.31
+      }
+    },
+    "long15": {
+      "archive": "1a80782a48ad49a6237392cdf7ec0147911b1681db592f17c8fce6c02b6a0e45",
+      "config_changes": {
+        "name": "long15",
+        "hypothesis": "Give the descent an additional second to settle at the 10 mm relief target.",
+        "walk": {
+          "torso_advance": 0.04,
+          "touchdown_relief": 0.01,
+          "descent_seconds": 3
+        },
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 4,
+        "strict": 2,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 241.96,
+        "peak": 990.43,
+        "air_ms": 6,
+        "elapsed_s": 307.49
+      }
+    },
+    "free15": {
+      "archive": "1728a7f8a2a07fbf142574f1497ae31f419f18497856f9eacfa2b6cbe444e7fb",
+      "config_changes": {
+        "name": "free15",
+        "hypothesis": "Use 10 mm relief and raise the wrists 20 mm during opening to withdraw the hand bases.",
+        "walk": {
+          "torso_advance": 0.04,
+          "touchdown_relief": 0.01,
+          "release_offset": [
+            0,
+            0,
+            0.02
+          ]
+        },
+        "pickup_steps": {
+          "reach": 0.445,
+          "heel_offset": 0
+        },
+        "table_reach_fraction": 1
+      },
+      "protocol": "descent",
+      "dev": {
+        "passes": 2,
+        "strict": 0,
+        "n": 4,
+        "data": 4,
+        "fall": 0,
+        "interventions": 0,
+        "events": 26,
+        "jerk": [
+          174.37,
+          69.07,
+          83.73,
+          48.4
+        ],
+        "slip": 241.74,
+        "peak": 990.43,
+        "air_ms": 44,
+        "elapsed_s": 300.33
+      }
+    }
+  },
+  "initial_states": {
+    "52832": {
+      "initial_state_sha256": "6a2d962725d9a478e6c1515519276069391ae931927c46cc2ac2e8e5370e2bf6",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "52834": {
+      "initial_state_sha256": "8e178bdd7a217a92b3a4f04dab8860e6c585ee9ebf8a65e0ea1028849d9813f0",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "72450": {
+      "initial_state_sha256": "5f6e2266d41b624f5338a214ecf8bc8a4debd34d7baba773f51552e90d463755",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "72451": {
+      "initial_state_sha256": "3fd8660e582f3d4a122f2945082d989f769b2eca9016464e97f8c5a673983a8f",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76101": {
+      "initial_state_sha256": "01e8102a7a7b0a8a5867e4461ca8bee6cd1f9b3d3a95ce67e8f062999563d840",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76102": {
+      "initial_state_sha256": "5007790169e98da50e5404dd215712f6640395570f470a21351c8783e7f55db4",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76103": {
+      "initial_state_sha256": "ee5255c6d2dc41693e84369d52b40a4a8b1129c3fd79bc3e4b8fd6380c90b1e8",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76104": {
+      "initial_state_sha256": "b8d41d92174e9758b5b21f77220c8a73abb13e6bd818eb44a083d82c508f38fb",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76105": {
+      "initial_state_sha256": "c995be58bcadf16d3b356723e649b2ef9caf9c3a7a1264b2d03ef04e42bdb5e8",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76106": {
+      "initial_state_sha256": "fca027749506c8ecd7acd1c939766c3d938c966307bb5e455a9db112c1aa8c41",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76107": {
+      "initial_state_sha256": "4de3679688b247175253c7db1ea46d1110836af7eecda561d04eb868e43362eb",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76108": {
+      "initial_state_sha256": "857901e4ea19bb15434470e336395f1bf2fb8f792dd349f6db061a87c1e523f2",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76109": {
+      "initial_state_sha256": "d49b78c4ec5ab37d1df1c7c24e4a9c449a0597510d7dcfd527e3ab046c931489",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    },
+    "76110": {
+      "initial_state_sha256": "c1c194330f3088e3c4e73f6ef74d737fdd662be123230a8a16df8e2c80cb1298",
+      "scene_sha256": "610c539fbe07781ea5906efea83bcfea3d0161b79bbccb3fe1c449c49d900856",
+      "plant_sha256": "69279b52c9bcf247774ffb21721e34d10cea23bbaf8d4e58c3435316a7c32aba"
+    }
+  },
+  "environment": {
+    "dimos/sim2/mujoco/backend.py": "a5959e8d8073e35cea2f923786e6852a923eaf0dcf88616e05f10258b24928bf",
+    "dimos/hardware/end_effectors/unitree/dex1/base.py": "708007fa148b4757894c8aac5a3f394ef5e6b7c1687c393121ae96690af439ba",
+    "dimos/hardware/end_effectors/unitree/dex1/sim.py": "c4f61940b7c1e2566846070ab6eec62baf99b492c3ea9952e7c3002a4765100c",
+    "dimos/robot/unitree/g1/whole_body_coordinator.py": "fa149cd43e64a17cd59b8b31049cb468429c71eac3437cc4d834669550aeb3b2",
+    "dimos/control/holosoma/reference.py": "fdeae3a2c2c41af3f468dc5fcf90ca09e6da0dfef49a9a251b3154bf22df1004",
+    "dimos/control/tasks/g1_holosoma_task/g1_holosoma_task.py": "d89d595cc524d53807f0c6f88a6623bd9cffd8243e3962cd3669053ca4fe868c",
+    "dimos/robot/unitree/g1/tote_program.py": "44b28c23ef1f6450f07cdb545cce5dfeba795bb52b92293623b1e07a5686634d",
+    "dimos/robot/unitree/g1/tote_walk.py": "98e6f3e7df7012abaffc3c89b86daf73133c2876f1e07936d21b00991774aea2",
+    "dimos/evals/agents/g1_tote.py": "51157d75c3a1b3fda83418f6207614c14c9249d4f0772cc359df78fff573b69c",
+    "dimos/robot/unitree/g1/tote_artifact.py": "6ff9db18cf986831100cb29a4d72f6f963abda298c38fb0eba09279e0144cc13",
+    "dimos/evals/suites/g1_tote_improvement.py": "3097fb543ce20baf16730213f269b24b54b74917a19dcd377678b3a041661ab6",
+    "dimos/evals/environments/g1_tote.py": "260992f8b8364e392c52ef2371e621048da8b16461c48cd9f7da7a9e8c8fe996",
+    "dimos/evals/environments/lib/tote.py": "5a8a7f752ce2d20e5e498921ebf04419b612ffcea8eada8798acdb5374314121",
+    "dimos/evals/environments/lib/placement.py": "30896e7c4ba74cab9248bdee80f3a9700af689891c74735351b0afa1689dee8d",
+    "dimos/evals/environments/lib/gait.py": "f56703fdf05a180e9c17d009c28b2526b66eacb40e1afb8db021ac0e312906ab",
+    "dimos/evals/environments/lib/g1_plant.py": "34e1a6e256f284c33aeda40db3fa5ade8b13d85f682dc33a8d397efcb0a97b76",
+    "dimos/robot/unitree/g1/tote_execution.py": "f369888b7c0d8d2cc180a4e18c5ac901a249b806b83e578af638151b26562f0d",
+    "dimos/control/holosoma/policy.py": "5f72f3015a91943a7e27f9645e44e3c72905733d0423d796c941ededaabf3835",
+    "dimos/simulation/scenes/kitchen_living/room.py": "7b7844a2419cb24bfc18e448495b20fe5d8cfd91631f80375158bcc904f5aeb9",
+    "dimos/simulation/scenes/kitchen_living/table.py": "12dd8a2a11050d36246824cc07de0610c27e0260f5aa820e94c4307c75295288",
+    "dimos/evals/autoresearch.py": "62e4aa3e4979f27ee71cb52aeb63729e13eb3012b6e3d4718604e5e7f2ccd6a5",
+    "wheel": "17691bf90d17135a78faef2d9cd5a232d68147260b4c4f3a8785e726dc9f99f9",
+    "assets_manifest": "627aebfccc12210b837f1cc2f93a71e27f69387c48893611ba43e5381152d9a2",
+    "suite": "7775cb653621695b8a85f30800b3c728d616514188a9cade040864fd97c5b94a",
+    "lock": "730fb1d0c99e23fe35a42e1f764618237b0b591fff3abb8fec2c5f63cdbcde6e"
+  }
+}

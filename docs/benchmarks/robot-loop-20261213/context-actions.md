@@ -17,6 +17,10 @@ The unmodified apartment and the measured table are separate scenes.
 
 1. Open Control, choose Room and arm. Walk with W, A, S, D, Q and E.
    Release the keys, face the intended surface and read the action prompt.
+   In DimOS `9aff5ea48f` with Spatial Desktop `186b44e` the point of the
+   floor marker gives the required heading. The range is horizontal.
+   The shaded outline previews the stance or the footprint of a selected
+   object. Check the text on the deck for an obstruction or turn direction.
 2. Hover an available marker. Click to preview it or cycle with the
    bracket keys. X confirms the selected action. Unavailable actions
    explain which measurement or precondition is missing.
@@ -28,6 +32,14 @@ The unmodified apartment and the measured table are separate scenes.
    can also slide either tin from the long side, visit the other tote or
    carry the sand tote to the counter. Use Saved → Targets to preview a
    binding on another object before choosing Run once.
+
+If a command has no reply, inspect the live run before pressing X again.
+Spatial Desktop `4eea5d5` scopes X and Run to the current blueprint and
+sends the timestamp of the last menu from DimOS `c4127fc247`. A delay
+over 1.2 s blocks the first dispatch. The timer uses the skill owner's
+clock. Once accepted, a matching live receipt identifies this operator's
+action even if the HTTP reply arrives late. Disarm requests cancellation of
+a run this client owns. E-stop remains a separate control.
 
 Keep the time between picking and placing short. The [operator wait
 study](/docs/benchmarks/robot-loop-20261213/choice-pause.md) shows how a
