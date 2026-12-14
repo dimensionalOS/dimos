@@ -37,8 +37,12 @@ export UV_NO_SYNC=1
 # Dataset prefetch uses .venv/bin/python, so wait until dependency sync.
 bin/fetch-test-data
 
-# rustup's default home, for the PyO3 extensions.
-if [[ -d "$HOME/.cargo/bin" ]]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
+# Where rustup and a multi-user Nix install put their commands, for the PyO3
+# extensions and the Nix modules.
+for dir in "$HOME/.cargo/bin" /nix/var/nix/profiles/default/bin; do
+  if [[ -d $dir ]]; then PATH="$dir:$PATH"; fi
+done
+export PATH
 # The C++ extension, then the PyO3 extensions, test CLIs and Nix modules if this
 # host has cargo, npm and nix (it warns about each one it skips).
 bin/build-test-natives

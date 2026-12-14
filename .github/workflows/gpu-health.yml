@@ -2,9 +2,9 @@ name: gpu-health
 
 # Daily: main set up on a gpu-warm runner as for a PR, then checked by
 # bin/ci/check-gpu-env (GPU, CUDA, WebGL on the GPU, browsers, native toolchains).
-# A failure files a ci-alerts issue, or comments on the open one when what fails
-# changes; a pass closes it. PRs that change the check run it too, without the
-# issue.
+# A failure, or a job no runner takes, files a ci-alerts issue, or comments on
+# the open one when what fails changes; a pass closes it. PRs that change the
+# check run it too, without the issue.
 
 on:
   schedule:
@@ -33,10 +33,13 @@ jobs:
 
   report:
     needs: check
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && contains(fromJSON('["success", "failure"]'), needs.check.result) }}
+    # always(): GitHub cancels a job that waits 24 hours for a runner, and the run
+    # with it, so this must run on a cancelled run too.
+    if: ${{ always() && github.event_name != 'pull_request' && needs.check.result != 'skipped' }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       issues: write
     steps:
       - name: File, update or close the issue
@@ -45,6 +48,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RESULT: ${{ needs.check.result }}
           FAILED: ${{ needs.check.outputs.failed }}
+          RUN_ID: ${{ github.run_id }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           issue=$(gh issue list --label ci-alerts --state open --limit 100 --json number,body \
@@ -53,11 +57,17 @@ jobs:
             if [[ -n $issue ]]; then gh issue close "$issue" --comment "Every check passes again: $RUN"; fi
             exit 0
           fi
-          failed=${FAILED:-setup}  # no list of failed checks: the job failed before them
-          if [[ $failed == setup ]]; then
-            what="The job failed before the checks: setting up main failed, or no runner took the job."
+          runner=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name | startswith("check /")) | .runner_name')
+          if [[ -n $FAILED ]]; then
+            failed=$FAILED
+            what="Failed checks: **${FAILED//,/, }**."
+          elif [[ -z $runner ]]; then
+            failed=no-runner
+            what="No runner took the job, so GitHub cancelled it after 24 hours in the queue (or someone cancelled the run). Look at the App's webhook deliveries, the Lambda's log and the instances."
           else
-            what="Failed checks: **${failed//,/, }**."
+            failed=setup
+            what="The job ended ($RESULT) before its checks: setting up main failed, or it was cancelled."
           fi
           if [[ -z $issue ]]; then
             gh label create ci-alerts --color d93f0b --description "Filed by CI health checks" 2>/dev/null || true
