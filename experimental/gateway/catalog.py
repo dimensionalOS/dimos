@@ -16,10 +16,11 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
-from experimental.gateway import annotations as annotation_file
+from experimental.gateway import annotations as annotation_file, choices
 from experimental.gateway.errors import StatusError
 
 
@@ -43,6 +44,13 @@ def abilities_of(modules: list[str], notes: dict[str, Any]) -> list[str]:
         for ability in notes.get("module_abilities", {}).get(module, [])
     }
     return [ability for ability in notes.get("abilities", {}) if ability in have]
+
+
+def labelled_choices(record: dict[str, Any], note: dict[str, Any]) -> list[dict[str, Any]]:
+    """The blueprint's choice tree with its annotations.yaml labels."""
+    labelled: list[dict[str, Any]] = copy.deepcopy(record.get("choices") or [])
+    choices.annotate({"choices": labelled}, note.get("choices"))
+    return labelled
 
 
 def blueprints(
@@ -77,6 +85,7 @@ def blueprints(
                 "abilities": abilities_of(
                     [module["module"] for module in record.get("modules") or []], notes
                 ),
+                "choices": labelled_choices(record, note),
                 "importable": record.get("importable"),
                 "import_error": record.get("import_error"),
                 "missing_module": record.get("missing_module"),
@@ -95,7 +104,14 @@ def modules(
     robots_of: dict[str, set[str]] = {}
     blueprints_of: dict[str, set[str]] = {}
     for record in cache.get("results", {}).values():
-        for module in record.get("modules") or []:
+        # what any option runs, not only the default picks
+        optional = [
+            module
+            for choice in choices.every_choice(record.get("choices") or [])
+            for option in choice["options"]
+            for module in option["modules"]
+        ]
+        for module in [*(record.get("modules") or []), *optional]:
             blueprints_of.setdefault(module["class"], set()).add(record["name"])
             if record.get("robot"):
                 robots_of.setdefault(module["class"], set()).add(record["robot"])

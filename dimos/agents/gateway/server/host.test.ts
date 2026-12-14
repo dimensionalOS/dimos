@@ -17,8 +17,9 @@ import { createServer } from "node:net";
 import { unixSocket } from "#dimos/agents/sdk/node.ts";
 import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { GENERAL_PROFILE, profileIdentity } from "#dimos/agents/shared/protocol/profiles.ts";
 import { gatewayState, stopGateway } from "#dimos/agents/cli/process.ts";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { newActionRequest, newUserRequest } from "#dimos/agents/shared/protocol/actions/request.ts";
 import { once } from "node:events";
 import { parseJobName } from "#dimos/agents/harness/jobs/registry.ts";
@@ -41,6 +42,109 @@ type ClientPrincipal = { readonly kind: "gateway" };
 type Client = { readonly host: Host<ClientPrincipal>; readonly socket: WebSocketLike };
 
 type OwnerConversation = Extract<Ref<typeof ConversationContract>, { readonly variant: "owner" }>;
+
+test(
+  "profile edits and agent saves publish immediately while conversation identities stay frozen",
+  { timeout: 30_000 },
+  async (t) => {
+    const { root, paths, remove } = await scratch();
+    const scripted = scriptedModel();
+    const faux = scripted.models.getProvider("faux");
+    assert.ok(faux);
+    await startGateway(t, root, paths, faux, scripted.model);
+    t.after(remove);
+    const client = await connect(paths, randomUUID() as TerminalId, "profiles");
+    t.after(() => client.host.close());
+    const gateway = await client.host.get(GatewayContract, {});
+    assert.equal(gateway.variant, "owner");
+    if (gateway.variant !== "owner") return;
+    const options = await gateway.profileOptions({});
+    assert.ok(options.ok);
+    assert.ok(options.value.skills.some((skill) => skill.name === "dimensional"));
+    const { id: _id, ...general } = GENERAL_PROFILE;
+    const draft = { ...general, name: "Snack sorter", role: "SORT_SNACKS_BY_TYPE" };
+    const saved = await gateway.saveProfile({ profile: draft });
+    assert.ok(saved.ok);
+    const profile = saved.value;
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.id === profile.id));
+    assert.ok((await gateway.setDefaultProfile({ profile: profile.id })).ok);
+    const made = await gateway.createConversation({ request: newActionRequest(), cwd: root });
+    assert.ok(made.ok);
+    const row = await until(gateway.conversations, (rows) =>
+      rows.find((row) => row.id === made.value.conversation && row.profile?.id === profile.id),
+    );
+    assert.deepEqual(row.profile, profileIdentity(profile));
+    const conversation = await client.host.get(ConversationContract, { conversation: row.id, role: "owner" });
+    assert.equal(conversation.variant, "owner");
+    if (conversation.variant !== "owner") return;
+    assert.ok(
+      (await gateway.saveProfile({ profile: { ...profile, name: "Edited snack sorter", role: "NEW_ROLE" } })).ok,
+    );
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.name === "Edited snack sorter"));
+    const manifest = join(paths.profilesDir, "snack-sorter", "SKILL.md");
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace("NEW_ROLE", "Edited on disk."));
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.role === "Edited on disk."));
+    const renamed = await gateway.saveProfile({
+      edit: { id: profile.id, expected: { name: "Edited snack sorter" }, changes: { name: "Sorter" } },
+    });
+    assert.ok(renamed.ok);
+    assert.equal(renamed.value.role, "Edited on disk.");
+    const edit = { id: profile.id, expected: { role: "NEW_ROLE" }, changes: { role: "From the editor." } };
+    const conflict = await gateway.saveProfile({ edit });
+    assert.ok(!conflict.ok && conflict.refusal.code === "profile_changed");
+    assert.equal(conflict.refusal.current.role, "Edited on disk.");
+    assert.match(await readFile(manifest, "utf8"), /Edited on disk\./);
+
+    // A confirmation only covers the version the user was asked about.
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace("Edited on disk.", "Edited again."));
+    const changedAgain = await gateway.saveProfile({
+      edit: { ...edit, expected: { role: conflict.refusal.current.role } },
+    });
+    assert.ok(!changedAgain.ok && changedAgain.refusal.code === "profile_changed");
+    const confirmed = { ...edit, expected: { role: changedAgain.refusal.current.role } };
+    await writeFile(
+      manifest,
+      (await readFile(manifest, "utf8")).replace("displayName: Sorter", "displayName: Updated sorter"),
+    );
+    const overwritten = await gateway.saveProfile({ edit: confirmed });
+    assert.ok(overwritten.ok);
+    assert.equal(overwritten.value.name, "Updated sorter");
+    assert.equal(overwritten.value.role, "From the editor.");
+    assert.deepEqual(await gateway.saveProfile({ edit: confirmed }), overwritten);
+    assert.equal((await gateway.deleteProfile({ profile: GENERAL_PROFILE.id })).ok, false);
+    assert.ok((await gateway.deleteProfile({ profile: profile.id })).ok);
+    await until(gateway.profiles, (catalog) =>
+      catalog.profiles.length === 1 && catalog.defaultProfile === null ? catalog : undefined,
+    );
+    assert.equal((await gateway.saveProfile({ profile })).ok, false);
+    const fromAgent = { ...draft, name: "Agent-created" };
+    scripted.script([
+      (request) => {
+        assert.match(JSON.stringify(request.messages), /SORT_SNACKS_BY_TYPE/);
+        assert.doesNotMatch(JSON.stringify(request.messages), /NEW_ROLE/);
+        return fauxAssistantMessage([fauxToolCall("profile", { op: "save", profile: fromAgent })], {
+          stopReason: "toolUse",
+        });
+      },
+      fauxAssistantMessage("Saved the new profile."),
+    ]);
+    const sent = await conversation.send({
+      request: newUserRequest(),
+      text: "Save another profile.",
+      images: [],
+      whenBusy: "followUp",
+    });
+    assert.ok(sent.ok);
+    await until(conversation.outcomes, (rows) => rows.find((entry) => entry.submission === sent.value.submission));
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.name === fromAgent.name));
+    assert.deepEqual(
+      gateway.conversations.value.find((entry) => entry.id === row.id)?.profile,
+      profileIdentity(profile),
+    );
+    assert.equal(gateway.runs.value.filter((run) => run.alive).length, 0);
+    assert.equal(gateway.modules.value.length, 0);
+  },
+);
 
 /** A free TCP port nothing listens on, so the gateway's DimOS link stays down. */
 async function freePort(): Promise<number> {
@@ -433,19 +537,16 @@ test("status answers within its limit for a stale socket file and for a socket n
 });
 
 test(
-  "the gateway loads the full selected skill before the first model call and preserves its snapshot",
+  "a running conversation picks up a new skill override, snapshots explicit invocations, and restores the bundled skill",
   { timeout: 60_000 },
   async (t) => {
     const { root, paths, remove } = await scratch();
     t.after(remove);
     assert.equal(paths.userSkillsDir, join(root, "data", "dimos", "agent", "skills"));
     const skillDir = join(paths.userSkillsDir, "dimensional");
-    await mkdir(join(skillDir, "references"), { recursive: true });
     const path = join(skillDir, "SKILL.md");
     const reference = join(skillDir, "references", "guide.txt");
     const body = `---\nname: dimensional\ndescription: User override\n---\nRead references/guide.txt.\n${"Complete instructions. ".repeat(200)}END OF SKILL`;
-    await writeFile(path, body);
-    await writeFile(reference, "Supporting reference from the selected skill.");
     const scripted = scriptedModel();
     const faux = scripted.models.getProvider("faux");
     assert.ok(faux);
@@ -453,11 +554,19 @@ test(
     let modelCalls = 0;
     let receivedSkillBody = false;
     scripted.script([
+      fauxAssistantMessage("Ready."),
       (request) => {
         modelCalls += 1;
         const text = JSON.stringify(request);
         assert.ok(text.includes(path), "the prompt and explicit instruction use the custom skill");
-        const message = request.messages.find((message) => message.role === "user");
+        const update = request.messages.filter((message) => message.role === "system").at(-1);
+        assert.ok(update);
+        assert.ok(
+          update.sections?.skills?.includes(`User override (${path})`),
+          "the skill changed in the system prompt",
+        );
+        assert.equal(update.toolsAdded, undefined);
+        const message = request.messages.findLast((message) => message.role === "user");
         assert.ok(message && typeof message.content !== "string");
         assert.ok(message.content.some((block) => block.type === "text" && block.text === raw));
         receivedSkillBody = message.content.some((block) => block.type === "text" && block.text.includes(body));
@@ -475,6 +584,14 @@ test(
         assert.ok(text.includes("Supporting reference from the selected skill."));
         return fauxAssistantMessage("Used the loaded skill and read its supporting reference.");
       },
+      (request) => {
+        const update = request.messages.filter((message) => message.role === "system").at(-1);
+        const section = update?.sections?.skills;
+        assert.ok(section);
+        assert.ok(section.includes("dimensional:"));
+        assert.ok(!section.includes(path), "the removed override left the system prompt");
+        return fauxAssistantMessage("Using the bundled skill list.");
+      },
     ]);
     const gateway = await startGateway(t, root, paths, faux, scripted.model);
     const client = await connect(paths, randomUUID() as TerminalId, "skill-client");
@@ -482,11 +599,8 @@ test(
     const gw = await client.host.get(GatewayContract, {});
     assert.equal(gw.variant, "owner");
     if (gw.variant !== "owner") return;
-    assert.deepEqual(
-      gw.skills.value.find((skill) => skill.name === "dimensional"),
-      { name: "dimensional", description: "User override" },
-    );
-    assert.equal(gw.skills.value.filter((skill) => skill.name === "dimensional").length, 1);
+    const bundled = gw.skills.value.find((skill) => skill.name === "dimensional");
+    assert.ok(bundled);
     assert.ok(gw.skills.value.some((skill) => skill.name === "dimos-runtime"));
     const created = await gw.createConversation({ request: newActionRequest(), cwd: root });
     assert.ok(created.ok);
@@ -497,6 +611,14 @@ test(
     assert.equal(conversation.variant, "owner");
     if (conversation.variant !== "owner") return;
     const args = { request: newUserRequest(), text: raw, images: [], whenBusy: "followUp" as const };
+    const first = await conversation.send({ ...args, request: newUserRequest(), text: "Hello" });
+    assert.ok(first.ok);
+    await until(conversation.outcomes, (rows) => rows.find((row) => row.submission === first.value.submission));
+    await mkdir(join(skillDir, "references"), { recursive: true });
+    await writeFile(path, body);
+    await writeFile(reference, "Supporting reference from the selected skill.");
+    await until(gw.skills, (skills) => skills.find((skill) => skill.description === "User override"));
+    assert.equal(gw.skills.value.filter((skill) => skill.name === "dimensional").length, 1);
     const sent = await conversation.send(args);
     assert.ok(sent.ok);
     const outcome = await until(conversation.outcomes, (rows) =>
@@ -505,7 +627,7 @@ test(
     assert.equal(receivedSkillBody, true, "the first model call receives the full skill body beyond the input limit");
     assert.equal(outcome.status, "done");
     assert.equal(modelCalls, 2);
-    const input = conversation.transcript.value.items.find((item) => item.kind === "input");
+    const input = conversation.transcript.value.items.findLast((item) => item.kind === "input");
     assert.ok(input?.kind === "input");
     assert.equal(input.input.text, raw);
     assert.deepEqual(input.input.skill, { name: "dimensional", path, content: body });
@@ -521,15 +643,19 @@ test(
       ok: false,
       refusal: { code: "invalid", field: "text", problem: 'Unknown skill "missing".' },
     });
-    const unreadable = await conversation.send({ ...args, request: newUserRequest() });
-    assert.ok(!unreadable.ok && unreadable.refusal.code === "invalid");
-    assert.ok(unreadable.refusal.problem.includes(path));
     assert.deepEqual(
       await conversation.edit({ request: newUserRequest(), message: input.entry, text: "/skill:missing", images: [] }),
       unknown,
       "edited skill failures use the same visible refusal",
     );
     assert.equal(modelCalls, 2, "failed skill resolution starts no model turn");
+    await until(gw.skills, (skills) => skills.find((skill) => skill.description === bundled.description));
+    const restored = await conversation.send({ ...args, request: newUserRequest(), text: "List the skills" });
+    assert.ok(restored.ok);
+    const final = await until(conversation.outcomes, (rows) =>
+      rows.find((row) => row.submission === restored.value.submission),
+    );
+    assert.equal(final.status, "done");
     const lifecycle = await client.host.get(LifecycleContract, {});
     assert.equal(lifecycle.variant, "owner");
     if (lifecycle.variant === "owner") await lifecycle.stop({});

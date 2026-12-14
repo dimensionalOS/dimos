@@ -28,7 +28,7 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.timeseries.inmemory import InMemoryStore
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable
+    from collections.abc import Callable, Collection
 
 logger = setup_logger()
 
@@ -335,7 +335,8 @@ class TF(MultiTBuffer):
     ``publish()`` stores locally and sends out on the stream. Without a stream
     it is a purely local buffer.
 
-    Given *edges*, publishes refuse any other (parent, child) pair, naming *module_name* in the error.
+    Given *edges*, publishes refuse any other (parent, child) pair, and given *frames*, lookups refuse any other
+    frame; both errors name *module_name*.
     """
 
     def __init__(
@@ -344,11 +345,13 @@ class TF(MultiTBuffer):
         buffer_size: float = 10.0,
         *,
         edges: "Collection[tuple[str, str]] | None" = None,
+        frames: "Collection[str] | None" = None,
         module_name: str = "TF",
     ) -> None:
         super().__init__(buffer_size)
         self._stream = stream
         self._edges = None if edges is None else frozenset(edges)
+        self._frames = None if frames is None else frozenset(frames)
         self._module_name = module_name
         self._unsubscribe: Callable[[], None] | None = None
         if stream is not None:
@@ -356,26 +359,44 @@ class TF(MultiTBuffer):
 
     def publish(self, *transforms: Transform) -> None:
         if self._edges is not None:
-            refuse_undeclared_edges(self._edges, self._module_name, transforms)
+            for t in transforms:
+                if (t.frame_id, t.child_frame_id) not in self._edges:
+                    raise ValueError(
+                        f"{self._module_name} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
+                    )
         self.receive_transform(*transforms)
         if self._stream is not None:
             self._stream.publish(TFMessage(*transforms))
+
+    def get(
+        self,
+        parent_frame: str,
+        child_frame: str,
+        time_point: float | None = None,
+        time_tolerance: float | None = None,
+        *,
+        forward_tolerance: float = 0.0,
+        warn: bool = True,
+    ) -> Transform | None:
+        if self._frames is not None:
+            for frame in (parent_frame, child_frame):
+                if frame not in self._frames:
+                    raise ValueError(
+                        f"{self._module_name} looks up undeclared tf frame {frame!r}; add it to tf_frames_local or tf_frames_global"
+                    )
+        return super().get(
+            parent_frame,
+            child_frame,
+            time_point,
+            time_tolerance,
+            forward_tolerance=forward_tolerance,
+            warn=warn,
+        )
 
     def dispose(self) -> None:
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
-
-
-def refuse_undeclared_edges(
-    edges: "Collection[tuple[str, str]]", module_name: str, transforms: "Iterable[Transform]"
-) -> None:
-    """Raise if any transform's (parent, child) is not in *edges*."""
-    for t in transforms:
-        if (t.frame_id, t.child_frame_id) not in edges:
-            raise ValueError(
-                f"{module_name} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
-            )
 
 
 if TYPE_CHECKING:
