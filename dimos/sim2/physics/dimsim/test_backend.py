@@ -21,11 +21,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds
+from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend
-from dimos.sim2.physics.interface import PhysicsBackend
+from dimos.sim2.physics.interface import PhysicsBackend, capture
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import DeviceState, JointTargets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -115,3 +121,50 @@ def test_place_and_configured_gravity() -> None:
         assert body[15] == pytest.approx(-1.62, abs=0.001)
     finally:
         backend.close()
+
+
+@pytest.mark.parametrize("kind", [DimSimBackend, MujocoBackend])
+def test_one_mounted_velocity_command_works_through_both_engines(kind, room: UsdModel) -> None:
+    robot = SimulatedRobot(BOT, UsdModel.from_file(FIXTURES / "planar_bot.usda"), free=False)
+    engine = kind()
+    engine.configure_mounts([robot], {})
+    try:
+        engine.load(room, 2_000_000)
+        reader = DeviceState()
+
+        def sample(i: int):
+            header = SampleHeader(
+                clock_id="test", time_ns=i * 2_000_000, sequence=i, source_id="sim"
+            )
+            packet = capture(engine, header, "fixture")
+            reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
+            return reader.joints(BOT)
+
+        names, before = sample(0)
+        assert names == ["x", "y", "yaw"]
+        target = JointTargets(BOT, tuple(names), velocity=(0.5, 0.0, 0.0))
+        action = ActionCommand.lcm_decode(
+            reader.action(target, valid_for_ns=500_000_000).lcm_encode()
+        )
+        assert action.joint_commands[0].joint_names == [f"{BOT}/{n}" for n in names]
+        engine.apply_action(action.joint_commands, action.cbor_commands)
+        for _ in range(200):
+            engine.step()
+        _, moved = sample(200)
+        assert moved[0, 0] > before[0, 0] + 0.08
+        engine.hold(engine.joint_ids)
+        for _ in range(200):
+            engine.step()
+        _, stopped = sample(400)
+        assert np.max(np.abs(stopped[:, 1])) < 0.03
+    finally:
+        engine.close()
+
+
+def test_planar_mount_rejects_articulated_and_contact_requirements() -> None:
+    model = UsdModel.from_file(FIXTURES / "planar_bot.usda")
+    engine = DimSimBackend()
+    with pytest.raises(ValueError, match="planar"):
+        engine.configure_mounts([SimulatedRobot(BOT, model)], {})
+    with pytest.raises(ValueError, match="contact"):
+        engine.configure_mounts([SimulatedRobot(BOT, model, free=False)], {"*": 10})
