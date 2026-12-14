@@ -234,13 +234,17 @@ directly from Python have no run-registry metadata and are shown as
 
 ### `dimos status`
 
-Show the running dimOS instance.
+Show the running dimOS instance for the active domain, or all running instances.
 
 ```bash
-dimos status
+dimos status [--all]
 ```
 
-Reads the run registry, verifies the PID is alive, and displays the run ID, PID, blueprint name, uptime, and log path. If the stack provides an MCP server, its full endpoint URL is also shown.
+| Option | Description |
+|--------|-------------|
+| `--all`, `-a` | Show all running dimOS instances across all domains |
+
+Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown.
 
 ### `dimos stop`
 

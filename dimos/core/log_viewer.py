@@ -34,8 +34,13 @@ _LEVEL_COLORS = {"err": "\033[31m", "war": "\033[33m", "deb": "\033[2m"}
 _RESET = "\033[0m"
 
 
-def resolve_log_path(run_id: str = "") -> Path | None:
-    """Find the log file: specific run → alive run → most recent."""
+def resolve_log_path(
+    run_id: str = "",
+    *,
+    domain_id: str | None = None,
+    include_legacy: bool = False,
+) -> Path | None:
+    """Find the requested log or the latest eligible log for this domain."""
     # A run leaves the registry when it exits, but its log stays in LOG_DIR.
     if run_id:
         for entry in list_runs(alive_only=False):
@@ -43,12 +48,19 @@ def resolve_log_path(run_id: str = "") -> Path | None:
                 return _log_path_if_exists(entry.log_dir)
         return _log_path_if_exists(LOG_DIR / run_id)
 
-    # Prefer alive run, fall back to most recent stopped run.
-    alive = get_most_recent(alive_only=True)
+    # Prefer alive run in this domain, fall back to most recent stopped run.
+    alive = get_most_recent(alive_only=True, domain_id=domain_id, include_legacy=include_legacy)
     if alive is not None:
         return _log_path_if_exists(alive.log_dir)
+    # Never fall back to unscoped logs when an explicit domain was requested.
+    if domain_id is not None and not include_legacy:
+        return None
+    other_alive_dirs = {Path(run.log_dir).resolve() for run in list_runs(alive_only=True)}
+    candidates = (
+        p for p in LOG_DIR.glob("*/main.jsonl") if p.parent.resolve() not in other_alive_dirs
+    )
     # Timestamped run IDs sort by start time, matching the registry's ordering.
-    return max(LOG_DIR.glob("*/main.jsonl"), key=lambda p: p.parent.name, default=None)
+    return max(candidates, key=lambda p: p.parent.name, default=None)
 
 
 def format_line(raw: str, *, json_output: bool = False) -> str:

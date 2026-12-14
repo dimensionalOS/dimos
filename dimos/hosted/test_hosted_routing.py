@@ -43,14 +43,18 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.hosted.client import root_rpc
 from dimos.hosted.config import HostConfig
 from dimos.hosted.daemon import HostDaemon
 from dimos.hosted.deploy import deployed, wait_for_hosts
 from dimos.hosted.discovery import merge, probe_all, scouted_endpoints
 from dimos.hosted.machine import code_revision
+from dimos.hosted.protocol import run_coordinator_rpc_name
+from dimos.hosted.run_coordinator import HostedRunCoordinator
 from dimos.msgs.std_msgs.String import String
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
+from dimos.utils.testing.domain_process import run_domain_probe
 
 PAYLOAD_BYTES = 32_000
 
@@ -188,7 +192,11 @@ def hosts(tmp_path: Path) -> Iterator[tuple[ZenohRPC, ZenohRPC, ZenohRPC]]:
         pool = ZenohSessionPool()
         stack.callback(pool.close_all)
         root = ZenohRPC(
-            session_pool=pool, mode="client", connect=[base.client_endpoint], multicast=False
+            session_pool=pool,
+            domain="",
+            mode="client",
+            connect=[base.client_endpoint],
+            multicast=False,
         )
         root.start()
         stack.callback(root.stop)
@@ -350,3 +358,68 @@ def test_a_connect_seed_is_linked_when_it_comes_up_and_when_it_comes_back(tmp_pa
         # The seed comes back on the same port and is relinked.
         with two.serve():
             assert hosts_seen_by_one(one_rpc, ("one-id", "two-id"), 30.0)
+
+
+def test_host_control_plane_ignores_process_zenoh_domain(tmp_path: Path) -> None:
+    """HostDaemon, root_rpc, and probe stay on the default dimos/rpc/hosts/* namespace."""
+    run_domain_probe(_check_default_host_namespace, cwd=tmp_path, env={"ZENOH_DOMAIN": "office2"})
+
+
+def _check_default_host_namespace() -> None:
+    port = _free_port()
+    daemon = HostDaemon(
+        HostConfig(name="lab", listen=f"tcp/127.0.0.1:{port}", autodiscovery=False),
+        host_id="lab-id",
+        revision=code_revision(),
+        log_root=Path.cwd() / "lab",
+    )
+    with daemon.serve() as daemon_rpc:
+        assert daemon_rpc.domain == ""
+        with root_rpc([daemon.client_endpoint]) as client_rpc:
+            assert client_rpc.domain == ""
+            descriptors = wait_for_hosts(client_rpc, {"lab"}, timeout=10.0)
+            assert [d.host_id for d in descriptors] == ["lab-id"]
+
+        found = merge(probe_all([daemon.client_endpoint], timeout=2.0))
+        assert [f.descriptor.host_id for f in found] == ["lab-id"]
+
+
+def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
+    hosts: tuple[ZenohRPC, ZenohRPC, ZenohRPC], tmp_path: Path, wait_until: Any
+) -> None:
+    edge_rpc, _base_rpc, root = hosts
+    result = tmp_path / "answer.txt"
+    app = (
+        autoconnect(
+            Adder.blueprint().hosted(host="edge"),
+            Consumer.blueprint(result_path=str(result)).hosted(host="base"),
+        )
+        .solidify()
+        .global_config(n_workers=1)
+    )
+
+    descriptors = wait_for_hosts(root, {"edge", "base"}, timeout=20.0)
+    with deployed(
+        app, root, run_id="scoped-run-1", local_host_id="base-id", descriptors=descriptors
+    ):
+        wait_until(result.exists, timeout=30.0)
+        assert result.read_text() == "42"
+
+        with root.in_domain("scoped-run-1") as run_rpc:
+            names = [run_coordinator_rpc_name(run_rpc.domain, d.host_id) for d in descriptors]
+            modules = HostedRunCoordinator(run_rpc, names).list_modules()
+            assert {module.instance_name for module in modules} >= {"Adder", "Consumer"}
+
+        edge_zid = str(edge_rpc.session.zid())
+        prefix = f"@/{edge_zid}/router/queryable/"
+        queryables = [
+            str(r.ok.key_expr).removeprefix(prefix)
+            for r in edge_rpc.session.get(f"{prefix}**", timeout=2.0)
+            if r.ok is not None
+        ]
+        assert any(
+            q == "dimos-domains/scoped-run-1/rpc/runs/scoped-run-1/hosts/edge-id/modules/adder/add"
+            for q in queryables
+        ), queryables
+        assert not any(q.startswith("dimos/rpc/runs/scoped-run-1/") for q in queryables), queryables
+        assert not any(q.startswith("dimos/rpc/Coordinator/") for q in queryables), queryables

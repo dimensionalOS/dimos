@@ -30,6 +30,7 @@ from dimos.core import log_viewer, run_registry
 from dimos.core.run_registry import RunEntry
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -227,6 +228,23 @@ class TestStopCLI:
 
 class TestRestartCLI:
     """Tests for `dimos restart` command."""
+
+    def test_restart_missing_domain_leaves_sibling_running(
+        self, sleeper: Callable[[], subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proc = sleeper()
+        entry = _entry(
+            "sibling-run", proc.pid, domain_id="sibling", original_argv=["dimos", "run", "test"]
+        )
+        monkeypatch.setattr(os, "execv", lambda *_: pytest.fail("must not relaunch a sibling"))
+
+        result = CliRunner().invoke(main, ["--domain-id", "missing", "restart"])
+
+        assert result.exit_code == 1
+        assert "No running DimOS instance to restart in domain 'missing'" in result.output
+        assert "sibling-run" in result.output
+        assert proc.poll() is None
+        assert entry.registry_path.exists()
 
     @pytest.mark.parametrize("console_script", [True, False], ids=["console-script", "module"])
     def test_restart_runs_the_stored_arguments_on_this_python(

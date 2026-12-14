@@ -24,6 +24,7 @@ import re
 import secrets
 import signal
 import time
+from typing import TYPE_CHECKING
 
 from dimos.constants import RUN_SHUTDOWN_TIMEOUT, STATE_DIR
 from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, without_secret_values
@@ -31,7 +32,11 @@ from dimos.core.coordination.process_lifecycle import (
     is_pid_alive as is_pid_alive,
     kill_run_processes,
 )
+from dimos.core.domain_id import default_domain_id, resolve_workspace_dir
 from dimos.utils.logging_config import setup_logger
+
+if TYPE_CHECKING:
+    from dimos.core.global_config import GlobalConfig
 
 logger = setup_logger()
 
@@ -66,10 +71,20 @@ class RunEntry:
     config_overrides: dict[str, object] = field(default_factory=dict)
     original_argv: list[str] = field(default_factory=list)
     mcp_url: str | None = None
+    domain_id: str | None = None
+    cwd: str | None = None
+    domain_pinned_by_blueprint: bool = False
 
     def __post_init__(self) -> None:
         self.config_overrides = without_secret_values(self.config_overrides)
         self.original_argv = _without_secret_options(self.original_argv)
+        # Older entries recorded the domain only in config_overrides.
+        if self.domain_id is None:
+            for key in ("domain_id", "zenoh_domain"):
+                value = self.config_overrides.get(key)
+                if isinstance(value, str):
+                    self.domain_id = value
+                    break
 
     @property
     def registry_path(self) -> Path:
@@ -117,23 +132,91 @@ def blueprint_from_run_id(run_id: str) -> str | None:
     return m.group(1) if m else None
 
 
-def list_runs(alive_only: bool = True) -> list[RunEntry]:
-    """List all registered runs, optionally filtering to alive processes."""
+def _matches_domain(
+    entry: RunEntry,
+    domain_id: str | None,
+    *,
+    include_legacy: bool = False,
+) -> bool:
+    """Match *entry* to *domain_id*.
+
+    Pre-upgrade entries without a recorded domain ran in the unscoped default
+    namespace (``""``), so they match ``""`` or an implicit default lookup when
+    *include_legacy* is True, never an explicitly named domain.
+    """
+    if domain_id is None:
+        return True
+    if entry.domain_id is None:
+        return include_legacy or domain_id == ""
+    return entry.domain_id == domain_id
+
+
+def _in_workspace(path: str | Path, workspace: Path) -> bool:
+    try:
+        return resolve_workspace_dir(path) == workspace
+    except OSError:
+        return False
+
+
+def narrow_to_workspace(
+    runs: list[RunEntry],
+    *,
+    cwd: str | Path | None = None,
+) -> list[RunEntry]:
+    """When *runs* includes entries from the caller's workspace, return only those."""
+    if len(runs) <= 1:
+        return runs
+    try:
+        current_ws = resolve_workspace_dir(cwd)
+    except OSError:
+        return runs
+    same_ws = [run for run in runs if run.cwd and _in_workspace(run.cwd, current_ws)]
+    return same_ws or runs
+
+
+def select_run(
+    runs: list[RunEntry],
+    *,
+    domain_id: str | None = None,
+    cwd: str | Path | None = None,
+) -> RunEntry | None:
+    """Pick the most recent matching run, breaking filtered same-domain ties by workspace."""
+    if not runs:
+        return None
+    candidates = runs
+    if domain_id is not None:
+        exact = [run for run in runs if run.domain_id == domain_id]
+        if exact:
+            candidates = exact
+        candidates = narrow_to_workspace(candidates, cwd=cwd)
+    return candidates[-1]
+
+
+def list_runs(
+    alive_only: bool = True,
+    *,
+    domain_id: str | None = None,
+    include_legacy: bool = False,
+) -> list[RunEntry]:
+    """List registered runs, optionally filtering to alive processes and/or *domain_id*."""
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     entries: list[RunEntry] = []
     for f in sorted(REGISTRY_DIR.glob("*.json")):
         try:
             entry = RunEntry.load(f)
+        except FileNotFoundError:
+            continue
         except Exception:
             logger.warning("Corrupt registry entry, removing", path=str(f))
-            f.unlink()
+            f.unlink(missing_ok=True)
             continue
 
         if alive_only and not is_pid_alive(entry.pid):
             logger.info("Cleaning stale run entry", run_id=entry.run_id, pid=entry.pid)
             entry.remove()
             continue
-        entries.append(entry)
+        if _matches_domain(entry, domain_id, include_legacy=include_legacy):
+            entries.append(entry)
     return entries
 
 
@@ -165,16 +248,65 @@ def cleanup_stale() -> int:
                     logger.error("Error sweeping stale run", run_id=entry.run_id, exc_info=True)
                 entry.remove()
                 removed += 1
+        except FileNotFoundError:
+            continue
         except Exception:
-            f.unlink()
+            f.unlink(missing_ok=True)
             removed += 1
     return removed
 
 
-def get_most_recent(alive_only: bool = True) -> RunEntry | None:
-    """Return the most recently created run entry, or None."""
-    runs = list_runs(alive_only=alive_only)
-    return runs[-1] if runs else None
+def get_most_recent(
+    alive_only: bool = True,
+    *,
+    domain_id: str | None = None,
+    include_legacy: bool = False,
+) -> RunEntry | None:
+    """Return the most recently created run entry (optionally scoped to *domain_id*).
+
+    When *domain_id* is given, prefers an exact domain match over legacy entries
+    and breaks ties across worktrees sharing a domain (e.g. pinned ``""``) in
+    favor of runs launched from the caller's workspace.
+    """
+    runs = list_runs(alive_only=alive_only, domain_id=domain_id, include_legacy=include_legacy)
+    return select_run(runs, domain_id=domain_id)
+
+
+def workspace_pinned_domain(cwd: str | Path | None = None) -> str | None:
+    """Return ``""`` when a live run from this workspace pinned the unscoped namespace.
+
+    Blueprints for fixed-key onboard bridges and cross-machine pairs pin
+    ``domain_id=""`` in their blueprint config. Returning ``""`` lets unflagged
+    tools in the same checkout/worktree auto-bind to that run without affecting
+    explicit domains or other directories.
+    """
+    if not REGISTRY_DIR.is_dir():
+        return None
+    try:
+        current_ws = resolve_workspace_dir(cwd)
+    except OSError:
+        return None
+    default_dom = default_domain_id(current_ws)
+    runs = list_runs(alive_only=True)
+    if any(run.domain_id == default_dom for run in runs):
+        return None
+    for run in reversed(runs):
+        if not run.domain_pinned_by_blueprint or run.domain_id != "" or not run.cwd:
+            continue
+        if _in_workspace(run.cwd, current_ws):
+            return ""
+    return None
+
+
+def adopt_workspace_pinned_domain(g: GlobalConfig) -> None:
+    """Bind an implicitly-defaulted GlobalConfig to this workspace's pinned-``""`` run."""
+    if "domain_id" in g.model_fields_set:
+        return
+    pinned = workspace_pinned_domain()
+    effective = pinned if pinned is not None else default_domain_id()
+    if g.domain_id != effective:
+        g.domain_id = effective
+        g.model_fields_set.discard("domain_id")
 
 
 def stop_entry(entry: RunEntry, force: bool = False) -> tuple[str, bool]:

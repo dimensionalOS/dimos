@@ -128,7 +128,7 @@ def test_make_pubsub_transport_plcm_uses_pLCMTransport() -> None:
 
 def test_make_pubsub_transport_zenoh_matches_default_image_channel() -> None:
     t = make_pubsub_transport("zenoh:dimos/color_image", msg_type=Image)
-    default = make_transport("color_image", Image, g=GlobalConfig(transport="zenoh"))
+    default = make_transport("color_image", Image, g=GlobalConfig(transport="zenoh", domain_id=""))
 
     assert isinstance(t, ZenohTransport)
     assert t.channel == default.channel == "dimos/color_image/sensor_msgs.Image"
@@ -199,7 +199,9 @@ def test_zenoh_uri_receives_image_from_standard_publisher(uri, msg_type, session
         arrived.set()
 
     with ExitStack() as cleanup:
-        publisher = make_transport("registry_image", msg_type, g=GlobalConfig(transport="zenoh"))
+        publisher = make_transport(
+            "registry_image", msg_type, g=GlobalConfig(transport="zenoh", domain_id="")
+        )
         cleanup.callback(publisher.stop)
         subscriber, unsub = subscribe_pubsub_uri(uri, on_image, msg_type=msg_type)
         cleanup.callback(subscriber.stop)

@@ -17,7 +17,9 @@ from pathlib import Path
 from pydantic import ValidationError
 import pytest
 
+from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import GlobalConfig
+from dimos.utils.testing.domain_process import run_domain_probe
 
 
 @pytest.mark.parametrize("robot_ips", [None, "", "   ", " , , "])
@@ -72,3 +74,22 @@ def test_dotenv_is_ignored_under_pytest(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.delenv("ROBOT_IP", raising=False)
 
     assert GlobalConfig().robot_ip is None
+
+
+def _domain_aliases() -> list[str]:
+    settings = GlobalConfig()
+    return [settings.domain_id, settings.zenoh_domain]
+
+
+def test_global_config_env_aliases_and_precedence(tmp_path: Path) -> None:
+    for env, expected in [
+        ({}, default_domain_id(tmp_path)),
+        ({"DIMOS_DOMAIN_ID": ""}, ""),
+        ({"ZENOH_DOMAIN": "legacy-dom"}, "legacy-dom"),
+        ({"ZENOH_DOMAIN": "legacy-dom", "DIMOS_DOMAIN_ID": "primary-dom"}, "primary-dom"),
+    ]:
+        assert run_domain_probe(_domain_aliases, cwd=tmp_path, env=env) == [expected, expected]
+    assert GlobalConfig(domain_id="5").domain_id == "5"
+    for invalid in (5, "bad/slash"):
+        with pytest.raises(ValidationError):
+            GlobalConfig.model_validate({"domain_id": invalid})

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 import uuid
 
 import requests
@@ -44,6 +45,15 @@ if TYPE_CHECKING:
     from dimos.core.run_registry import RunEntry
 
 logger = setup_logger()
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _same_endpoint(url_a: str, url_b: str) -> bool:
+    a, b = urlsplit(url_a), urlsplit(url_b)
+    return a.port == b.port and (
+        a.hostname == b.hostname or {a.hostname, b.hostname} <= _LOOPBACK_HOSTS
+    )
 
 
 class McpError(Exception):
@@ -151,17 +161,64 @@ class McpAdapter:
 
     @classmethod
     def from_run_entry(
-        cls, entry: RunEntry | None = None, timeout: int | None = None
+        cls,
+        entry: RunEntry | None = None,
+        timeout: int | None = None,
+        *,
+        domain_id: str | None = None,
     ) -> McpAdapter:
-        """Create an adapter from a RunEntry, or discover the newest run serving MCP.
+        """Create an adapter from a RunEntry, or discover the newest run serving MCP
+        for the active domain (or *domain_id*).
 
         Falls back to the default URL if no entry is found.
         """
         if entry is None:
-            from dimos.core.run_registry import list_runs
+            from dimos.core.global_config import global_config
+            from dimos.core.run_registry import (
+                adopt_workspace_pinned_domain,
+                list_runs,
+                narrow_to_workspace,
+                select_run,
+            )
 
-            # list_runs() is oldest first.
-            entry = next((run for run in reversed(list_runs(alive_only=True)) if run.mcp_url), None)
+            if domain_id is None:
+                adopt_workspace_pinned_domain(global_config)
+            include_legacy = domain_id is None and "domain_id" not in global_config.model_fields_set
+            target_domain = global_config.domain_id if domain_id is None else domain_id
+            # Narrow to this workspace BEFORE filtering by mcp_url so a checkout whose
+            # run has no MCP never falls over onto a sibling checkout sharing domain "".
+            domain_runs = narrow_to_workspace(
+                list_runs(
+                    alive_only=True,
+                    domain_id=target_domain,
+                    include_legacy=include_legacy,
+                )
+            )
+            runs = [run for run in domain_runs if run.mcp_url]
+            entry = select_run(runs, domain_id=target_domain)
+
+            if entry is None:
+                domain_run_ids = {run.run_id for run in domain_runs}
+                other_runs = [
+                    run for run in list_runs(alive_only=True) if run.run_id not in domain_run_ids
+                ]
+                if not domain_runs and other_runs:
+                    other_desc = ", ".join(
+                        f"{run.blueprint} (domain {run.domain_id!r})" for run in other_runs
+                    )
+                    raise McpError(
+                        f"No running DimOS instance found in domain {target_domain!r}. "
+                        f"Running in other domains (pass --domain-id <domain> to target): "
+                        f"{other_desc}."
+                    )
+                if domain_runs and any(
+                    run.mcp_url and _same_endpoint(run.mcp_url, DEFAULT_MCP_URL)
+                    for run in other_runs
+                ):
+                    raise McpError(
+                        f"{domain_runs[-1].blueprint} is running in domain {target_domain!r}, "
+                        "but no MCP endpoint is recorded."
+                    )
 
         if entry is not None and entry.mcp_url:
             return cls(url=entry.mcp_url, timeout=timeout)

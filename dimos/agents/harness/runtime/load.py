@@ -27,8 +27,16 @@ from dimos.agents.harness.runtime.harness_runtime import HarnessRuntime
 from dimos.agents.mcp.constants import mcp_url
 from dimos.agents.mcp.mcp_server import McpServer, McpServerConfig
 from dimos.agents.mcp.spec import McpServerSpec
+from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.global_config import global_config
+from dimos.core.run_registry import (
+    adopt_workspace_pinned_domain,
+    list_runs,
+    narrow_to_workspace,
+    select_run,
+)
 from dimos.porcelain.dimos import Dimos
 from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
 
@@ -64,7 +72,48 @@ def mcp_server_url() -> str:
     """The URL that clients on this host dial for the McpServer of mcp_server_blueprint()."""
     (atom,) = mcp_server_blueprint().active_blueprints
     config = McpServerConfig(**atom.kwargs)
-    return mcp_url(config.host, config.port)
+    default_url = mcp_url(config.host, config.port)
+    if "host" not in atom.kwargs and "port" not in atom.kwargs:
+        adopt_workspace_pinned_domain(global_config)
+        target_domain = global_config.domain_id
+        scoped_runs = narrow_to_workspace(
+            list_runs(
+                alive_only=True,
+                domain_id=target_domain,
+                include_legacy="domain_id" not in global_config.model_fields_set,
+            )
+        )
+        runs = [run for run in scoped_runs if run.mcp_url]
+        entry = select_run(runs, domain_id=target_domain)
+        if entry is not None and entry.mcp_url:
+            return entry.mcp_url
+        scoped_ids = {run.run_id for run in scoped_runs}
+        other_runs = [run for run in list_runs(alive_only=True) if run.run_id not in scoped_ids]
+        for other in other_runs:
+            if other.mcp_url and _reaches(default_url, other.mcp_url):
+                raise BlueprintConfigError(
+                    f"Default MCP endpoint {default_url} is held by another DimOS run "
+                    f"({other.blueprint}, domain {other.domain_id!r}). "
+                    "Run `dimos agent load` first or set MCPSERVER__PORT."
+                )
+    return default_url
+
+
+def _record_run_mcp_url(url: str) -> None:
+    """Persist a dynamically loaded McpServer's URL onto the active run's registry entry."""
+    adopt_workspace_pinned_domain(global_config)
+    target_domain = global_config.domain_id
+    scoped_runs = narrow_to_workspace(
+        list_runs(
+            alive_only=True,
+            domain_id=target_domain,
+            include_legacy="domain_id" not in global_config.model_fields_set,
+        )
+    )
+    entry = select_run(scoped_runs, domain_id=target_domain)
+    if entry is not None and entry.mcp_url != url:
+        entry.mcp_url = url
+        entry.save()
 
 
 def _reaches(dialed: str, served: str) -> bool:
@@ -127,6 +176,8 @@ def load() -> LoadResult:
                 if cls.__name__ in {info.class_name for info in app.list_modules()}:
                     app.unload(cls)
                 raise
+            if cls is McpServer:
+                _record_run_mcp_url(str(app.find_module_by_spec(McpServerSpec).mcp_url()))
             loaded.append(cls.__name__)
         return LoadResult(loaded, already)
     finally:

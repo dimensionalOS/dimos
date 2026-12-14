@@ -14,9 +14,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from dimos.core.global_config import GlobalConfig
+from dimos.core.coordination.module_coordinator import _coerce_transport_to_backend
+from dimos.core.domain_id import dds_domain_id, lcm_url_for_domain
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.transport import (
     LCMTransport,
     ZenohTransport,
@@ -35,14 +39,17 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.String import String
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, QOS_NEVER_DROP
 from dimos.protocol.rpc.pubsubrpc import LCMRPC
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
+from dimos.protocol.service.ddsservice import DDSConfig
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.utils.testing.domain_process import run_domain_probe
 
-LCM = GlobalConfig(transport="lcm")
-ZENOH = GlobalConfig(transport="zenoh")
+LCM = GlobalConfig(transport="lcm", domain_id="")
+ZENOH = GlobalConfig(transport="zenoh", domain_id="")
 
 
 def test_transport_topic_lcm() -> None:
@@ -155,3 +162,59 @@ def test_apply_transport_arg_bad_value_exits(argv: list[str]) -> None:
         apply_transport_arg(argv, g=g)
     assert exc.value.code == 2
     assert g.transport == "lcm"  # config left untouched
+
+
+def _transport_defaults() -> list[str | int]:
+    return [LCMConfig().url, DDSConfig().domain_id, DDSConfig(domain_id=7).domain_id]
+
+
+def test_lcm_and_dds_configs_follow_global_domain_id(tmp_path: Path) -> None:
+    for domain in ("robot-alpha", ""):
+        assert run_domain_probe(
+            _transport_defaults, cwd=tmp_path, env={"DIMOS_DOMAIN_ID": domain}
+        ) == [lcm_url_for_domain(domain), dds_domain_id(domain), 7]
+    override = "udpm://239.255.76.68:7999?ttl=1"
+    assert run_domain_probe(
+        _transport_defaults,
+        cwd=tmp_path,
+        env={"DIMOS_DOMAIN_ID": "robot-alpha", "LCM_DEFAULT_URL": override},
+    ) == [override, dds_domain_id("robot-alpha"), 7]
+
+
+def test_transport_factory_and_coercion_respect_lcm_domain_id(tmp_path: Path) -> None:
+    run_domain_probe(
+        _check_lcm_transports,
+        cwd=tmp_path,
+        env={"DIMOS_DOMAIN_ID": "alpha", "DIMOS_TRANSPORT": "lcm"},
+    )
+
+
+def _check_lcm_transports() -> None:
+    g_beta = GlobalConfig(transport="lcm", domain_id="beta")
+    t_alpha = make_transport("/ch", String)
+    t_beta = make_transport("/ch", String, g=g_beta)
+    try:
+        assert isinstance(t_alpha, LCMTransport)
+        assert isinstance(t_beta, LCMTransport)
+        assert t_alpha.lcm.config.url == lcm_url_for_domain("alpha")
+        assert t_beta.lcm.config.url == lcm_url_for_domain("beta")
+        assert session_config(g_beta) == LCMConfig(url=lcm_url_for_domain("beta"))
+
+        global_config.update(domain_id="gamma")
+        rescoped = _coerce_transport_to_backend(t_alpha)
+        try:
+            assert isinstance(rescoped, LCMTransport)
+            assert rescoped.lcm.config.url == lcm_url_for_domain("gamma")
+        finally:
+            rescoped.stop()
+
+        pinned: LCMTransport[String] = LCMTransport(
+            "/ch", String, url="udpm://239.255.76.68:7798?ttl=2"
+        )
+        try:
+            assert _coerce_transport_to_backend(pinned) is pinned
+        finally:
+            pinned.stop()
+    finally:
+        t_alpha.stop()
+        t_beta.stop()

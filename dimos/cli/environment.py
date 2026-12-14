@@ -20,6 +20,7 @@ import os
 from dotenv import load_dotenv
 
 from dimos import DIMOS_PROJECT_ROOT, IS_CHECKOUT
+from dimos.core.domain_id import workspace_dotenv_paths
 
 # A daemon can re-exec the CLI. Carry the names across exec without copying values.
 DOTENV_KEYS_ENV = "_DIMOS_DOTENV_KEYS"
@@ -34,8 +35,10 @@ def load_cli_dotenv() -> None:
     loaded = dotenv_keys()
     if IS_CHECKOUT:
         load_dotenv(DIMOS_PROJECT_ROOT / ".env")
-    # A relative path: Path.cwd() raises when the working directory has been deleted.
-    load_dotenv(".env")
+    # Load current directory's .env before enclosing checkout/worktree root .env
+    # (load_dotenv keeps the first value set, so more specific directories win).
+    for dotenv_path in reversed(workspace_dotenv_paths()):
+        load_dotenv(dotenv_path)
     loaded.update(os.environ.keys() - inherited)
     if loaded:
         os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
