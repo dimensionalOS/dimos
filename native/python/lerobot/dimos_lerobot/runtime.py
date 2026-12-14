@@ -203,7 +203,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
 
     @rpc
     def set_task(self, task: str) -> RolloutStatus:
-        """Replace the language instruction for the next rollout; refused while one runs."""
+        """Set the instruction for the next rollout."""
         with self._lock:
             if self._active:
                 self._last_error = "cannot change the task while a policy rollout is active"

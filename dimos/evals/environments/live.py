@@ -108,7 +108,6 @@ class LiveEnvironment(Environment):
         super().__init__(**kwargs)
         self._recording: Store | None = None
         self._raw_endpoint = RAW_ENDPOINT  # an attached dimos runs its bridge on the default
-        # Settings for the agent's modules, taken in preflight and applied at launch.
         self._module_env: dict[str, str] = {}
 
     def _launch_modules(self, modules: Sequence[str], requires_mcp: bool) -> tuple[str, ...]:

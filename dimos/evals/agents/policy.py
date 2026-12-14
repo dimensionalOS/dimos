@@ -15,14 +15,7 @@
 """A trained LeRobot policy as an eval subject.
 
 dimos evals run dimos.evals.suites.xarm_policy --tags mujoco --agent dimos.evals.agents.policy \
-    --set policy_path=outputs/pick/checkpoints/last/pretrained_model \
-    --set 'joint_names=["arm/joint1", ..., "arm/drive_joint"]'
-
-The environment launches ``LeRobotPolicyModule`` next to its robot, with the checkpoint from
-this config. The subject takes the place of the operator who presses "start": it gives the
-policy the case's instruction as its task, runs one rollout, and stops it. The case's own
-grader scores what the robot did. There is no model call and no tool; the trajectory records
-the rollout's status over time.
+    --set policy_path=<checkpoint> --set 'joint_names=["arm/joint1", ..., "arm/drive_joint"]'
 """
 
 from __future__ import annotations
@@ -56,25 +49,15 @@ if TYPE_CHECKING:
     from dimos.porcelain.dimos import Dimos
 
 Polled = tuple[float, RolloutStatus]
-"""A rollout status and the wall-clock time (epoch seconds) it was read."""
 
 POLICY_MODULE = "le-robot-policy-module"
-
 LAUNCH_TASK = "set by the eval for each case"
-"""The module needs a task to start; ``set_task`` replaces it before every rollout."""
-
 STATUS_FILE = "rollout_status.jsonl"
-"""Every polled status of the case's rollout, one JSON object per line, in the case dir."""
 
 
 class PolicySubjectConfig(SubjectConfig):
-    """One checkpoint and how to run it for every case of a suite."""
-
     modules: tuple[str, ...] = (POLICY_MODULE,)
-    # Instance name of the policy module in the running dimos, used to find and configure it.
     instance_name: str = "LeRobotPolicyModule"
-
-    # Passed to LeRobotPolicyModuleConfig. The task comes from each case, not from here.
     policy_path: str = Field(min_length=1)
     joint_names: tuple[str, ...] = Field(min_length=1)
     fps: float = Field(default=30.0, gt=0)
@@ -82,17 +65,12 @@ class PolicySubjectConfig(SubjectConfig):
     robot_type: str = ""
     image_width: int = Field(default=640, gt=0)
     image_height: int = Field(default=480, gt=0)
-
-    # How long one rollout runs; None runs until the case deadline.
     rollout_s: float | None = Field(default=None, gt=0)
-    # Loading a checkpoint can download weights; preflight retries until this runs out.
     ready_timeout_s: float = Field(default=300.0, gt=0)
     poll_s: float = Field(default=0.5, gt=0)
 
 
 class PolicySubject(EvalSubject):
-    """Run one LeRobot policy rollout per case, on the environment's robot."""
-
     config: PolicySubjectConfig
 
     def preflight(self, environment: Environment) -> None:
@@ -105,7 +83,6 @@ class PolicySubject(EvalSubject):
             )
 
     def module_env(self) -> Mapping[str, str]:
-        """``LEROBOTPOLICYMODULE__*`` settings for the launched module, from this config."""
         prefix = f"{config_key(self.config.instance_name).upper()}__"
         settings = {
             "POLICY_PATH": self.config.policy_path,
@@ -123,7 +100,6 @@ class PolicySubject(EvalSubject):
     def run(
         self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
     ) -> Trajectory:
-        """Roll the policy out once with ``inputs`` as its task, then stop it."""
         deadline = time.monotonic() + timeout_s
         statuses: list[Polled] = []
         app: Dimos | None = None
@@ -139,13 +115,13 @@ class PolicySubject(EvalSubject):
             return self._trajectory(inputs, statuses, "error", error=f"{type(exc).__name__}: {exc}")
         finally:
             if app is not None:
-                app.stop()  # closes this client only; the launched dimos keeps running
+                app.stop()
             run_dir.mkdir(parents=True, exist_ok=True)
             (run_dir / STATUS_FILE).write_text(
                 "".join(json.dumps({"time": t, **s}) + "\n" for t, s in statuses)
             )
 
-        # stop_rollout may clear an error the rollout ended with, so look at every status.
+        # stop_rollout clears last_error, so check every status.
         errors = [s["last_error"] for _, s in statuses if s["last_error"]]
         if errors:
             return self._trajectory(inputs, statuses, "error", error=errors[-1])
@@ -153,7 +129,6 @@ class PolicySubject(EvalSubject):
         return self._trajectory(inputs, statuses, ended_by)
 
     def _connect(self, deadline: float) -> tuple[Dimos, RolloutControlSpec]:
-        """A client of the running dimos and the policy module's rollout controls in it."""
         from dimos.porcelain.dimos import Dimos
 
         last_error: Exception | None = None
@@ -175,7 +150,6 @@ class PolicySubject(EvalSubject):
         )
 
     def _prepare(self, policy: RolloutControlSpec, task: str, deadline: float) -> RolloutStatus:
-        """Set the task and repeat preflight until the policy and its observations are ready."""
         status = policy.set_task(task)
         if status["last_error"]:
             return status
@@ -189,9 +163,6 @@ class PolicySubject(EvalSubject):
             time.sleep(self.config.poll_s)
 
     def _roll_out(self, policy: RolloutControlSpec, deadline: float) -> list[Polled]:
-        """Start, poll the status every ``poll_s`` until the end, and always stop.
-
-        Keeps a status only when it differs from the one before."""
         end = deadline
         if self.config.rollout_s is not None:
             end = min(deadline, time.monotonic() + self.config.rollout_s)
@@ -222,18 +193,12 @@ class PolicySubject(EvalSubject):
         *,
         error: str = "",
     ) -> Trajectory:
-        """The rollout as an ATIF trajectory: the task, then one step per status change."""
         now = _iso(time.time())
         steps = [Step(step_id=1, timestamp=now, source="user", message=inputs)]
-        for t, status in statuses:
-            steps.append(
-                Step(
-                    step_id=len(steps) + 1,
-                    timestamp=_iso(t),
-                    source="system",
-                    message=json.dumps(status),
-                )
-            )
+        steps += [
+            Step(step_id=i, timestamp=_iso(t), source="system", message=json.dumps(s))
+            for i, (t, s) in enumerate(statuses, start=2)
+        ]
         chunks = max((s["chunks_accepted"] for _, s in statuses), default=0)
         summary = f"rollout ended ({ended_by}) after {chunks} action chunks"
         steps.append(

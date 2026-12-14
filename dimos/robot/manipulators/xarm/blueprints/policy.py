@@ -12,13 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""xArm7 stacks for a trained policy, in MuJoCo and on the real arm.
-
-A policy drives arm and gripper through the coordinator's joint_trajectory task
-(``arm/joint1`` .. ``arm/joint7`` and ``arm/drive_joint``, 0 open to 0.85 rad closed)
-and sees one 640x480 ``color_image``: the MuJoCo wrist camera, or the RealSense on the
-real wrist. Nothing else drives the arm. The eval adds the policy module.
-"""
+"""xArm7 stacks for a trained policy, in MuJoCo and on the real arm."""
 
 from __future__ import annotations
 
@@ -27,7 +21,6 @@ from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
 from dimos.robot.manipulators.xarm.blueprints.basic import xarm_coordinator
 from dimos.robot.manipulators.xarm.config import XARM7_SIM_PATH, make_xarm7_sim_module_kwargs
 
-# The MuJoCo camera's size, so a policy sees the same picture size in sim and on hardware.
 POLICY_IMAGE_WIDTH = 640
 POLICY_IMAGE_HEIGHT = 480
 
