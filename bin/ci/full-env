@@ -37,6 +37,19 @@ export UV_NO_SYNC=1
 # Dataset prefetch uses .venv/bin/python, so wait until dependency sync.
 bin/fetch-test-data
 
+# Rust and Nix for the native builds, when this host lacks them: rustup in its
+# default home, and Nix as ci.yml installs it (multi-user, dimos's Cachix cache).
+if [[ ! -x $HOME/.cargo/bin/cargo ]] && ! command -v cargo >/dev/null; then
+  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+fi
+if [[ ! -x /nix/var/nix/profiles/default/bin/nix ]] && ! command -v nix >/dev/null; then
+  INPUT_EXTRA_NIX_CONFIG='http-connections = 50
+extra-substituters = https://dimensionalos.cachix.org
+extra-trusted-public-keys = dimensionalos.cachix.org-1:20ynj6TjpoD3qTxkdNoeHtgs2G2pNvgAq1EQYLTHJXI=' \
+  INPUT_SET_AS_TRUSTED_USER=true GITHUB_PATH=${GITHUB_PATH:-/dev/null} GITHUB_ENV=${GITHUB_ENV:-/dev/null} \
+  RUNNER_TEMP=${RUNNER_TEMP:-/tmp} bash docker/ros/install-nix.sh
+fi
+
 # Where rustup and a multi-user Nix install put their commands, for the PyO3
 # extensions and the Nix modules.
 for dir in "$HOME/.cargo/bin" /nix/var/nix/profiles/default/bin; do
