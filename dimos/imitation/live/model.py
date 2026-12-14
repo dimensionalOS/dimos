@@ -60,10 +60,10 @@ PrecisionMode = Literal["auto", "bf16", "fp16", "fp32"]
 
 def vp_betas(steps: int = DIFFUSION_STEPS) -> NDArray[np.float32]:
     """Variance-preserving continuous-time beta schedule."""
-    t = np.arange(1, steps + 1, dtype=np.float64)
-    return (1.0 - np.exp(-0.1 / steps - 0.5 * (10.0 - 0.1) * (2.0 * t - 1.0) / (steps**2))).astype(
-        np.float32
-    )
+    step_idx = np.arange(1, steps + 1, dtype=np.float64)
+    return (
+        1.0 - np.exp(-0.1 / steps - 0.5 * (10.0 - 0.1) * (2.0 * step_idx - 1.0) / (steps**2))
+    ).astype(np.float32)
 
 
 BETAS = vp_betas()
@@ -159,11 +159,11 @@ class ResNetBlock(_TorchModule):
             else None
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y = self.conv1(fn.relu(self.gn1(x)))
-        y = self.conv2(fn.relu(self.gn2(y)))
-        residual = self.skip(x) if self.skip is not None else x
-        return cast("torch.Tensor", residual + y)
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        out = self.conv1(fn.relu(self.gn1(features)))
+        out = self.conv2(fn.relu(self.gn2(out)))
+        residual = self.skip(features) if self.skip is not None else features
+        return cast("torch.Tensor", residual + out)
 
 
 class VisionEncoder(_TorchModule):
@@ -209,11 +209,11 @@ class VisionEncoder(_TorchModule):
         self.head_ln = nn.LayerNorm(latent)
 
     def forward(self, x_nchw_01: torch.Tensor) -> torch.Tensor:
-        x = (x_nchw_01 - self.img_mean) / self.img_std
-        x = self.pool(self.stem(x))
-        x = self.blocks(x)
-        x = fn.relu(self.out_gn(x)).flatten(1)
-        return torch.tanh(self.head_ln(self.head(x)))
+        feat = (x_nchw_01 - self.img_mean) / self.img_std
+        feat = self.pool(self.stem(feat))
+        feat = self.blocks(feat)
+        feat = fn.relu(self.out_gn(feat)).flatten(1)
+        return torch.tanh(self.head_ln(self.head(feat)))
 
 
 class DenoiserBlock(_TorchModule):
@@ -225,12 +225,14 @@ class DenoiserBlock(_TorchModule):
         self.fc1 = nn.Linear(hidden, hidden * 4)
         self.fc2 = nn.Linear(hidden * 4, hidden)
 
-    def forward(self, h: torch.Tensor) -> torch.Tensor:
-        return cast("torch.Tensor", h + self.fc2(fn.silu(self.fc1(self.ln(h)))))
+    def forward(self, hidden_state: torch.Tensor) -> torch.Tensor:
+        return cast(
+            "torch.Tensor", hidden_state + self.fc2(fn.silu(self.fc1(self.ln(hidden_state))))
+        )
 
 
 class Denoiser(_TorchModule):
-    """Noise predictor ``eps(obs, noisy_chunk, t)`` with learnable Fourier time features."""
+    """Noise predictor ``eps(obs, noisy_chunk, step)`` with learnable Fourier time features."""
 
     def __init__(self, obs_dim: int, out_dim: int, hidden: int = 512, blocks: int = 3) -> None:
         super().__init__()
@@ -241,22 +243,24 @@ class Denoiser(_TorchModule):
         self.blocks = nn.Sequential(*[DenoiserBlock(hidden) for _ in range(blocks)])
         self.out_proj = _xavier_linear(hidden, out_dim)
 
-    def forward(self, obs: torch.Tensor, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
-        freq = (2.0 * math.pi) * (t @ self.fourier.T)
+    def forward(
+        self, obs: torch.Tensor, noisy_chunk: torch.Tensor, timestep: torch.Tensor
+    ) -> torch.Tensor:
+        freq = (2.0 * math.pi) * (timestep @ self.fourier.T)
         cond = self.cond2(
             fn.silu(self.cond1(torch.cat([torch.cos(freq), torch.sin(freq)], dim=-1)))
         )
-        h = self.in_proj(torch.cat([x, obs, cond], dim=-1))
-        h = self.blocks(h)
-        return cast("torch.Tensor", self.out_proj(fn.silu(h)))
+        hidden_state = self.in_proj(torch.cat([noisy_chunk, obs, cond], dim=-1))
+        hidden_state = self.blocks(hidden_state)
+        return cast("torch.Tensor", self.out_proj(fn.silu(hidden_state)))
 
 
-def random_shift_nchw(x: torch.Tensor, pad: int = 4) -> torch.Tensor:
+def random_shift_nchw(images: torch.Tensor, pad: int = 4) -> torch.Tensor:
     """DrQ augmentation: edge-pad ``(B, C, H, W)`` and crop at a random per-sample offset."""
     if pad <= 0:
-        return x
-    batch_size, _, height, width = x.shape
-    padded = fn.pad(x, (pad, pad, pad, pad), mode="replicate")
+        return images
+    batch_size, _, height, width = images.shape
+    padded = fn.pad(images, (pad, pad, pad, pad), mode="replicate")
     dev = padded.device
     oy = torch.randint(0, 2 * pad + 1, (batch_size, 1, 1), device=dev)
     ox = torch.randint(0, 2 * pad + 1, (batch_size, 1, 1), device=dev)
@@ -289,30 +293,44 @@ class ColorJitter(_TorchModule):
         b_s, c_s, s_s, h_s = self.strength
         batch_size, height, width, channels = x_nhwc_01.shape
         n_cams = channels // 3
-        x = x_nhwc_01.view(batch_size, height, width, n_cams, 3)
-        dev, dt = x.device, x.dtype
+        pixels = x_nhwc_01.view(batch_size, height, width, n_cams, 3)
+        dev, dt = pixels.device, pixels.dtype
 
         def _uniform(amp: float) -> torch.Tensor:
             return torch.empty((batch_size, 1, 1, n_cams, 1), device=dev, dtype=dt).uniform_(
                 1.0 - amp, 1.0 + amp
             )
 
-        x = (x * _uniform(b_s)).clamp_(0.0, 1.0)
-        mean = (x @ self.gray).mean(dim=(1, 2), keepdim=True).unsqueeze(-1)
-        x = ((x - mean) * _uniform(c_s) + mean).clamp_(0.0, 1.0)
-        g = (x @ self.gray).unsqueeze(-1)
-        x = ((x - g) * _uniform(s_s) + g).clamp_(0.0, 1.0)
+        pixels = (pixels * _uniform(b_s)).clamp_(0.0, 1.0)
+        mean = (pixels @ self.gray).mean(dim=(1, 2), keepdim=True).unsqueeze(-1)
+        pixels = ((pixels - mean) * _uniform(c_s) + mean).clamp_(0.0, 1.0)
+        luma = (pixels @ self.gray).unsqueeze(-1)
+        pixels = ((pixels - luma) * _uniform(s_s) + luma).clamp_(0.0, 1.0)
 
         theta = torch.empty((batch_size, 1, 1, n_cams), device=dev, dtype=dt).uniform_(
             -2.0 * math.pi * h_s, 2.0 * math.pi * h_s
         )
         ct, st = torch.cos(theta), torch.sin(theta)
-        y = x @ self.yiq_t
-        y_rot = torch.stack(
-            [y[..., 0], y[..., 1] * ct - y[..., 2] * st, y[..., 1] * st + y[..., 2] * ct], dim=-1
+        yiq = pixels @ self.yiq_t
+        yiq_rot = torch.stack(
+            [yiq[..., 0], yiq[..., 1] * ct - yiq[..., 2] * st, yiq[..., 1] * st + yiq[..., 2] * ct],
+            dim=-1,
         )
-        x = (y_rot @ self.yiq_inv_t).clamp_(0.0, 1.0)
-        return x.view(batch_size, height, width, channels)
+        pixels = (yiq_rot @ self.yiq_inv_t).clamp_(0.0, 1.0)
+        return pixels.view(batch_size, height, width, channels)
+
+
+def _snapshot_cpu(obj: Any) -> Any:
+    """Recursively copy tensors in a state dict to CPU so disk writes never race with training."""
+    if isinstance(obj, torch.Tensor):
+        return obj.detach().to(device="cpu", copy=True)
+    if isinstance(obj, dict):
+        return {key: _snapshot_cpu(val) for key, val in obj.items()}
+    if isinstance(obj, list):
+        return [_snapshot_cpu(item) for item in obj]
+    if isinstance(obj, tuple):
+        return tuple(_snapshot_cpu(item) for item in obj)
+    return obj
 
 
 class LiveDiffusionAlgorithm:
@@ -410,15 +428,15 @@ class LiveDiffusionAlgorithm:
 
     def _warmup(self) -> None:
         height, width, channels = self.image_shape
-        q = np.zeros(self.dim, dtype=np.float32)
+        zeros_qpos = np.zeros(self.dim, dtype=np.float32)
         self.infer(
             {"delay": 0, "smoothing": "poly2"},
             {
                 "images": np.zeros((height, width, channels), dtype=np.uint8),
-                "qpos": q,
-                "anchor": q,
-                "start": q,
-                "velocity": q,
+                "qpos": zeros_qpos,
+                "anchor": zeros_qpos,
+                "start": zeros_qpos,
+                "velocity": zeros_qpos,
             },
         )
         micro = min(self.config.micro, 4) if self.device.type == "cpu" else self.config.micro
@@ -455,8 +473,8 @@ class LiveDiffusionAlgorithm:
             self.jitter(imgs).permute(0, 3, 1, 2), pad=self.config.drq_pad
         )
         with self._amp_ctx():
-            z = self.encoder_fn(imgs_nchw)
-            obs = torch.cat([z, qpos], dim=-1)
+            latent = self.encoder_fn(imgs_nchw)
+            obs = torch.cat([latent, qpos], dim=-1)
             pred = self.denoiser_fn(
                 obs, noisy.reshape(batch_size, self.horizon * self.dim), t_idx.unsqueeze(-1).float()
             ).reshape(batch_size, self.horizon, self.dim)
@@ -530,9 +548,9 @@ class LiveDiffusionAlgorithm:
                 qpos = torch.from_numpy(arrays["qpos"]).to(self.device).float()
                 q_norm = ((qpos - self.q_mean) / self.q_std).unsqueeze(0)
                 with self._amp_ctx():
-                    z = self.encoder_fn(img)
-                    obs = torch.cat([z, q_norm], dim=-1).repeat(k_samples, 1)
-                    x = torch.randn(
+                    latent = self.encoder_fn(img)
+                    obs = torch.cat([latent, q_norm], dim=-1).repeat(k_samples, 1)
+                    sample = torch.randn(
                         (k_samples, self.horizon, self.dim), device=self.device, dtype=torch.float32
                     )
                     for ti in range(DIFFUSION_STEPS - 1, -1, -1):
@@ -541,31 +559,35 @@ class LiveDiffusionAlgorithm:
                         )
                         eps = (
                             self.denoiser_fn(
-                                obs, x.reshape(k_samples, self.horizon * self.dim), t_vec
+                                obs, sample.reshape(k_samples, self.horizon * self.dim), t_vec
                             )
                             .float()
                             .reshape(k_samples, self.horizon, self.dim)
                         )
                         ah_t = self.alpha_hats[ti]
-                        x0 = ((x - torch.sqrt(1.0 - ah_t) * eps) / torch.sqrt(ah_t)).clamp(
+                        x0 = ((sample - torch.sqrt(1.0 - ah_t) * eps) / torch.sqrt(ah_t)).clamp(
                             -X0_CLIP, X0_CLIP
                         )
-                        eps_adj = (x - torch.sqrt(ah_t) * x0) / torch.sqrt(1.0 - ah_t)
+                        eps_adj = (sample - torch.sqrt(ah_t) * x0) / torch.sqrt(1.0 - ah_t)
                         if ti > 0:
                             prev = self.alpha_hats[ti - 1]
                             sigma = torch.sqrt((1.0 - prev) / (1.0 - ah_t)) * torch.sqrt(
                                 1.0 - ah_t / prev
                             )
                             dir_coeff = torch.sqrt((1.0 - prev - sigma**2).clamp_min(0.0))
-                            x = (
+                            sample = (
                                 torch.sqrt(prev) * x0
                                 + dir_coeff * eps_adj
-                                + sigma * torch.randn_like(x)
+                                + sigma * torch.randn_like(sample)
                             )
                         else:
-                            x = x0
+                            sample = x0
                 raw_np = (
-                    (x * self.act_std + self.act_mean).detach().cpu().numpy().astype(np.float64)
+                    (sample * self.act_std + self.act_mean)
+                    .detach()
+                    .cpu()
+                    .numpy()
+                    .astype(np.float64)
                 )
                 self.encoder.train()
                 self.denoiser.train()
@@ -625,25 +647,27 @@ class LiveDiffusionAlgorithm:
         }
 
     def step(self, batch: dict[str, NDArray[Any]]) -> float:
-        micro = min(self.config.micro, self.config.batch)
-        n_shards = max(1, self.config.batch // micro)
+        total_samples = len(next(iter(batch.values())))
+        micro = min(self.config.micro, total_samples)
         with self.gpu_lock:
             self.opt_enc.zero_grad(set_to_none=True)
             self.opt_den.zero_grad(set_to_none=True)
 
-        total_loss = 0.0
-        for i in range(n_shards):
+        weighted_loss = 0.0
+        for offset in range(0, total_samples, micro):
             self.gate.wait()
-            shard = {k: v[i * micro : (i + 1) * micro] for k, v in batch.items()}
+            shard_end = min(offset + micro, total_samples)
+            shard = {key: arr[offset:shard_end] for key, arr in batch.items()}
+            weight = float(shard_end - offset) / float(total_samples)
             t0 = time.perf_counter()
             with self.gpu_lock:
                 self.encoder.train()
                 self.denoiser.train()
                 loss = self._micro_loss(shard)
-                self.scaler.scale(loss / float(n_shards)).backward()  # type: ignore[no-untyped-call]
+                self.scaler.scale(loss * weight).backward()  # type: ignore[no-untyped-call]
                 if self.device.type == "cuda":
                     torch.cuda.synchronize()
-                total_loss += float(loss.detach().item())
+                weighted_loss += float(loss.detach().item()) * weight
             self.gate.timed(time.perf_counter() - t0)
 
         self.gate.wait()
@@ -654,19 +678,23 @@ class LiveDiffusionAlgorithm:
             if self.device.type == "cuda":
                 torch.cuda.synchronize()
             self.updates += 1
-        return total_loss / float(n_shards)
+        return weighted_loss
 
     def save_checkpoint(self, run_dir: Path) -> Path:
         """Atomically save encoder, denoiser, optimizers, and update counter to ``checkpoint.pt``."""
         with self._save_lock:
             with self.gpu_lock:
-                payload = {
-                    "encoder": self.encoder.state_dict(),
-                    "denoiser": self.denoiser.state_dict(),
-                    "opt_enc": self.opt_enc.state_dict(),
-                    "opt_den": self.opt_den.state_dict(),
-                    "updates": self.updates,
-                }
+                if self.device.type == "cuda":
+                    torch.cuda.synchronize()
+                payload = _snapshot_cpu(
+                    {
+                        "encoder": self.encoder.state_dict(),
+                        "denoiser": self.denoiser.state_dict(),
+                        "opt_enc": self.opt_enc.state_dict(),
+                        "opt_den": self.opt_den.state_dict(),
+                        "updates": self.updates,
+                    }
+                )
             ckpt_path = run_dir / "checkpoint.pt"
             tmp = run_dir / "checkpoint.pt.tmp"
             torch.save(payload, tmp)

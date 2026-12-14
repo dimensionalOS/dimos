@@ -32,9 +32,9 @@ SMOOTHING_POWERS: dict[SmoothingKind, tuple[int, ...]] = {
 
 
 def polynomial_projector(horizon: int, powers: Sequence[int]) -> NDArray[np.float64]:
-    """Least-squares projection matrix onto the polynomial basis ``{n**p}``."""
-    n = np.arange(1, horizon + 1, dtype=np.float64)[:, None]
-    basis = np.hstack([n**p for p in powers])
+    """Least-squares projection matrix onto the polynomial basis ``{step**power}``."""
+    steps = np.arange(1, horizon + 1, dtype=np.float64)[:, None]
+    basis = np.hstack([steps**power for power in powers])
     return basis @ np.linalg.pinv(basis)
 
 
@@ -46,8 +46,8 @@ def smooth_chunks(
     rate: float,
 ) -> NDArray[np.float64]:
     """Project ``(K, E, D)`` candidate chunks onto a smooth polynomial anchored at ``anchor``."""
-    n = np.arange(1, chunks.shape[1] + 1, dtype=np.float64)[:, None]
-    start = anchor + (n * velocity / rate if kind == "c1" else 0.0)
+    steps = np.arange(1, chunks.shape[1] + 1, dtype=np.float64)[:, None]
+    start = anchor + (steps * velocity / rate if kind == "c1" else 0.0)
     proj = polynomial_projector(chunks.shape[1], SMOOTHING_POWERS[kind])
     return np.asarray(start + np.einsum("ij,kjd->kid", proj, chunks - start), dtype=np.float64)
 
@@ -76,11 +76,11 @@ def constrain_chunk(
     lo, hi = bounds[:, 0], bounds[:, 1]
     out = np.empty_like(chunk, dtype=np.float64)
     prev = np.asarray(start, dtype=np.float64)
-    for i in range(len(chunk)):
-        nxt = np.clip(chunk[i], lo, hi)
+    for tick in range(len(chunk)):
+        nxt = np.clip(chunk[tick], lo, hi)
         nxt = np.clip(nxt, prev - max_step, prev + max_step)
         nxt = np.clip(nxt, lo, hi)
-        out[i] = nxt
+        out[tick] = nxt
         prev = nxt
     return out
 
@@ -93,9 +93,9 @@ def acceleration_ratio(
     accel_limits: NDArray[np.float64],
 ) -> float:
     """Maximum ratio of chunk discrete second-difference acceleration to ``accel_limits``."""
-    v = np.diff(np.vstack([start[None, :], chunk]), axis=0) * rate
-    a = np.diff(np.vstack([velocity[None, :], v]), axis=0) * rate
-    return float(np.max(np.abs(a) / np.maximum(accel_limits, 1e-6)))
+    vel = np.diff(np.vstack([start[None, :], chunk]), axis=0) * rate
+    accel = np.diff(np.vstack([velocity[None, :], vel]), axis=0) * rate
+    return float(np.max(np.abs(accel) / np.maximum(accel_limits, 1e-6)))
 
 
 def pick_candidate(

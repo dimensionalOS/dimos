@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.contract.keys import Interface
@@ -50,7 +50,9 @@ PIPER_LIVE_ACCEL_LIMITS: list[float] = [300.0, 300.0, 300.0, 300.0, 300.0, 300.0
 
 def _piper_live_bounds() -> list[tuple[float, float]]:
     model = piper_model(gripper=True, robot="arm")
-    by_name = {j.name: model_limit(j, Interface.POSITION) for j in movable_joints(model)}
+    by_name = {
+        joint.name: model_limit(joint, Interface.POSITION) for joint in movable_joints(model)
+    }
     out: list[tuple[float, float]] = []
     for name in PIPER_JOINTS:
         lim = by_name[name]
@@ -92,16 +94,50 @@ def build_live_imitation_blueprint(
     return bp.remappings(list(extra_remaps)) if extra_remaps else bp
 
 
-def _piper_camera_choice(*, simulated: bool) -> MetaBlueprint:
-    """Camera selection for Piper Live Imitation.
+def _build_actor_camera_choice(
+    *,
+    joint_names: Sequence[str],
+    bounds: Sequence[tuple[float, float]] | None,
+    max_step: Sequence[float] | None,
+    accel_limits: Sequence[float] | None,
+    camera_choices: Mapping[str, tuple[Sequence[str], Blueprint | MetaBlueprint]],
+    default: str,
+) -> MetaBlueprint:
+    """Pair each camera choice with a matching ``LiveImitationModule(cameras=...)``."""
+    choices: dict[str, Blueprint | MetaBlueprint] = {}
+    for choice_name, (cam_names, cam_bp) in camera_choices.items():
+        actor = LiveImitationModule.blueprint(
+            instance_name="LiveImitation",
+            joint_names=list(joint_names),
+            cameras=list(cam_names),
+            bounds=list(bounds) if bounds is not None else None,
+            max_step=list(max_step) if max_step is not None else None,
+            accel_limits=list(accel_limits) if accel_limits is not None else None,
+        )
+        choices[choice_name] = autoconnect(actor, cam_bp)
+    return autoconnect(ChoiceAtom(name="camera", default=default, choices=choices))
+
+
+def _piper_actor_and_cameras(*, simulated: bool) -> MetaBlueprint:
+    """Actor + camera selection for Piper Live Imitation.
 
     In ``--simulation`` the MuJoCo simulator publishes ``color_image`` directly, so we
     remap ``LiveImitationModule.external_image`` to ``color_image``. On real hardware,
-    select ``--choice camera=dual`` (RealSense external + Orbbec wrist), ``realsense``,
-    or ``webcam``.
+    each camera choice configures ``LiveImitationModule.cameras`` to match its streams:
+    ``dual-v4l2`` / ``dual`` (external + wrist) or ``realsense`` / ``webcam`` (external only).
     """
     if simulated:
-        return autoconnect().remappings([(LiveImitationModule, "external_image", "color_image")])
+        return build_live_imitation_blueprint(
+            autoconnect(),
+            joint_names=PIPER_JOINTS,
+            cameras=["external"],
+            camera_modules=autoconnect().remappings(
+                [(LiveImitationModule, "external_image", "color_image")]
+            ),
+            bounds=PIPER_LIVE_BOUNDS,
+            max_step=PIPER_LIVE_MAX_STEP,
+            accel_limits=PIPER_LIVE_ACCEL_LIMITS,
+        )
 
     realsense_ext = RealSenseCamera.blueprint(
         instance_name="ExternalCamera",
@@ -137,17 +173,18 @@ def _piper_camera_choice(*, simulated: bool) -> MetaBlueprint:
         hardware=WebcamConfig(camera_index=0, width=640, height=480, fps=30.0),
     ).remappings([(WebcamModule, "color_image", "external_image")])
 
-    return autoconnect(
-        ChoiceAtom(
-            name="camera",
-            default="dual-v4l2",
-            choices={
-                "dual-v4l2": autoconnect(ext_v4l2, wrist_v4l2),
-                "realsense": realsense_ext,
-                "dual": dual,
-                "webcam": webcam,
-            },
-        )
+    return _build_actor_camera_choice(
+        joint_names=PIPER_JOINTS,
+        bounds=PIPER_LIVE_BOUNDS,
+        max_step=PIPER_LIVE_MAX_STEP,
+        accel_limits=PIPER_LIVE_ACCEL_LIMITS,
+        default="dual-v4l2",
+        camera_choices={
+            "dual-v4l2": (("external", "wrist"), autoconnect(ext_v4l2, wrist_v4l2)),
+            "realsense": (("external",), realsense_ext),
+            "dual": (("external", "wrist"), dual),
+            "webcam": (("external",), webcam),
+        },
     )
 
 
@@ -163,15 +200,8 @@ _piper_control = autoconnect(
 ).remappings(piper_remaps(PiperCoordinator))
 
 live_imitation_piper = autoconnect(
-    build_live_imitation_blueprint(
-        _piper_control,
-        joint_names=PIPER_JOINTS,
-        cameras=["external"] if SIMULATED else ["external", "wrist"],
-        camera_modules=_piper_camera_choice(simulated=SIMULATED),
-        bounds=PIPER_LIVE_BOUNDS,
-        max_step=PIPER_LIVE_MAX_STEP,
-        accel_limits=PIPER_LIVE_ACCEL_LIMITS,
-    )
+    _piper_control,
+    _piper_actor_and_cameras(simulated=SIMULATED),
 )
 
 A1Z_JOINTS: list[str] = [*numbered_joint_names(A1Z_DOF, prefix="arm/arm_joint"), "arm/gripper"]
@@ -181,7 +211,9 @@ A1Z_LIVE_ACCEL_LIMITS: list[float] = [300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 
 
 def _a1z_live_bounds() -> list[tuple[float, float]]:
     model = a1z_model(gripper=True, robot="arm")
-    by_name = {j.name: model_limit(j, Interface.POSITION) for j in movable_joints(model)}
+    by_name = {
+        joint.name: model_limit(joint, Interface.POSITION) for joint in movable_joints(model)
+    }
     out: list[tuple[float, float]] = []
     for name in A1Z_JOINTS:
         lim = by_name[name]
@@ -204,8 +236,8 @@ def _a1z_arm_choice() -> MetaBlueprint:
     return autoconnect(ChoiceAtom(name="arm", default="real", choices={"real": real, "mock": mock}))
 
 
-def _a1z_camera_choice() -> MetaBlueprint:
-    """Dual V4L2/UVC cameras (e.g. D435i external + D405 wrist), single webcam, or RealSense."""
+def _a1z_actor_and_cameras() -> MetaBlueprint:
+    """Actor + camera choices for A1Z: dual V4L2/UVC, single webcam, or single RealSense."""
     ext_v4l2 = WebcamModule.blueprint(
         instance_name="ExternalCamera",
         hardware=WebcamConfig(camera_index=0, width=640, height=480, fps=30.0),
@@ -224,16 +256,17 @@ def _a1z_camera_choice() -> MetaBlueprint:
         enable_depth=False,
     ).remappings([(RealSenseCamera, "color_image", "external_image")])
 
-    return autoconnect(
-        ChoiceAtom(
-            name="camera",
-            default="dual-v4l2",
-            choices={
-                "dual-v4l2": autoconnect(ext_v4l2, wrist_v4l2),
-                "webcam": ext_v4l2,
-                "realsense": realsense_ext,
-            },
-        )
+    return _build_actor_camera_choice(
+        joint_names=A1Z_JOINTS,
+        bounds=_a1z_live_bounds(),
+        max_step=A1Z_LIVE_MAX_STEP,
+        accel_limits=A1Z_LIVE_ACCEL_LIMITS,
+        default="dual-v4l2",
+        camera_choices={
+            "dual-v4l2": (("external", "wrist"), autoconnect(ext_v4l2, wrist_v4l2)),
+            "webcam": (("external",), ext_v4l2),
+            "realsense": (("external",), realsense_ext),
+        },
     )
 
 
@@ -249,13 +282,6 @@ _a1z_control = autoconnect(
 ).remappings([(A1ZCoordinator, "arm_joint_state", "joint_state")])
 
 live_imitation_a1z = autoconnect(
-    build_live_imitation_blueprint(
-        _a1z_control,
-        joint_names=A1Z_JOINTS,
-        cameras=["external", "wrist"],
-        camera_modules=_a1z_camera_choice(),
-        bounds=_a1z_live_bounds(),
-        max_step=A1Z_LIVE_MAX_STEP,
-        accel_limits=A1Z_LIVE_ACCEL_LIMITS,
-    )
+    _a1z_control,
+    _a1z_actor_and_cameras(),
 )

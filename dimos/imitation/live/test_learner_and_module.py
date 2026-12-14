@@ -14,11 +14,16 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future
+import json
 from pathlib import Path
+import socket
+import struct
 import threading
 import time
 
 import numpy as np
+import pytest
 from typer.testing import CliRunner
 
 from dimos.cli.commands.imitation import imitation_app
@@ -32,6 +37,7 @@ from dimos.imitation.live.blueprints import live_imitation_a1z, live_imitation_p
 from dimos.imitation.live.cli import _dispatch_key
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
 from dimos.imitation.live.module import LiveImitationModule
+from dimos.imitation.live.wire import recv_frame, send_frame
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -63,9 +69,9 @@ class _FakeFloat:
         return bool(enabled)
 
 
-def _feed_obs(module: LiveImitationModule, joint_names: list[str], q: list[float]) -> None:
+def _feed_obs(module: LiveImitationModule, joint_names: list[str], qpos: list[float]) -> None:
     module._on_joint_state(
-        JointState(ts=time.time(), name=joint_names, position=q, velocity=[0.0] * len(q))
+        JointState(ts=time.time(), name=joint_names, position=qpos, velocity=[0.0] * len(qpos))
     )
     frame = np.full((64, 64, 3), 120, dtype=np.uint8)
     module._on_image("external", Image(data=frame, format=ImageFormat.RGB, ts=time.time()))
@@ -80,8 +86,8 @@ def test_end_to_end_collect_autonorm_train_finetune_and_rollout(tmp_path: Path) 
             port=0,
             token="test-tok",
             autonorm=1,
-            batch=4,
-            micro=4,
+            batch=5,
+            micro=3,
             updates=1,
             candidates=8,
             replay_weight=2,
@@ -89,32 +95,35 @@ def test_end_to_end_collect_autonorm_train_finetune_and_rollout(tmp_path: Path) 
             precision="fp32",
         )
     )
-    port = server.bind()
-    srv_thread = threading.Thread(target=server.serve, daemon=True)
-    srv_thread.start()
-
-    joint_names = ["arm/joint1", "arm/joint2", "arm/gripper"]
-    actor = LiveImitationModule(
-        joint_names=joint_names,
-        learner_address=f"127.0.0.1:{port}",
-        token="test-tok",
-        cameras=["external"],
-        bounds=[[-2.0, 2.0], [-2.0, 2.0], [0.0, 0.1]],
-        max_step=[0.2, 0.2, 0.02],
-        accel_limits=[300.0, 300.0, 40.0],
-        rate=20.0,
-        chunk=5,
-        execute=4,
-        prefetch=1,
-        image_size=32,
-        task_config_path=str(tmp_path / "task.json"),
-    )
-    fake_control = _FakeControl()
-    fake_float = _FakeFloat()
-    actor._control = fake_control
-    actor._gravity_float = fake_float
-
+    srv_thread: threading.Thread | None = None
+    actor: LiveImitationModule | None = None
     try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        joint_names = ["arm/joint1", "arm/joint2", "arm/gripper"]
+        actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            token="test-tok",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0], [0.0, 0.1]],
+            max_step=[0.2, 0.2, 0.02],
+            accel_limits=[300.0, 300.0, 40.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            reset_duration_s=0.05,
+            task_config_path=str(tmp_path / "task.json"),
+        )
+        fake_control = _FakeControl()
+        fake_float = _FakeFloat()
+        actor._control = fake_control
+        actor._gravity_float = fake_float
+
         actor.connect_learner()
         _feed_obs(actor, joint_names, [0.0, 0.0, 0.05])
         actor.save_reset_pose()
@@ -125,11 +134,13 @@ def test_end_to_end_collect_autonorm_train_finetune_and_rollout(tmp_path: Path) 
         assert len(actor.get_setup_preview_jpeg("external", 128)) > 100
         actor.adjust_crop("external", dx=4, dy=4, dsize=-8)
 
-        # 1. Collect one human demo -> triggers autonorm=1 and starts live training.
+        # 1. Collect one human demo -> triggers autonorm=1 and starts live training (including partial microbatch).
         st = actor.start_episode("human")
         assert st["phase"] == "HUMAN"
-        for i in range(12):
-            _feed_obs(actor, joint_names, [i * 0.03, -i * 0.02, 0.05])
+        with pytest.raises(RuntimeError, match="cannot reset"):
+            actor.go_reset()
+        for step in range(12):
+            _feed_obs(actor, joint_names, [step * 0.03, -step * 0.02, 0.05])
             actor._tick()
             time.sleep(0.055)
         st = actor.mark_success()
@@ -190,12 +201,18 @@ def test_end_to_end_collect_autonorm_train_finetune_and_rollout(tmp_path: Path) 
         assert _dispatch_key(actor, "x", "1", actor.get_status())
         assert actor.get_status()["learner_episodes"] == 2
         assert not (run_dir / "episodes" / "000002.hdf5").exists()
-        assert actor.go_reset()["phase"] == "READY"
+
+        # Reset stays MOVING until reset_duration_s elapses, then returns to READY.
+        assert actor.go_reset()["phase"] == "MOVING"
+        time.sleep(0.07)
+        assert actor.get_status()["phase"] == "READY"
         assert fake_float.events == [True, False, True, False]
     finally:
-        actor.stop()
+        if actor is not None:
+            actor.stop()
         server.stop()
-        srv_thread.join(timeout=5.0)
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
 
     assert (run_dir / "checkpoint.pt").is_file()
 
@@ -230,13 +247,246 @@ def test_live_imitation_piper_blueprint_solidifies_and_cli_help() -> None:
     module_names = {atom.module.__name__ for atom in bp.active_blueprints}
     assert "LiveImitationModule" in module_names
     assert "PiperCoordinator" in module_names
+    piper_actor_atom = next(
+        atom for atom in bp.active_blueprints if atom.module is LiveImitationModule
+    )
+    assert piper_actor_atom.kwargs["cameras"] == ["external"]
 
     bp_a1z = live_imitation_a1z.solidify(choices={"arm": "mock", "camera": "dual-v4l2"})
     a1z_names = {atom.module.__name__ for atom in bp_a1z.active_blueprints}
     assert "LiveImitationModule" in a1z_names
     assert "A1ZCoordinator" in a1z_names
+    a1z_dual_atom = next(
+        atom for atom in bp_a1z.active_blueprints if atom.module is LiveImitationModule
+    )
+    assert a1z_dual_atom.kwargs["cameras"] == ["external", "wrist"]
+
+    bp_a1z_single = live_imitation_a1z.solidify(choices={"arm": "mock", "camera": "webcam"})
+    a1z_single_atom = next(
+        atom for atom in bp_a1z_single.active_blueprints if atom.module is LiveImitationModule
+    )
+    assert a1z_single_atom.kwargs["cameras"] == ["external"]
 
     result = CliRunner().invoke(imitation_app, ["live", "--help"])
     assert result.exit_code == 0, result.output
     for sub in ("learner", "train", "clean", "control"):
         assert sub in result.output
+
+
+def test_wire_rejects_unpermitted_or_oversized_arrays() -> None:
+    left, right = socket.socketpair()
+    try:
+        raw_header = json.dumps(
+            {"op": "hello", "_arrays": {"huge": ["uint8", [1024 * 1024 * 1024]]}}
+        ).encode("utf-8")
+        left.sendall(struct.pack(">I", len(raw_header)) + raw_header)
+        with pytest.raises(ValueError, match="not permitted"):
+            recv_frame(right, allow_arrays=False)
+    finally:
+        left.close()
+        right.close()
+
+    left2, right2 = socket.socketpair()
+    try:
+        raw_header = json.dumps(
+            {"op": "episode", "_arrays": {"huge": ["uint8", [1024 * 1024 * 1024]]}}
+        ).encode("utf-8")
+        left2.sendall(struct.pack(">I", len(raw_header)) + raw_header)
+        with pytest.raises(ValueError, match="exceeds maximum"):
+            recv_frame(right2, max_array_bytes=1024)
+    finally:
+        left2.close()
+        right2.close()
+
+
+def test_learner_checks_joint_order_security_and_idle_peers(tmp_path: Path) -> None:
+    # Plaintext token on non-loopback host is rejected by default.
+    with pytest.raises(ValueError, match="unencrypted non-loopback"):
+        LiveLearnerServer(
+            LearnerConfig(run_dir=tmp_path / "sec", host="0.0.0.0", port=0, token="secret")
+        )
+
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "order",
+            host="127.0.0.1",
+            port=0,
+            token="tok",
+            hello_timeout_s=0.15,
+            max_clients=2,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        # Idle unauthenticated client is disconnected after hello_timeout_s.
+        idle_sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+        try:
+            idle_sock.settimeout(1.0)
+            assert idle_sock.recv(16) == b""
+        finally:
+            idle_sock.close()
+
+        # First actor establishes spec with ordered joint_names.
+        base_hello = {
+            "op": "hello",
+            "token": "tok",
+            "rate": 20.0,
+            "chunk": 5,
+            "execute": 4,
+            "prefetch": 1,
+            "dim": 2,
+            "image_shape": [32, 32, 3],
+            "bounds": [[-1.0, 1.0], [-1.0, 1.0]],
+            "step": [0.1, 0.1],
+            "accel_limits": [100.0, 100.0],
+            "cameras": ["external"],
+            "joint_names": ["arm/joint1", "arm/joint2"],
+        }
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as client_a:
+            send_frame(client_a, base_hello)
+            reply_a, _ = recv_frame(client_a)
+            assert "error" not in reply_a
+
+        # Second actor with swapped joint_names is rejected despite identical bounds/limits.
+        swapped_hello = {**base_hello, "joint_names": ["arm/joint2", "arm/joint1"]}
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as client_b:
+            send_frame(client_b, swapped_hello)
+            reply_b, _ = recv_frame(client_b)
+            assert "error" in reply_b
+    finally:
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+
+
+def test_actor_pending_upload_undo_prefetch_zero_and_fallback_safety(tmp_path: Path) -> None:
+    joint_names = ["arm/joint1", "arm/joint2"]
+    # Remote token over plaintext TCP is rejected by default.
+    remote_actor = LiveImitationModule(
+        joint_names=joint_names,
+        learner_address="192.0.2.10:8299",
+        token="secret",
+        cameras=["external"],
+        task_config_path=str(tmp_path / "remote_task.json"),
+    )
+    try:
+        with pytest.raises(ValueError, match="unencrypted remote"):
+            remote_actor.connect_learner()
+        # Setup float preview explicitly rejects when GravityFloatSpec is unavailable.
+        with pytest.raises(RuntimeError, match="GravityFloatSpec"):
+            remote_actor.set_float_preview(True)
+    finally:
+        remote_actor.stop()
+
+    # Start a live learner to verify pending upload preservation + identity-checked undo.
+    server = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=tmp_path / "undo_run",
+            host="127.0.0.1",
+            port=0,
+            autonorm=5,
+            device="cpu",
+            precision="fp32",
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    actor: LiveImitationModule | None = None
+    try:
+        port = server.bind()
+        srv_thread = threading.Thread(target=server.serve, daemon=True)
+        srv_thread.start()
+
+        actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=0,
+            image_size=32,
+            task_config_path=str(tmp_path / "task.json"),
+        )
+        fake_control = _FakeControl()
+        actor._control = fake_control
+        actor.connect_learner()
+
+        # Upload episode A successfully.
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor, joint_names, [step * 0.05, 0.0])
+            actor._tick()
+            time.sleep(0.055)
+        actor.mark_success()
+        assert actor._upload_future is not None
+        actor._upload_future.result(timeout=15.0)
+        assert actor.get_status()["learner_episodes"] == 1
+        assert actor.get_status()["pending_uploads"] == 0
+
+        # Simulate learner outage during episode B upload -> B stays pending locally.
+        actor._client.close()
+        original_connect = actor._client.connect
+        actor._client.connect = lambda timeout_s=2.0: (_ for _ in ()).throw(OSError("offline"))  # type: ignore[method-assign]
+        _feed_obs(actor, joint_names, [0.1, 0.0])
+        actor.start_episode("human")
+        for step in range(4):
+            _feed_obs(actor, joint_names, [0.1 + step * 0.05, 0.0])
+            actor._tick()
+            time.sleep(0.055)
+        actor.mark_success()
+        assert actor._upload_future is not None
+        actor._upload_future.result(timeout=15.0)
+        assert actor.get_status()["pending_uploads"] == 1
+        spooled_files = list((tmp_path / "pending_uploads").glob("*.hdf5"))
+        assert len(spooled_files) == 1
+
+        # Restore connectivity and undo B -> must remove pending B WITHOUT deleting A on learner!
+        actor._client.connect = original_connect  # type: ignore[method-assign]
+        undo_status = actor.discard_last_saved()
+        assert undo_status["pending_uploads"] == 0
+        assert not spooled_files[0].exists()
+        assert actor.get_status()["learner_episodes"] == 1
+
+        # Verify fallback on failed inflight cancels trajectory, clears _committed, and does NOT move.
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        actor._phase = "POLICY"
+        actor._committed.append(np.array([0.05, 0.0], dtype=np.float32))
+        failed_future: Future[tuple[np.ndarray, dict[str, object]]] = Future()
+        failed_future.set_exception(RuntimeError("boom"))
+        actor._inflight = failed_future
+        sent_before = len(fake_control.trajectories)
+        cancelled_before = fake_control.cancelled
+        actor._tick()
+        assert actor._phase == "HUMAN"
+        assert len(actor._committed) == 0
+        assert len(fake_control.trajectories) == sent_before
+        assert fake_control.cancelled == cancelled_before + 1
+        actor.mark_failure()
+
+        # Verify prefetch=0 requests the next chunk when the last queued command is popped.
+        _feed_obs(actor, joint_names, [0.0, 0.0])
+        actor.start_episode("human")
+        actor._phase = "POLICY"
+        actor._committed.append(np.array([0.05, 0.0], dtype=np.float32))
+        requested_delays: list[int] = []
+        actor._request_chunk = lambda snap, delay: requested_delays.append(delay)  # type: ignore[method-assign]
+        actor._tick()
+        assert requested_delays == [0]
+        actor.mark_failure()
+    finally:
+        if actor is not None:
+            actor.stop()
+        server.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)

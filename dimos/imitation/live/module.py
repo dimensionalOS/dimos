@@ -19,10 +19,14 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+import ipaddress
 import json
 import os
 from pathlib import Path
 import socket
+import ssl
+import tempfile
 import threading
 import time
 from typing import Any, Literal, Protocol, TypedDict
@@ -33,10 +37,11 @@ from pydantic import Field, field_validator
 from reactivex.disposable import Disposable
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionStatus
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In
-from dimos.imitation.live.episode import EpisodeRecorder
+from dimos.imitation.live.episode import EpisodeRecorder, save_bytes_atomic
 from dimos.imitation.live.safety import (
     SmoothingKind,
     acceleration_ratio,
@@ -74,7 +79,9 @@ class LiveImitationStatus(TypedDict):
     observations_ready: bool
     has_replay: bool
     has_reset_pose: bool
+    has_gravity_float: bool
     floating: bool
+    pending_uploads: int
     cameras: list[str]
     smoothing: SmoothingKind
     goal_time: float
@@ -101,7 +108,7 @@ class LiveImitationControlSpec(Spec, Protocol):
     def replay_last(self) -> LiveImitationStatus: ...
     def go_reset(self) -> LiveImitationStatus: ...
     def save_reset_pose(self) -> LiveImitationStatus: ...
-    def set_crop(self, camera: str, x: int, y: int, size: int) -> LiveImitationStatus: ...
+    def set_crop(self, camera: str, crop_x: int, crop_y: int, size: int) -> LiveImitationStatus: ...
     def adjust_crop(
         self, camera: str, dx: int = 0, dy: int = 0, dsize: int = 0
     ) -> LiveImitationStatus: ...
@@ -153,7 +160,11 @@ class LiveImitationConfig(ModuleConfig):
     image_size: int = Field(default=128, ge=32)
     max_observation_age_s: float = Field(default=1.0, gt=0.0)
     task_config_path: str | None = None
+    pending_uploads_dir: str | None = None
     reset_duration_s: float = Field(default=2.0, gt=0.0)
+    tls: bool = False
+    tls_ca: str | None = None
+    allow_insecure_remote: bool = False
 
     @field_validator("joint_names")
     @classmethod
@@ -176,15 +187,54 @@ class LiveImitationConfig(ModuleConfig):
         return names
 
 
+def _is_loopback_host(host: str) -> bool:
+    if host.strip().lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip()).is_loopback
+    except ValueError:
+        return False
+
+
+@dataclass
+class _PendingUpload:
+    episode_number: int
+    rows: int
+    replay_of: int
+    is_full_demo: bool
+    payload: bytes
+    spool_path: Path | None = None
+
+
+@dataclass
+class _SavedEpisodeRecord:
+    episode_number: int
+    is_full_demo: bool
+    remote_file: str | None = None
+    pending: _PendingUpload | None = None
+
+
 class _LearnerClient:
     """Thread-safe TCP client talking to :class:`LiveLearnerServer`."""
 
-    def __init__(self, address: str, token: str, hello: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        address: str,
+        token: str,
+        hello: dict[str, Any],
+        *,
+        tls: bool = False,
+        tls_ca: str | None = None,
+        allow_insecure_remote: bool = False,
+    ) -> None:
         host, port_s = address.rsplit(":", 1)
         self._host = host
         self._port = int(port_s)
         self._token = token
         self._hello = hello
+        self._tls = bool(tls or tls_ca is not None)
+        self._tls_ca = tls_ca
+        self._allow_insecure_remote = bool(allow_insecure_remote)
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()
         self.info: dict[str, Any] = {
@@ -200,15 +250,37 @@ class _LearnerClient:
 
     def connect(self, timeout_s: float = 2.0) -> dict[str, Any]:
         with self._lock:
+            if (
+                self._token
+                and not self._tls
+                and not _is_loopback_host(self._host)
+                and not self._allow_insecure_remote
+            ):
+                raise ValueError(
+                    "Refusing to send LI_TOKEN over unencrypted remote TCP; use an SSH tunnel "
+                    "to 127.0.0.1, enable tls=True, or set allow_insecure_remote=True on a "
+                    "trusted private LAN"
+                )
             self._close_unlocked()
-            sock = socket.create_connection((self._host, self._port), timeout=timeout_s)
+            sock: socket.socket = socket.create_connection(
+                (self._host, self._port), timeout=timeout_s
+            )
             sock.settimeout(5.0)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
-            reply, _ = recv_frame(sock)
-            if "error" in reply:
+            if self._tls:
+                ctx = ssl.create_default_context(
+                    cafile=str(Path(self._tls_ca).expanduser()) if self._tls_ca else None
+                )
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                sock = ctx.wrap_socket(sock, server_hostname=self._host)
+            try:
+                send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
+                reply, _ = recv_frame(sock)
+                if "error" in reply:
+                    raise RuntimeError(str(reply["error"]))
+            except Exception:
                 sock.close()
-                raise RuntimeError(str(reply["error"]))
+                raise
             self._sock = sock
             self.info = reply
             return reply
@@ -252,12 +324,15 @@ class _LearnerClient:
             {"data": np.frombuffer(hdf5_bytes, dtype=np.uint8)},
             timeout_s=60.0,
         )
-        self.info = reply
+        self.info = {key: val for key, val in reply.items() if key != "saved_file"}
         return reply
 
-    def discard_last(self) -> dict[str, Any]:
-        reply, _ = self._call({"op": "discard_last"}, timeout_s=20.0)
-        self.info = {k: v for k, v in reply.items() if k != "discarded"}
+    def discard_last(self, expected_file: str | None = None) -> dict[str, Any]:
+        header: dict[str, Any] = {"op": "discard_last"}
+        if expected_file is not None:
+            header["expected_file"] = expected_file
+        reply, _ = self._call(header, timeout_s=20.0)
+        self.info = {key: val for key, val in reply.items() if key not in ("discarded", "error")}
         return reply
 
     def status(self) -> dict[str, Any]:
@@ -294,7 +369,7 @@ class LiveImitationModule(Module):
         super().__init__(**kwargs)
         dim = len(self.config.joint_names)
         self._dim = dim
-        self._joint_index = {name: i for i, name in enumerate(self.config.joint_names)}
+        self._joint_index = {name: idx for idx, name in enumerate(self.config.joint_names)}
 
         self._obs_lock = threading.Lock()
         self._qpos = np.zeros(dim, dtype=np.float32)
@@ -313,6 +388,8 @@ class LiveImitationModule(Module):
 
         self._state_lock = threading.Lock()
         self._phase: ActorPhase = "READY"
+        self._phase_after_reset: ActorPhase = "READY"
+        self._reset_deadline = 0.0
         self._floating = False
         self._message = "Ready"
         self._episode: EpisodeRecorder | None = None
@@ -321,7 +398,18 @@ class LiveImitationModule(Module):
         self._last_demo_number = -1
         self._current_first_views: dict[str, NDArray[np.uint8]] = {}
         self._last_demo_overlay: dict[str, NDArray[np.uint8]] = {}
-        self._saved_history: list[tuple[int, bool]] = []
+        self._saved_history: list[_SavedEpisodeRecord] = []
+        self._pending_uploads: deque[_PendingUpload] = deque()
+        self._pending_dir_is_temp = False
+        if self.config.pending_uploads_dir:
+            self._pending_dir = Path(self.config.pending_uploads_dir).expanduser().resolve()
+        elif self.config.task_config_path:
+            self._pending_dir = (
+                Path(self.config.task_config_path).expanduser().resolve().parent / "pending_uploads"
+            )
+        else:
+            self._pending_dir = Path(tempfile.mkdtemp(prefix="dimos_live_pending_"))
+            self._pending_dir_is_temp = True
         self._demo_history: list[
             tuple[int, list[NDArray[np.float32]], dict[str, NDArray[np.uint8]]]
         ] = []
@@ -349,6 +437,9 @@ class LiveImitationModule(Module):
             self.config.learner_address,
             self.config.token if self.config.token is not None else os.environ.get("LI_TOKEN", ""),
             self._build_hello(),
+            tls=self.config.tls,
+            tls_ca=self.config.tls_ca,
+            allow_insecure_remote=self.config.allow_insecure_remote,
         )
         self._last_reconnect_try = 0.0
         self._stop_event = threading.Event()
@@ -404,16 +495,16 @@ class LiveImitationModule(Module):
         now = time.monotonic()
         with self._obs_lock:
             updated = False
-            for i, name in enumerate(msg.name):
+            for pos_idx, name in enumerate(msg.name):
                 idx = self._joint_index.get(name)
                 if idx is None:
                     continue
-                if i < len(msg.position):
-                    self._qpos[idx] = float(msg.position[i])
+                if pos_idx < len(msg.position):
+                    self._qpos[idx] = float(msg.position[pos_idx])
                     self._joint_seen[idx] = True
                     updated = True
-                if i < len(msg.velocity):
-                    self._qvel[idx] = float(msg.velocity[i])
+                if pos_idx < len(msg.velocity):
+                    self._qvel[idx] = float(msg.velocity[pos_idx])
             if updated:
                 self._joint_ts = now
 
@@ -481,17 +572,22 @@ class LiveImitationModule(Module):
         self._upload_pool.shutdown(wait=True)
         self._client.close()
         self._pool.shutdown(wait=False)
+        if self._pending_dir_is_temp and self._pending_dir.is_dir():
+            try:
+                self._pending_dir.rmdir()
+            except OSError:
+                pass
         super().stop()
 
     def _sanitize_start_qpos(self, qpos: NDArray[np.float32]) -> list[float]:
         """Convert float32 measured joint state to float64 without float32 boundary overshoot."""
-        out = [round(float(v), 7) for v in qpos]
+        out = [round(float(val), 7) for val in qpos]
         if self.config.bounds is not None and len(self.config.bounds) == self._dim:
-            for i, (lo, hi) in enumerate(self.config.bounds):
-                if lo - 1e-5 <= out[i] < lo:
-                    out[i] = float(lo)
-                elif hi < out[i] <= hi + 1e-5:
-                    out[i] = float(hi)
+            for joint_idx, (lo, hi) in enumerate(self.config.bounds):
+                if lo - 1e-5 <= out[joint_idx] < lo:
+                    out[joint_idx] = float(lo)
+                elif hi < out[joint_idx] <= hi + 1e-5:
+                    out[joint_idx] = float(hi)
         return out
 
     def _clamp_qpos(self, qpos: NDArray[np.float32]) -> list[float]:
@@ -500,7 +596,7 @@ class LiveImitationModule(Module):
             bounds = np.asarray(self.config.bounds, dtype=np.float64)
             margin = np.minimum(0.06, 0.025 * (bounds[:, 1] - bounds[:, 0]))
             arr = np.clip(arr, bounds[:, 0] + margin, bounds[:, 1] - margin)
-        return [float(v) for v in arr]
+        return [float(val) for val in arr]
 
     def _sync_coordinator_hold(self) -> None:
         """Update ControlCoordinator's idle hold target to the arm's current measured pose.
@@ -515,7 +611,13 @@ class LiveImitationModule(Module):
             return
         q_now = self._sanitize_start_qpos(snap["qpos"])
         q_clamped = self._clamp_qpos(snap["qpos"])
-        max_diff = max((abs(a - b) for a, b in zip(q_now, q_clamped, strict=True)), default=0.0)
+        max_diff = max(
+            (
+                abs(raw_val - clamped_val)
+                for raw_val, clamped_val in zip(q_now, q_clamped, strict=True)
+            ),
+            default=0.0,
+        )
         duration = max(0.05, max_diff / 0.8)
         traj = JointTrajectory(
             joint_names=list(self.config.joint_names),
@@ -526,29 +628,49 @@ class LiveImitationModule(Module):
         )
         try:
             self._control.cancel_trajectory()
-            accepted = self._control.execute_trajectory(traj)
-            if not accepted:
-                logger.warning("coordinator hold sync trajectory was rejected")
+            result = self._control.execute_trajectory(traj)
+            if result.status != TrajectoryExecutionStatus.ACCEPTED:
+                logger.warning(
+                    "coordinator hold sync trajectory was rejected",
+                    status=result.status.name,
+                    message=result.message,
+                )
             time.sleep(min(0.35, duration))
         except Exception as exc:
             logger.warning("coordinator hold sync failed", error=str(exc))
 
-    def _set_float(self, enabled: bool) -> None:
+    def _set_float(self, enabled: bool) -> bool:
         """Toggle zero-gravity hand-guiding if the connected arm exposes GravityFloatSpec."""
-        if self._gravity_float is None or self._floating == enabled:
-            return
+        if self._gravity_float is None:
+            if enabled:
+                logger.warning(
+                    "gravity float requested but connected arm does not expose GravityFloatSpec"
+                )
+            self._floating = False
+            return False
+        if self._floating == enabled:
+            return self._floating
         try:
             self._floating = bool(self._gravity_float.set_gravity_float(enabled))
         except Exception as exc:
             logger.warning("gravity float toggle failed", enabled=enabled, error=str(exc))
-            return
+            return self._floating
         if not enabled and not self._floating:
             # Arm is now locked inside model limits; wait briefly for fresh settled
             # joint_state to reach ControlCoordinator, then sync its idle hold target.
             time.sleep(0.06)
             self._sync_coordinator_hold()
+        return self._floating
+
+    def _maybe_finish_reset_unlocked(self) -> None:
+        if self._phase == "MOVING" and self._reset_deadline > 0.0:
+            if time.monotonic() >= self._reset_deadline:
+                self._phase = self._phase_after_reset
+                self._reset_deadline = 0.0
+                self._message = "Reset complete"
 
     def _status_unlocked(self) -> LiveImitationStatus:
+        self._maybe_finish_reset_unlocked()
         info = self._client.info
         learner_status = info.get("status", {})
         loss_val = learner_status.get("loss")
@@ -567,7 +689,9 @@ class LiveImitationModule(Module):
             observations_ready=self._snapshot() is not None,
             has_replay=len(self._last_demo_actions) > 0,
             has_reset_pose=self._reset_pose is not None,
+            has_gravity_float=self._gravity_float is not None,
             floating=self._floating,
+            pending_uploads=len(self._pending_uploads),
             cameras=list(self.config.cameras),
             smoothing=self.config.smoothing,
             goal_time=self.config.goal_time,
@@ -585,6 +709,13 @@ class LiveImitationModule(Module):
         except OSError:
             pass
 
+    def _schedule_pending_flush_unlocked(self) -> None:
+        if not self._pending_uploads:
+            return
+        if self._upload_future is not None and not self._upload_future.done():
+            return
+        self._upload_future = self._upload_pool.submit(self._flush_pending_uploads_bg)
+
     @rpc
     def get_status(self) -> LiveImitationStatus:
         """Return current actor phase, observation readiness, and learner training metrics."""
@@ -595,6 +726,8 @@ class LiveImitationModule(Module):
             except (ConnectionError, OSError):
                 pass
         with self._state_lock:
+            if self._client.connected and self._pending_uploads:
+                self._schedule_pending_flush_unlocked()
             return self._status_unlocked()
 
     @rpc
@@ -603,6 +736,8 @@ class LiveImitationModule(Module):
         self._client.connect(timeout_s=2.0)
         with self._state_lock:
             self._message = f"Connected to learner {self.config.learner_address}"
+            if self._pending_uploads:
+                self._schedule_pending_flush_unlocked()
             return self._status_unlocked()
 
     @rpc
@@ -618,6 +753,7 @@ class LiveImitationModule(Module):
                 if cam in self._images
             }
         with self._state_lock:
+            self._maybe_finish_reset_unlocked()
             if self._phase != "READY":
                 raise RuntimeError(f"cannot start episode while in phase {self._phase}")
             self._episode_counter += 1
@@ -637,12 +773,17 @@ class LiveImitationModule(Module):
                 self._phase = "PRIMING"
                 self._message = "Priming policy chunk..."
             else:
-                self._set_float(True)
+                floating = self._set_float(True)
                 self._phase = "HUMAN"
-                self._message = (
+                base_msg = (
                     "Recording human demo"
                     if mode == "human"
                     else "Learner not ready yet; recording human demo"
+                )
+                self._message = (
+                    base_msg
+                    if floating or self._gravity_float is not None
+                    else f"{base_msg} (gravity float unavailable on this arm)"
                 )
             return self._status_unlocked()
 
@@ -658,9 +799,13 @@ class LiveImitationModule(Module):
                 self._episode.boundary(snap, "takeover")
             self._committed.clear()
             self._inflight = None
-            self._set_float(True)
+            floating = self._set_float(True)
             self._phase = "HUMAN"
-            self._message = "Human takeover active"
+            self._message = (
+                "Human takeover active"
+                if floating or self._gravity_float is not None
+                else "Human takeover active (gravity float unavailable on this arm)"
+            )
             return self._status_unlocked()
 
     @rpc
@@ -703,20 +848,76 @@ class LiveImitationModule(Module):
             self._message = "Episode stopped; mark success or failure"
             return self._status_unlocked()
 
-    def _upload_episode_bg(self, ep_num: int, n_rows: int, payload: bytes, replay_of: int) -> None:
-        try:
-            self._maybe_reconnect_learner(force=True)
-            if self._client.connected:
-                self._client.upload_episode(payload, "success", replay_of=replay_of)
-                msg = f"Uploaded episode #{ep_num} ({n_rows} rows)"
-            else:
-                msg = f"Recorded episode #{ep_num} (learner offline)"
-        except Exception as exc:
-            logger.warning("background episode upload failed", episode=ep_num, error=str(exc))
-            msg = f"Episode #{ep_num} upload failed: {exc}"
-        with self._state_lock:
-            if self._phase == "READY":
-                self._message = msg
+    def _flush_pending_uploads_bg(self) -> None:
+        while True:
+            with self._state_lock:
+                if not self._pending_uploads:
+                    return
+                item = self._pending_uploads[0]
+            try:
+                self._maybe_reconnect_learner(force=True)
+                if not self._client.connected:
+                    with self._state_lock:
+                        if self._phase == "READY":
+                            self._message = (
+                                f"Saved episode #{item.episode_number} locally "
+                                f"({len(self._pending_uploads)} pending upload; learner offline)"
+                            )
+                    return
+                reply = self._client.upload_episode(
+                    item.payload, "success", replay_of=item.replay_of
+                )
+                saved_file = str(reply.get("saved_file", "")) or None
+            except Exception as exc:
+                logger.warning(
+                    "background episode upload failed; keeping pending copy",
+                    episode=item.episode_number,
+                    spool_path=str(item.spool_path) if item.spool_path is not None else None,
+                    error=str(exc),
+                )
+                with self._state_lock:
+                    if self._phase == "READY":
+                        self._message = (
+                            f"Episode #{item.episode_number} upload failed ({exc}); "
+                            f"kept locally ({len(self._pending_uploads)} pending)"
+                        )
+                return
+
+            with self._state_lock:
+                if self._pending_uploads and self._pending_uploads[0] is item:
+                    self._pending_uploads.popleft()
+                for record in reversed(self._saved_history):
+                    if record.pending is item:
+                        record.remote_file = saved_file
+                        record.pending = None
+                        break
+                if item.spool_path is not None:
+                    item.spool_path.unlink(missing_ok=True)
+                if self._phase == "READY":
+                    pending_left = len(self._pending_uploads)
+                    if pending_left:
+                        self._message = (
+                            f"Uploaded episode #{item.episode_number} ({item.rows} rows; "
+                            f"{pending_left} pending)"
+                        )
+                    else:
+                        self._message = (
+                            f"Uploaded episode #{item.episode_number} ({item.rows} rows)"
+                        )
+
+    def _rollback_last_demo_unlocked(self) -> None:
+        if not self._demo_history:
+            return
+        self._demo_history.pop()
+        if self._demo_history:
+            prev_num, prev_acts, prev_ov = self._demo_history[-1]
+            self._last_demo_number = prev_num
+            self._last_demo_actions = list(prev_acts)
+            self._last_demo_overlay = dict(prev_ov)
+        else:
+            self._last_demo_number = -1
+            self._last_demo_actions = []
+            self._last_demo_overlay = {}
 
     @rpc
     def mark_success(self) -> LiveImitationStatus:
@@ -730,17 +931,21 @@ class LiveImitationModule(Module):
             self._set_float(False)
             ep = self._episode
             replay_of = self._replay_of
-            self._episode = None
             self._committed.clear()
             self._inflight = None
             self._late_ticks = 0
             if ep is None or not ep.rows:
+                self._episode = None
                 self._phase = "READY"
                 self._message = "Empty episode discarded"
                 return self._status_unlocked()
+            payload = ep.to_hdf5_bytes("success", replay_of=replay_of)
+            spool_path = self._pending_dir / f"ep_{ep.number:06d}.hdf5"
+            save_bytes_atomic(spool_path, payload)
+            self._episode = None
             is_full_demo = replay_of < 0 and ep.human_fraction() >= 0.99
             if is_full_demo:
-                self._last_demo_actions = [r["action"].copy() for r in ep.rows]
+                self._last_demo_actions = [row["action"].copy() for row in ep.rows]
                 self._last_demo_number = ep.number
                 self._last_demo_overlay = dict(self._current_first_views)
                 self._demo_history.append(
@@ -748,11 +953,24 @@ class LiveImitationModule(Module):
                 )
                 if len(self._demo_history) > 32:
                     self._demo_history.pop(0)
-            self._saved_history.append((ep.number, is_full_demo))
-            payload = ep.to_hdf5_bytes("success", replay_of=replay_of)
-            self._upload_future = self._upload_pool.submit(
-                self._upload_episode_bg, ep.number, len(ep.rows), payload, replay_of
+            pending = _PendingUpload(
+                episode_number=ep.number,
+                rows=len(ep.rows),
+                replay_of=replay_of,
+                is_full_demo=is_full_demo,
+                payload=payload,
+                spool_path=spool_path,
             )
+            self._pending_uploads.append(pending)
+            self._saved_history.append(
+                _SavedEpisodeRecord(
+                    episode_number=ep.number,
+                    is_full_demo=is_full_demo,
+                    remote_file=None,
+                    pending=pending,
+                )
+            )
+            self._schedule_pending_flush_unlocked()
             self._phase = "READY"
             self._message = f"Uploading episode #{ep.number} ({len(ep.rows)} rows)..."
             return self._status_unlocked()
@@ -766,14 +984,16 @@ class LiveImitationModule(Module):
             self._episode = None
             self._committed.clear()
             self._inflight = None
+            self._reset_deadline = 0.0
             self._phase = "READY"
             self._message = "Episode failed and discarded"
             return self._status_unlocked()
 
     @rpc
     def discard_last_saved(self) -> LiveImitationStatus:
-        """Remove the most recently saved episode from the learner and roll back replay state."""
+        """Remove the most recently saved episode from pending storage or learner and roll back."""
         with self._state_lock:
+            self._maybe_finish_reset_unlocked()
             if self._phase != "READY":
                 raise RuntimeError(f"can only discard saved episodes in READY (now {self._phase})")
             fut = self._upload_future
@@ -782,36 +1002,52 @@ class LiveImitationModule(Module):
                 fut.result(timeout=15.0)
             except Exception:
                 pass
-        discarded_file: str | None = None
-        remaining = 0
-        learner_handled = False
-        self._maybe_reconnect_learner(force=True)
-        if self._client.connected:
-            reply = self._client.discard_last()
-            discarded_val = reply.get("discarded")
-            discarded_file = str(discarded_val) if discarded_val is not None else None
-            remaining = int(reply.get("episodes", 0))
-            learner_handled = True
 
         with self._state_lock:
-            popped_local: tuple[int, bool] | None = None
-            if (not learner_handled or discarded_file is not None) and self._saved_history:
-                popped_local = self._saved_history.pop()
-                if popped_local[1] and self._demo_history:
-                    self._demo_history.pop()
-                    if self._demo_history:
-                        prev_num, prev_acts, prev_ov = self._demo_history[-1]
-                        self._last_demo_number = prev_num
-                        self._last_demo_actions = list(prev_acts)
-                        self._last_demo_overlay = dict(prev_ov)
-                    else:
-                        self._last_demo_number = -1
-                        self._last_demo_actions = []
-                        self._last_demo_overlay = {}
+            if self._saved_history:
+                latest = self._saved_history[-1]
+                if latest.remote_file is None:
+                    self._saved_history.pop()
+                    if latest.pending is not None:
+                        try:
+                            self._pending_uploads.remove(latest.pending)
+                        except ValueError:
+                            pass
+                        if latest.pending.spool_path is not None:
+                            latest.pending.spool_path.unlink(missing_ok=True)
+                    if latest.is_full_demo:
+                        self._rollback_last_demo_unlocked()
+                    self._message = f"Discarded pending local episode #{latest.episode_number}"
+                    return self._status_unlocked()
+                expected_file: str | None = latest.remote_file
+            else:
+                expected_file = None
+
+        discarded_file: str | None = None
+        discard_error: str | None = None
+        remaining = 0
+        self._maybe_reconnect_learner(force=True)
+        if not self._client.connected:
+            with self._state_lock:
+                self._message = "Learner offline; cannot discard remote episode"
+                return self._status_unlocked()
+
+        reply = self._client.discard_last(expected_file=expected_file)
+        discarded_val = reply.get("discarded")
+        discarded_file = str(discarded_val) if discarded_val is not None else None
+        if "error" in reply:
+            discard_error = str(reply["error"])
+        remaining = int(reply.get("episodes", 0))
+
+        with self._state_lock:
             if discarded_file is not None:
+                if self._saved_history and self._saved_history[-1].remote_file == discarded_file:
+                    popped = self._saved_history.pop()
+                    if popped.is_full_demo:
+                        self._rollback_last_demo_unlocked()
                 self._message = f"Discarded saved {discarded_file} ({remaining} saved)"
-            elif not learner_handled and popped_local is not None:
-                self._message = f"Discarded local episode #{popped_local[0]}"
+            elif discard_error is not None:
+                self._message = f"Undo refused: {discard_error}"
             else:
                 self._message = "No saved episodes to discard"
             return self._status_unlocked()
@@ -823,6 +1059,7 @@ class LiveImitationModule(Module):
         if snap is None:
             raise RuntimeError("observations not ready for replay")
         with self._state_lock:
+            self._maybe_finish_reset_unlocked()
             if self._phase != "READY":
                 raise RuntimeError(f"cannot start replay in phase {self._phase}")
             if not self._last_demo_actions:
@@ -861,11 +1098,13 @@ class LiveImitationModule(Module):
         if snap is None:
             raise RuntimeError("observations not ready")
         with self._state_lock:
+            self._maybe_finish_reset_unlocked()
+            if self._phase not in ("READY", "STOPPED"):
+                raise RuntimeError(f"cannot reset while in phase {self._phase}")
             if self._reset_pose is None:
                 raise RuntimeError("no reset_pose configured; press 'z' to save reset pose first")
+            prev_phase = self._phase
             self._set_float(False)
-            self._phase = "MOVING"
-            self._message = "Moving to reset pose"
             traj = JointTrajectory(
                 joint_names=list(self.config.joint_names),
                 points=[
@@ -878,19 +1117,27 @@ class LiveImitationModule(Module):
                     ),
                 ],
             )
-            self._control.execute_trajectory(traj)
-            self._phase = "READY"
-            self._message = "Reset trajectory submitted"
+            result = self._control.execute_trajectory(traj)
+            if result.status != TrajectoryExecutionStatus.ACCEPTED:
+                self._phase = prev_phase
+                self._message = f"Reset rejected ({result.status.name})"
+                raise RuntimeError(
+                    f"reset trajectory rejected: {result.status.name} {result.message}".strip()
+                )
+            self._phase_after_reset = prev_phase
+            self._reset_deadline = time.monotonic() + float(self.config.reset_duration_s)
+            self._phase = "MOVING"
+            self._message = "Moving to reset pose"
             return self._status_unlocked()
 
     @rpc
-    def set_crop(self, camera: str, x: int, y: int, size: int) -> LiveImitationStatus:
-        """Set square crop ``(x, y, size)`` for ``camera`` ('external' or 'wrist')."""
+    def set_crop(self, camera: str, crop_x: int, crop_y: int, size: int) -> LiveImitationStatus:
+        """Set square crop ``(crop_x, crop_y, size)`` for ``camera`` ('external' or 'wrist')."""
         if camera not in self.config.cameras:
             raise ValueError(f"camera {camera!r} not in configured cameras {self.config.cameras}")
         with self._state_lock:
-            self._crops[camera] = (int(x), int(y), int(size))
-            self._message = f"Updated crop for {camera}: {(x, y, size)}"
+            self._crops[camera] = (int(crop_x), int(crop_y), int(size))
+            self._message = f"Updated crop for {camera}: {(crop_x, crop_y, size)}"
             return self._status_unlocked()
 
     @rpc
@@ -926,8 +1173,13 @@ class LiveImitationModule(Module):
     def set_float_preview(self, enabled: bool) -> LiveImitationStatus:
         """Toggle 0-grav float during setup (only allowed in READY phase)."""
         with self._state_lock:
+            self._maybe_finish_reset_unlocked()
             if self._phase != "READY":
                 raise RuntimeError(f"cannot toggle setup float in phase {self._phase}")
+            if enabled and self._gravity_float is None:
+                raise RuntimeError(
+                    "zero-gravity hand-guiding is unavailable (connected arm does not expose GravityFloatSpec)"
+                )
             self._set_float(bool(enabled))
             self._message = (
                 "0-grav positioning active" if self._floating else "Arm holding position"
@@ -947,7 +1199,7 @@ class LiveImitationModule(Module):
                 "joint_names": list(self.config.joint_names),
                 "cameras": list(self.config.cameras),
                 "reset_pose": self._reset_pose.tolist() if self._reset_pose is not None else None,
-                "crops": {k: list(v) for k, v in self._crops.items()},
+                "crops": {cam_name: list(bounds) for cam_name, bounds in self._crops.items()},
             }
         target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         return str(target)
@@ -1101,16 +1353,15 @@ class LiveImitationModule(Module):
             return
         self._req_id += 1
         req_id = self._req_id
-        anchor = (
-            self._committed[-1]
-            if self._committed
-            else (self._last_cmd if self._last_cmd is not None else snap["qpos"])
-        )
-        prev = (
-            self._committed[-2]
-            if len(self._committed) >= 2
-            else (self._last_cmd if self._last_cmd is not None else snap["qpos"])
-        )
+        if len(self._committed) >= 2:
+            anchor = self._committed[-1]
+            prev = self._committed[-2]
+        elif len(self._committed) == 1:
+            anchor = self._committed[-1]
+            prev = self._last_cmd if self._last_cmd is not None else snap["qpos"]
+        else:
+            anchor = self._last_cmd if self._last_cmd is not None else snap["qpos"]
+            prev = self._prev_cmd if self._prev_cmd is not None else snap["qpos"]
         velocity = ((anchor - prev) * self.config.rate).astype(np.float32)
         arrays: dict[str, NDArray[Any]] = {
             "images": snap["image"],
@@ -1127,20 +1378,31 @@ class LiveImitationModule(Module):
             self._client.infer, req_id, delay, self.config.smoothing, arrays
         )
 
-    def _poll_inflight(self) -> bool:
+    def _fallback_to_human_unlocked(self, snap: dict[str, Any] | None, reason: str) -> None:
+        self._control.cancel_trajectory()
+        self._committed.clear()
+        self._inflight = None
+        if self._episode is not None and snap is not None:
+            self._episode.boundary(snap, "fallback_human")
+        self._set_float(True)
+        self._phase = "HUMAN"
+        self._message = reason
+
+    def _poll_inflight(self, snap: dict[str, Any] | None = None) -> bool:
         if self._inflight is None or not self._inflight.done():
             return False
         fut = self._inflight
+        expected_id = self._inflight_id
         start = self._inflight_start
         vel = self._inflight_vel
         self._inflight = None
         try:
-            actions, _ = fut.result()
+            actions, reply = fut.result()
         except Exception as exc:
             logger.warning("live policy inference failed; falling back to human", error=str(exc))
-            self._set_float(True)
-            self._phase = "HUMAN"
-            self._message = f"Inference error ({exc}); switched to HUMAN"
+            self._fallback_to_human_unlocked(snap, f"Inference error ({exc}); switched to HUMAN")
+            return False
+        if "id" in reply and int(reply["id"]) != expected_id:
             return False
         self._latencies.append((time.perf_counter() - self._inflight_sent) * 1000.0)
         cand = np.asarray(actions, dtype=np.float64)
@@ -1150,9 +1412,9 @@ class LiveImitationModule(Module):
         accel_limits = np.asarray(spec["accel_limits"], dtype=np.float64)
         if far_outside(cand, bounds).any():
             logger.warning("policy chunk rejected (far outside bounds); falling back to human")
-            self._set_float(True)
-            self._phase = "HUMAN"
-            self._message = "Chunk rejected (out of bounds); switched to HUMAN"
+            self._fallback_to_human_unlocked(
+                snap, "Chunk rejected (out of bounds); switched to HUMAN"
+            )
             return False
         if start is not None and vel is not None:
             constrained = constrain_chunk(cand, start, bounds, step)
@@ -1162,9 +1424,9 @@ class LiveImitationModule(Module):
                     "policy chunk rejected (acceleration limit); falling back to human",
                     ratio=round(ratio, 3),
                 )
-                self._set_float(True)
-                self._phase = "HUMAN"
-                self._message = f"Chunk rejected (accel {ratio:.2f}x); switched to HUMAN"
+                self._fallback_to_human_unlocked(
+                    snap, f"Chunk rejected (accel {ratio:.2f}x); switched to HUMAN"
+                )
                 return False
             cand = constrained
         for row in cand:
@@ -1173,9 +1435,10 @@ class LiveImitationModule(Module):
 
     def _tick(self) -> None:
         snap = self._snapshot()
-        if snap is None:
-            return
         with self._state_lock:
+            self._maybe_finish_reset_unlocked()
+            if snap is None:
+                return
             phase = self._phase
             ep = self._episode
             if phase == "HUMAN" and ep is not None:
@@ -1197,12 +1460,14 @@ class LiveImitationModule(Module):
                 uploading = self._upload_future is not None and not self._upload_future.done()
                 if not uploading and self._inflight is None and not self._committed:
                     self._request_chunk(snap, delay=0)
-                if self._poll_inflight() and self._committed:
+                if self._poll_inflight(snap) and self._phase == "PRIMING" and self._committed:
                     self._late_ticks = 0
                     self._phase = "POLICY"
                     self._message = "Policy active"
             elif phase == "POLICY" and ep is not None:
-                self._poll_inflight()
+                self._poll_inflight(snap)
+                if self._phase != "POLICY":
+                    return
                 ep.finish(snap)
                 if not self._committed:
                     if (
@@ -1215,20 +1480,20 @@ class LiveImitationModule(Module):
                         ep.begin(snap, "policy", command=self._last_cmd, plan=self._inflight_id)
                         self._prev_cmd = self._last_cmd
                         return
-                    self._set_float(True)
-                    self._phase = "HUMAN"
-                    self._message = "Chunk queue drained; switched to HUMAN"
+                    self._fallback_to_human_unlocked(snap, "Chunk queue drained; switched to HUMAN")
                     return
                 self._late_ticks = 0
                 # Prefetch BEFORE popping so delay == len(self._committed) aligns the next chunk
                 # right after the command about to be executed (zero overlap, exact 1x velocity).
-                if len(self._committed) <= self.config.prefetch:
+                if self.config.prefetch > 0 and len(self._committed) <= self.config.prefetch:
                     self._request_chunk(snap, delay=len(self._committed))
                 cmd = self._committed.popleft()
                 self._send_target(snap["qpos"], cmd)
                 ep.begin(snap, "policy", command=cmd, plan=self._inflight_id)
                 self._prev_cmd = self._last_cmd
                 self._last_cmd = cmd.copy()
+                if self.config.prefetch == 0 and not self._committed:
+                    self._request_chunk(snap, delay=0)
 
     def _control_loop(self) -> None:
         period = 1.0 / self.config.rate

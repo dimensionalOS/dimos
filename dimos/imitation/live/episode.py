@@ -83,7 +83,7 @@ class EpisodeRecorder:
     def human_fraction(self) -> float:
         if not self.rows:
             return 0.0
-        return float(np.mean([r["source"] != 0 for r in self.rows]))
+        return float(np.mean([row["source"] != 0 for row in self.rows]))
 
     def to_hdf5_bytes(self, outcome: str, replay_of: int = -1) -> bytes:
         """Serialize the episode into an in-memory HDF5 payload."""
@@ -105,7 +105,7 @@ class EpisodeRecorder:
                 handle.create_dataset(f"rows/{key}", data=arr, **kw)
             handle["final/image"] = np.asarray(self.last["image"], dtype=np.uint8)
             handle["final/qpos"] = np.asarray(self.last["qpos"], dtype=np.float32)
-            handle["events"] = np.asarray([t for t, _ in self.events], dtype=np.float64)
+            handle["events"] = np.asarray([ts for ts, _ in self.events], dtype=np.float64)
             handle.attrs["event_names"] = [name for _, name in self.events]
         return buf.getvalue()
 
@@ -120,10 +120,10 @@ def save_bytes_atomic(path: Path, data: bytes) -> None:
 
 def segment_ends(segment: NDArray[np.int64]) -> NDArray[np.int64]:
     """Compute exclusive end index for each row's contiguous segment."""
-    n = len(segment)
-    end = np.empty(n, dtype=np.int64)
-    for i in range(n - 1, -1, -1):
-        end[i] = i + 1 if i == n - 1 or segment[i] != segment[i + 1] else end[i + 1]
+    count = len(segment)
+    end = np.empty(count, dtype=np.int64)
+    for idx in range(count - 1, -1, -1):
+        end[idx] = idx + 1 if idx == count - 1 or segment[idx] != segment[idx + 1] else end[idx + 1]
     return end
 
 
@@ -132,7 +132,7 @@ def load_episode(path: Path) -> dict[str, Any]:
     import h5py
 
     with h5py.File(path, "r") as handle:
-        ep: dict[str, Any] = {k: handle[f"rows/{k}"][:] for k in handle["rows"]}
+        ep: dict[str, Any] = {key: handle[f"rows/{key}"][:] for key in handle["rows"]}
         ep["final_image"] = handle["final/image"][:]
         ep["final_qpos"] = handle["final/qpos"][:]
         ep["attrs"] = dict(handle.attrs)
@@ -152,10 +152,10 @@ def action_windows(
     return np.asarray(ep["action"][idx], dtype=np.float32), valid.astype(np.float32)
 
 
-def normalize_array(x: NDArray[Any], stats: dict[str, list[float]]) -> NDArray[np.float32]:
+def normalize_array(values: NDArray[Any], stats: dict[str, list[float]]) -> NDArray[np.float32]:
     mean = np.asarray(stats["mean"], dtype=np.float64)
     std = np.asarray(stats["std"], dtype=np.float64)
-    return ((np.asarray(x, dtype=np.float64) - mean) / std).astype(np.float32)
+    return ((np.asarray(values, dtype=np.float64) - mean) / std).astype(np.float32)
 
 
 def bc_rows(ep: dict[str, Any], norm: dict[str, Any], horizon: int) -> dict[str, NDArray[Any]]:
@@ -187,26 +187,26 @@ def policy_rows(
     """
     src = np.asarray(ep["source"], dtype=np.int64)
     seg = np.asarray(ep["segment"], dtype=np.int64)
-    n = len(src)
+    count = len(src)
     policy_idx = SOURCES.index("policy")
     mask_n = max(0, int(pre_takeover_ticks))
 
     eff_end = np.asarray(ep["segment_end"], dtype=np.int64).copy()
     keep_starts: list[NDArray[np.int64]] = []
-    i = 0
-    while i < n:
-        if src[i] != policy_idx:
-            i += 1
+    start_idx = 0
+    while start_idx < count:
+        if src[start_idx] != policy_idx:
+            start_idx += 1
             continue
-        j = i
-        while j < n and src[j] == policy_idx and seg[j] == seg[i]:
-            j += 1
-        followed_by_takeover = j < n
-        end_k = max(i, j - mask_n) if followed_by_takeover else j
-        if end_k > i:
-            eff_end[i:end_k] = np.minimum(eff_end[i:end_k], end_k)
-            keep_starts.append(np.arange(i, end_k, dtype=np.int64))
-        i = j
+        end_idx = start_idx
+        while end_idx < count and src[end_idx] == policy_idx and seg[end_idx] == seg[start_idx]:
+            end_idx += 1
+        followed_by_takeover = end_idx < count
+        cutoff = max(start_idx, end_idx - mask_n) if followed_by_takeover else end_idx
+        if cutoff > start_idx:
+            eff_end[start_idx:cutoff] = np.minimum(eff_end[start_idx:cutoff], cutoff)
+            keep_starts.append(np.arange(start_idx, cutoff, dtype=np.int64))
+        start_idx = end_idx
 
     if not keep_starts:
         return None
@@ -246,8 +246,8 @@ def compute_normalization(
 
     dim = qpos_all.shape[1]
     if bounds is not None and len(bounds) == dim:
-        b = np.asarray(bounds, dtype=np.float64)
-        floor = np.where((b[:, 1] - b[:, 0]) > 0.5, 0.1, 0.005)
+        bounds_arr = np.asarray(bounds, dtype=np.float64)
+        floor = np.where((bounds_arr[:, 1] - bounds_arr[:, 0]) > 0.5, 0.1, 0.005)
     else:
         floor = np.full(dim, 0.1, dtype=np.float64)
 
@@ -273,15 +273,17 @@ class ReplayBuffer:
             return
         if self.data is None:
             cap = max(1024, 2 * count)
-            self.data = {k: np.empty((cap, *v.shape[1:]), dtype=v.dtype) for k, v in rows.items()}
+            self.data = {
+                key: np.empty((cap, *arr.shape[1:]), dtype=arr.dtype) for key, arr in rows.items()
+            }
         cap = len(next(iter(self.data.values())))
         if self.n + count > cap:
             new_cap = max(2 * cap, self.n + count)
             self.data = {
-                k: np.concatenate(
-                    [v[: self.n], np.empty((new_cap - self.n, *v.shape[1:]), dtype=v.dtype)]
+                key: np.concatenate(
+                    [arr[: self.n], np.empty((new_cap - self.n, *arr.shape[1:]), dtype=arr.dtype)]
                 )
-                for k, v in self.data.items()
+                for key, arr in self.data.items()
             }
         for key, value in rows.items():
             self.data[key][self.n : self.n + count] = value
@@ -299,7 +301,7 @@ class ReplayBuffer:
         if self.data is None or self.n == 0:
             raise RuntimeError("cannot sample from an empty ReplayBuffer")
         idx = np.sort(self.rng.integers(0, self.n, size=batch_size))
-        return {k: v[idx] for k, v in self.data.items()}
+        return {key: arr[idx] for key, arr in self.data.items()}
 
 
 @dataclass(frozen=True)
@@ -329,7 +331,7 @@ def _dead_pause_mask(
     and tail (after finishing the motion, before pressing save) of each human segment so slow
     interior fine-alignment motions are preserved intact.
     """
-    n = len(source)
+    count = len(source)
     win = 10 if is_replay else 5
     dim = int(qpos.shape[1])
     base_thr = (
@@ -339,28 +341,36 @@ def _dead_pause_mask(
     )
     thr = base_thr * (0.8 if is_replay else 1.0)
 
-    trim = np.zeros(n, dtype=bool)
-    s0 = 0
-    while s0 < n:
-        s1 = s0 + 1
-        while s1 < n and segment[s1] == segment[s0] and source[s1] == source[s0]:
-            s1 += 1
-        if source[s0] != 0:
-            head = s0
-            while head + 1 < s1 and bool(np.all(np.abs(qpos[head + 1] - qpos[s0]) < thr)):
+    trim = np.zeros(count, dtype=bool)
+    seg_start = 0
+    while seg_start < count:
+        seg_end = seg_start + 1
+        while (
+            seg_end < count
+            and segment[seg_end] == segment[seg_start]
+            and source[seg_end] == source[seg_start]
+        ):
+            seg_end += 1
+        if source[seg_start] != 0:
+            head = seg_start
+            while head + 1 < seg_end and bool(
+                np.all(np.abs(qpos[head + 1] - qpos[seg_start]) < thr)
+            ):
                 head += 1
-            if head == s1 - 1:
-                if s1 - s0 >= win:
-                    trim[s0:s1] = True
+            if head == seg_end - 1:
+                if seg_end - seg_start >= win:
+                    trim[seg_start:seg_end] = True
             else:
-                if head - s0 >= win:
-                    trim[s0:head] = True
-                tail = s1 - 1
-                while tail - 1 > head and bool(np.all(np.abs(qpos[tail - 1] - qpos[s1 - 1]) < thr)):
+                if head - seg_start >= win:
+                    trim[seg_start:head] = True
+                tail = seg_end - 1
+                while tail - 1 > head and bool(
+                    np.all(np.abs(qpos[tail - 1] - qpos[seg_end - 1]) < thr)
+                ):
                     tail -= 1
-                if (s1 - 1) - tail >= win:
-                    trim[tail + 1 : s1] = True
-        s0 = s1
+                if (seg_end - 1) - tail >= win:
+                    trim[tail + 1 : seg_end] = True
+        seg_start = seg_end
     return trim
 
 
@@ -377,7 +387,7 @@ def clean_episode_file(
 
     with h5py.File(src_path, "r") as fin:
         row_keys = list(fin["rows"].keys())
-        rows = {k: fin[f"rows/{k}"][:] for k in row_keys}
+        rows = {key: fin[f"rows/{key}"][:] for key in row_keys}
         attrs = dict(fin.attrs)
         final_img = fin["final/image"][:]
         final_q = fin["final/qpos"][:]
@@ -398,14 +408,14 @@ def clean_episode_file(
     idx = np.flatnonzero(keep)
     new_seg = np.zeros(len(idx), dtype=seg.dtype)
     cur_seg = 0
-    for k in range(1, len(idx)):
+    for pos in range(1, len(idx)):
         if (
-            idx[k] != idx[k - 1] + 1
-            or seg[idx[k]] != seg[idx[k - 1]]
-            or src[idx[k]] != src[idx[k - 1]]
+            idx[pos] != idx[pos - 1] + 1
+            or seg[idx[pos]] != seg[idx[pos - 1]]
+            or src[idx[pos]] != src[idx[pos - 1]]
         ):
             cur_seg += 1
-        new_seg[k] = cur_seg
+        new_seg[pos] = cur_seg
 
     valid_seg = np.ones(len(idx), dtype=bool)
     for seg_id in np.unique(new_seg):
@@ -422,12 +432,12 @@ def clean_episode_file(
 
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     with h5py.File(dst_path, "w") as fout:
-        for k, v in attrs.items():
-            fout.attrs[k] = 0 if k == "decisions" else v
-        for k in row_keys:
-            data = new_seg if k == "segment" else rows[k][idx]
-            kw: dict[str, Any] = {"compression": "lzf"} if k == "image" else {}
-            fout.create_dataset(f"rows/{k}", data=data, **kw)
+        for attr_key, attr_val in attrs.items():
+            fout.attrs[attr_key] = 0 if attr_key == "decisions" else attr_val
+        for row_key in row_keys:
+            data = new_seg if row_key == "segment" else rows[row_key][idx]
+            kw: dict[str, Any] = {"compression": "lzf"} if row_key == "image" else {}
+            fout.create_dataset(f"rows/{row_key}", data=data, **kw)
         fout["final/image"] = final_img
         fout["final/qpos"] = final_q
         fout["events"] = events
@@ -436,18 +446,34 @@ def clean_episode_file(
 
 def clean_run(src_dir: Path, dst_dir: Path, *, autonorm: int = 10) -> CleanSummary:
     """Clean a Live Imitation run directory into ``dst_dir`` without mutating ``src_dir``."""
-    if dst_dir.resolve() == src_dir.resolve():
-        raise ValueError("dst_dir must be a different directory from src_dir")
-    if dst_dir.exists():
-        shutil.rmtree(dst_dir)
-    (dst_dir / "episodes").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src_dir / "spec.json", dst_dir / "spec.json")
-    spec = json.loads((src_dir / "spec.json").read_text(encoding="utf-8"))
+    src_resolved = src_dir.expanduser().resolve()
+    dst_resolved = dst_dir.expanduser().resolve()
+    if not src_resolved.is_dir():
+        raise FileNotFoundError(f"source run directory does not exist: {src_resolved}")
+    if not (src_resolved / "spec.json").is_file():
+        raise FileNotFoundError(f"missing spec.json in source run directory: {src_resolved}")
+    if not (src_resolved / "episodes.jsonl").is_file():
+        raise FileNotFoundError(f"missing episodes.jsonl in source run directory: {src_resolved}")
+    if (
+        dst_resolved == src_resolved
+        or src_resolved.is_relative_to(dst_resolved)
+        or dst_resolved.is_relative_to(src_resolved)
+    ):
+        raise ValueError(
+            f"dst_dir ({dst_resolved}) must not equal or overlap src_dir ({src_resolved})"
+        )
+    if dst_resolved.exists():
+        raise FileExistsError(
+            f"dst_dir already exists ({dst_resolved}); choose a new destination directory"
+        )
+    (dst_resolved / "episodes").mkdir(parents=True, exist_ok=False)
+    shutil.copy2(src_resolved / "spec.json", dst_resolved / "spec.json")
+    spec = json.loads((src_resolved / "spec.json").read_text(encoding="utf-8"))
     dim_thresh = 0.1 * np.asarray(spec["step"], dtype=np.float64) if "step" in spec else None
 
     ledger = [
         json.loads(line)
-        for line in (src_dir / "episodes.jsonl").read_text().splitlines()
+        for line in (src_resolved / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     new_ledger: list[dict[str, Any]] = []
@@ -463,8 +489,8 @@ def clean_run(src_dir: Path, dst_dir: Path, *, autonorm: int = 10) -> CleanSumma
         is_replay = int(entry.get("replay_of", -1)) >= 0
         out_name = f"{len(new_ledger):06d}.hdf5"
         orig_h, kept_h = clean_episode_file(
-            src_dir / "episodes" / entry["file"],
-            dst_dir / "episodes" / out_name,
+            src_resolved / "episodes" / entry["file"],
+            dst_resolved / "episodes" / out_name,
             is_replay=is_replay,
             dim_thresh=dim_thresh,
         )
@@ -488,21 +514,25 @@ def clean_run(src_dir: Path, dst_dir: Path, *, autonorm: int = 10) -> CleanSumma
             }
         )
 
-    (dst_dir / "episodes.jsonl").write_text(
+    (dst_resolved / "episodes.jsonl").write_text(
         "".join(json.dumps(item) + "\n" for item in new_ledger), encoding="utf-8"
     )
 
     non_replays = [
-        load_episode(dst_dir / "episodes" / e["file"]) for e in new_ledger if e["replay_of"] < 0
+        load_episode(dst_resolved / "episodes" / item["file"])
+        for item in new_ledger
+        if item["replay_of"] < 0
     ]
     norm_eps = (
         non_replays[:autonorm]
         if non_replays
-        else [load_episode(dst_dir / "episodes" / e["file"]) for e in new_ledger[:autonorm]]
+        else [
+            load_episode(dst_resolved / "episodes" / item["file"]) for item in new_ledger[:autonorm]
+        ]
     )
     if norm_eps:
         norm = compute_normalization(norm_eps, bounds=spec.get("bounds"))
-        (dst_dir / "norm.json").write_text(json.dumps(norm, indent=1) + "\n", encoding="utf-8")
+        (dst_resolved / "norm.json").write_text(json.dumps(norm, indent=1) + "\n", encoding="utf-8")
 
     return CleanSummary(
         episodes_in=len(ledger),

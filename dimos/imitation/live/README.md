@@ -45,7 +45,7 @@ local or remote GPU while serving smooth 20 Hz action chunks to any dimOS manipu
 
 ## Quick Start
 
-Install extras and optionally set a shared auth token (`export LI_TOKEN=my-token`):
+Install extras (in a checkout, `uv sync` also installs the default `tests` group which includes PyTorch; for minimal/wheel installs or `--no-default-groups`, also install `torch` via `--extra perception` or `uv pip install torch`) and optionally set a shared auth token (`export LI_TOKEN=my-token`):
 
 ```bash
 uv sync --extra learning --extra control
@@ -60,22 +60,22 @@ dimos imitation live learner --run runs/my_task --port 8299 --autonorm 10 --repl
 **Terminal 2 — Robot Stack (pick one):**
 
 ```bash
-# Galaxea A1Z (D435i external + D405 wrist, 0-grav float built in)
+# Galaxea A1Z (D435i external + D405 wrist; 0-grav float when A1Z exposes GravityFloatSpec)
 dimos run live-imitation-a1z --can-port a1zcan \
   --ExternalCamera.hardware.camera-index /dev/video8 \
   --WristCamera.hardware.camera-index /dev/video14
 
-# AgileX Piper (RealSense external + Orbbec wrist, analytical 0-grav float; add --ExternalCamera.fps 15 on USB 2.0)
+# AgileX Piper (RealSense external + Orbbec wrist; 0-grav float when Piper exposes GravityFloatSpec; add --ExternalCamera.fps 15 on USB 2.0)
 dimos run live-imitation-piper --can-port can0 --choice camera=dual
 
 # MuJoCo simulation (no hardware)
 dimos --simulation run live-imitation-piper
 
-# Dry-run mock arm
-dimos run live-imitation-piper --choice arm=mock --choice camera=webcam --cameras '["external"]'
+# Dry-run mock arm (camera=webcam automatically configures single-camera external input)
+dimos run live-imitation-piper --choice arm=mock --choice camera=webcam
 ```
 
-*(Pass `--LiveImitation.task-config-path runs/my_task/task.json` to persist start pose and camera crops across restarts.)*
+*(Pass `--LiveImitation.task-config-path runs/my_task/task.json` to persist start pose and camera crops across restarts. Arms without `GravityFloatSpec` reject setup float preview explicitly and keep motor hold during human recording for external teleop/mock/sim.)*
 
 **Terminal 3 — 2-Step GUI + Foot Pedal Controls:**
 
@@ -86,7 +86,7 @@ dimos imitation live control --gui
 - **Step 1 (Setup):** `1` toggles 0-grav float to position the arm; `Arrows/WASD` + `+/-` + `c` frame square crops; `Enter` saves and locks (`Tab` returns from `READY`).
 - **Step 2 (Teach & Rollout):** `1` starts an episode and toggles `POLICY <-> HUMAN` takeover live; `3` saves **SUCCESS** (background upload); `2` **DISCARDS** active episode; `x` undoes the last **saved** episode; `g` reset pose; `r` hands-free replay; `o` first-frame ghost overlay; `m` toggle default start mode.
 
-> **Remote GPU Learner:** Run `dimos imitation live learner --run runs/my_task --host 0.0.0.0 --port 8299` on a GPU host (or tunnel `ssh -L 8299:127.0.0.1:8299 <user>@<gpu-host>`) and pass `--LiveImitation.learner-address <host>:8299` on the robot.
+> **Remote GPU Learner:** Keep the learner bound to `127.0.0.1` and forward it over an encrypted SSH tunnel (`ssh -L 8299:127.0.0.1:8299 <user>@<gpu-host>`), or pass `--host 0.0.0.0 --tls-cert cert.pem --tls-key key.pem` on the learner with `--LiveImitation.learner-address <host>:8299 --LiveImitation.tls true --LiveImitation.tls-ca ca.pem` on the robot. Direct unencrypted remote connections with `LI_TOKEN` are rejected by default.
 >
 > **Tip (Ubuntu Wi-Fi latency):** Ubuntu enables Wi-Fi power-save by default (100 ms beacon sleep ticks), adding 50–250 ms of LAN chunk RTT. Use Ethernet or disable power-save on both machines (`sudo iw dev <wifi-iface> set power_save off`, or `wifi.powersave = 2` in `/etc/NetworkManager/conf.d/wifi-powersave-off.conf`).
 

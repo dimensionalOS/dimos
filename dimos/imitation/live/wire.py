@@ -31,20 +31,36 @@ from numpy.typing import NDArray
 
 DEFAULT_LEARNER_PORT = 8299
 MAX_HEADER_BYTES = 16 * 1024 * 1024
+MAX_HELLO_HEADER_BYTES = 64 * 1024
+MAX_ARRAY_BYTES = 256 * 1024 * 1024
+_READ_CHUNK_BYTES = 1024 * 1024
 _LENGTH_STRUCT = struct.Struct(">I")
 
 
 def _recv_exact(sock: socket.socket, count: int) -> bytes:
-    buf = bytearray(count)
-    view = memoryview(buf)
-    received = 0
-    flags = getattr(socket, "MSG_WAITALL", 0)
-    while received < count:
-        n = sock.recv_into(view[received:], count - received, flags)
-        if n == 0:
+    if count == 0:
+        return b""
+    if count <= _READ_CHUNK_BYTES:
+        buf = bytearray(count)
+        view = memoryview(buf)
+        received = 0
+        flags = getattr(socket, "MSG_WAITALL", 0)
+        while received < count:
+            n_read = sock.recv_into(view[received:], count - received, flags)
+            if n_read == 0:
+                raise ConnectionError("peer closed connection")
+            received += n_read
+        return bytes(buf)
+
+    chunks: list[bytes] = []
+    remaining = count
+    while remaining > 0:
+        chunk = sock.recv(min(_READ_CHUNK_BYTES, remaining))
+        if not chunk:
             raise ConnectionError("peer closed connection")
-        received += n
-    return bytes(buf)
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
 
 
 def send_frame(
@@ -54,8 +70,8 @@ def send_frame(
 ) -> None:
     """Send a JSON header and optional contiguous NumPy arrays in one write (avoids SSH stalls)."""
     arrays = arrays or {}
-    contig = {k: np.ascontiguousarray(v) for k, v in arrays.items()}
-    meta = {k: [str(v.dtype), list(v.shape)] for k, v in contig.items()}
+    contig = {key: np.ascontiguousarray(arr) for key, arr in arrays.items()}
+    meta = {key: [str(arr.dtype), list(arr.shape)] for key, arr in contig.items()}
     payload = dict(header)
     if meta:
         payload["_arrays"] = meta
@@ -65,16 +81,55 @@ def send_frame(
     sock.sendall(b"".join(parts))
 
 
-def recv_frame(sock: socket.socket) -> tuple[dict[str, Any], dict[str, NDArray[Any]]]:
+def recv_frame(
+    sock: socket.socket,
+    *,
+    max_header_bytes: int = MAX_HEADER_BYTES,
+    max_array_bytes: int = MAX_ARRAY_BYTES,
+    allow_arrays: bool = True,
+) -> tuple[dict[str, Any], dict[str, NDArray[Any]]]:
     """Receive one framed message, returning ``(header, arrays)``."""
     length = int(_LENGTH_STRUCT.unpack(_recv_exact(sock, _LENGTH_STRUCT.size))[0])
-    if length > MAX_HEADER_BYTES:
-        raise ValueError(f"wire header length {length} exceeds maximum {MAX_HEADER_BYTES}")
-    header: dict[str, Any] = json.loads(_recv_exact(sock, length).decode("utf-8"))
-    arrays: dict[str, NDArray[Any]] = {}
-    for key, (dtype_name, shape) in header.pop("_arrays", {}).items():
+    if length == 0 or length > max_header_bytes:
+        raise ValueError(f"wire header length {length} outside (0, {max_header_bytes}]")
+    header = json.loads(_recv_exact(sock, length).decode("utf-8"))
+    if not isinstance(header, dict):
+        raise ValueError("wire header must be a JSON object")
+    raw_arrays = header.pop("_arrays", {})
+    if raw_arrays and not allow_arrays:
+        raise ValueError("arrays are not permitted in this wire frame")
+    if not isinstance(raw_arrays, dict):
+        raise ValueError("wire _arrays metadata must be a JSON object")
+
+    array_specs: list[tuple[str, np.dtype[Any], tuple[int, ...], int]] = []
+    total_array_bytes = 0
+    for key, spec in raw_arrays.items():
+        if not isinstance(spec, list) or len(spec) != 2:
+            raise ValueError(f"invalid array metadata for {key!r}")
+        dtype_name, raw_shape = spec
+        if not isinstance(raw_shape, list):
+            raise ValueError(f"invalid array shape for {key!r}")
+        shape = tuple(int(dim) for dim in raw_shape)
+        if any(dim < 0 for dim in shape):
+            raise ValueError(f"negative dimension in shape {shape} for {key!r}")
         dtype = np.dtype(dtype_name)
-        nbytes = int(np.prod(shape, dtype=np.int64)) * dtype.itemsize
+        num_elements = 1
+        for dim in shape:
+            num_elements *= dim
+            if num_elements * dtype.itemsize > max_array_bytes:
+                raise ValueError(
+                    f"wire array {key!r} exceeds maximum payload size {max_array_bytes}"
+                )
+        nbytes = num_elements * dtype.itemsize
+        total_array_bytes += nbytes
+        if total_array_bytes > max_array_bytes:
+            raise ValueError(
+                f"total wire array bytes {total_array_bytes} exceeds maximum {max_array_bytes}"
+            )
+        array_specs.append((str(key), dtype, shape, nbytes))
+
+    arrays: dict[str, NDArray[Any]] = {}
+    for key, dtype, shape, nbytes in array_specs:
         raw = _recv_exact(sock, nbytes)
         arrays[key] = np.frombuffer(raw, dtype=dtype).reshape(shape).copy()
     return header, arrays

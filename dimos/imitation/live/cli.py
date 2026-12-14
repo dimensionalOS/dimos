@@ -100,6 +100,17 @@ def learner(
         None, "--device", help="Torch device override (e.g. cuda:0, cpu)"
     ),
     seed: int = typer.Option(0, "--seed", help="Random seed"),
+    tls_cert: Path | None = typer.Option(
+        None, "--tls-cert", help="Optional PEM certificate file to enable TLS on the learner socket"
+    ),
+    tls_key: Path | None = typer.Option(
+        None, "--tls-key", help="Optional PEM private key file matching --tls-cert"
+    ),
+    allow_insecure_remote: bool = typer.Option(
+        False,
+        "--allow-insecure-remote",
+        help="Allow sending LI_TOKEN over unencrypted non-loopback TCP (trusted private LAN only)",
+    ),
 ) -> None:
     """Start the Live Imitation TCP learner server (online training, fine-tuning, or frozen rollout)."""
     cfg = LearnerConfig(
@@ -124,6 +135,9 @@ def learner(
         init_checkpoint=init_checkpoint,
         device=device,
         seed=seed,
+        tls_cert=tls_cert,
+        tls_key=tls_key,
+        allow_insecure_remote=allow_insecure_remote,
     )
     server = LiveLearnerServer(cfg)
     typer.echo(
@@ -327,11 +341,19 @@ def _draw_wizard_header(canvas: object, step: int, width: int) -> None:
 
     labels = ("1. Setup: Start Pose & Cameras", "2. Teach & Rollout")
     seg_w = width // 2
-    for i, label in enumerate(labels, start=1):
-        x0 = (i - 1) * seg_w
-        x1 = width if i == 2 else i * seg_w
-        bg = (45, 95, 110) if i == step else ((32, 62, 38) if i < step else (34, 34, 38))
-        fg = (255, 255, 255) if i == step else ((150, 235, 160) if i < step else (140, 140, 145))
+    for step_idx, label in enumerate(labels, start=1):
+        x0 = (step_idx - 1) * seg_w
+        x1 = width if step_idx == 2 else step_idx * seg_w
+        bg = (
+            (45, 95, 110)
+            if step_idx == step
+            else ((32, 62, 38) if step_idx < step else (34, 34, 38))
+        )
+        fg = (
+            (255, 255, 255)
+            if step_idx == step
+            else ((150, 235, 160) if step_idx < step else (140, 140, 145))
+        )
         cv2.rectangle(canvas, (x0, 0), (x1 - 2, 36), bg, -1)  # type: ignore[call-overload]
         cv2.putText(
             canvas,  # type: ignore[call-overload]
@@ -340,7 +362,7 @@ def _draw_wizard_header(canvas: object, step: int, width: int) -> None:
             cv2.FONT_HERSHEY_SIMPLEX,
             0.58,
             fg,
-            2 if i == step else 1,
+            2 if step_idx == step else 1,
             cv2.LINE_AA,
         )
 
@@ -418,29 +440,35 @@ def _draw_buttons(
     import cv2
 
     hitboxes: list[tuple[int, int, int, int, str]] = []
-    x = 16
-    y = y0
+    cursor_x = 16
+    cursor_y = y0
     btn_h = 34
     for action, label, bg in buttons:
         (tw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1)
         bw = tw + 22
-        if x > 16 and x + bw + 16 > max_width:
-            x = 16
-            y += btn_h + 8
-        cv2.rectangle(canvas, (x, y), (x + bw, y + btn_h), bg, -1)  # type: ignore[call-overload]
-        cv2.rectangle(canvas, (x, y), (x + bw, y + btn_h), (150, 150, 160), 1)  # type: ignore[call-overload]
+        if cursor_x > 16 and cursor_x + bw + 16 > max_width:
+            cursor_x = 16
+            cursor_y += btn_h + 8
+        cv2.rectangle(canvas, (cursor_x, cursor_y), (cursor_x + bw, cursor_y + btn_h), bg, -1)  # type: ignore[call-overload]
+        cv2.rectangle(
+            canvas,  # type: ignore[call-overload]
+            (cursor_x, cursor_y),
+            (cursor_x + bw, cursor_y + btn_h),
+            (150, 150, 160),
+            1,
+        )
         cv2.putText(
             canvas,  # type: ignore[call-overload]
             label,
-            (x + 11, y + 23),
+            (cursor_x + 11, cursor_y + 23),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.50,
             (245, 245, 245),
             1,
             cv2.LINE_AA,
         )
-        hitboxes.append((x, y, x + bw, y + btn_h, action))
-        x += bw + 10
+        hitboxes.append((cursor_x, cursor_y, cursor_x + bw, cursor_y + btn_h, action))
+        cursor_x += bw + 10
     return hitboxes
 
 
