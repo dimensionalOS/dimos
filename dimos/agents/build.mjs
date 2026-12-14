@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { webAliases } from "#dimos/agents/web-aliases.mjs";
@@ -33,6 +33,10 @@ for (const file of outputFiles) {
 }
 await chmod("dist/cli.js.tmp", 0o755);
 await rename("dist/cli.js.tmp", "dist/cli.js");
+// Drop chunks from earlier builds; the new cli.js names only this build's.
+const published = new Set([...outputFiles.map((file) => file.path), resolve("dist/inputs.json")]);
+for (const name of await readdir("dist"))
+  if (!published.has(resolve("dist", name))) await rm(join("dist", name), { force: true });
 
 const read = new Set([
   ...Object.keys(metafile.inputs),

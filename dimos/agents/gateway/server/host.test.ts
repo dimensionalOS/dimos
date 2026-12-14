@@ -285,6 +285,7 @@ test("sdk CLI prints JSON for successful requests and refused arguments", { time
     return json(child.stdout);
   };
   assert.deepEqual(await call({}, "createConversation"), {
+    status: 400,
     refusal: "invalid",
     error: "createConversation: invalid arguments",
   });

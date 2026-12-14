@@ -14,7 +14,7 @@ import { owner, RefusalError, refusalOfFailure } from "#dimos/agents/sdk/failure
 import { unixSocket } from "#dimos/agents/sdk/node.ts";
 import { GatewayContract } from "#dimos/agents/shared/protocol/gateway/contract.ts";
 import { ConversationContract } from "#dimos/agents/shared/protocol/conversation/contract.ts";
-import { done, type Outcome } from "#dimos/agents/shared/protocol/outcome.ts";
+import { done, type Outcome, type Refusal } from "#dimos/agents/shared/protocol/outcome.ts";
 import { epochMs } from "#dimos/agents/shared/protocol/time.ts";
 import { reachable } from "#dimos/agents/shared/socket.ts";
 import { refusalText } from "#dimos/agents/shared/view-models/outcome.ts";
@@ -72,6 +72,25 @@ async function invoke(ctx: Ctx, operation: string, id: string | undefined): Prom
   throw new Error("Unknown DimOS gateway operation");
 }
 
+const httpStatuses: Partial<Record<Refusal["code"], number>> = {
+  invalid: 400,
+  viewing: 403,
+  not_found: 404,
+  running: 409,
+  stale: 409,
+};
+
+type Failure = { status: number; refusal?: Refusal["code"]; error: string };
+
+function refused(refusal: Refusal): Failure {
+  return { status: httpStatuses[refusal.code] ?? 503, refusal: refusal.code, error: refusalText(refusal) };
+}
+
+function failureOf(error: unknown): Failure {
+  if (isChordError(error) && error.reason === "conversation") return { status: 404, error: "Unknown conversation" };
+  return refused(refusalOfFailure(error, epochMs(Date.now())));
+}
+
 /** Read one JSON request from stdin and write the agent gateway's reply to stdout. */
 export const runSdk: Command = async ({ args: [operation, id], paths }) => {
   if (operation === undefined) throw new Error("Usage: dimos agent sdk OPERATION [CONVERSATION_ID]");
@@ -84,17 +103,12 @@ export const runSdk: Command = async ({ args: [operation, id], paths }) => {
     try {
       const request = client.host.root((ctx) => invoke(ctx, operation, id));
       const result = await Promise.race([request, client.ended]);
-      if (result.ok) write({ value: result.value });
-      else write({ refusal: result.refusal.code, error: refusalText(result.refusal) });
+      write(result.ok ? { value: result.value } : refused(result.refusal));
     } finally {
       await client.close();
     }
   } catch (error) {
-    if (isChordError(error) && error.reason === "conversation") write({ status: 404, error: "Unknown conversation" });
-    else {
-      const refusal = refusalOfFailure(error, epochMs(Date.now()));
-      write({ refusal: refusal.code, error: refusalText(refusal) });
-    }
+    write(failureOf(error));
   }
   return 0;
 };
