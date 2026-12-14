@@ -14,7 +14,6 @@ permissions: {}
 
 jobs:
   check:
-    # _review-template.yml's job, then the checks.
     runs-on: [self-hosted, gpu-warm]
     timeout-minutes: 60
     permissions:
