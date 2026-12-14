@@ -93,7 +93,8 @@ jobs:
       - name: Check Linux namespace permissions
         run: bwrap --ro-bind / / --unshare-uts --unshare-net --unshare-pid --proc /proc -- /bin/true
       - name: Install dependencies
-        run: uv sync --group tests-self-hosted --frozen
+        # See the ci.yml self-hosted-tests job.
+        run: uv sync --group tests-self-hosted --frozen --reinstall-package dimos-core
       - name: Build C++ extensions in-place
         run: uv run python setup.py build_ext --inplace
       - name: Build DimSim and install its headless Chromium
@@ -274,9 +275,8 @@ jobs:
           # We persist on disk, cache would clean some of this up.
           enable-cache: false
       - name: Install dependencies
-        # git clean deletes the generated dimos/msgs/raw, and a plain sync reinstalls
-        # dimos from uv's on-disk cache without running setup.py, which writes it.
-        run: uv sync --group tests --group browser-tests --frozen --reinstall-package dimos
+        # See the ci.yml self-hosted-tests job.
+        run: uv sync --group tests --group browser-tests --frozen --reinstall-package dimos-core
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install chromium firefox
       - name: Configure LCM networking

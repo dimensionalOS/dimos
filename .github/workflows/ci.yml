@@ -1012,7 +1012,9 @@ jobs:
           enable-cache: false
           python-version: ${{ matrix.pyver }}
       - name: Install dependencies
-        run: uv sync --group tests-self-hosted --frozen
+        # git clean deletes the generated dimos/msgs/raw, and a plain sync installs
+        # dimos-core from uv's on-disk cache without running its build hook, which writes it.
+        run: uv sync --group tests-self-hosted --frozen --reinstall-package dimos-core
       - name: Start a PulseAudio server for PortAudio
         # Ubuntu 26.04's PortAudio is built with the PulseAudio host API and
         # Pa_Initialize fails outright when no server answers, which breaks

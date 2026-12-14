@@ -148,6 +148,13 @@
                 }
                 // pythonFixes name old));
 
+          # core is built from its own folder, and its build hook reads the message definitions next to it: put them where an sdist has them
+          coreMessages = final: prev: {
+            dimos-core = prev.dimos-core.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp -r ${workspaceRoot + "/packages/dimos-core/msgs"} msgs\n";
+            });
+          };
+
           # the newest macOS a locked arm64 wheel targets (drake's is macosx_15_0): pyproject-nix skips wheels newer than the SDK
           # so the shell's minimum macOS rises with uv.lock: a locked macosx_26_0 wheel would make it need macOS 26
           newestMacos = lib.foldl' (latest: version: if lib.versionOlder latest version then version else latest) "11.0" (lib.concatMap (package:
@@ -161,6 +168,7 @@
               pyproject-build-systems.overlays.wheel
               lockOverlay
               fixups
+              coreMessages
             ]
           );
 

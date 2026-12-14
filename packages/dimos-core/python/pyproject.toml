@@ -32,6 +32,25 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 # By file type: a data file that code loads needs its type here.
 include = ["dimos/**/*.py", "dimos/**/*.pyi"]
 exclude = ["**/test_*.py", "**/conftest.py"]
+# The message classes that hatch_build.py generates. Git ignores them.
+artifacts = ["dimos/msgs/raw/**/*.py"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+# The message definitions sit outside this folder. A wheel built from the sdist needs them.
+[tool.hatch.build.targets.sdist.force-include]
+"../msgs" = "msgs"
+
+[tool.uv]
+# Rebuild, so that hatch_build.py writes dimos/msgs/raw/ again, when a definition changes
+# and when the generated files are gone.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "hatch_build.py" },
+    { file = "dimos/messages/generate_python.py" },
+    { file = "../msgs/**/*.lcm" },
+    { file = "dimos/msgs/raw/**/*.py" },
+]
 
 [tool.deptry]
 known_first_party = ["dimos"]

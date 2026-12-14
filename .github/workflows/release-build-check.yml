@@ -14,6 +14,7 @@ on:
       - .github/scripts/wheel_smoke.py
       - pyproject.toml
       - packages/*/python/pyproject.toml
+      - packages/*/python/hatch_build.py
       - setup.py
       - MANIFEST.in
       - web/cockpit/**
