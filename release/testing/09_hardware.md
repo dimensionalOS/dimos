@@ -48,13 +48,15 @@ Expected result: the robot moves forward, both commands appear in `humancli` whe
 
 ## 9.5 Audio commands
 
+Needs the `web` extra and a microphone.
+
 ```bash
-uv run dimos run unitree-go2-agentic
+uv run dimos run unitree-go2-agentic-cockpit
 ```
 
-* Open http://localhost:5555/, click the microphone, say "please rotate 180 degrees", then click the microphone again to stop the recording and send it.
+* Open http://127.0.0.1:7780/, hold the talk button next to the chat input, say "please rotate 180 degrees", and release.
 
-Expected result: the robot turns about 180 degrees, and the command shows in `humancli` when it is running.
+Expected result: the transcript shows the text and the robot turns about 180 degrees.
 
 ## 9.6 Follow person
 

@@ -18,12 +18,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dimos_lcm::{Lcm, LcmOptions};
 use url::Url;
 
 use crate::transport::{Dispatch, Transport};
+use multicast::Lcm;
+pub use multicast::LcmOptions;
 
-/// LCM UDP multicast transport. Wraps `dimos_lcm::Lcm`.
+mod multicast;
+
+/// LCM UDP multicast transport. Wraps `multicast::Lcm`.
 ///
 /// The multicast socket receives every channel, so `subscribe` registers a
 /// callback locally and one recv loop routes each message by channel.
@@ -31,10 +34,6 @@ pub struct LcmTransport {
     inner: Arc<Lcm>,
     routes: Arc<Mutex<HashMap<String, Vec<Dispatch>>>>,
     listening: AtomicBool,
-    /// The runtime the transport was opened on. In a baked host each module has
-    /// its own runtime, so the one shared recv loop must not land on whichever
-    /// module happened to subscribe first.
-    runtime: tokio::runtime::Handle,
 }
 
 /// liblcm reads this, so python modules follow it and native ones have to as well or the
@@ -97,14 +96,13 @@ impl LcmTransport {
             inner: Arc::new(inner),
             routes: Arc::new(Mutex::new(HashMap::new())),
             listening: AtomicBool::new(false),
-            runtime: tokio::runtime::Handle::current(),
         }
     }
 
     fn spawn_recv_loop(&self) {
         let inner = Arc::clone(&self.inner);
         let routes = Arc::clone(&self.routes);
-        self.runtime.spawn(async move {
+        tokio::spawn(async move {
             loop {
                 match inner.recv().await {
                     Ok(msg) => {
@@ -151,31 +149,11 @@ impl Transport for LcmTransport {
         }
         Ok(())
     }
-
-    /// LCM has no per-topic publisher settings and no notion of a session-local
-    /// publisher, so a baked host cannot hide an internal hop on this transport.
-    fn set_publisher_qos(&self, qos: &serde_json::Value) {
-        let suppressed: Vec<&String> = qos
-            .as_object()
-            .map(|map| {
-                map.iter()
-                    .filter(|(_, entry)| entry.get("locality").is_some())
-                    .map(|(channel, _)| channel)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !suppressed.is_empty() {
-            tracing::warn!(
-                channels = ?suppressed,
-                "LCM cannot suppress a topic; these stay visible on the multicast bus",
-            );
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::options_from_url;
+    use super::{options_from_url, LcmOptions};
     use std::net::Ipv4Addr;
 
     #[test]
@@ -190,12 +168,12 @@ mod tests {
     fn ttl_is_optional() {
         let options = options_from_url("udpm://239.255.76.67:7712");
         assert_eq!(options.port, 7712);
-        assert_eq!(options.ttl, dimos_lcm::LcmOptions::default().ttl);
+        assert_eq!(options.ttl, LcmOptions::default().ttl);
     }
 
     #[test]
     fn an_unusable_url_leaves_the_defaults() {
-        let defaults = dimos_lcm::LcmOptions::default();
+        let defaults = LcmOptions::default();
         for url in [
             "tcp://127.0.0.1:7667",
             "udpm://not-an-ip:7667?ttl=42",

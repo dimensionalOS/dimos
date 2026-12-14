@@ -62,7 +62,6 @@ pytestmark = [
     pytest.mark.native_e2e,
     pytest.mark.skipif_macos,
     pytest.mark.skipif_aarch64,
-    pytest.mark.skipif_no_turbojpeg,
 ]
 
 
@@ -185,6 +184,7 @@ def _record_session(db_path: Path, executable: Path) -> dict[str, int]:
         (108.0, "place", True, 20.0),
     ]
     try:
+        recorder.build()
         recorder.start()
         ready = _status(1.0, "init", "idle", 0, 0, "")
 

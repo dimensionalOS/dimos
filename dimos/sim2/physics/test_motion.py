@@ -16,6 +16,8 @@ import mujoco
 import numpy as np
 import pytest
 
+from dimos.sim2.state import ANGULAR_ACCELERATION, ANGULAR_VELOCITY, LINEAR_ACCELERATION
+
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
 
@@ -27,22 +29,9 @@ def test_placing_a_body_preserves_physics_time(backend):
 
 def test_free_fall_motion_contains_gravity(backend):
     backend.place("world/world/box_mount/box/box", (0, 0, 2, 0, 0, 0, 1))
-    motion = next(b for b in backend.read_bodies() if b.body_id == "world/world/box_mount/box/box")
-    assert [
-        motion.acceleration.linear.x,
-        motion.acceleration.linear.y,
-        motion.acceleration.linear.z,
-    ] == pytest.approx([0, 0, -9.81], abs=1e-8)
-    assert (
-        np.linalg.norm(
-            [
-                motion.acceleration.linear.x,
-                motion.acceleration.linear.y,
-                motion.acceleration.linear.z,
-            ]
-        )
-        > 9
-    )
+    motion = backend.read_bodies()[backend.body_ids.index("world/world/box_mount/box/box")]
+    assert motion[LINEAR_ACCELERATION] == pytest.approx([0, 0, -9.81], abs=1e-8)
+    assert np.linalg.norm(motion[LINEAR_ACCELERATION]) > 9
 
 
 def test_offset_frame_acceleration_includes_rotation(backend):
@@ -52,21 +41,11 @@ def test_offset_frame_acceleration_includes_rotation(backend):
     backend.data.qfrc_applied[dof] = 1
     mujoco.mj_forward(backend.model, backend.data)
     angular_acceleration = backend.data.qacc[dof]
-    motion = next(
-        b
-        for b in backend.read_bodies()
-        if b.body_id == "world/world/door_mount/door/base/panel/imu"
+    motion = backend.read_bodies()[
+        backend.body_ids.index("world/world/door_mount/door/base/panel/imu")
+    ]
+    assert motion[ANGULAR_VELOCITY] == pytest.approx([0, 0, 2])
+    assert motion[LINEAR_ACCELERATION] == pytest.approx(
+        [-4 * 0.225, angular_acceleration * 0.225, 0], abs=1e-8
     )
-    assert [
-        motion.twist.angular.x,
-        motion.twist.angular.y,
-        motion.twist.angular.z,
-    ] == pytest.approx([0, 0, 2])
-    assert [
-        motion.acceleration.linear.x,
-        motion.acceleration.linear.y,
-        motion.acceleration.linear.z,
-    ] == pytest.approx([-4 * 0.225, angular_acceleration * 0.225, 0], abs=1e-8)
-
-    alpha = motion.acceleration.angular
-    assert [alpha.x, alpha.y, alpha.z] == pytest.approx([0, 0, angular_acceleration], abs=1e-8)
+    assert motion[ANGULAR_ACCELERATION] == pytest.approx([0, 0, angular_acceleration], abs=1e-8)

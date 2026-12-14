@@ -17,8 +17,10 @@ from __future__ import annotations
 from datetime import datetime
 import time
 
-from dimos_lcm.std_msgs import Header as LCMHeader, Time as LCMTime
 from plum import dispatch
+
+from dimos.msgs.raw.std_msgs.Header import Header as LCMHeader
+from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
 
 
 class Header(LCMHeader):  # type: ignore[misc]

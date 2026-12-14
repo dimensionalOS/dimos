@@ -17,30 +17,27 @@
 SI metres/kg/radians; X forward, Y left, Z up. Two orthogonal +X/+Y sliders,
 grounded base, tool zero (-.4, 0, .08). Solid-box inertias and identical visual/
 collision boxes. Passive +Z hinge, .4 kg panel, COM (.225,0,.15), +/-1.5 rad stops.
-These Python builders own temporary URDFs; they are not distributed robot assets.
+The self-contained USD fixture carries all joints, actuators and sensors.
 """
 
 from contextlib import ExitStack
-import math
 from pathlib import Path
 import uuid
-import xml.etree.ElementTree as ET
 
-from dimos_lcm.common_msgs import SampleHeader
-from dimos_lcm.control_msgs import ActionCommand, JointCommand
-from dimos_lcm.sim_msgs import WorldState
-from dimos_lcm.std_msgs import Header, Time
 import pytest
 import reactivex as rx
 from reactivex.testing import TestScheduler
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.robot.assets.model import RobotModel, UsdModel
-from dimos.robot.assets.usd_utils.layers import overlay_usds, usd_under_namespace
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
-from dimos.sim2.description import joint_paths, scene_revision
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import scene_revision
 from dimos.sim2.module import SimModule
-from dimos.sim2.physics.drives import usd_with_drives
 from dimos.sim2.physics.mujoco import MujocoBackend
 
 
@@ -55,174 +52,9 @@ def publication_clock(mocker):
     return clock
 
 
-def _box_link(
-    root: ET.Element,
-    name: str,
-    size: tuple[float, float, float],
-    mass: float,
-    color: str,
-    offset: str = "0 0 0",
-) -> None:
-    link = ET.SubElement(root, "link", name=name)
-    inertia = ET.SubElement(link, "inertial")
-    ET.SubElement(inertia, "origin", xyz=offset)
-    ET.SubElement(inertia, "mass", value=str(mass))
-    x, y, z = size
-    ET.SubElement(
-        inertia,
-        "inertia",
-        ixx=str(mass * (y * y + z * z) / 12),
-        iyy=str(mass * (x * x + z * z) / 12),
-        izz=str(mass * (x * x + y * y) / 12),
-        ixy="0",
-        ixz="0",
-        iyz="0",
-    )
-    for kind in ("visual", "collision"):
-        shape = ET.SubElement(link, kind)
-        ET.SubElement(shape, "origin", xyz=offset)
-        ET.SubElement(ET.SubElement(shape, "geometry"), "box", size=" ".join(map(str, size)))
-        if kind == "visual":
-            ET.SubElement(ET.SubElement(shape, "material", name=name), "color", rgba=color)
-
-
-def _pusher_urdf() -> ET.Element:
-    root = ET.Element("robot", name="cartesian_pusher")
-    _box_link(root, "base_link", (0.12, 0.3, 0.10), 2.0, ".25 .3 .4 1", "-.55 0 .05")
-    _box_link(root, "carriage", (0.10, 0.10, 0.04), 0.5, ".2 .5 .8 1", "0 0 .15")
-    _box_link(root, "tool", (0.10, 0.10, 0.10), 0.3, ".1 .7 .9 1")
-    for name, parent, child, origin, axis, lower, upper in (
-        ("slide_x", "base_link", "carriage", "-.4 0 .08", "1 0 0", "0", ".8"),
-        ("slide_y", "carriage", "tool", "0 0 0", "0 1 0", "-.3", ".3"),
-    ):
-        joint = ET.SubElement(root, "joint", name=name, type="prismatic")
-        ET.SubElement(joint, "parent", link=parent)
-        ET.SubElement(joint, "child", link=child)
-        ET.SubElement(joint, "origin", xyz=origin)
-        ET.SubElement(joint, "axis", xyz=axis)
-        ET.SubElement(joint, "limit", lower=lower, upper=upper, effort="80", velocity=".5")
-        ET.SubElement(joint, "dynamics", damping="2", friction="0")
-    return root
-
-
-def _door_urdf() -> ET.Element:
-    root = ET.Element("robot", name="door")
-    _box_link(root, "base", (0.04, 0.04, 0.32), 1.0, ".3 .3 .3 1", "0 0 .16")
-    _box_link(root, "panel", (0.4, 0.025, 0.3), 0.4, ".7 .6 .3 1", ".225 0 .15")
-    joint = ET.SubElement(root, "joint", name="hinge", type="revolute")
-    ET.SubElement(joint, "parent", link="base")
-    ET.SubElement(joint, "child", link="panel")
-    ET.SubElement(joint, "axis", xyz="0 0 1")
-    ET.SubElement(joint, "limit", lower="-1.5", upper="1.5", effort="10", velocity="2")
-    ET.SubElement(joint, "dynamics", damping=".1")
-    return root
-
-
 @pytest.fixture
-def world(tmp_path: Path) -> UsdModel:
-    pusher_path, door_path, box_path = (
-        tmp_path / name for name in ("pusher.urdf", "door.urdf", "box.urdf")
-    )
-    ET.ElementTree(_pusher_urdf()).write(pusher_path, encoding="unicode")
-    ET.ElementTree(_door_urdf()).write(door_path, encoding="unicode")
-    # 10 cm, 200 g solid box, at its COM; same fixture geometry as the former demo asset.
-    box = ET.Element("robot", name="box")
-    _box_link(box, "box", (0.1, 0.1, 0.1), 0.2, ".9 .45 .12 1")
-    ET.ElementTree(box).write(box_path, encoding="unicode")
-    pusher = (
-        RobotModel.from_file(pusher_path)
-        .with_fixed_frame(
-            "camera", "tool", xyz=(-0.25, 0, 0.6), rpy=(-3 * math.pi / 4, 0, -math.pi / 2)
-        )
-        .with_fixed_frame("lidar", "tool", xyz=(0, 0, 0.12))
-        .with_fixed_frame("imu", "tool")
-    )
-
-    root = RobotModel.from_root_link("world", name="world").to_usd()
-    root = root.with_frames(
-        {
-            "left_mount": (root.root_link, (0, 0, 0), (0, 0, 0)),
-            "right_mount": (root.root_link, (0, 1.2, 0), (0, 0, 0)),
-            "box_mount": (root.root_link, (0, 0, 0.055), (0, 0, 0)),
-            "door_mount": (root.root_link, (0.6, 0.4, 0), (0, 0, 0)),
-        }
-    )
-    pusher_model = pusher.to_usd()
-    paths = joint_paths(pusher_model)
-    driven = usd_with_drives(
-        pusher_model.usd, {paths[j]: (200, 20, 0) for j in ("slide_x", "slide_y")}
-    )
-    parts = []
-    for name in ("left", "right", "box", "door"):
-        mount = f"world/world/{name}_mount"
-        if name in ("left", "right"):
-            usd = driven
-        elif name == "box":
-            usd = RobotModel.from_file(box_path).to_usd().usd
-        else:
-            usd = (
-                RobotModel.from_file(door_path)
-                .with_fixed_frame("imu", "panel", xyz=(0.225, 0, 0.15))
-                .to_usd()
-                .usd
-            )
-        parts.append((usd_under_namespace(usd, mount), mount))
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, overlay_usds(root.usd, parts), "test scene", None))
-    for prim in stage.Traverse():
-        if (prim.GetDisplayName() or prim.GetName()) == "world":
-            prim.RemoveAPI(pxr.UsdPhysics.RigidBodyAPI)
-    # The fixture authors native USD physics, including its actuators.
-    # A geometry's local scale must not scale its origin translation.
-    for prim in stage.Traverse():
-        if prim.IsA(pxr.UsdGeom.Xformable):
-            xform = pxr.UsdGeom.Xformable(prim)
-            ops = xform.GetOrderedXformOps()
-            xform.SetXformOpOrder(
-                sorted(ops, key=lambda op: op.GetOpType() == pxr.UsdGeom.XformOp.TypeScale)
-            )
-    for prim in list(stage.Traverse()):
-        if prim.IsA(pxr.UsdPhysics.Joint) and prim.GetName() == "world_world_box_mount_mount":
-            stage.RemovePrim(prim.GetPath())
-            continue
-        if prim.GetTypeName() == "PhysicsJoint":
-            if "/box_mount/" in str(prim.GetPath()):
-                stage.RemovePrim(prim.GetPath())
-                continue
-            else:
-                prim.SetTypeName("PhysicsFixedJoint")
-        if prim.IsA(pxr.UsdPhysics.Joint):
-            joint = pxr.UsdPhysics.Joint(prim)
-            targets = joint.GetBody0Rel().GetTargets()
-            if targets and str(targets[0]).endswith("/world"):
-                joint.GetBody0Rel().ClearTargets(True)
-        if prim.IsA(pxr.UsdPhysics.PrismaticJoint):
-            path = (
-                stage.GetDefaultPrim()
-                .GetPath()
-                .AppendChild("actuator_" + str(prim.GetPath()).replace("/", "_"))
-            )
-            actuator = stage.DefinePrim(path, "MjcActuator")
-            actuator.CreateRelationship("mjc:target").SetTargets([prim.GetPath()])
-            actuator.CreateAttribute("mjc:gainPrm", pxr.Sdf.ValueTypeNames.DoubleArray).Set(
-                [200.0] + [0.0] * 9
-            )
-            actuator.CreateAttribute("mjc:biasPrm", pxr.Sdf.ValueTypeNames.DoubleArray).Set(
-                [0.0, -200.0, -20.0] + [0.0] * 7
-            )
-            actuator.CreateAttribute("mjc:biasType", pxr.Sdf.ValueTypeNames.Token).Set("affine")
-            actuator.CreateAttribute("mjc:forceLimited", pxr.Sdf.ValueTypeNames.Token).Set("true")
-            actuator.CreateAttribute("mjc:forceRange:min", pxr.Sdf.ValueTypeNames.Double).Set(-80.0)
-            actuator.CreateAttribute("mjc:forceRange:max", pxr.Sdf.ValueTypeNames.Double).Set(80.0)
-    floor = pxr.UsdGeom.Plane.Define(stage, "/world/floor")
-    floor.CreateAxisAttr("Z")
-    floor.CreateWidthAttr(8)
-    floor.CreateLengthAttr(8)
-    pxr.UsdPhysics.CollisionAPI.Apply(floor.GetPrim())
-    light = stage.DefinePrim("/world/light", "DistantLight")
-    light.CreateAttribute("inputs:intensity", pxr.Sdf.ValueTypeNames.Float).Set(1.0)
-    pxr.UsdGeom.Xformable(light).AddRotateXYZOp().Set((-25, -30, 0))
-    return UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
+def world() -> UsdModel:
+    return UsdModel.from_file(Path(__file__).parent / "fixtures" / "pushers.usda")
 
 
 @pytest.fixture
@@ -252,8 +84,10 @@ def poses(backend, world):
         return WorldState(
             header=header,
             model_revision=scene_revision(world),
-            bodies_length=len(bodies),
-            bodies=bodies,
+            body_ids_length=len(bodies),
+            body_ids=list(backend.body_ids),
+            body_values_length=bodies.size,
+            body_values=bodies.ravel().tolist(),
             joint_truth=joints,
         )
 
@@ -267,7 +101,12 @@ def make_sim(world, tmp_path, monkeypatch):
     with ExitStack() as cleanup:
 
         def deploy(
-            *, on_observations=None, backend_type=MujocoBackend, with_actions=False, **settings
+            *,
+            on_observations=None,
+            on_changes=None,
+            backend_type=MujocoBackend,
+            with_actions=False,
+            **settings,
         ):
             blueprint = SimModule.blueprint(
                 scene=world, backend=backend_type, **settings
@@ -279,10 +118,11 @@ def make_sim(world, tmp_path, monkeypatch):
             )
             coordinator = ModuleCoordinator.build(blueprint)
             cleanup.callback(coordinator.stop)
-            if on_observations is not None:
-                transport = coordinator.transports[("observations", WorldState)]
-                cleanup.callback(transport.stop)
-                cleanup.callback(transport.subscribe(on_observations))
+            for port, callback in (("observations", on_observations), ("changes", on_changes)):
+                if callback is not None:
+                    transport = coordinator.transports[(port, WorldState)]
+                    cleanup.callback(transport.stop)
+                    cleanup.callback(transport.subscribe(callback))
             sim = coordinator.get_instance(SimModule)
             if with_actions:
                 actions = coordinator.transports[("actions", ActionCommand)]
