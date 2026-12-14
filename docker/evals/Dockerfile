@@ -49,11 +49,12 @@ RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
 
 WORKDIR /app
 
-# Dependencies first so code edits don't invalidate the deps layer.
+# Dependencies first so code edits don't invalidate the deps layer. The workspace members
+# are installed with the code below.
 COPY pyproject.toml uv.lock README.md setup.py ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv python install "${PYTHON_VERSION}" \
-    && uv sync --frozen --no-install-project --python "${PYTHON_VERSION}" \
+    && uv sync --frozen --no-install-workspace --python "${PYTHON_VERSION}" \
         --group tests-self-hosted
 
 COPY . /app
