@@ -47,7 +47,6 @@ from dimos.robot.manipulators.a1z.connection import A1ZConnection
 from dimos.robot.manipulators.a750.connection import A750Connection
 from dimos.robot.manipulators.piper.connection import PiperConnection
 from dimos.robot.manipulators.xarm.connection import XArmConnection
-from dimos.robot.unitree.g1.effectors.high_level.webrtc import G1HighLevelWebRtc
 from dimos.robot.unitree.go2.connection import GO2Connection
 from dimos.robot.unitree.go2.fleet_connection import Go2FleetConnection
 import dimos.utils.cache as cache_utils
@@ -743,7 +742,6 @@ def test_hosted_run_announces_host_discovery_before_waiting(
         (GO2Connection, ["--go2connection.ip", " "], "No robot IP specified"),
         (Go2FleetConnection, [], "No robot IPs specified"),
         (Go2FleetConnection, ["--go2fleetconnection.ips", "[]"], "No robot IPs specified"),
-        (G1HighLevelWebRtc, [], "No robot IP specified"),
     ],
 )
 def test_run_rejects_missing_robot_addresses_before_build(
