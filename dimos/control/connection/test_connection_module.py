@@ -317,3 +317,41 @@ def test_the_session_id_is_new_each_start_and_steady_in_between(
     assert first.status().session_id == session
     first.stop()
     assert rig().module.status().session_id != session
+
+
+class OvertravelArm(FakeArm):
+    """FakeArm reporting a live measured position for inward limit recovery."""
+
+    measured_joint1: float = 0.0
+
+    def current_positions(self) -> dict[str, float]:
+        return {JOINT1: self.measured_joint1}
+
+
+def test_connection_module_accepts_inward_recovery_and_rejects_outward_overtravel(
+    rig: Callable[..., Rig],
+) -> None:
+    harness = rig(OvertravelArm)
+    arm = harness.module
+    assert isinstance(arm, OvertravelArm)
+    upper = arm.limits[JOINT1].hi
+    assert upper is not None
+
+    arm.measured_joint1 = upper + 0.25
+    # Outward command beyond measured pose is refused before write().
+    harness.move(joint1=upper + 0.30)
+    assert writes(harness) == []
+    assert arm.status().last_rejection is not None
+
+    # Hold and inward recovery steps reach write(), even once feedback re-enters bounds.
+    harness.move(joint1=upper + 0.25)
+    harness.move(joint1=upper + 0.12)
+    arm.measured_joint1 = upper - 0.02
+    harness.move(joint1=upper + 0.05)
+    harness.move(joint1=upper - 0.05)
+    assert [entry[JOINT1] for entry in writes(harness)] == [
+        upper + 0.25,
+        upper + 0.12,
+        upper + 0.05,
+        upper - 0.05,
+    ]

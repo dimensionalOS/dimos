@@ -115,3 +115,29 @@ def test_one_refused_value_refuses_the_whole_command() -> None:
     assert isinstance(result, Rejected)
     result = validate_command({"arm/joint1/position": 0.1, "arm/joint1/effort": 1.0}, ARM)
     assert isinstance(result, Rejected)
+
+
+def test_out_of_bounds_position_allows_hold_and_inward_recovery_only() -> None:
+    measured_high = {"arm/joint1/position": 3.4}
+    # Holding at or stepping inward from measured overtravel is allowed.
+    assert validate_command(
+        {"arm/joint1/position": 3.4}, ARM, measured=measured_high
+    ) == CommandBatch(values={"arm/joint1/position": 3.4}, clamped=())
+    assert validate_command(
+        {"arm/joint1/position": 3.25}, ARM, measured=measured_high
+    ) == CommandBatch(values={"arm/joint1/position": 3.25}, clamped=())
+    # Stepping further outward is still rejected.
+    outward = validate_command({"arm/joint1/position": 3.45}, ARM, measured=measured_high)
+    assert isinstance(outward, Rejected)
+    # Continuing inward from previous command succeeds even once measured has already entered range.
+    assert validate_command(
+        {"arm/joint1/position": 3.20},
+        ARM,
+        measured={"arm/joint1/position": 3.10},
+        previous={"arm/joint1/position": 3.25},
+    ) == CommandBatch(values={"arm/joint1/position": 3.20}, clamped=())
+    # Velocity interface never uses position recovery.
+    vel_rejected = validate_command(
+        {"arm/joint1/velocity": 1.5}, ARM, measured={"arm/joint1/velocity": 2.0}
+    )
+    assert isinstance(vel_rejected, Rejected)

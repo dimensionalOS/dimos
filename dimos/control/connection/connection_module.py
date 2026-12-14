@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 import threading
 import time
@@ -143,6 +144,11 @@ class ConnectionModule(Module, ABC):
         self._last_error: str | None = None
         # When a rejection (True) or an error (False) was last logged.
         self._last_logged: dict[bool, float] = {}
+        self._last_sent: dict[str, float] = {}
+
+    def current_positions(self) -> Mapping[str, float] | None:
+        """Optional latest measured joint positions by canonical key (for inward limit recovery)."""
+        return None
 
     @property
     def limits(self) -> dict[str, Limits]:
@@ -196,6 +202,8 @@ class ConnectionModule(Module, ABC):
             if self._connected:
                 self._call_halt()
             self._connected = False
+        with self._lock:
+            self._last_sent.clear()
         self._on_loop(self._disarm_deadman)
         super().stop()
 
@@ -242,10 +250,16 @@ class ConnectionModule(Module, ABC):
         own = {key: value for key, value in values.items() if key.startswith(prefix)}
         if not own:
             return None
-        result = validate_command(own, self.limits)
+        with self._lock:
+            previous = dict(self._last_sent)
+        result = validate_command(
+            own, self.limits, measured=self.current_positions(), previous=previous
+        )
         if isinstance(result, Rejected):
             self._report(f"{result.reason}: {result.detail}", rejection=True)
             return None
+        with self._lock:
+            self._last_sent.update(result.values)
         return result.values
 
     def _handle_write_failure_locked(self, error: Exception) -> None:
