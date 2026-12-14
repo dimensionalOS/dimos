@@ -62,11 +62,12 @@ def layout_errors(root: Path, files: list[Path]) -> list[str]:
             projects.add(package)
             if file.name == "Cargo.toml" or file.suffix == ".lcm":
                 errors.append(f"{file}: a crate goes into crates/, a message into msgs/")
-        elif folder == "crates":
-            if len(rest) == 1:
-                errors.append(f"{file}: crates/ holds one folder per crate")
-            else:
-                crates.add(Path(*parts[:4]))
+        elif folder == "crates" and len(rest) > 1:
+            crates.add(Path(*parts[:4]))
+        elif folder == "crates" and file.name != "README.md" and file.suffix != ".nix":
+            errors.append(
+                f"{file}: crates/ holds one folder per crate, a README.md and shared .nix files"
+            )
         elif folder == "msgs" and (len(rest) != 2 or file.suffix != ".lcm"):
             errors.append(f"{file}: msgs/ holds <lcm package>/<Type>.lcm")
     for package in sorted(projects):
@@ -170,6 +171,22 @@ def requirements(config: dict[str, Any]) -> list[Requirement]:
             },
             [],
             id="what is inside a crate is the crate's business",
+        ),
+        pytest.param(
+            {
+                "packages/dimos-core/crates/README.md": "",
+                "packages/dimos-core/crates/fixtures.nix": "",
+            },
+            [],
+            id="a readme and a nix file that the crates share",
+        ),
+        pytest.param(
+            {"packages/dimos-core/crates/notes.md": ""},
+            [
+                "packages/dimos-core/crates/notes.md: "
+                "crates/ holds one folder per crate, a README.md and shared .nix files"
+            ],
+            id="another file directly in crates",
         ),
         pytest.param(
             {"packages/dimos-core/msgs/Vector3.lcm": ""},
