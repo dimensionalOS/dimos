@@ -48,6 +48,11 @@ Single deterministic loop at 100Hz:
 3. **Arbitrate** - Per-joint, highest priority wins
 4. **Write** - Send each robot that has reported its complete command
 
+With `clock="lockstep"` (a simulator stepped once per command) the loop does not run
+on a timer: it sleeps until a robot reading or a task command arrives, ticks each new
+reading once at the robot's own stamp, and writes only when a task sends a command.
+Tasks then get the robot's time as `t_now`, also for task commands and stream inputs.
+
 ### Tasks (Controllers)
 Tasks are passive controllers called by the coordinator:
 

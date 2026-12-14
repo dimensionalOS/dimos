@@ -26,6 +26,7 @@ from dimos.control.tasks.gripper_task.gripper_task import (
     GripperControlTaskConfig,
     create_task,
 )
+from dimos.control.tasks.gripper_task.settle import SettleState
 from dimos.control.tasks.registry import control_task_registry
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.assets.model import RobotModel
@@ -169,3 +170,64 @@ def test_connection_gripper_requires_a_bounded_position_command(
     connection = source("arm", position=position, continuous=continuous)
     with pytest.raises(ValueError, match="position command|bounded position range"):
         create_task(_cfg(["arm/jaw"]), connections={"arm": connection})
+
+
+def test_settling_task_stops_commanding_once_the_jaws_stop() -> None:
+    """In lockstep a gripper command steps the robot: stop once three readings agree."""
+    task = GripperControlTask(
+        "jaw",
+        GripperControlTaskConfig(
+            joint_names=["arm/jaw"],
+            travel=[(-0.01, 0.044)],
+            settle_ticks=3,
+            settle_tolerance=0.005,
+        ),
+        limits=[(-0.011, 0.045)],
+    )
+    assert task.settled() == SettleState(settled=False, moved=False)
+    assert task.get_travel() == {"arm/jaw": (-0.01, 0.044)}
+    assert task.set_normalized([0.0])
+    # The jaws close from open and stop on an object at 0.4 of travel.
+    readings = [0.044, 0.03, 0.02, 0.0116, 0.0116, 0.0116, 0.0116]
+    sent = 0
+    for reading in readings:
+        output = task.compute(_state(**{"arm/jaw": reading}))
+        if output is None:
+            break
+        assert output.positions == [-0.01]
+        sent += 1
+    assert sent == 5
+    assert task.settled() == SettleState(settled=True, moved=True)
+    assert task.get_normalized() == pytest.approx([0.4])
+    assert task.compute(_state(**{"arm/jaw": 0.0116})) is None
+
+
+def test_jaws_that_never_move_settle_only_at_the_target() -> None:
+    """A reading before the jaws react is not a settle: still jaws must be at the target."""
+    task = GripperControlTask(
+        "jaw",
+        GripperControlTaskConfig(joint_names=["arm/jaw"], settle_ticks=2),
+        limits=[(0.0, 1.0)],
+    )
+    assert task.set_normalized([1.0])
+    for _ in range(5):
+        assert task.compute(_state(**{"arm/jaw": 0.5})) is not None
+    assert task.settled() == SettleState(settled=False, moved=False)
+
+    assert task.set_normalized([0.5])
+    outputs = [task.compute(_state(**{"arm/jaw": 0.5})) for _ in range(3)]
+    assert [output is not None for output in outputs] == [True, True, False]
+    assert task.settled() == SettleState(settled=True, moved=False)
+
+
+def test_travel_must_lie_within_the_limits() -> None:
+    with pytest.raises(ValueError, match="travel"):
+        GripperControlTask(
+            "jaw",
+            GripperControlTaskConfig(joint_names=["j"], travel=[(-0.02, 0.044)]),
+            limits=[(-0.011, 0.045)],
+        )
+
+
+def test_tasks_without_settling_do_not_report_it() -> None:
+    assert _task().settled() is None
