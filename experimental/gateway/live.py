@@ -321,18 +321,41 @@ class Live:
             return {"ok": False, "error": f"{type(error).__name__}: {error}"}
         return {"ok": True, "error": None}
 
-    def peek(self, name: str, timeout: float | None = None) -> dict[str, Any]:
+    def peek(
+        self, name: str, timeout: float | None = None, module_id: str | None = None
+    ) -> dict[str, Any]:
+        """The next message on `module_id`'s stream `name`, or with no `module_id` on the first module that has one."""
+        from dimos.core.module import PeekNotFound
         from dimos.porcelain.dimos import Dimos
 
         if timeout is None:
             timeout = inspect.signature(Dimos.peek_stream).parameters["timeout"].default
-        stream = next((listed for listed in self.streams() if listed["name"] == name), None)
+        stream = next(
+            (
+                listed
+                for listed in self.streams()
+                if listed["name"] == name and module_id in (None, listed["module"])
+            ),
+            None,
+        )
         if stream is None:
-            raise ApiError(404, f"no running stream {name}")
-        try:
-            value = self.app().peek_stream(name, timeout)
-        except LookupError as error:
-            raise ApiError(404, str(error))
+            raise ApiError(
+                404, f"no running stream {name}" + (f" on {module_id}" if module_id else "")
+            )
+        if module_id is None:
+            try:
+                value = self.app().peek_stream(name, timeout)
+            except LookupError as error:
+                raise ApiError(404, str(error))
+        else:
+            try:
+                value = self._handle(module_id, self.module(None, module_id)).peek_stream(
+                    name, timeout
+                )
+            except TimeoutError:
+                raise ApiError(500, f"{module_id}/peek_stream didn't answer in time")
+            if isinstance(value, PeekNotFound):
+                raise ApiError(404, f"{module_id} has no stream {name}")
         if value is None:
             raise ApiError(504, f"{name} sent nothing within {timeout} s")
         try:

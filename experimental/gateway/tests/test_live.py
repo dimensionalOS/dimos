@@ -26,6 +26,7 @@ import pytest
 
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
+from dimos.core.module import PeekNotFound
 from dimos.core.run_registry import RunEntry
 from dimos.porcelain.dimos import Dimos
 from experimental.gateway import launches, live
@@ -97,6 +98,7 @@ class FakeDimos:
         return [
             StreamInfo("image", "Image", "Camera", "out", "/image"),
             StreamInfo("odom", "Odometry", "robot0/speaker", "in", "/robot0/odom"),
+            StreamInfo("odom", "Odometry", "robot1/speaker", "in", "/robot1/odom"),
         ]
 
     def get_module(self, name: str) -> Any:
@@ -106,6 +108,13 @@ class FakeDimos:
             def __getattr__(self, rpc: str) -> Any:
                 def call(*args: Any, **kwargs: Any) -> Any:
                     fake.calls.append((f"{name}/{rpc}", kwargs))
+                    if rpc == "peek_stream":
+                        # each robot's own odom: robot0 is at 1.0 m/s, robot1 at 2.0
+                        return (
+                            Reading(7.0, float(name[5]) + 1)
+                            if args[0] == "odom"
+                            else PeekNotFound()
+                        )
                     if rpc == "get_config":
                         return {"volume": 3, "voice": {"pitch": 1.5}, "lock": object(), "g": {}}
                     if kwargs.get("text") == "explode":
@@ -191,6 +200,7 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
     assert [stream["module"] for stream in client.get("/active/streams").json()["streams"]] == [
         "camera",
         "robot0:speaker",
+        "robot1:speaker",
     ]
     assert (
         client.get("/active/modules/robot0:speaker/streams").json()["streams"][0]["name"] == "odom"
@@ -295,6 +305,19 @@ def test_peek_returns_one_message(client: TestClient, dimos: dict[str, Any]) -> 
     }
     assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
     assert client.get("/active/streams/nope/peek").status_code == 404
+
+
+def test_peek_by_module_id_reads_that_robots_stream(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    speeds = [
+        client.get(f"/active/modules/{robot}:speaker/streams/odom/peek").json()["value"]["speed"]
+        for robot in ("robot0", "robot1")
+    ]
+    assert speeds == [1.0, 2.0]
+    assert dimos["apps"][-1].calls[-1] == ("robot1/speaker/peek_stream", {})
+    assert client.get("/active/modules/camera/streams/odom/peek").status_code == 404
+    assert client.get("/active/modules/nope/streams/odom/peek").status_code == 404
 
 
 def test_one_connection_kept_until_the_run_changes(

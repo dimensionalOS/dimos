@@ -225,6 +225,14 @@ async def module_streams(state: GatewayState, id: str) -> dict[str, Any]:
     return {"streams": found["streams"]}
 
 
+# no timeout given: Dimos.peek_stream's own default
+@router.get("/modules/{id}/streams/{name}/peek", response_model=responses.Peeked)
+async def module_peek(
+    state: GatewayState, id: str, name: str, timeout: float | None = None
+) -> dict[str, Any]:
+    return await asyncio.to_thread(state.live.peek, name, timeout, id)
+
+
 @router.get("/skills", response_model=responses.Skills)
 async def skills(state: GatewayState) -> dict[str, Any]:
     found = await asyncio.to_thread(state.live.modules, state.scanner.cache())
