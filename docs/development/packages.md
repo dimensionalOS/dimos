@@ -37,7 +37,9 @@ planned distributions. The boundary test applies the map to the current checkout
     `crates/` (one folder per Rust crate, named after the crate), `msgs/` (message
     definitions, `<lcm package>/<Type>.lcm`) and `docs/`. Each exists only when the package
     needs it. Nothing else sits there. A crate folder may hold crates of its own: a PyO3
-    crate in `py/`, vendored crates in `vendor/`.
+    crate in `py/`, vendored crates in `vendor/`. `crates/` may also hold a `README.md` and
+    the `.nix` files that its crates share. The crates of every package are one cargo
+    workspace: the root `Cargo.toml` lists them, and `native/rust/default.nix` builds them.
 12. The name says who can install a package. The folder name is the distribution name. A name
     that starts with `dimos-` is published to PyPI. Any other name is private. Today that is
     `app`.
