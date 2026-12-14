@@ -51,6 +51,9 @@ exclude = [
     "orchestration/**/*.toml",
     "robot/**/blueprints/**/*.toml",
     "**/*.pyi",
+    # Text the robot API reads at runtime (agent manual, per-robot descriptions)
+    "agents/robot_use/profile/SKILL.md",
+    "robot/**/robot_use.md",
     "robot/galaxea/r1pro/vendor_setup.sh",
     "robot/manipulators/piper/can_setup.sh",
 ]
@@ -857,6 +860,9 @@ module = [
     "pxr.*",
     "trimesh",
     "trimesh.*",
+    # RoboDojo's XPolicyLab, on sys.path only inside a RoboDojo policy server
+    "client_server",
+    "client_server.*",
     # dev-group only (tuning), so absent from the default sync and from CI
     "optuna",
     "optuna.*",
