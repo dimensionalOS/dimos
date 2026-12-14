@@ -16,12 +16,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, TypeAlias
 
-from dimos_lcm.geometry_msgs import (
-    PoseWithCovariance as LCMPoseWithCovariance,
-)
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose, PoseConvertable
+from dimos.msgs.raw.geometry_msgs.PoseWithCovariance import (
+    PoseWithCovariance as LCMPoseWithCovariance,
+)
 
 if TYPE_CHECKING:
     from dimos.msgs.geometry_msgs.Quaternion import Quaternion

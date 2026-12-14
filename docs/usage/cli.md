@@ -14,17 +14,17 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 |------|------|---------|-------------|
 | `--robot-ip` | TEXT | `None` | Robot IP address |
 | `--robot-ips` | TEXT | `None` | Multiple robot IPs |
-| `--simulation` | TEXT | empty | Select simulation (`mujoco` or `dimsim`); a bare flag selects MuJoCo |
+| `--simulation` | TEXT | empty | Select simulation (`mujoco` or `dimsim`); a bare flag selects MuJoCo. `dimsim` needs a source checkout |
 | `--replay` / `--no-replay` | bool | `False` | Use recorded replay data |
-| `--replay-db` | TEXT | `go2_short` | Recording to replay: a dataset name, or a `.db` or `.mcap` path |
+| `--replay-db` | TEXT | `8a19846a0adf5755815fd039492c0255/go2_short` | Recording to replay: a [reference](/docs/development/large_file_management.md), or a `.db` or `.mcap` path |
 | `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite ([Recording](/docs/usage/recording.md)) |
 | `--record-engine` | `python\|rust` | `python` | Recording implementation; Rust is experimental and never selected implicitly |
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
 | `--record-encoding-threads` | INT | unset (Rust uses `4`) | Native encoding workers; valid only with `--record-engine rust` |
 | `--viewer` | `rerun\|none` | `rerun` | Visualization backend |
 | `--n-workers` | INT | `2` | Number of forkserver workers |
-| `--transport` | `lcm\|zenoh` | `zenoh` | Transport backend for streams, RPC, and TF. Zenoh is the default on every platform and is pinned to localhost until you pass `--robot-ip` or enable scouting. Set `DIMOS_TRANSPORT` (env var or `.env`) to switch every process at once. Standalone CLIs like `humancli`, `agentspy`, and `dtop`, which also accept `--transport`. |
-| `--dtop` / `--no-dtop` | bool | `False` | Enable live resource monitor overlay |
+| `--transport` | `lcm\|zenoh` | `zenoh` | Transport backend for streams, RPC, and TF. Zenoh is the default on every platform and is pinned to localhost until you pass `--robot-ip` or enable scouting. Set `DIMOS_TRANSPORT` (env var or `.env`) to switch every process at once. Standalone CLIs like `humancli`, `agentspy`, and `dtop` also accept `--transport`. |
+| `--dtop` / `--no-dtop` | bool | `False` | Publish live resource stats for `dtop` |
 | `--robot-model` | TEXT | `None` | Robot model identifier |
 | `--robot-width` | FLOAT | `0.3` | Robot width in meters, shared by the navigation and patrol modules |
 | `--robot-rotation-diameter` | FLOAT | `0.6` | Robot rotation diameter in meters |
@@ -33,9 +33,13 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 
 Values resolve in this order: schema defaults → blueprint values → JSON config → `.env` → environment → CLI flags. Global environment variables use uppercase field names, such as `ROBOT_IPS` (transport also accepts `DIMOS_TRANSPORT`).
 
-Module settings go after the blueprint names, for example `dimos run unitree-go2 --go2connection.replay-exit true`. Use `dimos run <blueprint> --help` for that stack's options. See [Configuration](/docs/usage/configuration.md#migrating-former-global-settings) for the migration from global flags.
+`dimos` reads two `.env` files: the one of the checkout it runs from, then the one in the working directory. An installed package has no checkout, so put its `.env` in the folder you start `dimos` from. A variable that is already set is kept, so the environment wins over both files and the checkout's file wins over the working directory's.
+
+Module settings go after the blueprint names, for example `dimos --replay run unitree-go2 --go2connection.replay-exit true`. Use `dimos run <blueprint> --help` for that stack's options. See [Configuration](/docs/usage/configuration.md#migrating-former-global-settings) for the migration from global flags.
 
 Module booleans require an explicit value (`--go2connection.replay-exit true` or `--go2connection.replay-exit=true`); they have no bare-flag or `--no-` form. Global booleans still accept paired flags such as `--replay` / `--no-replay`.
+
+Replays log their source, duration (in recorded seconds), speed and loop setting at startup, then report when all recorded streams finish. The stack stays running for inspection unless replay exit is enabled. To keep Go2 replay data flowing during longer checks, run `dimos --replay run unitree-go2 --go2connection.replay-loop true`.
 
 ---
 
@@ -66,7 +70,7 @@ Start one or more robot blueprints. Built-in dimOS blueprints use bare names suc
 such as `my-robot-stack.go2`.
 
 ```bash
-dimos run <blueprint> [<blueprint> ...] [--daemon] [--disable <module>]... [--<config-field> <value> ...]
+dimos run <blueprint> [<blueprint> ...] [--daemon] [--disable <module>]... [--choice NAME=OPTION]... [--<config-field> <value> ...]
 ```
 
 | Option | Description |
@@ -74,6 +78,7 @@ dimos run <blueprint> [<blueprint> ...] [--daemon] [--disable <module>]... [--<c
 | `--config`, `-c` | Path to a JSON configuration file; dynamic flags override its values |
 | `--daemon`, `-d` | Run in background (double-fork, health check, writes run registry) |
 | `--disable` | A module to exclude, by its registry name such as `speak-skill`; repeat the flag for each module |
+| `--choice` | Select a named blueprint alternative with `NAME=OPTION`; repeat for multiple choices. Choices without defaults are required. See [Choices](/docs/usage/blueprints.md#choices). |
 | `--<config-field>` | Set a blueprint configuration field using its kebab-case name, for example `--voxel-size=1`; qualify ambiguous fields as `--pgovoxelmapper.voxel-size=1` |
 | `--local-relay` | Start a relay on this machine and open the cockpit in the browser (see [Web](/docs/web/index.md)) |
 | `--relay-url` | Connect the robot to a relay started elsewhere, by its HTTP URL. `--relay-ca` adds a private CA and `--relay-key` the robot's key (see [Bridge](/docs/web/bridge.md#robot-side-options)) |
@@ -101,13 +106,13 @@ dimos --record --simulation run unitree-go2
 dimos --replay --replay-db recordings/<run-id>/memory.db run unitree-go2
 
 # Replay Big Office (Zenoh is the default transport)
-dimos --transport=zenoh --dtop --replay --replay-db=go2_bigoffice run unitree-go2
+dimos --transport=zenoh --dtop --replay --replay-db=e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2
 
 # Real robot
 dimos run unitree-go2-agentic --robot-ip 192.168.123.161
 
-# Blueprint configuration (both value forms are accepted)
-dimos --replay run unitree-go2 --map-file recording_go2
+# Set the map voxel size and exit at the end of replay (both value forms are accepted)
+dimos --replay run unitree-go2 --pgovoxelmapper.voxel-size 0.1 --go2connection.replay-exit=true
 
 # Compose modules dynamically
 dimos --replay run unitree-go2 keyboard-teleop
@@ -119,7 +124,7 @@ dimos run my-robot-stack.go2
 dimos --replay run unitree-go2 my-robot-stack.keyboard-teleop
 
 # Disable specific modules
-dimos --replay run unitree-go2-agentic --disable speak-skill --disable web-input
+dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill
 ```
 
 External blueprint names are always fully qualified as
@@ -134,12 +139,12 @@ When `--daemon` is used, the process:
 1. Builds and starts all modules (foreground, so you see errors)
 2. Runs a health check (polls worker PIDs)
 3. Forks to background, writes a run registry entry
-4. Prints run ID, PID, log path, and MCP endpoint
+4. Prints the run ID, daemon PID, log path, and the MCP endpoint when the stack provides one.
 
 #### Adding a New Blueprint
 
-For an in-repository dimOS blueprint, define a module-level `Blueprint` variable and
-regenerate the built-in registry:
+For an in-repository dimOS blueprint, define a module-level `Blueprint` or
+`MetaBlueprint` variable and regenerate the built-in registry:
 
 ```bash
 pytest dimos/robot/test_all_blueprints_generation.py
@@ -235,7 +240,7 @@ Show the running dimOS instance.
 dimos status
 ```
 
-Reads the run registry, verifies the PID is alive, and displays: run ID, PID, blueprint name, uptime, log path, and MCP port.
+Reads the run registry, verifies the PID is alive, and displays the run ID, PID, blueprint name, uptime, and log path. If the stack provides an MCP server, its full endpoint URL is also shown.
 
 ### `dimos stop`
 
@@ -264,6 +269,8 @@ dimos restart [--force]
 | `--force`, `-f` | Force kill before restarting |
 
 Reads saved CLI args from the run registry, stops the current instance, then re-runs with the same arguments.
+
+The new instance runs on the Python that runs `dimos restart`, not on the stored program path. So a restart also works after dimOS was installed again in another folder: run `restart` from the new install.
 
 ### `dimos log`
 
@@ -420,7 +427,7 @@ Returns JSON with tool names, descriptions, and parameter schemas.
 
 #### `dimos mcp call`
 
-Call a skill by name.
+Call a skill by name. When the server reports a failed tool call, this command and the `status`, `modules` and `agent-send` shortcuts print the diagnostic to stderr and exit with status 1.
 
 ```bash
 dimos mcp call <tool_name> [--arg key=value ...] [--json-args '{}'] [--timeout SECONDS]
@@ -485,17 +492,19 @@ agentspy
 
 ### `dtop`
 
-Live resource monitor TUI: CPU, memory, and process stats. The cockpit shows the same data on its Stats tab (`Stats()` in `cockpit(pages=[...])`), which switches the monitor on by itself. Can also be activated during a run with `--dtop`:
+Live resource monitor TUI: CPU, memory, and process stats. The cockpit shows the same data on its Stats tab (`Stats()` in `cockpit(pages=[...])`), which switches the monitor on by itself. For the TUI, start the run with `--dtop` so that it publishes the stats:
 
 ```bash
-dimos --dtop run unitree-go2
+dimos --dtop --replay run unitree-go2
 ```
 
-Or run standalone:
+Then open the monitor in another terminal (`dimos top` is the same command, `q` quits):
 
 ```bash
 dtop
 ```
+
+Without `--dtop` on the run, the monitor only shows a hint to add it. A stack started with `--transport lcm` needs `dtop --transport lcm`.
 
 ### `dimos rerun-bridge`
 
@@ -514,4 +523,5 @@ dimos rerun-bridge --help
 |------|----------|
 | `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Cleaned up when processes exit. |
 | `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
-| `.env` | Local config overrides (`ROBOT_IP=192.168.123.161`) |
+| `.env` in the checkout and in the working directory | Local config overrides (`ROBOT_IP=192.168.123.161`) |
+| The checkout, or `~/.local/state/dimos/` (installed package) | Files given by a relative path or a bare name: a recorder's `db_path`, a map saved with `map_file`. Also `assets/teleop_certs/` and the SpatialMemory database in `assets/output/` |

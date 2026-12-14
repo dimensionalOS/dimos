@@ -12,9 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.actionlib_msgs import GoalID, GoalStatus
-from dimos_lcm.foxglove_msgs import Grid
-from dimos_lcm.std_msgs import Float32MultiArray, Time
 import pytest
 from pytest_mock import MockerFixture
 import typer
@@ -32,6 +29,11 @@ from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.foxglove_msgs.Grid import Grid
+from dimos.msgs.raw.std_msgs.Float32MultiArray import Float32MultiArray
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -159,6 +161,9 @@ def test_topic_echo_delivers(topic_form: str, type_name: str | None, mocker: Moc
         ("zenoh", "dimos/cmd_vel", ("cmd_vel", None)),
         ("zenoh", "dimos/cmd_vel/geometry_msgs.Twist", ("cmd_vel", Twist)),
         ("zenoh", "dimos/robot0/cmd_vel/geometry_msgs.Twist", ("robot0/cmd_vel", Twist)),
+        ("zenoh", "/*", ("/*", None)),
+        ("zenoh", "/**", ("/**", None)),
+        ("zenoh", "/cmd$*", ("/cmd$*", None)),
         ("lcm", "/cmd_vel", ("/cmd_vel", None)),
         ("lcm", "/cmd_vel#geometry_msgs.Twist", ("/cmd_vel", Twist)),
     ],
@@ -251,4 +256,36 @@ def test_topic_send_reports_invalid_zenoh_key(
         topic_send("cmd?vel", "Twist()")
 
     assert "Invalid topic 'cmd?vel'" in capsys.readouterr().err
+    create_transport.assert_not_called()
+
+
+@pytest.mark.parametrize("wildcard", ["*", "**", "cmd$*"])
+@pytest.mark.parametrize(
+    "topic_template",
+    [
+        "/{}",
+        "/robot/{}/cmd_vel",
+        "/{}#geometry_msgs.Twist",
+        "dimos/{}/geometry_msgs.Twist",
+        "dimos-domains/review/{}/geometry_msgs.Twist",
+    ],
+)
+def test_topic_send_rejects_zenoh_wildcards(
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    wildcard: str,
+    topic_template: str,
+) -> None:
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    create_transport = mocker.patch("dimos.cli.topic.make_transport")
+    topic = topic_template.format(wildcard)
+
+    with pytest.raises(typer.Exit) as exc:
+        topic_send(topic, "Twist()")
+
+    assert exc.value.exit_code == 1
+    output = capsys.readouterr()
+    assert f"Cannot send to wildcard topic '{topic}'" in output.err
+    assert "Sent to" not in output.out
     create_transport.assert_not_called()

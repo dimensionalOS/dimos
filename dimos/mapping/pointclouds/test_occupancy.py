@@ -37,18 +37,18 @@ pytestmark = pytest.mark.self_hosted
 
 @pytest.fixture
 def apartment() -> PointCloud:
-    return read_pointcloud(get_data("apartment") / "sum.ply")
+    return read_pointcloud(get_data("8d2c44f39573a80a65aeb6ccd3fcb1c8/apartment") / "sum.ply")
 
 
 @pytest.fixture
 def big_office() -> PointCloud:
-    return read_pointcloud(get_data("big_office.ply"))
+    return read_pointcloud(get_data("7eabc682f75e1725a07df51bb009d395/big_office.ply"))
 
 
 @pytest.mark.parametrize(
     "occupancy_fn,output_name",
     [
-        (simple_occupancy, "occupancy_simple.png"),
+        (simple_occupancy, "6c9dac221a594c87d0baa60b8c678c63/occupancy_simple.png"),
     ],
 )
 def test_occupancy(apartment: PointCloud, occupancy_fn, output_name: str) -> None:
@@ -66,8 +66,11 @@ def test_occupancy(apartment: PointCloud, occupancy_fn, output_name: str) -> Non
 @pytest.mark.parametrize(
     "occupancy_fn,output_name",
     [
-        (height_cost_occupancy, "big_office_height_cost_occupancy.png"),
-        (simple_occupancy, "big_office_simple_occupancy.png"),
+        (
+            height_cost_occupancy,
+            "6d8e7d096f1108d45ebdad760c4655de/big_office_height_cost_occupancy.png",
+        ),
+        (simple_occupancy, "dded2e28694de9ec84a91a686b27654b/big_office_simple_occupancy.png"),
     ],
 )
 def test_occupancy2(big_office, occupancy_fn, output_name):

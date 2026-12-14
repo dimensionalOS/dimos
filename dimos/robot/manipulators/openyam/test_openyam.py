@@ -19,9 +19,12 @@ import pytest
 from dimos.control.contract.limits import movable_joints
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.registry import control_task_registry
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint
-from dimos.core.stream import In
+from dimos.core.global_config import global_config
+from dimos.core.stream import In, Out
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.manipulators.openyam.blueprints.basic import (
     coordinator_openyam,
     openyam_planner_coordinator,
@@ -29,6 +32,7 @@ from dimos.robot.manipulators.openyam.blueprints.basic import (
 from dimos.robot.manipulators.openyam.blueprints.teleop import (
     keyboard_teleop_openyam,
     keyboard_teleop_openyam_planner,
+    openyam_quest_tasks,
     teleop_webxr_openyam,
 )
 from dimos.robot.manipulators.openyam.config import (
@@ -125,14 +129,46 @@ def test_make_openyam_model_config_preserves_explicit_home() -> None:
     assert config.home_joints == configured_home
 
 
-def test_quest_teleop_matches_dual_openyam_response_tuning() -> None:
-    tasks = _coordinator_kwargs(teleop_webxr_openyam)["tasks"]
+def test_simulated_quest_keeps_pink_response_tuning(monkeypatch) -> None:
+    monkeypatch.setattr(global_config, "simulation", "mock")
+    tasks = openyam_quest_tasks()
     teleop = next(task for task in tasks if task.type == "teleop_ik")
 
     assert teleop.params["pink"].gain == 1.0
     assert teleop.params["solver_type"] is OpenYamPinkPoseTargetSolver
     assert teleop.params["max_joint_velocity_rad_s"] == 2.0
     assert teleop.params["joint_command_filter_cutoff_hz"] == 30.0
+
+
+def test_physical_quest_routes_direct_pose_through_standard_coordinator() -> None:
+    blueprint = teleop_webxr_openyam.solidify()
+    teleop = next(
+        task for task in _coordinator_kwargs(blueprint)["tasks"] if task.type == "teleop_ik"
+    )
+    assert teleop.params["output_mode"] == "pose"
+    assert teleop.params["bindings"] == [{"hand": "right", "target_frame": "arm_tcp"}]
+    coordinator = next(
+        atom.module for atom in blueprint.blueprints if issubclass(atom.module, ControlCoordinator)
+    )
+    assert get_type_hints(coordinator)["ee_pose_command"] == Out[PoseStamped]
+    assert get_type_hints(OpenYamConnection)["ee_pose_command"] == In[PoseStamped]
+    parsed = BlueprintConfigParser(blueprint).parse(
+        [
+            "--can-port",
+            "can0",
+            "--model-uri",
+            "/models/actor.onnx",
+            "--priority",
+            "joint",
+            "--ee-mode",
+            "position",
+        ],
+        environ={},
+    )
+    settings = parsed.module_kwargs("openyamconnection")
+    assert settings["priority"] == "joint"
+    assert settings["ee_mode"] == "position"
+    assert str(settings["model_uri"]) == "/models/actor.onnx"
 
 
 def test_openyam_connection_requires_an_explicit_selector() -> None:
@@ -153,7 +189,7 @@ def test_openyam_connection_rejects_empty_selector(port: str) -> None:
 
 
 def test_quest_teleop_module_accepts_blueprint_config() -> None:
-    kwargs = _module_kwargs(teleop_webxr_openyam, ArmTeleopModule)
+    kwargs = _module_kwargs(teleop_webxr_openyam.solidify(), ArmTeleopModule)
 
     module = ArmTeleopModule(**kwargs)
     module.stop()
@@ -162,8 +198,8 @@ def test_quest_teleop_module_accepts_blueprint_config() -> None:
 @pytest.mark.parametrize(
     "blueprint",
     [
-        coordinator_openyam,
-        openyam_planner_coordinator,
+        coordinator_openyam.solidify(),
+        openyam_planner_coordinator.solidify(),
     ],
 )
 def test_openyam_basic_trajectory_accepts_all_deployed_joints(blueprint: Blueprint) -> None:
@@ -185,8 +221,8 @@ def test_openyam_basic_trajectory_accepts_all_deployed_joints(blueprint: Bluepri
 @pytest.mark.parametrize(
     "blueprint",
     [
-        keyboard_teleop_openyam,
-        keyboard_teleop_openyam_planner,
+        keyboard_teleop_openyam.solidify(),
+        keyboard_teleop_openyam_planner.solidify(),
     ],
 )
 def test_openyam_teleop_blueprints_expose_arm_and_gripper_control(
@@ -204,9 +240,9 @@ def test_openyam_teleop_blueprints_expose_arm_and_gripper_control(
 @pytest.mark.parametrize(
     "blueprint",
     [
-        keyboard_teleop_openyam,
-        keyboard_teleop_openyam_planner,
-        teleop_webxr_openyam,
+        keyboard_teleop_openyam.solidify(),
+        keyboard_teleop_openyam_planner.solidify(),
+        teleop_webxr_openyam.solidify(),
     ],
 )
 def test_openyam_task_bindings_have_coordinator_inputs(blueprint: Blueprint) -> None:
@@ -221,7 +257,7 @@ def test_openyam_task_bindings_have_coordinator_inputs(blueprint: Blueprint) -> 
 
 
 def test_keyboard_teleop_gripper_control_is_independent() -> None:
-    tasks = _coordinator_kwargs(keyboard_teleop_openyam)["tasks"]
+    tasks = _coordinator_kwargs(keyboard_teleop_openyam.solidify())["tasks"]
     gripper = next(task for task in tasks if task.name == "arm_gripper")
 
     assert gripper.joint_names == [_GRIPPER_JOINT]
@@ -229,7 +265,7 @@ def test_keyboard_teleop_gripper_control_is_independent() -> None:
 
 
 def test_keyboard_teleop_openyam_overrides_planner_trajectory() -> None:
-    tasks = _coordinator_kwargs(keyboard_teleop_openyam_planner)["tasks"]
+    tasks = _coordinator_kwargs(keyboard_teleop_openyam_planner.solidify())["tasks"]
     trajectory = next(task for task in tasks if task.type == "trajectory")
     eef_twist = next(task for task in tasks if task.type == "eef_twist")
 
@@ -238,7 +274,7 @@ def test_keyboard_teleop_openyam_overrides_planner_trajectory() -> None:
 
 
 def test_keyboard_teleop_openyam_gripper_opens_toward_joint7_lower_end() -> None:
-    tasks = _coordinator_kwargs(keyboard_teleop_openyam)["tasks"]
+    tasks = _coordinator_kwargs(keyboard_teleop_openyam.solidify())["tasks"]
     gripper = next(task for task in tasks if task.name == "arm_gripper")
 
     assert gripper.joint_names == [_GRIPPER_JOINT]
@@ -246,10 +282,10 @@ def test_keyboard_teleop_openyam_gripper_opens_toward_joint7_lower_end() -> None
 
 
 def test_webxr_teleop_routes_pose_and_gripper_to_separate_tasks() -> None:
-    tasks = _coordinator_kwargs(teleop_webxr_openyam)["tasks"]
+    tasks = _coordinator_kwargs(teleop_webxr_openyam.solidify())["tasks"]
     teleop = next(task for task in tasks if task.type == "teleop_ik")
     gripper = next(task for task in tasks if task.type == "gripper")
 
-    assert teleop.params["bindings"] == [{"hand": "right", "target_frame": "gripper_tip"}]
+    assert teleop.params["bindings"] == [{"hand": "right", "target_frame": "arm_tcp"}]
     assert gripper.joint_names == [_GRIPPER_JOINT]
     assert gripper.stream_bind == {"gripper_command": "right_gripper_command"}

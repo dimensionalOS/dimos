@@ -46,10 +46,9 @@ if sys.version_info >= (3, 11):
 else:
     from typing_extensions import Self
 
-from dimos_lcm.std_msgs import Bool
-
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.web.codecs import is_generic_lcm_encoding
 from dimos.web.lcm_codec import default_encoding, export_schema, schema_class_for
@@ -175,7 +174,7 @@ class Channel:
     whose message type must match `message_type`, the generic "json.v1" for
     JSON-shaped types and dataclasses (rx) / JSON scalars, lists and dicts
     (tx decode), or `<msg_name>.lcm.v1` for rx DimOS messages with a
-    dimos_lcm schema (the frame is `lcm_encode()`, the schema rides
+    generated LCM schema (the frame is `lcm_encode()`, the schema rides
     params["lcm"]). None picks the default: `<msg_name>.lcm.v1` for rx
     DimOS messages, "json.v1" otherwise.
 
@@ -932,7 +931,6 @@ def cockpit(
         raise RuntimeError(
             "the cockpit blueprint needs the web extra: `uv sync --extra web --inexact`"
         ) from e
-    from dimos.core.coordination.blueprints import autoconnect
     from dimos.web.codecs import resolve_decoder, resolve_encoder
 
     layout = _default_preset() if layout is None and not declared else layout
@@ -1043,7 +1041,7 @@ def cockpit(
     # Generated classes carry only the custom ports; the built-ins are
     # inherited. No custom streams means the plain static class.
     module_class = make_relay_bridge_class(ports) if ports else RelayBridgeModule
-    blueprint = autoconnect(module_class.blueprint(manifest=data, channels=tuple(specs)))
+    blueprint = module_class.blueprint(manifest=data, channels=tuple(specs))
     if any(isinstance(p, Stats) for p in (*_panels(layout), *_panels(tuple(pages)))):
         # Blueprint-level config is the lowest-precedence source, applied by
         # ModuleCoordinator.build before the worker pool (and its

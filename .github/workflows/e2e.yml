@@ -54,8 +54,7 @@ jobs:
       - name: Fetch DimSim LFS assets only
         # The checkout above doesn't fetch LFS, so the dimsim scene/embodiment
         # glbs are pointer stubs and the browser sim fails to load them. Pull
-        # ONLY misc/DimSim assets — a full `lfs: true` would also drag in main's
-        # multi-GB data/.lfs/* objects (some missing on the server → 404).
+        # ONLY misc/DimSim assets: the job needs no other LFS file.
         # persist-credentials is false above, so supply the token for this pull.
         run: |
           git config --local http.https://github.com/.extraheader \
@@ -83,8 +82,6 @@ jobs:
             build-essential \
             `# Runtime lib for opencv-python (cv2 loads libGL.so.1 on import).` \
             libgl1 \
-            `# Runtime lib for PyTurboJPEG (fast JPEG encode/decode).` \
-            libturbojpeg0-dev \
             `# Dev package for PyAudio (built from source against PortAudio).` \
             portaudio19-dev \
             `# Chromium runtime libs required by Playwright (used by dimsim browser tests).` \
@@ -103,16 +100,21 @@ jobs:
         # The runner must have an Xorg server with NVIDIA GPU access running
         # on DISPLAY=:0 — dimsim's headless Chromium needs real WebGL for the
         # heavier scenes (`apt`). Software X via xvfb is not enough.
+        #
+        # --error-for-skips fails the job when a self_hosted_large test or
+        # module skips. The summary still counts skipped modules: pytest imports
+        # every test module before it applies -m, and the modules of other jobs
+        # skip at import here (no Playwright, no PyO3 extensions).
         env:
           DISPLAY: ":0"
-        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m self_hosted_large
+        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m self_hosted_large --error-for-skips
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
           COLOR: yes
           DISPLAY: ":0"
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf -m self_hosted_large && exit 1
+          uv run pytest --no-cov -vvvvv --lf -m self_hosted_large --error-for-skips && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()
@@ -165,11 +167,12 @@ jobs:
   # two WebTransport stacks differ.
   browser-tests-linux:
     timeout-minutes: 30
-    # Not ubuntu-latest: see the tests job in ci.yml.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     env:
       # See self-hosted-large-tests above.
       PYTHONFAULTHANDLER: "1"
+      # The hash of the go2_short.db dataset that the replay reads, as in the code's reference.
+      GO2_SHORT_HASH: 8a19846a0adf5755815fd039492c0255
     permissions:
       contents: read  # For checkout
 
@@ -201,18 +204,21 @@ jobs:
         with:
           enable-cache: true
           prune-cache: true
-      - name: Setup Python
-        uses: actions/setup-python@v7.0.0
-        with:
-          python-version: '3.12'
-      - name: Install native dependencies (pyaudio build, JPEG encoding)
+      - name: Install native dependencies (pyaudio build, open3d, JPEG encoding)
+        # open3d 0.20 links libEGL.so.1, which the ubuntu-26.04 image lacks.
         run: |
           sudo apt-get update
-          sudo apt-get install -y portaudio19-dev libturbojpeg0-dev
-      - name: Fetch the go2_short replay dataset
-        run: git lfs pull --include="data/.lfs/go2_short.db.tar.gz" --exclude=""
+          sudo apt-get install -y portaudio19-dev libegl1
+      - name: Cache the go2_short replay dataset
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/dimos/data/${{ env.GO2_SHORT_HASH }}
+          key: dimos-data-${{ env.GO2_SHORT_HASH }}
       - name: Install dependencies
         run: uv sync --group tests --group browser-tests --frozen
+      # Up front: the first test would otherwise download it inside its timeout.
+      - name: Fetch the go2_short replay dataset
+        run: uv run python -c "from dimos.utils.data import get_data; get_data('$GO2_SHORT_HASH/go2_short.db')"
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install --with-deps chromium firefox
       - name: Cockpit + SDK browser e2e
@@ -265,7 +271,9 @@ jobs:
           # We persist on disk, cache would clean some of this up.
           enable-cache: false
       - name: Install dependencies
-        run: uv sync --group tests --group browser-tests --frozen
+        # git clean deletes the generated dimos/msgs/raw, and a plain sync reinstalls
+        # dimos from uv's on-disk cache without running setup.py, which writes it.
+        run: uv sync --group tests --group browser-tests --frozen --reinstall-package dimos
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install chromium firefox
       - name: Configure LCM networking

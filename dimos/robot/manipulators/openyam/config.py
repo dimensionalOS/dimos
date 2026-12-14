@@ -40,6 +40,12 @@ from dimos.robot.manipulators.openyam.joints import (
 )
 from dimos.utils.data import LfsPath
 
+OPENYAM_POLICY_TCP = "arm_tcp"
+OPENYAM_POLICY_MODEL_URI = (
+    "hf://DimOSHF/checkpoints@ff7f4c99ea898476e83051dc0c92ec070317fa2f/openyam/policy_n53_20k.onnx"
+)
+OPENYAM_POLICY_MODEL_SHA256 = "a1738e266b4188ea13fdffe8b9b394546e93a47345c5f6c232977bc790d69e91"
+
 OPENYAM_HOME_JOINTS = [0.0, 1.047, 1.047, 0.0, 0.0, 0.0]
 OPENYAM_DESCRIPTION_SOURCE = RobotDescriptionSource(
     url="https://github.com/dimensionalOS/dim_description",
@@ -107,7 +113,13 @@ def make_openyam_model_config(
                 )
             ],
             auto_convert_meshes=True,
-            collision_exclusion_pairs=[],
+            # The hand and fingers are sibling links with overlapping gripper
+            # collision meshes, so parent-child exclusions do not cover them.
+            collision_exclusion_pairs=[
+                ("hand", "hand_right_finger"),
+                ("hand", "hand_left_finger"),
+                ("hand_right_finger", "hand_left_finger"),
+            ],
             home_joints=list(OPENYAM_HOME_JOINTS if home_joints is None else home_joints),
         ),
         robot,
@@ -143,7 +155,8 @@ OPENYAM = DamiaoRobot(
     ],
     model=make_openyam_model_config().model,
     gravity_model=RobotModel.from_file(
-        LfsPath("yam_description") / "urdf/yam_gripper_gravity.urdf"
+        LfsPath("db9a2160e414830eb1c2203b573ec755/yam_description")
+        / "urdf/yam_gripper_gravity.urdf"
     ),
     base_link="base",
     joint_names=[*OPENYAM_ARM_JOINTS, OPENYAM_FINGER_JOINTS[0]],
@@ -151,4 +164,5 @@ OPENYAM = DamiaoRobot(
     teach_kd=list(OPENYAM_TEACH_DAMPING),
     passive_grippers=frozenset({OPENYAM_GRIPPER_NAME}),
     home_joints=list(OPENYAM_HOME_JOINTS),
+    name="openyam",
 )

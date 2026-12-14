@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
 
-ManipulationVisualizationBackend = Literal["meshcat", "viser", "none"]
+ManipulationVisualizationBackend = Literal["viser", "none"]
 
 
 class NoManipulationVisualizationConfig(BaseModel):
@@ -38,20 +38,7 @@ class NoManipulationVisualizationConfig(BaseModel):
         return False
 
 
-class MeshcatVisualizationConfig(BaseModel):
-    """Use the embedded Meshcat visualizer provided by the planning world."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    backend: Literal["meshcat"] = "meshcat"
-
-    @property
-    def requires_world_visualization(self) -> bool:
-        """Whether the planning world must create an embedded visualizer."""
-        return True
-
-
 ManipulationVisualizationConfig = Annotated[
-    NoManipulationVisualizationConfig | MeshcatVisualizationConfig | ViserVisualizationConfig,
+    NoManipulationVisualizationConfig | ViserVisualizationConfig,
     Field(discriminator="backend"),
 ]

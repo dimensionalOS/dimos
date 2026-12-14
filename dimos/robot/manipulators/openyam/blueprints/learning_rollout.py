@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dimos.control.coordinator import ControlCoordinator, TaskConfig
 from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
-from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.hardware.sensors.camera.module import WebcamModule
 from dimos.hardware.sensors.camera.webcam import WebcamConfig
 from dimos.imitation.policy.lerobot.module import (
@@ -27,7 +27,6 @@ from dimos.imitation.policy.lerobot.module import (
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.robot.manipulators.damiao.damiao_blueprint import (
     DamiaoCoordinator,
-    DamiaoTeleopCoordinator,
     arm_connection,
     arm_declaration,
     arm_remaps,
@@ -35,6 +34,7 @@ from dimos.robot.manipulators.damiao.damiao_blueprint import (
 from dimos.robot.manipulators.openyam.blueprints.teleop import (
     OPENYAM_QUEST_KINEMATICS,
     OPENYAM_QUEST_MODEL,
+    _teleop_control,
     openyam_quest_tasks,
 )
 from dimos.robot.manipulators.openyam.config import make_openyam_model_config
@@ -52,7 +52,7 @@ OPENYAM_ROLLOUT_JOINTS = [*_MODEL.joint_names, OPENYAM_GRIPPER_JOINT]
 def _rollout_control(
     tasks: list[TaskConfig],
     coordinator: type[ControlCoordinator] = DamiaoCoordinator,
-) -> Blueprint:
+) -> MetaBlueprint:
     """A trajectory coordinator named ControlCoordinator over the connection."""
     return autoconnect(
         coordinator.blueprint(
@@ -72,7 +72,7 @@ def build_openyam_rollout(
     camera_device: int | str = 0,
     device: str | None = None,
     quest_control: bool = False,
-) -> Blueprint:
+) -> MetaBlueprint:
     """Build an OpenYAM rollout; Quest control is an optional takeover layer."""
     policy = LeRobotPolicyModule.blueprint(
         instance_name="policy",
@@ -100,8 +100,8 @@ def build_openyam_rollout(
     if quest_control:
         blueprint = autoconnect(
             policy,
-            ArmTeleopModule.blueprint(),
-            _rollout_control(openyam_quest_tasks(), DamiaoTeleopCoordinator),
+            ArmTeleopModule.blueprint(input_timeout_s=0.25),
+            _teleop_control(openyam_quest_tasks()),
             camera,
             ManipulationModule.blueprint(
                 gripper_tasks={"manipulator": "arm_gripper"},

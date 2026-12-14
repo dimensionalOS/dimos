@@ -18,7 +18,7 @@ The relocalizer runs inline, paced as on the robot: the next attempt waits for a
 recording time as the last one took to run::
 
     uv run python -m dimos.navigation.go2.loop_closure.premap_eval \\
-        go2_hongkong_office --premap go2_hongkong_office_first_half --seek 280
+        d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office --premap go2_hongkong_office_first_half --seek 280
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from scipy.spatial import cKDTree
 import typer
 
 from dimos.memory.cli.dataset import open_dataset
+from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.navigation.go2.loop_closure.pgo_map import PGOMap
@@ -83,8 +84,9 @@ def run(
     premap_cloud = premap.cloud(0.05)
     world_map = PGOMap(premap=premap)
     matcher = PremapMatcher(premap_cloud)
-    lidar = open_dataset(recording).stream("lidar", PointCloud2).from_time(seek or None)
-    lidar = lidar.to_time(duration)
+    store = open_dataset(recording)
+    recording_window = RecordingWindow.from_store(store, seek, duration)
+    lidar = recording_window.apply(store.stream("lidar", PointCloud2))
 
     wrong = Transform.from_matrix(
         np.array(
@@ -158,8 +160,10 @@ def run(
 
 
 def main(
-    recording: str = typer.Argument(..., help="Recording .db: stem, path, or LFS name"),
-    premap: str = typer.Option(..., "--premap", help="Premap .map.db: stem, path, or LFS name"),
+    recording: str = typer.Argument(..., help="Recording .db: stem, path, or data reference"),
+    premap: str = typer.Option(
+        ..., "--premap", help="Premap .map.db: stem, path, or data reference"
+    ),
     seek: float = typer.Option(0.0, "--seek", help="Skip the first N seconds"),
     duration: float | None = typer.Option(None, "--duration", help="Use only N seconds"),
     wrong_first: bool = typer.Option(

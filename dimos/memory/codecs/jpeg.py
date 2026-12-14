@@ -21,7 +21,7 @@ class JpegCodec:
     """Codec for Image types — JPEG-compressed inside an LCM Image envelope.
 
     Uses ``Image.lcm_jpeg_encode/decode`` which preserves ``ts``, ``frame_id``,
-    and all LCM header fields. Pixel data is lossy-compressed via TurboJPEG.
+    and all LCM header fields. Pixel data is lossy-compressed via libjpeg-turbo (simplejpeg).
     """
 
     def __init__(self, quality: int = 50) -> None:

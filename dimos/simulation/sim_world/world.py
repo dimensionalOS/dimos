@@ -56,6 +56,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.sim_msgs.Contacts import Contact, Contacts, Part
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
 from dimos.simulation.scenes.mjcf import SCENE_GROUP, add_boxes, geom_name
 from dimos.simulation.scenes.procedural import Family, Params, Scene, generate
 from dimos.simulation.sensors.mujoco_raycaster import NO_BODY_EXCLUDED, MujocoRaycaster
@@ -68,7 +69,7 @@ from dimos.simulation.sim_world.body import (
 )
 from dimos.simulation.sim_world.premap import premap_cloud, without_objects
 from dimos.simulation.sim_world.scene_data import scene_files
-from dimos.utils.data import get_data, get_data_dir
+from dimos.utils.data import get_data, is_reference, published_data_dir
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -187,20 +188,27 @@ def scene_model(scene: Scene, robot: mujoco.MjSpec) -> mujoco.MjModel:
 
 
 def display_xml(rig: Rig) -> str:
-    """The robot alone as MJCF, naming its assets from the data root so the file can change machines."""
+    """The robot alone as MJCF, naming its assets by their reference so the file can change machines."""
     spec = rig.spec()
     spec.meshdir = str(Path(spec.modelfiledir) / spec.meshdir)
     spec.texturedir = str(Path(spec.modelfiledir) / spec.texturedir)  # type: ignore[attr-defined]
     xml: str = spec.to_xml()
-    return xml.replace(f'"{get_data_dir()}/', '"')
+    return xml.replace(f'"{published_data_dir()}/', '"')
 
 
 def load_display_spec(path: Path) -> mujoco.MjSpec:
-    """A robot display_xml saved, its assets found under this machine's data root."""
+    """A robot display_xml saved, its assets fetched by the reference the file names."""
     spec = mujoco.MjSpec.from_file(str(path))
-    root = get_data(Path(spec.meshdir).parts[0]).parent
-    spec.meshdir = f"{root}/{spec.meshdir}"
-    spec.texturedir = f"{root}/{spec.texturedir}"  # type: ignore[attr-defined]
+
+    # Older episodes stored paths relative to the data directory, before hash references.
+    def asset_dir(directory: str) -> str:
+        relative = Path(directory)
+        if relative.parts[:1] == ("go2_sim",):
+            relative = Path("f4a154d8be7ba9855c8292fde5e051dd") / relative
+        return str(get_data(relative)) if is_reference(relative) else directory
+
+    spec.meshdir = asset_dir(spec.meshdir)
+    spec.texturedir = asset_dir(spec.texturedir)  # type: ignore[attr-defined]
     return spec
 
 
@@ -255,6 +263,7 @@ class Sim:
         rig: Rig,
         body: Callable[[mujoco.MjModel, mujoco.MjData], Body],
     ) -> None:
+        configure_mujoco_logging()
         self.scene = scene
         self.rig = rig
         self.model = build_model(scene, rig)
