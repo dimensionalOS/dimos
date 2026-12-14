@@ -89,6 +89,9 @@ _STARTUP_LIMIT_MARGIN_RAD = 0.15
 _HOME_SPEED_RAD_S = 0.5
 _PARK_SPEED_RAD_S = 1.0
 _HOME_TOLERANCE_RAD = 0.05
+# Maximum joint divergence (rad) allowed for the first position command after
+# exiting gravity float before accepting coordinator commands again.
+_SYNC_TOLERANCE_RAD = 0.06
 _POLL_S = 0.01
 
 _SYS_CLASS_NET = Path("/sys/class/net")
@@ -186,7 +189,7 @@ class A1ZConnection(ConnectionModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         prefix = f"{self.config.source}{SEPARATOR}"
-        self._joints = [f"{prefix}arm_joint{i}" for i in range(1, A1Z_DOF + 1)]
+        self._joints = [f"{prefix}arm_joint{joint_index}" for joint_index in range(1, A1Z_DOF + 1)]
         self._gripper = f"{prefix}gripper" if self.config.gripper else None
         self._robot: Any = None
         # Set when the SDK stops the arm or a motor reports a fault; only
@@ -194,7 +197,7 @@ class A1ZConnection(ConnectionModule):
         self._fault: str | None = None
         self._gripper_sent: float | None = None
         self._gravity_float = False
-        self._awaiting_sync_until = 0.0
+        self._awaiting_command_sync = False
         # The joints' latest measured positions (rad), replaced whole by the
         # reading thread.
         self._measured: list[float] = []
@@ -257,37 +260,94 @@ class A1ZConnection(ConnectionModule):
     def _clamp_sdk_pos(pos: NDArray[np.float64], limits: Any) -> NDArray[np.float64]:
         out = pos.copy()
         if limits is not None:
-            for i, (lo, hi) in enumerate(limits):
-                margin = min(1e-3, 0.01 * (hi - lo))
-                out[i] = float(np.clip(out[i], lo + margin, hi - margin))
+            for joint_index, (lower, upper) in enumerate(limits):
+                margin = min(1e-3, 0.01 * (upper - lower))
+                out[joint_index] = float(np.clip(out[joint_index], lower + margin, upper - margin))
         return out
 
     def _clamp_model_pos(self, pos: NDArray[np.float64]) -> NDArray[np.float64]:
         """Clamp joint angles slightly inside the dimOS model limits enforced by ControlCoordinator."""
         out = pos.copy()
-        for i, joint in enumerate(self._joints):
+        for joint_index, joint in enumerate(self._joints):
             limit = self.limits.get(f"{joint}/{Interface.POSITION}")
             if limit is None:
                 continue
-            lo = -math.inf if limit.lo is None else float(limit.lo)
-            hi = math.inf if limit.hi is None else float(limit.hi)
+            lower = -math.inf if limit.lo is None else float(limit.lo)
+            upper = math.inf if limit.hi is None else float(limit.hi)
             # Leave enough margin for steady-state PD gravity sag so ControlCoordinator
             # never sees a settled joint drift outside the URDF limit.
-            margin = min(0.06, 0.025 * (hi - lo)) if math.isfinite(hi - lo) else 0.0
-            out[i] = float(np.clip(out[i], lo + margin, hi - margin))
+            margin = min(0.06, 0.025 * (upper - lower)) if math.isfinite(upper - lower) else 0.0
+            out[joint_index] = float(np.clip(out[joint_index], lower + margin, upper - margin))
         return out
+
+    def _rollback_gravity_float(
+        self,
+        robot: Any,
+        info: dict[str, Any],
+        fallback_pos: NDArray[np.float64],
+        previous_gravity_comp: float,
+        *,
+        restore_stiffness: bool,
+        restore_zero_gravity: bool,
+    ) -> None:
+        """Best-effort restore to a safe non-float state after a partial float entry fails."""
+        try:
+            robot.gravity_comp_factor = previous_gravity_comp
+        except Exception as error:
+            logger.warning(f"A1ZConnection: could not restore gravity compensation: {error}")
+        if restore_stiffness:
+            try:
+                hold_pos = fallback_pos
+                with contextlib.suppress(Exception):
+                    hold_pos = self._clamp_sdk_pos(self._read_joints()[0], info.get("joint_limits"))
+                default_kp = np.asarray(info["default_kp"], dtype=float)
+                default_kd = np.asarray(info["default_kd"], dtype=float)
+                robot.command_joint_state(
+                    {
+                        "pos": hold_pos,
+                        "vel": np.zeros(A1Z_DOF),
+                        "kp": default_kp,
+                        "kd": default_kd,
+                    }
+                )
+            except Exception as error:
+                logger.warning(f"A1ZConnection: could not restore joint stiffness: {error}")
+        if restore_zero_gravity:
+            try:
+                robot.zero_gravity_mode = False
+            except Exception as error:
+                logger.warning(f"A1ZConnection: could not clear zero_gravity_mode: {error}")
 
     def _apply_gravity_float(self, robot: Any) -> None:
         """Apply zero-gravity hand-guiding float (kp=0, asymmetric kd, gripper free-drive)."""
         info = robot.get_robot_info()
         kd = np.asarray(self.config.float_kd, dtype=float)
         pos = self._clamp_sdk_pos(self._read_joints()[0], info.get("joint_limits"))
-        robot.gravity_comp_factor = float(self.config.float_gravity_scale)
-        robot.command_joint_state(
-            {"pos": pos, "vel": np.zeros(A1Z_DOF), "kp": np.zeros(A1Z_DOF), "kd": kd}
-        )
-        robot.zero_gravity_mode = True
-        robot.set_gripper_free_drive(True)
+        previous_gravity_comp = float(robot.gravity_comp_factor)
+        gravity_changed = False
+        stiffness_lowered = False
+        zero_gravity_enabled = False
+        try:
+            robot.gravity_comp_factor = float(self.config.float_gravity_scale)
+            gravity_changed = True
+            robot.command_joint_state(
+                {"pos": pos, "vel": np.zeros(A1Z_DOF), "kp": np.zeros(A1Z_DOF), "kd": kd}
+            )
+            stiffness_lowered = True
+            robot.zero_gravity_mode = True
+            zero_gravity_enabled = True
+            robot.set_gripper_free_drive(True)
+        except Exception:
+            if gravity_changed:
+                self._rollback_gravity_float(
+                    robot,
+                    info,
+                    pos,
+                    previous_gravity_comp,
+                    restore_stiffness=stiffness_lowered,
+                    restore_zero_gravity=zero_gravity_enabled,
+                )
+            raise
 
     def _exit_gravity_float(self, robot: Any) -> None:
         """Ease any over-limit joint smoothly inside coordinator limits and soft-ramp PD stiffness."""
@@ -301,21 +361,21 @@ class A1ZConnection(ConnectionModule):
         max_err = float(np.max(np.abs(end_pos - start_pos)))
         step_dt = 0.03
         steps = max(4, math.ceil(max(0.12, max_err / 0.5) / step_dt))
-        for step_idx in range(1, steps + 1):
-            alpha = step_idx / steps
+        for step_index in range(1, steps + 1):
+            alpha = step_index / steps
             target = start_pos + alpha * (end_pos - start_pos)
             kp_scale = 0.2 + 0.8 * alpha
             robot.command_joint_state(
                 {"pos": target, "vel": zeros, "kp": default_kp * kp_scale, "kd": default_kd}
             )
-            if step_idx < steps:
+            if step_index < steps:
                 time.sleep(step_dt)
         robot.zero_gravity_mode = False
         robot.set_gripper_free_drive(False)
         self._gripper_sent = None
         self._measured = end_pos.tolist()
         self._measured_at = time.monotonic()
-        self._awaiting_sync_until = time.monotonic() + 0.5
+        self._awaiting_command_sync = True
         self._gravity_float = False
 
     @rpc
@@ -334,11 +394,23 @@ class A1ZConnection(ConnectionModule):
             if want == self._gravity_float:
                 return self._gravity_float
             if want:
-                self._gravity_float = True
                 self._apply_gravity_float(robot)
+                self._awaiting_command_sync = False
+                self._gravity_float = True
             else:
                 self._exit_gravity_float(robot)
             return self._gravity_float
+
+    @rpc
+    def current_positions(self) -> Values:
+        """Latest measured joint positions keyed as ``"<source>/<joint>/position"``."""
+        measured = self._measured
+        if len(measured) != len(self._joints):
+            return {}
+        return {
+            f"{joint}/{Interface.POSITION}": position
+            for joint, position in zip(self._joints, measured, strict=True)
+        }
 
     @rpc
     def clear_errors(self) -> None:
@@ -418,13 +490,18 @@ class A1ZConnection(ConnectionModule):
                 )
             # A joint left out stays where it is.
             measured = self._measured
-            angles = [m if t is None else t for t, m in zip(targets, measured, strict=True)]
-            if self._awaiting_sync_until > 0.0:
-                now = time.monotonic()
-                max_diff = max(abs(a - m) for a, m in zip(angles, measured, strict=True))
-                if now < self._awaiting_sync_until and max_diff > 0.06:
+            angles = [
+                measured_angle if target is None else target
+                for target, measured_angle in zip(targets, measured, strict=True)
+            ]
+            if self._awaiting_command_sync:
+                max_diff = max(
+                    abs(angle - measured_angle)
+                    for angle, measured_angle in zip(angles, measured, strict=True)
+                )
+                if max_diff > _SYNC_TOLERANCE_RAD:
                     return
-                self._awaiting_sync_until = 0.0
+                self._awaiting_command_sync = False
             self._check_jump(angles, measured)
             self._robot.command_joint_pos(np.asarray(angles, dtype=float))
         if gripper is not None and gripper != self._gripper_sent:
