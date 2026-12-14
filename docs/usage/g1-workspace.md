@@ -64,7 +64,19 @@ A failed gate stays in the results.
 The existing G1 blueprint uses one physics owner and one camera renderer.
 The normal native module installation must include `voxel_ray_tracing`
 for the map. A source build uses the flake under
-`dimos/mapping/ray_tracing/rust`. Install the model files above first.
+`dimos/mapping/ray_tracing/rust`. For an isolated simulator installation
+you can also build the same executable from the locked Rust workspace
+in the [native installation layout](/docs/usage/native_modules.md).
+Run this in the repository root with the model files above installed.
+
+```bash
+export DIMOS_NATIVE_DIR="$PWD/.venv/dimos-native"
+cargo install --locked --root "$DIMOS_NATIVE_DIR/voxel_ray_tracing" \
+  --path dimos/mapping/ray_tracing/rust --bin voxel_ray_tracing
+```
+
+Use the complete native module directory on a machine that also runs
+the camera drivers. Start the existing blueprint as follows.
 
 ```bash
 dimos --simulation mujoco --transport zenoh --viewer none run unitree-g1-sonic-wbc \
