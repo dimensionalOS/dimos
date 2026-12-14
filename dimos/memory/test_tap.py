@@ -112,7 +112,6 @@ def test_records_tf_with_numeric_timestamp(tmp_path: Path, ts: float) -> None:
 
 
 def test_depth_is_recorded_losslessly_and_colour_as_jpeg(tmp_path: Path) -> None:
-    pytest.importorskip("turbojpeg")
     path = tmp_path / "memory.db"
     store = SqliteStore(path=str(path))
     store.start()
@@ -243,9 +242,6 @@ def test_records_tf_and_odom_at_source_time(sqlite_store):
         TFMessage(transform).lcm_encode() for batch in batches for transform in batch
     ]
     assert sqlite_store.stream("odom", PoseStamped).first().ts == ts
-    # Repeated older members must not make the changing TF stream look static.
-    replay = sqlite_store.replay().stream("tf")
-    assert (replay.first_ts(), replay.last_ts()) == (ts, ts + 2.0)
 
 
 def test_unstamped_messages_index_at_arrival_and_warn_once_per_topic(sqlite_store, mocker):

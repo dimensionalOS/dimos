@@ -12,19 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use anyhow::{Context, Result};
-use lcm_msgs::foxglove_msgs::CompressedVideo;
-use lcm_msgs::geometry_msgs::{
+use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
+use crate::lcm_msgs::geometry_msgs::{
     PointStamped, PoseArray, PoseStamped, PoseWithCovarianceStamped, TwistStamped,
     TwistWithCovarianceStamped, WrenchStamped,
 };
-use lcm_msgs::nav_msgs::{OccupancyGrid, Odometry, Path};
-use lcm_msgs::sensor_msgs::{
+use crate::lcm_msgs::nav_msgs::{OccupancyGrid, Odometry, Path};
+use crate::lcm_msgs::sensor_msgs::{
     BatteryState, CameraInfo, CompressedImage, Image, Imu, JointState, Joy, PointCloud2,
 };
-use lcm_msgs::std_msgs::Header;
-use lcm_msgs::tf2_msgs::TFMessage;
-use lcm_msgs::vision_msgs::{Detection2D, Detection2DArray, Detection3D, Detection3DArray};
+use crate::lcm_msgs::std_msgs::Header;
+use crate::lcm_msgs::tf2_msgs::TFMessage;
+use crate::lcm_msgs::vision_msgs::{Detection2D, Detection2DArray, Detection3D, Detection3DArray};
+use anyhow::{Context, Result};
 
 use crate::{Codec, StreamConfig, IMAGE_PAYLOAD_TYPE};
 
@@ -58,7 +58,7 @@ pub(crate) fn decode(
             "JSON codec requires std_msgs.String"
         );
         let message =
-            lcm_msgs::std_msgs::String::decode(data).context("invalid String envelope")?;
+            crate::lcm_msgs::std_msgs::String::decode(data).context("invalid String envelope")?;
         let document: serde_json::Value =
             serde_json::from_str(&message.data).context("invalid JSON document")?;
         let ts = if let Some(field) = &stream.timestamp_field {
@@ -185,8 +185,8 @@ pub(crate) fn header_timestamp(sec: i32, nsec: i32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lcm_msgs::std_msgs::String as LcmString;
-    use lcm_msgs::std_msgs::{Header, Time};
+    use crate::lcm_msgs::std_msgs::String as LcmString;
+    use crate::lcm_msgs::std_msgs::{Header, Time};
 
     #[test]
     fn pose_arrays_preserve_source_time_including_zero_and_subsecond_stamps() {

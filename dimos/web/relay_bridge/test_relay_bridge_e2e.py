@@ -315,7 +315,7 @@ def test_full_session_flow_and_lazy_encode(
             assert odom.header.delivery == "reliable"
 
             image = next(f for f in frames if f.header.ch == "color_image")
-            assert bytes(image.payload[:2]) == b"\xff\xd8"  # real TurboJPEG output
+            assert bytes(image.payload[:2]) == b"\xff\xd8"  # real libjpeg-turbo output
             assert image.header.meta == {"w": 64, "h": 48}
             assert image.header.delivery == "latest"
 

@@ -28,11 +28,10 @@ in that pane; until then the wrist cameras log and retry.
 
 - `ROS_DOMAIN_ID=1` (new-gen V2.3.0), `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`.
 - ROS 2 Humble ships `rclpy` built for CPython 3.10, so the venv must use the
-  robot's system interpreter. `.python-version` says 3.12, so pass `--python`
+  robot's system interpreter. `.python-version` says 3.14, so pass `--python`
   explicitly rather than relying on direnv:
 
   ```bash
-  sudo apt-get install -y libturbojpeg0-dev   # pyturbojpeg needs the native lib
   uv sync --python /usr/bin/python3.10 --python-preference only-system \
           --no-default-groups --extra base --extra manipulation --extra cpu
   uv pip install python-socketio         # runtime dep of the viewer, only declared in the lint group
