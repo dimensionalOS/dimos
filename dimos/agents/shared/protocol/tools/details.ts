@@ -62,6 +62,12 @@ export const DETAILS = {
   job: Type.Object({ limit }),
   profile: Type.Object({ limit }),
   background: Type.Object({ limit }),
+  /** A Python cell: CellsModule's `python`, awaited with `python_wait`. */
+  python: Type.Object({
+    /** CellsModule's number for the cell; null when none ran. */
+    cell: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+    limit,
+  }),
 };
 
 export type DetailsByTool = { readonly [N in keyof typeof DETAILS]: Static<(typeof DETAILS)[N]> };
@@ -71,8 +77,8 @@ export type Background = Static<typeof BackgroundSchema>;
 /** The agent's tools, exactly the plan's table. */
 export type AgentToolName = keyof DetailsByTool;
 
-/** The HarnessRuntime skills offered as tools; their schemas come from McpServer. */
-export type RuntimeToolName = Extract<AgentToolName, "inventory" | "stream_get" | "agent_module">;
+/** The HarnessRuntime and CellsModule skills offered as tools; their schemas come from McpServer. */
+export type RuntimeToolName = Extract<AgentToolName, "inventory" | "stream_get" | "agent_module" | "python">;
 
 /** A result's `details` as read back from the store: the tool's own shape, keyed by the tool that wrote it. */
 export type ToolDetails =

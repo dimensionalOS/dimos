@@ -1,6 +1,7 @@
 import type { AgentModuleName } from "#dimos/agents/shared/protocol/runtime/event.ts";
 import type { ConversationId, JsonObject } from "@earendil-works/pi-durable";
 import type { DimosConnection } from "#dimos/agents/harness/dimos/connection.ts";
+import { SKILL_CALL_TIMEOUT_MS } from "#dimos/agents/harness/dimos/connection.ts";
 import type { Facts } from "#dimos/agents/shared/protocol/runtime/context.ts";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { Inventory } from "#dimos/agents/shared/protocol/runtime/inventory.ts";
@@ -144,7 +145,7 @@ export class RuntimeClient {
     args: JsonObject,
     caller: ConversationId | null,
   ): Promise<ModuleOutcome> {
-    const outcome = await this.connection.callTool("agent_module", args, { caller, timeoutMs: 120_000 });
+    const outcome = await this.connection.callTool("agent_module", args, { caller, timeoutMs: SKILL_CALL_TIMEOUT_MS });
     if (outcome.structured !== undefined)
       return moduleOutcomeDecoder.decode(skillResultDecoder.decode(outcome.structured).metadata);
     if (!outcome.isError) throw new Error(`agent_module ${op} answered without an outcome: ${textOf(outcome.content)}`);

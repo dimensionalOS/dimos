@@ -168,6 +168,20 @@ console.log(new Date(job.firstDue).toISOString());
 await agent.close(context);
 ```
 
+### Profile limits and the `python` tool
+
+A profile's optional `tools`, `withoutExtensions` and `contextPolicy` fields narrow its conversations.
+[profiles/context.ts](/dimos/agents/harness/profiles/context.ts) writes the first two to the conversation's `AgentState`
+by name when it starts, so a tool that registers later, such as `python`, still applies. A profile that leaves out
+`dimos-runtime` starts without a runtime baseline, and its inputs carry no runtime changes.
+[context/policy.ts](/dimos/agents/harness/context/policy.ts) applies `contextPolicy`: before each request it replaces
+older pictures, in tool results and user messages, with a note, and it ends a run whose replies reach the limit. A run
+ends as `done` when a reply has no tool call; whoever drives the conversation decides what that means.
+
+The `python` tool ([tools/lib/cells.ts](/dimos/agents/harness/tools/lib/cells.ts)) runs cells in
+[CellsModule](/docs/usage/agent/runtime.md#python-cells-cellsmodule). The harness offers it whenever McpServer lists
+both `python` and `python_wait`, and waits through `python_wait` itself, so the model sees one call per cell.
+
 ## API
 
 | Member                                   | File                                                               | What it does                                                                                                                                                                                                                                                                                                                                                                |
@@ -175,7 +189,7 @@ await agent.close(context);
 | `openAgent(options, context)`            | [main.ts](/dimos/agents/harness/main.ts)                                                 | Opens the store, installs the extensions, resumes pending work, starts the background services and returns an `Agent`. `options` is the install, pi-ai's `Models`, the store, tool-result and render paths, the skill roots, an optional `profilesDir` (defaults to `profiles/` beside the store for embedded callers), the per-conversation `defaults`, the gateway's environment, a `report` sink for errors raised in background work, and an optional `now` clock. |
 | `agent.harness`                          | pi-durable                                                         | `conversation(id)` for a handle to configure, `submission(id)` to wait on an input, `commit((tx) => ...)` to read entries and documents, `abortTask(id)` to end a run.                                                                                                                                                                                                      |
 | `agent.inputs`                           | [inputs/gate.ts](/dimos/agents/harness/inputs/gate.ts)                                   | The one door into a conversation. `submit(conversation, draft, context)` for user, event, job and runtime inputs, with `whenBusy` deciding what happens during a run. `withdrawUser` takes queued text back.                                                                                                                                                                |
-| `agent.conversations`                    | [conversations.ts](/dimos/agents/harness/conversations.ts)                               | `start(cwd, request, context)` creates a conversation with the defaults and a runtime baseline, once per request. `markSeen` and `seen` keep the newest entry shown per conversation.                                                                                                                                                                                       |
+| `agent.conversations`                    | [conversations.ts](/dimos/agents/harness/conversations.ts)                               | `start(cwd, request, context, profile?)` creates a conversation with the defaults, the profile (the saved default when omitted) and, unless the profile leaves out `dimos-runtime`, a runtime baseline, once per request. `markSeen` and `seen` keep the newest entry shown per conversation.                                       |
 | `agent.history`                          | [history/forks.ts](/dimos/agents/harness/history/forks.ts)                               | `edit`, `summarizeUpTo` and `summarizeFrom`, each a fork recorded under its request and returning a `Branch`.                                                                                                                                                                                                                                                               |
 | `agent.runtime`                          | [dimos/client.ts](/dimos/agents/harness/dimos/client.ts)                                 | Typed MCP calls for `snapshot`, `inventory`, `createModule`, and `moduleOp`. `relay(inventory?)` opens or reuses the process's Web SDK session from the inventory endpoint.                                                                                                                                                                                                 |
 | `agent.jobs`                             | [jobs/ops.ts](/dimos/agents/harness/jobs/ops.ts)                                         | `create`, `update`, `remove`, `run` and `nextDue`, shared with the model's `job` tool.                                                                                                                                                                                                                                                                                      |

@@ -14,7 +14,7 @@ import { ContextBudget } from "#dimos/agents/harness/limit/budget.ts";
 import { ConversationHistory } from "#dimos/agents/harness/history/forks.ts";
 import { Conversations } from "#dimos/agents/harness/conversations.ts";
 import { Detacher } from "#dimos/agents/harness/background/detacher.ts";
-import { DimosConnection } from "#dimos/agents/harness/dimos/connection.ts";
+import { DimosConnection, SKILL_CALL_TIMEOUT_MS } from "#dimos/agents/harness/dimos/connection.ts";
 import { EventDrafts } from "#dimos/agents/harness/events/message.ts";
 import { EventIntake } from "#dimos/agents/harness/events/intake.ts";
 import { FileRenderer, modelImages } from "#dimos/agents/shared/render/render.ts";
@@ -33,6 +33,7 @@ import { Status } from "#dimos/agents/shared/protocol/status.ts";
 import { TrajectorySender } from "#dimos/agents/harness/trajectory/sender.ts";
 import { bashTool } from "#dimos/agents/harness/tools/bash.ts";
 import { contextExtension } from "#dimos/agents/harness/context/extension.ts";
+import { contextPolicyExtension } from "#dimos/agents/harness/context/policy.ts";
 import { createJobTask } from "#dimos/agents/harness/jobs/task.ts";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { editTool } from "#dimos/agents/harness/tools/edit.ts";
@@ -186,7 +187,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     },
   });
   const detacher = new Detacher(inputs, report);
-  const firing: JobFiringDeps = { inputs, connection, skillTimeoutMs: 120_000 };
+  const firing: JobFiringDeps = { inputs, connection, skillTimeoutMs: SKILL_CALL_TIMEOUT_MS };
   const jobTask = createJobTask(firing);
   const jobs = new JobOps(harness, jobTask, firing);
   const catalog = await RuntimeToolCatalog.load(harness, context);
@@ -216,6 +217,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   });
   registry.install(contextExtension({ inputs, mayChangeSystem: (name) => mayChangeSystem(table)(name) }));
   catalog.schemas.subscribe(installTools);
+  registry.install(contextPolicyExtension(harness));
   registry.install(budget.extension());
   registry.install(jobsExtension(jobTask));
   registry.install(detacher.extension());

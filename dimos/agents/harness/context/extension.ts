@@ -2,6 +2,7 @@ import type { ConversationId, Extension } from "@earendil-works/pi-durable";
 import type { InputGate } from "#dimos/agents/harness/inputs/gate.ts";
 import { GenerationTask, ToolTask, defineExtension, hook } from "@earendil-works/pi-durable";
 import { baselineSection } from "#dimos/agents/harness/context/baseline.ts";
+import { RUNTIME_EXTENSION } from "#dimos/agents/harness/context/observer.ts";
 import { hydrateToolResultPreviews } from "#dimos/agents/shared/render/preview-refs.ts";
 
 type ContextExtensionOptions = {
@@ -14,7 +15,7 @@ type ContextExtensionOptions = {
 export function contextExtension(options: ContextExtensionOptions): Extension {
   const changedIn = new Set<ConversationId>();
   return defineExtension({
-    name: "dimos-runtime",
+    name: RUNTIME_EXTENSION,
     sections: [baselineSection()],
     hooks: [
       hook(ToolTask, {

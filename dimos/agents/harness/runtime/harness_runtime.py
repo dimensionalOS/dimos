@@ -26,7 +26,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 from reactivex.disposable import Disposable
 
-from dimos.agents.annotation import current_skill_context, skill
+from dimos.agents.annotation import current_conversation, skill
 from dimos.agents.harness.runtime.agent_module_manager import (
     AgentModuleManager,
     AgentModuleOutcome,
@@ -36,7 +36,6 @@ from dimos.agents.harness.runtime.agent_module_manager import (
 from dimos.agents.harness.runtime.constants import (
     AGENT_MODULE_PACKAGE,
     CONNECT_TIMEOUT_S,
-    CONVERSATION_META,
     HARNESS_EVENT_METHOD,
     HARNESS_STATUS_METHOD,
     JSON,
@@ -70,16 +69,6 @@ R = TypeVar("R")
 
 StatusCause: TypeAlias = Literal["agent_module", "system_modules"]
 """An agent module operation or a change to the coordinator's module set."""
-
-
-def _caller() -> int | None:
-    context = current_skill_context()
-    if context is None:
-        return None
-    conversation = context.get("meta", {}).get(CONVERSATION_META)
-    if isinstance(conversation, int) and not isinstance(conversation, bool):
-        return conversation
-    return None
 
 
 class TrajectoryStep(BaseModel):
@@ -264,7 +253,9 @@ class HarnessRuntime(Module):
     ) -> AgentModuleOutcome:
         match op:
             case "create":
-                return self._modules.create(name, Path(path) if path else None, owner=_caller())
+                return self._modules.create(
+                    name, Path(path) if path else None, owner=current_conversation()
+                )
             case "restart":
                 return self._modules.restart(name)
             case "unload":

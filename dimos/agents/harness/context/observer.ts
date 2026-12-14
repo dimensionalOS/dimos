@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Conversation, Harness } from "@earendil-works/pi-durable";
+import type { AgentState, Conversation, Harness } from "@earendil-works/pi-durable";
+import { AgentDoc } from "@earendil-works/pi-durable";
 import type { Fact, Facts, RuntimeChange } from "#dimos/agents/shared/protocol/runtime/context.ts";
 import type { LinkStatus } from "#dimos/agents/shared/protocol/gateway/link.ts";
 import type { Observation } from "#dimos/agents/harness/context/facts.ts";
@@ -27,6 +28,17 @@ type ObserverOptions = {
   readonly report: (error: unknown) => void;
 };
 
+/** The extension that tells the model the runtime; a conversation whose agent leaves it out is told no changes. */
+export const RUNTIME_EXTENSION = "dimos-runtime";
+
+/** Whether a conversation's agent selection leaves out the runtime extension, as its profile may. */
+export function leavesOutRuntime(state: Readonly<AgentState> | undefined): boolean {
+  const extensions = state?.extensions;
+  if (extensions === undefined) return false;
+  if (Array.isArray(extensions)) return !extensions.includes(RUNTIME_EXTENSION);
+  return (extensions.remove ?? []).includes(RUNTIME_EXTENSION);
+}
+
 function unreachable(link: LinkStatus): Fact {
   return {
     section: "Environment",
@@ -44,13 +56,15 @@ export class RuntimeObserver {
   }
 
   /**
-   * The change the next input should carry, null when the model already knows the current runtime or the observation
-   * timed out, and the facts the conversation was told before it.
+   * The change the next input should carry, null when the model already knows the current runtime, the observation
+   * timed out or the conversation leaves out the runtime, and the facts the conversation was told before it.
    */
   async changeFor(
     conversation: Conversation,
     context: Context,
   ): Promise<{ readonly change: RuntimeChange | null; readonly told: Facts }> {
+    if (leavesOutRuntime(await this.options.harness.snapshot(AgentDoc, conversation.id, context)))
+      return { change: null, told: {} };
     const [observation, told] = await Promise.all([
       this.current(context),
       toldFacts(conversation, this.options.harness, context),

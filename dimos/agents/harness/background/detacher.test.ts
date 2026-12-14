@@ -142,6 +142,7 @@ async function open(name: string, model: ReturnType<typeof scriptedModel>, repor
         job: null,
         profile: null,
         background: null,
+        python: null,
       },
       limiter,
       detacher,

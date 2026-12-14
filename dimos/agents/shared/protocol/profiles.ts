@@ -4,7 +4,26 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 
 export const profileSelections = ["blueprints", "availableSkills", "alwaysLoadedSkills"] as const;
+/** Optional fields that narrow a conversation: its tools, its extensions and how its context is kept. */
+export const profileLimits = ["tools", "withoutExtensions", "contextPolicy"] as const;
 const names = Type.Array(Type.String({ minLength: 1 }));
+const ContextPolicySchema = Type.Object(
+  {
+    pictures: Type.Optional(
+      Type.Object(
+        { maxImages: Type.Integer({ minimum: 1 }), keepImages: Type.Integer({ minimum: 0 }) },
+        {
+          additionalProperties: false,
+          description: "Past maxImages pictures in a request, the oldest are left out until keepImages remain.",
+        },
+      ),
+    ),
+    maxReplies: Type.Optional(
+      Type.Integer({ minimum: 1, description: "The run ends with the tool round that reaches this many replies." }),
+    ),
+  },
+  { additionalProperties: false },
+);
 const fields = {
   name: Type.String({ minLength: 1 }),
   description: Type.String(),
@@ -12,6 +31,13 @@ const fields = {
   blueprints: names,
   availableSkills: names,
   alwaysLoadedSkills: names,
+  tools: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { description: "Exactly the tools offered." })),
+  withoutExtensions: Type.Optional(
+    Type.Array(Type.String({ minLength: 1 }), {
+      description: "Harness extensions left out, such as dimos-prompt or dimos-runtime.",
+    }),
+  ),
+  contextPolicy: Type.Optional(ContextPolicySchema),
 };
 
 export const ProfileSchema = Type.Object(
@@ -39,6 +65,7 @@ export const ProfileEditSchema = Type.Object({
 });
 export type ProfileEdit = Static<typeof ProfileEditSchema>;
 export type Profile = Static<typeof ProfileSchema>;
+export type ContextPolicy = Static<typeof ContextPolicySchema>;
 export type ProfileDraft = Static<typeof ProfileDraftSchema>;
 export type ProfileIdentity = Pick<Profile, "id" | "name" | "description">;
 export type ProfileCatalog = {

@@ -15,6 +15,7 @@ import type { InputOutcome, Transcript, TranscriptItem } from "#dimos/agents/sha
 import type { UserRequestId } from "#dimos/agents/shared/protocol/conversation/input.ts";
 import { refusalText } from "#dimos/agents/shared/view-models/outcome.ts";
 import type { Command, CommandContext } from "#dimos/agents/cli/commands/base.ts";
+import { imageFileContent } from "#dimos/agents/shared/render/files.ts";
 
 function textOf(content: readonly { readonly type: string; readonly text?: string }[]): string {
   return content.flatMap((block) => (block.type === "text" && block.text !== undefined ? [block.text] : [])).join("");
@@ -146,21 +147,10 @@ class JsonLinesPrinter implements RunPrinter {
   finishLine(): void {}
 }
 
-async function shownConversation(
-  client: Client,
-  gateway: Ref<typeof GatewayContract>,
-  options: CommandContext,
-): Promise<{ readonly conversation: Ref<typeof ConversationContract>; readonly id: ConversationId } | string> {
-  let id = options.conversation;
-  if (id === null) {
-    const created = await retryByRequestId(
-      client,
-      { request: newActionRequest(), cwd: options.cwd, profile: options.profile },
-      (sameArgs) => owner(gateway).createConversation(sameArgs),
-    );
-    if (!created.ok) return refusalText(created.refusal);
-    id = created.value.conversation;
-  }
+type OwnedConversation = { readonly conversation: Ref<typeof ConversationContract>; readonly id: ConversationId };
+
+/** The conversation as its owner; the refusal's text when this client may only view it. */
+export async function ownedConversation(client: Client, id: ConversationId): Promise<OwnedConversation | string> {
   const conversation = await Promise.race([
     client.host.get(ConversationContract, { conversation: id, role: "owner" }),
     client.ended,
@@ -172,15 +162,40 @@ async function shownConversation(
   return { conversation, id };
 }
 
+async function shownConversation(
+  client: Client,
+  gateway: Ref<typeof GatewayContract>,
+  options: CommandContext,
+): Promise<OwnedConversation | string> {
+  let id = options.conversation;
+  if (id === null) {
+    const created = await retryByRequestId(
+      client,
+      { request: newActionRequest(), cwd: options.cwd, profile: options.profile },
+      (sameArgs) => owner(gateway).createConversation(sameArgs),
+    );
+    if (!created.ok) return refusalText(created.refusal);
+    id = created.value.conversation;
+  }
+  return ownedConversation(client, id);
+}
+
 /**
- * `dimos agent run PROMPT`: one follow-up into a new or given conversation, its streamed text on stdout, `[tool]`
- * lines on stderr, and its outcome as the exit code: 0 when answered, 1 when unanswered or refused. With `--json`,
- * stdout carries JsonLinesPrinter's lines instead. A reconnect resends `outcomes` whole, so the outcome cannot be
- * missed.
+ * `dimos agent run PROMPT`: one follow-up into a new or given conversation, with the `--image` files, its streamed
+ * text on stdout, `[tool]` lines on stderr, and its outcome as the exit code: 0 when answered, 1 when unanswered or
+ * refused. With `--json`, stdout carries JsonLinesPrinter's lines instead. A reconnect resends `outcomes` whole, so the
+ * outcome cannot be missed.
  */
 export const printRun: Command = async (options) => {
   const prompt = options.args.join(" ").trim();
   if (prompt === "") throw new Error("dimos agent run needs a PROMPT");
+  const images = await Promise.all(
+    options.images.map((path) =>
+      imageFileContent(path).catch((error: unknown) => {
+        throw new Error(`--image ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      }),
+    ),
+  );
   await options.startGateway();
   try {
     const client = await connect(unixSocket({ path: options.paths.socket, label: "print" }));
@@ -204,7 +219,7 @@ export const printRun: Command = async (options) => {
         try {
           const sent = await retryByRequestId(
             client,
-            { request, text: prompt, images: [], whenBusy: "followUp" as const },
+            { request, text: prompt, images, whenBusy: "followUp" as const },
             (sameArgs) => owner(conversation).send(sameArgs),
           );
           if (!sent.ok) {

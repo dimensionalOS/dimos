@@ -97,6 +97,8 @@ The chat header and conversation listings identify the loaded profile. A CLI ove
 
 Selecting a custom profile automatically loads its `SKILL.md` as a skill. Its instructions and the other always-loaded skills arrive together in conversation context before the first response. Available skills supply a name and description; the agent reads their instructions with its `profile` tool when needed. Profile skill instructions are captured when the conversation starts and survive later skill-file edits. Skill names come from `SKILL.md` frontmatter in the bundled or user skill directories.
 
+A profile can also narrow its conversations with optional fields under `dimos`, which the menu does not edit: `tools` offers exactly the named tools, `withoutExtensions` leaves out harness extensions such as `dimos-prompt` (the dimOS agent prompt) or `dimos-runtime` (the runtime facts), and `contextPolicy` sets `pictures: {maxImages, keepImages}` (past `maxImages` pictures in a request, the oldest are left out until `keepImages` remain) and `maxReplies` (the run ends with the tool round that reaches that many replies). Guidance about tools the profile does not offer, such as the profile workspace and its modules, is left out of its context.
+
 Profiles record the expected blueprints. Start them with the existing `dimos run` commands. Loading, browsing, saving, or setting a default profile does not start dimOS. The preview shows the profile's definition. Disconnected conversations can still help with planning and setup. All conversations share the robot runtime, and module notices continue to reach the conversation that owns the module.
 
 ## The terminal
@@ -184,7 +186,8 @@ loginctl enable-linger "$USER"
 | Command | What it does |
 |---|---|
 | `dimos agent [--profile NAME \| --conversation ID] [--view] [--cwd DIR]` | Opens a terminal. Without `--conversation`, it starts a new conversation using the selected or default profile. It starts the gateway if none runs. |
-| `dimos agent run [--profile NAME \| --conversation ID] [--cwd DIR] [--json] PROMPT` | Sends `PROMPT` to a new conversation, or to conversation `ID`, and prints the answer. With `--json`, it prints the new transcript items and then the outcome as JSON lines. |
+| `dimos agent run [--profile NAME \| --conversation ID] [--cwd DIR] [--json] [--image FILE]... PROMPT` | Sends `PROMPT`, with any image files, to a new conversation, or to conversation `ID`, and prints the answer. With `--json`, it prints the new transcript items and then the outcome as JSON lines. |
+| `dimos agent abort --conversation ID` | Stops the conversation's run and withdraws its queued inputs. |
 | `dimos agent conversations` | Lists the conversations, newest first. |
 | `dimos agent gateway` | Runs the gateway in the foreground. The service runs this command. |
 | `dimos agent status` | Shows whether the gateway runs. A socket file that nothing answers is reported as stale. |

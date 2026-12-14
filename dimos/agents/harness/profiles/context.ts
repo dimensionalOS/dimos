@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { ConversationId, DocumentReader } from "@earendil-works/pi-durable";
+import type { AgentState, ConversationId, DocumentReader } from "@earendil-works/pi-durable";
 import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
 import { GENERAL_PROFILE } from "#dimos/agents/shared/protocol/profiles.ts";
 import { GenerationTask, defineDoc, defineExtension, hook, section } from "@earendil-works/pi-durable";
@@ -32,22 +32,43 @@ export async function boundProfile(
   return (await reader.snapshot(BoundProfileDoc, conversation, context)) ?? { profile: GENERAL_PROFILE, skills: [] };
 }
 
+/** Whether a conversation with the profile offers the tool. */
+function offers(profile: Profile, tool: string): boolean {
+  return profile.tools === undefined || profile.tools.includes(tool);
+}
+
+/**
+ * The conversation's `pi.agent` choices the profile makes: the extensions it leaves out and its exact tools. By name,
+ * so they hold before the tools they name register, as `python` does once McpServer lists CellsModule's tools.
+ */
+export function profileAgent(profile: Profile): Pick<AgentState, "extensions" | "tools"> {
+  return {
+    ...(profile.withoutExtensions === undefined ? {} : { extensions: { remove: [...profile.withoutExtensions] } }),
+    ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
+  };
+}
+
 export function skillInstructions(skill: BoundSkill): string {
   return `Skill directory: ${dirname(skill.path)}\n\n${skill.instructions}`;
 }
 
-/** Build the conversation's skill context from its frozen files. */
+/** Build the conversation's skill context from its frozen files. Guidance for tools the profile leaves out is left out. */
 function loadedSkillContext(bound: BoundProfile): string {
   const blocks = bound.skills
     .filter((skill) => skill.mode === "always")
     .map((skill) => `Loaded skill ${skill.name}:\n${skillInstructions(skill)}`);
-  if (bound.skillPath) {
+  if (bound.skillPath && offers(bound.profile, "edit")) {
     blocks.push(
       `The entire selected profile directory (${dirname(bound.skillPath)}) is your persistent workspace for this deployment. Use read, edit, and write there as part of doing the task. You can revise any existing file and create files or directories as useful procedures, helpers, and findings emerge. Read the current file before editing it. Link new resources from SKILL.md or the guide that uses them so future sessions can find them. When setup yields a reusable finding or blocker, update the deployment guide before handing back to the user.`,
+    );
+  }
+  if (bound.skillPath && offers(bound.profile, "agent_module")) {
+    blocks.push(
       "Before repeating an inline script, check inventory for an existing RPC. If the operation is missing, expose it as a documented, parameterized RPC in a profile module and use it on the next attempt. Deploy a new module with agent_module op=create and the absolute source path. Use the filename stem as its runtime name when available. Edit its source and explicitly restart to deploy changes. Check the live runtime for active blueprints.",
     );
   }
-  if (bound.modules?.length) blocks.push(`Available profile module sources:\n${bound.modules.join("\n")}`);
+  if (bound.modules?.length && offers(bound.profile, "agent_module"))
+    blocks.push(`Available profile module sources:\n${bound.modules.join("\n")}`);
   return blocks.join("\n\n");
 }
 
@@ -58,15 +79,18 @@ export function profileExtension(catalog: { readonly value: readonly CatalogSkil
       section("skills", async (input, context) => {
         const bound = await boundProfile(input.read, input.conversationId, context);
         const selected = bound.skills.filter((skill) => skill.path !== bound.skillPath);
-        const listed = catalog.value.filter(
-          (skill) =>
-            (bound.profile.id === GENERAL_PROFILE.id || skill.bundled) &&
-            !selected.some((item) => item.name === skill.name),
-        );
+        // Skills are loaded by reading their file, available ones with the profile tool.
+        const listed = offers(bound.profile, "read")
+          ? catalog.value.filter(
+              (skill) =>
+                (bound.profile.id === GENERAL_PROFILE.id || skill.bundled) &&
+                !selected.some((item) => item.name === skill.name),
+            )
+          : [];
         const lines = [
           ...skillListing(listed),
           ...selected
-            .filter((skill) => skill.mode === "available")
+            .filter((skill) => skill.mode === "available" && offers(bound.profile, "profile"))
             .map(
               (skill) =>
                 `Available skill ${skill.name}: ${skill.description}. Read its frozen instructions with profile op=read_skill name=${JSON.stringify(skill.name)} when relevant.`,

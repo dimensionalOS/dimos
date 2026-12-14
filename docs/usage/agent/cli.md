@@ -22,6 +22,8 @@ until a gateway answers, so a command first checks for one with `gatewayState` o
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `[--conversation ID] [--view] [--cwd DIR]`            | Opens the [terminal](/docs/development/agent/tui.md) on a new conversation, or on `--conversation`. `--view` opens it read-only |
 | `run [--conversation ID] [--cwd DIR] [--json] PROMPT` | Sends `PROMPT` to a new conversation, or to `--conversation`, and streams the answer, or JSON lines with `--json`           |
+| `run --profile NAME [--image FILE]... PROMPT`         | Starts the new conversation with a saved profile, by id or name, and sends image files with the prompt                      |
+| `abort --conversation ID`                             | Stops the conversation's run and withdraws its queued inputs                                                                |
 | `status [--json]`                                     | Prints the gateway, its dimOS link, modules, jobs and streams                                                               |
 | `conversations`                                       | Lists the conversations, newest first                                                                                       |
 | `gateway [--daemon]`                                  | Runs the gateway in the foreground, or in the background with `--daemon`                                                    |
@@ -83,7 +85,7 @@ export const runLink: Command = async ({ paths, startGateway }) => {
   gateway of another build.
 
 [commands/base.ts](/dimos/agents/cli/commands/base.ts) declares `CommandContext`: `paths` from `agentPaths(env)`, `env`, the parsed
-`--conversation`, `--cwd`, `--view`, `--json` and `--daemon`, the remaining positionals as `args`, `bundledSkillsDir`, and
+`--conversation`, `--cwd`, `--view`, `--json`, `--daemon`, `--profile` and `--image`, the remaining positionals as `args`, `bundledSkillsDir`, and
 `startGateway`. A new flag needs an entry in the `parseArgs` options in `main.ts` and a field here.
 [boundaries.test.ts](/dimos/agents/test/boundaries.test.ts) fails when a file in `commands/` does not import `base.ts`.
 

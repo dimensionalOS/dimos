@@ -32,12 +32,18 @@ type CallOptions = {
   readonly signal?: AbortSignal;
 };
 
+/** McpServer's limit on one skill call, its RPC timeout (`DEFAULT_RPC_TIMEOUT` in dimos/protocol/rpc/spec.py). */
+export const SKILL_CALL_TIMEOUT_MS = 120_000;
+
 /** A `tools/call` result: model content from `toLlmContent`, and `structuredContent`, which `toLlmContent` drops. */
-type ToolCallOutcome = {
+export type ToolCallOutcome = {
   readonly content: readonly (TextContent | ImageContent)[];
   readonly structured: unknown;
   readonly isError: boolean;
 };
+
+/** One McpServer call by tool name, on behalf of whoever made it. */
+export type RemoteCall = (tool: string, args: JsonObject) => Promise<ToolCallOutcome>;
 
 /** Thrown at once by a call while the link is not up, instead of waiting for a timeout. */
 export class DimosUnavailable extends Error {

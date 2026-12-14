@@ -10,6 +10,8 @@ export type CommandContext = {
   readonly view: boolean;
   readonly json: boolean;
   readonly daemon: boolean;
+  /** Image files sent with the input. */
+  readonly images: readonly string[];
   readonly args: readonly string[];
   readonly bundledSkillsDir: string;
   readonly startGateway: () => Promise<void>;

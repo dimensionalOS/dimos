@@ -157,6 +157,31 @@ Nested `Image` and `PointCloud2` values become exported files and path reference
 numbers. Images are saved as JPEG; clouds are saved as XYZ JSON, with a uniform stride above 200,000 points. Points with
 a NaN or infinite coordinate are dropped. The export directory retains at most 50 files.
 
+### Python cells: `CellsModule`
+
+[CellsModule](/dimos/agents/cells/cells_module.py) gives each conversation a persistent Python sandbox, a child process
+whose variables live from one cell to the next. Add `CellsModule.blueprint(setup="package.module:function")` to a
+blueprint that has McpServer; the agent harness then offers the model a `python` tool.
+
+`python` runs arbitrary code with the permissions of the dimOS process. Like every skill, it is offered to any MCP client
+that reaches McpServer, not only to the agent harness. The harness names its conversation in each call; calls that name
+none, such as those from other MCP clients, share one session.
+
+- `python(code)` runs a cell and returns its printed output, the value of its last expression, any error, and the
+  pictures it showed, as MCP image blocks.
+- A cell may run for minutes, but McpServer's call to a skill fails after the RPC timeout (`DEFAULT_RPC_TIMEOUT` in
+  [spec.py](/dimos/protocol/rpc/spec.py)). So a cell still running after `poll_s`, which must be below that timeout,
+  returns `cell N is still running` with `{"state": "running", "cell": N}` in its metadata, and `python_wait(cell)` waits
+  again. `ToolStream` notifications do not fit here: they carry text without pictures, and the caller cannot match them
+  to its call.
+- In a cell, `show(image, label)` adds an RGB, RGBA or gray array, or an `Image`, to the reply, and `app` is
+  `Dimos.connect()` to the running system, made on first use. The sandbox adopts the host's `GlobalConfig`.
+- `setup` is called with the session once, in the sandbox, before the first cell: it fills the namespace and may add
+  an `after_cell` hook whose dict goes into every reply's `status`.
+- A cell that runs past `cell_timeout_s`, or a sandbox that dies, restarts the sandbox; the reply says so.
+  `memory_bytes`, `threads` and `max_sessions` bound the sandboxes, and `log_dir` keeps each conversation's
+  `cells.jsonl` and pictures. Set them with `--cellsmodule.FIELD` or `CELLSMODULE__FIELD`.
+
 ### Notifications and trajectory entries
 
 MCP's GET event stream carries two notifications:

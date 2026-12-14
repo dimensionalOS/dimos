@@ -867,6 +867,21 @@ robots:
           recommended_config:
           - {module: piperconnection, field: can_port, label: CAN port, placeholder: can0, required: true}
           choices: *choices_arm
+    arx_x5:
+      name: ARX X5
+      description: A pair of ARX X5 arms, in RoboDojo's Isaac Sim rig or as a mock.
+      type: arm
+      manufacturer: ARX
+      dirs: [dimos/robot/manipulators/arx_x5]
+      blueprints:
+        arx-x5-mock-mcp:
+          title: ARX X5 pair robot API (mock)
+          description: 'Two mock X5 arms with the robot-use API and an MCP server for its skills: no robot needed.'
+          recommended_config: []
+        arx-x5-robodojo-harness:
+          title: ARX X5 pair in RoboDojo with the agent harness
+          description: RoboDojo's two-arm X5 rig driven by the agent harness through the robot-use API. Needs a RoboDojo policy server.
+          recommended_config: []
     makermods_metal:
       name: MakerMods Metal
       description: The six-joint Metal arm and gripper, over CAN.
