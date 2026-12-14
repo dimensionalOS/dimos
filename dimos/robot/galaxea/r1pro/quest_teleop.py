@@ -77,6 +77,12 @@ HOME_SPEED = 0.35
 ARM_JOINTS: dict[Side, tuple[str, ...]] = {"left": ARMS[:7], "right": ARMS[7:]}
 HOME = {side: np.array(r1pro_home_joints(joints)) for side, joints in ARM_JOINTS.items()}
 MOVING_HOME, AT_HOME = "moving home", "at home"
+# The arm driver's word for an arm it holds because its targets stopped for 100 ms.
+GAP_HOLD = "target-timeout"
+# The driver reports its state at least every 0.25 s; an older report is not used (s).
+DRIVER_STATUS_MAX_AGE_S = 0.5
+# While a gap hold lasts, a resume goes out at most this often (s).
+RESUME_INTERVAL_S = 0.5
 
 
 class R1ProQuestTeleopConfig(WebXRTeleopConfig):
@@ -85,6 +91,8 @@ class R1ProQuestTeleopConfig(WebXRTeleopConfig):
     model and the frame names describe the robot as CalibratedArmConfig does;
     shoulder_offsets are in metres in each shoulder link, and reach_joints (rad)
     put each arm straight forward, which sets the robot's reach and tool turn.
+    wrist_offsets put each wrist centre (where the last three joint axes meet),
+    in metres in each wrist link.
     """
 
     model: RobotModel
@@ -94,6 +102,7 @@ class R1ProQuestTeleopConfig(WebXRTeleopConfig):
     shoulder_frames: dict[Side, str]
     wrist_frames: dict[Side, str]
     shoulder_offsets: dict[Side, tuple[float, float, float]] = Field(default_factory=dict)
+    wrist_offsets: dict[Side, tuple[float, float, float]] = Field(default_factory=dict)
     reach_joints: dict[str, float]
     # Hand-to-tool position scale is multiplied by this while X (left) / A (right) is held.
     fine_scale: float = Field(default=0.25, gt=0, le=1)
@@ -141,7 +150,8 @@ class R1ProQuestTeleop(ArmTeleopModule):
     Left stick held in starts calibration: hands on shoulders, then arms straight
     forward, each pose taken by pulling both triggers. Then a held grip moves its
     arm from where the tool is; X/A held is fine motion, the trigger moves the jaw.
-    Sends both tool targets in base_frame while any grip is held, as the IK wants.
+    Sends both tool targets in base_frame while any grip is held, as the IK wants,
+    each pulled in to the arm's reach.
 
     Y tapped switches chassis control on or off; it starts off, and goes off
     when the controller input is lost or reset. While on, the left stick drives and
@@ -157,6 +167,8 @@ class R1ProQuestTeleop(ArmTeleopModule):
     config: R1ProQuestTeleopConfig
     robot_feedback: In[JointState]
     color_image: In[CompressedImage]
+    # The arm driver's state per part, such as "torso=active,left=target-timeout,right=active".
+    driver_status: In[String]
     driver_resume: Out[Header]
     quest_teleop_status: Out[String]
     webxr_pose_observed: Out[PoseStamped]
@@ -180,6 +192,10 @@ class R1ProQuestTeleop(ArmTeleopModule):
         self._body_chain = chain(self.config.body_frame)
         self._tool_chains = {s: chain(self.config.tool_frames[s]) for s in SIDES}
         self._geometry = {s: self._arm_geometry(s, chain) for s in SIDES}
+        self._reach = {s: self._reach_limit(s, chain) for s in SIDES}
+        # When the arm driver's last status came (monotonic s), and its state per part.
+        self._driver_status: tuple[float, dict[str, str]] = (-math.inf, {})
+        self._resumed_at = -math.inf
         self._feedback: dict[str, tuple[float, float]] = {}
         self._samples: dict[Side, deque[tuple[float, NDArray[np.float64], NDArray[np.float64]]]]
         self._samples = {s: deque(maxlen=90) for s in SIDES}
@@ -228,6 +244,29 @@ class R1ProQuestTeleop(ArmTeleopModule):
             tool_to_wrist=tuple((np.linalg.inv(tool) @ wrist)[:3, 3]),
         )
 
+    def _reach_limit(
+        self, side: Side, chain: Callable[[str], tuple[JointDescription, ...]]
+    ) -> tuple[NDArray[np.float64], float]:
+        """The wrist centre in the tool frame, and its distance (m) from the shoulder, arm straight."""
+        # Every joint at zero: the arm hangs straight.
+        body = np.linalg.inv(self._fk(self._body_chain, {}))
+        offset = (*self.config.wrist_offsets.get(side, (0.0, 0.0, 0.0)), 1.0)
+        centre = body @ self._fk(chain(self.config.wrist_frames[side]), {}) @ offset
+        tool = body @ self._fk(self._tool_chains[side], {})
+        straight = float(np.linalg.norm(centre[:3] - self._geometry[side].shoulder))
+        return (np.linalg.inv(tool) @ centre)[:3], straight
+
+    def _within_reach(self, side: Side, tool: NDArray[np.float64]) -> NDArray[np.float64]:
+        """The tool pose (body frame) moved toward the shoulder until its wrist centre is in reach."""
+        tool_to_centre, reach = self._reach[side]
+        out = tool[:3, :3] @ tool_to_centre + tool[:3, 3] - self._geometry[side].shoulder
+        distance = float(np.linalg.norm(out))
+        if distance <= reach:
+            return tool
+        moved = tool.copy()
+        moved[:3, 3] -= out * (1.0 - reach / distance)
+        return moved
+
     @staticmethod
     def _fk(
         chain: tuple[JointDescription, ...], positions: dict[str, float]
@@ -240,6 +279,7 @@ class R1ProQuestTeleop(ArmTeleopModule):
     @rpc
     def start(self) -> None:
         self.register_disposable(Disposable(self.robot_feedback.subscribe(self._on_feedback)))
+        self.register_disposable(Disposable(self.driver_status.subscribe(self._on_driver_status)))
         super().start()
 
     async def handle_color_image(self, image: CompressedImage) -> None:
@@ -256,6 +296,12 @@ class R1ProQuestTeleop(ArmTeleopModule):
             for name, value in zip(sample.name, sample.position, strict=True):
                 if math.isfinite(value) and sample.ts > self._feedback.get(name, (0, -math.inf))[1]:
                     self._feedback[name] = (value, sample.ts)
+
+    def _on_driver_status(self, msg: String) -> None:
+        pairs = (part.partition("=") for part in msg.data.split(","))
+        states = {name: state for name, _, state in pairs}
+        with self._lock:
+            self._driver_status = (time.monotonic(), states)
 
     def _on_pose(self, msg: PoseStamped) -> None:
         p, q = msg.position, msg.orientation
@@ -376,10 +422,22 @@ class R1ProQuestTeleop(ArmTeleopModule):
             sent = self._session and arm.state in FOLLOWING
             resume |= sent and not arm.sent
             arm.sent = sent
-        if resume:
-            # The arm driver holds after a gap in targets and moves again only on resume.
+        # The arm driver holds after a gap in targets and moves again only on resume: sent at
+        # a grip press, and while a grip is held and the driver holds that arm for a gap.
+        if resume or (self._gap_hold(now) and now - self._resumed_at >= RESUME_INTERVAL_S):
             self.driver_resume.publish(Header.now())
+            self._resumed_at = now
         self._publish_status(now)
+
+    def _gap_hold(self, now: float) -> bool:
+        """Whether the arm driver holds a following arm only because its targets stopped.
+
+        A resume reaches both arms and the torso, so none may be held for anything else.
+        """
+        at, states = self._driver_status
+        if now - at > DRIVER_STATUS_MAX_AGE_S or not set(states.values()) <= {"active", GAP_HOLD}:
+            return False
+        return any(arm.sent and states.get(side) == GAP_HOLD for side, arm in self._arms.items())
 
     def _step_arm(
         self,
@@ -663,10 +721,11 @@ class R1ProQuestTeleop(ArmTeleopModule):
         return self._session and self._arms[_side(hand)].target is not None
 
     def _get_output_pose(self, hand: Hand) -> PoseStamped | None:
-        target = self._arms[_side(hand)].target
+        side = _side(hand)
+        target = self._arms[side].target
         if self._body is None or target is None:
             return None
-        pose = self._body @ target
+        pose = self._body @ self._within_reach(side, target)
         return PoseStamped(
             ts=time.time(),
             frame_id=self.config.base_frame,

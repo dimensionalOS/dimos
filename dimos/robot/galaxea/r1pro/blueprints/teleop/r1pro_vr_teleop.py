@@ -54,7 +54,7 @@ from dimos.robot.galaxea.r1pro.connection import (
     R1ProConnectionConfig,
 )
 from dimos.robot.galaxea.r1pro.fake_connection import FakeR1ProConnection, FakeR1ProConnectionConfig
-from dimos.robot.galaxea.r1pro.teleop_ik import R1ProPinkPoseTargetSolver
+from dimos.robot.galaxea.r1pro.teleop_ik import R1ProHeadsetSolver
 from dimos.robot.galaxea.r1pro.torso_height_task import TORSO_LIFT_JOINTS
 from dimos.teleop.joystick import JoystickTeleopMapper
 from dimos.teleop.webxr.controller_types import Buttons
@@ -117,7 +117,7 @@ def _teleop_task(*, full_torso: bool = False) -> TaskConfig:
                 for hand, frame in R1PRO_VR_TARGET_FRAMES.items()
             ],
             "pink": _r1pro_vr_pink,
-            "solver_type": R1ProPinkPoseTargetSolver,
+            "solver_type": R1ProHeadsetSolver,
             "timeout": 0.5,
             # The vendor tracker follows at config.tracking_speed (0.5 rad/s).
             "max_joint_velocity_rad_s": 0.5,

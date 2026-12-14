@@ -142,6 +142,10 @@ class _PinkSolverCore:
     ) -> None:
         """Record successful Pink output for explicitly temporal tasks."""
 
+    def _solve_limits(self, configuration: pink.Configuration) -> list[pink.limits.Limit] | None:
+        """The limits one Pink solve keeps to; None keeps Pink's joint position and speed limits."""
+        return None
+
     def _build_task_stack(
         self,
         configuration: pink.Configuration,
@@ -208,6 +212,7 @@ class _PinkSolverCore:
             solver=self.config.solver,
             damping=self.config.damping,
             safety_break=self.config.safety_break,
+            limits=self._solve_limits(configuration),
             constraints=constraints or None,
         )
         self._after_solve(tasks, velocity, dt)

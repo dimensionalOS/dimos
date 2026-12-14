@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The Quest rules: calibrated reach, grip, fine motion, the jump guard, chassis control and the torso."""
+"""The Quest rules: calibrated reach, grip, fine motion, the jump guard, chassis control, the torso
+and the arm driver's resume."""
 
 import json
 import time
@@ -25,6 +26,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.msgs.std_msgs.String import String
 from dimos.robot.galaxea.r1pro._connection_test_fakes import LocalTransport
 from dimos.robot.galaxea.r1pro.blueprints.teleop.r1pro_quest_teleop import quest_teleop_blueprint
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
@@ -236,9 +238,9 @@ def test_a_grip_press_starts_the_arm_from_where_the_tool_is(operator):
     buttons = op.m.teleop_buttons.transport.sent[-1]
     assert buttons.left_grip and buttons.right_grip  # the IK's deadman wants both
     assert op.target("right") == pytest.approx(op.measured("right"), abs=1e-6)
-    op.move("left", start + 0.05 * FORWARD)
+    op.move("left", start - 0.05 * FORWARD)
     expected = op.measured()
-    expected[:3, 3] += scale * 0.05 * X
+    expected[:3, 3] -= scale * 0.05 * X
     assert op.target() == pytest.approx(expected, abs=1e-6)
     op.joy["left"]["grip"] = 0.0
     op.move("left", start - 0.2 * FORWARD)
@@ -246,6 +248,28 @@ def test_a_grip_press_starts_the_arm_from_where_the_tool_is(operator):
     op.tick()
     assert op.status()["left"] == "following"
     assert op.target() == pytest.approx(op.measured(), abs=1e-6)
+
+
+def test_a_target_past_the_arms_reach_is_pulled_in_to_it(operator):
+    op = operator
+    op.calibrate()
+    # Tied 0.3 m out with the elbow bent, then out to full reach: the target passes the arm's.
+    op.move("left", SHOULDER["left"] + 0.3 * FORWARD - 0.1 * UP)
+    op.joy["left"]["grip"] = 1.0
+    op.tick()
+    op.move("left", SHOULDER["left"] + REACH_M * FORWARD)
+    shoulder, (tool_to_centre, _) = np.asarray(op.m._geometry["left"].shoulder), op.m._reach["left"]
+
+    def centre(tool: np.ndarray) -> np.ndarray:  # the wrist centre, from the shoulder
+        return tool[:3, :3] @ tool_to_centre + tool[:3, 3] - shoulder
+
+    wanted, sent = op.m._arms["left"].target, op.target()
+    # The R1 Pro's straight arm, shoulder to wrist centre: 0.31 m upper arm, 0.258 m forearm.
+    reach = 0.56805
+    assert np.linalg.norm(centre(wanted)) > reach + 0.05
+    assert np.linalg.norm(centre(sent)) == pytest.approx(reach, abs=1e-6)
+    assert np.cross(centre(sent), centre(wanted)) == pytest.approx(np.zeros(3), abs=1e-9)
+    assert sent[:3, :3] == pytest.approx(wanted[:3, :3], abs=1e-9)
 
 
 def test_fine_scales_position_from_the_press_without_jumps(operator):
@@ -393,3 +417,31 @@ def test_right_stick_click_switches_torso_lift_and_tilt(operator):
     op.joy["right"]["stick"] = 1
     op.tick()
     assert op.status()["drive"] == "on: torso lift"
+
+
+def test_a_driver_hold_for_a_gap_in_targets_is_resumed_while_the_grip_is_held(operator):
+    op = operator
+    op.calibrate()
+    op.engage()
+    resumes = op.m.driver_resume.transport.sent
+    assert len(resumes) == 1  # the grip press
+    op.tick(30)
+
+    def driver(status: str, ticks: int) -> None:
+        for _ in range(ticks):  # the driver reports at least every 0.25 s
+            op.m._on_driver_status(String(status))
+            op.tick()
+
+    gap = "torso=active,left=target-timeout,right=active"
+    driver(gap, 1)
+    assert len(resumes) == 2
+    driver(gap, 20)  # at most one resume per RESUME_INTERVAL_S
+    assert len(resumes) == 2
+    driver(gap, 10)
+    assert len(resumes) == 3
+    # A hold for anything else, on any part, waits for the operator's next grip press.
+    driver("torso=active,left=target-timeout,right=invalid-feedback", 30)
+    assert len(resumes) == 3
+    op.joy["left"]["grip"] = 0.0
+    driver(gap, 30)
+    assert len(resumes) == 3

@@ -39,7 +39,13 @@ from dimos.robot.galaxea.r1pro.connection import R1ProConnectionConfig
 from dimos.robot.galaxea.r1pro.impedance import joylo_impedance_task
 from dimos.robot.galaxea.r1pro.joylo import ARMS, TORSO, UPPER
 from dimos.robot.galaxea.r1pro.teleop_coordinator import shared_teleop_tasks
-from dimos.robot.galaxea.r1pro.teleop_ik import R1ProPinkPoseTargetSolver, R1ProSpringTeleopIKTask
+from dimos.robot.galaxea.r1pro.teleop_ik import (
+    ELBOW_MARGIN,
+    R1ProHeadsetSolver,
+    R1ProPinkPoseTargetSolver,
+    R1ProSpringTeleopIKTask,
+    wrist_range,
+)
 from dimos.teleop.webxr.arm_calibration import ArmAnchors, CalibrationPose, map_arm
 from dimos.teleop.webxr.calibrated_arm import CalibratedArmTeleopModule
 from dimos.teleop.webxr.controller_types import Buttons
@@ -149,6 +155,49 @@ def test_elbow_soft_stop_overtravel_recovers_with_a_legal_command():
     command = solver.step(targets, measured, 0.01)
     recovered = dict(zip(command.name, command.position, strict=True))[elbow]
     assert lower <= recovered < lower + 0.02
+
+
+def test_headset_ik_keeps_the_elbow_bent_and_the_wrist_inside_the_arm_drivers_rule():
+    # The arm driver's own J7 range for the right arm (wrist_bounds and hold_pose in
+    # ~/dimos-control/src/motion.rs, printed by that code), at J6 = -0.8, -0.6234 and -1.0 rad.
+    for j6, driver in (
+        (-0.8, (-0.6319557882141928, 0.5450627466837076)),
+        (-0.6234, (-0.7259003923755988, 0.6886800110536165)),
+        (-1.0, (-0.5486829975672407, 0.4337039777243542)),
+    ):
+        assert wrist_range(j6, right=True) == pytest.approx(driver, abs=1e-12)
+    task = next(t for t in shared_teleop_tasks(dict.fromkeys(UPPER, 1.0)) if t.type == "teleop_ik")
+    params = {k: v for k, v in task.params.items() if k not in ("bindings", "solver_type")}
+    assert task.params["solver_type"] is R1ProHeadsetSolver
+    frames = tuple(R1PRO_VR_TARGET_FRAMES.values())
+    solver = R1ProHeadsetSolver(
+        PoseTargetIKTaskConfig(joint_names=tuple(task.joint_names), target_frames=frames, **params)
+    )
+    positions = {name: R1PRO_HOME_POSE[name.split("/")[-1]] for name in UPPER}
+    j4, j6, j7 = (f"r1pro/right_arm_joint{n}" for n in (4, 6, 7))
+    positions.update({j4: -0.2, j6: -0.8, j7: 0.5})
+
+    def state(update: dict[str, float]) -> JointState:
+        joints = {**positions, **update}
+        return JointState(name=list(joints), position=list(joints.values()))
+
+    # The right hand asks for a straight elbow 5 cm past reach, and 0.4 rad more J7 than allowed.
+    targets = solver.frame_poses(state({j4: 0.0, j7: 0.9}), frames)
+    right = pose_to_matrix(targets[frames[1]])
+    shoulder = pose_to_matrix(
+        solver.frame_poses(state({}), ("right_arm_link2",))["right_arm_link2"]
+    )
+    out = right[:3, 3] - shoulder[:3, 3]
+    right[:3, 3] += 0.05 * out / np.linalg.norm(out)
+    pose = matrix_to_pose(right)
+    targets[frames[1]] = PoseStamped(position=pose.position, orientation=pose.orientation)
+    for _ in range(300):
+        command = solver.step(targets, state({}), 0.024)
+        positions.update(zip(command.name, command.position, strict=True))
+        assert positions[j4] <= -ELBOW_MARGIN
+        lower, upper = wrist_range(positions[j6], right=True)
+        assert lower <= positions[j7] <= upper
+    assert positions[j7] == pytest.approx(wrist_range(positions[j6], right=True)[1], abs=0.01)
 
 
 def test_headset_ik_moves_the_arms_only_through_the_spring_and_lets_go_when_a_grip_opens():

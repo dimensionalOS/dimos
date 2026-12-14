@@ -16,8 +16,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
+import math
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -39,6 +40,50 @@ if TYPE_CHECKING:
     from dimos.control.task import CoordinatorState
     from dimos.control.tasks.joint_impedance_task.joint_impedance_task import JointImpedanceTask
     from dimos.control.tasks.teleop_ik_task.teleop_ik_task import _SessionState
+    from dimos.manipulation.planning.kinematics.pink_solver import _PinkRobotContext
+
+_SIDES = ("left", "right")
+# How far (rad) short of straight (J4 = 0) the headset IK keeps each elbow.
+ELBOW_MARGIN = 0.05
+# The arm driver's wrist rule (wrist_bounds in ~/dimos-control/src/motion.rs): while J6 is at
+# or below 0, J7 must stay in a range that narrows as J6 goes down. The range's two edges
+# as polynomials in J6 (constant term first), and J6's lowest angle (rad).
+_WRIST_LOWER = (4.260748, 17.752459, 43.403286, 58.502658, 40.209266, 11.012791)
+_WRIST_UPPER = (-2.2953, -3.9766, -3.333, 0.605, 2.5598, 1.0522)
+_J6_MIN = -1.047198
+# The driver moves a target's J7 this far (rad) inside that range.
+WRIST_MARGIN = 0.05
+
+
+def wrist_range(j6: float, right: bool) -> tuple[float, float]:
+    """The J7 angles (rad) the arm driver lets a target keep at this J6 (rad).
+
+    The driver moves a target's J7 into this range (hold_pose in its src/motion.rs):
+    unbounded while J6 is above 0, else its vendor wrist table, WRIST_MARGIN inside.
+    """
+    if j6 > 0:
+        return -math.inf, math.inf
+    # The table: 129 points evenly over J6 from _J6_MIN to 0, straight lines between them.
+    grid = min(max((j6 - _J6_MIN) * 128.0 / -_J6_MIN, 0.0), 128.0)
+    i = min(math.floor(grid), 127)
+    x = _J6_MIN + i * -_J6_MIN / 128.0
+    x_next = x - _J6_MIN / 128.0
+
+    def edge(coefficients: Sequence[float]) -> float:
+        def poly(v: float) -> float:
+            total = 0.0
+            for k in reversed(coefficients):
+                total = total * v + k
+            return total
+
+        first = poly(x)
+        return first + (grid - i) * (poly(x_next) - first)
+
+    lower = -0.8 * edge(_WRIST_LOWER) + 0.0006
+    upper = -0.8 * edge(_WRIST_UPPER) - 0.0006
+    if right:
+        lower, upper = -upper, -lower
+    return lower + WRIST_MARGIN, upper - WRIST_MARGIN
 
 
 class _HandNullspacePosture(pink.tasks.PostureTask):  # type: ignore[misc]  # Pink is untyped.
@@ -138,6 +183,83 @@ class R1ProPinkPoseTargetSolver(PinkPoseTargetSolver):
         preferred.set_target(target)
         tasks["posture/preferred"] = preferred
         return tasks
+
+
+class _ArmRules(pink.limits.Limit):  # type: ignore[misc]  # Pink is untyped.
+    """QP rows: each J4 stays ELBOW_MARGIN short of straight, each J7 in wrist_range.
+
+    J7's range follows J6 along its slope at the J6 the solve starts from. A joint already
+    outside its rule is only kept from going further; the envelope brings it in.
+    """
+
+    def __init__(self, model: pinocchio.Model) -> None:
+        def joint(side: str, number: int) -> Any:
+            return model.joints[model.getJointId(f"r1pro/{side}_arm_joint{number}")]
+
+        self.arms = [(joint(s, 4), joint(s, 6), joint(s, 7), s == "right") for s in _SIDES]
+        self.nv = model.nv
+
+    def compute_qp_inequalities(
+        self, configuration: pink.Configuration, dt: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        q, rows, bounds = configuration.q, [], []
+
+        def add(entries: dict[int, float], room: float) -> None:  # sum(c * dq[i]) <= room
+            row = np.zeros(self.nv)
+            for index, c in entries.items():
+                row[index] = c
+            rows.append(row)
+            bounds.append(max(room, 0.0))
+
+        for j4, j6, j7, right in self.arms:
+            q6, q7 = float(q[j6.idx_q]), float(q[j7.idx_q])
+            add({j4.idx_v: 1.0}, -ELBOW_MARGIN - float(q[j4.idx_q]))
+            lower, upper = wrist_range(q6, right)
+            if math.isfinite(upper):
+                # The range's edges are straight lines between table points 8 mrad apart.
+                before = wrist_range(q6 - 1e-3, right)
+                low_slope, up_slope = (lower - before[0]) / 1e-3, (upper - before[1]) / 1e-3
+                add({j7.idx_v: 1.0, j6.idx_v: -up_slope}, upper - q7)
+                add({j7.idx_v: -1.0, j6.idx_v: low_slope}, q7 - lower)
+        return np.array(rows), np.array(bounds)
+
+
+class R1ProHeadsetSolver(R1ProPinkPoseTargetSolver):
+    """The headset arm IK: elbows short of straight, wrists inside the arm driver's wrist rule.
+
+    A straight elbow can bend either way, so an IK at a straight elbow can flip it between
+    solves and shake the arm; this one keeps each J4 command ELBOW_MARGIN short of straight.
+    It also keeps each J7 in wrist_range at its J6, so the arm driver never moves its target.
+    """
+
+    def _solve_limits(self, configuration: pink.Configuration) -> list[pink.limits.Limit]:
+        model = configuration.model
+        return [model.configuration_limit, model.velocity_limit, _ArmRules(model)]
+
+    def _apply_streaming_command_envelope(
+        self, *, context: _PinkRobotContext, candidate: NDArray[np.float64], **kwargs: Any
+    ) -> NDArray[np.float64]:
+        # The command filter can leave a candidate a little outside the rules; the envelope
+        # then moves a command that starts outside them (a straight arm) in at its speed limit.
+        candidate = candidate.copy()
+        names = context.mapping.dimos_joint_names
+        arms = [
+            ([names.index(f"r1pro/{side}_arm_joint{n}") for n in (4, 6, 7)], side == "right")
+            for side in _SIDES
+        ]
+        for (j4, _, _), _ in arms:
+            candidate[j4] = min(candidate[j4], -ELBOW_MARGIN)
+        command = super()._apply_streaming_command_envelope(
+            context=context, candidate=candidate, **kwargs
+        )
+        # J7's range is taken at the J6 the envelope lets through; the envelope handles each
+        # joint on its own, so the second pass sends the same J6.
+        for (_, j6, j7), right in arms:
+            lower, upper = wrist_range(float(command[j6]), right)
+            candidate[j7] = min(max(float(candidate[j7]), lower), upper)
+        return super()._apply_streaming_command_envelope(
+            context=context, candidate=candidate, **kwargs
+        )
 
 
 class R1ProSpringTeleopIKTask(TeleopIKTask):

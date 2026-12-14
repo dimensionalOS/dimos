@@ -53,6 +53,13 @@ def quest_teleop_blueprint() -> Blueprint:
         axis = np.asarray(joints[f"r1pro/{side}_arm_joint1"].axis)
         origin = np.asarray(joints[f"r1pro/{side}_arm_joint2"].origin_xyz)
         shoulder_offsets[side] = tuple(axis * float(axis @ origin) / float(axis @ axis))
+    # Wrist centre on joint 7's axis, closest to joint 6's origin (in link 7).
+    wrist_offsets = {}
+    for side in _SIDES:
+        joint7 = joints[f"r1pro/{side}_arm_joint7"]
+        axis = np.asarray(joint7.axis)
+        origin = np.linalg.inv(joint7.parent_from_child(0.0))[:3, 3]
+        wrist_offsets[side] = tuple(axis * float(axis @ origin) / float(axis @ axis))
     # Each arm straight forward with a small bend, as the calibrated headset module's reach.
     reach = dict.fromkeys(UPPER, 0.0)
     for side in _SIDES:
@@ -67,6 +74,7 @@ def quest_teleop_blueprint() -> Blueprint:
             shoulder_frames={side: f"{side}_arm_link1" for side in _SIDES},
             wrist_frames={side: f"{side}_arm_link7" for side in _SIDES},
             shoulder_offsets=shoulder_offsets,
+            wrist_offsets=wrist_offsets,
             reach_joints=reach,
             torso_link_lengths=_profile.torso_link_lengths,
         )
