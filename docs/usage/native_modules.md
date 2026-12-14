@@ -383,8 +383,8 @@ DIMOS_NATIVE_DIR=/opt/dimos/native dimos --simulation run go2-sim-nav
 ```
 
 The Go2 simulation also loads its robot model, walking policy and lidar occlusion
-map from the `go2_sim` dataset. A fresh pip installation clones the repository
-to fetch those assets, even when all four native executables are prebuilt. Set
+map from the `go2_sim` dataset. It is downloaded from the
+data bucket on first use, also when all four native executables are prebuilt. Set
 [`DIMOS_DATA_DIR`](/docs/development/large_file_management.md#a-data-directory-without-a-repository)
 as well to read them from a directory that the installation ships.
 

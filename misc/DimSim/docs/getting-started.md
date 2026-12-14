@@ -94,9 +94,10 @@ docs/       guides
   to the `build({ … })` parameter list. For example, using `setSky(...)` when `setSky` isn't in the
   params throws `ReferenceError: setSky is not defined`. Add the missing name to the params.
 - **Edited engine code but nothing changed.** The CLI only auto-builds `dist/` when it's
-  missing, not when it's stale. After editing `src/` (engine, scene API), run
-  `cd misc/DimSim && npm run build`. Editing a scene (`scenes/*/index.js`) needs no
-  build. Scenes are served from source, so just hard-refresh.
+  missing, not when it's stale. After editing `src/` (engine, scene API) or pulling
+  changes to it, run `dimsim build` or `cd misc/DimSim && npm run build`. Editing a
+  scene (`scenes/*/index.js`) needs no build. Scenes are served from source, so just
+  hard-refresh.
 - **Embodiment or spawn-point change didn't take effect.** These apply once at scene boot,
   not on a plain save. Hard-refresh the tab (`Cmd/Ctrl+Shift+R`) to re-boot the scene. If it
   still looks stuck (stale embodiment, robot in the old spot), restart the bridge

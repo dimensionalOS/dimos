@@ -20,7 +20,7 @@ from dimos.memory.vis.space.elements import Point
 we init our recording, investigate available streams
 
 ```python title="Python" session=mem
-store = SqliteStore(path=get_data("go2_bigoffice.db"))
+store = SqliteStore(path=get_data("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice.db"))
 
 for name, stream in store.streams.items():
    print(stream.summary())
@@ -36,7 +36,7 @@ Stream("odom"): 5465 items, 2025-12-26 11:09:08 to 2025-12-26 11:14:00 (292.5s, 
 Any stream is drawable
 
 ```python title="Python" session=mem output=none
-global_map = pickle.loads(get_data("unitree_go2_bigoffice_map.pickle").read_bytes())
+global_map = pickle.loads(get_data("68adb344ae040c3f94d61dd058beb39c/unitree_go2_bigoffice_map.pickle").read_bytes())
 
 drawing = Space()
 

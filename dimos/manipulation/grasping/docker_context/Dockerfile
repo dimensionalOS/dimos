@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # GraspGen - Grasp Pose Generation Model
 # https://github.com/NVlabs/GraspGen
 #
@@ -51,8 +52,10 @@ RUN conda run -n app pip install --no-cache-dir --no-build-isolation torch-scatt
 RUN conda run -n app pip install --no-cache-dir \
     numpy trimesh pillow pyrender imageio scipy
 
-# Model checkpoints from LFS archive
-COPY data/.lfs/models_graspgen.tar.gz /tmp/
+# Model checkpoints: the models_graspgen archive of the data bucket, which unpacks to checkpoints/
+ADD --checksum=sha256:058ff764c043dccc516c1519a1e23207500c20a10c432c15eb5e30104477c0a4 \
+    https://dimos-data.s3.us-east-2.amazonaws.com/058ff764c043dccc516c1519a1e23207.tar.gz \
+    /tmp/models_graspgen.tar.gz
 RUN tar -xzf /tmp/models_graspgen.tar.gz -C /app/GraspGen/ && \
     rm /tmp/models_graspgen.tar.gz
 
