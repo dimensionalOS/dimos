@@ -61,6 +61,7 @@ from dimos.control.task import (
     JointCommandOutput,
     ResourceClaim,
 )
+from dimos.control.tasks.g1_holosoma_task import diagnostics
 from dimos.control.tasks.g1_holosoma_task.config import HolosomaConfig as HolosomaConfig
 from dimos.control.tasks.g1_holosoma_task.grippers import GripperTarget
 from dimos.core.introspection.module.info import ChoicesFrom
@@ -1096,15 +1097,7 @@ class G1HolosomaTask(BaseControlTask):
             except ValueError as error:
                 self.root_reason = str(error)
                 if self.state_seen:
-                    self.fault_diagnostics = {
-                        "kind": "root_input_rejected",
-                        "received_root_capture": msg.ts,
-                        "last_accepted_root_capture": self.odom.ts if self.odom else None,
-                        "received_root_position": list(msg.position),
-                        "received_root_orientation": list(msg.orientation),
-                        "root_innovation": self.root_innovation,
-                        "encoder_capture": self.capture_clock.capture,
-                    }
+                    self.fault_diagnostics = diagnostics.rejected_root(self, msg)
                     self.latch_fault(self.root_reason)
                 return
             if self.odom is not None and msg.ts <= self.odom.ts:
@@ -1620,154 +1613,14 @@ class G1HolosomaTask(BaseControlTask):
                         commands.append(gripper.command(self.gripper_calibration))
                 return commands
             except Exception as error:
-                self.fault_diagnostics = {
-                    "variant": self.config.variant,
-                    "reference_mode": self.mode,
-                    "frame": self.frame,
-                    "tick_dt_ms": state.dt * 1000,
-                    "inference_ms": self.inference_ms,
-                    "feedback_age_ms": {
-                        port: age * 1000 for port, age in self.connection.reading_ages().items()
-                    },
-                    "root_age_ms": (observed_now - self.odom_at) * 1000
-                    if self.odom is not None
-                    else None,
-                    "root_capture_age_ms": self._root_capture_age_ms(observed_now),
-                    "root_innovation": self.root_innovation,
-                    "last_targets": self.last_targets,
-                    "command_velocity": self.command.tolist(),
-                    "reference_generation": self.learned.status(state.t_now)
-                    if self.learned_active and self.learned is not None
-                    else None,
-                }
+                self.fault_diagnostics = diagnostics.control_fault(self, state, observed_now)
                 logger.exception("Holosoma control fault", **self.fault_diagnostics)
                 self.latch_fault(str(error))
                 return None
 
-    def _root_capture_age_ms(self, now: float) -> float | None:
-        age = self.capture_clock.age(self.odom.ts, now) if self.odom is not None else None
-        return None if age is None else age * 1000
-
     def status(self) -> dict[str, Any]:
         with self.lock:
-            world_errors = None
-            world_reference = None
-            measured = None
-            actual = None
-            if self.current_root is not None and self.kinematics is not None:
-                actual = self.kinematics.world(
-                    self.current_q, self.current_root.position, self.current_quat
-                )
-                measured = {
-                    "frame_id": self.odom.frame_id if self.odom else None,
-                    "pelvis_position": self.current_root.position.tolist(),
-                    "pelvis_orientation_wxyz": self.current_quat.tolist(),
-                    "keypoint_positions": actual.positions.tolist(),
-                    "keypoint_orientations_wxyz": actual.orientations.tolist(),
-                    "root_source": self.config.root_source,
-                }
-            anchor = None
-            if self.global_reference is not None and actual is not None:
-                anchor = self.global_reference.position.tolist()
-                world_reference = self.global_reference.describe(
-                    actual, self.odom.frame_id if self.odom else None
-                )
-                world_errors = world_reference["tracking_errors"]
-            elif self.learned_active and self.reference is not None and actual is not None:
-                anchor = self.reference.anchor_pos_w(self.last_reference_frame).tolist()
-            return {
-                "control_state": self.phase,
-                "armed": self.phase == "control",
-                "arming": self.phase == "initializing",
-                "reference_mode": self.mode,
-                "dry_run": self.dry_run,
-                "fault_reason": self.fault_reason,
-                "reason": self.fault_reason or self.root_reason or self.reason,
-                "tracker": f"holosoma_{self.config.variant}",
-                "manual_locomotion": "sonic"
-                if self.learned
-                else "procedural"
-                if self.config.variant != "local"
-                else None,
-                "inference_ms": self.inference_ms,
-                "pd_reparameterization": self.pd_reparameterization,
-                "clip": self.clip_name,
-                "frame": self.frame,
-                "tracking_paused": self.tracking_paused,
-                "arm_return_remaining_s": self._arm_return.remaining(max(0, self.learned.frame - 1))
-                if self._arm_return is not None and self.learned_active and self.learned is not None
-                else 0.0,
-                "three_point": self.points.status(time.perf_counter()),
-                "reference_generation": self.learned.status(
-                    time.perf_counter(),
-                    world_frame=self.odom.frame_id if self.odom and self.current_root else None,
-                )
-                if self.learned_active and self.learned is not None
-                else None,
-                "world_reference": world_reference,
-                "world_observation": measured,
-                "tote_execution": self.execution.status(time.perf_counter())
-                if self.execution and isinstance(self.execution.program, ToteProgram)
-                else None,
-                "reference_anchor": anchor,
-                "torso_reference": (
-                    "prescribed world-frame task target; not measured body tracking"
-                    if self.reference_origin == "world_targets"
-                    else "prescribed robot FK at calibration, moved by drive input"
-                )
-                if self.global_reference
-                else None,
-                "world_trajectory": {
-                    "frame_id": self.odom.frame_id if self.odom else None,
-                    "reference_mode": "five_point"
-                    if isinstance(self.world_trajectory, FivePointTrajectory)
-                    else "three_point",
-                    "duration_s": self.world_trajectory.duration,
-                    "elapsed_s": min(self.trajectory_elapsed, self.world_trajectory.duration),
-                    "reference_state": "holding_endpoint"
-                    if self.trajectory_elapsed >= self.world_trajectory.duration
-                    else "advancing",
-                    "tracking_errors": world_errors,
-                }
-                if self.world_trajectory
-                else None,
-                "command_velocity": self.command.tolist(),
-                "command_limits": [
-                    self.config.max_forward_speed,
-                    self.config.max_lateral_speed,
-                    self.config.max_yaw_speed,
-                ],
-                "command_age_ms": (time.perf_counter() - self.command_at) * 1000
-                if np.isfinite(self.command_at)
-                else None,
-                "fault_diagnostics": self.fault_diagnostics,
-                "root_source": self.config.root_source if self.config.variant != "local" else None,
-                "root_alignment_source": self.config.root_alignment_source
-                if self.config.variant != "local"
-                else None,
-                "root_capture_age_ms": self._root_capture_age_ms(time.perf_counter()),
-                "root_innovation": self.root_innovation,
-                "root_orientation_capture_time_s": self.gyro_history.latest_capture
-                if self.config.root_source == "pointlio"
-                else (self.odom.ts if self.odom is not None else None),
-                "root_frame": self.odom.frame_id if self.odom is not None else None,
-                "root_capture_time_s": self.odom.ts if self.odom is not None else None,
-                "root_receipt_age_ms": (time.perf_counter() - self.odom_at) * 1000
-                if self.odom is not None
-                else None,
-                "capabilities": {
-                    "finite_tote_program": self.config.simulation
-                    and self.config.variant == "global_mocap"
-                    and len(self.grippers) == 2,
-                    "dense_reference": True,
-                    "three_point": self.config.variant != "local" or self.learned is not None,
-                    "body_tracking": False,
-                    "walk_while_tracking": self.config.variant != "local"
-                    or self.learned is not None,
-                    "world_targets": self.config.variant != "local",
-                    "root_pose_fallback": False,
-                },
-            }
+            return diagnostics.status(self, time.perf_counter())
 
 
 def create_task(cfg: TaskConfig, connections: Mapping[str, ConnectionSource]) -> G1HolosomaTask:

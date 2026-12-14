@@ -429,7 +429,7 @@ class KitchenLiving(SimScene):
         for name in TOTES:
             if name in self._radii:
                 self._sizes[name] = (0.4 * sx, 0.3 * sy, 0.2 * sz)
-        _ = self._main_pose
+        self._main_pose  # noqa: B018 - Cache the USD transform before the first callback.
         world.on_frame(self._publish_objects)
 
     def _publish_objects(self, world: DeviceState) -> None:

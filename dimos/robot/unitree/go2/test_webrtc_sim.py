@@ -25,7 +25,7 @@ from numpy.typing import NDArray
 import pytest
 
 pytest.importorskip("pxr")
-# Its Go2 USD is a Git LFS archive, over the hosted runner's pull cap.
+# The integration test loads the full published Go2 USD and renders its camera.
 pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
@@ -153,7 +153,6 @@ def test_driven_it_sends_odometry_in_its_namespaced_frames_and_only_static_tf(
     assert {("main", "main/odom"), ("main/base_link", "main/camera_link")} <= edges
 
 
-@pytest.mark.skipif_no_turbojpeg
 def test_its_camera_sends_jpegs_with_its_lens_stamped_as_the_frame_was_drawn(
     go2: Go2WebRtcSim, monkeypatch: pytest.MonkeyPatch
 ) -> None:

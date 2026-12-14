@@ -18,15 +18,16 @@ This step produces image evidence and camera poses up to a similarity. It
 does not assign metres, fabricate depth or install anything on the robot.
 """
 
+from __future__ import annotations
+
 import hashlib
+import importlib
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import av
-import cv2
 import numpy as np
 from numpy.typing import NDArray
-import pycolmap as pc
 from pydantic import BaseModel, ConfigDict, Field
 
 from dimos.experimental.scene_cooking.landmarks import (
@@ -40,6 +41,13 @@ from dimos.experimental.scene_cooking.landmarks import (
 )
 from dimos.experimental.scene_cooking.tabletop import fit_table, project_fixture
 from dimos.simulation.scenes.kitchen_living.table import TableFixture
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 class VideoFrame(BaseModel):
@@ -158,6 +166,9 @@ def reconstruct(folder: Path, *, threads: int = 4) -> Reconstruction:
     database = folder / "features.db"
     if database.exists():
         raise FileExistsError("Use a new folder to keep an independent camera solution")
+    # Loading COLMAP registers a separate OpenMP runtime on macOS. Leave
+    # extraction and review usable in processes that also load Torch.
+    pc = importlib.import_module("pycolmap")
     sparse = folder / "sparse"
     sparse.mkdir()
     extraction = pc.FeatureExtractionOptions(num_threads=threads)

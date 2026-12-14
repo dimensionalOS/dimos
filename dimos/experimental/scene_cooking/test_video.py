@@ -21,7 +21,6 @@ import numpy as np
 import pytest
 
 av = pytest.importorskip("av")
-pytest.importorskip("pycolmap")
 from dimos.experimental.scene_cooking.landmarks import MetricLength, Reconstruction, Review, measure
 from dimos.experimental.scene_cooking.tabletop import RIM, TABLE, fit_table
 from dimos.experimental.scene_cooking.test_landmarks import cameras, project

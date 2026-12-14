@@ -29,7 +29,7 @@ For pose error, missing estimates and reception ages, see the
 
 ## Reproduce the check
 
-Use the existing DimOS Python environment and a recording you trust. This
+Use the existing dimOS Python environment and a recording you trust. This
 example reads one function from the pinned [system identification
 contribution](https://github.com/dimensionalOS/dimos/blob/fd45c005e440f53c6808bb7033f4ad862230e45f/dimos/navigation/sysid/plant.py).
 The board equation takes complete arrays. No Go2 actuator parameters enter
@@ -79,7 +79,7 @@ is evaluated once on the second interval against a zero-shift baseline.
 
 ## Browser rehearsal on December 13, 2026
 
-Simulated run `20261213-062153-ec8c` used the installed DimOS wheel
+Simulated run `20261213-062153-ec8c` used the installed dimOS wheel
 at `6b57ebf5d1` and Spatial Desktop `pim/feat/contextual-actions` at
 `c72481b`. Bundle SHA-256 was
 `dc29d526ecf8a32c605017facd32761b574766ea82357d5fceed7b1186b7d07b`.

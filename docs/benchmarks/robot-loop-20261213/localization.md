@@ -52,13 +52,13 @@ clock offset and delivery to the recorder. It is not network latency.
 
 ## Indoor G1 trials on December 13, 2026
 
-DimOS branch `pim/feat/g1-tote-learning-loop`, Spatial Desktop branch
+dimOS branch `pim/feat/g1-tote-learning-loop`, Spatial Desktop branch
 `pim/feat/contextual-actions` at `eaada1c`. X requested each action during
 counter delivery. The drive used S, E, Q, W and key release. Control used
 simulator observations for delivery and live estimated odometry for the
 drive. The latter mode currently omits object actions. No hardware runs.
 
-| Run | DimOS | Interaction | Pairs / estimates | Position median / p95 / peak (mm) |
+| Run | dimOS | Interaction | Pairs / estimates | Position median / p95 / peak (mm) |
 | --- | --- | --- | ---: | ---: |
 | bbb3 | `ff6ac01457` | Delivered | 1367 / 1383 | 7.8 / 40.0 / 125.4 |
 | 5f66 | `d2e0723128` | Lost grasp | 745 / 750 | 4.1 / 124.1 / 155.8 |

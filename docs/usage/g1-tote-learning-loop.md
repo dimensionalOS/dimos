@@ -159,10 +159,10 @@ temporary feature dependency, not a copied learning framework.
 
 The following contributions are independently reviewable against `main`:
 
-- [DimOS #5798](https://github.com/dimensionalOS/dimos/pull/5798): command-protocol
+- [dimOS #5798](https://github.com/dimensionalOS/dimos/pull/5798): command-protocol
   bridge to existing eval suites; eight focused tests include real subprocess
   stdout isolation and development/reserved selection.
-- [DimOS #5799](https://github.com/dimensionalOS/dimos/pull/5799): physical grasp,
+- [dimOS #5799](https://github.com/dimensionalOS/dimos/pull/5799): physical grasp,
   lift, transport and released-placement grading; 41 focused tests, including
   actual MuJoCo contact observations and mem2 integration, plus targeted mypy.
   This extraction includes later malformed-threshold validation; the frozen
@@ -193,7 +193,7 @@ The released GlobalMocap checkpoint SHA-256 is
 
 ## Reproduction and asset boundary
 
-Formal evaluations used DimOS revision `0e59ed807c308062881e0b26744eb0abd89682c1`.
+Formal evaluations used dimOS revision `0e59ed807c308062881e0b26744eb0abd89682c1`.
 The benchmark records hashes of the evaluator, protocol, reference generator,
 driver, composed scene and compiled model. The exported simulation skill is
 `skills/g1-empty-tote-transfer-sim-v1/` inside the evidence directory. Its candidate
@@ -220,7 +220,7 @@ revision and lockfile before evaluating a new runtime. Historical scores
 above apply to their original revisions.
 
 The current stack reads the following content-addressed archives through the
-[DimOS data store](/docs/development/large_file_management.md). They have
+[dimOS data store](/docs/development/large_file_management.md). They have
 been verified against local sources. Fetching on a new machine depends on
 bucket publication or a populated store.
 

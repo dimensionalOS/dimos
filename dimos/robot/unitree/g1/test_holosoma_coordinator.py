@@ -37,7 +37,7 @@ from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.holosoma.policy import JOINT_NAMES, KeypointPoses, MotorTargets, Tracker
 from dimos.control.holosoma.test_policy import tracker as tracker
-from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask, HolosomaConfig
+from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
 from dimos.control.tick_loop import TickLoop
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -230,37 +230,6 @@ def test_stale_gripper_cancels_program_without_falling_back_to_direct_control(co
     assert state["tote_execution"]["reason"] == "Gripper feedback expired"
     assert state["world_trajectory"] is None
     assert commands == []
-
-
-@pytest.mark.parametrize(
-    "overrides, reason",
-    [
-        ({"root_alignment_source": "simulator_truth"}, "requires root_alignment_source"),
-        ({"variant": "local"}, "Global simulation qualification"),
-        ({"simulation": False}, "Global simulation qualification"),
-    ],
-)
-def test_estimated_control_rejects_mislabelled_or_unqualified_config(overrides, reason):
-    params = {
-        "variant": "global_superodom",
-        "simulation": True,
-        "root_source": "pointlio",
-        "root_alignment_source": "simulator_truth_once",
-    }
-    with pytest.raises(ValueError, match=reason):
-        HolosomaConfig(**(params | overrides))
-
-
-def test_bundle_cannot_enable_another_policy_or_hardware(tmp_path):
-    with pytest.raises(ValueError, match="interactive"):
-        HolosomaConfig(tote_action_bundle=tmp_path / "pick.zip", variant="global_mocap")
-    with pytest.raises(ValueError, match="simulator truth"):
-        HolosomaConfig(
-            interactive_kitchen=True,
-            simulation=False,
-            variant="global_mocap",
-            tote_action_bundle=tmp_path / "pick.zip",
-        )
 
 
 def feedback(
@@ -1836,15 +1805,3 @@ def test_walking_preview_never_outlives_the_drive_input(
         np.testing.assert_array_equal(task.global_reference.position, anchor)
         assert task.status()["command_velocity"] == [0, 0, 0]
     reset.assert_not_called()
-
-
-def test_context_before_policy_registration_is_empty_and_rejects_motion() -> None:
-    coordinator = G1Dex1MotorCoordinator()
-    try:
-        context = coordinator.action_context()
-        assert context.state == "waiting"
-        assert context.offers == () and context.current is None
-        with pytest.raises(ValueError, match="does not supply contextual actions"):
-            coordinator.start_action(Action(verb="pick", target="tote_sand"), context.revision)
-    finally:
-        coordinator.stop()

@@ -7,7 +7,7 @@ on a surface need separate diagnosis.
 
 ## Matched apartment starts
 
-Each column is a fixed ZIP running in the same DimOS wheel on Apple silicon,
+Each column is a fixed ZIP running in the same dimOS wheel on Apple silicon,
 with the Holosoma GlobalMocap checkpoint. Both were sealed before two
 development cases. Both were frozen before any of the eight reserved cases.
 Session history has one completed trial per start and program, including

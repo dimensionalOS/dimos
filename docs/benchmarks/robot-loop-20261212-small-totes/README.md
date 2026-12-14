@@ -43,7 +43,7 @@ The preceding contact-corrected candidate acquired and lifted but stopped
 short of the transfer target. An earlier root-scale attempt used incorrectly
 positioned nested primitive colliders; it is retained as rejected geometry.
 Explicit leaf transforms correct that asset description without modifying
-MuJoCo or DimOS core. Scene resizing is idempotent through normal CLI parsing
+MuJoCo or dimOS core. Scene resizing is idempotent through normal CLI parsing
 and module construction; a regression caught and prevented double scaling.
 An old protocol cannot silently run a different tote scale: the environment
 requires the geometry to be declared in a new protocol.

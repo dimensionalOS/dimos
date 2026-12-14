@@ -1,6 +1,6 @@
 # Which movement changed the counter delivery?
 
-On the DimOS G1 branch at `0eb545268f`, the shared pickup is different
+On the dimOS G1 branch at `0eb545268f`, the shared pickup is different
 from the one in the [earlier carry comparison](/docs/benchmarks/robot-loop-20261213/carry-comparison.md).
 These paired development tests separate the pickup from the walk. None
 of these scores estimates success on new scenes. Each row uses seeds

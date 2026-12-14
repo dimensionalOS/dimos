@@ -35,8 +35,8 @@ from dimos.control.sonic.sonic_pipeline import (
     WRISTS_OFFSET,
     SonicPipeline,
 )
+from dimos.control.sonic.webxr._test_helpers import body_snapshot as _snapshot
 from dimos.control.sonic.webxr.reference import WebXRReference
-from dimos.control.sonic.webxr.test_retargeting import _snapshot
 from dimos.robot.unitree.g1.control_safety import G1ControlError
 from dimos.teleop.webxr.controller_types import Buttons
 

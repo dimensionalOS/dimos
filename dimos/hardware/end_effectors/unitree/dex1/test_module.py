@@ -13,29 +13,56 @@
 # limitations under the License.
 
 import math
+from types import SimpleNamespace
 
 import pytest
-from unitree_sdk2py.idl.default import unitree_go_msg_dds__MotorState_
-from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorStates_
 
+from dimos.hardware.end_effectors.unitree.dex1 import module as driver
 from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
 from dimos.hardware.end_effectors.unitree.dex1.model import DEX1_USD
 from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
-MODULE = "dimos.hardware.end_effectors.unitree.dex1.module"
+
+def _gripper(side: str, **kwargs) -> Dex1:
+    # HardwareModule validates the mount and TF edges against the USD at construction.
+    pytest.importorskip("pxr")
+    return Dex1(side=side, **kwargs)
 
 
 @pytest.fixture
-def device(mocker):
+def channels(mocker):
+    # Exercise the real IDL constructors when installed, without opening DDS.
+    if driver.dds_ is None:
+        mocker.patch.object(
+            driver,
+            "dds_",
+            SimpleNamespace(
+                MotorCmd_=SimpleNamespace, MotorCmds_=SimpleNamespace, MotorStates_=SimpleNamespace
+            ),
+        )
+    return mocker.patch.object(driver, "channel")
+
+
+def test_hardware_connect_reports_the_missing_extra(mocker):
+    mocker.patch.object(driver, "channel", None)
+    device = _gripper(side="right")
+    try:
+        with pytest.raises(RuntimeError, match="unitree-dds"):
+            device.connect()
+    finally:
+        device.stop()
+
+
+@pytest.fixture
+def device(mocker, channels):
     clock = mocker.patch(
         "dimos.hardware.end_effectors.unitree.dex1.base.time.monotonic", return_value=10.0
     )
-    mocker.patch(f"{MODULE}.ChannelFactoryInitialize")
-    publisher = mocker.patch(f"{MODULE}.ChannelPublisher").return_value
+    publisher = channels.ChannelPublisher.return_value
     publisher.Write.return_value = True
-    subscriber = mocker.patch(f"{MODULE}.ChannelSubscriber").return_value
-    module = Dex1(side="left", instance_name="left/dex1")
+    subscriber = channels.ChannelSubscriber.return_value
+    module = _gripper(side="left", instance_name="left/dex1")
     module.connect()
     try:
         yield module, publisher, subscriber, clock
@@ -44,9 +71,8 @@ def device(mocker):
 
 
 def reading(module, q=1.0):
-    motor = unitree_go_msg_dds__MotorState_()
-    motor.q = q
-    module._receive(MotorStates_(states=[motor]))
+    motor = SimpleNamespace(q=q, dq=0.0, tau_est=0.0)
+    module._receive(driver.dds_.MotorStates_(states=[motor]))
 
 
 def target(module, q):
@@ -156,6 +182,7 @@ def test_vendor_endpoint_mapping_preserves_units():
 
 
 def test_usd_is_a_skeleton_with_opposed_finger_axes_and_hashed_assets():
+    pytest.importorskip("pxr")
     assert usd_skeleton_problems(DEX1_USD) == []
     joints = DEX1_USD.joints
     assert [(j.name, j.axis) for j in joints] == [
@@ -166,12 +193,11 @@ def test_usd_is_a_skeleton_with_opposed_finger_axes_and_hashed_assets():
     assert [j.lower for j in joints] == pytest.approx([-0.02, -0.02])
 
 
-def test_failed_connect_closes_every_allocated_channel(mocker):
-    mocker.patch(f"{MODULE}.ChannelFactoryInitialize")
-    publisher = mocker.patch(f"{MODULE}.ChannelPublisher").return_value
-    subscriber = mocker.patch(f"{MODULE}.ChannelSubscriber").return_value
+def test_failed_connect_closes_every_allocated_channel(channels):
+    publisher = channels.ChannelPublisher.return_value
+    subscriber = channels.ChannelSubscriber.return_value
     subscriber.Init.side_effect = RuntimeError("subscriber failed")
-    module = Dex1(side="right")
+    module = _gripper(side="right")
     with pytest.raises(RuntimeError, match="subscriber failed"):
         module.connect()
     publisher.Close.assert_called_once()

@@ -1,1 +1,0 @@
-"""Holosoma tracker integration."""

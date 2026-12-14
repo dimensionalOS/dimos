@@ -303,7 +303,7 @@ Released-model sparse parity over 32 frames per Global/mode combination gave
 maximum observation error `6e-8` and target error below `1.5e-6` rad. In a bounded
 three-point reference experiment, both Global variants completed a 5 cm wrist
 reach, 0.4 m commanded translation, 0.5 rad commanded turn and drive release
-on both upstream and DimOS Model15 plants. All four cases stayed above 0.75 m
+on both upstream and dimOS Model15 plants. All four cases stayed above 0.75 m
 pelvis height and below 8.4 rad/s peak joint speed. These are synthetic reference
 diagnostics with no payload, not Desktop/AVP, tote or real-time acceptance.
 Two-point references crossed the 0.45 m height cutoff early in a separate
@@ -390,7 +390,7 @@ the existing TF tree. The ordinary policy blueprint still uses simulator truth.
 
 Point-LIO's pose and deskewed cloud describe the **lidar's IMU origin**, not the
 optical scan origin. Its internal linear velocity is world-expressed; the native
-DimOS message boundary rotates it into the reported child frame, as required by
+dimOS message boundary rotates it into the reported child frame, as required by
 `nav_msgs/Odometry`. `simulated_lidar_imu_mount()` derives the torso-to-IMU
 extrinsic from the same robot and MID-360 USD definitions as the plant. Real
 hardware must supply its calibrated mount explicitly. Rotated-pose regressions

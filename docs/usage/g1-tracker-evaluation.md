@@ -22,7 +22,7 @@ python -m dimos.evals.environments.g1_tracking
 
 The reference installer pins an upstream Git revision and SHA256. Evaluation
 uses the installed weights and motions. The `kitchen_living` scene reads
-`3de0e5e83260bcdfa75431b7493e6e5b/kitchen_living_usd/apartment.usda` from the DimOS data directory. For an
+`3de0e5e83260bcdfa75431b7493e6e5b/kitchen_living_usd/apartment.usda` from the dimOS data directory. For an
 installed package, `DIMOS_DATA_DIR` can point at the read-only directory of
 unpacked assets, including the G1 model and apartment. The scene composes
 a new world for the trial.
@@ -143,7 +143,7 @@ dimos evals run dimos.evals.suites.g1_tracker_root_delay \
 It is a controlled sensitivity experiment, not a reconstruction of a historical
 dropout, estimated localization, or permission to add a delay to live control.
 
-The normal runner writes results/ATIF trajectories under the DimOS state directory.
+The normal runner writes results/ATIF trajectories under the dimOS state directory.
 Trajectory request/response paths point to the manifest and metrics. The adjacent
 `plant.mjb` and mem2 `recording.db` contain the exact compiled plant and per-frame
 state, reference, command/gains and inference timings. Full qpos/qvel, measured

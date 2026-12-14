@@ -41,7 +41,8 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.policy_handover import SimulatorHandoverEvidence
 from dimos.robot.unitree.g1.support import G1SupportState
-from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
+from dimos.spec.actions import Action
 from dimos.teleop.webxr.controller_types import Buttons
 
 
@@ -546,3 +547,15 @@ def test_normal_recorder_preserves_exact_command_policy_join_across_transfer(rig
             assert (
                 record.data.command_sha256 == hashlib.sha256(command.data.lcm_encode()).hexdigest()
             )
+
+
+def test_context_before_policy_registration_is_empty_and_rejects_motion() -> None:
+    coordinator = G1Dex1MotorCoordinator()
+    try:
+        context = coordinator.action_context()
+        assert context.state == "waiting"
+        assert context.offers == () and context.current is None
+        with pytest.raises(ValueError, match="does not supply contextual actions"):
+            coordinator.start_action(Action(verb="pick", target="tote_sand"), context.revision)
+    finally:
+        coordinator.stop()

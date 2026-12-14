@@ -27,7 +27,7 @@ views can miss a short event between observations.
 
 Use a trusted session database with the corresponding message types.
 Stop recording before hashing the file. The recorder can keep writing
-outside an episode. From DimOS `ff6ac01457` or later, inspect every
+outside an episode. From dimOS `ff6ac01457` or later, inspect every
 receipt before choosing the placement. In this example the first episode
 is the one from the far-row experiment below.
 

@@ -69,7 +69,7 @@ while carrying. This small, paired comparison is now public development
 history. Use new cases for new blind tests.
 
 Use two installations. `G1_PYTHON` points to Python 3.12 with the
-non-editable DimOS G1 wheel, its locked dependencies and the model in
+non-editable dimOS G1 wheel, its locked dependencies and the model in
 the manifest. `DIMOS_DATA_DIR` must resolve the G1 and kitchen assets.
 `SESSION_DIMOS` points to the normal CLI with the generic autoresearch
 owner at `da6713b255`. Keep the working directory here. The CLI

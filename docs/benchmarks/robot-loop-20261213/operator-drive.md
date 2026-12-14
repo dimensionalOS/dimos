@@ -113,7 +113,7 @@ In Spatial Desktop `6eece88`, choose Room, arm input, drive to the
 long edge and face the two tins. Watch the stance and action prompt.
 Build [Clear the tins](/docs/benchmarks/robot-loop-20261213/context-actions.md#clear-the-tins-on-the-long-edge)
 if this workspace has no copy yet. The code below requests one run
-through the same skills the DimOS agent sees. Execute it only when
+through the same skills the dimOS agent sees. Execute it only when
 ready for motion in the selected simulator.
 
 ```python

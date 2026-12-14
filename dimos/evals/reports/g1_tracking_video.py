@@ -18,13 +18,20 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import cv2
 import mujoco
 import numpy as np
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.sim2.sensors.camera.renderers.mujoco import normalize_legacy_lights
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 def render(trajectory_path: Path, output: Path, *, stream: str | None = None) -> None:

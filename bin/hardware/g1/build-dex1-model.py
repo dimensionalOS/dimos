@@ -78,6 +78,7 @@ def build(checkout: Path) -> None:
     root = UsdGeom.Xform.Define(stage, "/dex1")
     stage.SetDefaultPrim(root.GetPrim())
     # Wrist-to-tool translation is supplied by the G1 mount, not applied twice.
+    meshes: dict[Path, Path] = {}
     for part in ("base", "finger_1", "finger_2"):
         vendor_name = (
             "left_dex1_base_link" if part == "base" else f"left_dex1_finger_link_{part[-1]}"
@@ -112,19 +113,23 @@ def build(checkout: Path) -> None:
         for kind in ("visual", "collision"):
             geometry = link.find(f"{kind}/geometry/mesh")
             assert geometry is not None
-            mesh = trimesh.load_mesh(source / geometry.attrib["filename"])
-            mesh_file = OUTPUT / f"{part}_{kind}.usdc"
-            mesh_file.unlink(missing_ok=True)
-            mesh_stage = Usd.Stage.CreateNew(str(mesh_file))
-            usd_mesh = UsdGeom.Mesh.Define(mesh_stage, "/mesh")
-            mesh_stage.SetDefaultPrim(usd_mesh.GetPrim())
-            usd_mesh.CreatePointsAttr(mesh.vertices.tolist())
-            usd_mesh.CreateFaceVertexCountsAttr([3] * len(mesh.faces))
-            usd_mesh.CreateFaceVertexIndicesAttr(mesh.faces.flatten().tolist())
-            usd_mesh.CreateSubdivisionSchemeAttr("none")
-            mesh_stage.GetRootLayer().Save()
+            # The base uses one mesh with distinct visual and collision prim properties.
+            mesh_path = source / geometry.attrib["filename"]
+            if mesh_path not in meshes:
+                mesh = trimesh.load_mesh(mesh_path)
+                mesh_file = OUTPUT / f"{part}_{kind}.usdc"
+                mesh_file.unlink(missing_ok=True)
+                mesh_stage = Usd.Stage.CreateNew(str(mesh_file))
+                usd_mesh = UsdGeom.Mesh.Define(mesh_stage, "/mesh")
+                mesh_stage.SetDefaultPrim(usd_mesh.GetPrim())
+                usd_mesh.CreatePointsAttr(mesh.vertices.tolist())
+                usd_mesh.CreateFaceVertexCountsAttr([3] * len(mesh.faces))
+                usd_mesh.CreateFaceVertexIndicesAttr(mesh.faces.flatten().tolist())
+                usd_mesh.CreateSubdivisionSchemeAttr("none")
+                mesh_stage.GetRootLayer().Save()
+                meshes[mesh_path] = mesh_file
             shape = stage.DefinePrim(f"{path}/{kind}", "Mesh")
-            shape.GetReferences().AddReference(mesh_file.name)
+            shape.GetReferences().AddReference(meshes[mesh_path].name)
             if kind == "collision":
                 UsdPhysics.CollisionAPI.Apply(shape)
                 UsdPhysics.MeshCollisionAPI.Apply(shape).CreateApproximationAttr("convexHull")

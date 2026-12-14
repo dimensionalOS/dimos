@@ -6,7 +6,7 @@ stops when the right wrist's required correction exceeded 120 mm.
 Keep that limit. The question here is whether the pose at the end of
 the carry leaves enough room to lower the tote.
 
-Use DimOS `0eb545268f1865b3d3b0fd67e0f79cab9d1e3eff` for the
+Use dimOS `0eb545268f1865b3d3b0fd67e0f79cab9d1e3eff` for the
 implementation **and** for the base file named in the records.
 The [experiment](/docs/benchmarks/robot-loop-20261213/descent-experiment.json)
 includes the protocol, candidate deltas, environment and source hashes.

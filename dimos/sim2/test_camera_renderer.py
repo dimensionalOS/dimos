@@ -22,6 +22,7 @@ from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 
 
 def test_shared_device_retains_its_optical_calibration_and_rejects_a_second_owner():
+    pytest.importorskip("pxr")
     device = SimCamera(instance_name="main/left/simcamera", shared_renderer=True)
     try:
         config = device.camera_config("main/camerarendermodule")

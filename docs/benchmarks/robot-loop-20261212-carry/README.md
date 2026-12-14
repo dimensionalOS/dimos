@@ -155,7 +155,7 @@ was performed in this extension.
 
 ## Checks and contribution boundary
 
-The focused DimOS tests pass: 36 checks covering the new checkpoint/provenance
+The focused dimOS tests pass: 36 checks covering the new checkpoint/provenance
 and missing-artifact failures plus existing tote execution/program behavior.
 The installed retargeter passes nine contact-bound tests, including a rotated
 object frame, finite rigid rotation and explicit infeasibility rejection. Targeted mypy and repository
@@ -174,7 +174,7 @@ every selected reference array exactly; see [reproduction.json](/docs/benchmarks
 This was an artifact comparison, not another physical trial.
 The focused contribution is [upstream draft PR #350](https://github.com/amazon-far/holosoma/pull/350).
 
-Three older artifact tests reject the editable DimOS checkout during fixture
+Three older artifact tests reject the editable dimOS checkout during fixture
 setup. The safeguard was preserved; these were not counted as passes or bypassed
 by weakening the candidate installation contract. The original installed-package
 evidence and unresolved scene-delivery issue remain in the earlier report.

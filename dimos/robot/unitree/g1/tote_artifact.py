@@ -99,6 +99,7 @@ def tote_contract() -> bytes:
                 "holosoma/policy.py",
                 "holosoma/reference.py",
                 "tasks/g1_holosoma_task/g1_holosoma_task.py",
+                "tasks/g1_holosoma_task/diagnostics.py",
             )
         },
     }

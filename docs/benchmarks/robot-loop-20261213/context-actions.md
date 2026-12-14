@@ -1,9 +1,9 @@
 # Contextual actions in Spatial Desktop
 
-Updated December 14, 2026. **Simulation prototype.** DimOS
+Updated December 14, 2026. **Simulation prototype.** dimOS
 `pim/feat/g1-tote-learning-loop` at `bdc95f4fc6` and Spatial Desktop
 `pim/feat/contextual-actions` at `7b70a03`. The December 13 results
-used DimOS `54f45864fa` and Spatial Desktop `7c6bdc2` unless noted.
+used dimOS `54f45864fa` and Spatial Desktop `7c6bdc2` unless noted.
 Reproduction requires the kitchen
 [scene archive](/dimos/simulation/scenes/kitchen_living/README.md),
 the G1 models and the sparse GlobalMocap checkpoint. This tests live
@@ -217,7 +217,7 @@ ONNX Runtime telemetry thread during shutdown after writing its
 trajectory. Its independent rerun exited cleanly and produced a
 byte-identical trajectory.
 
-Run `20261213-205704-1846` used DimOS `1b317b239b` and Spatial Desktop
+Run `20261213-205704-1846` used dimOS `1b317b239b` and Spatial Desktop
 `7c6bdc2`. The wheel SHA-256 was
 `f427b69b4fc933672d07a54aa6ca622545dd39355079460d38f7beb95d7f0d02`
 and the sealed operator bundle SHA-256 was
@@ -281,7 +281,7 @@ GlobalMocap. The blueprint name still contains SONIC. Recording is off.
 
 ### What changed in the operator walk
 
-The G1 still uses Holosoma GlobalMocap. DimOS generates the stepping and
+The G1 still uses Holosoma GlobalMocap. dimOS generates the stepping and
 grasp references. A direction change can arrive while a foot is airborne.
 Preserve the planted foot, bound the next swing from the measured stance,
 and carry the last step through braking. Stopping while holding something
@@ -675,7 +675,7 @@ the pickup area can free the hand for another object. World poses and
 contacts come from MuJoCo. Unknown real objects, general navigation,
 autonomous Clear table, headset input and hardware transfer remain open.
 
-Run the regressions from the DimOS checkout with its test environment
+Run the regressions from the dimOS checkout with its test environment
 active. The fourth command needs the xArm7 MuJoCo assets. It exercises
 the shared proposal, xArm IK and measured contacts and lift in a small
 fixture. It does not exercise the full xArm driver or Desktop.
@@ -695,13 +695,13 @@ pytest -q -m 'mujoco and self_hosted' dimos/robot/manipulators/xarm/test_sim_cyl
 
 ### Footsteps during operator drive
 
-DimOS `06e2514a44` keeps the ankle plan while the tin program adjusts the
+dimOS `06e2514a44` keeps the ankle plan while the tin program adjusts the
 wrist. After a steering change, velocity integration continues immediately.
 Once the new direction holds for 200 ms (240 ms under load) the planner
 can resume from the measured stance when both ankle heights are within
 5 mm of the nominal floor stance. This is a geometric test. It does not
 measure contact. Release and expiry clear the ankle plan immediately.
-The five-point mode is Holosoma's. DimOS generates the stepping targets.
+The five-point mode is Holosoma's. dimOS generates the stepping targets.
 
 We compared `b3b95dbadb` and `1d6aceb121` against `240fc4272d` with
 the same simulated G1, kitchen, initial joints and GlobalMocap checkpoint. Use the apartment
@@ -792,7 +792,7 @@ blocks the approach. A detached tin away from the work area is excluded
 from the next group. Check the stance and use **Line up at tins** if
 needed. This never initiates a move or a retry on its own.
 
-In `20261213-163559-6d29` the installed DimOS wheel at `8b3f9f7717` ran
+In `20261213-163559-6d29` the installed dimOS wheel at `8b3f9f7717` ran
 with Spatial Desktop `725c9e7`. A Node test exercised the app's actual
 keyboard listeners and WebRTC client connected to Desktop. X lifted the
 right tin 56 mm. W produced one placement notice, zero commanded velocity
@@ -843,7 +843,7 @@ compare sampled object positions before lift and after release.
 | `4eed` | Agent skill | Both tins transferred. Outward travel measured 85 and 83 mm. |
 | `c60b` | Safari, Review → Run once | All four steps confirmed. Outward travel measured 85 and 91 mm. |
 
-Run `20261213-153048-c60b` used the installed DimOS wheel at
+Run `20261213-153048-c60b` used the installed dimOS wheel at
 `d54822397e` with the live Desktop checkout. The tin program digest was
 `4f4dae9dca28903bfa2bcda91b8b673bf435a0fafc2173b67f73a8d25bc45471`.
 The operator zip selects the tote candidate and the wheel supplies the tin
@@ -864,7 +864,7 @@ placement, execution or recovery.
 
 ## Choose a target in the room
 
-**December 13 follow-up.** DimOS `40c5728725` and Spatial Desktop
+**December 13 follow-up.** dimOS `40c5728725` and Spatial Desktop
 `ed6f5ea` add point selection and a bounded surface preview to this path.
 For the video-derived table, pass the reviewed `--kitchenliving.table-fixture`
 as described in the [survey guide](/dimos/experimental/scene_cooking/VIDEO.md).
@@ -872,7 +872,7 @@ The unmodified apartment and the measured table are separate scenes.
 
 1. Open Control, choose Room and arm. Walk with W, A, S, D, Q and E.
    Release the keys, face the intended surface and read the action prompt.
-   In DimOS `9aff5ea48f` with Spatial Desktop `186b44e` the point of the
+   In dimOS `9aff5ea48f` with Spatial Desktop `186b44e` the point of the
    floor marker gives the required heading. The range is horizontal.
    The shaded outline previews the stance or the footprint of a selected
    object. Check the text on the deck for an obstruction or turn direction.
@@ -890,7 +890,7 @@ The unmodified apartment and the measured table are separate scenes.
 
 If a command has no reply, inspect the live run before pressing X again.
 Spatial Desktop `4eea5d5` scopes X and Run to the current blueprint and
-sends the timestamp of the last menu from DimOS `c4127fc247`. A delay
+sends the timestamp of the last menu from dimOS `c4127fc247`. A delay
 over 1.2 s blocks the first dispatch. The timer uses the skill owner's
 clock. Once accepted, a matching live receipt identifies this operator's
 action even if the HTTP reply arrives late. Disarm requests cancellation of
@@ -925,13 +925,13 @@ manipulation routine.
    actions from the current provider. Losing observations, driving or
    interrupting a step breaks the sequence. A stationary pause during a
    manual grasp adds no delay to the saved steps.
-4. Saved routines are ordinary DimOS action sequences. Start from the
+4. Saved routines are ordinary dimOS action sequences. Start from the
    matching view and check the first action is available. The runtime
    resolves each step again after its predecessor succeeds. Selecting
    **Run** starts execution. Do not retry a rejected step until the
    reason is understood.
 
-In trial 5646 (DimOS `7263c5b0b8`, Spatial Desktop `edfe598`), both
+In trial 5646 (dimOS `7263c5b0b8`, Spatial Desktop `edfe598`), both
 tins were lifted and set down in one browser session. The left tin
 moved 91.6 mm along the table and the right moved 86.3 mm in the
 opposite direction. Final vertical support was 1.86 N each. The 143.9 s
@@ -1008,7 +1008,7 @@ setting. A clean deployment has separate packaging requirements.
 
 ## Two work areas in one room
 
-Use a clean checkout of the matching DimOS revision and its installed
+Use a clean checkout of the matching dimOS revision and its installed
 dependencies. From the repository root, seal the program that aligns
 above the table before descending. Use an existing local directory for
 artifacts or a fresh temporary one as shown here.
@@ -1045,7 +1045,7 @@ dimos --transport zenoh --viewer none --dtop run unitree-g1-sonic-wbc \
   robot without claiming a successful placement. **E-stop** is separate.
   See [recording and calibration evidence](/docs/benchmarks/robot-loop-20261213/recording.md).
 
-Run `20261213-055719-0035` used DimOS `f1fa6277d3` and bundle
+Run `20261213-055719-0035` used dimOS `f1fa6277d3` and bundle
 `b55639d1a32b5ce5bbf7eabbafff5eb85e196e582249e430276deea1fcd29e92`.
 The first browser placement moved the sage tote left with 5.5 mm
 final error. Applying the sand routine's steps to explicit sage
@@ -1085,7 +1085,7 @@ the request. Check the observed outcome of all steps.
 | Final support per tin | 1.86 N | 1.86 N |
 
 The two runs used the browser and the normal simulator, each starting
-with both tins at rest. The second used the installed DimOS wheel
+with both tins at rest. The second used the installed dimOS wheel
 `c8a18ceefc` with zip digest
 `9bc6e262af9066332293996542646c0744fee8f4e7b60210ebe0e5623fbb9d1a`.
 The tin plan comes from the installed code. The zip selects the tote
