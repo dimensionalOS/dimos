@@ -42,5 +42,6 @@ def test_sdk_without_bridge_defaults_to_no_viewer(tmp_path, monkeypatch) -> None
     config = runpy.run_path(str(Path(__file__).with_name("global_config.py")))["GlobalConfig"]
 
     assert config.model_fields["viewer"].default == "none"
-    with pytest.raises(ImportError, match="needs the visualization extra"):
+    with pytest.raises(ImportError, match="needs the visualization extra") as error:
         vis_module("rerun")
+    assert "pip install" not in str(error.value)
