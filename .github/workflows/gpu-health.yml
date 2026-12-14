@@ -6,32 +6,45 @@ on:
   schedule:
     - cron: '17 6 * * *'  # 06:17 UTC
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/gpu-health.yml
-      - .github/workflows/_review-template.yml
-      - bin/ci/check-gpu-env
+  # Not on PRs: the gpu-ci runner group admits only main's copy of this file.
 
-concurrency:
-  group: gpu-health-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+concurrency: gpu-health
 
 permissions: {}
 
 jobs:
   check:
+    # _review-template.yml's job, then the checks.
+    runs-on: [self-hosted, gpu-warm]
+    timeout-minutes: 60
     permissions:
       contents: read
-    # Local until _review-template.yml is on main, as in review.yml.
-    uses: ./.github/workflows/_review-template.yml
-    with:
-      check: true
+    env:
+      DISPLAY: ":0"
+      DIMSIM_RENDER: gpu
+      UV_NO_SYNC: "1"
+    outputs:
+      failed: ${{ steps.check.outputs.failed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          clean: false
+          persist-credentials: false
+      - name: Install and build everything
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bin/ci/full-env
+      - name: Check the environment
+        id: check
+        run: bin/ci/check-gpu-env
 
   report:
     needs: check
     # always(): GitHub cancels a job that waits 24 hours for a runner, and the run
-    # with it, so this must run on a cancelled run too.
-    if: ${{ always() && github.event_name != 'pull_request' && needs.check.result != 'skipped' }}
+    # with it, so this must run on a cancelled run too. Not for test runs on other
+    # branches.
+    if: always() && github.ref == 'refs/heads/main'
     timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
@@ -54,13 +67,13 @@ jobs:
             exit 0
           fi
           runner=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
-            --jq '.jobs[] | select(.name | startswith("check /")) | .runner_name')
+            --jq '.jobs[] | select(.name == "check") | .runner_name')
           if [[ -n $FAILED ]]; then
             failed=$FAILED
             what="Failed checks: **${FAILED//,/, }**."
           elif [[ -z $runner ]]; then
             failed=no-runner
-            what="No runner took the job, so GitHub cancelled it after 24 hours in the queue (or someone cancelled the run). Look at the App's webhook deliveries, the Lambda's log and the instances."
+            what="No runner took the job, so GitHub cancelled it after 24 hours in the queue (or someone cancelled the run). Look at the gpu-ci runner group's workflows, the App's webhook deliveries, the Lambda's log and the instances."
           else
             failed=setup
             what="The job ended ($RESULT) before its checks: setting up main failed, or it was cancelled."
