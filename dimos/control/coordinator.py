@@ -88,7 +88,7 @@ class ControlCoordinatorConfig(ModuleConfig):
     publish_frame_poses: bool = False
     frame_pose_hz: float = 30.0
     log_ticks: bool = False
-    tasks: list[TaskConfig] = field(default_factory=lambda: [])
+    tasks: list[TaskConfig] = field(default_factory=list)
     # The connection declarations used by blueprint assembly. Ports select
     # transports, never capabilities; each source needs exactly one declaration.
     connections: list[ConnectionConfig] = field(default_factory=list)
@@ -98,7 +98,7 @@ class ControlCoordinatorConfig(ModuleConfig):
     # Joints, named "<robot>/<joint>", whose connection commands zero
     # stiffness. The connection keeps those gains; this declaration only
     # lets tasks that require zero stiffness (hand guiding) accept the robot.
-    zero_stiffness_joints: list[str] = field(default_factory=lambda: [])
+    zero_stiffness_joints: list[str] = field(default_factory=list)
 
 
 class ControlCoordinator(Module):

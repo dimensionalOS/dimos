@@ -198,9 +198,13 @@ class YourArmConnection(ConnectionModule):
     @rpc
     def start(self) -> None:
         super().start()  # Calls connect(), then starts the deadman.
-        self.register_disposable(Disposable(self.position_command.subscribe(
-            lambda msg: self.command(joint_state_to_values(msg, (Interface.POSITION,)))
-        )))
+        self.register_disposable(
+            Disposable(
+                self.position_command.subscribe(
+                    lambda msg: self.command(joint_state_to_values(msg, (Interface.POSITION,)))
+                )
+            )
+        )
         # Start a thread that publishes joint_state at the arm's own rate.
 
     def connect(self) -> None:
@@ -254,10 +258,12 @@ coordinator_yourarm = autoconnect(
         tasks=[joint_trajectory_task([f"arm/joint{i}" for i in range(1, 7)])],
     ),
     YourArmConnection.blueprint(),
-).remappings([
-    (YourArmConnection, "position_command", "arm_position_command"),
-    (YourArmCoordinator, "arm_joint_state", "joint_state"),
-])
+).remappings(
+    [
+        (YourArmConnection, "position_command", "arm_position_command"),
+        (YourArmCoordinator, "arm_joint_state", "joint_state"),
+    ]
+)
 ```
 
 If your arm has a gripper, give it a joint in the model (the A-750's is
@@ -419,9 +425,9 @@ def _make_yourarm_config(y_offset: float = 0.0) -> RobotModelConfig:
             )
         ],
         base_pose=_make_base_pose(y=y_offset),  # world -> base_link placement
-        base_link="base_link",                 # Robot-scoped placement/weld/strip link
-        collision_exclusion_pairs=[],   # Pairs of links that can touch (e.g., gripper fingers)
-        auto_convert_meshes=True,       # Convert DAE/STL meshes for Drake
+        base_link="base_link",  # Robot-scoped placement/weld/strip link
+        collision_exclusion_pairs=[],  # Pairs of links that can touch (e.g., gripper fingers)
+        auto_convert_meshes=True,  # Convert DAE/STL meshes for Drake
     )
     # Match the arm/joint1... names the connection gives the coordinator.
     return named_for_robot(config, "arm")

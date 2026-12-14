@@ -115,7 +115,7 @@ class RPCServer(Protocol):
     def serve_module_rpc(
         self, module: RPCInspectable, name: str | None = None, *, skip: Collection[str] = ()
     ) -> None:
-        for fname in module.rpcs.keys():
+        for fname in module.rpcs:
             # Served at the same address by someone else, e.g. a native module's own process.
             if fname in skip:
                 continue
