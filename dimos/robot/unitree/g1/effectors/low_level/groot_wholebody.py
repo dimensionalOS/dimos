@@ -174,6 +174,7 @@ class G1WholeBodyConnection(ConnectionModule):
         # that this robot variant needs a different configured value.
         self._mode_machine: int | None = None
         self._mode_machine_verified: bool = False
+        self._reported_mode_machine: int | None = None
         # Guards _low_cmd / _low_state / _mode_machine across DDS, publish, and LCM threads.
         self._dds_lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -226,6 +227,7 @@ class G1WholeBodyConnection(ConnectionModule):
         self._stop_event.clear()
         self._state_received_at = float("-inf")
         self._mode_machine_verified = False
+        self._reported_mode_machine = None
         self._last_feedback_tick = None
         self._stand_deadline = -math.inf
         self._stand_command_stamp = math.inf
@@ -267,6 +269,7 @@ class G1WholeBodyConnection(ConnectionModule):
         # blocked here forever waiting for a first LowState.
         self._subscriber = ChannelSubscriber("rt/lowstate", LowState_)
         self._subscriber.Init(None, 0)
+        self._crc = CRC()
         if self.config.commissioning == "shadow":
             self._mode_machine = int(self.config.mode_machine)
             self._start_feedback()
@@ -285,8 +288,6 @@ class G1WholeBodyConnection(ConnectionModule):
             self._low_cmd.motor_cmd[i].dq = VEL_STOP
             self._low_cmd.motor_cmd[i].kd = 0
             self._low_cmd.motor_cmd[i].tau = 0
-
-        self._crc = CRC()
 
         if self.config.release_sport_mode:
             logger.info("Releasing sport mode...")
@@ -384,6 +385,12 @@ class G1WholeBodyConnection(ConnectionModule):
         fresh = sub.Read()
         if fresh is None:
             return False
+        # A corrupt frame cannot renew a watchdog or contribute to a preview.
+        # Verify the checksum outside the command writer's lock.
+        if self.config.commissioning and (self._crc is None or self._crc.Crc(fresh) != fresh.crc):
+            with self._dds_lock:
+                self._latch_fault_locked("LowState CRC mismatch")
+            return False
         with self._dds_lock:
             if fresh.tick == self._last_feedback_tick:
                 return False
@@ -402,10 +409,18 @@ class G1WholeBodyConnection(ConnectionModule):
                 values.extend(fresh.imu_state.quaternion)
                 values.extend(fresh.imu_state.gyroscope)
                 if self.config.commissioning:
-                    if int(fresh.mode_machine) != self._mode_machine:
+                    self._reported_mode_machine = int(fresh.mode_machine)
+                    if self._reported_mode_machine != self._mode_machine:
                         raise G1ControlError(
-                            "Confirm the firmware mode_machine before commissioning"
+                            f"LowState mode_machine {self._reported_mode_machine}, "
+                            f"configured {self._mode_machine}. Verify the G1 variant"
                         )
+                    if fresh.mode_pr != 0:
+                        raise G1ControlError("Expected pitch/roll ankle feedback for Holosoma")
+                    for i, name in enumerate(G1_JOINT_NAMES):
+                        code = fresh.motor_state[i].motorstate
+                        if code:
+                            raise G1ControlError(f"LowState {name} motor {i} reports {code:#x}")
                     values.extend(fresh.imu_state.accelerometer)
                     values.extend(fresh.motor_state[i].tau_est for i in range(_NUM_MOTORS))
                     if abs(math.hypot(*fresh.imu_state.quaternion) - 1) > 0.001:
@@ -689,6 +704,10 @@ class G1WholeBodyConnection(ConnectionModule):
             now = time.monotonic()
             return {
                 "commissioning": self.config.commissioning,
+                "configured_mode_machine": self.config.mode_machine,
+                "reported_mode_machine": self._reported_mode_machine,
+                "mode_machine_verified": self._mode_machine_verified,
+                "last_feedback_tick": self._last_feedback_tick,
                 "configured_rate_hz": self.config.publish_rate_hz,
                 "feedback_rate_hz": self.config.feedback_rate_hz,
                 "frames_sent": self._command_frames_sent,
@@ -727,7 +746,7 @@ class G1WholeBodyConnection(ConnectionModule):
         if status != 0:
             raise G1ControlError(f"Cannot verify Unitree controller ownership: CheckMode={status}")
         if check_only:
-            if result is not None and (not isinstance(result, dict) or result.get("name") != ""):
+            if not isinstance(result, dict) or result.get("name") != "":
                 raise G1ControlError("Cannot commission while another controller may be active")
             return
         if not result or not result.get("name"):

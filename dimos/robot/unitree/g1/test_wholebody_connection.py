@@ -402,6 +402,41 @@ def _stand_command():
     }
 
 
+@pytest.mark.self_hosted
+def test_commissioning_checks_real_hg_packet_before_publishing_feedback(
+    connection: G1WholeBodyConnection,
+) -> None:
+    """Run the actual SDK checksum and IDL layout without opening a DDS participant."""
+    messages = pytest.importorskip("unitree_sdk2py.idl.default")
+    crc = pytest.importorskip("unitree_sdk2py.utils.crc").CRC()
+    frame = messages.unitree_hg_msg_dds__LowState_()
+    frame.mode_machine = 5
+    frame.imu_state.quaternion[0] = 1.0
+    frame.tick = 100
+    frame.crc = crc.Crc(frame)
+    bad = messages.unitree_hg_msg_dds__LowState_()
+    bad.mode_machine = 5
+    bad.imu_state.quaternion[0] = 1.0
+    bad.tick = 101
+    bad.crc = crc.Crc(bad)
+    bad.motor_state[23].q = 0.04
+    packets = iter([frame, bad])
+    connection.config.commissioning = "shadow"
+    connection._crc = crc
+    connection._mode_machine = 5
+    connection._subscriber = SimpleNamespace(Read=lambda: next(packets))
+    try:
+        assert connection._drain_low_state()
+        assert connection.command_stream_status()["reported_mode_machine"] == 5
+        assert connection.command_stream_status()["mode_machine_verified"]
+        assert not connection._drain_low_state()
+        assert connection._low_state is frame
+        assert connection.command_stream_status()["last_feedback_tick"] == 100
+        assert "CRC" in connection.command_stream_status()["fault_reason"]
+    finally:
+        connection._subscriber = None
+
+
 def test_shadow_opens_only_feedback(connection, mocker, monkeypatch, motion_switcher):
     channel = mocker.Mock()
     for name in (
@@ -429,7 +464,9 @@ def test_shadow_opens_only_feedback(connection, mocker, monkeypatch, motion_swit
     channel.ChannelPublisher.assert_not_called()
 
 
-@pytest.mark.parametrize("owner", [(0, {"name": "sport"}), (11, None), (0, {}), (0, "unknown")])
+@pytest.mark.parametrize(
+    "owner", [(0, {"name": "sport"}), (11, None), (0, None), (0, {}), (0, "unknown")]
+)
 def test_supported_stand_never_takes_control_from_another_owner(connection, motion_switcher, owner):
     connection.config.commissioning = "supported_stand"
     connection.config.release_sport_mode = False
@@ -490,17 +527,39 @@ def test_rejected_dds_frame_is_never_retried_as_a_position_target(connection, mo
         connection.write(_command())
 
 
-@pytest.mark.parametrize("value", ["imu", "torque", "clock", "mode"])
-def test_commissioning_rejects_bad_lowstate_without_refreshing_feedback(connection, value):
-    connection.config.commissioning = "supported_stand"
+@pytest.mark.parametrize("stage", ["shadow", "supported_stand"])
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ("imu", "IMU"),
+        ("torque", "non-finite"),
+        ("clock", "backwards"),
+        ("mode", "mode_machine 6"),
+        ("checksum", "CRC"),
+        ("encoding", "pitch/roll"),
+        ("joint", "motor 28 reports 0x80"),
+    ],
+)
+def test_commissioning_rejects_bad_lowstate_without_refreshing_feedback(
+    connection, stage, value, problem
+):
+    connection.config.commissioning = stage
+    connection._crc = SimpleNamespace(Crc=lambda state: 42)
     connection._mode_machine = 5
     connection._last_feedback_tick = 77
     sample = SimpleNamespace(
+        crc=77 if value == "checksum" else 42,
+        mode_pr=int(value == "encoding"),
         mode_machine=6 if value == "mode" else 5,
         tick=76 if value == "clock" else 78,
         motor_state=[
-            SimpleNamespace(q=0.1, dq=0, tau_est=float("nan") if value == "torque" else 0)
-            for _ in range(29)
+            SimpleNamespace(
+                q=0.1,
+                dq=0,
+                tau_est=float("nan") if value == "torque" else 0,
+                motorstate=128 if value == "joint" and i == 28 else 0,
+            )
+            for i in range(29)
         ],
         imu_state=SimpleNamespace(
             quaternion=[0 if value == "imu" else 1, 0, 0, 0],
@@ -511,7 +570,7 @@ def test_commissioning_rejects_bad_lowstate_without_refreshing_feedback(connecti
     connection._subscriber = SimpleNamespace(Read=lambda: sample)
     try:
         assert not connection._drain_low_state()
-        assert connection._fault_reason
+        assert problem in connection.command_stream_status()["fault_reason"]
         assert connection._last_feedback_tick == 77
         assert connection._low_state is None
         assert connection._state_received_at == -float("inf")
