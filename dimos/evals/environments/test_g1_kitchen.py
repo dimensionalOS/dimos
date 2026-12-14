@@ -34,6 +34,7 @@ from dimos.evals.environments.g1_kitchen import (
     KitchenSample,
     _carry_contacts,
     _delivery_checks,
+    _landing_issue,
     _repick_checks,
     kitchen_metrics,
 )
@@ -138,6 +139,14 @@ def test_delivery_rejects_an_unload_between_clean_sensor_frames(
     assert not _repick_checks(delivery, repick=False)
     delivery[2] = replace(delivery[2], carry_pad_min_n=(8.0,) * 4 + (0.0,) + (8.0,) * 5)
     assert "between policy frames" in _repick_checks(delivery, repick=False)[0]
+    landing = delivery[-RELEASE:]
+    assert _landing_issue(landing, landing[-1], "tote_sand", None) is None
+    load = landing[-1].objects["tote_sand"]
+    # XY alone would have treated this still-held object as delivered.
+    landing[0] = replace(landing[0], objects={"tote_sand": replace(load, robot_force=2.0)})
+    assert "supported and free" in str(_landing_issue(landing, landing[-1], "tote_sand", None))
+    landing[0] = replace(landing[0], objects={})
+    assert "Missing" in str(_landing_issue(landing, landing[-1], "tote_sand", None))
 
 
 def test_pad_force_diagnostic_spans_two_controller_frames(repick: list[KitchenSample]) -> None:

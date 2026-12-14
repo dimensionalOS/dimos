@@ -58,6 +58,11 @@ A successful action receipt alone is insufficient. Inspect each case's
 grader requires at least 1 N at each of the four pads on every 2 ms
 physics step, including the time between the 50 Hz observations.
 A failed gate stays in the results.
+Read `resting_at_destination` separately. It checks the last second of
+physical support, pose and clearance from the robot, even when an earlier
+gate failed. The final XY error can be small while the robot still holds
+the load. An item can also be resting on the destination after losing pad
+pressure during the walk. Neither case counts as a successful trial.
 
 To compare two controllers on identical trials, run the full experiment with
 an integer `--validation-seed`. After calibration this writes twelve replay

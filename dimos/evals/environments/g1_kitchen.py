@@ -430,6 +430,56 @@ def _routine_runs(
     return runs
 
 
+def _landing_issue(
+    at_rest: Sequence[KitchenSample],
+    anchor: KitchenSample,
+    target: str,
+    layout: TableFixture | None,
+) -> str | None:
+    """Check physical support and withdrawal independently of the preceding carry."""
+    final = anchor.objects.get(target)
+    if final is None or not at_rest:
+        return "Missing fresh tote evidence"
+    destination = layout.delivery.surface if layout and layout.delivery else COUNTER
+    resting = np.asarray(final.object_position)
+    if (
+        layout
+        and layout.delivery
+        and np.linalg.norm(resting[:2] - layout.delivery.landing_xy_m) > 0.03
+    ):
+        return "Tote missed the surveyed landing by more than 3 cm"
+    for row in at_rest:
+        obs = row.objects.get(target)
+        if obs is None or not abs(obs.time - row.time) < 1 / HZ:
+            return "Missing fresh tote evidence"
+        if not (
+            obs.object_orientation is not None
+            and abs(np.linalg.norm(obs.object_orientation) - 1) < 1e-5
+            and Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[2, 2]
+            >= np.cos(np.deg2rad(5))
+            and np.linalg.norm(np.asarray(obs.object_position) - resting) < 0.01
+            and destination.contains(obs.object_position, margin=0.15)
+            and (
+                not layout
+                or destination.fits(
+                    obs.object_position,
+                    layout.tote_m,
+                    float(
+                        Rotation.from_quat(obs.object_orientation, scalar_first=True).as_euler(
+                            "xyz"
+                        )[2]
+                    ),
+                )
+            )
+            and abs(obs.object_position[2] - destination.height) <= 0.015
+            and obs.measured_support >= 6
+            and obs.robot_force is not None
+            and obs.robot_force <= 0.5
+        ):
+            return "Tote was not supported and free on the counter"
+    return None
+
+
 def _repick_checks(
     samples: Sequence[KitchenSample], layout: TableFixture | None = None, *, repick: bool = True
 ) -> list[str]:
@@ -458,7 +508,6 @@ def _repick_checks(
             return [f"Robot contact with a fixture at {row.time:.2f} s"]
     initial = first[0].objects[pick.target]
     source = layout.surface if layout else TABLE
-    destination = layout.delivery.surface if layout and layout.delivery else COUNTER
     if not source.contains(initial.object_position) or initial.measured_support < 6:
         return ["Tote did not start on the table"]
     for row in carry:
@@ -475,7 +524,6 @@ def _repick_checks(
     released = place[-1].possession
     if not released or released.state != "released" or released.pickup != first[-1].receipt:
         return ["Missing release of the original pickup"]
-    resting = np.asarray(place[-1].objects[pick.target].object_position)
     if repick:
         withdraw, second = later
         at_rest = [place[-1], *withdraw, second[0]]
@@ -486,39 +534,8 @@ def _repick_checks(
             return ["Missing sustained release"]
         second = []
         at_rest = place[-RELEASE:]
-    if (
-        layout
-        and layout.delivery
-        and np.linalg.norm(resting[:2] - layout.delivery.landing_xy_m) > 0.03
-    ):
-        return ["Tote missed the surveyed landing by more than 3 cm"]
-    for row in at_rest:
-        obs = row.objects[pick.target]
-        if not (
-            obs.object_orientation is not None
-            and abs(np.linalg.norm(obs.object_orientation) - 1) < 1e-5
-            and Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[2, 2]
-            >= np.cos(np.deg2rad(5))
-            and np.linalg.norm(np.asarray(obs.object_position) - resting) < 0.01
-            and destination.contains(obs.object_position, margin=0.15)
-            and (
-                not layout
-                or destination.fits(
-                    obs.object_position,
-                    layout.tote_m,
-                    float(
-                        Rotation.from_quat(obs.object_orientation, scalar_first=True).as_euler(
-                            "xyz"
-                        )[2]
-                    ),
-                )
-            )
-            and abs(obs.object_position[2] - destination.height) <= 0.015
-            and obs.measured_support >= 6
-            and obs.robot_force is not None
-            and obs.robot_force <= 0.5
-        ):
-            return ["Tote was not supported and free on the counter"]
+    if reason := _landing_issue(at_rest, place[-1], pick.target, layout):
+        return [reason]
     if repick and (
         len(second) < RELEASE
         or not all(r.receipt and r.receipt.state == "succeeded" for r in second[-RELEASE:])
@@ -796,6 +813,12 @@ def kitchen_metrics(
         checks.append("Unstable support or hard impact")
     if config.scenario in ("repick", "delivery"):
         metrics["carry_contacts"] = _carry_contacts(samples)
+        if config.scenario == "delivery":
+            # A stopped attempt can be close in XY while still grasped. Conversely
+            # a successful release can follow a failed carry. Keep both outcomes.
+            metrics["resting_at_destination"] = (
+                _landing_issue(motion[-RELEASE:], motion[-1], config.tote_id, config.scene) is None
+            )
         issues = _repick_checks(motion, config.scene, repick=config.scenario == "repick")
         metrics["transfer_issues"] = issues
         checks.extend(issues)
