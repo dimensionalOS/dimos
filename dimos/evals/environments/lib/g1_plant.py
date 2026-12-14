@@ -34,10 +34,12 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
-from dimos.sim2.mujoco.backend import MujocoBackend
+from dimos.sim2.description import compose_usds
+from dimos.sim2.devices import SimulatedRobotSpec, meeting
+from dimos.sim2.module import SimModule
 from dimos.sim2.mujoco.names import resolve
-from dimos.sim2.mujoco.sim import MujocoSim
-from dimos.sim2.sim import JointCommand, SimulatedRobotSpec, compose_usds, meeting
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import JointTargets
 from dimos.simulation.scenes.kitchen_living.room import (
     ORIGINAL_TOTE_SCALE,
     KitchenLiving,
@@ -218,7 +220,7 @@ def sweep_drift_bound(
 
 def hold_grippers(
     model: mujoco.MjModel, data: mujoco.MjData, opening: float
-) -> tuple[JointCommand, ...]:
+) -> tuple[JointTargets, ...]:
     """Constant-opening physics fixture using declared Dex calibration/gains.
 
     Initializes the fingers at the held target. This does not test the driver's
@@ -237,7 +239,7 @@ def hold_grippers(
             data.qpos[model.jnt_qposadr[model.joint(f"{namespace}/{joint}").id]] = position
         scale = 2 * calibration.meters_per_radian**2
         commands.append(
-            JointCommand(
+            JointTargets(
                 namespace,
                 joints,
                 position=(position,) * 2,
@@ -301,7 +303,7 @@ def apartment_plant(
             parts.append(part)
     world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
     simulated = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
-    simulation = next(atom for atom in blueprint.blueprints if issubclass(atom.module, MujocoSim))
+    simulation = next(atom for atom in blueprint.blueprints if issubclass(atom.module, SimModule))
     rates = simulation.kwargs.get("object_contact_rates")
     backend = (
         MujocoBackend(world, simulated, object_contact_rates=rates)

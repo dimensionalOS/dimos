@@ -155,7 +155,8 @@ OPENYAM = DamiaoRobot(
     ],
     model=make_openyam_model_config().model,
     gravity_model=RobotModel.from_file(
-        LfsPath("yam_description") / "urdf/yam_gripper_gravity.urdf"
+        LfsPath("db9a2160e414830eb1c2203b573ec755/yam_description")
+        / "urdf/yam_gripper_gravity.urdf"
     ),
     base_link="base",
     joint_names=[*OPENYAM_ARM_JOINTS, OPENYAM_FINGER_JOINTS[0]],

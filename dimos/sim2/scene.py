@@ -34,7 +34,8 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.sim import ROBOT, SimSensor, WorldMirror
+from dimos.sim2.devices import SimSensor
+from dimos.sim2.projection import ROBOT, DeviceState
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
 from dimos.utils.usd_utils.joints import weld
@@ -320,6 +321,58 @@ def scene_usd(path: Path) -> UsdModel:
     return UsdModel.from_layer(text, path)
 
 
+def skeleton_scene(scene: UsdModel) -> UsdModel:
+    """Move inline mesh arrays to content-addressed sidecars for HardwareModule.
+
+    Keep the physics, transforms, material bindings, original file identifiers
+    and asset roots on the supplied layer. Only authored geometry arrays move.
+    The input may be a read-only published dataset.
+    """
+    pxr = load_pxr()
+    layer = layer_from(pxr, scene.usd, "scene skeleton", scene.asset_root)
+    stage = pxr.Usd.Stage.Open(layer)
+    for prim in list(stage.Traverse()):
+        if not prim.IsA(pxr.UsdGeom.Mesh):
+            continue
+        spec = layer.GetPrimAtPath(prim.GetPath())
+        if not spec:
+            continue
+        arrays = [
+            field
+            for field in spec.attributes.values()
+            if field.typeName.isArray
+            and (
+                field.name
+                in {
+                    "points",
+                    "faceVertexCounts",
+                    "faceVertexIndices",
+                    "normals",
+                    "holeIndices",
+                    "cornerIndices",
+                    "cornerSharpnesses",
+                    "creaseLengths",
+                    "creaseIndices",
+                    "creaseSharpnesses",
+                }
+                or field.name.startswith("primvars:st")
+            )
+        ]
+        if not arrays:
+            continue
+        mesh = pxr.Usd.Stage.CreateInMemory()
+        target = pxr.UsdGeom.Mesh.Define(mesh, "/Mesh").GetPrim()
+        mesh.SetDefaultPrim(target)
+        for field in arrays:
+            pxr.Sdf.CopySpec(
+                layer, field.path, mesh.GetRootLayer(), target.GetPath().AppendProperty(field.name)
+            )
+            spec.RemoveProperty(field)
+        path = layer_file(str(mesh.GetRootLayer().ExportToString()), "mesh")
+        prim.GetReferences().AddReference(str(path))
+    return UsdModel.from_layer(str(layer.ExportToString()), scene.source_path).with_hashes()
+
+
 class SpawnMounts(Mounts):
     """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for."""
 
@@ -374,7 +427,7 @@ class SimScene(SimSensor):
             self._world.on_frame(self._publish_scene_objects)
         yield
 
-    def _publish_scene_objects(self, world: WorldMirror) -> None:
+    def _publish_scene_objects(self, world: DeviceState) -> None:
         # A mirror caches still bodies between deltas. Send a complete sample
         # so a viewer joining late also sees objects which haven't moved.
         if world.ts < self._next_pose_ns:
@@ -395,7 +448,7 @@ class SimScene(SimSensor):
             if parent == root and child.rpartition("/")[0] == root
         }
 
-    def _object_transforms(self, world: WorldMirror) -> list[Transform]:
+    def _object_transforms(self, world: DeviceState) -> list[Transform]:
         """Only direct children of the scene root, with an unambiguous declared USD edge."""
         result: list[Transform] = []
         frames = self._object_frames

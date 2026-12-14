@@ -22,10 +22,11 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import compose_usds
+from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.scene import TOY, usd_layer
-from dimos.sim2.sim import SimulatedRobot, compose_usds
 from dimos.utils.usd_utils.frames import usd_with_frame_names, world_frame_prims
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import open_stage

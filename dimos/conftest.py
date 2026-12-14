@@ -17,6 +17,7 @@ from collections.abc import Generator
 from contextlib import suppress
 import faulthandler
 import hashlib
+import importlib.util
 import os
 import pathlib
 import platform
@@ -90,6 +91,13 @@ from dotenv import dotenv_values
 import pytest
 import tqdm
 
+# MuJoCo 4's USD plugin loads native libraries with RTLD_GLOBAL. On Linux,
+# importing it before Drake 1.49 aborts URDF collision parsing (invalid free).
+# Load Drake's parser first in environments that install it, before collection
+# imports any simulation modules. This is a native-library test workaround.
+if platform.system() == "Linux" and importlib.util.find_spec("pydrake") is not None:
+    import pydrake.multibody.parsing  # noqa: F401
+
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.coordination.process_lifecycle import spawn_watchdog
 from dimos.utils.testing.waiting import retry_until as _retry_until, wait_until as _wait_until
@@ -116,16 +124,6 @@ def _has_ros() -> bool:
 
 def _is_macos() -> bool:
     return platform.system() == "Darwin"
-
-
-def _has_turbojpeg() -> bool:
-    try:
-        from turbojpeg import TurboJPEG
-
-        TurboJPEG()
-        return True
-    except Exception:
-        return False
 
 
 # A segfault in a C extension leaves NO kernel log line: faulthandler installs a
@@ -214,7 +212,7 @@ def pytest_make_collect_report(
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "self_hosted: tests that need the self-hosted runner (LFS, ROS, CUDA, etc.)",
+        "self_hosted: tests that need the self-hosted runner (large datasets, ROS, CUDA, etc.)",
     )
     config.addinivalue_line(
         "markers",
@@ -235,11 +233,6 @@ def pytest_configure(config):
         "markers", "skipif_no_typesafe: skip when TYPESAFENAVIGATIONAGENT__API_KEY is not set"
     )
     config.addinivalue_line("markers", "skipif_no_ros: skip when ROS dependencies are not present")
-    config.addinivalue_line(
-        "markers",
-        "skipif_no_turbojpeg: skip when native libturbojpeg is missing — "
-        "except in CI, where it runs anyway so a missing dep fails loudly",
-    )
     config.addinivalue_line("markers", "skipif_macos_bug: skip known-buggy tests on macOS")
     config.addinivalue_line("markers", "skipif_macos: skip tests not intended to run on macOS")
     config.addinivalue_line(
@@ -325,10 +318,9 @@ def pytest_collection_modifyitems(config, items):
             not os.getenv("TYPESAFENAVIGATIONAGENT__API_KEY"),
             "TYPESAFENAVIGATIONAGENT__API_KEY not set",
         ),
-        "skipif_no_ros": (not _has_ros(), "ROS dependencies are not present"),
-        "skipif_no_turbojpeg": (
-            not _has_turbojpeg() and not os.getenv("CI"),
-            "native libturbojpeg unavailable",
+        "skipif_no_ros": (
+            not _has_ros() and not (os.getenv("CI") and os.getenv("ROS_DISTRO")),
+            "ROS dependencies are not present",
         ),
         "skipif_macos_bug": (_is_macos(), "Some tests are buggy on Mac OS"),
         "skipif_macos": (_is_macos(), "Not intended to run on macOS"),

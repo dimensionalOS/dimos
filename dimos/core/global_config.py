@@ -45,7 +45,7 @@ class GlobalConfig(BaseSettings):
     robot_ips: str | None = None
     simulation: str = ""
     replay: bool = False
-    replay_db: str = "go2_short"
+    replay_db: str = "8a19846a0adf5755815fd039492c0255/go2_short"
     record: Literal["", "sqlite", "mcap"] = ""
     record_engine: Literal["python", "rust"] = Field(default="python", validate_default=True)
     record_topics: str = "*"  # comma-separated globs on the topic slug (/a/b -> a_b)

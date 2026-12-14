@@ -24,7 +24,7 @@ from scipy.spatial.transform import Rotation
 from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1_TORSO, G1BodySim, G1BodySimConfig
-from dimos.utils.data import get_data
+from dimos.robot.unitree.sim_assets import g1_usd
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 
@@ -45,7 +45,7 @@ def wrist_path(side: str) -> str:
 
 def g1_dex1_usd() -> UsdModel:
     """Derive the tool variant without changing Jeff's shared body asset."""
-    model = UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
+    model = g1_usd()
     pxr = load_pxr()
     layer = layer_from(pxr, model.usd, "G1 Dex1 variant", model.asset_root)
     stage = pxr.Usd.Stage.Open(layer)

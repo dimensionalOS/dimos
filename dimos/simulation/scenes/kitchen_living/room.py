@@ -30,8 +30,8 @@ from scipy.spatial.transform import Rotation
 from dimos.core.stream import Out
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
+from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import SimScene, SimSceneConfig, SpawnMounts, layer_file, scene_usd
-from dimos.sim2.sim import WorldMirror
 from dimos.simulation.scenes.kitchen_living.observations import (
     KitchenFrame,
     KitchenObject,
@@ -48,7 +48,7 @@ from dimos.utils.data import LfsPath
 from dimos.utils.usd_utils.frames import usd_frame_pose
 from dimos.utils.usd_utils.pxr import Prim, layer_from, load_pxr
 
-SCENE = LfsPath("kitchen_living_usd/apartment.usda")
+SCENE = LfsPath("3de0e5e83260bcdfa75431b7493e6e5b/kitchen_living_usd/apartment.usda")
 ToteScale = tuple[
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
     Annotated[float, Field(ge=0.5, le=1, allow_inf_nan=False)],
@@ -383,7 +383,7 @@ def body_bounds(usd: UsdModel) -> tuple[dict[str, float], dict[str, tuple[float,
 
 
 def neighbors(
-    world: WorldMirror, radii: dict[str, float], exclude: str
+    world: DeviceState, radii: dict[str, float], exclude: str
 ) -> tuple[NearbyBody, ...] | None:
     """Read the other dynamic roots from the same locked mirror as the contact.
 
@@ -422,7 +422,7 @@ class KitchenLiving(SimScene):
                 self.observe_contacts(self._world)
             yield
 
-    def observe_contacts(self, world: WorldMirror) -> None:
+    def observe_contacts(self, world: DeviceState) -> None:
         """Publish synchronised contacts for this scene from a live or stepped world."""
         self._radii, self._sizes = body_bounds(self.config.usd)
         sx, sy, sz = self.config.tote_scale
@@ -432,7 +432,7 @@ class KitchenLiving(SimScene):
         _ = self._main_pose
         world.on_frame(self._publish_objects)
 
-    def _publish_objects(self, world: WorldMirror) -> None:
+    def _publish_objects(self, world: DeviceState) -> None:
         # Only explicitly requested object measurements have this metadata.
         # Reusing the mirror keeps pose and forces on exactly the same solve.
         with world.lock:

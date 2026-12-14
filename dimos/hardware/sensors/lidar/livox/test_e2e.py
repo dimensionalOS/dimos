@@ -247,7 +247,7 @@ def _assert_cloud_shape(cloud: PointCloud2, min_points: int) -> None:
 def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
     """Replay a real Mid-360 recording: the non-circular wire-format check."""
     binary = _require_binary("mid360_native")
-    pcap = get_data("mid360_shake_stairs/mid360_shake_stairs.pcap")
+    pcap = get_data("d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap")
     config = Mid360Config(
         pcap=str(pcap),
         replay_rate=1.0,

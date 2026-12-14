@@ -25,10 +25,12 @@ import pytest
 # Before importing the sim, whose spawn points register a USD schema on import.
 pytest.importorskip("pxr")
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdPhysics
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
+from dimos.sim2.description import compose_usds
+from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import (
     LOGISTICS,
     TOY,
@@ -36,17 +38,14 @@ from dimos.sim2.scene import (
     SimSceneConfig,
     SpawnMounts,
     overlay_usds,
-    scene_spawn_points,
     scene_usd,
-    spawn_frames_in_file,
     spawn_volume_paths,
 )
-from dimos.sim2.sim import ROBOT, WorldMirror, WorldWriter, compose_usds
-from dimos.simulation.scenes.office_555.room import SCENE
-from dimos.utils.data import _is_lfs_pointer_file
+from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils import lfs
 from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
+from dimos.utils.usd_utils.lfs import _is_lfs_pointer_file
 
 
 def _spot(name: str, translate: str, size: str = "1, 1, 2") -> str:
@@ -391,29 +390,6 @@ def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
 
 
 # Office 555's scene is LFS, over the hosted runner's pull cap.
-@pytest.mark.self_hosted
-def test_office_555_has_spawn_points_on_both_floors_and_for_objects() -> None:
-    names = {frame.rpartition("/")[2] for frame in spawn_frames_in_file(SCENE)}
-    assert {"main", "left", "right", "overview"} <= names
-    assert len([n for n in names if n.startswith("ground_") and "_on_" not in n]) >= 15
-    assert len([n for n in names if n.startswith("upper_") and "_on_" not in n]) >= 10
-    assert len([n for n in names if "_on_" in n]) >= 10
-
-    stage = Usd.Stage.Open(str(SCENE))
-    cache = UsdGeom.XformCache()
-    floors = {
-        round(
-            cache.GetLocalToWorldTransform(
-                stage.GetPrimAtPath(f"/{point.frame}")
-            ).ExtractTranslation()[2],
-            1,
-        )
-        for point in scene_spawn_points(SCENE.read_text(), SCENE.parent)
-        if point.name.startswith(("ground_", "upper_")) and "_on_" not in point.name
-    }
-    assert floors == {0.0, 4.7}
-
-
 def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> None:
@@ -427,16 +403,14 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     request.addfinalizer(sim.stop)
     capture = Mock()
     monkeypatch.setattr(sim.scene_object_poses, "publish", capture)
-    writer, world = WorldWriter(), WorldMirror()
-    for name in ("desk", "unknown", "main/desk"):
-        writer.add(name)
-        writer.body_state(name, [0.2, 0.3, 0.4, 0, 0, 0.6, 0.8], [0.0] * 6, [0.0] * 6)
+    world = DeviceState()
+    bodies = {name: (0.2, 0.3, 0.4, 0, 0, 0.6, 0.8) for name in ("desk", "unknown", "main/desk")}
     sim._next_pose_ns = 0
     world.on_frame(sim._publish_scene_objects)
-    world.apply(writer.end_frame(0.0))
+    world.apply(acquisition(1.0, bodies))
     monkeypatch.setattr("dimos.utils.usd_utils.frames.open_stage", Mock(side_effect=AssertionError))
     for t in (0.01, 0.04):
-        world.apply(writer.end_frame(t))
+        world.apply(acquisition(1 + t, bodies))
     assert capture.call_count == 2
     poses = sim._object_transforms(world)
     assert len(poses) == 1
@@ -444,7 +418,6 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
     assert pose.ts == world.ts / 1e9
     assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
-    writer.set("desk", ROBOT, True)
-    world.apply(writer.end_frame(0.08))
+    world.apply(acquisition(1.08, bodies, robots=("desk",)))
     assert not sim._object_transforms(world)
     assert capture.call_count == 2

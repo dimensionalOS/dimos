@@ -21,12 +21,12 @@ The robot, furniture and gripper limits are unchanged. Use a separately
 declared evaluation protocol when changing geometry. See the
 [smaller-tote grasp results](../../../../docs/benchmarks/robot-loop-20261212-small-totes/README.md).
 
-The current integration checkout resolves the ready-to-load USD and textures
-from an existing cached archive named `kitchen_living_usd.tar.gz`. Its loader
-still has the legacy `LfsPath` name. DimOS has moved asset distribution to S3;
-do not add or publish new Git LFS assets. Publication and clean installation of
-this scene through the team's S3 migration remain unverified. A cached local
-run does not establish that a fresh checkout can obtain the asset.
+The scene uses the immutable DimOS data reference
+`3de0e5e83260bcdfa75431b7493e6e5b/kitchen_living_usd`. To stage the asset
+before public bucket publication, run the conversion below, then place the
+`kitchen_living_usd` folder under `3de0e5e83260bcdfa75431b7493e6e5b/` in
+your data store. A complete local store can be selected with `DIMOS_DATA_DIR`.
+See [data loading](/docs/development/large_file_management.md).
 
 Once the asset is installed, runtime needs no sibling checkout, Blender or
 absolute path into `outputs`. The archive preserves the authored

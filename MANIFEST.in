@@ -10,13 +10,18 @@ global-exclude .DS_Store
 # loading a new data type — never go back to per-package globs.
 recursive-include dimos *.yaml *.yml *.json *.urdf *.html *.css *.js *.svg *.tcss *.usda *.usdc
 include dimos/hardware/end_effectors/unitree/dex1/assets/LICENSE.unitree
-recursive-include dimos/orchestration *.toml
 include dimos/sim2/mujoco/assets/agx_base_srgb.npz
+include dimos/sim2/physics/dimsim/world.ts dimos/sim2/physics/dimsim/deno.lock
+recursive-include dimos/orchestration *.toml
+recursive-include dimos/messages *.lcm
+include dimos/messages/generate_python.py
 recursive-include dimos/robot/*/*/blueprints *.toml
 include dimos/robot/galaxea/r1pro/vendor_setup.sh
 
 # --- Exclusions (must come after the includes above so they win) ---
 # Test fixtures must never ship.
+recursive-exclude dimos/sim2/fixtures *
+recursive-exclude dimos/sim2/physics/dimsim/fixtures *
 recursive-exclude dimos/agents/fixtures *
 recursive-exclude dimos/agents/mcp/fixtures *
 recursive-exclude dimos/mapping/google_maps/fixtures *

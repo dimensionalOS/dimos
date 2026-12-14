@@ -25,7 +25,7 @@ Twelve planner calls measured 15–30 ms on the local Mac, so planner inference 
 
 ## Reproduce and inspect
 
-`data/.lfs/g1_learned_reference.tar.gz` contains both pinned references, their construction protocols and `demo_generate.py`/`demo_retarget.py`. It contains no weights. Normal `get_data("g1_learned_reference")` supplies the fixtures. Run:
+`99f5e66a2cc244f4c68da3aa557dc0a7/g1_learned_reference` contains both pinned references, their construction protocols and `demo_generate.py`/`demo_retarget.py`. It contains no weights. Normal `get_data("g1_learned_reference")` supplies the fixtures. Run:
 
 ```bash
 dimos evals run dimos.evals.suites.g1_learned_reference \

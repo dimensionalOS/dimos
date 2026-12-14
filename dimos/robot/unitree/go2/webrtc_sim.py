@@ -21,7 +21,6 @@ import math
 import time
 from typing import Any, cast
 
-from dimos_lcm.world_msgs import WorldAction
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field
@@ -35,6 +34,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -42,12 +42,12 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.go2.connection import _camera_info_static
 from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT
+from dimos.sim2.devices import SimSensorConfig, SimulatedRobot
 from dimos.sim2.l1 import L1Voxels, SimL1Config
-from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.mujoco.renders import RenderQuality
 from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.mujoco.sensor_world import WorldView, rotation_matrix
-from dimos.sim2.sim import JointCommand, SimSensorConfig, SimulatedRobot, world_action
+from dimos.sim2.projection import JointTargets
 from dimos.sim2.view_sensor import ViewSensor
 from dimos.simulation.sensors.lidar import Raycaster
 from dimos.utils.data import get_data
@@ -65,7 +65,9 @@ SERVOS = ("x", "y", "yaw")
 class Go2WebRtcSimConfig(SimSensorConfig):
     # The kinematic Go2, with the frames the real one has on tf (its front camera, its optical frame, its L1) as plain prims.
     usd: UsdModel = Field(
-        default_factory=lambda: UsdModel.from_file(get_data("go2_sim_usd") / "go2_kinematic.usda")
+        default_factory=lambda: UsdModel.from_file(
+            get_data("8f8c37ba2b87348bcedda9a7f85f33e5/go2_sim_usd") / "go2_kinematic.usda"
+        )
     )
     # Its frames by the names the real Go2 gives them on tf.
     tf_frames_local: dict[str, str] = {
@@ -96,7 +98,7 @@ class Go2WebRtcSim(ViewSensor):
 
     config: Go2WebRtcSimConfig
     cmd_vel: In[Twist]
-    world_actions: Out[WorldAction]
+    actions: Out[ActionCommand]
     odom: Out[Odometry]
     lidar: Out[PointCloud2]
     color_image: Out[CompressedImage]
@@ -169,12 +171,6 @@ class Go2WebRtcSim(ViewSensor):
         self._desired_expires = time.time() + CMD_VEL_TIMEOUT
 
     @cached_property
-    def _gains(self) -> tuple[float, ...]:
-        """Each servo's damping: a velocity servo, so all its gain is on velocity."""
-        drives = usd_drives(self.config.usd.usd, self.config.usd.asset_root)
-        return tuple(drives[name][1] for name in SERVOS)
-
-    @cached_property
     def _standing(self) -> NDArray[np.float64]:
         """Its body in its mount's frame at its servos' zero: where its odometry starts."""
         return usd_frame_pose(self.config.usd.usd, BODY, self.config.usd.asset_root)
@@ -191,10 +187,8 @@ class Go2WebRtcSim(ViewSensor):
                 vx * math.sin(yaw) + vy * math.cos(yaw),
                 wz,
             )
-            command = JointCommand(
-                robot, SERVOS, velocity=along, kp=(0.0,) * len(SERVOS), kd=self._gains
-            )
-            self.world_actions.publish(world_action(self._world, command))
+            command = JointTargets(robot, SERVOS, velocity=along)
+            self.actions.publish(self._world.action(command))
             self.odom.publish(self._odometry((x, y, yaw), moving, self._world.time))
 
     def _servo_states(

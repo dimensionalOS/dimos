@@ -25,10 +25,10 @@ from numpy.typing import NDArray
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.sim2.devices import SimSensor
 from dimos.sim2.mujoco.renders import RenderQuality
 from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.mujoco.sensor_world import WorldView, open_view, robot_ids
-from dimos.sim2.sim import SimSensor
 
 
 class ViewSensor(SimSensor):

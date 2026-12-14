@@ -44,7 +44,7 @@ from dimos.control.contract.convert import (
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
 from dimos.control.contract.limits import PD_INTERFACES, Limits, limits as limits_of
 from dimos.control.contract.validate import Rejected, validate_command
-from dimos.control.task import ControlMode, JointStateSnapshot
+from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
@@ -421,9 +421,44 @@ class ConnectionSource:
                 readings.setdefault(each.sensor, {})[each.reading] = latest[each.key]
         return readings
 
+    def _motor_values(
+        self, winners: Mapping[str, tuple[float | MotorCommand, ControlMode]]
+    ) -> Values:
+        """Publish the winning command as a unit. A partial set cannot inherit a previous policy's gains."""
+        if not winners:
+            return {}
+        if set(winners) != set(self.joint_names):
+            raise ValueError(
+                f"{self._robot!r} needs a complete motor command for every declared joint"
+            )
+        with self._lock:
+            latest = self._latest
+        values: Values = {}
+        for joint in self._joints:
+            target, mode = winners[joint.name]
+            if mode is not ControlMode.MOTOR_COMMAND or not isinstance(target, MotorCommand):
+                raise ValueError(f"{joint.name}: motor port requires MOTOR_COMMAND")
+            if target.stiffness is None or target.damping is None:
+                raise ValueError(f"{joint.name}: motor port has no configured default gains")
+            position = target.position
+            if position is None:
+                position = latest.get(joint.state_keys[Interface.POSITION])
+                if position is None:
+                    raise ValueError(f"{joint.name}: no measured position to hold")
+            fields = (
+                position,
+                target.velocity if target.velocity is not None else 0.0,
+                target.effort if target.effort is not None else 0.0,
+                target.stiffness,
+                target.damping,
+            )
+            for key, number in zip(PD_INTERFACES, fields, strict=True):
+                values[joint.command_keys[key]] = number
+        return values
+
     def command(
         self,
-        winners: Mapping[str, tuple[float, ControlMode]],
+        winners: Mapping[str, tuple[float | MotorCommand, ControlMode]],
     ) -> Values:
         """The complete command to send the robot this tick, by key.
 
@@ -434,11 +469,13 @@ class ConnectionSource:
 
         Raises:
             ValueError: If a task drives a joint in a way it does not accept,
-                e.g. by velocity when it only takes a position, tells it a
-                position outside its limit, or tells a joint a non-finite
-                speed. The robot then gets no command this tick and its holds
-                are left as they were.
+                e.g. by velocity when it only takes a position, or a motor target on a position port;
+                tells it a position outside its limit; or tells a joint a
+                non-finite speed. The robot then gets no command this tick and
+                its holds are left as they were.
         """
+        if self._motor_port:
+            return self._motor_values(winners)
         interfaces = {name: _INTERFACE_BY_MODE.get(mode) for name, (_, mode) in winners.items()}
         # Check every task value first: the connection module refuses the
         # whole message if one is out of range, so no hold may change unless
@@ -448,6 +485,8 @@ class ConnectionSource:
             if name not in joints:
                 raise ValueError(f"Unknown joint {name}")
             joint = joints[name]
+            if isinstance(value, MotorCommand):
+                raise ValueError(f"{name}: {self._robot!r} takes no MOTOR_COMMAND output")
             interface = interfaces[name]
             if interface is None or interface not in joint.command_keys:
                 raise ValueError(f"{joint.name} cannot be told its {interface}")
@@ -467,6 +506,7 @@ class ConnectionSource:
                 interface = interfaces[joint.name]
                 assert interface is not None
                 value, _ = winners[joint.name]
+                assert not isinstance(value, MotorCommand)
                 limit = self._limits[joint.command_keys[interface]]
                 if limit.clamp:
                     assert limit.lo is not None and limit.hi is not None
@@ -496,6 +536,8 @@ class ConnectionSource:
             ts: When it was made, in Unix seconds.
         """
         if self._motor_port:
+            if not values:
+                return []
             checked = validate_command(values, self._limits)
             if isinstance(checked, Rejected):
                 raise ValueError(checked.detail)

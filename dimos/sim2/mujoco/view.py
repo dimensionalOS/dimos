@@ -38,7 +38,7 @@ from dimos.sim2.mujoco.ray_scene import RayScene
 from dimos.sim2.mujoco.renders import RenderProcess, RenderQuality, Renders
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.world import USD_SUFFIXES, compile_world
-from dimos.sim2.sim import WORLD, Entity, WorldMirror
+from dimos.sim2.projection import WORLD, DeviceState, Entity
 from dimos.utils.usd_utils.frames import world_frame_prims
 
 # Standard gravity in world axes (z up): an accelerometer at rest reads its negative.
@@ -127,7 +127,7 @@ class MujocoView:
     def time(self) -> float:
         return float(self.data.time)
 
-    def update(self, world: WorldMirror) -> None:
+    def update(self, world: DeviceState) -> None:
         model, data = self.model, self.data
         with world.lock:
             for entity_id, entity in world.entities.items():

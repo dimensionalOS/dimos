@@ -8,7 +8,7 @@ headset and controller poses into SONIC's existing VR three-point interface
 (encoder mode 1, added in `0d6b96b7c0` on August 20).
 
 ```bash
-uv sync --extra control --extra sim --extra scene --extra manipulation
+uv sync --locked --no-default-groups --extra sim --extra control --extra unitree --extra unitree-dds
 uv run --no-sync dimos-sonic-models
 uv run --no-sync dimos --transport zenoh run unitree-g1-sonic-wbc --choice backend=mujoco
 ```
@@ -18,9 +18,12 @@ simulation automatically activates SONIC. CPU inference is enabled for macOS
 simulation only. Hardware still requires the validated CUDA runtime described
 in [SONIC installation](/dimos/robot/unitree/g1/sonic.md).
 
-The composition includes the G1 body, both Dex1 grippers, camera, one WebXR
-input module and episode recording. The MuJoCo backend uses sim2 with Office
-555 and lidar. The simulated lidar feeds the same TF-registered ray-tracing
+The default simulated office uses the [Sim2 runtime](/docs/development/sim2/README.md)
+with the G1, both Dex1 grippers, a head camera, two wrist cameras, lidar,
+WebXR input and optional recording. The physics worker loads the composed
+hardware USD once. A separate camera worker shares one renderer across the
+three cameras. The camera, IMU and lidar sample at their own rates.
+The simulated lidar feeds the same TF-registered ray-tracing
 mapper used by Andrew's G1 navigation work (#5640/#5641), publishing an
 accumulated `global_map` in the scene's fixed `office_555` frame even with
 navigation disabled. Each module gets its own worker, including with the
@@ -154,8 +157,10 @@ feedback ages, fault reason and WebXR reference state. Synthetic input and
 simulation checks do not establish actual headset or physical robot operation.
 
 The body retargeting and encoder-transition approach preserves Tom's
-`cc/feat/pico-teleop-sonic` work (#3721). Simulation uses Jeff's sim2 hardware
-composition. G1 DDS motor ownership and watchdogs remain in the existing
+`cc/feat/pico-teleop-sonic` work (#3721). Jeff's hardware composition supplies the USD
+and mount relationships. The simulation owns one `SimModule` and
+`MujocoBackend`. Mounted devices read `observations` and send scheduled
+`ActionCommand` messages on `actions`. G1 DDS motor ownership and watchdogs remain in the existing
 whole-body connection, exposed through the G1 hardware module.
 
 ## Known issues in this checkpoint

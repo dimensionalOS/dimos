@@ -330,7 +330,9 @@ class G1SonicWBCTask(BaseControlTask):
                 return JointCommandOutput(
                     joint_names=self._joint_names_list,
                     positions=targets,
-                    mode=ControlMode.SERVO_POSITION,
+                    mode=ControlMode.MOTOR_COMMAND
+                    if self._motor_commands
+                    else ControlMode.POSITION,
                     # The policy owns its trained gains when the connection
                     # declares atomic PD commands. Position-only connections
                     # retain their existing hardware gain ownership.

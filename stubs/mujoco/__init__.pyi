@@ -6,12 +6,16 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-# MuJoCo 4 native Filament extension.
+# MuJoCo 4's native Filament extension, like the other large pybind APIs below.
 mjrf: Any
 
 # --- model / data -----------------------------------------------------
 
 class MjModel:
+    light_ambient: NDArray[np.float32]
+    light_diffuse: NDArray[np.float32]
+    light_specular: NDArray[np.float32]
+    mat_emission: NDArray[np.float32]
     nq: int
     nv: int
     nu: int
@@ -24,9 +28,9 @@ class MjModel:
     # mypy lets dimos use them without us tracking every API addition.
     def __getattr__(self, name: str) -> Any: ...
     @classmethod
-    def from_xml_path(cls, path: str) -> MjModel: ...
-    @classmethod
     def from_binary_path(cls, path: str) -> MjModel: ...
+    @classmethod
+    def from_xml_path(cls, path: str) -> MjModel: ...
     @classmethod
     def from_xml_string(cls, xml: str, assets: dict[str, bytes] | None = ...) -> MjModel: ...
 
@@ -48,16 +52,14 @@ class MjSpec:
     def __getattr__(self, name: str) -> Any: ...
     def __init__(self) -> None: ...
     @classmethod
-    def from_file(
-        cls, path: str, include: Any = ..., assets: dict[str, bytes] | None = ...
-    ) -> MjSpec: ...
+    def from_file(cls, path: str) -> MjSpec: ...
     @classmethod
     def from_string(cls, xml: str) -> MjSpec: ...
     def compile(self) -> MjModel: ...
 
 class MjvOption:
-    geomgroup: NDArray[np.uint8]
     flags: NDArray[np.uint8]
+    geomgroup: NDArray[np.uint8]
     def __init__(self) -> None: ...
 
 class MjvCamera:
@@ -82,11 +84,11 @@ class MjvGLCamera:
     orthographic: int
 
 class MjvScene:
+    lights: Any
+    nlight: int
     flags: NDArray[np.uint8]
     geoms: Any
     ngeom: int
-    lights: Any
-    nlight: int
 
 class Renderer:
     def __init__(self, model: MjModel, height: int = ..., width: int = ...) -> None: ...
@@ -100,15 +102,15 @@ class Renderer:
         camera: int | str | Any = ...,
         scene_option: MjvOption | None = ...,
     ) -> None: ...
-    def render(self) -> NDArray[np.uint8]: ...
+    def render(self) -> NDArray[Any]: ...
     def enable_depth_rendering(self) -> None: ...
+    def disable_depth_rendering(self) -> None: ...
     def enable_segmentation_rendering(self) -> None: ...
     def close(self) -> None: ...
 
 # --- top-level functions ----------------------------------------------
 
 def mj_forward(model: MjModel, data: MjData) -> None: ...
-def mj_copyData(dest: MjData, model: MjModel, src: MjData) -> None: ...
 def mjv_camera2GLCamera(model: MjModel, data: MjData, camera: MjvCamera) -> MjvGLCamera: ...
 def mjv_initGeom(
     geom: Any,
@@ -118,18 +120,7 @@ def mjv_initGeom(
     mat: NDArray[np.float64],
     rgba: NDArray[np.float32],
 ) -> None: ...
-def mj_kinematics(model: MjModel, data: MjData) -> None: ...
 def mj_step(model: MjModel, data: MjData, nstep: int = ...) -> None: ...
-def mj_resetData(model: MjModel, data: MjData) -> None: ...
-def mj_objectVelocity(
-    m: MjModel, d: MjData, objtype: int, objid: int, res: NDArray[np.float64], flg_local: int
-) -> None: ...
-def mj_contactForce(m: MjModel, d: MjData, id: int, result: NDArray[np.float64]) -> None: ...
-def mju_quat2Mat(res: NDArray[np.float64], quat: NDArray[np.float64]) -> None: ...
-def mju_mat2Quat(res: NDArray[np.float64], mat: NDArray[np.float64]) -> None: ...
-def mj_comPos(model: MjModel, data: MjData) -> None: ...
-def mj_comVel(model: MjModel, data: MjData) -> None: ...
-def mj_camlight(model: MjModel, data: MjData) -> None: ...
 def mj_resetDataKeyframe(model: MjModel, data: MjData, key: int) -> None: ...
 def mj_name2id(model: MjModel, type: int, name: str | None) -> int: ...
 def mj_id2name(model: MjModel, type: int, id: int) -> str | None: ...
@@ -154,9 +145,6 @@ def set_mjcb_control(
 def set_mju_user_warning(cb: Callable[[str], None] | None) -> None: ...
 def get_mju_user_warning() -> Callable[[str], None] | None: ...
 
-mjNGROUP: int
-mjMINVAL: float
-
 # --- enum-like namespaces ---------------------------------------------
 
 class mjtObj:
@@ -176,33 +164,40 @@ class mjtCamera:
     mjCAMERA_FREE: int
     mjCAMERA_TRACKING: int
 
-class mjtRndFlag:
-    mjRND_REFLECTION: int
-    mjRND_SHADOW: int
-    mjRND_SKYBOX: int
-
 class mjtVisFlag:
     mjVIS_TEXTURE: int
 
+class mjtColorSpace:
+    mjCOLORSPACE_SRGB: int
+    mjCOLORSPACE_LINEAR: int
+
+class mjtRndFlag:
+    mjRND_SHADOW: int
+    mjRND_SKYBOX: int
+    mjRND_REFLECTION: int
+
 class mjtGeom:
+    name: str
+    def __init__(self, value: int) -> None: ...
+    mjGEOM_ELLIPSOID: int
     mjGEOM_PLANE: int
     mjGEOM_SPHERE: int
     mjGEOM_CAPSULE: int
-    mjGEOM_ELLIPSOID: int
     mjGEOM_CYLINDER: int
     mjGEOM_BOX: int
     mjGEOM_MESH: int
-    name: str
-    def __init__(self, value: int) -> None: ...
 
 class mjtTexture:
+    mjTEXTURE_SKYBOX: int
     mjTEXTURE_2D: int
 
 class mjtBuiltin:
     mjBUILTIN_FLAT: int
+    mjBUILTIN_GRADIENT: int
     mjBUILTIN_CHECKER: int
 
 class mjtTextureRole:
+    mjNTEXROLE: int
     mjTEXROLE_RGB: int
 
 class mjtLightType:
@@ -221,6 +216,63 @@ class mjtTrn:
 class mjtWrap:
     mjWRAP_JOINT: int
 
+class mjtIntegrator:
+    mjINT_IMPLICITFAST: int
+
 class mjtBias:
-    mjBIAS_AFFINE: int
     mjBIAS_NONE: int
+    mjBIAS_AFFINE: int
+
+class mjtSensor:
+    mjSENS_ACCELEROMETER: int
+    mjSENS_GYRO: int
+
+def mj_resetData(model: MjModel, data: MjData) -> None: ...
+
+mjMINVAL: float
+
+def mj_copyData(dest: MjData, model: MjModel, src: MjData) -> None: ...
+def mj_contactForce(m: MjModel, d: MjData, id: int, result: NDArray[np.float64]) -> None: ...
+def mju_quat2Mat(res: NDArray[np.float64], quat: NDArray[np.float64]) -> None: ...
+def mju_mat2Quat(res: NDArray[np.float64], mat: NDArray[np.float64]) -> None: ...
+def mj_comVel(model: MjModel, data: MjData) -> None: ...
+def mj_kinematics(model: MjModel, data: MjData) -> None: ...
+def mj_comPos(model: MjModel, data: MjData) -> None: ...
+def mj_camlight(model: MjModel, data: MjData) -> None: ...
+def mj_applyFT(
+    model: MjModel,
+    data: MjData,
+    force: NDArray[np.float64],
+    torque: NDArray[np.float64],
+    point: NDArray[np.float64],
+    body: int,
+    qfrc_target: NDArray[np.float64],
+) -> None: ...
+def mj_objectVelocity(
+    model: MjModel,
+    data: MjData,
+    objtype: int,
+    objid: int,
+    result: NDArray[np.float64],
+    flg_local: int,
+) -> None: ...
+def mj_objectAcceleration(
+    model: MjModel,
+    data: MjData,
+    objtype: int,
+    objid: int,
+    result: NDArray[np.float64],
+    flg_local: int,
+) -> None: ...
+def mj_rnePostConstraint(m: MjModel, d: MjData) -> None: ...
+def mj_ray(
+    model: MjModel,
+    data: MjData,
+    pnt: NDArray[np.float64],
+    vec: NDArray[np.float64],
+    geomgroup: NDArray[np.uint8] | None,
+    flg_static: int,
+    bodyexclude: int,
+    geomid: NDArray[np.int32],
+    normal: NDArray[np.float64] | None = ...,
+) -> float: ...

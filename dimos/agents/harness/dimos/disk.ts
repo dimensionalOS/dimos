@@ -11,13 +11,14 @@ export type ModuleRecordOnDisk = {
   readonly className: string;
   readonly owner: ConversationId | null;
   readonly lastError: string | null;
-  /** The module's source file, which the agent edits: `$STATE/dimos/modules/dimos_agent/<name>.py`. */
+  /** The profile source or the managed `$STATE/dimos/modules/dimos_agent/<name>.py`. */
   readonly path: string;
 };
 
 const ModuleJson = Type.Object({
   owner: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
   class_name: Type.String(),
+  profile_source: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   last_error: Type.Union([Type.String(), Type.Null()]),
 });
 
@@ -67,7 +68,7 @@ export async function readModuleRecords(
       className: json.class_name,
       owner: json.owner === null ? null : (json.owner as ConversationId),
       lastError: json.last_error,
-      path: join(sourceDir(stateDir), `${name}.py`),
+      path: json.profile_source ?? join(sourceDir(stateDir), `${name}.py`),
     });
   }
   return records;

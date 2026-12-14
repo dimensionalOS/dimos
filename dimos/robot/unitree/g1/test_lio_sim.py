@@ -36,10 +36,11 @@ from dimos.robot.unitree.g1.lio import (
     pelvis_odometry,
     simulated_lidar_imu_mount,
 )
+from dimos.sim2.description import compose_usds
+from dimos.sim2.devices import SimulatedRobotSpec, meeting
 from dimos.sim2.livox import LivoxSim
-from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.names import resolve
-from dimos.sim2.sim import SimulatedRobotSpec, compose_usds, meeting
+from dimos.sim2.physics.mujoco import MujocoBackend
 
 pytestmark = pytest.mark.self_hosted
 

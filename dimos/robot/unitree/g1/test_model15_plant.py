@@ -23,8 +23,9 @@ pytest.importorskip("pxr")
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1BodySimConfig
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySimConfig
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import JointCommand, SimulatedRobot
+from dimos.sim2.devices import SimulatedRobot
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import JointTargets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 pytestmark = pytest.mark.self_hosted
@@ -56,11 +57,14 @@ def test_model15_compiles_motor_inertia_friction_and_joint_force_limits(config):
             np.testing.assert_allclose(model.jnt_range[joint.id], limits, atol=1e-6)
             assert model.jnt_actfrclimited[joint.id]
             np.testing.assert_allclose(model.jnt_actfrcrange[joint.id], [-effort, effort])
-            current = float(data.qpos[joint.qposadr[0]])
-            backend.apply(
-                [JointCommand("robot", (name,), position=(current + 1,), kp=(1000,), kd=(1,))]
+            # Exercise force saturation with a valid target from the middle of the joint range.
+            current = float(np.mean(model.jnt_range[joint.id]))
+            data.qpos[joint.qposadr[0]] = current
+            target = current + 2 * effort / 1000
+            backend.advance(
+                0, [JointTargets("robot", (name,), position=(target,), kp=(1000,), kd=(1,))]
             )
-            backend.step(hold=True)
+
             mujoco.mj_forward(model, data)
             assert data.qfrc_actuator[joint.dofadr[0]] == pytest.approx(effort)
     finally:

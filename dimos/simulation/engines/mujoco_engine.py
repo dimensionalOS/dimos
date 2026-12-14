@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 import math
@@ -24,7 +23,7 @@ from pathlib import Path
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import mujoco
 import mujoco.viewer as viewer  # type: ignore[import-untyped]
@@ -39,6 +38,12 @@ from dimos.simulation.engines.robot_sim_binding import (
     resolve_robot_sim_binding,
 )
 from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
+from dimos.simulation.mujoco.shadows import (
+    SLOW_RENDER_SHARE,
+    AutoSwitch,
+    disable_shadows,
+    render_ms,
+)
 from dimos.simulation.utils.xml_parser import JointMapping, build_joint_mappings
 from dimos.utils.logging_config import setup_logger
 
@@ -49,10 +54,15 @@ logger = setup_logger()
 
 # Step hook signature: called with the engine instance inside the sim thread.
 StepHook = Callable[["MujocoEngine"], None]
-StepGate = Callable[[], bool]
 
 _MJJNT_FREE = int(mujoco.mjtJoint.mjJNT_FREE)  # type: ignore[attr-defined]
 _RESET_WAIT_TIMEOUT_S = 5.0
+# Keeping real time: lost time beyond this is let go, not made up.
+_MAX_BEHIND_S = 0.5
+# One catch-up burst takes at most this much wall time, nor more than half the
+# shortest camera or lidar interval: when physics itself is slower than real
+# time, the sensors keep their rate and the sim falls behind instead.
+_MAX_CATCH_UP_S = 0.02
 
 
 def _camera_name_candidates(camera_name: str) -> tuple[str, ...]:
@@ -107,6 +117,41 @@ class CameraFrame:
     base_mat: NDArray[np.float64] | None = None
 
 
+class _RealtimeKeeper:
+    """Counts the physics steps the wall clock asked for that the sim loop has not made.
+
+    The loop makes one step per pass and sleeps off what is left of ``dt``, so a
+    camera render longer than ``dt`` holds simulated time back for good. Asked
+    after each pass, this says how many steps the clock asks for now; the loop
+    reports how many it made. Lost time beyond ``max_behind_s`` (physics slower
+    than real time, or the machine busy elsewhere) is let go: the clock moves on.
+    Times are ``time.perf_counter()`` seconds.
+    """
+
+    def __init__(self, dt: float, start: float, *, max_behind_s: float = _MAX_BEHIND_S) -> None:
+        self._dt = dt
+        self._start = start
+        self._max_behind = int(max_behind_s / dt)
+        self._steps = 0
+        self.made_up = 0
+        self.skipped_s = 0.0
+
+    def steps_due(self, now: float) -> int:
+        """Call once after each loop pass's own step; returns the steps to make now."""
+        self._steps += 1
+        behind = int((now - self._start) / self._dt) - self._steps
+        if behind > self._max_behind:
+            self.skipped_s += (behind - self._max_behind) * self._dt
+            self._start += (behind - self._max_behind) * self._dt
+            behind = self._max_behind
+        return max(0, behind)
+
+    def made(self, steps: int) -> None:
+        """Count the catch-up steps the loop made after ``steps_due``."""
+        self._steps += steps
+        self.made_up += steps
+
+
 @dataclass
 class RaycastLidarConfig:
     name: str
@@ -148,6 +193,38 @@ class _RaycastLidarState:
     last_cast_time: float = 0.0
 
 
+def _slow_render_message(
+    share: float,
+    shadows: AutoSwitch,
+    shadows_off: bool,
+    keep_realtime: AutoSwitch,
+    keeping: bool,
+) -> str:
+    """The slow-render warning, naming what the engine does with each setting."""
+    if shadows_off:
+        drawing = "rendering without shadows" + (" (forced off)" if shadows == "off" else "")
+    else:
+        drawing = "rendering with shadows (forced on)"
+    if keeping:
+        clock = "keeping the sim on the wall clock" + (
+            " (forced on)" if keep_realtime == "on" else ""
+        )
+    else:
+        clock = "letting the sim fall behind the wall clock (keep-realtime forced off)"
+    overrides = [
+        flag
+        for setting, flag in (
+            (shadows, "--mujocosimmodule.shadows on"),
+            (keep_realtime, "--mujocosimmodule.keep-realtime off"),
+        )
+        if setting == "auto"
+    ]
+    return (
+        f"Shadowed camera renders would take {share:.0%} of real time; {drawing}, {clock}"
+        f" (force with {', '.join(overrides)})"
+    )
+
+
 class MujocoEngine(SimulationEngine):
     """
     MuJoCo simulation engine.
@@ -165,7 +242,6 @@ class MujocoEngine(SimulationEngine):
         raycast_lidars: list[RaycastLidarConfig] | None = None,
         on_before_step: StepHook | None = None,
         on_after_step: StepHook | None = None,
-        should_step: StepGate | None = None,
         assets: dict[str, bytes] | None = None,
         model: mujoco.MjModel | None = None,
         robot_sim_spec: RobotSimSpec | None = None,
@@ -173,13 +249,31 @@ class MujocoEngine(SimulationEngine):
         spawn_z: float | None = None,
         spawn_yaw: float | None = None,
         reset_joint_positions: list[float] | None = None,
-        observer_camera: CameraConfig | None = None,
+        shadows: AutoSwitch = "auto",
+        keep_realtime: AutoSwitch = "auto",
     ) -> None:
+        """Load the model; the sim thread starts on ``connect()``.
+
+        Args:
+            shadows: Shadow mapping for the cameras and the viewer. "auto" turns
+                it off when the renderer is slow (see ``keep_realtime``).
+            keep_realtime: After a pass's camera renders, make the physics steps
+                that came due meanwhile, so simulated time follows the wall
+                clock when rendering is slow. Each burst is bounded in wall
+                time, so with physics slower than real time the cameras keep
+                their rate and the sim falls behind. "auto" turns it on when the
+                renderer is slow: one shadowed colour render per camera, timed
+                at start, would take more than ``SLOW_RENDER_SHARE`` of real time
+                at the cameras' rates (software GL, no GPU). A GPU renders far
+                below that, so it runs as before.
+        """
         super().__init__(config_path=config_path, headless=headless)
+        self._shadows = shadows
+        self._keep_realtime_setting = keep_realtime
+        self._keep_realtime = keep_realtime == "on"
         configure_mujoco_logging()
         self._on_before_step: StepHook | None = on_before_step
         self._on_after_step: StepHook | None = on_after_step
-        self._should_step: StepGate | None = should_step
         self._spawn_xy = spawn_xy
         self._spawn_z = spawn_z
         self._spawn_yaw = spawn_yaw
@@ -226,18 +320,11 @@ class MujocoEngine(SimulationEngine):
 
         self._connected = False
         self._lock = threading.Lock()
-        self._physics_lock = threading.Lock()
-        self._timing_lock = threading.Lock()
-        self._tick_samples: deque[tuple[float, float, float]] = deque(
-            maxlen=max(2, int(self._control_frequency * 5))
-        )
-        self._sensing_sample: tuple[float, float] | None = None
-        self._sensing_error: str | None = None
         self._reset_requested = False
         self._reset_done_events: list[threading.Event] = []
         self._stop_event = threading.Event()
         self._sim_thread: threading.Thread | None = None
-        self._sensing_thread: threading.Thread | None = None
+        self._realtime_keeper: _RealtimeKeeper | None = None
 
         self._joint_positions = [0.0] * self._num_joints
         self._joint_velocities = [0.0] * self._num_joints
@@ -258,8 +345,6 @@ class MujocoEngine(SimulationEngine):
         self._camera_configs = cameras or []
         self._camera_frames: dict[str, CameraFrame] = {}
         self._camera_lock = threading.Lock()
-        self._observer_config = observer_camera
-        self._observer_frame: tuple[NDArray[np.uint8], float] | None = None
         self._raycast_lidar_configs = raycast_lidars or []
         self._raycast_lidar_frames: dict[str, RaycastLidarFrame] = {}
         self._raycast_lidar_lock = threading.Lock()
@@ -268,7 +353,6 @@ class MujocoEngine(SimulationEngine):
         self,
         before: StepHook | None = None,
         after: StepHook | None = None,
-        should_step: StepGate | None = None,
     ) -> None:
         """Install pre/post step hooks after construction.
 
@@ -277,7 +361,6 @@ class MujocoEngine(SimulationEngine):
         """
         self._on_before_step = before
         self._on_after_step = after
-        self._should_step = should_step
 
     def _resolve_model_path(self, config_path: Path) -> Path:
         if config_path is None:
@@ -362,15 +445,6 @@ class MujocoEngine(SimulationEngine):
                     daemon=True,
                 )
                 self._sim_thread.start()
-            if self._camera_configs or self._raycast_lidar_configs or self._observer_config:
-                if self._sensing_thread is None or not self._sensing_thread.is_alive():
-                    self._sensing_error = None
-                    self._sensing_thread = threading.Thread(
-                        target=self._sensing_loop,
-                        name=f"{self.__class__.__name__}Sensors",
-                        daemon=True,
-                    )
-                    self._sensing_thread.start()
             return True
         except Exception as e:
             logger.error("connect() failed", cls=self.__class__.__name__, error=str(e))
@@ -384,16 +458,7 @@ class MujocoEngine(SimulationEngine):
             self._stop_event.set()
             if self._sim_thread and self._sim_thread.is_alive():
                 self._sim_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            if self._sensing_thread and self._sensing_thread.is_alive():
-                self._sensing_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            if any(
-                thread is not None and thread.is_alive()
-                for thread in (self._sim_thread, self._sensing_thread)
-            ):
-                logger.error("simulation workers did not stop", cls=self.__class__.__name__)
-                return False
             self._sim_thread = None
-            self._sensing_thread = None
             return True
         except Exception as e:
             logger.error("disconnect() failed", cls=self.__class__.__name__, error=str(e))
@@ -402,11 +467,15 @@ class MujocoEngine(SimulationEngine):
     def _init_cameras(self) -> dict[str, _CameraRendererState]:
         """Create renderers for all configured cameras"""
         cam_renderers: dict[str, _CameraRendererState] = {}
+        cameras: list[tuple[CameraConfig, int]] = []
         for cfg in self._camera_configs:
             cam_id = self._camera_id(cfg.name)
             if cam_id < 0:
                 logger.warning("Camera not found in MJCF, skipping", camera_name=cfg.name)
                 continue
+            cameras.append((cfg, cam_id))
+        self._settle_render_settings(cameras)
+        for cfg, cam_id in cameras:
             max_geom = cfg.max_geom
             if max_geom is None:
                 max_geom = max(10000, int(self._model.ngeom) + 1000)
@@ -450,6 +519,35 @@ class MujocoEngine(SimulationEngine):
             )
         return cam_renderers
 
+    def _settle_render_settings(self, cameras: list[tuple[CameraConfig, int]]) -> None:
+        """Decide the "auto" shadows and keep_realtime; before any renderer or viewer is built."""
+        slow = False
+        share = 0.0
+        if "auto" in (self._shadows, self._keep_realtime_setting):
+            for cfg, cam_id in cameras:
+                if cfg.fps > 0:
+                    ms = render_ms(
+                        self._model, self._data, cam_id, width=cfg.width, height=cfg.height
+                    )
+                    share += ms * cfg.fps / 1e3
+            slow = share > SLOW_RENDER_SHARE
+        shadows_off = self._shadows == "off" or (self._shadows == "auto" and slow)
+        self._keep_realtime = self._keep_realtime_setting == "on" or (
+            self._keep_realtime_setting == "auto" and slow
+        )
+        if slow:
+            logger.warning(
+                _slow_render_message(
+                    share,
+                    self._shadows,
+                    shadows_off,
+                    self._keep_realtime_setting,
+                    self._keep_realtime,
+                )
+            )
+        if shadows_off:
+            disable_shadows(self._model)
+
     def _init_raycast_lidars(self) -> dict[str, _RaycastLidarState]:
         lidar_states: dict[str, _RaycastLidarState] = {}
         for cfg in self._raycast_lidar_configs:
@@ -482,10 +580,8 @@ class MujocoEngine(SimulationEngine):
             )
         return lidar_states
 
-    def _render_cameras(
-        self, now: float, cam_renderers: dict[str, _CameraRendererState], data: mujoco.MjData
-    ) -> None:
-        """Render due cameras from the sensing thread's private snapshot."""
+    def _render_cameras(self, now: float, cam_renderers: dict[str, _CameraRendererState]) -> None:
+        """Render all due cameras and store frames. Must be called from sim thread."""
         for state in cam_renderers.values():
             if now - state.last_render_time < state.interval:
                 continue
@@ -496,27 +592,29 @@ class MujocoEngine(SimulationEngine):
             state.last_render_time = due if now - due < state.interval else now
 
             state.rgb_renderer.update_scene(
-                data, camera=state.cam_id, scene_option=state.scene_option
+                self._data, camera=state.cam_id, scene_option=state.scene_option
             )
             rgb = state.rgb_renderer.render().copy()
 
             state.depth_renderer.update_scene(
-                data, camera=state.cam_id, scene_option=state.scene_option
+                self._data, camera=state.cam_id, scene_option=state.scene_option
             )
             depth = state.depth_renderer.render().copy()
 
             frame = CameraFrame(
                 rgb=rgb,
                 depth=depth.astype(np.float32),
-                cam_pos=data.cam_xpos[state.cam_id].copy(),
-                cam_mat=data.cam_xmat[state.cam_id].copy(),
+                cam_pos=self._data.cam_xpos[state.cam_id].copy(),
+                cam_mat=self._data.cam_xmat[state.cam_id].copy(),
                 fovy=float(self._model.cam_fovy[state.cam_id]),
                 timestamp=now,
                 base_pos=(
-                    data.xpos[state.base_body_id].copy() if state.base_body_id is not None else None
+                    self._data.xpos[state.base_body_id].copy()
+                    if state.base_body_id is not None
+                    else None
                 ),
                 base_mat=(
-                    data.xmat[state.base_body_id].copy().reshape(3, 3)
+                    self._data.xmat[state.base_body_id].copy().reshape(3, 3)
                     if state.base_body_id is not None
                     else None
                 ),
@@ -528,9 +626,8 @@ class MujocoEngine(SimulationEngine):
         self,
         now: float,
         lidar_states: dict[str, _RaycastLidarState],
-        data: mujoco.MjData,
     ) -> None:
-        """Raycast against the same snapshot as the cameras, outside the physics lock."""
+        """Raycast lidar frames from MuJoCo cameras. Must be called from sim thread."""
         root_body = self._robot_binding.root_body_id if self._robot_binding is not None else None
         bodyexclude = -1 if root_body is None else root_body
         for state in lidar_states.values():
@@ -538,15 +635,15 @@ class MujocoEngine(SimulationEngine):
                 continue
             state.last_cast_time = now
 
-            origin = data.cam_xpos[state.cam_id].copy()
-            camera_mat = data.cam_xmat[state.cam_id].reshape(3, 3).copy()
+            origin = self._data.cam_xpos[state.cam_id].copy()
+            camera_mat = self._data.cam_xmat[state.cam_id].reshape(3, 3).copy()
             directions_world = state.ray_directions_camera @ camera_mat.T
             n_rays = directions_world.shape[0]
             geom_ids = np.full(n_rays, -1, dtype=np.int32)
             distances = np.full(n_rays, -1.0, dtype=np.float64)
             mujoco.mj_multiRay(
                 self._model,
-                data,
+                self._data,
                 origin,
                 directions_world.ravel(),
                 state.geomgroup,
@@ -563,7 +660,7 @@ class MujocoEngine(SimulationEngine):
             if np.any(valid):
                 points_world = origin + directions_world[valid] * distances[valid, None]
                 if state.cfg.robot_exclusion_radius > 0.0 and self._root_qpos_adr is not None:
-                    root_xy = data.qpos[self._root_qpos_adr : self._root_qpos_adr + 2]
+                    root_xy = self._data.qpos[self._root_qpos_adr : self._root_qpos_adr + 2]
                     keep = (
                         np.linalg.norm(points_world[:, :2] - root_xy, axis=1)
                         >= state.cfg.robot_exclusion_radius
@@ -644,7 +741,6 @@ class MujocoEngine(SimulationEngine):
     def _sim_loop(self) -> None:
         logger.info("sim loop started", cls=self.__class__.__name__)
         dt = 1.0 / self._control_frequency
-        next_step = time.perf_counter()
         headless = self._headless
         if (
             not headless
@@ -657,44 +753,61 @@ class MujocoEngine(SimulationEngine):
             )
             headless = True
 
+        # Camera renderers: created once in the sim thread
+        cam_renderers = self._init_cameras()
+        lidar_states = self._init_raycast_lidars()
+        keeper = _RealtimeKeeper(dt, time.perf_counter()) if self._keep_realtime else None
+        self._realtime_keeper = keeper
+        intervals = [state.interval for state in cam_renderers.values()]
+        intervals += [state.interval for state in lidar_states.values()]
+        burst_s = min([_MAX_CATCH_UP_S] + [interval / 2 for interval in intervals])
+
+        def _physics_step(sync_viewer: bool) -> None:
+            if self._on_before_step is not None:
+                try:
+                    self._on_before_step(self)
+                except Exception as exc:
+                    logger.error("on_before_step failed", error=str(exc))
+            self._apply_control()
+            mujoco.mj_step(self._model, self._data)
+            if sync_viewer:
+                m_viewer.sync()
+            self._update_joint_state()
+            if self._on_after_step is not None:
+                try:
+                    self._on_after_step(self)
+                except Exception as exc:
+                    logger.error("on_after_step failed", error=str(exc))
+
         def _step_once(sync_viewer: bool) -> None:
-            nonlocal next_step
-            loop_start = time.perf_counter()
+            loop_start = time.time()
             reset_done_events: list[threading.Event] = []
-            with self._physics_lock:
-                with self._lock:
-                    if self._reset_requested:
-                        self._reset_requested = False
-                        self._reset_unlocked()
-                        with self._timing_lock:
-                            self._tick_samples.clear()
-                        reset_done_events = self._reset_done_events
-                        self._reset_done_events = []
-                if self._on_before_step is not None:
-                    try:
-                        self._on_before_step(self)
-                    except Exception as exc:
-                        logger.error("on_before_step failed", error=str(exc))
-                if self._should_step is None or self._should_step():
-                    self._apply_control()
-                    mujoco.mj_step(self._model, self._data)
-                if sync_viewer:
-                    m_viewer.sync(state_only=True)
-                self._update_joint_state()
-                if self._on_after_step is not None:
-                    try:
-                        self._on_after_step(self)
-                    except Exception as exc:
-                        logger.error("on_after_step failed", error=str(exc))
-                sim_time = float(self._data.time)
+            with self._lock:
+                if self._reset_requested:
+                    self._reset_requested = False
+                    self._reset_unlocked()
+                    reset_done_events = self._reset_done_events
+                    self._reset_done_events = []
             for reset_done_event in reset_done_events:
                 reset_done_event.set()
-            finished = time.perf_counter()
-            with self._timing_lock:
-                self._tick_samples.append((finished, sim_time, finished - loop_start))
-            # Absolute deadlines absorb normal wake-up jitter without unbounded catch-up.
-            next_step = max(next_step + dt, loop_start)
-            self._stop_event.wait(max(0.0, next_step - time.perf_counter()))
+            _physics_step(sync_viewer)
+            self._render_cameras(loop_start, cam_renderers)
+            self._raycast_lidars(loop_start, lidar_states)
+            if keeper is not None:
+                due = keeper.steps_due(time.perf_counter())
+                burst_end = time.perf_counter() + burst_s
+                made = 0
+                while (
+                    made < due and time.perf_counter() < burst_end and not self._stop_event.is_set()
+                ):
+                    _physics_step(sync_viewer=False)
+                    made += 1
+                keeper.made(made)
+
+            elapsed = time.time() - loop_start
+            sleep_time = dt - elapsed
+            if sleep_time > 0:
+                time.sleep(sleep_time)
 
         if headless:
             while not self._stop_event.is_set():
@@ -706,100 +819,8 @@ class MujocoEngine(SimulationEngine):
                 while m_viewer.is_running() and not self._stop_event.is_set():
                     _step_once(sync_viewer=True)
 
+        self._close_cam_renderers(cam_renderers)
         logger.info("sim loop stopped", cls=self.__class__.__name__)
-
-    def _sensing_loop(self) -> None:
-        cam_renderers: dict[str, _CameraRendererState] = {}
-        observer_renderer = None
-        try:
-            data = mujoco.MjData(self._model)
-            cam_renderers = self._init_cameras()
-            lidar_states = self._init_raycast_lidars()
-            observer_camera = mujoco.MjvCamera()  # type: ignore[attr-defined]
-            if self._observer_config is not None:
-                observer_renderer = mujoco.Renderer(
-                    self._model,
-                    width=self._observer_config.width,
-                    height=self._observer_config.height,
-                )
-                mujoco.mjv_defaultFreeCamera(self._model, observer_camera)  # type: ignore[attr-defined]
-                observer_camera.distance = 3.0
-                observer_camera.azimuth = 45.0
-                observer_camera.elevation = -15.0
-            rates = [cfg.fps for cfg in self._camera_configs]
-            rates.extend(cfg.fps for cfg in self._raycast_lidar_configs)
-            if self._observer_config is not None:
-                rates.append(self._observer_config.fps)
-            interval = 1.0 / max(1.0, *rates)
-            while not self._stop_event.is_set():
-                started = time.perf_counter()
-                with self._physics_lock:
-                    mujoco.mj_copyData(data, self._model, self._data)  # type: ignore[attr-defined]
-                    captured_at = time.time()
-                self._render_cameras(captured_at, cam_renderers, data)
-                if observer_renderer is not None:
-                    self._render_observer(captured_at, observer_renderer, observer_camera, data)
-                self._raycast_lidars(captured_at, lidar_states, data)
-                finished = time.perf_counter()
-                with self._timing_lock:
-                    self._sensing_sample = (finished, finished - started)
-                self._stop_event.wait(max(0.0, interval - (finished - started)))
-        except Exception as exc:
-            with self._timing_lock:
-                self._sensing_error = str(exc)
-            logger.exception("simulation sensing failed")
-        finally:
-            self._close_cam_renderers(cam_renderers)
-            if observer_renderer is not None:
-                observer_renderer.close()
-
-    def timing(self) -> dict[str, Any]:
-        """Recent measured wall-clock timing, not a claim of physical stability."""
-        now = time.perf_counter()
-        with self._timing_lock:
-            samples = list(self._tick_samples)
-            sensing, error = self._sensing_sample, self._sensing_error
-        elapsed = samples[-1][0] - samples[0][0] if len(samples) > 1 else 0.0
-        intervals = np.diff([sample[0] for sample in samples]) * 1000
-        return {
-            "target_hz": self._control_frequency,
-            "actual_hz": (len(samples) - 1) / elapsed if elapsed > 0 else None,
-            "real_time_factor": (samples[-1][1] - samples[0][1]) / elapsed if elapsed > 0 else None,
-            "physics_age_ms": (now - samples[-1][0]) * 1000 if samples else None,
-            "interval_p99_ms": float(np.percentile(intervals, 99)) if len(intervals) else None,
-            "interval_max_ms": float(np.max(intervals)) if len(intervals) else None,
-            "work_overruns": sum(sample[2] > 1.0 / self._control_frequency for sample in samples),
-            "samples": len(samples),
-            "sensor_age_ms": (now - sensing[0]) * 1000 if sensing else None,
-            "sensor_work_ms": sensing[1] * 1000 if sensing else None,
-            "sensor_error": error,
-        }
-
-    def _render_observer(
-        self,
-        now: float,
-        renderer: mujoco.Renderer,
-        camera: mujoco.MjvCamera,  # type: ignore[name-defined]
-        data: mujoco.MjData,
-    ) -> None:
-        config = self._observer_config
-        if config is None or (
-            self._observer_frame is not None and now - self._observer_frame[1] < 1.0 / config.fps
-        ):
-            return
-        if self._root_qpos_adr is not None:
-            # Follow position, not orientation: head turns and falls remain visible.
-            start = self._root_qpos_adr
-            camera.lookat[:] = data.qpos[start : start + 3]
-        renderer.update_scene(data, camera=camera)
-        rgb = renderer.render().copy()
-        with self._camera_lock:
-            self._observer_frame = (rgb, now)
-
-    def read_observer(self) -> tuple[NDArray[np.uint8], float] | None:
-        """Latest operator-only third-person image and capture time; no sensor calibration."""
-        with self._camera_lock:
-            return self._observer_frame
 
     @property
     def connected(self) -> bool:
@@ -836,7 +857,10 @@ class MujocoEngine(SimulationEngine):
 
     @property
     def data(self) -> mujoco.MjData:
-        """Live state for physics-step hooks. Sensor workers use their own snapshot."""
+        """Live MjData. In-process consumers (sensors, PD hooks) read it
+        directly; physics integration in the sim thread mutates it under
+        ``self._lock`` so reads inside the same MujocoEngine instance are
+        coherent without extra locking."""
         return self._data
 
     @property
@@ -923,10 +947,8 @@ class MujocoEngine(SimulationEngine):
                 self._joint_position_targets[i] = self._current_position(mapping)
 
     def reset(self) -> None:
-        with self._physics_lock, self._lock:
+        with self._lock:
             self._reset_unlocked()
-            with self._timing_lock:
-                self._tick_samples.clear()
 
     def request_reset(
         self,

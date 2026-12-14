@@ -13,14 +13,13 @@
 # limitations under the License.
 
 
-"""A simulated robot body: joint commands in as world_actions, joint states and its IMU out from world_observations, and mounts its sensors ride on."""
+"""A simulated robot body: joint commands in as actions, joint states and its IMU out from observations, and mounts its sensors ride on."""
 
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
 from functools import cached_property
 from typing import Any, ClassVar, cast
 
-from dimos_lcm.world_msgs import WorldAction, WorldObservations
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field
@@ -35,22 +34,19 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.sim2.mujoco.drives import usd_drives
-from dimos.sim2.sim import (
-    JointCommand,
-    SimulatedRobot,
-    SimulatedWorldSpec,
-    WorldMirror,
-    world_action,
-)
+from dimos.sim2.devices import SimulatedRobot, SimulatedWorldSpec
+from dimos.sim2.physics.drives import usd_drives
+from dimos.sim2.projection import DeviceState, JointTargets
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
 from dimos.utils.usd_utils.lfs import pull_model_assets
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import frame_name, layer_from, load_pxr
 
 logger = setup_logger()
 
@@ -67,7 +63,7 @@ def imu_reading(
     """The gyro, accelerometer (specific force) and x, y, z, w orientation of an IMU fixed at ``imu_in_body`` (a 4x4) on a body.
 
     ``pose`` is the body's x, y, z, qx, qy, qz, qw; ``velocity`` and ``acceleration`` are linear then
-    angular, world axes, at the body's origin, without gravity: a BodyState as world_observations carries it.
+    angular, world axes, at the body's origin, without gravity: a BodyState as observations carries it.
     """
     world_from_body = Rotation.from_quat(pose[3:7]).as_matrix()
     world_from_imu = world_from_body @ imu_in_body[:3, :3]
@@ -117,12 +113,12 @@ class SimBody(HardwareModule):
     joint_state: Out[JointState]
     imu: Out[Imu]
     odom: Out[Odometry]
-    world_observations: In[WorldObservations]
-    world_actions: Out[WorldAction]
+    observations: In[WorldState]
+    actions: Out[ActionCommand]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._world = WorldMirror()
+        self._world = DeviceState()
         self._gains = self._joint_gains()
         self._mount_inverse: NDArray[np.float64] | None = None
 
@@ -132,7 +128,7 @@ class SimBody(HardwareModule):
         names = config.joint_names
         if config.kp is None or config.kd is None:
             usd = config.usd
-            drives = usd_drives(usd.usd, usd.asset_root)
+            drives = usd_drives(usd.usd, usd.asset_root, key=frame_name)
             missing = [name for name in names if self.usd_joint(name) not in drives]
             if missing:
                 raise ValueError(f"no kp and kd given, and the USD drives none of {missing}")
@@ -232,7 +228,7 @@ class SimBody(HardwareModule):
         )
         # Read on every frame of the world as it comes, so no timer (which macOS lets a background process oversleep) makes a reading late.
         self._world.on_frame(lambda _: self._publish_reading(imu_in_body))
-        self._world.subscribe(self.world_observations, self.world.snapshot)
+        self._world.subscribe(self.observations, self.world.snapshot)
         posing = asyncio.create_task(self._pose())
         yield
         posing.cancel()
@@ -249,10 +245,9 @@ class SimBody(HardwareModule):
             return
         gains = [self._gains[name] for name in command.name]
         zeros = (0.0,) * len(gains)
-        self.world_actions.publish(
-            world_action(
-                self._world,
-                JointCommand(
+        self.actions.publish(
+            self._world.action(
+                JointTargets(
                     self.namespace,
                     tuple(self.usd_joint(name) for name in command.name),
                     position=tuple(command.position),
@@ -274,10 +269,9 @@ class SimBody(HardwareModule):
             raise ValueError("Motor commands must contain finite values for every body joint")
         if any(value < 0 for value in (*command.kp, *command.kd)):
             raise ValueError("Motor stiffness and damping must be nonnegative")
-        self.world_actions.publish(
-            world_action(
-                self._world,
-                JointCommand(
+        self.actions.publish(
+            self._world.action(
+                JointTargets(
                     self.namespace,
                     tuple(self.usd_joint(name) for name in names),
                     position=tuple(command.q),

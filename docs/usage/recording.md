@@ -70,17 +70,15 @@ none of the selected streams is recordable, startup fails.
 ## Inspecting and replaying
 
 `dimos mem summary` and `dimos mem rerun` accept a `.db` or `.mcap` path, a
-dataset name in cwd/project/data (including LFS), or a recording folder name
+[data reference](/docs/development/large_file_management.md), a dataset name in cwd/project/data, or a recording folder name
 such as `20260830-120000-1a2b-unitree-go2`. They also find cloud downloads by their
 stored filename or stem, original filename or stem, timestamp-and-ID tag, or
 upload ID prefix. Downloads store only the first eight ID characters; use that
 stored ID or a shorter unique prefix, not the full upload ID.
 
 Lookup checks cwd and the checkout (`~/.local/state/dimos/` for an installed
-package), then data/LFS, before searching the default recording and download
-directories. An installed package may need to clone the data repository before
-finding an existing local recording, and a network failure can prevent that
-fallback. If recording or download aliases
+package), then the data directory, before searching the default recording and download
+directories. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
@@ -115,7 +113,23 @@ dimos --replay --replay-db recordings/<run-id>/memory.mcap run unitree-go2
 
 An MCAP replay loads each replayed stream into memory at start, so memory use grows with the length of the recording.
 
+A recorder that is killed before it closes the file leaves an MCAP without an index, which dimOS cannot open. Rebuild the index with the [mcap CLI](https://mcap.dev/guides/cli), which is installed separately, then use the recovered file:
+```bash
+mcap recover recordings/<run-id>/memory.mcap -o recovered.mcap
+```
+
 `--replay` swaps the robot connection for the recording; it needs `lidar`, `odom`, and `color_image`, so record all streams (the default) if you intend to replay. Poses are not stored per frame; `tf` is recorded like any other stream and `dimos map global` uses it to register clouds.
+
+To rename or drop streams in a SQLite recording, write a new copy:
+
+```bash
+dimos map rename recordings/<run-id>/memory.db --rename color_image=camera --out renamed.db
+```
+
+The copy keeps the original encoding and payload bytes, including JPEG color
+images and lossless depth images. Rows with search embeddings retain their vectors
+under the new stream name and observation IDs. Custom vector stores that serve as
+copy sources must implement `VectorStore.get` to look up embeddings by observation ID.
 
 ## Spatial queries
 

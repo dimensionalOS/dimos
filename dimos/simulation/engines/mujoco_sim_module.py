@@ -65,6 +65,7 @@ from dimos.simulation.engines.mujoco_shm import (
 from dimos.simulation.engines.robot_sim_binding import RobotSimSpec
 from dimos.simulation.mujoco.constants import LIDAR_RESOLUTION, MAX_HEIGHT, MAX_RANGE, MIN_RANGE
 from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
+from dimos.simulation.mujoco.shadows import AutoSwitch
 from dimos.spec import perception
 from dimos.utils.logging_config import setup_logger
 
@@ -215,14 +216,6 @@ class _WholeBodySimHooks:
             if self._gripper_idx < len(positions):
                 shm.write_gripper_state(positions[self._gripper_idx])
 
-    def ready_for_physics(self) -> bool:
-        """Whether a complete whole-body command has been latched."""
-        return (
-            self._latest_pd_pos_target is not None
-            and self._latest_pd_kp is not None
-            and self._latest_pd_kd is not None
-        )
-
     def clear_latched_commands(self) -> None:
         self._latest_pd_pos_target = None
         self._latest_pd_kp = None
@@ -252,14 +245,12 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     scene_xml: str | Path | None = None
     robot_mjcf: str | Path | None = None
     robot_meshdir: str | Path | None = None
-    robot_root_body: str | None = None  # Attach only this body from a robot+scene MJCF.
     robot_id: str = ""
     scene_entities: list[dict[str, Any]] = Field(default_factory=list)
     spawn_xy: tuple[float, float] | None = None
     spawn_z: float | None = None
     spawn_yaw: float | None = None
     reset_joint_positions: list[float] | None = None
-    wait_for_control_command: bool = False
     headless: bool = False
     tracked_bodies: list[str] = Field(default_factory=list)
     dof: int = 7
@@ -269,8 +260,6 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     width: int = 640
     height: int = 480
     fps: int = 15
-    enable_observer: bool = False
-    observer_fps: float = Field(default=10.0, gt=0)
     base_frame_id: str = "link7"
     base_transform: Transform | None = Field(default_factory=_default_identity_transform)
     align_depth_to_color: bool = True
@@ -279,6 +268,12 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     enable_pointcloud: bool = False
     pointcloud_fps: float = 5.0
     camera_info_fps: float = 1.0
+    # "auto" times one shadowed render per camera at start: when shadowed renders
+    # would take over 30% of real time (software GL, no GPU), shadows go off and
+    # the sim makes up the steps renders held up, in short bursts that leave the
+    # cameras their rate. "on"/"off" force either one.
+    shadows: AutoSwitch = "auto"
+    keep_realtime: AutoSwitch = "auto"
     # Optional MuJoCo-native lidar: cast rays from one or more named cameras
     # and publish world-frame PointCloud2 points on ``pointcloud``.
     enable_mujoco_lidar: bool = False
@@ -334,7 +329,6 @@ class MujocoSimModule(
 
     config: MujocoSimModuleConfig
     color_image: Out[Image]
-    observer_image: Out[Image]
     depth_image: Out[Image]
     pointcloud: Out[PointCloud2]
     camera_info: Out[CameraInfo]
@@ -350,7 +344,6 @@ class MujocoSimModule(
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._engine: MujocoEngine | None = None
-        self._last_observer_ts = 0.0
         self._shm: ManipShmWriter | None = None
         self._sim_hooks: _WholeBodySimHooks | None = None
         self._gripper_idx: int | None = None
@@ -427,11 +420,6 @@ class MujocoSimModule(
         return str(self.config.robot_mjcf or self.config.address)
 
     @rpc
-    def timing(self) -> dict[str, Any]:
-        """Physics rate, real-time factor and sensing health over the recent five seconds."""
-        return self._engine.timing() if self._engine is not None else {}
-
-    @rpc
     def start(self) -> None:
         # Composed scenes compile before the engine is constructed.
         configure_mujoco_logging()
@@ -455,7 +443,9 @@ class MujocoSimModule(
             from dimos.simulation.mujoco.model import get_assets
 
             engine_assets = get_assets()
-        # Raycast lidar does not need depth-camera rendering.
+        # Compose rendered cameras separately from raycast lidar. Each
+        # rendered camera blocks the sim thread, so MuJoCo lidar does not
+        # register depth cameras here.
         cameras_by_name: dict[str, CameraConfig] = {}
         raycast_lidars: list[RaycastLidarConfig] = []
 
@@ -515,18 +505,15 @@ class MujocoSimModule(
         engine_kwargs: dict[str, Any] = dict(
             headless=self.config.headless,
             cameras=cameras,
-            observer_camera=(
-                CameraConfig(name="observer", fps=self.config.observer_fps)
-                if self.config.enable_observer
-                else None
-            ),
             raycast_lidars=raycast_lidars,
             robot_sim_spec=self.config.robot_sim_spec,
             reset_joint_positions=self.config.reset_joint_positions,
+            shadows=self.config.shadows,
+            keep_realtime=self.config.keep_realtime,
         )
         if self.config.robot_mjcf is not None:
             engine_kwargs["config_path"] = Path(self.config.robot_mjcf)
-            engine_kwargs["model"] = self._compose_model(engine_assets)
+            engine_kwargs["model"] = self._compose_model()
         else:
             engine_kwargs["config_path"] = Path(self.config.address)
             engine_kwargs["assets"] = engine_assets
@@ -592,9 +579,6 @@ class MujocoSimModule(
         self._engine.set_step_hooks(
             before=self._sim_hooks.pre_step,
             after=self._publish_shm_and_lcm,
-            should_step=(
-                self._sim_hooks.ready_for_physics if self.config.wait_for_control_command else None
-            ),
         )
 
         # Start physics (sim thread spawned inside engine.connect()).
@@ -618,16 +602,6 @@ class MujocoSimModule(
                 on_error=lambda e: logger.error("CameraInfo publish error", error=str(e)),
             )
         )
-
-        # Task observations follow physics even when RGB/depth are disabled or
-        # no new frame arrives. Camera rendering must not gate object feedback.
-        if self.config.tracked_bodies:
-            self.register_disposable(
-                rx.interval(1.0 / self.config.fps).subscribe(
-                    on_next=lambda _: self._publish_body_poses(),
-                    on_error=lambda e: logger.error("Body pose publish error", error=str(e)),
-                )
-            )
 
         # Optional pointcloud generation. Default mode preserves the legacy
         # RGB-D camera pointcloud; MuJoCo lidar mode publishes native raycast
@@ -653,7 +627,7 @@ class MujocoSimModule(
             shm_key=shm_key,
         )
 
-    def _compose_model(self, assets: dict[str, bytes] | None = None) -> mujoco.MjModel:
+    def _compose_model(self) -> mujoco.MjModel:
         """Compose optional scene package MJCF + robot MJCF + scene-package entities."""
         from dimos.simulation.mujoco.scene_package_entity_composer import (
             add_scene_package_entities_to_spec,
@@ -669,7 +643,6 @@ class MujocoSimModule(
             else:
                 spec_scene = mujoco.MjSpec()
 
-            spec_scene.assets.update(assets or {})
             spec_robot = mujoco.MjSpec.from_file(str(self.config.robot_mjcf))
             if self.config.robot_meshdir is not None:
                 spec_robot.meshdir = str(self.config.robot_meshdir)
@@ -690,13 +663,7 @@ class MujocoSimModule(
                 **frame_kwargs,
             )
             prefix = f"{self.config.robot_id}-" if self.config.robot_id else None
-            if self.config.robot_root_body is None:
-                spec_scene.attach(spec_robot, prefix=prefix, frame=frame)
-            else:
-                robot_body = spec_robot.body(self.config.robot_root_body)
-                if robot_body is None:
-                    raise ValueError(f"Robot MJCF has no body {self.config.robot_root_body!r}")
-                frame.attach_body(robot_body, prefix=prefix)
+            spec_scene.attach(spec_robot, prefix=prefix, frame=frame)
 
             if self.config.scene_entities:
                 add_scene_package_entities_to_spec(
@@ -762,20 +729,6 @@ class MujocoSimModule(
         applied = engine.request_reset(wait=True)
         logger.info("MujocoSimModule: reset requested", applied=applied)
         return applied
-
-    @rpc
-    def get_root_pose(self) -> list[float] | None:
-        """Floating-base pose [x, y, z, qw, qx, qy, qz] of the robot root."""
-        engine = self._engine
-        if engine is None:
-            return None
-        pose = engine.get_root_pose()
-        if pose is None:
-            return None
-        position, quat_xyzw = pose
-        x, y, z = (float(v) for v in position)
-        qx, qy, qz, qw = (float(v) for v in quat_xyzw)
-        return [x, y, z, qw, qx, qy, qz]
 
     @rpc
     def respawn_at(
@@ -941,9 +894,7 @@ class MujocoSimModule(
         if engine is None:
             return
 
-        interval = 1.0 / max(
-            self.config.fps, self.config.observer_fps if self.config.enable_observer else 0
-        )
+        interval = 1.0 / self.config.fps
         last_timestamp = 0.0
         published_count = 0
 
@@ -960,8 +911,6 @@ class MujocoSimModule(
 
         next_read = time.monotonic()
         while not self._stop_event.is_set():
-            if self.config.enable_observer:
-                self._publish_observer()
             try:
                 frame = engine.read_camera(self.config.camera_name)
             except RuntimeError as exc:
@@ -1019,17 +968,6 @@ class MujocoSimModule(
             else:
                 next_read = now
 
-    def _publish_observer(self) -> None:
-        if self._engine is None:
-            return
-        frame = self._engine.read_observer()
-        if frame is None or frame[1] <= self._last_observer_ts:
-            return
-        rgb, ts = frame
-        self._last_observer_ts = ts
-        # This is an operator view, deliberately not a calibrated robot camera.
-        self.observer_image.publish(Image(data=rgb, format=ImageFormat.RGB, frame_id="", ts=ts))
-
     def _publish_camera_info(self) -> None:
         with self._state_lock:
             base = self._camera_info_base
@@ -1086,8 +1024,6 @@ class MujocoSimModule(
                 ),
             )
         )
-
-    def _publish_body_poses(self) -> None:
         bodies = self._body_transforms()
         if bodies:
             self.body_poses.publish(TFMessage(*bodies))

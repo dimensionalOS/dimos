@@ -21,7 +21,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.sim2.contacts import CONTACT_STATE, ContactForce, ContactSnapshot
-from dimos.sim2.sim import WorldWriter
+from dimos.sim2.test_projection import acquisition
 
 
 def contact(side="left", surface="world", normal=(0, 0, 1), z=2.0, force=150):
@@ -123,22 +123,27 @@ def Xform "g1_29dof_rev_1_0" {
         for port, output in (("support_state", sent), ("joint_state", joints), ("imu", imus)):
             body.set_transport(port, LocalTransport())
             unsubscribes.append(getattr(body, port).subscribe(output.append))
-        world = WorldWriter()
-        world.start_ns = 100_000_000_000
-        world.add("main")
-        world.add("main/left_hip_pitch_joint")
-        world.joint("main/left_hip_pitch_joint", 0.1, 0, 0)
-        world.body_state("main", (0, 0, 2.8, 0, 0, 0, 1), (0,) * 6, (0,) * 6)
-        world.set("main", CONTACT_STATE, snapshot((contact(), contact("right"))).model_dump())
-        body._world.apply(world.end_frame(0))
+
+        def observe(stamp, payload):
+            body._world.apply(
+                acquisition(
+                    stamp,
+                    {"main": (0, 0, 2.8, 0, 0, 0, 1)},
+                    joints={"main/left_hip_pitch_joint": 0.1},
+                    robots=("main",),
+                    properties={("main", CONTACT_STATE): payload},
+                )
+            )
+
+        reading = snapshot((contact(), contact("right"))).model_dump()
+        observe(100, reading)
         body._publish_reading(np.eye(4))
-        body._world.apply(world.end_frame(0.002))
+        observe(100.002, reading)
         body._publish_reading(np.eye(4))
         assert len(sent) == 1
         assert sent[0].ts == 100
         assert decode(encode(sent[0])) == sent[0]
-        world.set("main", CONTACT_STATE, {"ts": 100.02, "entity": "corrupt"})
-        body._world.apply(world.end_frame(0.02))
+        observe(100.02, {"ts": 100.02, "entity": "corrupt"})
         body._publish_reading(np.eye(4))
         assert len(sent) == 1
         assert [j.position for j in joints] == [[0.1]] * 3

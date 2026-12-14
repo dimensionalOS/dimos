@@ -24,7 +24,7 @@ from dimos.evals.environments.g1_tracking import (
 from dimos.evals.types import EvalCase
 from dimos.utils.data import get_data
 
-_DATA = get_data("g1_hgpt_walk_transition")
+_DATA = get_data("64e90b20e8c30625aa3eec8b9e729ca4/g1_hgpt_walk_transition")
 _PROTOCOL = _DATA / "protocol.json"
 _MOTION = _DATA / "reference.npz"
 _PROTOCOL_SHA256 = "38c2d5b8d598ec7e7bd8520d66f2de70bd2990d1ff0c7032380292421e297929"

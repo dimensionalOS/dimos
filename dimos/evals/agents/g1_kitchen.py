@@ -53,7 +53,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.orchestration.action_routine import Routine
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
-from dimos.sim2.sim import WorldMirror
+from dimos.sim2.projection import DeviceState
 from dimos.spec.actions import Action, ActionProvider, ActionResult
 
 _CLEAR_TABLE = Routine(
@@ -178,15 +178,15 @@ class KitchenSubject(EvalSubject):
             raise TypeError("Expected the paired G1 coordinator")
         io = SteppedG1(stack, backend, controller)
         stack.enter_context(patch("time.time", io.seconds))
-        backend.world.start_ns = round(io.stamp * 1e9)
+        backend.wall_origin_ns = round(io.stamp * 1e9)
         scene = plant.scene
-        for port in ("object_contacts", "world_observations"):
+        for port in ("object_contacts", "observations"):
             scene.set_transport(port, LocalTransport())
         stack.callback(
             scene.object_contacts.subscribe(controller.object_contacts.transport.publish)
         )
-        world = WorldMirror()
-        world.subscribe(scene.world_observations, backend.snapshot)
+        world = DeviceState()
+        world.subscribe(scene.observations, backend.snapshot)
         scene.observe_contacts(world)
         task = controller.get_task(POLICY)
         if not isinstance(task, G1HolosomaTask) or task.kitchen is None:
@@ -248,7 +248,7 @@ class KitchenSubject(EvalSubject):
             )
             io.feedback(state, odometry)
             frame = backend.frame()
-            scene.world_observations.transport.publish(frame)
+            scene.observations.transport.publish(frame)
             io.hands(frame)
             if tick < HZ:
                 controller.left_gripper_command.transport.publish(Float32(data=1.0))

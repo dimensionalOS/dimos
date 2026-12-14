@@ -23,8 +23,9 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1BodySim, G1BodySimConfig
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySimConfig
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import JointCommand, SimulatedRobot
+from dimos.sim2.devices import SimulatedRobot
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import JointTargets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 pytestmark = pytest.mark.self_hosted
@@ -54,16 +55,28 @@ def test_motor_force_matches_hgpt_5010_limits_after_gain_changes(backend):
     dofs = [joint.dofadr[0] for joint in joints]
     assert model.jnt_actfrclimited[joint_ids].all()
     np.testing.assert_allclose(model.jnt_actfrcrange[joint_ids], np.column_stack((-limits, limits)))
+    # All targets stay inside the position envelope while each motor requests
+    # more than its rated force. Rejecting invalid targets is a separate check.
+    low, high = model.jnt_range[joint_ids].T
+    centers = (low + high) * 0.5
+    excursion = (high - low) * 0.4
+    gains = np.maximum(300.0, 2.0 * limits / excursion)
+    data.qpos[model.jnt_qposadr[joint_ids]] = centers
     for sign in (-1, 1):
         current = np.array([data.qpos[joint.qposadr[0]] for joint in joints])
-        backend.apply(
+        backend.advance(
+            0,
             [
-                JointCommand(
-                    "robot", names, position=tuple(current + sign), kp=(300.0,) * 29, kd=(1.0,) * 29
+                JointTargets(
+                    "robot",
+                    names,
+                    position=tuple(current + sign * excursion),
+                    kp=tuple(gains),
+                    kd=(1.0,) * 29,
                 )
-            ]
+            ],
         )
-        backend.step(hold=True)
+
         mujoco.mj_forward(model, data)
         # Raw actuator force can exceed a limit; MuJoCo clamps the force applied
         # to each joint after summing its actuators.

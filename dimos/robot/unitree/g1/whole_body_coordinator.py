@@ -471,17 +471,12 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                     self.control_history, list(evidence.reference_qpos), state.t_now
                 )
                 output = candidate.preview_stationary_handover(state)
-                incoming = {
-                    f"{name}/{interface}": value
-                    for index, name in enumerate(output.joint_names)
-                    for interface, value in output.motor_values(index).items()
-                }
                 if output.positions is None or output.joint_names != G1_JOINT_NAMES:
                     raise ValueError("Candidate must control all 29 G1 positions")
-                incoming.update(
+                incoming = self._connections[robot].command(
                     {
-                        f"{name}/position": value
-                        for name, value in zip(output.joint_names, output.positions, strict=True)
+                        name: (output.motor_command(index), output.mode)
+                        for index, name in enumerate(output.joint_names)
                     }
                 )
                 # Validate through the existing connection encoder before any

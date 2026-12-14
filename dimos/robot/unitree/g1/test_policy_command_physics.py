@@ -24,9 +24,9 @@ pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
-from dimos.sim2.mujoco import backend as backend_module
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import JointCommand
+from dimos.sim2.physics import mujoco as backend_module
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import JointTargets
 
 
 @pytest.fixture
@@ -71,10 +71,7 @@ def test_bounded_fields_preserve_actuator_force_including_total_force_saturation
         np.array([[-30.0, 30.0]]),
         np.array([[-35.0, 5.0]]),
     )
-    native = JointCommand(
-        "motor", ("joint",), position=(q,), velocity=(dq,), effort=(tau,), kp=(kp,), kd=(kd,)
-    )
-    bounded = JointCommand(
+    bounded = JointTargets(
         "motor",
         ("joint",),
         position=tuple(position),
@@ -86,9 +83,10 @@ def test_bounded_fields_preserve_actuator_force_including_total_force_saturation
     for measured_q, measured_dq in ((0.0, 0.0), (0.8, 2.0), (-0.7, -3.0)):
         servo.data.qpos[:] = measured_q
         servo.data.qvel[:] = measured_dq
-        servo.advance(0, [native])
-        native_force = servo.data.actuator_force.copy()
-        native_total = servo.data.qfrc_actuator.copy()
+        # Compare with the unconstrained PD equation independently. A live
+        # action with an out-of-range position must fail at the backend.
+        native_force = np.array([kp * (q - measured_q) + kd * (dq - measured_dq) + tau])
+        native_total = np.clip(native_force, -35, 35)
         servo.advance(0, [bounded])
         np.testing.assert_allclose(servo.data.actuator_force, native_force, atol=1e-12, rtol=0)
         np.testing.assert_allclose(servo.data.qfrc_actuator, native_total, atol=1e-12, rtol=0)

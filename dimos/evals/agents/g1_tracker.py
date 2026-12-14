@@ -65,7 +65,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
 from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
-from dimos.sim2.sim import JointCommand
+from dimos.sim2.projection import JointTargets
 
 PolicyName = Literal[
     "sonic", "humanoid_gpt", "holosoma_local", "holosoma_global_mocap", "holosoma_global_superodom"
@@ -930,7 +930,7 @@ class TrackerSubject(EvalSubject):
                 env.backend.advance(
                     steps,
                     [
-                        JointCommand(
+                        JointTargets(
                             "main",
                             JOINT_NAMES,
                             position=tuple(command.q),

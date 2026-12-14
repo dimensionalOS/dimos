@@ -1610,7 +1610,7 @@ class G1HolosomaTask(BaseControlTask):
                     efforts=efforts.tolist(),
                     stiffness=kp.tolist(),
                     damping=kd.tolist(),
-                    mode=ControlMode.SERVO_POSITION,
+                    mode=ControlMode.MOTOR_COMMAND,
                 )
                 if not self.grippers:
                     return body_command

@@ -124,7 +124,9 @@ def merged_light(
     ambient = shade.astype(np.float32) * np.float32(shade_headroom / 255.0)
     added = lit.astype(np.float32) * np.float32(lit_headroom / 255.0) - ambient
     # Below one of `lit`'s 8-bit steps, the difference is its rounding, not light.
-    return ambient + np.where(added > lit_headroom / 255.0, added, np.float32(0.0))
+    return np.asarray(
+        ambient + np.where(added > lit_headroom / 255.0, added, np.float32(0.0)), dtype=np.float32
+    )
 
 
 def scale_light(model: mujoco.MjModel, factor: float) -> None:
@@ -164,12 +166,12 @@ def pbr_neutral(color: NDArray[np.float32]) -> NDArray[np.float32]:
     lift = np.where(bright, new_peak * toward_white, np.float32(0.0))
     toned *= scale[..., None]
     toned += lift[..., None]
-    return toned
+    return np.asarray(toned, dtype=np.float32)
 
 
 def srgb_bytes(linear: NDArray[np.float32]) -> NDArray[np.uint8]:
     """Linear light in [0, 1] encoded with the sRGB transfer curve, as 8-bit."""
-    return np.rint(linear_to_srgb(np.clip(linear, 0.0, 1.0)) * 255).astype(np.uint8)
+    return np.asarray(np.rint(linear_to_srgb(np.clip(linear, 0.0, 1.0)) * 255), dtype=np.uint8)
 
 
 _AGX = Path(__file__).parent / "assets" / "agx_base_srgb.npz"
@@ -178,16 +180,12 @@ _AGX = Path(__file__).parent / "assets" / "agx_base_srgb.npz"
 @functools.cache
 def _agx_base() -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]:
     """Blender's "AgX Base sRGB" LUT (57^3, [r, g, b] -> Rec.1886 code value), its Linear Rec.709 -> E-Gamut matrix and lg2 range."""
-    from dimos.utils.usd_utils.lfs import pull_lfs_files
-
-    # A clone that skips LFS smudging has the LUT as a pointer; 336 KiB is under hosted CI's 1 MiB pull cap.
-    pull_lfs_files([_AGX])
-    stored = np.load(_AGX)
-    return (
-        stored["lut"].astype(np.float32) / np.float32(65535),
-        stored["rec709_to_egamut"].astype(np.float32),
-        stored["log2_range"].astype(np.float32),
-    )
+    with np.load(_AGX, allow_pickle=False) as stored:
+        return (
+            stored["lut"].astype(np.float32) / np.float32(65535),
+            stored["rec709_to_egamut"].astype(np.float32),
+            stored["log2_range"].astype(np.float32),
+        )
 
 
 def _tetrahedral(lut: NDArray[np.float32], point: NDArray[np.float32]) -> NDArray[np.float32]:
@@ -215,7 +213,7 @@ def _tetrahedral(lut: NDArray[np.float32], point: NDArray[np.float32]) -> NDArra
     result += np.take(flat, corner + first, axis=0) * (high - mid)[:, None]
     result += np.take(flat, corner + across - last, axis=0) * (mid - low)[:, None]
     result += np.take(flat, corner + across, axis=0) * low[:, None]
-    return result.reshape(point.shape)
+    return np.asarray(result.reshape(point.shape), dtype=np.float32)
 
 
 def agx(color: NDArray[np.float32]) -> NDArray[np.float32]:
@@ -228,7 +226,7 @@ def agx(color: NDArray[np.float32]) -> NDArray[np.float32]:
     # Rec.1886 to sRGB is one curve per channel, so it is looked up at 16 bits rather than computed per pixel.
     steps = _rec1886_to_srgb()
     index = np.rint(np.clip(encoded, 0.0, 1.0) * np.float32(steps.size - 1)).astype(np.int32)
-    return steps[index]
+    return np.asarray(steps[index], dtype=np.float32)
 
 
 @functools.cache

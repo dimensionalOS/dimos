@@ -48,8 +48,8 @@ from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 from dimos.evals.types import Outcome, RunningEnvironment
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.robot.unitree.g1.policy_handover import HANDOVER_LIMITS
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import JointCommand
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import JointTargets
 
 MOTION_REVISION = "caf7fe462e21672b9ef68ed53682c7ec291a2236"
 MOTION_NAME = "sub3_largebox_003_mj.npz"
@@ -304,7 +304,7 @@ class TrackingRun(RunningEnvironment):
     joint_v: NDArray[np.int32]
     body_ids: tuple[int, ...]
     velocity_bounds: NDArray[np.float64]
-    gripper_commands: tuple[JointCommand, ...] = ()
+    gripper_commands: tuple[JointTargets, ...] = ()
 
 
 class TrackingEnvironment(Environment):

@@ -24,7 +24,7 @@ from dimos.utils.data import get_data
 
 @pytest.fixture
 def img():
-    image_file_path = get_data("cafe.jpg")
+    image_file_path = get_data("b8cf30439b41033ccb04b09b9fc8388d/cafe.jpg")
     return Image.from_file(str(image_file_path))
 
 
@@ -49,6 +49,13 @@ def test_lcm_encode_decode(img: Image) -> None:
     assert isinstance(decoded_img, Image)
     assert decoded_img is not img
     assert decoded_img == img
+
+
+@pytest.mark.parametrize("stamp", [0.0, 0.125])
+def test_lcm_round_trip_preserves_zero_and_subsecond_timestamps(stamp):
+    image = Image.from_numpy(np.zeros((2, 2, 3), dtype=np.uint8), ImageFormat.RGB, "camera", stamp)
+    assert Image.lcm_decode(image.lcm_encode()).ts == stamp
+    assert Image.lcm_jpeg_decode(image.lcm_jpeg_encode()).ts == stamp
 
 
 def test_rgb_bgr_conversion(img: Image) -> None:
@@ -96,9 +103,8 @@ def test_sharpness_barrier() -> None:
     assert emitted[1].sharpness == 0.3665  # Only item in the second window
 
 
-@pytest.mark.skipif_no_turbojpeg
 def test_jpeg_bytes_do_not_depend_on_the_pixel_layout(img: Image) -> None:
-    # BGR and RGB go to TurboJPEG as they are (no to_rgb() copy per frame),
+    # BGR and RGB go to libjpeg-turbo as they are (no to_rgb() copy per frame),
     # so the same picture must still encode to the same bytes either way.
     assert img.to_jpeg_bytes(quality=80) == img.to_rgb().to_jpeg_bytes(quality=80)
     gray = Image(data=img.to_opencv()[:, :, 0].copy(), format=ImageFormat.GRAY)

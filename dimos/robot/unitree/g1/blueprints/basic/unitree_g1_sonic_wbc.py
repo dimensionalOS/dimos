@@ -79,12 +79,14 @@ from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.sim2.camera import SimCamera
-from dimos.sim2.camera_renderer import CameraRenderModule
+from dimos.sim2.devices import on_mount
 from dimos.sim2.livox import LivoxSim
-from dimos.sim2.mujoco.sim import MujocoSim
+from dimos.sim2.module import SimModule
 from dimos.sim2.odom_tf import OdomTf
+from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.scene import SimScene
-from dimos.sim2.sim import on_mount
+from dimos.sim2.sensors.camera.render_module import CameraRenderModule
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.room import KitchenLiving
 from dimos.simulation.scenes.office_555.room import Office555
@@ -273,6 +275,7 @@ def _robot(
     sensors = (
         autoconnect(
             CameraRenderModule.blueprint(
+                renderer=MujocoRenderer,
                 cameras=tuple(
                     f"{mount}/simcamera"
                     for mount in ("camera", "left_wrist_camera", "right_wrist_camera")
@@ -512,7 +515,10 @@ def _robot(
                 scene.blueprint(object_pose_rate_hz=25 if kitchen_actions else 0),
                 # In this authored scene t* covers the totes and tins. The surveyed
                 # table retains one tote, so the selector still resolves there.
-                MujocoSim.blueprint(object_contact_rates={"t*": 50.0} if kitchen_actions else {}),
+                SimModule.blueprint(
+                    backend=MujocoBackend,
+                    object_contact_rates={"t*": 50.0} if kitchen_actions else {},
+                ),
                 # Andrew's G1 mapper (#5640/#5641), registered to this scene's
                 # actual TF root. Mapping does not require autonomous navigation.
                 RayTracingVoxelMap.blueprint(

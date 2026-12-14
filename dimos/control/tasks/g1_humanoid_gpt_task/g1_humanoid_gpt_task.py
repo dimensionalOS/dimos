@@ -345,7 +345,7 @@ class G1HumanoidGPTTask(BaseControlTask):
                 positions=target.tolist(),
                 stiffness=TRACK_KP.tolist(),
                 damping=TRACK_KD.tolist(),
-                mode=ControlMode.SERVO_POSITION,
+                mode=ControlMode.MOTOR_COMMAND,
             )
             self._handover_output = output
             self._handover_state = state
@@ -740,7 +740,7 @@ class G1HumanoidGPTTask(BaseControlTask):
                     positions=self.last_targets,
                     stiffness=kp.tolist(),
                     damping=kd.tolist(),
-                    mode=ControlMode.SERVO_POSITION,
+                    mode=ControlMode.MOTOR_COMMAND,
                 )
             except Exception as error:
                 self.fault_diagnostics = {

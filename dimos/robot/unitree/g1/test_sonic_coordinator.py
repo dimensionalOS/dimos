@@ -42,8 +42,8 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 from dimos.robot.unitree.g1.lio import G1Lio
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator, G1PositionCoordinator
 from dimos.sim2.camera import SimCamera
-from dimos.sim2.camera_renderer import CameraRenderModule
 from dimos.sim2.livox import LivoxSim
+from dimos.sim2.sensors.camera.render_module import CameraRenderModule
 from dimos.teleop.webxr.controller_types import Buttons
 
 
@@ -65,7 +65,9 @@ def test_pointlio_validation_reads_sensor_imu_and_preserves_control_source(
         "dimos.sim2.scene.SpawnMounts.__getattr__",
         return_value=Mount("apartment/spawns/main", "main"),
     )
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ].solidify(
@@ -144,7 +146,9 @@ def test_pointlio_control_consumes_estimate_while_recording_truth_separately(
         "dimos.sim2.scene.SpawnMounts.__getattr__",
         return_value=Mount("apartment/spawns/main", "main"),
     )
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ].solidify(
@@ -309,7 +313,9 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     monkeypatch.setattr(global_config, "scene_package", None)
     # A composition needs the spawn name, not the multi-gigabyte scene asset.
     mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ]
@@ -362,7 +368,9 @@ def test_webxr_button_stream_stops_coordinator_publication(coordinator):
 def test_policy_choices_preserve_drive_and_recording_controls(monkeypatch, mocker, policy, backend):
     monkeypatch.setattr(global_config, "transport", "zenoh")
     mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ].solidify(choices={"backend": backend, "policy": policy})
@@ -407,7 +415,9 @@ def test_policy_choices_preserve_drive_and_recording_controls(monkeypatch, mocke
 def test_usb_wrist_images_have_distinct_recorded_topics_and_explicit_devices(monkeypatch, mocker):
     monkeypatch.setattr(global_config, "transport", "zenoh")
     mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ].solidify(choices={"backend": "real", "wrist_cameras": "usb"})
@@ -470,7 +480,9 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
         "dimos.sim2.scene.SpawnMounts.__getattr__",
         return_value=Mount(f"{world_frame}/spawns/main", "main"),
     )
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     bp = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ].solidify(choices={"backend": "mujoco", "policy": policy, "scene": scene})
@@ -527,7 +539,9 @@ def test_sim_cameras_have_distinct_optical_frames_and_feed_all_recording_inputs(
 def test_stationary_switch_choice_keeps_one_control_worker_and_all_cameras(monkeypatch, mocker):
     monkeypatch.setattr(global_config, "transport", "zenoh")
     mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     meta = runpy.run_path(str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py"))[
         "unitree_g1_sonic_wbc"
     ]

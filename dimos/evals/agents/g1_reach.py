@@ -64,7 +64,7 @@ from dimos.evals.environments.lib.arrival import ArrivalGate, ArrivalObserver
 from dimos.evals.environments.lib.g1_plant import arm_contacts, hold_grippers
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.robot.unitree.g1.policy_commands import bounded_pd_command
-from dimos.sim2.sim import JointCommand
+from dimos.sim2.projection import JointTargets
 
 
 class ReachSubjectConfig(SubjectConfig):
@@ -73,7 +73,7 @@ class ReachSubjectConfig(SubjectConfig):
     reference_mode: Literal["three_point", "two_point"] = "three_point"
 
 
-def hold_open_grippers(model: mujoco.MjModel, data: mujoco.MjData) -> list[JointCommand]:
+def hold_open_grippers(model: mujoco.MjModel, data: mujoco.MjData) -> list[JointTargets]:
     """Constant-opening physics fixture with the declared Dex transmission/gains.
 
     Set the initial fingers to their held target; no opening/closing movement is
@@ -390,7 +390,7 @@ class ReachSubject(EvalSubject):
             backend.advance(
                 steps,
                 [
-                    JointCommand(
+                    JointTargets(
                         "main",
                         JOINT_NAMES,
                         position=tuple(target_q),

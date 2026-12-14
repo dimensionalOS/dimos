@@ -485,7 +485,9 @@ def test_recreated_policy_starts_a_new_recording_epoch(rig):
 @pytest.fixture
 def recording(rig, mocker, tmp_path):
     mocker.patch("dimos.sim2.scene.SpawnMounts.__getattr__", return_value=Mount("main", "main"))
-    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+    mocker.patch(
+        "dimos.utils.data._get_stored_data", side_effect=AssertionError("unexpected asset load")
+    )
     recorder_type = runpy.run_path(
         str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py")
     )["G1SonicRecorder"]

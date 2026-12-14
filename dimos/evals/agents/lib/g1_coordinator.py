@@ -24,7 +24,6 @@ from functools import partial
 from typing import Any
 from unittest.mock import PropertyMock, patch
 
-from dimos_lcm.world_msgs import WorldObservations
 import numpy as np
 
 from dimos.control._control_test_helpers import LocalTransport
@@ -36,18 +35,19 @@ from dimos.hardware.end_effectors.unitree.dex1.sim import Dex1Sim
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import JointCommand, read_actions
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import JointTargets
 
 
-def body_command(command: MotorCommandArray) -> JointCommand:
+def body_command(command: MotorCommandArray) -> JointTargets:
     """Apply the full policy PD command on the next physics interval."""
-    return JointCommand(
+    return JointTargets(
         "main",
         JOINT_NAMES,
         position=tuple(command.q),
@@ -128,10 +128,12 @@ class SteppedG1:
             for port in [*hand.inputs, *hand.outputs]:
                 hand.set_transport(port, LocalTransport())
             hand._world.on_frame(partial(_read_hand, hand))
-            hand._world.subscribe(hand.world_observations, backend.snapshot)
+            hand._world.subscribe(hand.observations, backend.snapshot)
             resources.callback(
-                hand.world_actions.subscribe(
-                    lambda message: backend.apply(read_actions(message, backend.world))
+                hand.actions.subscribe(
+                    lambda message: backend.apply_action(
+                        message.joint_commands, message.cbor_commands
+                    )
                 )
             )
             resources.callback(hand.joint_state.subscribe(state_port.transport.publish))
@@ -162,9 +164,9 @@ class SteppedG1:
         )
         self.coordinator.g1_odom.transport.publish(odom)
 
-    def hands(self, observation: WorldObservations) -> None:
+    def hands(self, observation: WorldState) -> None:
         for hand in self._hands:
-            hand.world_observations.transport.publish(observation)
+            hand.observations.transport.publish(observation)
             hand.joint_state.publish(_hand_state(hand, self.stamp))
             self._hand_commands[hand.config.side].clear()
 

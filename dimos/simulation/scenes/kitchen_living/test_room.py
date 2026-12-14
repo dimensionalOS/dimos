@@ -23,7 +23,7 @@ from dimos.control._control_test_helpers import LocalTransport
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene as scene_module
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
-from dimos.sim2.sim import Entity, WorldMirror
+from dimos.sim2.projection import DeviceState, Entity
 from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.simulation.scenes.kitchen_living.room import (
     KitchenLiving,
@@ -102,7 +102,7 @@ def test_bounds_include_authored_offsets_and_require_a_complete_mirror(scene: Us
     assert cylinders == {}
     # Origin is on the bottom, not in the middle of the tote.
     assert radii["tote_sand"] == pytest.approx(np.linalg.norm([0.15, 0.1, 0.15]))
-    world = WorldMirror()
+    world = DeviceState()
     assert neighbors(world, radii, "tote_sand") is None
     for i, name in enumerate(radii):
         if name != "tote_sand":
@@ -193,7 +193,7 @@ def test_emit_one_complete_frame_even_with_latest_delivery(scene: UsdModel) -> N
     try:
         kitchen.set_transport("object_contacts", LocalTransport())
         kitchen.object_contacts.subscribe(received.append)
-        world = WorldMirror()
+        world = DeviceState()
         kitchen._radii, _ = body_bounds(scene)
         for i, name in enumerate(kitchen._radii):
             world.ids[name] = i

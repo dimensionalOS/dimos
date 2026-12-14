@@ -12,11 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
 
 import mujoco
 import numpy as np
@@ -26,6 +22,7 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.sim2.mujoco.look import (
+    _agx_base,
     agx,
     ambient_headroom,
     display,
@@ -108,70 +105,12 @@ def test_the_headrooms_count_the_light_and_scaling_by_one_fits_the_brightest_sur
     assert pair.light_ambient[0] == pytest.approx([0.5, 0.5, 0.5])
 
 
-class _PulledFirstError(Exception):
-    pass
-
-
-def test_the_agx_lut_is_fetched_from_git_lfs_when_the_clone_has_its_pointer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from dimos.sim2.mujoco import look
-    from dimos.utils.usd_utils import lfs
-
-    pulled: list[list[Path]] = []
-
-    def pull(paths: list[Path]) -> None:
-        pulled.append(list(paths))
-        # Stop before the load, which a clone without the LUT's content could not do.
-        raise _PulledFirstError
-
-    monkeypatch.setattr(lfs, "pull_lfs_files", pull)
-    look._agx_base.cache_clear()
-    try:
-        with pytest.raises(_PulledFirstError):
-            look._agx_base()
-    finally:
-        look._agx_base.cache_clear()
-    assert pulled == [[look._AGX]]
-
-
-@pytest.mark.skipif(not shutil.which("jq"), reason="the guard reads git-lfs's listing with jq")
-def test_hosted_cis_git_lfs_guard_lets_the_agx_lut_through(tmp_path: Path) -> None:
-    from dimos.sim2.mujoco import look
-    from dimos.utils.data import get_project_root
-
-    root = get_project_root()
-    lut = str(look._AGX.relative_to(root))
-    pointer = subprocess.run(
-        ["git", "show", f"HEAD:{lut}"], cwd=root, capture_output=True, text=True, check=True
-    ).stdout
-    size = int(next(line.split()[1] for line in pointer.splitlines() if line.startswith("size ")))
-    listing = json.dumps({"files": [{"name": lut, "size": size, "downloaded": False}]})
-    # A fake git-lfs listing the LUT undownloaded and recording a pull; it must not call the real one, which on CI is the guard.
-    real = tmp_path / "git-lfs.orig"
-    real.write_text(
-        "#!/bin/bash\n"
-        f'if [ "$1" = pull ]; then echo "$@" > {tmp_path}/pulled; exit 0; fi\n'
-        f"echo '{listing}'\n"
-    )
-    real.chmod(0o755)
-
-    def pull(limit: int) -> subprocess.CompletedProcess[str]:
-        guard = root / "bin" / "git-lfs-guard"
-        env = {
-            **os.environ,
-            "DIMOS_LFS_GUARD_REAL": str(real),
-            "DIMOS_LFS_GUARD_LIMIT_BYTES": str(limit),
-        }
-        command = [str(guard), "pull", "--include", lut, "--exclude="]
-        return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
-
-    # CI's default cap (bin/git-lfs-guard): the LUT's pull goes through to git-lfs.
-    assert pull(1024 * 1024).returncode == 0
-    assert (tmp_path / "pulled").read_text().split() == ["pull", "--include", lut, "--exclude="]
-    # One byte under its size the guard refuses it, so the pass above was the cap at work.
-    refused = pull(size - 1)
-    assert refused.returncode != 0 and "blocked pull" in refused.stderr
+def test_installed_agx_table_has_the_full_color_transform() -> None:
+    lut, to_egamut, log_range = _agx_base()
+    assert lut.shape == (57, 57, 57, 3)
+    assert np.isfinite(lut).all() and 0 <= lut.min() < lut.max() <= 1
+    assert to_egamut.shape == (3, 3) and np.isfinite(to_egamut).all()
+    assert log_range.shape == (2,) and log_range[0] < log_range[1]
 
 
 def _scene(sky: str = "", settings: str | None = None) -> Path:

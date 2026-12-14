@@ -29,9 +29,9 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.plant import model15_usd
 from dimos.robot.unitree.g1.support import G1SupportState
+from dimos.robot.unitree.sim_assets import g1_usd
 from dimos.sim2.body import SimBody, SimBodyConfig
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
-from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -62,9 +62,7 @@ def _groot_task() -> ModuleType:
 class G1BodySimConfig(SimBodyConfig):
     plant: Literal["standard", "model15"] = "standard"
     # The G1: its Mid-360 (upside down) and D435 mounts (each x forward) and its pelvis IMU are Isaac Sim site prims of its USD.
-    usd: UsdModel = Field(
-        default_factory=lambda: UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
-    )
+    usd: UsdModel = Field(default_factory=g1_usd)
     joint_names: tuple[str, ...] = tuple(G1_JOINT_NAMES)
     # GR00T's gains, as the real G1 runs them, read on use so the body loads without onnxruntime.
     kp: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KP))

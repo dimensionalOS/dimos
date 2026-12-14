@@ -20,7 +20,7 @@ from dimos.evals.environments.g1_tracking import TrackingEnvironment, grade_dens
 from dimos.evals.types import EvalCase
 from dimos.utils.data import get_data
 
-_DATA = get_data("g1_learned_reference")
+_DATA = get_data("99f5e66a2cc244f4c68da3aa557dc0a7/g1_learned_reference")
 _REFERENCES = {
     ".": "bc15802e0e6c68314f3eb7f5fad6cf818e8914248f1bfc5081f2f374e4163361",
     "wrists": "2e9c5aa73ba6118ed7eaee12abdee0159829a8d93504adf86d36b7cb0de345e9",

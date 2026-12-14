@@ -14,26 +14,31 @@
 
 """Deterministic external planner/scheduler boundaries for coordinator tests."""
 
+from collections.abc import Callable
 from concurrent.futures import Future
+from typing import Any
+from unittest.mock import MagicMock
 
 import numpy as np
+from numpy.typing import NDArray
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.robot.unitree.g1 import motion_stream
 
 
 @pytest.fixture
-def learned_planner(mocker):
-    planner = mocker.patch.object(motion_stream, "SonicMotionPlanner").return_value
+def learned_planner(mocker: MockerFixture) -> MagicMock:
+    planner: MagicMock = mocker.patch.object(motion_stream, "SonicMotionPlanner").return_value
     executor = mocker.patch.object(motion_stream, "ThreadPoolExecutor").return_value
 
-    def generate(context, **kwargs):
+    def generate(context: NDArray[np.float64], **kwargs: Any) -> NDArray[np.float64]:
         poses = np.repeat(context[:1], 80, axis=0)
         poses[:, :3] += np.arange(80)[:, None] / 50 * kwargs["speed"] * kwargs["movement"]
         return poses
 
-    def submit(function, *args, **kwargs):
-        result = Future()
+    def submit(function: Callable[..., Any], *args: Any, **kwargs: Any) -> Future[Any]:
+        result: Future[Any] = Future()
         result.set_result(function(*args, **kwargs))
         return result
 

@@ -54,7 +54,7 @@ from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
-from dimos.sim2.sim import JointCommand
+from dimos.sim2.projection import JointTargets
 from dimos.teleop.webxr.controller_types import Hand
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
 
@@ -420,7 +420,7 @@ class OperatorSubject(EvalSubject):
                 env.backend.advance(
                     round(0.02 / model.opt.timestep),
                     [
-                        JointCommand(
+                        JointTargets(
                             "main",
                             JOINT_NAMES,
                             position=tuple(command.q),

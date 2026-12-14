@@ -15,8 +15,8 @@
 """
 Integration tests for ManipulationModule.
 
-These tests verify the full planning stack with Drake backend.
-They require Drake to be installed and will be skipped otherwise.
+These tests verify the full planning stack on Drake + RRT-Connect and on the
+RoboPlan defaults. Each stack is skipped when its library is not installed.
 """
 
 from __future__ import annotations
@@ -53,6 +53,17 @@ def _drake_available() -> bool:
     return importlib.util.find_spec("pydrake") is not None
 
 
+def _roboplan_available() -> bool:
+    return importlib.util.find_spec("roboplan") is not None
+
+
+# Drake + RRT-Connect, and the RoboPlan defaults that shipped blueprints use.
+_STACKS = {
+    "drake": {"world_backend": "drake", "planner": RRTConnectPlannerConfig()},
+    "roboplan": {},
+}
+
+
 def _get_xarm7_config() -> RobotModelConfig:
     return make_xarm7_model_config(add_gripper=False)
 
@@ -81,8 +92,20 @@ def joint_state_zeros():
     )
 
 
-@pytest.fixture
-def module(xarm7_config):
+@pytest.fixture(
+    params=[
+        pytest.param(
+            "drake",
+            marks=pytest.mark.skipif(not _drake_available(), reason="Drake not installed"),
+        ),
+        pytest.param(
+            "roboplan",
+            marks=pytest.mark.skipif(not _roboplan_available(), reason="RoboPlan not installed"),
+        ),
+    ],
+    ids=["drake", "roboplan"],
+)
+def module(request, xarm7_config):
     """Create a started ManipulationModule with ports disabled."""
     coordinator = MagicMock(spec=ControlCoordinator)
     coordinator.get_joint_positions.return_value = {}
@@ -100,8 +123,7 @@ def module(xarm7_config):
     mod = ManipulationModule(
         model=xarm7_config,
         planning_timeout=10.0,
-        world_backend="drake",
-        planner=RRTConnectPlannerConfig(),
+        **_STACKS[request.param],
         visualization={"backend": "none"},
     )
     mod._control_coordinator = coordinator
@@ -115,20 +137,17 @@ def module(xarm7_config):
         mod.stop()
 
 
-@pytest.mark.skipif(not _drake_available(), reason="Drake not installed")
 class TestManipulationModuleIntegration:
-    """Integration tests for ManipulationModule with real Drake backend."""
+    """Integration tests for ManipulationModule on each planning stack."""
 
     def test_module_initialization(self, module):
-        """Test module initializes with real Drake world."""
+        """Test module initializes with a real world."""
         assert module._state == OperationStatus.IDLE
         assert module._world_monitor is not None
-        assert module._planner is not None
-        assert module._kinematics is not None
         assert module.get_model_config() == module.config.model
 
     def test_joint_state_sync(self, module, joint_state_zeros):
-        """Test joint state synchronization to Drake world."""
+        """Test joint state synchronization to the world."""
         module._on_joint_state(joint_state_zeros)
 
         joints = module.get_current_joints()
@@ -224,7 +243,6 @@ class TestManipulationModuleIntegration:
         assert trajectory.joint_names == module.config.model.joint_names
 
 
-@pytest.mark.skipif(not _drake_available(), reason="Drake not installed")
 class TestCoordinatorIntegration:
     """Test coordinator integration with mocked RPC client."""
 

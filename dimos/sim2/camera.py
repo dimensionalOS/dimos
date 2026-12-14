@@ -28,10 +28,10 @@ from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.camera_config import CameraConfig
+from dimos.sim2.devices import SimSensorConfig
 from dimos.sim2.mujoco.renders import RenderQuality
 from dimos.sim2.mujoco.sensor_mount import SensorMount
-from dimos.sim2.sim import SimSensorConfig
+from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.view_sensor import ViewSensor
 from dimos.spec import perception
 
@@ -131,7 +131,11 @@ class SimCamera(ViewSensor, perception.Camera):
             self.publish_moving_tf(self._world.time)
 
     @rpc
-    def renderer_config(self, owner: str) -> CameraConfig:
+    def jpeg_quality(self) -> int | None:
+        return None
+
+    @rpc
+    def camera_config(self, owner: str) -> CameraConfig:
         """Claim this shared device once and return its actual optical calibration."""
         if not self.config.shared_renderer:
             raise ValueError("camera is configured to render locally")

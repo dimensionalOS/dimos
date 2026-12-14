@@ -26,7 +26,7 @@ from dimos.evals.environments.lib.arrival import ArrivalLimits
 from dimos.evals.types import EvalCase
 from dimos.utils.data import get_data
 
-_DATA = get_data("g1_tote_walk_lift")
+_DATA = get_data("c16b0a70d6f24c9b01f1e9ba95b65754/g1_tote_walk_lift")
 _PROTOCOL = _DATA / "protocol.json"
 _MOTION = _DATA / "reference.npz"
 _PROTOCOL_SHA256 = "80d928c6c5b5749af62c307836a5fed72a8913854f2c3d6662c6d00094657903"

@@ -24,7 +24,7 @@ import mujoco
 import numpy as np
 
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.sim2.mujoco.filament_native import normalize_legacy_lights
+from dimos.sim2.sensors.camera.renderers.mujoco import normalize_legacy_lights
 
 
 def render(trajectory_path: Path, output: Path, *, stream: str | None = None) -> None:
@@ -88,7 +88,7 @@ def render(trajectory_path: Path, output: Path, *, stream: str | None = None) ->
                 pixels = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
                 if "status" in row:
                     # Keep captions legible as the camera passes the light walls.
-                    pixels[:56] //= 3
+                    pixels[:56] = pixels[:56] // 3
                 error = manifest.get("config", {}).get("root_error", {}).get("kind", "none")
                 if error != "none":
                     cv2.putText(

@@ -206,13 +206,30 @@ baseline or tilted-transfer JSON in `dimos/evals/suites/g1_tote_candidates/`.
 The command adapter supports one declared split/index per trial. These published
 seeds can reproduce the result; a new optimization must reserve new conditions.
 
-Current scene loading still depends on the integration checkout's cached
-`kitchen_living_usd` asset. The existing source wheel is version 0.2.0, SHA-256
-`7963271df5646ec5f241556fb23ca1bc1214aed652fbe95010a7c4c7d412dd25`.
-The old loader retains the `LfsPath` name, but no new Git LFS assets were added.
-Scene-source ownership and clean asset retrieval through the team's S3 migration
-remain unfinished. The evidence archive preserves compiled model snapshots and
-recordings; it does not substitute for reproducible source asset publication.
+### Replaying on the current Sim2 stack
+
+Use the [G1 setup](/docs/usage/sonic-webxr.md) with the additional
+`--extra holosoma` dependency group for Holosoma. The live blueprint
+submits scheduled actions to the physics worker. The offline evaluator
+explicitly advances the same MuJoCo implementation between observations.
+Both use the same mounted joint names, effort and contact fields.
+The evaluator also has direct access to simulator state for scoring.
+An old candidate records the dependency and model hashes it was built
+with. Keep that artifact intact. Repackage its program with the selected
+revision and lockfile before evaluating a new runtime. Historical scores
+above apply to their original revisions.
+
+The current stack reads the following content-addressed archives through the
+[DimOS data store](/docs/development/large_file_management.md). They have
+been verified against local sources. Fetching on a new machine depends on
+bucket publication or a populated store.
+
+| Archive | Contents |
+| --- | --- |
+| `3de0e5e83260bcdfa75431b7493e6e5b/kitchen_living_usd` | [Kitchen, physics and textures](/dimos/simulation/scenes/kitchen_living/README.md) |
+| `c16b0a70d6f24c9b01f1e9ba95b65754/g1_tote_walk_lift` | Tote walk and lift |
+| `99f5e66a2cc244f4c68da3aa557dc0a7/g1_learned_reference` | Reference motion and operator initialization |
+| `64e90b20e8c30625aa3eec8b9e729ca4/g1_hgpt_walk_transition` | HGPT walk transition |
 
 The formal offline evaluations ran without a native-library override. The live
 blueprint still uses the pre-existing `native-diagnostic` directory for
