@@ -167,7 +167,9 @@ class ScriptedPusher(EvalSubject):
         return trajectory.build("answer")
 
 
-def test_actual_physical_outcome_grades_push_and_noop_differently(tmp_path, world, monkeypatch):
+def test_actual_physical_outcome_grades_push_and_noop_differently(
+    mujoco_usd, tmp_path, world, monkeypatch
+):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     scores = []

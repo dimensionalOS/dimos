@@ -269,7 +269,7 @@ def test_sensor_thread_can_capture_rgbd_and_close_without_a_main_thread_event_lo
 
 
 @pytest.mark.parametrize("distance", [0.25, 2.0, 10.0])
-def test_depth_is_optical_axis_metres_and_matches_color_silhouette(distance):
+def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, distance):
     scene = UsdModel.from_layer(f"""#usda 1.0
     (defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
     def Xform "world" {{
@@ -357,7 +357,7 @@ def test_cancel_stops_native_render_process_and_allows_reloading(world, poses):
         renderer.close()
 
 
-def test_optical_frame_offset_under_an_articulated_housing_is_preserved():
+def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_usd):
     text = """#usda 1.0
     (defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
     def Xform "world" {
