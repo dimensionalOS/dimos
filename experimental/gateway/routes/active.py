@@ -53,6 +53,8 @@ class ExecRequest(BaseModel):
 class CallRequest(BaseModel):
     args: list[JsonValue] = []
     kwargs: dict[str, JsonValue] = {}
+    # seconds to wait for the answer; none: the RPC's own timeout
+    timeout: float | None = None
 
 
 def known_names(state: State) -> set[str] | None:
@@ -215,7 +217,13 @@ async def call(
 ) -> dict[str, Any]:
     request = request or CallRequest()
     return await asyncio.to_thread(
-        state.live.call, state.scanner.cache(), id, name, request.args, request.kwargs
+        state.live.call,
+        state.scanner.cache(),
+        id,
+        name,
+        request.args,
+        request.kwargs,
+        request.timeout,
     )
 
 

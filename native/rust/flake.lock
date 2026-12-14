@@ -367,6 +367,18 @@
         "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/Imu.lcm"
       }
     },
+    "lcm-sensor_msgs-JointState": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-XbliHxBP/wx4WEbnO5E103jx1ydGQKzA9IajWgA5RAc=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/JointState.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/JointState.lcm"
+      }
+    },
     "lcm-sensor_msgs-NavSatStatus": {
       "flake": false,
       "locked": {
@@ -570,6 +582,7 @@
         "lcm-nav_msgs-Odometry": "lcm-nav_msgs-Odometry",
         "lcm-sensor_msgs-CameraInfo": "lcm-sensor_msgs-CameraInfo",
         "lcm-sensor_msgs-Imu": "lcm-sensor_msgs-Imu",
+        "lcm-sensor_msgs-JointState": "lcm-sensor_msgs-JointState",
         "lcm-sensor_msgs-NavSatStatus": "lcm-sensor_msgs-NavSatStatus",
         "lcm-sensor_msgs-PointCloud2": "lcm-sensor_msgs-PointCloud2",
         "lcm-sensor_msgs-PointField": "lcm-sensor_msgs-PointField",

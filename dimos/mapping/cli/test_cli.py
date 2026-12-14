@@ -85,11 +85,11 @@ def _entity_paths(rrd: Path) -> set[str]:
 
 @pytest.fixture(scope="module")
 def dataset() -> str:
-    """Ensure the go2_short recording is present locally; return its bare name."""
+    """Download the go2_short recording; return its reference without the suffix."""
     from dimos.utils.data import get_data
 
-    get_data("go2_short.db")
-    return "go2_short"
+    get_data("8a19846a0adf5755815fd039492c0255/go2_short.db")
+    return "8a19846a0adf5755815fd039492c0255/go2_short"
 
 
 def test_summary(dataset: str) -> None:

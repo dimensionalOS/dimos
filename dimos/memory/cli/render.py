@@ -25,6 +25,7 @@ logged once as a Pinhole on their matching image entity (see
 
 from __future__ import annotations
 
+from math import inf
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -208,10 +209,11 @@ def render_store(
     for name, stream, _ in renderable:
         path = entity(name)
         attached: str | None = None
+        # Stored streams iterate in arrival order, not timestamp order: let the store select
+        # every observation up to the cutoff instead of stopping at the first one past it.
+        window = stream if seconds is None else stream.time_range(-inf, t0 + seconds)
         with progress(stream.count(), label=name) as report:
-            for obs in stream:
-                if seconds is not None and obs.ts - t0 > seconds:
-                    break  # the context manager finalizes the windowed (sub-100%) bar
+            for obs in window:
                 if obs.data is None:  # e.g. a truncated/corrupt frame that failed to decode
                     report(obs)
                     continue

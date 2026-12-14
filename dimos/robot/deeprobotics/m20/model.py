@@ -12,19 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The M20's model, from the vendor's MJCF, and its standing pose for robots that do not report joint angles."""
-
-import threading
-import time
-from typing import Any
+"""The M20's model, from the vendor's MJCF."""
 
 import mujoco
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
-from dimos.core.core import rpc
-from dimos.core.module import Module
-from dimos.core.stream import Out
-from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.mjcf import mjcf_to_urdf
 from dimos.robot.deeprobotics.m20.assets.description import SparseDescriptionSource
 
@@ -42,53 +33,5 @@ M20_SDK_SOURCE = SparseDescriptionSource(
 )
 M20_MJCF = M20_SDK_SOURCE / _MJCF_DIR / "mjcf" / "M20.xml"
 M20_POLICY = M20_SDK_SOURCE / _SDK / "policy" / "policy.onnx"
-# The URDF the real robot and the sim show, derived from the same MJCF the sim steps.
+# The URDF the sim's viewers show, derived from the MJCF it steps (the real robot's controller serves the USD).
 M20_MODEL = mjcf_to_urdf(mujoco.MjSpec.from_file(str(M20_MJCF)))
-
-# Hip pitch and knee of the vendor SDK's standing pose; front knees fold back, hind knees forward.
-STAND_JOINT_POSITIONS = {
-    **{f"{leg}_hipx_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
-    **{f"{leg}_hipy_joint": -0.3 for leg in ("fl", "fr")},
-    **{f"{leg}_knee_joint": 0.6 for leg in ("fl", "fr")},
-    **{f"{leg}_hipy_joint": 0.3 for leg in ("hl", "hr")},
-    **{f"{leg}_knee_joint": -0.6 for leg in ("hl", "hr")},
-}
-
-
-class M20StandingJointState(Module):
-    """Publishes the standing pose as the joint state; the M20 bridge does not expose measured joint angles yet."""
-
-    coordinator_joint_state: Out[JointState]
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._publish, name="m20-standing-joint-state", daemon=True
-        )
-        self._thread.start()
-
-    def _publish(self) -> None:
-        while not self._stop_event.is_set():
-            self.coordinator_joint_state.publish(
-                JointState(
-                    ts=time.time(),
-                    name=list(STAND_JOINT_POSITIONS),
-                    position=list(STAND_JOINT_POSITIONS.values()),
-                )
-            )
-            self._stop_event.wait(1.0)
-
-    @rpc
-    def stop(self) -> None:
-        self._stop_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            self._thread = None
-        super().stop()

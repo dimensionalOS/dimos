@@ -1,0 +1,4 @@
+{
+  "git+https://github.com/dimensionalOS/dimos?rev=1c45cd1d74f0ffc1fc4a67539e921d3f1c7ae8b8#dimos-module-macros@0.1.0": "sha256-zytrCg7Ge8P+XYLme3Kq8FkqADSvBQQz7GclfbiOxmA=",
+  "git+https://github.com/dimensionalOS/dimos?rev=1c45cd1d74f0ffc1fc4a67539e921d3f1c7ae8b8#dimos-module@0.1.0": "sha256-zytrCg7Ge8P+XYLme3Kq8FkqADSvBQQz7GclfbiOxmA="
+}

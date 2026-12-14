@@ -117,6 +117,9 @@ class Live:
         self._app: Any = None
         self._connected_to: str | None = None
         self._lock = threading.Lock()
+        # streams with a peek in flight: a repeat peek is dropped instead of taking another worker thread
+        self._peeking: set[tuple[str | None, str]] = set()
+        self._peeking_lock = threading.Lock()
 
     def app(self) -> Any:
         run = self._run_id()
@@ -218,6 +221,7 @@ class Live:
         name: str,
         args: list[Any],
         kwargs: dict[str, Any],
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         module = self.module(scanned, module_id)
         # every RPC the instance has, including the base-class ones (get_config, ...) that modules() leaves out of its list
@@ -232,7 +236,7 @@ class Live:
             raise ApiError(404, f"{module_id} has no RPC {name} (its RPCs: {listed})")
         handle = self._handle(module_id, module)
         try:
-            result = getattr(handle, name)(*args, **kwargs)
+            result = getattr(handle, name).call_with_timeout(timeout, *args, **kwargs)
         except TimeoutError:
             raise ApiError(500, f"{module_id}/{name} didn't answer in time")
         except Exception as error:
@@ -325,6 +329,19 @@ class Live:
         self, name: str, timeout: float | None = None, module_id: str | None = None
     ) -> dict[str, Any]:
         """The next message on `module_id`'s stream `name`, or with no `module_id` on the first module that has one."""
+        key = (module_id, name)
+        with self._peeking_lock:
+            if key in self._peeking:
+                where = f"{module_id}/{name}" if module_id else name
+                raise ApiError(409, f"busy: {where} is already being peeked")
+            self._peeking.add(key)
+        try:
+            return self._peek(name, timeout, module_id)
+        finally:
+            with self._peeking_lock:
+                self._peeking.discard(key)
+
+    def _peek(self, name: str, timeout: float | None, module_id: str | None) -> dict[str, Any]:
         from dimos.core.module import PeekNotFound
         from dimos.porcelain.dimos import Dimos
 

@@ -31,8 +31,14 @@ import posixpath
 import re
 from urllib.parse import unquote, urlsplit
 
+from markupsafe import escape
+from mkdocs.config.defaults import MkDocsConfig
+from mkdocs.structure.files import Files
+from mkdocs.structure.pages import Page
 from mkdocs.utils import write_file
+from selectolax.lexbor import LexborHTMLParser
 
+DESCRIPTION_LIMIT = 160
 THEME_CSS = Path(__file__).with_name("theme.css")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
@@ -221,6 +227,44 @@ def on_page_markdown(markdown, page, config, files):
     markdown = _github_alerts(markdown)
     markdown = _normalize_fences(markdown)
     return _LINK.sub(lambda m: _rewrite_link(m, page.file.src_uri), markdown)
+
+
+def _opening_description(html: str) -> str | None:
+    """Use the opening paragraph, stopping when the page starts a section or other block."""
+    document = LexborHTMLParser(html)
+    for block in document.css("body > :not(h1:first-of-type)"):
+        if block.tag != "p":
+            break
+        for hidden in block.css("script, style, [hidden]"):
+            hidden.decompose()
+        for br in block.css("br"):
+            br.replace_with(" ")
+        raw = block.text()
+        # Skip directory trees and blocks of labelled fields.
+        if raw.startswith(("├──", "└──", "│")) or re.match(r"^[\w -]+: [^\n]+\n[\w -]+: ", raw):
+            continue
+        text = " ".join(raw.split())
+        if not any(char.isalnum() for char in text):
+            continue
+        if len(text) <= DESCRIPTION_LIMIT:
+            return text
+
+        end = 0
+        for sentence in re.finditer(r'(?<!\.)[.!?]["\u201d\u2019)]*(?=\s|$)', text):
+            if end and sentence.end() > DESCRIPTION_LIMIT:
+                break
+            end = sentence.end()
+        return text[:end] if end else text
+    return None
+
+
+def on_page_content(html: str, page: Page, config: MkDocsConfig, files: Files) -> None:
+    description = page.meta.get("description")
+    if "description" not in page.meta and not page.is_homepage:
+        description = _opening_description(html)
+    if description:
+        # Material prints this directly inside a quoted HTML attribute.
+        page.meta["description"] = escape(description)
 
 
 _SVG_VIEWBOX = re.compile(r"<svg(?![^>]* width=)[^>]*?viewBox=['\"]0 0 ([\d.]+) ([\d.]+)['\"]")

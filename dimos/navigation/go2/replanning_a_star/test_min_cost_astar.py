@@ -29,18 +29,24 @@ from dimos.utils.data import get_data
 
 @pytest.fixture
 def costmap() -> PointCloud:
-    return gradient(OccupancyGrid(np.load(get_data("occupancy_simple.npy"))), max_distance=1.5)
+    return gradient(
+        OccupancyGrid(np.load(get_data("e1cf83464442fb284b6f7ba2752546fc/occupancy_simple.npy"))),
+        max_distance=1.5,
+    )
 
 
 @pytest.fixture
 def costmap_three_paths() -> PointCloud:
-    return voronoi_gradient(OccupancyGrid(np.load(get_data("three_paths.npy"))), max_distance=1.5)
+    return voronoi_gradient(
+        OccupancyGrid(np.load(get_data("ba849a6b648ccc9ed4987bbe985ee164/three_paths.npy"))),
+        max_distance=1.5,
+    )
 
 
 def test_astar(costmap) -> None:
     start = Vector3(4.0, 2.0)
     goal = Vector3(6.15, 10.0)
-    expected = Image.from_file(get_data("astar_min_cost.png"))
+    expected = Image.from_file(get_data("06b67aa0d18c291c3525e67ca3a2a9ab/astar_min_cost.png"))
 
     path = min_cost_astar(costmap, goal, start, use_cpp=False)
     actual = visualize_occupancy_grid(costmap, "rainbow", path)
@@ -51,7 +57,9 @@ def test_astar(costmap) -> None:
 def test_astar_corner(costmap_three_paths) -> None:
     start = Vector3(2.8, 3.35)
     goal = Vector3(6.35, 4.25)
-    expected = Image.from_file(get_data("astar_corner_min_cost.png"))
+    expected = Image.from_file(
+        get_data("42517c5f67a9f06949cb2015a345f9d6/astar_corner_min_cost.png")
+    )
 
     path = min_cost_astar(costmap_three_paths, goal, start, use_cpp=False)
     actual = visualize_occupancy_grid(costmap_three_paths, "rainbow", path)

@@ -38,6 +38,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import io
+from math import inf, isfinite
 import os
 import re
 import shlex
@@ -54,7 +55,7 @@ from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.notifier.subject import SubjectNotifier
 from dimos.memory.observationstore.base import ObservationStore, ObservationStoreConfig
 from dimos.memory.store.base import Store, StoreConfig
-from dimos.memory.type.filter import NearFilter, StreamQuery
+from dimos.memory.type.filter import BeforeFilter, NearFilter, StreamQuery, TimeRangeFilter
 from dimos.memory.type.observation import Observation
 from dimos.msgs.helpers import lcm_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -371,6 +372,11 @@ def _payload_bytes(path: str) -> dict[str, int]:
     return dict(by_topic)
 
 
+# The mcap reader cuts at whole nanoseconds and observation times are float seconds. Reading
+# this far past a time bound keeps rounding from dropping a match. The exact filters still run.
+_END_SLACK_NS = 1_000_000
+
+
 class McapObservationStoreConfig(ObservationStoreConfig):
     name: str = "<mcap>"
 
@@ -405,12 +411,16 @@ class McapObservationStore(ObservationStore[Any]):
     def name(self) -> str:
         return self.config.name
 
-    def _iter(self, reverse: bool = False) -> Iterator[Observation[Any]]:
+    def _iter(
+        self, reverse: bool = False, end_time: int | None = None
+    ) -> Iterator[Observation[Any]]:
         from mcap.reader import make_reader  # optional mcap dependency
 
         decode, dtype, n = self._codec.decode, self._codec.payload_type, self._count
         with open(self._path, "rb") as f:
-            msgs = make_reader(f).iter_messages(topics=[self._topic], reverse=reverse)
+            msgs = make_reader(f).iter_messages(
+                topics=[self._topic], end_time=end_time, reverse=reverse
+            )
             for i, (_schema, _channel, message) in enumerate(msgs):
                 observation_time = (
                     message.publish_time
@@ -433,17 +443,38 @@ class McapObservationStore(ObservationStore[Any]):
                 stacklevel=1,
             )
 
+    def _end_time(self, q: StreamQuery) -> int | None:
+        """Log time (ns) after which no message can match ``q``, if its filters bound the time.
+
+        The mcap index is by log time, so a bounded read skips the rest of the file.
+        publish_time has no index: a channel observed by it is read whole.
+        """
+        if self._observation_uses_publish_time:
+            return None
+        latest = min(
+            (
+                f.t2 if isinstance(f, TimeRangeFilter) else f.t
+                for f in q.filters
+                if isinstance(f, (TimeRangeFilter, BeforeFilter))
+            ),
+            default=inf,
+        )
+        end = latest * 1e9
+        return int(end) + _END_SLACK_NS if isfinite(end) else None
+
     def query(self, q: StreamQuery) -> Iterator[Observation[Any]]:
+        end_time = self._end_time(q)
         # MCAP is natively log-time ordered, so id ordering never needs a sort.
         # Native DimOS recordings expose publish_time as observation ts; source
         # time can differ from log/reception order and must use the generic sort.
         if q.order_field == "id" or (
             q.order_field == "ts" and not self._observation_uses_publish_time
         ):
-            it = self._iter(reverse=q.order_desc)
+            # A reversed read numbers ids back from the channel's last message: read it whole.
+            it = self._iter(reverse=q.order_desc, end_time=None if q.order_desc else end_time)
             q = replace(q, order_field=None, order_desc=False)
             return q.apply(it)
-        return q.apply(self._iter())
+        return q.apply(self._iter(end_time=end_time))
 
     def count(self, q: StreamQuery) -> int:
         if not q.filters and q.search_text is None and q.search_vec is None:

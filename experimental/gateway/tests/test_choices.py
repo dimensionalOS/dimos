@@ -282,6 +282,16 @@ def test_choice_notes_go_under_each_blueprint_written_once_and_keep_hand_labels(
     assert choices.with_choice_notes(written, {"a": note, "b": note}) == written
 
 
+def test_choice_notes_go_under_the_blueprint_not_a_robot_of_the_same_name(
+    tree: dict[str, Any],
+) -> None:
+    text = "robots:\n  a:\n    name: A\n    blueprints:\n      a:\n        title: A\n"
+    note = choices.note_for(tree, None)
+    robot = yaml.safe_load(choices.with_choice_notes(text, {"a": note}))["robots"]["a"]
+    assert "choices" not in robot
+    assert robot["blueprints"]["a"]["choices"] == note
+
+
 @pytest.mark.self_hosted
 def test_annotations_yaml_has_every_blueprints_choices() -> None:
     path = annotation_file.SOURCE_FILE

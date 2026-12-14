@@ -1524,6 +1524,11 @@ provides:
             type: object
             title: Kwargs
             default: {}
+          timeout:
+            anyOf:
+            - type: number
+            - type: 'null'
+            title: Timeout
         type: object
         title: CallRequest
       CallResult:

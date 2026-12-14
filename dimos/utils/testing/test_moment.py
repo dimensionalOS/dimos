@@ -30,7 +30,7 @@ from dimos.utils.testing.moment import Moment, SensorMoment
 
 pytestmark = pytest.mark.self_hosted
 
-_DATA_DIR_NAME = "unitree_go2_office_walk2"
+_DATA_DIR_NAME = "d208cdf537ad01eed2068a4665e454ed/unitree_go2_office_walk2"
 
 
 class Go2Moment(Moment):
