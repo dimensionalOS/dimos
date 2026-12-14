@@ -112,6 +112,13 @@ class Mounts:
             else {}
         )
 
+        # Select requested contacts in bulk. A kitchen can contain hundreds
+        # of solver contacts unrelated to the requested hands and props.
+        self._watched_geom = np.array(
+            [bool(self._contact_owner.get(int(body))) for body in model.geom_bodyid],
+            dtype=bool,
+        )
+
         self.reset()
 
     def reset(self) -> None:
@@ -170,10 +177,12 @@ class Mounts:
         assert data is not None
         found: dict[str, list[dict[str, Any]]] = {name: [] for name in due}
         force = np.zeros(6)
-        for index in range(data.ncon):
-            contact = data.contact[index]
-            if contact.efc_address < 0:
-                continue
+        contacts = data.contact
+        valid = (contacts.efc_address >= 0) & (contacts.geom >= 0).all(axis=1)
+        active = np.flatnonzero(valid)
+        watched = self._watched_geom[contacts.geom[active]].any(axis=1)
+        for index in active[watched].tolist():
+            contact = contacts[index]
             a, b = (int(model.geom_bodyid[g]) for g in (contact.geom1, contact.geom2))
             owners = {
                 owner for body in (a, b) for owner in self._contact_owner[body] if owner in due

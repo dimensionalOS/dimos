@@ -15,6 +15,7 @@
 """Shared envelope validation for CBOR properties and backend-defined commands."""
 
 from collections.abc import Sequence
+from functools import lru_cache
 from io import BytesIO
 
 import cbor2
@@ -37,10 +38,24 @@ def validate_cbor_entries(
         seen.add(identity)
         if prop.value_length != len(prop.value):
             raise ValueError("CBOR byte count mismatch")
-        payload = BytesIO(bytes(prop.value))
-        try:
-            cbor2.CBORDecoder(payload).decode()
-        except cbor2.CBORDecodeError as error:
-            raise ValueError("invalid CBOR") from error
-        if payload.read(1):
-            raise ValueError("CBOR entry must contain exactly one CBOR value")
+        raw = bytes(prop.value)
+        if isinstance(prop, CborObservation) and len(raw) <= 64 * 1024:
+            _validate_small_observation(raw)
+        else:
+            _validate_payload(raw)
+
+
+def _validate_payload(raw: bytes) -> None:
+    payload = BytesIO(raw)
+    try:
+        cbor2.CBORDecoder(payload).decode()
+    except cbor2.CBORDecodeError as error:
+        raise ValueError("invalid CBOR") from error
+    if payload.read(1):
+        raise ValueError("CBOR entry must contain exactly one CBOR value")
+
+
+# Layouts and contact samples are repeated at the physics rate. Reuse only
+# successful validation of identical immutable bytes. Never cache commands.
+# At most 2 MiB of payloads per process, independently of scene duration.
+_validate_small_observation = lru_cache(maxsize=32)(_validate_payload)
