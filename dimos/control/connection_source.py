@@ -419,6 +419,9 @@ class ConnectionSource:
                 its holds are left as they were.
         """
         interfaces = {name: _INTERFACE_BY_MODE.get(mode) for name, (_, mode) in winners.items()}
+        with self._lock:
+            latest = self._latest
+            resumed = self._resumed
         # Check every task value first: the connection module refuses the
         # whole message if one is out of range, so no hold may change unless
         # all of them are sendable.
@@ -436,9 +439,14 @@ class ConnectionSource:
                 raise ValueError(f"{name} told {value}, not a finite speed")
             limit = self._limits[joint.command_keys[interface]]
             if not limit.clamp and not _within(value, limit):
-                raise ValueError(f"{joint.name} told {value}, outside {limit.lo}..{limit.hi}")
+                pos_key = joint.state_keys.get(Interface.POSITION)
+                measured = latest.get(pos_key) if pos_key is not None else None
+                held = None if resumed else self._holds.get(joint.name)
+                if interface != Interface.POSITION or not _recovering_toward_limit(
+                    value, limit, measured, held
+                ):
+                    raise ValueError(f"{joint.name} told {value}, outside {limit.lo}..{limit.hi}")
         with self._lock:
-            latest = self._latest
             if self._resumed:
                 self._holds.clear()
             self._resumed = False
@@ -525,6 +533,29 @@ def _within(value: float, limit: Limits) -> bool:
         and (limit.lo is None or value >= limit.lo)
         and (limit.hi is None or value <= limit.hi)
     )
+
+
+def _recovering_toward_limit(
+    value: float,
+    limit: Limits,
+    measured: float | None,
+    held: float | None,
+) -> bool:
+    """Whether an out-of-bounds position ``value`` holds or moves back toward ``limit``.
+
+    When external hand-guiding or gravity carries a joint past its nominal model
+    limit, tasks must still be allowed to hold that pose or drive monotonically
+    back inside ``[limit.lo, limit.hi]`` without being allowed to drive further out.
+    """
+    if not math.isfinite(value):
+        return False
+    if limit.hi is not None and value > limit.hi:
+        if limit.lo is not None and value < limit.lo:
+            return False
+        return (measured is not None and value <= measured) or (held is not None and value < held)
+    if limit.lo is not None and value < limit.lo:
+        return (measured is not None and value >= measured) or (held is not None and value > held)
+    return True
 
 
 def _reader(

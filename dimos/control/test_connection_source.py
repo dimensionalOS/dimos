@@ -237,6 +237,32 @@ def test_a_position_outside_its_limit_is_refused_and_the_holds_kept() -> None:
     assert source.command({}) == {f"{J1}/position": 0.4, f"{J2}/position": 0.1}
 
 
+def test_an_out_of_bounds_joint_may_recover_inward_but_not_move_further_out() -> None:
+    """A joint pushed past its model limit by hand may hold or step back toward
+    its limit, even if feedback settles faster than the ramp, but never further out."""
+    source = arm_at(1.3, -1.2)
+
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (1.35, ControlMode.POSITION)})
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J2: (-1.25, ControlMode.POSITION)})
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (-1.3, ControlMode.POSITION)})
+
+    # Holding where it sits and stepping inward are accepted.
+    assert source.command({J1: (1.3, ControlMode.POSITION), J2: (-1.1, ControlMode.POSITION)}) == {
+        f"{J1}/position": 1.3,
+        f"{J2}/position": -1.1,
+    }
+    # Feedback settles faster than the trajectory ramp; continuing strictly inward still works.
+    source.on_message("joint_state", reading(1.05, -0.9))
+    assert source.command({J1: (1.15, ControlMode.POSITION)})[f"{J1}/position"] == 1.15
+    # Once feedback is back inside [-1, 1], stalling outside the limit is refused.
+    source.on_message("joint_state", reading(0.95, -0.9))
+    with pytest.raises(ValueError, match="outside"):
+        source.command({J1: (1.15, ControlMode.POSITION)})
+
+
 def test_velocity_winners_then_hold_where_each_joint_stopped() -> None:
     source = arm_at(0.3, -0.2)
     source.command({J1: (0.1, ControlMode.POSITION)})
