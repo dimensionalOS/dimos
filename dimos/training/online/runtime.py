@@ -21,9 +21,11 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 import io
+import ipaddress
 import os
 from pathlib import Path
 import socket
+import ssl
 import threading
 import time
 from typing import Any, cast
@@ -617,6 +619,16 @@ class OnlineChunkRuntime:
         self.pool.shutdown(wait=False)
 
 
+def _is_loopback_host(host: str) -> bool:
+    stripped = host.strip().strip("[]")
+    if stripped.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(stripped).is_loopback
+    except ValueError:
+        return False
+
+
 class RemoteWeightSyncClient:
     """Background client pulling compact trainable weights from a remote cloud/LAN trainer.
 
@@ -633,15 +645,21 @@ class RemoteWeightSyncClient:
         *,
         half: bool = True,
         timeout_s: float = 10.0,
+        tls: bool = False,
+        tls_ca: str | Path | None = None,
+        allow_insecure_remote: bool = False,
     ) -> None:
         host, port_s = address.rsplit(":", 1)
-        self._host = host
+        self._host = host.strip().strip("[]")
         self._port = int(port_s)
         self._token = token
         self._hello = hello
         self._target = target
         self._half = half
         self._timeout_s = timeout_s
+        self._tls = bool(tls or tls_ca is not None)
+        self._tls_ca = tls_ca
+        self._allow_insecure_remote = bool(allow_insecure_remote)
         self._sock: socket.socket | None = None
         self._last_updates = -1
         self._server_generation: str | None = None
@@ -653,10 +671,25 @@ class RemoteWeightSyncClient:
     def _ensure_connected(self) -> socket.socket:
         if self._sock is not None:
             return self._sock
-        sock = socket.create_connection((self._host, self._port), timeout=self._timeout_s)
-        sock.settimeout(self._timeout_s)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if not self._tls and not _is_loopback_host(self._host) and not self._allow_insecure_remote:
+            raise ValueError(
+                "Refusing unencrypted remote TCP weight sync; use an SSH tunnel to 127.0.0.1, "
+                "enable tls=True, or set allow_insecure_remote=True on a trusted private LAN"
+            )
+        sock: socket.socket = socket.create_connection(
+            (self._host, self._port), timeout=self._timeout_s
+        )
         try:
+            sock.settimeout(self._timeout_s)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            if self._tls:
+                ctx = ssl.create_default_context(
+                    cafile=str(Path(self._tls_ca).expanduser())
+                    if self._tls_ca is not None
+                    else None
+                )
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                sock = ctx.wrap_socket(sock, server_hostname=self._host)
             send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
             reply, _ = recv_frame(sock)
             if "error" in reply:

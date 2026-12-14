@@ -402,3 +402,177 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path
             srv_restarted.stop()
         if srv_restarted_thread is not None:
             srv_restarted_thread.join(timeout=5.0)
+
+
+def test_wire_recv_frame_calls_recv_into_without_flags() -> None:
+    from dimos.inference.wire import recv_frame, send_frame
+
+    class _StrictNoFlagsSocket:
+        def __init__(self) -> None:
+            self._buf = bytearray()
+            self._pos = 0
+
+        def sendall(self, data: bytes) -> None:
+            self._buf.extend(data)
+
+        def recv_into(self, buffer: memoryview, nbytes: int = 0, flags: int = 0) -> int:
+            if flags != 0:
+                raise ValueError(f"non-zero flags not allowed in recv_into: {flags}")
+            end = min(len(self._buf), self._pos + (nbytes or len(buffer)))
+            chunk = self._buf[self._pos : end]
+            self._pos = end
+            buffer[: len(chunk)] = chunk
+            return len(chunk)
+
+        def recv(self, nbytes: int, flags: int = 0) -> bytes:
+            if flags != 0:
+                raise ValueError(f"non-zero flags not allowed in recv: {flags}")
+            end = min(len(self._buf), self._pos + nbytes)
+            chunk = bytes(self._buf[self._pos : end])
+            self._pos = end
+            return chunk
+
+    fake_sock = _StrictNoFlagsSocket()
+    payload = np.arange(12, dtype=np.float32).reshape(3, 4)
+    send_frame(fake_sock, {"op": "ping", "seq": 7}, {"arr": payload})  # type: ignore[arg-type]
+    header, arrays = recv_frame(fake_sock)  # type: ignore[arg-type]
+    assert header == {"op": "ping", "seq": 7}
+    assert np.array_equal(arrays["arr"], payload)
+
+
+def test_remote_weight_sync_rejects_plaintext_non_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    def _forbid_connect(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("socket.create_connection must not be called for refused remote TCP")
+
+    monkeypatch.setattr(socket, "create_connection", _forbid_connect)
+
+    spec = _tiny_spec()
+    norm = _tiny_norm()
+    local_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
+    local_runtime = build_learner("residual", spec, norm, local_cfg)
+    assert isinstance(local_runtime, OnlineChunkRuntime)
+    try:
+        for token in ("secret-token", ""):
+            client = RemoteWeightSyncClient("198.51.100.10:8299", token, spec, local_runtime)
+            with pytest.raises(ValueError, match="unencrypted remote TCP"):
+                client.pull_once()
+
+        hostname_client = RemoteWeightSyncClient(
+            "trainer.example.com:8299", "secret-token", spec, local_runtime
+        )
+        with pytest.raises(ValueError, match="unencrypted remote TCP"):
+            hostname_client.pull_once()
+    finally:
+        local_runtime.close()
+
+
+def test_remote_weight_sync_transfers_weights_over_tls(tmp_path: Path) -> None:
+    import json
+    import shutil
+    import ssl
+    import subprocess
+    import threading
+    import time
+
+    from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer
+
+    openssl_bin = shutil.which("openssl")
+    if openssl_bin is None:
+        pytest.skip("openssl binary not available for TLS test")
+
+    cert_path = tmp_path / "server.crt"
+    key_path = tmp_path / "server.key"
+    subprocess.run(
+        [
+            openssl_bin,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1,DNS:localhost",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    spec = _tiny_spec()
+    norm = _tiny_norm()
+    run_dir = tmp_path / "tls_trainer"
+    run_dir.mkdir()
+    (run_dir / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    (run_dir / "norm.json").write_text(json.dumps(norm), encoding="utf-8")
+
+    srv = LiveLearnerServer(
+        LearnerConfig(
+            run_dir=run_dir,
+            host="127.0.0.1",
+            port=0,
+            token="tls-tok",
+            backend="residual",
+            frozen=True,
+            batch=4,
+            micro=4,
+            updates=2,
+            device="cpu",
+            precision="fp32",
+            save_every_s=9999.0,
+            tls_cert=cert_path,
+            tls_key=key_path,
+        )
+    )
+    srv_thread: threading.Thread | None = None
+    local_runtime: OnlineChunkRuntime | None = None
+    sync_client: RemoteWeightSyncClient | None = None
+    try:
+        port = srv.bind()
+        srv_thread = threading.Thread(target=srv.serve, daemon=True)
+        srv_thread.start()
+
+        local_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
+        built = build_learner("residual", spec, norm, local_cfg)
+        assert isinstance(built, OnlineChunkRuntime)
+        local_runtime = built
+
+        sync_client = RemoteWeightSyncClient(
+            f"127.0.0.1:{port}",
+            "tls-tok",
+            spec,
+            local_runtime,
+            half=True,
+            tls=True,
+            tls_ca=cert_path,
+        )
+        deadline = time.monotonic() + 15.0
+        while srv.algo is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert srv.algo is not None
+        assert isinstance(srv.algo, OnlineChunkRuntime)
+
+        srv.algo.add_episode(_tiny_episode(rows=10))
+        srv.algo.train_block(updates=2)
+
+        assert sync_client.pull_once() is True
+        assert isinstance(sync_client._sock, ssl.SSLSocket)
+        assert local_runtime.updates >= 2
+        assert sync_client.last_sync_bytes > 0
+        assert sync_client.pull_once() is False
+    finally:
+        if sync_client is not None:
+            sync_client.stop()
+        if local_runtime is not None:
+            local_runtime.close()
+        srv.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
