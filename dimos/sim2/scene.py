@@ -419,10 +419,9 @@ class SimScene(SimSensor):
 
     async def main(self) -> AsyncIterator[None]:
         enabled = self.config.object_pose_rate_hz and self.scene_object_poses.transport is not None
-        if enabled:
-            _ = self._object_frames
         self._world = self.mirror_world()
-        if enabled:
+        # Resolve the cached USD frames before registering the observation callback.
+        if enabled and self._object_frames:
             self._next_pose_ns = 0
             self._world.on_frame(self._publish_scene_objects)
         yield
