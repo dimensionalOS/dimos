@@ -72,22 +72,36 @@ def _get_user_data_dir() -> Path:
         return Path.home() / ".dimos"
 
 
-def _repo_ref() -> str:
-    """The ref an installed package clones: the tag of its release, or main.
+def _installed_version() -> str | None:
+    """The version of an installed wheel, or None for a source tree.
 
     A source tree without .git, such as sources copied into a Docker image, is a build
-    of main whatever its version says. A version that has no tag yet is not released.
+    of main whatever its version says.
     """
     # Installing a wheel puts its dist-info next to the package. A source tree has none.
     if not any(DIMOS_PROJECT_ROOT.glob("dimos-*.dist-info")):
+        return None
+    return version("dimos")
+
+
+def _repo_ref(installed: str | None) -> str:
+    """The ref an installed package clones: the tag of its release, or main.
+
+    A version that has no tag yet is not released.
+    """
+    if installed is None:
         return "main"
-    tag = f"v{version('dimos')}"
+    tag = f"v{installed}"
     found = subprocess.run(
         ["git", "ls-remote", "--exit-code", "--tags", _REPO_URL, f"refs/tags/{tag}"],
         capture_output=True,
         text=True,
     )
     if found.returncode == 2:  # the remote answered and has no such tag
+        logger.warning(
+            "This version has no release tag, so the clone is of main and may not match it",
+            tag=tag,
+        )
         return "main"
     found.check_returncode()
     return tag
@@ -113,16 +127,20 @@ def get_project_root() -> Path:
         data_dir.mkdir(parents=True, exist_ok=True)
         logger.info(f"Using tmp data directory at '{data_dir}'")
 
-    repo_dir = data_dir / "repo"
+    # One clone per version, so an upgrade never builds in the tree of an older version.
+    # Releases up to 0.0.16.post1 cloned into "repo". Only its data/ folder is still read.
+    installed = _installed_version()
+    repo_dir = data_dir / f"repo-{installed or 'main'}"
 
     with FileLock(data_dir / "repo.lock"):
         # Clone if not already cloned. git writes .git/index last, so a clone that was
         # stopped part-way has none. Remove it, because git only clones into an empty directory.
         if not (repo_dir / ".git" / "index").exists():
             shutil.rmtree(repo_dir, ignore_errors=True)
-            logger.info("Cloning the DimOS repository", path=str(repo_dir))
             started = time.monotonic()
             try:
+                ref = _repo_ref(installed)
+                logger.info("Cloning the DimOS repository", ref=ref, path=str(repo_dir))
                 env = os.environ.copy()
                 env["GIT_LFS_SKIP_SMUDGE"] = "1"
                 subprocess.run(
@@ -132,7 +150,7 @@ def get_project_root() -> Path:
                         "--depth",
                         "1",
                         "--branch",
-                        _repo_ref(),
+                        ref,
                         _REPO_URL,
                         str(repo_dir),
                     ],
