@@ -16,6 +16,7 @@ def Xform "bot"
         )
         {
             float physics:mass = 1
+            float3 physics:diagonalInertia = (0.01, 0.01, 0.01)
         }
 
         def Xform "x_link" (
@@ -23,6 +24,7 @@ def Xform "bot"
         )
         {
             float physics:mass = 1
+            float3 physics:diagonalInertia = (0.01, 0.01, 0.01)
 
             def PhysicsPrismaticJoint "x" (
                 prepend apiSchemas = ["PhysicsDriveAPI:linear"]
@@ -41,6 +43,7 @@ def Xform "bot"
         )
         {
             float physics:mass = 1
+            float3 physics:diagonalInertia = (0.01, 0.01, 0.01)
 
             def PhysicsPrismaticJoint "y" (
                 prepend apiSchemas = ["PhysicsDriveAPI:linear"]
@@ -59,6 +62,7 @@ def Xform "bot"
         )
         {
             float physics:mass = 5
+            float3 physics:diagonalInertia = (0.13333333, 0.13333333, 0.13333333)
 
             def Cube "box" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
