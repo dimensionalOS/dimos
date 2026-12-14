@@ -510,6 +510,59 @@ jobs:
         # Here, not in the shared crates' Nix checks: those see only the .lcm files the crates use.
         run: python3 bin/rust-messages-check
 
+  packages:
+    # What a pip user gets: the public packages built as for a release, installed with pip
+    # into a fresh environment. A GitHub runner, because the self-hosted ones export a PYTHONPATH.
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    env:
+      # The hash of the go2_short.db dataset that core's smoke test replays, as in the code's reference.
+      GO2_SHORT_HASH: 8a19846a0adf5755815fd039492c0255
+      # The runner's Python does not include sqlite extensions.
+      UV_PYTHON_PREFERENCE: only-managed
+    permissions:
+      contents: read  # For checkout, and to read the last release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+      - name: Install system dependencies
+        # open3d links libEGL.so.1.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1
+      - name: Cache pip's downloads
+        # Core's dependencies are 2 GB installed.
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: pip-packages-${{ hashFiles('packages/*/python/pyproject.toml') }}
+          restore-keys: pip-packages-
+      - name: Cache the replay dataset
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/dimos/data/${{ env.GO2_SHORT_HASH }}
+          key: dimos-data-${{ env.GO2_SHORT_HASH }}
+      - name: Fetch the file lists of the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/last-release"
+          assets=$(gh release view --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qx wheel-files.json <<<"$assets"; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern wheel-files.json --dir "$RUNNER_TEMP/last-release"
+          else
+            # A release from before the split has no file lists, so no file can have moved.
+            echo '{}' > "$RUNNER_TEMP/last-release/wheel-files.json"
+          fi
+      - name: Check the packages
+        # The environments get the Python that runs the script, the one of .python-version.
+        run: >-
+          uv run --no-project python bin/check-packages "$RUNNER_TEMP/packages"
+          --previous "$RUNNER_TEMP/last-release/wheel-files.json"
+
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
     name: ${{ matrix.check_name }}
@@ -1448,6 +1501,7 @@ jobs:
     - lint
     - rust
     - messages
+    - packages
     - pyo3
     - isolated-python-tests
     - md-babel
