@@ -25,14 +25,15 @@ from dimos.control.holosoma.policy import (
     quaternion,
 )
 from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
-from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 
 
 class KeypointKinematics:
     """Compose encoder FK with the same world pelvis pose used by inference."""
 
     def __init__(self) -> None:
-        self.fk = PinocchioFK(G1_JOINT_MODEL, G1_JOINT_NAMES, "pelvis", KEYPOINT_NAMES)
+        self.fk = PinocchioFK(G1_MANIPULATION_MODEL, G1_JOINT_NAMES, "pelvis", KEYPOINT_NAMES)
 
     def local(self, joints: FloatArray) -> KeypointPoses:
         poses = self.fk.frame_poses(joints.tolist(), KEYPOINT_NAMES)

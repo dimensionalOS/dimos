@@ -18,28 +18,24 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
-    g1_arms,
-    g1_joints,
-    g1_legs_waist,
-)
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.robot.assets.model import RobotModel
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.data import LfsPath
 
 G1_URDF_PATH = Path(__file__).resolve().parent / "g1.urdf"
-G1_WAIST_JOINTS = tuple(g1_legs_waist[-3:])
-G1_LEFT_ARM_JOINTS = tuple(g1_arms[:7])
-G1_RIGHT_ARM_JOINTS = tuple(g1_arms[7:])
+G1_MANIPULATION_JOINTS = tuple(G1_JOINT_NAMES)
+G1_WAIST_JOINTS = G1_MANIPULATION_JOINTS[12:15]
+G1_LEFT_ARM_JOINTS = G1_MANIPULATION_JOINTS[15:22]
+G1_RIGHT_ARM_JOINTS = G1_MANIPULATION_JOINTS[22:]
 
 
 def _urdf_joint_name(coordinator_name: str) -> str:
     return f"{coordinator_name.partition('/')[2]}_joint"
 
 
-G1_MANIPULATION_JOINTS = tuple(g1_joints)
-_G1_TELEOP_MODEL_JOINTS = (*G1_WAIST_JOINTS, *g1_arms)
+_G1_TELEOP_MODEL_JOINTS = (*G1_WAIST_JOINTS, *G1_LEFT_ARM_JOINTS, *G1_RIGHT_ARM_JOINTS)
 _G1_PELVIS_MODEL = RobotModel.from_file(
     G1_URDF_PATH,
     package_paths={"g1_description": LfsPath("c8e1ed990471461d54069876873b1fed/g1_urdf")},

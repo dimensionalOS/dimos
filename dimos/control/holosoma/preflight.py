@@ -21,6 +21,7 @@ from importlib.metadata import version
 from pathlib import Path
 import platform
 from time import perf_counter
+from xml.etree import ElementTree
 
 import cv2
 from holosoma_inference.tracking.reference import ReferenceMotion
@@ -38,16 +39,20 @@ from dimos.control.holosoma.policy import (
     finite,
 )
 from dimos.control.holosoma.stand import StandRamp
+from dimos.hardware.end_effectors.unitree.dex1.model import DEX1_USD, FINGER_NAMES
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
 from dimos.perception.fiducial.rgbd import DepthFiducials
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.dex1_body_sim import g1_dex1_usd
+from dimos.robot.unitree.g1.manip_config import G1_MANIPULATION_MODEL
 
 
 class Preflight(BaseModel):
     machine: str
     native_version: str
     opencv_version: str
+    urdf_mesh_files: int
     sha256: str
     joints: tuple[str, ...]
     observation_dim: int
@@ -59,6 +64,24 @@ class Preflight(BaseModel):
     p99_ms: float
     max_target_error_rad: float
     max_predicted_torque_nm: float
+
+
+def check_robot_description() -> int:
+    """Resolve both installed descriptions before any hardware workers start."""
+    model = G1_MANIPULATION_MODEL.load()
+    meshes = {
+        Path(element.attrib["filename"])
+        for element in ElementTree.fromstring(model.xml).iter("mesh")
+    }
+    if not meshes or any(
+        not path.is_absolute() or not path.is_file() or path.stat().st_size == 0 for path in meshes
+    ):
+        raise ValueError("Missing G1 description meshes. Check the DimOS data cache")
+    if {j.name for j in g1_dex1_usd().joints} != set(JOINT_NAMES):
+        raise ValueError("G1 USD joint set disagrees with the tracker")
+    if {j.name for j in DEX1_USD.joints} != {f"{name}_joint" for name in FINGER_NAMES}:
+        raise ValueError("Dex1 USD joint set disagrees with the hand driver")
+    return len(meshes)
 
 
 def check_camera_runtime() -> None:
@@ -98,6 +121,7 @@ def preflight(directory: Path = MODEL_DIR) -> Preflight:
     """
     check_camera_runtime()
     setup_models(directory, variants=["global_mocap"], check=True)
+    meshes = check_robot_description()
     path = model_path("global_mocap", directory)
     tracker = Tracker(path, "global_mocap")
     order = tuple(name.partition("/")[2] + "_joint" for name in G1_JOINT_NAMES)
@@ -160,6 +184,7 @@ def preflight(directory: Path = MODEL_DIR) -> Preflight:
         machine=platform.machine(),
         native_version=version("holosoma-inference"),
         opencv_version=cv2.__version__,
+        urdf_mesh_files=meshes,
         sha256=checksum.hexdigest(),
         joints=JOINT_NAMES,
         observation_dim=tracker.contract.observation_dim,

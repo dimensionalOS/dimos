@@ -221,8 +221,11 @@ dimos-holosoma-models --variant global_mocap
 python -m dimos.control.holosoma.preflight
 ```
 
-Preflight exercises the detector, loads the checkpoint, checks its input
-layout and gains, and times a stationary series without opening robot I/O.
+Run preflight once with network access before moving the machine offline.
+It populates the DimOS cache with the pinned G1 URDF meshes and USD,
+checks the body and hand joints, exercises the detector, loads the
+checkpoint, checks its input layout and gains, and times a stationary series
+without opening robot I/O. Repeat it offline to verify the cache.
 Report first-tick and warm behavior separately. Zero-padded Global history
 can produce a large initial target. A latency check alone cannot authorize
 motion.
