@@ -2,8 +2,9 @@
 # Check that this gpu-warm runner gives the tests what bin/ci/full-env set up for
 # them: the GPU, OpenGL on the X server, CUDA in torch, onnxruntime and Warp, WebGL
 # on the GPU in DimSim's headless Chromium, both Playwright browsers, the toolchains
-# of the native builds, and the CLI. Runs every check, reports each, and exits 1 if
-# any failed. The gpu-health workflow runs it daily, after bin/ci/full-env.
+# of the native builds, and the CLI; and that the job is sandboxed. Runs every
+# check, reports each, and exits 1 if any failed. The gpu-health workflow runs it
+# daily, after bin/ci/full-env.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 export UV_NO_SYNC=1 DISPLAY="${DISPLAY:-:0}"  # UV_NO_SYNC: see bin/ci/full-env
@@ -61,6 +62,26 @@ toolchains() {  # bin/build-test-natives skips the PyO3 extensions, test CLIs an
   echo "cargo, npm and nix are installed"
 }
 
+sandbox() {  # the runner's sandbox: no root, AWS credentials, golden copy or Nix trust
+  local PATH="/nix/var/nix/profiles/default/bin:$PATH" open=()
+  if sudo -n true 2>/dev/null; then open+=("sudo works"); fi
+  if docker info >/dev/null 2>&1; then open+=("Docker works"); fi
+  if curl -fsS -m 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' \
+       http://169.254.169.254/latest/api/token >/dev/null 2>&1; then
+    open+=("the instance metadata service answers")
+  fi
+  if ls /ci >/dev/null 2>&1; then open+=("/ci, with the golden copy, is readable"); fi
+  if ! nix --extra-experimental-features nix-command store info --json 2>/dev/null \
+       | jq -e '.trusted == 0 or .trusted == false' >/dev/null; then
+    open+=("Nix trusts the runner user, or cannot say")
+  fi
+  if ((${#open[@]})); then
+    printf '%s\n' "${open[@]}"
+    return 1
+  fi
+  echo "no sudo, Docker, metadata service, /ci or Nix trust"
+}
+
 check gpu nvidia-smi -L
 check opengl bash -c "glxinfo -B | grep 'OpenGL renderer string: NVIDIA'"
 check torch py 'import torch
@@ -83,6 +104,7 @@ with sync_playwright() as p:
 print("chromium and firefox launch")'
 check toolchains toolchains
 check cli bash -c 'uv run dimos --help > /dev/null && echo "dimos --help works"'
+check sandbox sandbox
 
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   (IFS=,; echo "failed=${failed[*]}") >> "$GITHUB_OUTPUT"

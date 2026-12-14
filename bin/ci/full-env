@@ -30,7 +30,9 @@ export UV_NO_SYNC=1
 bin/fetch-test-data
 
 # Rust and Nix for the native builds, when this host lacks them: rustup in its
-# default home, and Nix as ci.yml installs it (multi-user, dimos's Cachix cache).
+# default home, and Nix as ci.yml installs it (multi-user, dimos's Cachix cache),
+# minus the trusted user: jobs must not add unsigned store paths. Installing Nix
+# needs sudo, which the runners only give the golden copy's refresh.
 if [[ ! -x $HOME/.cargo/bin/cargo ]] && ! command -v cargo >/dev/null; then
   curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
 fi
@@ -38,7 +40,7 @@ if [[ ! -x /nix/var/nix/profiles/default/bin/nix ]] && ! command -v nix >/dev/nu
   INPUT_EXTRA_NIX_CONFIG='http-connections = 50
 extra-substituters = https://dimensionalos.cachix.org
 extra-trusted-public-keys = dimensionalos.cachix.org-1:20ynj6TjpoD3qTxkdNoeHtgs2G2pNvgAq1EQYLTHJXI=' \
-  INPUT_SET_AS_TRUSTED_USER=true GITHUB_PATH=${GITHUB_PATH:-/dev/null} GITHUB_ENV=${GITHUB_ENV:-/dev/null} \
+  GITHUB_PATH=${GITHUB_PATH:-/dev/null} GITHUB_ENV=${GITHUB_ENV:-/dev/null} \
   RUNNER_TEMP=${RUNNER_TEMP:-/tmp} bash docker/ros/install-nix.sh
 fi
 
