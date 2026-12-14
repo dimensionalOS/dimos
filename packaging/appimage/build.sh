@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the DimOS AppImage: one file with the Python interpreter, the locked Python
-# packages, the dimos wheel, the native modules, data, models and robot descriptions.
+# packages, the dimos wheels, the native modules, data, models and robot descriptions.
 #
 #   packaging/appimage/build.sh              run every stage
 #   packaging/appimage/build.sh deps image   run only the named stages
@@ -113,11 +113,11 @@ stage_python() {
 }
 
 stage_wheel() {
-  log "wheel: dimos and the PyO3 extensions"
+  log "wheel: dimos, the workspace members and the PyO3 extensions"
   local manifest module
   rm -rf "$WHEELS"
   # CIBUILDWHEEL: setup.py drops -march=native, so the A* extension runs on every CPU.
-  CIBUILDWHEEL=1 uv build --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"
+  CIBUILDWHEEL=1 uv build --all-packages --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"
   # Found the same way as bin/pyo3-extensions, with its own target folder per module.
   "$PY" "$REPO/bin/pyo3-extensions" --list | while read -r manifest module; do
     MATURIN_PEP517_ARGS="--target-dir $CACHE/pyo3/$module" \
@@ -133,7 +133,7 @@ stage_deps() {
   for name in $SKIP_PACKAGES; do args+=(--no-install-package "$name"); done
   # copy: files in the image must not be hard links into uv's cache.
   UV_PROJECT_ENVIRONMENT="$APPDIR/opt/python" UV_LINK_MODE=copy \
-    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-project "${args[@]}"
+    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-workspace "${args[@]}"
   UV_LINK_MODE=copy uv pip install --python "$PY" --no-deps "$WHEELS"/*.whl
   relocate_scripts
   "$PY" -P -c 'import dimos.navigation.go2.replanning_a_star.min_cost_astar_ext'
