@@ -374,18 +374,29 @@ def skeleton_scene(scene: UsdModel) -> UsdModel:
 
 
 class SpawnMounts(Mounts):
-    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for."""
+    """Expose the USD's spawns and optional additional named prims as mounts.
 
-    def __init__(self, path: Path, **named: str) -> None:
+    A scene may declare spawn frames used when composing a blueprint. Looking
+    up those names doesn't open an unselected scene. Enumerating mounts on
+    the selected scene still discovers every spawn and checks the declaration.
+    """
+
+    def __init__(self, path: Path, *declared: str, **named: str) -> None:
         self._path, self._named = path, named
+        self._declared = Mounts(*declared).roles()
 
     def _read(self) -> None:
         if "_frames" not in vars(self):
-            Mounts.__init__(self, *spawn_frames_in_file(self._path), **self._named)
+            frames = spawn_frames_in_file(self._path)
+            if missing := set(self._declared.values()).difference(frames):
+                raise ValueError(f"Declared spawns missing from the scene: {sorted(missing)}")
+            Mounts.__init__(self, *frames, **self._named)
 
     def __getattr__(self, name: str) -> Mount:
         if name.startswith("_"):
             raise AttributeError(name)
+        if name in self._declared:
+            return Mount(self._declared[name], name)
         self._read()
         return super().__getattr__(name)
 

@@ -405,7 +405,7 @@ class KitchenLiving(SimScene):
     """Apartment with floor spawns and four independent, stackable totes."""
 
     config: KitchenLivingConfig
-    mounts = SpawnMounts(SCENE)
+    mounts = SpawnMounts(SCENE, "apartment/spawns/main")
     object_contacts: Out[KitchenFrame]
 
     @cached_property

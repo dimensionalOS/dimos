@@ -91,6 +91,17 @@ def _scene(path: Path) -> type[SimScene]:
     return _Room
 
 
+def test_blueprint_can_reference_a_declared_spawn_without_fetching_the_scene(tmp_path: Path) -> None:
+    path = tmp_path / "room.usda"
+    mounts = SpawnMounts(path, "room/aisle/spot")
+    assert mounts.spot.frame == "room/aisle/spot"
+    assert not path.exists()
+    path.write_text(_room(_spot("spot", "0, 3, 0") + _spot("shelf", "2, 0, 1")))
+    assert mounts.roles() == {"spot": "room/aisle/spot", "shelf": "room/aisle/shelf"}
+    with pytest.raises(ValueError, match="Declared spawns missing"):
+        SpawnMounts(path, "room/elsewhere/spot").roles()
+
+
 def test_a_scenes_spawn_points_are_its_mounts_and_its_only_published_frames(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
