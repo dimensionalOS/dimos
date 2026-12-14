@@ -78,6 +78,7 @@ _ALPHA = '("alpha",pid=11,fd=3)'
 _BETA = '("beta",pid=22,fd=4)'
 _FIRST = "127.0.0.1"
 _SECOND = "192.168.1.20"
+_LOOPBACK_V4 = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (_FIRST, 0))
 Ports = tuple[HostConfig, Mock, Mock]
 
 
@@ -90,18 +91,30 @@ def interfaces(mocker: MockerFixture) -> Mock:
     return mocker.patch(
         "psutil.net_if_addrs",
         return_value={
-            "lo": [SimpleNamespace(family=socket.AF_INET, address=_FIRST)],
-            "eth0": [SimpleNamespace(family=socket.AF_INET, address=_SECOND)],
+            "lo": [
+                SimpleNamespace(family=socket.AF_INET, address=_FIRST),
+                SimpleNamespace(family=socket.AF_INET6, address="::1"),
+            ],
+            "eth0": [
+                SimpleNamespace(family=socket.AF_INET, address=_SECOND),
+                SimpleNamespace(family=socket.AF_INET6, address="fd00::2"),
+                SimpleNamespace(family=socket.AF_INET6, address="fe80::2%eth0"),
+            ],
         },
     )
 
 
 @pytest.fixture
-def ports(mocker: MockerFixture, interfaces: Mock) -> Ports:
+def sockets(mocker: MockerFixture) -> Mock:
+    return mocker.patch("socket.socket")
+
+
+@pytest.fixture
+def ports(mocker: MockerFixture, interfaces: Mock, sockets: Mock) -> Ports:
     config = HostConfig(name="lab", listen=f"tcp/{_FIRST}", _env_file=None)
     mocker.patch.object(doctor, "HostConfig", return_value=config)
     mocker.patch.object(machine, "local_host", return_value=None)
-    bind = mocker.patch("socket.socket").return_value.__enter__.return_value.bind
+    bind = sockets.return_value.__enter__.return_value.bind
     bind.side_effect = OSError(errno.EADDRINUSE, "busy")
     lookup = mocker.patch.object(subprocess, "run")
     return config, bind, lookup
@@ -180,32 +193,124 @@ def test_doctor_keeps_checking_after_a_failed_lookup(
     )
 
 
-@pytest.mark.parametrize("first_owned", [False, True])
+@pytest.mark.parametrize(
+    ("owned", "first"),
+    [
+        (None, f"tcp/{_FIRST}"),
+        (f"tcp/{_FIRST}:7447", f"tcp/{_FIRST}"),
+        ("tcp/0.0.0.0:7447", f"tcp/{_FIRST}"),
+        ("tcp/0.0.0.0:7447", "tcp/localhost"),
+        ("tcp/localhost:7447", f"tcp/{_FIRST}"),
+        ("tcp/[::]:7447", "tcp/[::]:7447#iface=lo"),
+        ("tcp/[::]:7447", "tcp/[::]:7447#iface=eth0"),
+        ("tcp/[::]:7447", "tcp/[fe80::2%eth0]:7447"),
+        ("tcp/0.0.0.0:07447", f"tcp/{_SECOND},iface/lo"),
+        ("tcp/0.0.0.0:7447#iface=eth0", f"tcp/{_SECOND}"),
+        (f"tcp/{_SECOND}:7447", "iface/eth0"),
+    ],
+)
 def test_doctor_reports_a_busy_second_port(
-    mocker: MockerFixture, ports: Ports, first_owned: bool
+    mocker: MockerFixture, ports: Ports, interfaces: Mock, owned: str | None, first: str
 ) -> None:
     config, bind, lookup = ports
-    config.listen = f"tcp/{_FIRST},tcp/{_SECOND}:7448"
-    if first_owned:
-        first = config.listen_endpoints[0]
-        mocker.patch.object(machine, "local_host", return_value=mocker.Mock(listen=(first,)))
-    bind.side_effect = ([] if first_owned else [None]) + [OSError(errno.EADDRINUSE, "busy")]
+    config.listen = f"{first},tcp/{_SECOND}:7448"
+    mocker.patch("socket.getaddrinfo", return_value=[_LOOPBACK_V4])
+    if owned:
+        mocker.patch.object(machine, "local_host", return_value=mocker.Mock(listen=(owned,)))
+    else:
+        bind.side_effect = [None, OSError(errno.EADDRINUSE, "busy")]
     lookup.return_value = subprocess.CompletedProcess([], 0, _row(_SECOND, _BETA, "7448"))
 
     assert doctor._port() == f"port 7448 on {_SECOND} is held by beta (pid 22)"
+    if owned:
+        bind.assert_called_once_with((_SECOND, 7448))
+    assert interfaces.call_count <= 1
 
 
-@pytest.mark.parametrize("added", [f"tcp/{_FIRST}", "iface/lo"])
+@pytest.mark.parametrize("busy_type", [socket.SOCK_DGRAM, socket.SOCK_STREAM])
+def test_doctor_checks_a_second_udp_listener(ports: Ports, sockets: Mock, busy_type: int) -> None:
+    config, bind, lookup = ports
+    config.listen = f"tcp/{_FIRST},udp/{_FIRST}:7448"
+
+    def occupied(address: tuple[str, int]) -> None:
+        if address == (_FIRST, 7448):
+            raise OSError(errno.EADDRINUSE, "busy")
+
+    def open_socket(family: int, kind: int = socket.SOCK_STREAM) -> Mock:
+        bind.side_effect = occupied if kind == busy_type else None
+        return sockets.return_value
+
+    sockets.side_effect = open_socket
+    expected = f"port 7448 is in use on {_FIRST}" if busy_type == socket.SOCK_DGRAM else None
+    assert doctor._port() == expected
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("first", "added", "target"),
+    [
+        ("tcp/[::1]:7447", f"tcp/{_FIRST}", _FIRST),
+        ("tcp/[::1]:7447", "iface/lo", _FIRST),
+        ("tcp/[::]:7447", f"tcp/{_FIRST}", _FIRST),
+        ("tcp/0.0.0.0:7447#iface=eth0", "iface/lo", _FIRST),
+        ("tcp/0.0.0.0:7447", "tcp/192.0.2.1", "192.0.2.1"),
+        ("tcp/0.0.0.0:7447", "tcp/localhost", "::1"),
+        ("tcp/localhost:7447", f"tcp/{_FIRST}", _FIRST),
+        ("udp/0.0.0.0:7447", f"tcp/{_FIRST}", _FIRST),
+        (f"tcp/{_FIRST}:7447", "tcp/0.0.0.0", "0.0.0.0"),
+    ],
+)
 def test_doctor_checks_a_new_address_on_the_hosts_port(
-    mocker: MockerFixture, ports: Ports, added: str
+    mocker: MockerFixture, ports: Ports, first: str, added: str, target: str
 ) -> None:
     config, bind, lookup = ports
-    first = "tcp/[::1]:7447"
     config.listen = f"{first},{added}"
     mocker.patch.object(machine, "local_host", return_value=mocker.Mock(listen=(first,)))
+    loopback_v6 = (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("::1", 0, 0, 0))
+    resolve = mocker.patch("socket.getaddrinfo", return_value=[_LOOPBACK_V4, loopback_v6])
 
-    assert doctor._port() == f"port 7447 is in use on {_FIRST}"
-    bind.assert_called_once_with((_FIRST, 7447))
+    assert doctor._port() == f"port 7447 is in use on {target}"
+    bind.assert_called_once_with((target, 7447))
+    if added == "tcp/localhost":
+        resolve.assert_called_once()
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("added", "problem"),
+    [("tcp/lab.invalid", "unknown host"), (f"other/{_FIRST}", "unsupported protocol 'other'")],
+)
+def test_doctor_reports_an_uncheckable_listener_on_the_hosts_port(
+    mocker: MockerFixture, ports: Ports, added: str, problem: str
+) -> None:
+    config, bind, lookup = ports
+    first = "tcp/0.0.0.0:7447"
+    config.listen = f"{first},{added}"
+    mocker.patch.object(machine, "local_host", return_value=mocker.Mock(listen=(first,)))
+    mocker.patch("socket.getaddrinfo", side_effect=socket.gaierror("unknown host"))
+
+    assert doctor._port() == f"{config.listen_endpoints[1]}: {problem}"
+    bind.assert_not_called()
+    lookup.assert_not_called()
+
+
+def test_doctor_still_probes_literals_when_interface_lookup_fails(
+    mocker: MockerFixture, ports: Ports, interfaces: Mock
+) -> None:
+    config, bind, lookup = ports
+    config.listen = f"iface/eth0,tcp/{_SECOND},tcp/{_FIRST}"
+    local = mocker.Mock(listen=("tcp/0.0.0.0:7447",))
+    mocker.patch.object(machine, "local_host", return_value=local)
+    interfaces.side_effect = OSError("no interfaces")
+    lost = OSError(errno.EADDRNOTAVAIL, "address gone")
+    bind.side_effect = lost
+
+    assert doctor._port() == (
+        f"{config.listen_endpoints[0]}: no interfaces, "
+        f"address {_SECOND} unavailable for port 7447: {lost}"
+    )
+    interfaces.assert_called_once_with()
+    bind.assert_called_once_with((_SECOND, 7447))
     lookup.assert_not_called()
 
 
