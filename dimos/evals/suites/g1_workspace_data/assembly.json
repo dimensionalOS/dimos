@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "video_sha256": "5366e03a0e9c14600bf6c0bb5ea921b715c3abfa396e181b63b42f2dc7bd9c10",
+  "survey_sha256": "ede6bbf0e2e474b2055fb4e170f293f0a7508fce30ce9052b360eddb522d2ac5",
+  "roles": {
+    "item": "parts_tray",
+    "item_name": "Parts tray",
+    "source": "assembly",
+    "source_name": "Assembly bench",
+    "destination": "dispatch"
+  },
+  "table_m": [
+    1.4289757396329588,
+    0.7395459336188192,
+    0.7348860895068048
+  ],
+  "rim_envelope_m": [
+    0.2998488218145207,
+    0.19971798283231296,
+    0.15135935094023234
+  ],
+  "pickup_m": [
+    0.43046479698140494,
+    0.03412843817514606
+  ],
+  "yaw_rad": 0.027380938482355642,
+  "clear_interval_m": [
+    -0.1,
+    0.09
+  ],
+  "clear_depth_m": [
+    -0.045,
+    0.045
+  ],
+  "delivery": {
+    "name": "Dispatch desk",
+    "x_m": [
+      -1.4166486858995642,
+      -0.188917878537876
+    ],
+    "y_m": [
+      2.1875898211406417,
+      2.8065133095995494
+    ],
+    "height_m": 0.878242359818817,
+    "landing_xy_m": [
+      -0.7719195314121684,
+      2.3906031628874413
+    ],
+    "rear_edge": "observed",
+    "review": "All four corners of the level worktop and the free landing were marked explicitly."
+  },
+  "review": "Synthetic office walkthrough, one rimmed tray at the assembly bench. The simulated aisle is clear.",
+  "scale_sensitivity": 0.001192452790121011,
+  "landmark_sensitivity_m": 0.0015887750322067745,
+  "fit_error_m": 0.0013597254811938252
+}

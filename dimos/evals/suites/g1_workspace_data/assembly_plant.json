@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "video_sha256": "5366e03a0e9c14600bf6c0bb5ea921b715c3abfa396e181b63b42f2dc7bd9c10",
+  "survey_sha256": "7f47d4910ce32cbf91a42ce6f118c2895733c01262808fd7f3d0531d8460a143",
+  "roles": {
+    "item": "parts_tray",
+    "item_name": "Parts tray",
+    "source": "assembly",
+    "source_name": "Assembly bench",
+    "destination": "dispatch"
+  },
+  "table_m": [
+    1.43,
+    0.74,
+    0.735
+  ],
+  "rim_envelope_m": [
+    0.3,
+    0.2,
+    0.15
+  ],
+  "pickup_m": [
+    0.431,
+    0.034
+  ],
+  "yaw_rad": 0.028,
+  "clear_interval_m": [
+    -0.15,
+    0.06
+  ],
+  "clear_depth_m": [
+    -0.05,
+    0.05
+  ],
+  "delivery": {
+    "name": "Dispatch desk",
+    "x_m": [
+      -1.42,
+      -0.19
+    ],
+    "y_m": [
+      2.19,
+      2.81
+    ],
+    "height_m": 0.88,
+    "landing_xy_m": [
+      -0.774,
+      2.394
+    ],
+    "rear_edge": "observed",
+    "review": "Synthetic dispatch desk with a clear 62 cm tabletop."
+  },
+  "review": "Authored validation plant only, synthetic office aisle, never given to the reconstruction.",
+  "scale_sensitivity": 0,
+  "landmark_sensitivity_m": 0,
+  "fit_error_m": 0
+}

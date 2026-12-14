@@ -39,6 +39,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
+from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -88,6 +89,50 @@ def finger_targets(commands: Mapping[str, Sequence[JointState]]) -> dict[str, fl
             raise ValueError(f"Malformed gripper command for {name}")
         targets[f"{name}/position"] = float(msg.position[0])
     return targets
+
+
+def proprioception(state: State, stamp: float, pelvis_frame: str) -> tuple[JointState, Imu]:
+    """Encoder and IMU channels only. Neither carries world translation or velocity."""
+    joints = JointState(
+        ts=stamp, name=G1_JOINT_NAMES, position=state.q.tolist(), velocity=state.dq.tolist()
+    )
+    imu = Imu(
+        ts=stamp,
+        frame_id=pelvis_frame,
+        orientation=Quaternion(*state.quat[[1, 2, 3, 0]]),
+        angular_velocity=Vector3(*state.gyro),
+    )
+    return joints, imu
+
+
+class BodyFeedback:
+    """Drive the production Sim2 body sensor path on the evaluator's acquisition clock.
+
+    Only the IMU and encoder ports are bound. Odometry and support observations
+    are deliberately absent from the controller-side interface.
+    """
+
+    def __init__(self, resources: ExitStack, body: G1BodySim, backend: MujocoBackend) -> None:
+        self._body = body
+        self._joints: list[JointState] = []
+        self._imu: list[Imu] = []
+        for port in ("joint_state", "imu", "observations"):
+            body.set_transport(port, LocalTransport())
+        resources.callback(body.joint_state.subscribe(self._joints.append))
+        resources.callback(body.imu.subscribe(self._imu.append))
+        body._world.on_frame(lambda _: body._publish_reading(body._imu_in_body))
+        body._world.subscribe(body.observations, backend.snapshot)
+
+    def read(self, observation: WorldState, stamp: float) -> tuple[JointState, Imu]:
+        self._joints.clear()
+        self._imu.clear()
+        self._body.observations.transport.publish(observation)
+        if len(self._joints) != 1 or len(self._imu) != 1:
+            raise ValueError("Incomplete or duplicated simulated low-state capture")
+        joints, imu = self._joints[0], self._imu[0]
+        if max(abs(joints.ts - stamp), abs(imu.ts - stamp)) > 1e-6:
+            raise ValueError("Low-state capture time disagrees with its acquisition")
+        return joints, imu
 
 
 class SteppedG1:
@@ -145,30 +190,31 @@ class SteppedG1:
 
     def feedback(self, state: State, odom: Odometry) -> None:
         """Publish the same joint, IMU and odometry inputs as one body frame."""
-        self.stamp = stamp = odom.ts
-        self.coordinator.g1_joint_state.transport.publish(
-            JointState(
-                ts=stamp,
-                name=G1_JOINT_NAMES,
-                position=state.q.tolist(),
-                velocity=state.dq.tolist(),
-            )
-        )
-        self.coordinator.g1_imu.transport.publish(
-            Imu(
-                ts=stamp,
-                frame_id=odom.child_frame_id,
-                orientation=Quaternion(*state.quat[[1, 2, 3, 0]]),
-                angular_velocity=Vector3(*state.gyro),
-            )
-        )
-        self.coordinator.g1_odom.transport.publish(odom)
+        self.stamp = odom.ts
+        self.publish_sensors(*proprioception(state, odom.ts, odom.child_frame_id), odom)
 
-    def hands(self, observation: WorldState) -> None:
+    def publish_sensors(self, joints: JointState, imu: Imu, odom: Odometry | None) -> None:
+        self.coordinator.g1_joint_state.transport.publish(joints)
+        self.coordinator.g1_imu.transport.publish(imu)
+        if odom is not None:
+            self.coordinator.g1_odom.transport.publish(odom)
+
+    def hands(self, observation: WorldState, *, measured: bool = False) -> dict[str, JointState]:
+        motors: dict[str, JointState] = {}
         for hand in self._hands:
             hand.observations.transport.publish(observation)
-            hand.joint_state.publish(_hand_state(hand, self.stamp))
+            if measured:
+                sample = hand.feedback(float("-inf"))
+                if sample is None:
+                    raise ValueError(f"No {hand.config.side} Dex1 feedback")
+                _, motor, fingers = sample
+                motors[hand.config.side] = motor
+                hand.motor_state.publish(motor)
+                hand.joint_state.publish(fingers)
+            else:
+                hand.joint_state.publish(_hand_state(hand, self.stamp))
             self._hand_commands[hand.config.side].clear()
+        return motors
 
     def tick(self) -> MotorCommandArray | None:
         self._commands.clear()

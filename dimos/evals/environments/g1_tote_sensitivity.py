@@ -22,11 +22,11 @@ they must not be pooled into its held-out score or used to retune that artifact.
 from collections.abc import Sequence
 import json
 
-import mujoco
-import numpy as np
 from pydantic import Field
 
 from dimos.evals.environments.g1_tote import OBJECT_BODY, ToteConfig, ToteEnvironment, ToteRun
+from dimos.evals.environments.lib.g1_plant import DEX1_PADS
+from dimos.evals.environments.lib.load_dynamics import LoadDynamics, apply_load
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
 
 
@@ -41,31 +41,11 @@ class ToteSensitivityEnvironment(ToteEnvironment):
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> ToteRun:
         env = super().start(modules, requires_mcp=requires_mcp)
         model, data = env.plant.backend.model, env.plant.backend.data
-        body = model.body(OBJECT_BODY).id
-        original_mass = float(model.body_mass[body])
-        model.body_mass[body] *= self.config.mass_factor
-        model.body_inertia[body] *= self.config.mass_factor
-        fingers = {
-            model.body(f"main/{side}_hand/finger_{finger}").id
-            for side in ("left", "right")
-            for finger in (1, 2)
-        }
-        geoms = np.flatnonzero(
-            np.isin(model.geom_bodyid, [body, *fingers])
-            & ((model.geom_contype != 0) | (model.geom_conaffinity != 0))
+        material = LoadDynamics(
+            mass_kg=float(model.body_mass[model.body(OBJECT_BODY).id]) * self.config.mass_factor,
+            sliding_coefficient=self.config.grip_friction,
         )
-        if model.npair or np.any(model.geom_priority[geoms] != 0):
-            raise ValueError(
-                "Sensitivity assumes default-priority geom contacts, without explicit pairs"
-            )
-        original_friction = model.geom_friction[geoms, 0].copy()
-        # MuJoCo uses the larger sliding coefficient at equal priority. Lower
-        # both contacting surfaces; changing only the tote would do nothing
-        # while the finger's coefficient remains 1.0.
-        model.geom_friction[geoms, 0] = np.minimum(
-            model.geom_friction[geoms, 0], self.config.grip_friction
-        )
-        mujoco.mj_setConst(model, data)  # type: ignore[attr-defined]
+        applied = apply_load(model, data, OBJECT_BODY, DEX1_PADS, material, cap_friction=True)
         manifest_path = env.artifacts["manifest"]
         manifest = json.loads(manifest_path.read_text())
         snapshot = env.artifacts["model"]
@@ -77,14 +57,7 @@ class ToteSensitivityEnvironment(ToteEnvironment):
         )
         manifest["sensitivity"] = {
             "scope": "post-selection assumed-property challenge; not heldout acceptance or real calibration",
-            "mass_before_kg": original_mass,
-            "mass_after_kg": float(model.body_mass[body]),
-            "inertia_scale": self.config.mass_factor,
-            "grip_sliding_friction": self.config.grip_friction,
-            "geoms": [model.geom(int(g)).name for g in geoms],
-            "sliding_friction_before": original_friction.tolist(),
-            "sliding_friction_after": model.geom_friction[geoms, 0].tolist(),
-            "torsional_and_rolling_friction": "unchanged",
+            **applied,
             "candidate": "frozen tilted-transfer; no tuning in this probe",
         }
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")

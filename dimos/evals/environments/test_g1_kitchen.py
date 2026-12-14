@@ -32,6 +32,7 @@ from dimos.evals.environments.g1_kitchen import (
     KitchenConfig,
     KitchenEnvironment,
     KitchenSample,
+    _carry_contacts,
     _delivery_checks,
     _repick_checks,
     kitchen_metrics,
@@ -126,6 +127,21 @@ def repick() -> list[KitchenSample]:
             )
         )
     return rows
+
+
+def test_pad_force_diagnostic_spans_two_controller_frames(repick: list[KitchenSample]) -> None:
+    carry = repick[2]
+    samples = [
+        replace(carry, carry_pad_min_n=(8.0,) * 8 + (0.0, 0.6)),
+        replace(carry, time=carry.time + 1 / HZ, carry_pad_min_n=(0.5,) + (8.0,) * 9),
+    ]
+    report = _carry_contacts(samples)
+    assert report["solver_samples"] == 20
+    assert report["below_one_n"] == 3
+    assert report["longest_below_one_s"] == 0.006
+    assert report["first_below_one_s"] == 0.016
+    with pytest.raises(ValueError, match="pad force"):
+        _carry_contacts([samples[0], carry])
 
 
 def test_repick_needs_two_distinct_lifts(repick: list[KitchenSample]) -> None:

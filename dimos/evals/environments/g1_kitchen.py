@@ -24,26 +24,31 @@ import tempfile
 from typing import Any, Final, Literal
 
 import numpy as np
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import STATE_DIR
 from dimos.control.sonic.models import MODEL_FILES as SONIC_MODELS
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.environments.base import Environment, EnvironmentConfig
-from dimos.evals.environments.lib.g1_plant import G1Plant, apartment_plant
+from dimos.evals.environments.lib.g1_plant import DEX1_PADS, FeedbackNoise, G1Plant, apartment_plant
 from dimos.evals.environments.lib.gait import (
     GaitSample,
     measure_gait,
     measure_landings,
     measure_path,
 )
+from dimos.evals.environments.lib.load_dynamics import LoadDynamics, apply_load
 from dimos.evals.environments.lib.model_snapshot import save_model_snapshot
+from dimos.evals.environments.lib.scene_rgbd import CameraInstallation, SceneRGBD
 from dimos.evals.types import Outcome, RunningEnvironment, recording
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.robot.unitree.g1.kitchen_workspace import COUNTER, TABLE
 from dimos.robot.unitree.g1.manipulation import ObjectObservation
 from dimos.robot.unitree.g1.tin_program import DIAMETER, HEIGHT, TINS
+from dimos.robot.unitree.g1.workspace import WorkspaceCalibration, WorkspaceReading
+from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
+from dimos.simulation.scenes.kitchen_living.table import TableFixture
 from dimos.spec.actions import Action, ActionResult, Possession
 
 POLICY: Final = "holosoma_global_mocap"
@@ -67,13 +72,129 @@ class KitchenSample:
     possession: Possession | None
     foot_pitch_deg: tuple[float, float]  # left, right, in the same order as feet
     fixture_force_n: float | None = None
+    # Minimum over four independently summed pad forces on each physics step.
+    # This additional diagnostic is never published as controller feedback.
+    carry_pad_min_n: tuple[float, ...] = ()
+
+
+class SetupError(BaseModel):
+    """Error in the operator's prior and a separate perturbation of the physical load."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    source_height_m: float = Field(ge=-0.05, le=0.05)
+    destination_height_m: float = Field(ge=-0.05, le=0.05)
+    destination_xy_m: tuple[float, float] = (0, 0)
+    load_xy_m: tuple[float, float] = (0, 0)
+    load_yaw_rad: float = Field(default=0, ge=-0.2, le=0.2)
+
+    def survey(self, layout: TableFixture) -> TableFixture:
+        goal = layout.delivery
+        if (
+            not goal
+            or max(np.linalg.norm(self.destination_xy_m), np.linalg.norm(self.load_xy_m)) > 0.05
+        ):
+            raise ValueError("Check worktop binding and setup offsets in metres")
+        dx, dy = self.destination_xy_m
+        prior = layout.at_heights(
+            layout.table_m[2] + self.source_height_m,
+            goal.height_m + self.destination_height_m,
+        )
+        return TableFixture.model_validate(
+            {
+                **prior.model_dump(),
+                "delivery": {
+                    **goal.model_dump(),
+                    "height_m": goal.height_m + self.destination_height_m,
+                    "x_m": tuple(x + dx for x in goal.x_m),
+                    "y_m": tuple(y + dy for y in goal.y_m),
+                    "landing_xy_m": (goal.landing_xy_m[0] + dx, goal.landing_xy_m[1] + dy),
+                },
+            }
+        )
 
 
 class KitchenConfig(EnvironmentConfig):
-    scenario: Literal["reverse", "pivot", "weave", "return", "sidestep", "clear_table", "repick"]
+    scenario: Literal[
+        "reverse", "pivot", "weave", "return", "sidestep", "clear_table", "repick", "delivery"
+    ]
+    layout: TableFixture | None = None
+    # When provided, compose and grade a different physical world. The
+    # estimator and routine always bind to the review in layout.
+    plant_layout: TableFixture | None = None
+    optics: OpticalNoise | None = None
+    camera_installation: CameraInstallation | None = None
+    camera_hz: int = Field(default=HZ, ge=1, le=HZ)
+    camera_delay_ticks: int = Field(default=0, ge=0, le=HZ)
+    feedback_noise: FeedbackNoise | None = None
+    setup_error: SetupError | None = None
+    record_actuators: bool = False
+    dynamics: LoadDynamics | None = None
+    calibration: WorkspaceCalibration | None = None
     delay_steps: int = Field(default=0, ge=0, lt=SOLVES)
+    hand_delay_steps: int | None = Field(default=None, ge=0, lt=SOLVES)
     output_root: Path = STATE_DIR / "evals" / "kitchen-artifacts"
     agent_artifacts: tuple[str, ...] = ("recording", "manifest", "model", "metrics")
+
+    @model_validator(mode="after")
+    def check_workspace(self) -> "KitchenConfig":
+        if self.plant_layout and (
+            not self.optics
+            or not self.layout
+            or not self.plant_layout.delivery
+            or self.plant_layout.obstacles
+        ):
+            raise ValueError("An independent plant needs a reviewed isolated two-surface trial")
+        if self.optics is None and (
+            self.camera_installation or self.camera_hz != HZ or self.camera_delay_ticks
+        ):
+            raise ValueError("Camera timing requires measured observations")
+        if self.setup_error and (not self.optics or not self.survey):
+            raise ValueError("Setup errors require an observed workspace")
+        if self.optics and self.layout and self.layout.obstacles:
+            raise ValueError("The sensor-driven crossing needs an isolated load")
+        if self.feedback_noise and not self.optics:
+            raise ValueError("Degraded body sensors require a measured delivery trial")
+        if self.scenario == "delivery" and self.optics is None:
+            raise ValueError("Delivery requires measured sensor feedback")
+        if self.calibration and (
+            self.optics is None
+            or self.layout is None
+            or self.layout.survey_sha256 != self.calibration.survey_sha256
+        ):
+            raise ValueError("The controller needs a matching calibrated survey")
+        if self.optics is not None or self.layout is not None or self.dynamics is not None:
+            if (
+                self.scenario not in ("delivery", "repick")
+                or not self.layout
+                or not self.layout.delivery
+            ):
+                raise ValueError("Surveyed transfer requires two reviewed surfaces")
+        return self
+
+    def exposure(self, tick: int) -> bool:
+        """Sample on the first control tick at or after each camera deadline."""
+        return tick * self.camera_hz // HZ > (tick - 1) * self.camera_hz // HZ
+
+    @property
+    def scene(self) -> TableFixture | None:
+        """Used only by the simulator and the independent physical grader."""
+        return self.plant_layout or self.layout
+
+    @property
+    def survey(self) -> TableFixture | None:
+        """Only this reviewed prior is visible to the estimator."""
+        if self.layout and self.setup_error:
+            return self.setup_error.survey(self.layout)
+        return self.layout
+
+    @property
+    def tote_id(self) -> str:
+        return self.layout.roles.item if self.layout and self.layout.roles else "tote_sand"
+
+    @property
+    def hand_delay(self) -> int:
+        # Older comparison suites applied a shared artificial delay.
+        return self.delay_steps if self.hand_delay_steps is None else self.hand_delay_steps
 
     @property
     def ticks(self) -> int:
@@ -87,12 +208,13 @@ class KitchenConfig(EnvironmentConfig):
                 "sidestep": 9,
                 "clear_table": 245,
                 "repick": 110,
+                "delivery": 70,
             }[self.scenario]
         )
 
     def stick_sample(self, tick: int) -> tuple[float, float, float] | None:
         """Hold the last Twist between Desktop's 66 ms samples. Send releases immediately."""
-        if self.scenario in ("clear_table", "repick"):
+        if self.scenario in ("clear_table", "repick", "delivery"):
             raise ValueError("The autonomous crossing owns its velocity")
         if tick > self.ticks:
             return None
@@ -126,6 +248,7 @@ class KitchenRun(RunningEnvironment):
     plant: G1Plant
     store: SqliteStore
     settings: KitchenConfig
+    camera: SceneRGBD | None = None
 
 
 class KitchenEnvironment(Environment):
@@ -142,12 +265,25 @@ class KitchenEnvironment(Environment):
             raise ValueError("Kitchen evaluations do not expose live modules or MCP")
         self.config.output_root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="g1-", dir=self.config.output_root))
+        layout = None
+        if self.config.scene:
+            layout = directory / "layout.json"
+            layout.write_text(self.config.scene.model_dump_json(indent=2) + "\n")
+        rig = self.config.calibration
+        # Reconstruct a measured installation. In synthetic experiments the
+        # physical mount is independent of the fit used by the localizer.
+        measured = rig if rig is not None and rig.source == "measured" else None
         plant = apartment_plant(
             self._resources,
             policy=POLICY,
             tote_scale=(0.75, 2 / 3, 0.75),
             locomotion=self.locomotion,
-            main_spawn="tote_approach" if self.config.scenario == "repick" else "tin_approach",
+            table_fixture=layout,
+            workspace=self.config.optics is not None,
+            mounts=measured,
+            main_spawn="tote_approach"
+            if self.config.scenario in ("repick", "delivery")
+            else "tin_approach",
         )
         if abs(plant.backend.model.opt.timestep * HZ * SOLVES - 1) > 1e-8:
             raise ValueError("Kitchen evaluation requires 10 physics steps per 50 Hz tick")
@@ -157,15 +293,45 @@ class KitchenEnvironment(Environment):
             "manifest": directory / "manifest.json",
             "metrics": directory / "metrics.json",
         }
+        applied = None
+        if layout is not None:
+            artifacts["layout"] = layout
+            if self.config.survey is not None:
+                artifacts["survey"] = directory / "survey.json"
+                artifacts["survey"].write_text(self.config.survey.model_dump_json(indent=2) + "\n")
+        if self.config.dynamics is not None:
+            applied = apply_load(
+                plant.backend.model,
+                plant.backend.data,
+                "/apartment/tote_sand",
+                DEX1_PADS,
+                self.config.dynamics,
+            )
         model_hash = save_model_snapshot(
             plant.backend.model, artifacts["model"], self.config.output_root / "models"
         )
+        camera = None
+        if self.config.optics is not None:
+            view = self.config.camera_installation
+            if view is None and measured is not None:
+                if measured.intrinsics is None:
+                    raise ValueError("Measured replay requires calibrated camera intrinsics")
+                view = CameraInstallation(intrinsics=measured.intrinsics, mount=measured.camera)
+            view = view or CameraInstallation()
+            camera = SceneRGBD(
+                self._resources,
+                plant.backend.model,
+                self.config.optics,
+                view.intrinsics,
+                view.mount,
+            )
         manifest = {
             "schema_version": 1,
             "composition": "unitree-g1-sonic-wbc",
             "policy": POLICY,
             "scene_sha256": plant.scene_sha256,
             "plant_sha256": model_hash,
+            "load_applied": applied,
             "recording_stream": "poses",
             "reference_mode": "global_mocap",
             "manual_locomotion": self.locomotion,
@@ -173,11 +339,16 @@ class KitchenEnvironment(Environment):
             if self.locomotion == "sonic"
             else None,
             "follow_pelvis": True,
-            "scope": "Isolated MuJoCo, truth pose and contacts. Excludes renderers, workers, UI and hardware.",
+            "scope": (
+                "Isolated MuJoCo, USD markers in scene RGB-D, IMU, encoders and motor effort. Independent contact grading. Excludes workers, UI and hardware."
+                if self.config.optics is not None
+                else "Isolated MuJoCo, truth pose and contacts. Excludes renderers, workers, UI and hardware."
+            ),
             "config": self.config.model_dump(mode="json"),
             "control_hz": HZ,
             "physics_hz": HZ * SOLVES,
             "delay_ms": self.config.delay_steps * 1000 / (HZ * SOLVES),
+            "hand_delay_ms": self.config.hand_delay * 1000 / (HZ * SOLVES),
             "versions": {
                 name: importlib.metadata.version(name)
                 for name in ("dimos", "mujoco", "holosoma-inference", "numpy", "scipy")
@@ -193,6 +364,7 @@ class KitchenEnvironment(Environment):
             plant=plant,
             store=store,
             settings=self.config,
+            camera=camera,
         )
 
 
@@ -204,7 +376,7 @@ def _on_counter(obs: ObjectObservation, stamp: float) -> bool:
         abs(stamp - obs.time) < 1 / HZ
         and COUNTER.contains(obs.object_position, margin=DIAMETER / 2)
         and abs(obs.object_position[2] - COUNTER.height - HEIGHT / 2) < 0.006
-        and 1 <= obs.support_force <= 6
+        and 1 <= obs.measured_support <= 6
         and obs.robot_force <= 0.2
         and upright >= np.cos(np.deg2rad(5))
     )
@@ -258,16 +430,22 @@ def _routine_runs(
     return runs
 
 
-def _repick_checks(samples: Sequence[KitchenSample]) -> list[str]:
-    """Require two independent acquisitions, separated by an unloaded counter visit."""
-    pick = Action(verb="pick", target="tote_sand")
+def _repick_checks(
+    samples: Sequence[KitchenSample], layout: TableFixture | None = None, *, repick: bool = True
+) -> list[str]:
+    """Grade physical delivery and, if requested, a separate second pickup."""
+    roles = layout.roles if layout else None
+    pick = Action(verb="pick", target=roles.item if roles else "tote_sand")
     steps = [
         pick,
-        *(Action(verb=v, target="counter") for v in ("carry", "place", "approach")),
+        *(
+            Action(verb=v, target=roles.destination if roles else "counter")
+            for v in ("carry", "place", "approach")
+        ),
         pick,
     ]
     try:
-        first, carry, place, withdraw, second = _routine_runs(samples, steps)
+        first, carry, place, *later = _routine_runs(samples, steps if repick else steps[:3])
     except ValueError as exc:
         return [str(exc)]
     for row in samples:
@@ -279,17 +457,35 @@ def _repick_checks(samples: Sequence[KitchenSample]) -> list[str]:
         if row.fixture_force_n > 0.5:
             return [f"Robot contact with a fixture at {row.time:.2f} s"]
     initial = first[0].objects[pick.target]
-    if not TABLE.contains(initial.object_position) or initial.support_force < 6:
+    source = layout.surface if layout else TABLE
+    destination = layout.delivery.surface if layout and layout.delivery else COUNTER
+    if not source.contains(initial.object_position) or initial.measured_support < 6:
         return ["Tote did not start on the table"]
     for row in carry:
         obs = row.objects[pick.target]
-        if min(obs.finger_forces) < 1 or obs.support_force > 0.5:
+        if min(obs.finger_forces) < 1 or obs.measured_support > 0.5:
             return ["Tote lost bilateral contact during transport"]
     released = place[-1].possession
     if not released or released.state != "released" or released.pickup != first[-1].receipt:
         return ["Missing release of the original pickup"]
     resting = np.asarray(place[-1].objects[pick.target].object_position)
-    for row in (place[-1], *withdraw, second[0]):
+    if repick:
+        withdraw, second = later
+        at_rest = [place[-1], *withdraw, second[0]]
+    else:
+        if len(place) < RELEASE or not all(
+            r.receipt and r.receipt.state == "succeeded" for r in place[-RELEASE:]
+        ):
+            return ["Missing sustained release"]
+        second = []
+        at_rest = place[-RELEASE:]
+    if (
+        layout
+        and layout.delivery
+        and np.linalg.norm(resting[:2] - layout.delivery.landing_xy_m) > 0.03
+    ):
+        return ["Tote missed the surveyed landing by more than 3 cm"]
+    for row in at_rest:
         obs = row.objects[pick.target]
         if not (
             obs.object_orientation is not None
@@ -297,15 +493,16 @@ def _repick_checks(samples: Sequence[KitchenSample]) -> list[str]:
             and Rotation.from_quat(obs.object_orientation, scalar_first=True).as_matrix()[2, 2]
             >= np.cos(np.deg2rad(5))
             and np.linalg.norm(np.asarray(obs.object_position) - resting) < 0.01
-            and COUNTER.contains(obs.object_position, margin=0.15)
-            and abs(obs.object_position[2] - COUNTER.height) <= 0.015
-            and obs.support_force >= 6
+            and destination.contains(obs.object_position, margin=0.15)
+            and abs(obs.object_position[2] - destination.height) <= 0.015
+            and obs.measured_support >= 6
             and obs.robot_force is not None
             and obs.robot_force <= 0.5
         ):
             return ["Tote was not supported and free on the counter"]
-    if len(second) < RELEASE or not all(
-        r.receipt and r.receipt.state == "succeeded" for r in second[-RELEASE:]
+    if repick and (
+        len(second) < RELEASE
+        or not all(r.receipt and r.receipt.state == "succeeded" for r in second[-RELEASE:])
     ):
         return ["Missing sustained second lift"]
     for row in (first[-1], *second[-RELEASE:]):
@@ -317,7 +514,7 @@ def _repick_checks(samples: Sequence[KitchenSample]) -> list[str]:
             and hold.state == "held"
             and hold.gripper == "both"
             and min(obs.finger_forces) >= 1
-            and obs.support_force <= 0.5
+            and obs.measured_support <= 0.5
             and obs.clearance >= 0.05
         ):
             return ["Missing measured bilateral lift"]
@@ -341,7 +538,7 @@ def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
             start is None
             or not TABLE.contains(start.object_position)
             or abs(start.time - samples[0].time) >= 1 / HZ
-            or start.support_force < 1
+            or start.measured_support < 1
         ):
             return [f"{name} did not start on the table"]
 
@@ -365,7 +562,7 @@ def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
                     or hand.state != "held"
                     or hand.gripper not in ("left", "right")
                     or obs.finger_forces[int(hand.gripper == "right")] < 3
-                    or obs.support_force > 0.5
+                    or obs.measured_support > 0.5
                 ):
                     return [f"Unverified grip on {tin} at {sample.time:.2f} s"]
             if not COUNTER.contains(rows[-1].objects[tin].object_position):
@@ -453,10 +650,106 @@ def _crossings(motion: Sequence[KitchenSample]) -> list[dict[str, Any]]:
     return crossings
 
 
-def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> dict[str, Any]:
+def _carry_contacts(samples: Sequence[KitchenSample]) -> dict[str, Any]:
+    """Report brief unloading even when it falls entirely between policy frames."""
+    carry = [s for s in samples if s.receipt and s.receipt.action.verb == "carry"]
+    values = np.array([n for s in carry for n in s.carry_pad_min_n])
+    if not len(values):
+        return {"solver_samples": 0}
+    if any(len(s.carry_pad_min_n) != SOLVES for s in carry) or not np.isfinite(values).all():
+        raise ValueError("Missing or invalid pad force samples during the carry")
+    weak = values < 1.0
+    edges = np.flatnonzero(np.diff(np.r_[False, weak, False])).reshape(-1, 2)
+    rate = SOLVES * HZ
+    return {
+        "solver_samples": len(values),
+        "minimum_n": float(values.min()),
+        "p01_n": float(np.percentile(values, 1)),
+        "below_one_n": int(weak.sum()),
+        "longest_below_one_s": max((int(b - a) for a, b in edges), default=0) / rate,
+        "first_below_one_s": (
+            float(carry[0].time - samples[0].time + edges[0, 0] / rate) if len(edges) else None
+        ),
+    }
+
+
+def workspace_metrics(
+    config: KitchenConfig,
+    samples: Sequence[KitchenSample],
+    readings: Sequence[WorkspaceReading],
+) -> dict[str, Any]:
+    """Compare the exact estimates sent to the policy to simultaneous plant samples."""
+    pelvis, load, attitude, force = [], [], [], []
+    issues: list[str] = []
+    survey, scene = config.survey, config.scene
+    binding: TableFixture | None = None
+    heights: tuple[float, float] | None = None
+    exposures = [row for tick, row in enumerate(samples) if config.exposure(tick)]
+    for row, reading in zip(exposures, readings, strict=False):
+        root, item = reading.odometry, reading.load
+        if item and binding is None:
+            observed = item.layout
+            if not (survey and scene and scene.delivery and observed.delivery):
+                issues.append("Missing measured worktops")
+                break
+            binding = survey.at_heights(observed.surface.height, observed.delivery.height_m)
+            heights = (
+                observed.surface.height - scene.surface.height,
+                observed.delivery.height_m - scene.delivery.height_m,
+            )
+            if max(map(abs, heights)) > 0.003:
+                issues.append("Worktop height estimate exceeds the support tolerance")
+        if (
+            abs(reading.ts - row.time) > 1e-6
+            or (root and abs(root.ts - reading.ts) > 1e-6)
+            or (item and (abs(item.ts - reading.ts) > 1e-6 or item.layout != binding))
+            or (item and root and item.frame_id != root.frame_id)
+        ):
+            issues.append("Workspace capture time, frame or survey mismatch")
+            break
+        if root:
+            pelvis.append(float(np.linalg.norm(np.asarray(tuple(root.position)) - row.pelvis)))
+        truth = row.objects.get(config.tote_id)
+        if item and truth and truth.object_orientation:
+            load.append(float(np.linalg.norm(np.subtract(item.position_m, truth.object_position))))
+            relative = Rotation.from_quat(item.orientation_xyzw).inv() * Rotation.from_quat(
+                truth.object_orientation, scalar_first=True
+            )
+            attitude.append(float(np.rad2deg(relative.magnitude())))
+            force.extend(np.abs(np.subtract(item.grip_n, truth.finger_forces)).tolist())
+    if len(readings) != len(exposures) or not pelvis or not load:
+        issues.append("Incomplete paired workspace recording")
+
+    def percentile(values: list[float]) -> float | None:
+        return float(np.percentile(values, 95)) if values else None
+
+    return {
+        "issues": issues,
+        "captures": len(readings),
+        "expected_captures": len(exposures),
+        "camera_hz": config.camera_hz,
+        "camera_delay_s": config.camera_delay_ticks / HZ,
+        "pelvis_pairs": len(pelvis),
+        "object_pairs": len(load),
+        "support_errors_m": heights,
+        "pelvis_p95_m": percentile(pelvis),
+        "load_p95_m": percentile(load),
+        "attitude_p95_deg": percentile(attitude),
+        "jaw_abs_error_p95_n": percentile(force),
+    }
+
+
+def kitchen_metrics(
+    config: KitchenConfig,
+    samples: Sequence[KitchenSample],
+    readings: Sequence[WorkspaceReading] = (),
+) -> dict[str, Any]:
     """Report movement after settlement. Grade physical progress before smoothness."""
     checks: list[str] = []
     metrics: dict[str, Any] = {"ticks": len(samples), "issues": checks}
+    if config.optics:
+        metrics["perception"] = workspace_metrics(config, samples, readings)
+        checks.extend(metrics["perception"]["issues"])
     motion = samples[SETTLE:]
     if len(motion) < RELEASE or any(len(s.feet) != SOLVES for s in motion):
         checks.append("Incomplete observation window")
@@ -482,8 +775,18 @@ def kitchen_metrics(config: KitchenConfig, samples: Sequence[KitchenSample]) -> 
         or metrics["peak_foot_force_n"] > 850
     ):
         checks.append("Unstable support or hard impact")
-    if config.scenario == "repick":
-        checks.extend(_repick_checks(motion))
+    if config.scenario in ("repick", "delivery"):
+        metrics["carry_contacts"] = _carry_contacts(samples)
+        issues = _repick_checks(motion, config.scene, repick=config.scenario == "repick")
+        metrics["transfer_issues"] = issues
+        checks.extend(issues)
+        last = motion[-1].objects.get(config.tote_id)
+        if last and config.scene and config.scene.delivery:
+            metrics["landing_error_m"] = float(
+                np.linalg.norm(
+                    np.asarray(last.object_position[:2]) - config.scene.delivery.landing_xy_m
+                )
+            )
         metrics["peak_fixture_force_n"] = max(
             (s.fixture_force_n for s in motion if s.fixture_force_n is not None), default=None
         )
@@ -561,4 +864,9 @@ def grade_kitchen(outcome: Outcome) -> float:
     settings = KitchenConfig.model_validate(manifest["config"])
     with recording(outcome) as store:
         samples = [row.data for row in store.streams["kitchen"]]
-    return float(not kitchen_metrics(settings, samples)["issues"])
+        readings = (
+            [row.data for row in store.streams["workspace"]]
+            if settings.optics and "workspace" in store.streams
+            else []
+        )
+    return float(not kitchen_metrics(settings, samples, readings)["issues"])

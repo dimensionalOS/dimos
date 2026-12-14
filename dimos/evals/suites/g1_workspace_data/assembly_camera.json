@@ -1,0 +1,33 @@
+{
+  "intrinsics": {
+    "width": 1280,
+    "height": 720,
+    "fx": 865.0,
+    "fy": 859.0,
+    "cx": 643.0,
+    "cy": 358.0,
+    "distortion": [
+      -0.042,
+      0.035,
+      -0.0002,
+      0.0002,
+      0.0
+    ]
+  },
+  "mount": {
+    "frame_id": "workspace",
+    "optical_frame": "overhead/camera_color_optical_frame",
+    "origin_m": [
+      -0.4,
+      1.12,
+      3.55
+    ],
+    "rotation_xyzw": [
+      0.7071067811865476,
+      0.7071067811865476,
+      0.0,
+      0.0
+    ],
+    "depth_bias_m": 0.0
+  }
+}

@@ -1,0 +1,315 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Calibrate from real recording types. Verify the parameters used by the next run."""
+
+import hashlib
+from pathlib import Path
+from queue import Queue
+
+import numpy as np
+import pytest
+from reactivex.scheduler import ThreadPoolScheduler
+from scipy.spatial.transform import Rotation
+
+from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.policy_record import PolicyCommandRecord
+from dimos.evals.environments.g1_kitchen import (
+    HZ,
+    POLICY,
+    KitchenConfig,
+    KitchenSample,
+    workspace_metrics,
+)
+from dimos.evals.environments.lib.g1_transfer import (
+    BoardCapture,
+    TransferFit,
+    identify_transfer,
+    identify_workspace,
+)
+from dimos.evals.suites.g1_workspace import CAMERA, FIRST, MEASUREMENTS, SECOND
+from dimos.imitation.dataprep.schema import Episode
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
+from dimos.perception.fiducial.rgbd import MarkerSurvey
+from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import (
+    G1SonicRecorder,
+    unitree_g1_sonic_wbc,
+)
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.workspace import WorkspaceEstimate, WorkspaceFit, WorkspaceReading
+from dimos.simulation.scenes.kitchen_living._test_optics import OverheadCamera
+
+
+def test_unseen_plant_geometry_is_excluded_from_the_review_and_camera_binding() -> None:
+    config = KitchenConfig(
+        scenario="delivery",
+        layout=FIRST,
+        plant_layout=SECOND,
+        optics=CAMERA,
+        calibration=identify_workspace(MEASUREMENTS).rig,
+    )
+    assert config.survey == FIRST and config.scene == SECOND
+    assert config.survey.delivery != config.scene.delivery
+    assert config.tote_id == "tote_sand"
+    with pytest.raises(ValueError, match="matching calibrated survey"):
+        KitchenConfig.model_validate(
+            {**config.model_dump(), "layout": SECOND, "plant_layout": FIRST}
+        )
+
+
+def test_slow_camera_is_graded_only_against_matching_capture_times() -> None:
+    config = KitchenConfig(
+        scenario="delivery", layout=FIRST, optics=CAMERA, camera_hz=30, camera_delay_ticks=1
+    )
+    expected = [0, 2, 4, 5, 7, 9]
+    assert [i for i in range(10) if config.exposure(i)] == expected
+    assert sum(map(config.exposure, range(HZ))) == 30
+    samples, readings = [], []
+    for tick in range(10):
+        ts = 2.0 + tick / HZ
+        pelvis = (0.01 * tick, 0.0, 0.78)
+        estimate = WorkspaceEstimate(
+            ts=ts,
+            position_m=FIRST.destination(),
+            orientation_xyzw=(0, 0, 0, 1),
+            velocity_m_s=(0, 0, 0),
+            angular_speed_rad_s=0,
+            grip_n=(0, 0),
+            jaws_open=True,
+            clearance_m=0,
+            support="resting",
+            layout=FIRST,
+        )
+        samples.append(
+            KitchenSample(
+                time=ts,
+                pelvis=pelvis,
+                heading=0,
+                torso=(0, 0, 1),
+                feet=(),
+                objects={config.tote_id: estimate.measurement(ts).observation},
+                receipt=None,
+                possession=None,
+                foot_pitch_deg=(0, 0),
+            )
+        )
+        if tick in expected:
+            odom = Odometry(ts=ts, frame_id="workspace", pose=Pose(position=list(pelvis)))
+            readings.append(WorkspaceReading(ts, odom, estimate, ()))
+    measured = workspace_metrics(config, samples, readings)
+    assert not measured["issues"]
+    assert measured["pelvis_p95_m"] == 0
+    assert measured["pelvis_pairs"] == measured["expected_captures"] == 6
+    assert workspace_metrics(config, samples, readings[1:])["issues"]
+    assert workspace_metrics(config, samples, readings[:-1])["issues"]
+
+
+def _fit(
+    directory: Path, *, gap: bool = False, drift: bool = False, phase: int | None = None
+) -> TransferFit:
+    data = MEASUREMENTS.model_copy(
+        update={
+            "episode": Episode(id="sim", start_ts=1.0, end_ts=2.19),
+            "fit_s": (0.02, 0.54),
+            "validation_s": (0.59, 1.16),
+            "hand_delay_steps": 1,
+        }
+    )
+    names = list(G1_JOINT_NAMES)
+    n = len(names)
+    with SqliteStore(path=directory / "recording.db") as db:
+        commands = db.stream("motor_command", MotorCommandArray, codec="pickle")
+        metadata = db.stream("policy_command_record", PolicyCommandRecord, codec="pickle")
+        states = db.stream("joint_state", JointState, codec="pickle")
+        for t in range(60):
+            stamp = 1 + t / 50
+            # At q=1 and qdot=.5 the predicted torque is exactly t, including
+            # velocity demand and feedforward. A command repeats for ten sensor frames.
+            cmd = MotorCommandArray(
+                timestamp=stamp,
+                q=[1 + t / 4] * n,
+                dq=[0.0] * n,
+                kp=[4.0] * n,
+                kd=[2.0] * n,
+                tau=[1.0] * n,
+            )
+            commands.append(cmd, ts=stamp)
+            identity = PolicyCommandRecord(
+                ts=stamp,
+                session="sim",
+                sequence=t + 1 + int(gap and t >= 10),
+                epoch=0,
+                robot="g1",
+                task=POLICY,
+                policy_type="global_mocap",
+                command_port="motor_command",
+                command_type=f"{MotorCommandArray.__module__}.{MotorCommandArray.__qualname__}",
+                command_sha256=hashlib.sha256(cmd.lcm_encode()).hexdigest(),
+            )
+            metadata.append(identity, ts=stamp)
+        for k in range(595):
+            if phase is not None and k % 2 != phase:
+                continue
+            stamp = 1 + (k + 0.5) / 500
+            delay = 7 if drift and k >= 290 else 3
+            measured = max(0, (k - delay) // 10)
+            states.append(
+                JointState(
+                    ts=stamp,
+                    name=names,
+                    position=[1.0] * n,
+                    velocity=[0.5] * n,
+                    effort=[measured] * n,
+                ),
+                ts=stamp,
+            )
+        return identify_transfer(db, data)
+
+
+def test_timing_and_bench_results_become_replay_parameters(tmp_path: Path) -> None:
+    fit = _fit(tmp_path)
+    assert fit.issues() == []
+    assert fit.effort.validation_rmse_nm < 1e-6
+    rollout = fit.delivery(FIRST, CAMERA)
+    fit.export(tmp_path / "result", rollout)
+    frozen = KitchenConfig.model_validate_json((tmp_path / "result/delivery.json").read_bytes())
+    assert frozen == rollout
+    assert (frozen.delay_steps, frozen.hand_delay) == (3, 1)
+    assert frozen.dynamics and frozen.dynamics.mass_kg == pytest.approx(0.92, abs=0.003)
+    assert frozen.dynamics.sliding_coefficient == pytest.approx(0.9, abs=0.003)
+    assert frozen.calibration and frozen.calibration.camera.depth_bias_m == pytest.approx(
+        0.005, abs=0.0004
+    )
+    assert not WorkspaceFit.model_validate_json(
+        (tmp_path / "result/rig.json").read_bytes()
+    ).issues()
+    with pytest.raises(ValueError, match="matching calibrated survey"):
+        fit.delivery(SECOND, CAMERA)
+    with pytest.raises(ValueError, match="disagree"):
+        fit.export(tmp_path / "invalid", rollout.model_copy(update={"delay_steps": 0}))
+    assert not (tmp_path / "invalid").exists()
+
+
+@pytest.mark.parametrize("phase", [0, 1])
+def test_decimating_joint_feedback_aliases_two_delay_candidates(tmp_path: Path, phase: int) -> None:
+    fit = _fit(tmp_path, phase=phase)
+    assert min(fit.effort.fit_rows, fit.effort.validation_rows) >= 100
+    assert sorted(fit.effort.fit_rmse_nm)[:2] == pytest.approx((0, 0))
+    with pytest.raises(ValueError, match="alignment"):
+        fit.delivery(FIRST, CAMERA)
+
+
+@pytest.mark.parametrize("defect", ["gap", "drift"])
+def test_failed_validation_blocks_identified_plant(tmp_path: Path, defect: str) -> None:
+    fit = _fit(tmp_path, gap=defect == "gap", drift=defect == "drift")
+    assert fit.effort.effective_delay_s == pytest.approx(0.006)
+    with pytest.raises(ValueError, match="alignment"):
+        fit.delivery(FIRST, CAMERA)
+
+
+def test_independent_sensor_checks_precede_motor_recording() -> None:
+    rig = identify_workspace(MEASUREMENTS)
+    assert not rig.issues()
+    point = MEASUREMENTS.check_points[-1]
+    moved = point.model_copy(update={"world_m": tuple(x + 0.01 for x in point.world_m)})
+    rejected = identify_workspace(
+        MEASUREMENTS.model_copy(
+            update={
+                "check_points": (*MEASUREMENTS.check_points[:-1], moved),
+                "bench_check": MEASUREMENTS.bench_check.model_copy(update={"scale_kg": (1.0, 1.1)}),
+            }
+        )
+    )
+    assert rejected.rig == rig.rig
+    assert len(rejected.issues()) == 2
+    assert rejected.evidence_sha256 != rig.evidence_sha256
+
+
+def test_measured_intrinsics_and_board_from_dimos_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board = MarkerSurvey(
+        tag_size_m=0.135,
+        fit={
+            0: (-0.95, 0.12, 0.72),
+            1: (0.1, 0.19, 0.72),
+            2: (-0.92, 2.38, 0.9),
+            3: (-0.15, 2.57, 0.9),
+        },
+        check={5: (-0.41, -0.09, 0.72), 6: (-0.51, 2.62, 0.9)},
+    )
+    source = BoardCapture(
+        markers=board,
+        rig=MEASUREMENTS.rig,
+        bench=MEASUREMENTS.bench,
+        bench_check=MEASUREMENTS.bench_check,
+    )
+    camera = OverheadCamera(CAMERA, board.tag_size_m)
+    tags = {k: (np.asarray(p), Rotation.identity()) for k, p in (board.fit | board.check).items()}
+    db_path = tmp_path / "board.db"
+    with SqliteStore(path=tmp_path / "empty.db") as db:
+        with pytest.raises(ValueError, match="lossless"):
+            source.measure(db)
+    # Use the hardware recorder's actual codecs and port selection. Its input
+    # callbacks are asynchronous. A live subscription acknowledges each write
+    # so the test cannot overflow a coalescing queue by publishing in a burst.
+    bp = unitree_g1_sonic_wbc.solidify(
+        choices={"backend": "real", "policy": POLICY, "commissioning": "shadow"}
+    )
+    atom = next(a for a in bp.active_blueprints if a.module is G1SonicRecorder)
+    options = dict(atom.kwargs, db_path=db_path, record_tf=False, record_workspace_images=True)
+    recorder = G1SonicRecorder(**options)
+    for name in recorder._data_ports():
+        recorder.set_transport(name, LocalTransport())
+    scheduler = ThreadPoolScheduler(max_workers=2)
+    monkeypatch.setattr("dimos.utils.threadpool.scheduler", scheduler)
+    try:
+        recorder.start()
+        written: Queue[str] = Queue()
+        for name, count in (("workspace_color", 13), ("workspace_depth", 12)):
+
+            def acknowledge(_: object, port: str = name) -> None:
+                written.put(port)
+
+            recorder.store.streams[name].live().limit(count).subscribe(acknowledge)
+        recorder.workspace_camera_info.transport.publish(camera.info.with_ts(1))
+        for i in range(13):
+            stamp = 1.0 + i / 30
+            c, d = camera.capture(stamp, i / 30, tags)
+            recorder.workspace_color.transport.publish(c)
+            assert written.get(timeout=5) == "workspace_color"
+            if i:
+                recorder.workspace_depth.transport.publish(d)
+                assert written.get(timeout=5) == "workspace_depth"
+    finally:
+        recorder.stop()
+        scheduler.executor.shutdown(wait=True)
+    with SqliteStore(path=db_path, read_only=True) as db:
+        measurements = source.measure(db)
+    fit = identify_workspace(measurements)
+    assert measurements.intrinsics.matches(camera.info)
+    assert not fit.issues()
+    assert fit.registration.camera.depth_bias_m == pytest.approx(0.005, abs=0.002)
+    assert max(fit.registration.validation_errors_m) < 0.003
+
+
+def test_registration_cannot_use_operator_tags_or_validation_duplicates() -> None:
+    coordinates = {i: (float(i), 0.0, 0.0) for i in range(4)}
+    with pytest.raises(ValueError, match="separate"):
+        MarkerSurvey(tag_size_m=0.135, fit=coordinates, check=coordinates)

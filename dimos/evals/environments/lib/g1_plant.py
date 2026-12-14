@@ -23,6 +23,8 @@ from typing import Any, Literal
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import BaseModel, ConfigDict, Field
+from scipy.spatial.transform import Rotation
 
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import limits as command_limits
@@ -30,20 +32,30 @@ from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Config
 from dimos.hardware.hardware_module import HardwareModule
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
+from dimos.robot.unitree.g1.workspace import WorkspaceMounts
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobotSpec, meeting
 from dimos.sim2.module import SimModule
 from dimos.sim2.mujoco.names import resolve
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import JointTargets
+from dimos.simulation.scene_assets.fiducial import PrintedTag
 from dimos.simulation.scenes.kitchen_living.room import (
     ORIGINAL_TOTE_SCALE,
     KitchenLiving,
     ToteScale,
+)
+
+DEX1_PADS = tuple(
+    f"main/{side}_hand/finger_{finger}" for side in ("left", "right") for finger in (1, 2)
 )
 
 
@@ -252,6 +264,68 @@ def hold_grippers(
     return tuple(commands)
 
 
+class FeedbackNoise(BaseModel):
+    """Reproducible deviations on virtual hardware feedback, before either consumer sees it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    seed: int = Field(ge=0)
+    position_rad: float = Field(ge=0, le=0.1)
+    velocity_rad_s: float = Field(ge=0, le=1)
+    orientation_rad: float = Field(ge=0, le=0.05)
+    gyro_rad_s: float = Field(ge=0, le=1)
+    gyro_bias_rad_s: tuple[float, float, float] = (0, 0, 0)
+    heading_offset_rad: float = 0.0
+    effort_nm: float = Field(default=0.0, ge=0, le=1)
+
+    def instrument(self, joints: JointState, sample: int) -> JointState:
+        """Independent high-rate encoder and torque noise for timing identification."""
+        rng = np.random.default_rng([self.seed, sample, 1])
+        n = len(joints.name)
+        return JointState(
+            name=list(joints.name),
+            ts=joints.ts,
+            frame_id=joints.frame_id,
+            position=(np.asarray(joints.position) + rng.normal(0, self.position_rad, n)).tolist(),
+            velocity=(np.asarray(joints.velocity) + rng.normal(0, self.velocity_rad_s, n)).tolist(),
+            effort=(np.asarray(joints.effort) + rng.normal(0, self.effort_nm, n)).tolist(),
+        )
+
+    def apply(self, joints: JointState, imu: Imu, tick: int) -> tuple[JointState, Imu]:
+        rng = np.random.default_rng([self.seed, tick])
+        orientation = (
+            Rotation.from_euler("z", self.heading_offset_rad)
+            * Rotation.from_quat(tuple(imu.orientation))
+            * Rotation.from_rotvec(rng.normal(0, self.orientation_rad, 3))
+        )
+        return (
+            JointState(
+                name=list(joints.name),
+                ts=joints.ts,
+                frame_id=joints.frame_id,
+                position=(
+                    np.array(joints.position) + rng.normal(0, self.position_rad, len(joints.name))
+                ).tolist(),
+                velocity=(
+                    np.array(joints.velocity) + rng.normal(0, self.velocity_rad_s, len(joints.name))
+                ).tolist(),
+                effort=list(joints.effort),
+            ),
+            Imu(
+                ts=imu.ts,
+                frame_id=imu.frame_id,
+                orientation=Quaternion(*orientation.as_quat()),
+                angular_velocity=Vector3(
+                    *(
+                        np.asarray(tuple(imu.angular_velocity))
+                        + self.gyro_bias_rad_s
+                        + rng.normal(0, self.gyro_rad_s, 3)
+                    )
+                ),
+                linear_acceleration=imu.linear_acceleration,
+            ),
+        )
+
+
 @dataclass(frozen=True)
 class G1Plant:
     backend: MujocoBackend
@@ -272,6 +346,8 @@ def apartment_plant(
     policy: Literal["holosoma_local", "holosoma_global_mocap", "humanoid_gpt"] = "holosoma_local",
     tote_scale: ToteScale = ORIGINAL_TOTE_SCALE,
     table_fixture: Path | None = None,
+    workspace: bool = False,
+    mounts: WorkspaceMounts | None = None,
     locomotion: Literal["procedural", "sonic"] = "procedural",
     main_spawn: Literal["tin_approach", "tote_approach"] = "tin_approach",
 ) -> G1Plant:
@@ -283,7 +359,7 @@ def apartment_plant(
     """
     choices = {"backend": "mujoco", "policy": policy, "scene": "kitchen_living"}
     if policy == "holosoma_global_mocap":
-        choices["localization"] = "truth"
+        choices["localization"] = "workspace" if workspace else "truth"
         choices["locomotion"] = locomotion
     blueprint = unitree_g1_sonic_wbc.solidify(choices=choices)
     parts = []
@@ -294,17 +370,28 @@ def apartment_plant(
             )
             if issubclass(atom.module, KitchenLiving):
                 overrides["tote_scale"] = tote_scale
+                if mounts:
+                    overrides["load_markers"] = tuple(
+                        PrintedTag(**tag.model_dump(), size_m=mounts.tag_size_m)
+                        for tag in mounts.load
+                    )
                 if table_fixture is not None:
                     overrides.update(main_spawn="tote_approach", table_fixture=table_fixture)
                 elif policy == "holosoma_global_mocap":
                     overrides["main_spawn"] = main_spawn
+            if mounts and issubclass(atom.module, G1BodySim):
+                overrides["torso_marker"] = PrintedTag(
+                    **mounts.torso.model_dump(), size_m=mounts.tag_size_m
+                )
             part = atom.module(**{**atom.kwargs, **overrides})
             resources.callback(part.stop)
             parts.append(part)
     world = compose_usds([(part.local_usd(), part.attached_to()) for part in parts])
     simulated = [part.simulated_robot() for part in meeting(SimulatedRobotSpec, parts)]
     simulation = next(atom for atom in blueprint.blueprints if issubclass(atom.module, SimModule))
-    rates = simulation.kwargs.get("object_contact_rates")
+    # The independent grader retains the simulator taps even when the
+    # production blueprint has no scene contact or object pose publishers.
+    rates = {"t*": 50.0} if workspace else simulation.kwargs.get("object_contact_rates")
     backend = (
         MujocoBackend(world, simulated, object_contact_rates=rates)
         if rates

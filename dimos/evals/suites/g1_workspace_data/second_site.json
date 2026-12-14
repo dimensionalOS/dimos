@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "video_sha256": "b00e8f29a95d64f396c287b4d50413473991e207083e7d7e14c5254eb5e8741e",
+  "survey_sha256": "fed9478f85a4b3a0e6f08e234c00f2099976d4ec71ab4a24d1bcdfcce1baef99",
+  "table_m": [
+    2.109111018933631,
+    0.9377794379472632,
+    0.7218550359712568
+  ],
+  "rim_envelope_m": [
+    0.29821303514632796,
+    0.19791050671943108,
+    0.1578497493114492
+  ],
+  "pickup_m": [
+    0.7618517176623172,
+    0.13387225149068657
+  ],
+  "yaw_rad": 0.003062992873396956,
+  "clear_interval_m": [
+    -0.15,
+    0.06
+  ],
+  "clear_depth_m": [
+    -0.05,
+    0.05
+  ],
+  "delivery": {
+    "name": "Packing bench",
+    "x_m": [
+      -3.6128024732947472,
+      -0.024595559285481905
+    ],
+    "y_m": [
+      2.3270245348270504,
+      2.927024534827051
+    ],
+    "height_m": 0.9116131986886667,
+    "landing_xy_m": [
+      -0.8615653433386905,
+      2.526443814026422
+    ],
+    "rear_edge": "reviewed_bound",
+    "review": "Synthetic holdout with worktop moved 62 mm in X, 46 mm in Y and 8 mm up, same calibrated camera."
+  },
+  "review": "Synthetic shift of the reviewed reference layout, pickup 4 mm higher, new orientation and object ID.",
+  "scale_sensitivity": 0.005921874374988505,
+  "landmark_sensitivity_m": 0.006311520598523122,
+  "fit_error_m": 0.007822754254580155,
+  "roles": {
+    "item": "returns_bin",
+    "item_name": "Returns bin",
+    "source": "sorting_desk",
+    "source_name": "Sorting desk",
+    "destination": "packing_bench"
+  }
+}

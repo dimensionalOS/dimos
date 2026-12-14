@@ -1,0 +1,343 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Sensor-driven transfers in surveyed workspaces.
+
+The regular suite measures performance on known and perturbed plants. Running
+the module also identifies the first recording, tests its exported plant
+with a new sensor seed and transfers to a reconstructed assembly bench.
+"""
+
+import argparse
+from contextlib import ExitStack
+from dataclasses import replace
+import json
+from pathlib import Path
+
+import mujoco
+
+from dimos.evals.agents.g1_kitchen import KitchenSubject
+from dimos.evals.cli import run_provenance
+from dimos.evals.environments.g1_kitchen import (
+    POLICY,
+    KitchenConfig,
+    KitchenEnvironment,
+    SetupError,
+    grade_kitchen,
+)
+from dimos.evals.environments.lib.g1_plant import FeedbackNoise
+from dimos.evals.environments.lib.g1_transfer import (
+    BoardCapture,
+    TransferEvidence,
+    WorkspaceEvidence,
+    identify_transfer,
+    identify_workspace,
+)
+from dimos.evals.environments.lib.load_dynamics import LoadDynamics
+from dimos.evals.environments.lib.scene_rgbd import CameraInstallation, SceneRGBD
+from dimos.evals.runner import EvalRunner
+from dimos.evals.types import EvalCase, EvalResult, Outcome
+from dimos.manipulation.grasping.tote import TableFixture
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.perception.fiducial.rgbd import MarkerSurvey
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.geometry.mujoco import build_scene
+from dimos.simulation.scene_assets.fiducial import PrintedTag
+from dimos.simulation.scenes.kitchen_living.optics import OpticalNoise
+from dimos.simulation.scenes.kitchen_living.room import KitchenLivingConfig
+from dimos.simulation.scenes.kitchen_living.table import REHEARSAL
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+DATA = Path(__file__).with_name("g1_workspace_data")
+MEASUREMENTS = TransferEvidence.model_validate_json((DATA / "measurements.json").read_bytes())
+SECOND_MEASUREMENTS = WorkspaceEvidence.model_validate_json(
+    (DATA / "second_survey.json").read_bytes()
+)
+FIRST = TableFixture.model_validate_json(REHEARSAL.read_bytes())
+SECOND = TableFixture.model_validate_json((DATA / "second_site.json").read_bytes())
+FIRST_ERROR = SetupError(
+    source_height_m=0.008,
+    destination_height_m=-0.009,
+    destination_xy_m=(0.004, -0.003),
+    load_xy_m=(0.006, -0.005),
+    load_yaw_rad=-0.013,
+)
+SECOND_ERROR = SetupError(
+    source_height_m=-0.006,
+    destination_height_m=0.007,
+    destination_xy_m=(-0.004, 0.003),
+    load_xy_m=(-0.004, 0.008),
+    load_yaw_rad=0.009,
+)
+CAMERA = OpticalNoise(
+    seed=961, jitter_px=0.11, depth_sigma_m=0.0014, depth_bias_m=0.005, missing_fraction=0.065
+)
+BODY = FeedbackNoise(
+    seed=2532,
+    position_rad=0.00022,
+    velocity_rad_s=0.004,
+    orientation_rad=0.00035,
+    gyro_rad_s=0.002,
+    gyro_bias_rad_s=(0.0008, -0.0002, 0.0006),
+    effort_nm=0.12,
+)
+
+
+def case(name: str, config: KitchenConfig) -> EvalCase:
+    if config.scenario != "delivery" or config.calibration is None or config.dynamics is None:
+        raise ValueError("Provide a complete calibrated delivery profile")
+    return EvalCase(
+        id=f"g1_workspace_{name}",
+        inputs="Pick the observed tote, carry it to the surveyed destination, release and withdraw.",
+        environment=KitchenEnvironment(**config.model_dump()),
+        grade=grade_kitchen,
+        tags=frozenset({"g1", "workspace", POLICY, name}),
+        timeout_s=450,
+    )
+
+
+def experiment(
+    measurements: TransferEvidence = MEASUREMENTS,
+    second_site: WorkspaceEvidence = SECOND_MEASUREMENTS,
+) -> list[EvalCase]:
+    """The measured calibration never gets the injected mass, grip material or delay."""
+    bench = identify_workspace(measurements)
+    second = identify_workspace(second_site)
+    if issues := bench.issues() + second.issues():
+        raise ValueError(", ".join(issues))
+    first = KitchenConfig(
+        scenario="delivery",
+        layout=FIRST,
+        calibration=bench.rig,
+        dynamics=LoadDynamics(mass_kg=0.92, sliding_coefficient=0.90),
+        delay_steps=2,
+        hand_delay_steps=2,
+        optics=CAMERA,
+        feedback_noise=BODY,
+        record_actuators=True,
+        setup_error=FIRST_ERROR,
+    )
+    # Independent survey, different worktops and different semantic roles.
+    shifted = first.model_copy(
+        update={
+            "layout": SECOND,
+            "calibration": second.rig,
+            "setup_error": SECOND_ERROR,
+            "record_actuators": False,
+        }
+    )
+    stress = first.model_copy(
+        update={
+            "delay_steps": 1,
+            "dynamics": LoadDynamics(mass_kg=0.90, sliding_coefficient=0.87),
+            "optics": OpticalNoise(
+                seed=423,
+                jitter_px=0.13,
+                depth_sigma_m=0.0017,
+                depth_bias_m=0.0055,
+                missing_fraction=0.09,
+            ),
+            "feedback_noise": BODY.model_copy(update={"seed": 3264}),
+            "record_actuators": False,
+            "setup_error": None,
+        }
+    )
+    combined = stress.model_copy(update={"layout": SECOND, "calibration": second.rig})
+    return [
+        case("calibration", first),
+        case("second_site", shifted),
+        case("stress", stress),
+        case("second_site_stress", combined),
+    ]
+
+
+SUITE = experiment()
+
+
+def survey_board(bench: WorkspaceEvidence) -> BoardCapture:
+    """Keep only the surveyed marker positions and independent bench readings."""
+    marks = MarkerSurvey(
+        tag_size_m=0.135,
+        fit={i: p.world_m for i, p in enumerate(bench.calibration_points)},
+        check={i: p.world_m for i, p in enumerate(bench.check_points, start=5)},
+    )
+    return BoardCapture(
+        markers=marks, rig=bench.rig, bench=bench.bench, bench_check=bench.bench_check
+    )
+
+
+def record_survey(
+    output: Path,
+    site: Path,
+    board: BoardCapture,
+    seed: int,
+    *,
+    view: CameraInstallation = CameraInstallation(),
+    plant: Path | None = None,
+) -> WorkspaceEvidence:
+    """Reacquire the six fixed landmarks from pixels in the empty workcell.
+
+    The importable suite uses saved camera measurements. A full experiment
+    creates the same three recorded streams as hardware and measures them
+    again. Only the surveyed world coordinates and bench readings are inputs.
+    """
+    if TableFixture.model_validate_json(site.read_bytes()).survey_sha256 != board.rig.survey_sha256:
+        raise ValueError("Board belongs to another workspace")
+    output.mkdir()
+    room = KitchenLivingConfig(
+        main_spawn="tote_approach", table_fixture=plant or site, tote_scale=(0.75, 2 / 3, 0.75)
+    )
+    marks = board.markers
+    (output / "board.json").write_text(board.model_dump_json(indent=2) + "\n")
+    pxr = load_pxr()
+    layer = layer_from(pxr, room.usd.usd, "survey", room.usd.asset_root)
+    stage = pxr.Usd.Stage.Open(layer)
+    stage.GetPrimAtPath("/apartment/tote_sand").SetActive(False)
+    for key, point in (marks.fit | marks.check).items():
+        PrintedTag(marker_id=key, offset_m=point, size_m=marks.tag_size_m).attach(
+            stage.GetDefaultPrim()
+        )
+    scene = UsdModel.from_layer(layer.ExportToString(), source_path=room.usd.source_path)
+    model = build_scene(scene, kinematic=True).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    path = output / "recording.db"
+    with ExitStack() as stack, SqliteStore(path=path) as store:
+        camera = SceneRGBD(
+            stack, model, CAMERA.model_copy(update={"seed": seed}), view.intrinsics, view.mount
+        )
+        info = store.stream("workspace_camera_info", CameraInfo)
+        info.append(camera.info, ts=1.0)
+        rgb = store.stream("workspace_color", Image, codec="lz4+lcm")
+        depth = store.stream("workspace_depth", Image, codec="lz4+lcm")
+        for i in range(24):
+            ts = 1 + i / 30
+            color, z = camera.capture(data, ts)
+            rgb.append(color, ts=ts)
+            depth.append(z, ts=ts)
+    with SqliteStore(path=path, read_only=True) as db:
+        evidence = board.measure(db)
+    (output / "measurements.json").write_text(evidence.model_dump_json(indent=2) + "\n")
+    (output / "rig.json").write_text(identify_workspace(evidence).model_dump_json(indent=2) + "\n")
+    return evidence
+
+
+def assembly_trial(output: Path, fitted: KitchenConfig) -> KitchenConfig:
+    """Keep the original simulator plant separate from the photogrammetric review.
+
+    The weighed tray, motor delays and jaws are unchanged. Only the six world
+    points, camera, survey and noise are specific to this installation.
+    """
+    site = DATA / "assembly.json"
+    plant = DATA / "assembly_plant.json"
+    view = CameraInstallation.model_validate_json((DATA / "assembly_camera.json").read_bytes())
+    layout = TableFixture.model_validate_json(site.read_bytes())
+    board = BoardCapture(
+        markers=MarkerSurvey.model_validate_json((DATA / "assembly_board.json").read_bytes()),
+        rig=MEASUREMENTS.rig.model_copy(update={"survey_sha256": layout.survey_sha256}),
+        bench=MEASUREMENTS.bench,
+        bench_check=MEASUREMENTS.bench_check,
+    )
+    measured = record_survey(output, site, board, 589, view=view, plant=plant)
+    fit = identify_workspace(measured)
+    if issues := fit.issues():
+        raise ValueError(", ".join(issues))
+    config = KitchenConfig(
+        scenario="delivery",
+        layout=layout,
+        plant_layout=TableFixture.model_validate_json(plant.read_bytes()),
+        calibration=fit.rig,
+        camera_installation=view,
+        camera_hz=30,
+        camera_delay_ticks=1,
+        setup_error=SetupError(
+            source_height_m=0, destination_height_m=0, load_xy_m=(-0.002, 0.005), load_yaw_rad=0.01
+        ),
+        dynamics=fitted.dynamics,
+        delay_steps=fitted.delay_steps,
+        hand_delay_steps=fitted.hand_delay,
+        optics=CAMERA.model_copy(update={"seed": 830056}),
+        feedback_noise=BODY.model_copy(update={"seed": 58493}),
+    )
+    (output / "delivery.json").write_text(
+        config.model_dump_json(indent=2, exclude={"output_root"}) + "\n"
+    )
+    return config
+
+
+def run(output: Path, delivery: Path | None = None) -> list[EvalResult]:
+    """Keep calibration and evaluation recordings distinct, including on failure."""
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    runner = EvalRunner(out_dir=output, strict=True)
+    subject = KitchenSubject(locomotion="sonic")
+    provenance = run_provenance(
+        {"kind": "suite_module", "value": "dimos.evals.suites.g1_workspace"},
+        KitchenSubject.__module__,
+        {"locomotion": "sonic"},
+    )
+    artifacts: dict[str, dict[str, str]] = {}
+
+    def staged(test: EvalCase) -> EvalCase:
+        def grade(outcome: Outcome) -> float:
+            artifacts[test.id] = {key: str(path) for key, path in outcome.artifacts.items()}
+            (output / "index.json").write_text(json.dumps(artifacts, indent=2) + "\n")
+            return grade_kitchen(outcome)
+
+        assert isinstance(test.environment, KitchenEnvironment)
+        values = test.environment.config.model_dump()
+        values["output_root"] = output / "artifacts"
+        return replace(test, environment=KitchenEnvironment(**values), grade=grade)
+
+    if delivery is not None:
+        profile = KitchenConfig.model_validate_json(delivery.read_bytes())
+        return runner.run([staged(case("replay", profile))], subject, provenance=provenance)
+    first = record_survey(output / "survey", REHEARSAL, survey_board(MEASUREMENTS), 219)
+    second = record_survey(
+        output / "second_survey", DATA / "second_site.json", survey_board(SECOND_MEASUREMENTS), 231
+    )
+    measured = TransferEvidence.model_validate({**MEASUREMENTS.model_dump(), **first.model_dump()})
+    (output / "measurements.json").write_text(measured.model_dump_json(indent=2) + "\n")
+    initial, *checks = experiment(measured, second)
+    results = runner.run([staged(initial)], subject, provenance=provenance)
+    if results[0].error or initial.id not in artifacts:
+        raise RuntimeError(f"Calibration recording unavailable: {results[0].error}")
+    with SqliteStore(path=Path(artifacts[initial.id]["recording"]), read_only=True) as db:
+        fit = identify_transfer(db, measured)
+    replay = fit.delivery(FIRST, CAMERA.model_copy(update={"seed": 127})).model_copy(
+        update={"feedback_noise": BODY, "setup_error": FIRST_ERROR}
+    )
+    fit.export(output / "identified", replay)
+    frozen = KitchenConfig.model_validate_json((output / "identified/delivery.json").read_bytes())
+    checks.insert(0, case("identified", frozen))
+    checks.append(case("assembly", assembly_trial(output / "assembly", frozen)))
+    return results + runner.run([staged(check) for check in checks], subject, provenance=provenance)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--delivery",
+        type=Path,
+        help="Replay one exported delivery.json instead of fitting the synthetic suite",
+    )
+    args = parser.parse_args()
+    scores = run(args.output, args.delivery)
+    for result in scores:
+        print(result.case_id, "pass" if result.passed else "fail", result.error)
+    raise SystemExit(0 if all(r.passed for r in scores) else 1)

@@ -18,7 +18,8 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import wait
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from itertools import pairwise
 import json
 from pathlib import Path
 import time
@@ -29,11 +30,13 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from dimos.autoresearch.artifact import digest
 from dimos.control._control_test_helpers import LocalTransport
+from dimos.control.policy_record import PolicyCommandRecord
 from dimos.control.tasks.g1_holosoma_task.g1_holosoma_task import G1HolosomaTask
 from dimos.evals.agents.base import EvalSubject, SubjectConfig
 from dimos.evals.agents.g1_tracker import read_state
-from dimos.evals.agents.lib.g1_coordinator import SteppedG1, body_command
+from dimos.evals.agents.lib.g1_coordinator import BodyFeedback, SteppedG1, body_command
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment
 from dimos.evals.environments.g1_kitchen import (
@@ -47,13 +50,27 @@ from dimos.evals.environments.g1_kitchen import (
     KitchenSample,
     kitchen_metrics,
 )
+from dimos.evals.environments.lib.g1_plant import DEX1_PADS
 from dimos.evals.environments.lib.gait import GaitObserver, GaitSample
 from dimos.evals.types import RunningEnvironment, Trajectory
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.orchestration.action_routine import Routine
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.kitchen_workspace import Measurement
+from dimos.robot.unitree.g1.manipulation import ObjectObservation
+from dimos.robot.unitree.g1.tin_program import DIAMETER, HEIGHT, TINS
+from dimos.robot.unitree.g1.tote_actions import SMALL_TOTE, SURVEYED_TOTE
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
-from dimos.sim2.projection import DeviceState
+from dimos.robot.unitree.g1.workspace import (
+    WorkspaceReading,
+    WorkspaceVision,
+    simulated_calibration,
+)
+from dimos.sim2.projection import DeviceState, wall_stamp
+from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionProvider, ActionResult
 
 _CLEAR_TABLE = Routine(
@@ -84,6 +101,7 @@ class _Dispatch:
     """Bind the same reviewed targets once, then require each receipt before advancing."""
 
     routine: Routine = _CLEAR_TABLE
+    observed_delivery: bool = False
     revisit: Action | None = None
     pending: deque[Action] = field(default_factory=deque)
     current: ActionResult | None = None
@@ -92,7 +110,20 @@ class _Dispatch:
     def send(self, provider: ActionProvider) -> None:
         context = provider.action_context()
         if self.current is None:
-            selection = self.routine.expand(context)
+            if self.observed_delivery:
+                # Bind to measured identity, never to the USD body or grader.
+                eligible = [o for o in context.objects if "destination" in o.destinations]
+                if len(eligible) != 1:
+                    raise ValueError(
+                        "Delivery needs exactly one tracked load with a reviewed landing"
+                    )
+                item = eligible[0]
+                goal = item.destinations["destination"]
+                selection = self.routine.bind([item.target, goal, goal])
+                if self.revisit:
+                    self.revisit = selection.steps[0]
+            else:
+                selection = self.routine.expand(context)
             selection.compile(context)
             self.pending.extend(selection.steps)
         elif not self.pending and self.revisit:
@@ -128,8 +159,27 @@ class _Dispatch:
         return not self.pending and self.revisit is None
 
 
+def _grade_objects(
+    frame: KitchenFrame | None, stamp: float, tote: str
+) -> dict[str, ObjectObservation]:
+    """Sample the plant independently of the provider's belief and selected object."""
+    if frame is None or abs(stamp - frame.ts) >= 1 / HZ:
+        return {}
+    result: dict[str, ObjectObservation] = {}
+    for obj in frame.objects:
+        name = obj.snapshot.entity
+        if name in TINS:
+            result[name] = Measurement.cylinder(
+                obj, frame.ts, name, diameter=DIAMETER, height=HEIGHT
+            ).observation
+        elif name == "tote_sand":
+            result[tote] = Measurement.read(obj, frame.ts).observation
+    return result
+
+
 class KitchenSubjectConfig(SubjectConfig):
     locomotion: Literal["procedural", "sonic"] = "procedural"
+    tote_action_bundle: Path | None = None
 
 
 class KitchenSubject(EvalSubject):
@@ -148,10 +198,11 @@ class KitchenSubject(EvalSubject):
         clock = time.monotonic
         deadline = clock() + timeout_s
         samples: list[KitchenSample] = []
+        readings: list[WorkspaceReading] = []
         with ExitStack() as stack:
-            failure = self._trial(env, stack, samples, lambda: clock() >= deadline)
+            failure = self._trial(env, stack, samples, readings, lambda: clock() >= deadline)
         # Metrics are re-derived independently from the recording when grading.
-        metrics = kitchen_metrics(env.settings, samples)
+        metrics = kitchen_metrics(env.settings, samples, readings)
         metrics["failure"] = failure
         env.artifacts["metrics"].write_text(json.dumps(metrics, indent=2, allow_nan=False) + "\n")
         result = TrajectoryBuilder(inputs, name="KitchenSubject")
@@ -167,13 +218,23 @@ class KitchenSubject(EvalSubject):
         env: KitchenRun,
         stack: ExitStack,
         samples: list[KitchenSample],
+        readings: list[WorkspaceReading],
         expired: Callable[[], bool],
     ) -> str | None:
         settings, plant = env.settings, env.plant
         backend = plant.backend
         model, data = backend.model, backend.data
         root, torso = plant.body_ids[:2]
-        controller = plant.control.module(**plant.control.kwargs)
+        options = dict(plant.control.kwargs)
+        bundle = self.config.tote_action_bundle
+        if bundle:
+            options["tasks"] = [
+                replace(task, params={**task.params, "tote_action_bundle": bundle})
+                if task.name == POLICY
+                else task
+                for task in options["tasks"]
+            ]
+        controller = plant.control.module(**options)
         if not isinstance(controller, G1Dex1MotorCoordinator):
             raise TypeError("Expected the paired G1 coordinator")
         io = SteppedG1(stack, backend, controller)
@@ -182,9 +243,12 @@ class KitchenSubject(EvalSubject):
         scene = plant.scene
         for port in ("object_contacts", "observations"):
             scene.set_transport(port, LocalTransport())
-        stack.callback(
-            scene.object_contacts.subscribe(controller.object_contacts.transport.publish)
-        )
+        grading: deque[KitchenFrame] = deque(maxlen=1)
+        stack.callback(scene.object_contacts.subscribe(grading.append))
+        if settings.optics is None:
+            stack.callback(
+                scene.object_contacts.subscribe(controller.object_contacts.transport.publish)
+            )
         world = DeviceState()
         world.subscribe(scene.observations, backend.snapshot)
         scene.observe_contacts(world)
@@ -192,9 +256,46 @@ class KitchenSubject(EvalSubject):
         if not isinstance(task, G1HolosomaTask) or task.kitchen is None:
             raise TypeError("Expected the kitchen-enabled global tracker")
         tins, totes = task.kitchen.tins, task.kitchen.totes
-        repick = settings.scenario == "repick"
+        manifest_path = env.artifacts["manifest"]
+        manifest = json.loads(manifest_path.read_text())
+        manifest["candidate_sha256"] = totes.digest
+        manifest["candidate"] = totes.candidate.model_dump(mode="json")
+        if totes.digest != digest(bundle or (SURVEYED_TOTE if settings.optics else SMALL_TOTE)):
+            raise ValueError("The controller did not load the selected transfer candidate")
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        repick = settings.scenario in ("repick", "delivery")
+        camera = env.camera
+        if (settings.optics is not None) != (camera is not None):
+            raise ValueError("The surveyed experiment requires its physical RGB-D sensor")
+        if camera is not None:
+            survey = settings.survey
+            if survey is None or task.config.root_source != "workspace":
+                raise ValueError("Measured delivery needs the surveyed sensor composition")
+            calibration = settings.calibration or simulated_calibration(survey)
+            feedback = BodyFeedback(stack, plant.body, backend)
+            vision = WorkspaceVision(
+                calibration,
+                survey,
+                task.config.pelvis_frame,
+                camera.info,
+                world_frame=task.config.root_frame,
+            )
+            estimates = env.store.stream("workspace", WorkspaceReading, codec="pickle")
         data.qpos[plant.joint_q] = task.default_q
         data.qvel[:] = 0
+        if error := settings.setup_error:
+            # Move the physical object only. The controller must reobserve it.
+            body_id = model.body("/apartment/tote_sand").id
+            joint = int(model.body_jntadr[body_id])
+            if joint < 0 or model.jnt_type[joint] != mujoco.mjtJoint.mjJNT_FREE:
+                raise ValueError("Expected the load to have a free joint")
+            address = int(model.jnt_qposadr[joint])
+            data.qpos[address : address + 2] += error.load_xy_m
+            quat = data.qpos[address + 3 : address + 7]
+            quat[:] = (
+                Rotation.from_euler("z", error.load_yaw_rad)
+                * Rotation.from_quat(quat, scalar_first=True)
+            ).as_quat(scalar_first=True)
         mujoco.mj_forward(model, data)
 
         # Use the observer's left/right order for every per-foot signal.
@@ -216,40 +317,122 @@ class KitchenSubject(EvalSubject):
         # Solver contacts with the static worktops include the torso,
         # hips and hands. Exclude sole contacts on the floor and the load.
         robot = np.array([model.body(i).name.startswith("main/") for i in range(model.nbody)])
+        load_body = model.body("/apartment/tote_sand").id if repick else -1
+        fingers = {model.body(name).id: i for i, name in enumerate(DEX1_PADS)} if repick else {}
+        pinches: list[float] = []
+        carrying = False
         wrench = np.zeros(6)
+        if settings.record_actuators:
+            commands = env.store.stream("motor_command", MotorCommandArray, codec="pickle")
+            records = env.store.stream("policy_command_record", PolicyCommandRecord, codec="pickle")
+            states = env.store.stream("joint_state", JointState, codec="pickle")
+            stack.callback(
+                controller.g1_motor_command.subscribe(
+                    lambda command: commands.append(command, ts=command.timestamp)
+                )
+            )
+            stack.callback(
+                controller.policy_command_record.subscribe(
+                    lambda record: records.append(record, ts=record.ts)
+                )
+            )
+            measured_q, measured_dq = data.qpos[plant.joint_q], data.qvel[plant.joint_v]
 
         def observe(start: float, state: mujoco.MjData) -> None:
-            nonlocal fixture_load
+            nonlocal fixture_load, measured_q, measured_dq
+            if settings.record_actuators:
+                # The actuator force of this solve belongs to the encoders at
+                # its start, before MuJoCo advanced q/dq. Timestamp inside
+                # that sample's interval to avoid rounding a step backwards.
+                ts = origin + start + 0.5 * model.opt.timestep
+                reading_at_solve = JointState(
+                    ts=ts,
+                    name=G1_JOINT_NAMES,
+                    position=measured_q.tolist(),
+                    velocity=measured_dq.tolist(),
+                    effort=state.qfrc_actuator[plant.joint_v].tolist(),
+                )
+                if settings.feedback_noise:
+                    reading_at_solve = settings.feedback_noise.instrument(
+                        reading_at_solve, round(start / model.opt.timestep)
+                    )
+                states.append(reading_at_solve, ts=ts)
+                measured_q, measured_dq = state.qpos[plant.joint_q], state.qvel[plant.joint_v]
             feet.append(observer.sample(state, loaded=loaded, solve_start=start))
             if repick:
+                pad_n = [0.0] * len(fingers)
                 for index in np.flatnonzero(state.contact.pos[:, 2] > 0.3):
                     a, b = model.geom_bodyid[state.contact.geom[index]]
                     if (a == 0 and robot[b]) or (b == 0 and robot[a]):
                         mujoco.mj_contactForce(model, state, int(index), wrench)
                         fixture_load = max(fixture_load, float(wrench[0]))
+                    elif carrying and load_body in (a, b):
+                        finger = fingers.get(b if a == load_body else a)
+                        if finger is not None:
+                            mujoco.mj_contactForce(model, state, int(index), wrench)
+                            pad_n[finger] += float(wrench[0])
+                if carrying:
+                    pinches.append(min(pad_n))
 
         dispatch = _Dispatch() if settings.scenario == "clear_table" else None
         if repick:
-            dispatch = _Dispatch(_DELIVER_TOTE, revisit=_DELIVER_TOTE.steps[0])
+            dispatch = _Dispatch(
+                _DELIVER_TOTE,
+                observed_delivery=camera is not None,
+                revisit=_DELIVER_TOTE.steps[0] if settings.scenario == "repick" else None,
+            )
         release = None if dispatch else SETTLE + settings.ticks
+        pending_frames: deque[tuple[int, WorkspaceReading]] = deque()
         origin = io.stamp
         for tick in range(SETTLE + settings.ticks + RELEASE):
             if expired():
                 return "evaluation wall-clock deadline"
             if release is not None and tick >= release + RELEASE:
                 return None
-            stamp = origin + tick / HZ
+            frame = backend.frame()
+            # Use one acquisition timestamp for every device. Computing
+            # seconds as origin + tick/HZ can round the IMU one ULP behind
+            # its camera even when both were sampled on the same step.
+            stamp = wall_stamp(frame)
+            if stamp is None or abs(stamp - (origin + tick / HZ)) > 1e-6:
+                raise ValueError("Missing or inconsistent sensor acquisition clock")
             state = read_state(model, data, plant.joint_q, plant.joint_v, root)
             rot = Rotation.from_quat(state.quat, scalar_first=True)
-            odometry = plant.body.odometry(
-                np.r_[state.position, state.quat[[1, 2, 3, 0]]],
-                np.r_[state.velocity, rot.apply(state.gyro)],
-                stamp,
-            )
-            io.feedback(state, odometry)
-            frame = backend.frame()
+            io.stamp = stamp
+            grading.clear()
             scene.observations.transport.publish(frame)
-            io.hands(frame)
+            if camera is None:
+                odometry = plant.body.odometry(
+                    np.r_[state.position, state.quat[[1, 2, 3, 0]]],
+                    np.r_[state.velocity, rot.apply(state.gyro)],
+                    stamp,
+                )
+                io.feedback(state, odometry)
+                io.hands(frame)
+            else:
+                joints, imu = feedback.read(frame, stamp)
+                if settings.feedback_noise:
+                    joints, imu = settings.feedback_noise.apply(joints, imu, tick)
+                motors = io.hands(frame, measured=True)
+                if settings.exposure(tick):
+                    color, depth = camera.capture(data, stamp)
+                    reading = vision.observe(
+                        color, depth, imu, joints, motors["left"], motors["right"]
+                    )
+                    estimates.append(reading, ts=stamp)
+                    readings.append(reading)
+                    # The policy starts on its first localized pose. Later exposures
+                    # arrive with their original capture time, including missed tags.
+                    due = tick + settings.camera_delay_ticks if tick else 0
+                    pending_frames.append((due, reading))
+                arrived = (
+                    pending_frames.popleft()[1]
+                    if pending_frames and pending_frames[0][0] <= tick
+                    else None
+                )
+                io.publish_sensors(joints, imu, arrived.odometry if arrived else None)
+                if arrived and arrived.load:
+                    controller.workspace_estimate.transport.publish(arrived.load)
             if tick < HZ:
                 controller.left_gripper_command.transport.publish(Float32(data=1.0))
                 controller.right_gripper_command.transport.publish(Float32(data=1.0))
@@ -289,11 +472,9 @@ class KitchenSubject(EvalSubject):
                         release = tick + 1
                 except ValueError as exc:
                     issue = str(exc)
-            objects = {name: m.observation for name, m in tins.latest.items()}
-            if repick and totes.latest:
-                objects[totes.site.tote] = totes.latest.observation
+            objects = _grade_objects(grading[0] if grading else None, stamp, settings.tote_id)
             loaded = any(
-                max(o.finger_forces) >= 3 and o.support_force < 0.5 for o in objects.values()
+                max(o.finger_forces) >= 3 and o.measured_support < 0.5 for o in objects.values()
             )
             pelvis = tuple(state.position.tolist())
             chest = tuple(data.xpos[torso].tolist())
@@ -317,11 +498,20 @@ class KitchenSubject(EvalSubject):
             )
             fixture_load = 0.0
             feet.clear()
-            delay = settings.delay_steps
-            if delay:
-                backend.advance(delay, on_substep=observe)
-            io.write_hands(required=any(task.can_command_gripper(g.name) for g in task.grippers))
-            backend.advance(SOLVES - delay, [body_command(command)], on_substep=observe)
+            pinches.clear()
+            carrying = bool(receipt and receipt.action.verb == "carry")
+            # Body delay can be identified from signed motor receipts. A
+            # separately clocked gripper has its own transport delay.
+            events = sorted({settings.delay_steps, settings.hand_delay, SOLVES})
+            if events[0]:
+                backend.advance(events[0], on_substep=observe)
+            for start, end in pairwise(events):
+                if start == settings.hand_delay:
+                    io.write_hands(
+                        required=any(task.can_command_gripper(g.name) for g in task.grippers)
+                    )
+                targets = [body_command(command)] if start == settings.delay_steps else []
+                backend.advance(end - start, targets, on_substep=observe)
             sample = KitchenSample(
                 stamp,
                 pelvis,
@@ -333,6 +523,7 @@ class KitchenSubject(EvalSubject):
                 totes.possession if repick else tins.possession,
                 foot_pitch,
                 fixture_load,
+                tuple(pinches),
             )
             trace.append(sample, ts=stamp)
             samples.append(sample)
