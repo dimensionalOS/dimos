@@ -13,6 +13,8 @@
 # limitations under the License.
 
 from datetime import datetime
+import subprocess
+import sys
 import time
 
 from dimos.msgs.std_msgs.Header import Header
@@ -96,3 +98,28 @@ def test_header_string_representation() -> None:
     assert "seq=10" in repr_str
     assert "Time(sec=100, nsec=500000000)" in repr_str
     assert "frame_id='map'" in repr_str
+
+
+def test_concurrent_first_headers_in_a_fresh_interpreter() -> None:
+    """TF publishers in the same worker can start at the same time."""
+    # The pytest process has already constructed headers during test collection.
+    script = """
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import sys
+
+from dimos.msgs.std_msgs.Header import Header
+
+ready = Barrier(8)
+sys.setswitchinterval(1e-6)
+
+def publish(index):
+    ready.wait(timeout=10)
+    header = Header(17.25 + index, f"sensor/{index}")
+    return header.timestamp, header.frame_id, header.seq
+
+with ThreadPoolExecutor(max_workers=8) as pool:
+    actual = list(pool.map(publish, range(8)))
+    assert actual == [(17.25 + i, f"sensor/{i}", 1) for i in range(8)]
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=60)
