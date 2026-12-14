@@ -46,7 +46,8 @@ files = ["dimos_lerobot/"]
 python_version = "3.14"
 strict = true
 explicit_package_bases = true
-mypy_path = "../../.."
+# The checkout root, and each folder below packages/ that holds dimos code.
+mypy_path = "../../..:../../../packages/dimos-core/python"
 
 [[tool.mypy.overrides]]
 module = [
