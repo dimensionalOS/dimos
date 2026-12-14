@@ -181,14 +181,19 @@ class WorldMirror:
         self._snapshot = snapshot
         self.current: WorldState | None = None
         self.recoveries = 0
+        self._latest: tuple[str, int, int] | None = None
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
         h = packet.header
-        if current is not None and h.clock_id == current.header.clock_id:
-            if (h.epoch, h.sequence) <= (current.header.epoch, current.header.sequence):
+        # Keep the newest sequence even while a gap has invalidated the rows.
+        # A late keyframe must not resurrect state from before the gap.
+        stamp = h.clock_id, h.epoch, h.sequence
+        if self._latest is not None and h.clock_id == self._latest[0]:
+            if stamp < self._latest or (stamp == self._latest and current is not None):
                 return None
         validate_state(packet)
+        self._latest = stamp
         if not packet.incremental:
             self.current = packet
             return packet
@@ -206,6 +211,7 @@ class WorldMirror:
                 return None
             if current.header.sequence >= h.sequence:
                 self.current = current
+                self._latest = h.clock_id, h.epoch, current.header.sequence
                 self.recoveries += 1
                 return current
             if current.header.sequence != packet.base_sequence:
