@@ -23,6 +23,7 @@ import pytest
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_safety import DAMPING_KD, G1ControlError
 import dimos.simulation.engines.mujoco_g1_connection as connection_module
 from dimos.simulation.engines.mujoco_g1_connection import MujocoG1Connection
 from dimos.simulation.engines.mujoco_shm import ManipShmWriter
@@ -83,5 +84,11 @@ def test_commands_reach_the_sim_with_the_gains_and_readings_come_back_as_g1(sim,
         wait_until(lambda: bool(imu.sent) and imu.sent[-1].orientation.w == 0.5, timeout=2)
         orientation = imu.sent[-1].orientation
         assert (orientation.x, orientation.y, orientation.z) == pytest.approx((0.1, 0.2, 0.3))
+
+        module.halt()
+        assert sim.read_kp_command(29).tolist() == [0.0] * 29
+        assert sim.read_kd_command(29).tolist() == [DAMPING_KD] * 29
+        with pytest.raises(G1ControlError, match="latched"):
+            module.write({f"{name}/position": 0.0 for name in G1_JOINT_NAMES})
     finally:
         module.stop()
