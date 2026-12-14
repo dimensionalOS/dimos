@@ -121,6 +121,7 @@
                 // pythonFixes name old));
 
           # the newest macOS a locked arm64 wheel targets (drake's is macosx_15_0): pyproject-nix skips wheels newer than the SDK
+          # so the shell's minimum macOS rises with uv.lock: a locked macosx_26_0 wheel would make it need macOS 26
           newestMacos = lib.foldl' (a: b: if lib.versionOlder a b then b else a) "11.0" (lib.concatMap (p:
             lib.concatMap (w: let m = builtins.match ".*-macosx_([0-9]+)_([0-9]+)_arm64[.]whl" w.url; in
               lib.optional (m != null) "${builtins.elemAt m 0}.${builtins.elemAt m 1}") (p.wheels or [ ])) lockPackages);
@@ -152,9 +153,7 @@
         };
         # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests
         devEnvs = {
-          # no `scene` on linux-aarch64: usd-core ships no wheel for it (the tests group still brings trimesh and coacd)
-          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "unitree" "webrtc" "cpu" "sim" "tests" ]
-            ++ pkgs.lib.optional (!(pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64)) "scene"; };
+          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" ]; };
           core = py.devEnv "core" { dimos = [ ]; };
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
