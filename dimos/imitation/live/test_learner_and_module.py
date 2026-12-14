@@ -452,7 +452,7 @@ def test_actor_pending_upload_undo_prefetch_zero_and_fallback_safety(tmp_path: P
         assert actor._upload_future is not None
         actor._upload_future.result(timeout=15.0)
         assert actor.get_status()["pending_uploads"] == 1
-        spooled_files = list((tmp_path / "pending_uploads").glob("*.hdf5"))
+        spooled_files = list((tmp_path / "pending_uploads_task").glob("*.hdf5"))
         assert len(spooled_files) == 1
 
         # Restore connectivity and undo B -> must remove pending B WITHOUT deleting A on learner!
@@ -691,7 +691,7 @@ def test_upload_idempotency_oversized_guard_and_cancel_inflight(
         oversize_status = actor.mark_success()
         assert oversize_status["pending_uploads"] == 0
         assert "exceeds" in oversize_status["message"]
-        local_files = list((tmp_path / "pending_uploads").glob("*.hdf5"))
+        local_files = list((tmp_path / "pending_uploads_idemp_task").glob("*.hdf5"))
         assert len(local_files) == 1
         assert actor._saved_history[-1].local_path == local_files[0]
         monkeypatch.undo()
@@ -834,7 +834,7 @@ def test_get_status_nonblocking_while_upload_holds_lock(
 def test_restart_reloads_and_flushes_pending_uploads_without_overwrite(tmp_path: Path) -> None:
     joint_names = ["arm/joint1", "arm/joint2"]
     task_cfg_path = str(tmp_path / "restart_task.json")
-    pending_dir = tmp_path / "pending_uploads"
+    pending_dir = tmp_path / "pending_uploads_restart_task"
     server = LiveLearnerServer(
         LearnerConfig(
             run_dir=tmp_path / "restart_run",
@@ -847,6 +847,7 @@ def test_restart_reloads_and_flushes_pending_uploads_without_overwrite(tmp_path:
     )
     srv_thread: threading.Thread | None = None
     actor_one: LiveImitationModule | None = None
+    other_actor: LiveImitationModule | None = None
     actor_two: LiveImitationModule | None = None
     actor_three: LiveImitationModule | None = None
     try:
@@ -886,6 +887,25 @@ def test_restart_reloads_and_flushes_pending_uploads_without_overwrite(tmp_path:
         first_pending_bytes = first_pending[0].read_bytes()
         actor_one.stop()
         actor_one = None
+
+        # A different task JSON in the same folder must not reload pending backups from restart_task.json.
+        other_actor = LiveImitationModule(
+            joint_names=joint_names,
+            learner_address=f"127.0.0.1:{port}",
+            cameras=["external"],
+            bounds=[[-2.0, 2.0], [-2.0, 2.0]],
+            max_step=[0.2, 0.2],
+            accel_limits=[300.0, 300.0],
+            rate=20.0,
+            chunk=5,
+            execute=4,
+            prefetch=1,
+            image_size=32,
+            task_config_path=str(tmp_path / "other_task.json"),
+        )
+        assert other_actor.get_status()["pending_uploads"] == 0
+        other_actor.stop()
+        other_actor = None
 
         # Restarted actor against same task_config_path reloads pending file and never overwrites it.
         actor_two = LiveImitationModule(
@@ -961,6 +981,8 @@ def test_restart_reloads_and_flushes_pending_uploads_without_overwrite(tmp_path:
     finally:
         if actor_one is not None:
             actor_one.stop()
+        if other_actor is not None:
+            other_actor.stop()
         if actor_two is not None:
             actor_two.stop()
         if actor_three is not None:

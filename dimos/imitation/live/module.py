@@ -483,9 +483,9 @@ class LiveImitationModule(Module):
         if self.config.pending_uploads_dir:
             self._pending_dir = Path(self.config.pending_uploads_dir).expanduser().resolve()
         elif self.config.task_config_path:
-            self._pending_dir = (
-                Path(self.config.task_config_path).expanduser().resolve().parent / "pending_uploads"
-            )
+            task_path = Path(self.config.task_config_path).expanduser().resolve()
+            task_stem = task_path.stem or "default"
+            self._pending_dir = task_path.parent / f"pending_uploads_{task_stem}"
         else:
             self._pending_dir = Path(tempfile.mkdtemp(prefix="dimos_live_pending_"))
             self._pending_dir_is_temp = True
