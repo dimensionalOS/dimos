@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Check what a pip user gets from the public packages, the folders packages/dimos-*/.
+
+    bin/check-packages <folder> [--previous <wheel-files.json>]
+
+Builds every public package into <folder> as a release does and checks which wheel holds
+which file. Then, for each package: installs its wheel with pip into a fresh virtual
+environment outside the checkout, imports every module of the wheel and runs the smoke
+test of the package, python/smoke.py. Leaves <folder>/wheel-files.json, the files of each
+wheel. A release publishes that file, and --previous takes the one of the last release.
+
+Stdlib only, so it runs on a bare `python3` like the other bin/ scripts. The virtual
+environments get the Python that runs this script.
+"""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from email import message_from_bytes
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CORE = "dimos-core"
+# The one __init__.py. It joins the dimos/ folders of the installed packages.
+CORE_INIT = "dimos/__init__.py"
+# The test data that MANIFEST.in keeps out of the root wheel.
+FIXTURE_FOLDERS = (
+    "dimos/agents/fixtures/",
+    "dimos/agents/mcp/fixtures/",
+    "dimos/mapping/google_maps/fixtures/",
+)
+# What an install of core alone does not bring: the models, the viewer and the robot SDKs.
+NOT_WITH_CORE = {
+    "torch",
+    "transformers",
+    "ultralytics",
+    "rerun-sdk",
+    "dimos-viewer",
+    "unitree-webrtc-connect",
+    "unitree-sdk2py-dimos",
+    "xarm-python-sdk",
+    "piper-sdk",
+    "can-motor-control",
+    "pymavlink",
+}
+IMPORT_TIMEOUT = 120
+# os._exit: nothing that runs at exit may print after the reason.
+IMPORT_MODULE = """
+import importlib, os, sys
+try:
+    importlib.import_module(sys.argv[1])
+except ModuleNotFoundError as error:
+    print(f"misses {error.name}", file=sys.stderr, flush=True)
+    os._exit(1)
+"""
+INSTALLED = """
+from importlib.metadata import distributions
+print("\\n".join(distribution.metadata["Name"] for distribution in distributions()))
+"""
+
+
+def public_packages() -> list[str]:
+    return sorted(path.parent.name for path in REPO_ROOT.glob("packages/dimos-*/python"))
+
+
+def normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def build(package: str, out: Path, scratch: Path) -> Path:
+    """Build the sdist and the wheel from it into `out`, as a release does. Returns the wheel."""
+    command = ["uv", "build", "--package", package, "--no-sources", "--out-dir"]
+    subprocess.run([*command, out], cwd=REPO_ROOT, check=True)
+    subprocess.run([*command, scratch / "from-tree", "--wheel"], cwd=REPO_ROOT, check=True)
+    name = f"{package.replace('-', '_')}-*.whl"
+    (wheel,) = out.glob(name)
+    (from_tree,) = (scratch / "from-tree").glob(name)
+    difference = wheel_files(wheel) ^ wheel_files(from_tree)
+    if difference:
+        fail(
+            f"The wheel of {package} from the sdist and the one from the tree differ in",
+            sorted(difference),
+        )
+    return wheel
+
+
+def wheel_files(wheel: Path) -> set[str]:
+    with zipfile.ZipFile(wheel) as archive:
+        return set(archive.namelist())
+
+
+def required_siblings(wheels: dict[str, Path]) -> dict[str, set[str]]:
+    """For each package, the packages of `wheels` that it requires, directly or not."""
+    direct = {}
+    for package, wheel in wheels.items():
+        with zipfile.ZipFile(wheel) as archive:
+            (metadata,) = (n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+            lines = message_from_bytes(archive.read(metadata)).get_all("Requires-Dist", [])
+        names = {normalize(re.match(r"[\w.-]+", line).group()) for line in lines}
+        direct[package] = names & wheels.keys()
+    return {package: reachable(package, direct) for package in wheels}
+
+
+def reachable(package: str, direct: dict[str, set[str]]) -> set[str]:
+    found: set[str] = set()
+    todo = [package]
+    while todo:
+        new = direct[todo.pop()] - found
+        found |= new
+        todo.extend(new)
+    return found
+
+
+def file_errors(wheels: dict[str, set[str]]) -> list[str]:
+    """What no wheel may hold, and what only one may. Maps a package to the paths in its wheel."""
+    errors = []
+    owners: dict[str, str] = {}
+    for package, files in sorted(wheels.items()):
+        for path in sorted(files):
+            name = path.rsplit("/", 1)[-1]
+            if ".dist-info/" in path:
+                continue
+            if path in owners:
+                errors.append(f"{path}: in {owners[path]} and in {package}")
+            owners[path] = package
+            if name == "__init__.py" and (package, path) != (CORE, CORE_INIT):
+                errors.append(f"{package}: {path}: the only __init__.py is {CORE_INIT} of {CORE}")
+            if (
+                name == "conftest.py"
+                or (name.startswith("test_") and name.endswith(".py"))
+                or path.startswith(FIXTURE_FOLDERS)
+            ):
+                errors.append(f"{package}: {path}: a test file")
+            if name.endswith((".lcm", ".rs", ".md")) or name in ("Cargo.toml", "Cargo.lock"):
+                errors.append(f"{package}: {path}: a message definition, a crate or a docs page")
+    return errors
+
+
+def message_classes() -> set[str]:
+    """Where core's wheel holds the class of each message definition."""
+    return {
+        f"dimos/msgs/raw/{definition.parent.name}/{definition.stem}.py"
+        for definition in REPO_ROOT.glob(f"packages/{CORE}/msgs/*/*.lcm")
+    }
+
+
+def moved_file_errors(
+    previous: dict[str, list[str]], wheels: dict[str, set[str]], requires: dict[str, set[str]]
+) -> list[str]:
+    """Files of the last release that now sit in a wheel which does not require their old owner.
+
+    pip installs such a wheel first and then removes the files that the old owner listed.
+    """
+    errors = []
+    for old_owner, old_files in sorted(previous.items()):
+        left = set(old_files) - wheels.get(old_owner, set())
+        for package, files in sorted(wheels.items()):
+            if package != old_owner and old_owner not in requires[package]:
+                errors.extend(
+                    f"{path}: moved from {old_owner} to {package}, which does not require it"
+                    for path in sorted(left & files)
+                )
+    return errors
+
+
+def import_errors(
+    failures: dict[str, str], modules: set[str], optional: dict[str, str]
+) -> list[str]:
+    """Compare the modules that did not import with optional_modules.txt.
+
+    `failures` maps a module to why its import failed, `optional` maps a module of the list
+    to the module it misses.
+    """
+    errors = [
+        f"{module}: {reason}"
+        for module, reason in sorted(failures.items())
+        if reason != f"misses {optional.get(module)}"
+    ]
+    for module in sorted(optional.keys() - failures.keys()):
+        problem = "it imports" if module in modules else "it is not in the wheel"
+        errors.append(f"{module}: on the list of optional modules, but {problem}")
+    return errors
+
+
+def read_optional(package: str) -> dict[str, str]:
+    lines = (REPO_ROOT / "packages" / package / "python" / "optional_modules.txt").read_text()
+    entries = (line.split() for line in lines.splitlines() if line and not line.startswith("#"))
+    return {module: misses for module, misses in entries}
+
+
+def modules_of(files: set[str]) -> set[str]:
+    paths = (Path(path) for path in files if path.endswith(".py"))
+    return {
+        ".".join(path.parent.parts if path.name == "__init__.py" else path.with_suffix("").parts)
+        for path in paths
+    }
+
+
+def import_failure(python: Path, module: str, work: Path, env: dict[str, str]) -> str:
+    """Import `module` in a process of its own. Returns why it failed, or nothing."""
+    try:
+        result = subprocess.run(
+            [python, "-c", IMPORT_MODULE, module],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=IMPORT_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return f"still importing after {IMPORT_TIMEOUT} s"
+    if result.returncode == 0:
+        return ""
+    return (result.stderr.strip().splitlines() or [f"exit code {result.returncode}"])[-1]
+
+
+def check_install(package: str, wheel: Path, scratch: Path) -> None:
+    """Install one wheel as a user does and check what the environment can do."""
+    venv = scratch / f"venv-{package}"
+    work = scratch / f"work-{package}"
+    work.mkdir()
+    python = venv / "bin" / "python"
+    # Nothing of the workspace may reach the environment, and its runs leave nothing behind.
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
+    env["XDG_STATE_HOME"] = str(scratch / "state")
+
+    def run(*command: str | Path, **kwargs: object) -> str:
+        return subprocess.run(command, cwd=work, env=env, check=True, text=True, **kwargs).stdout
+
+    step(f"{package}: install with pip")
+    run(sys.executable, "-m", "venv", venv)
+    run(python, "-m", "pip", "install", "--find-links", wheel.parent, wheel)
+    run(python, "-m", "pip", "check")
+
+    step(f"{package}: import every module")
+    modules = sorted(modules_of(wheel_files(wheel)))
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        reasons = pool.map(lambda module: import_failure(python, module, work, env), modules)
+    failures = {module: reason for module, reason in zip(modules, reasons, strict=True) if reason}
+    errors = import_errors(failures, set(modules), read_optional(package))
+    if errors:
+        fail(
+            f"Modules of {package} that do not import with what it declares, and are not in "
+            "optional_modules.txt with the module they miss",
+            errors,
+        )
+    print(f"{len(modules) - len(failures)} modules import, {len(failures)} are optional")
+
+    if package == CORE:
+        step(f"{package}: what the environment does not hold")
+        names = run(python, "-c", INSTALLED, stdout=subprocess.PIPE).split()
+        installed = {normalize(name) for name in names}
+        if installed & NOT_WITH_CORE:
+            fail(f"An install of {CORE} alone brought", sorted(installed & NOT_WITH_CORE))
+
+    step(f"{package}: smoke test")
+    # A copy: a script that runs from its own folder would import the checkout's dimos/.
+    run(python, shutil.copy(REPO_ROOT / "packages" / package / "python" / "smoke.py", work))
+
+
+def step(title: str) -> None:
+    print(f"\n=== {title}", flush=True)
+
+
+def fail(title: str, errors: list[str]) -> None:
+    sys.exit("\n".join([f"{title}:", *(f"  {error}" for error in errors)]))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("folder", type=Path, help="where the built files go, new or empty")
+    parser.add_argument("--previous", type=Path, help="wheel-files.json of the last release")
+    args = parser.parse_args()
+    out = args.folder.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        sys.exit(f"{out} is not empty")
+
+    with tempfile.TemporaryDirectory() as temporary:
+        scratch = Path(temporary)
+
+        step("Build as for a release")
+        wheels = {package: build(package, out, scratch) for package in public_packages()}
+        files = {package: wheel_files(wheel) for package, wheel in wheels.items()}
+        (out / "wheel-files.json").write_text(
+            json.dumps({package: sorted(paths) for package, paths in files.items()}, indent=1)
+        )
+
+        step("Who owns which file")
+        errors = file_errors(files)
+        errors += [f"{CORE}: {path}: missing" for path in sorted(message_classes() - files[CORE])]
+        if args.previous:
+            previous = json.loads(args.previous.read_text())
+            errors += moved_file_errors(previous, files, required_siblings(wheels))
+        if errors:
+            fail("The wheels hold the wrong files", errors)
+
+        for package, wheel in wheels.items():
+            check_install(package, wheel, scratch)
+
+    print("\nThe packages are fine.")
+
+
+if __name__ == "__main__":
+    main()
