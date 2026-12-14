@@ -90,27 +90,30 @@ def test_other_packages_of_the_install_are_merged_but_a_second_copy_is_not(
     assert result.split() == ["True", "False"]
 
 
-def test_editable_members_come_from_the_selected_checkout(tmp_path: Path) -> None:
+def test_members_and_root_trees_come_from_the_selected_checkout(tmp_path: Path) -> None:
     paths = []
     for name in ("active", "other"):
         repo = tmp_path / name
         core = repo / "packages/dimos-core/python/dimos"
         member = repo / "packages/dimos-extra/python/dimos"
-        core.mkdir(parents=True)
-        member.mkdir(parents=True)
+        tree = repo / "dimos"
+        for folder in (core, member, tree):
+            folder.mkdir(parents=True)
         (repo / ".git").touch()  # A linked worktree has a .git file.
         shutil.copy(_PACKAGE_DIR / "__init__.py", core)
         (member / f"{name}_member.py").touch()
-        paths.extend([core.parent, member.parent])
+        (tree / f"{name}_root.py").touch()
+        paths.extend([core.parent, member.parent, repo])
 
+    names = ("active_member", "active_root", "other_member", "other_root")
     result = _run(
         "from importlib.util import find_spec\n"
-        "print(*(find_spec('dimos.' + n) is not None for n in ('active_member', 'other_member')))",
+        f"print(*(find_spec('dimos.' + n) is not None for n in {names}))",
         tmp_path,
         *paths,
     )
 
-    assert result.split() == ["True", "False"]
+    assert result.split() == ["True", "True", "False", "False"]
 
 
 @pytest.mark.parametrize("checkout", [True, False], ids=["checkout", "installed"])
