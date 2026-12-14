@@ -15,7 +15,7 @@ source .venv/bin/activate
 dimos run sim2-basic
 ```
 
-The [basic blueprint](../../../dimos/sim2/examples/basic.py) mounts sensor
+The [basic blueprint](/dimos/sim2/examples/basic.py) mounts sensor
 hardware on a joint-driven pusher.
 
 ## Hardware and geometry
@@ -38,9 +38,18 @@ Rolling lidar retains a bounded history for firing times and counts gaps.
 An encoder measures a named subset of joints. The IMU projects world angular
 velocity and gravity-subtracted acceleration into its own axes.
 
+Mounted devices announce their robot and joint layout through the hardware
+composition. The physics owner resolves mounts once at startup. A device
+reads its rows from the same complete observation through `DeviceState`
+and submits named joint targets through `ActionCommand`. The acquisition
+wall timestamp travels with the sample for comparison with real sensors.
+Only simulation time advances sampling schedules, command deadlines and
+expiry. A camera checks image age before and after rendering, so a slow
+renderer cannot publish an old frame with a new timestamp.
+
 ## Observations
 
-The message definitions live in [dimos/messages](../../../dimos/messages).
+The message definitions live in [dimos/messages](/dimos/messages).
 The normal build generates their Python bindings. Publisher and reader need
 the same schemas. The compact wire layout changes the old LCM fingerprint.
 
@@ -95,13 +104,14 @@ CBOR commands execute once on acceptance.
 | Backend | Supported dynamics and controls |
 | --- | --- |
 | `dimos.sim2.physics.mujoco.MujocoBackend` | Native USD import, free bodies and articulated robots. Named position, velocity, kp, kd and feedforward effort interfaces form one motor command. |
-| `dimos.sim2.physics.dimsim.backend.DimSimBackend` | DimSim’s Rapier world, free props and planar bases. Name the robot mount namespaces with `partial(DimSimBackend, robots=("base",))`. Command x, y and yaw through the velocity interface. Hold sets the requested velocities to zero. |
+| `dimos.sim2.physics.dimsim.backend.DimSimBackend` | DimSim’s Rapier world, free props and planar bases. Use the discovered mounts, or declare namespaces with `partial(DimSimBackend, robots=("base",))`. Command x, y and yaw through the velocity interface. Hold sets the requested velocities to zero. |
 
 Use MuJoCo for a G1. The planar backend runs a pinned Rapier dependency in
 Deno as a child of the physics owner. Only an explicit step advances it.
 The two engines share the observation, command and time contracts. They model
-different dynamics. See the [DimSim tests](../../../dimos/sim2/physics/dimsim/test_backend.py)
-for the room, wall, gravity and push cases.
+different dynamics. See the [DimSim tests](/dimos/sim2/physics/dimsim/test_backend.py)
+for the room, wall, gravity and push cases and the same serialized planar drive
+and stop command exercised on both engines.
 
 `status()` reports time, real-time factor, late steps, accepted and rejected
 commands, expired targets, dropped observations and publication faults.

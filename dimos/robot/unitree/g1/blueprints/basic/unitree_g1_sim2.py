@@ -20,9 +20,8 @@ from pathlib import Path
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.mapping.voxels.module import VoxelGridMapper
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.unitree.g1.sim2_policy import JOINTS, G1PolicyModule
-from dimos.robot.unitree.g1.sim2_scene import TORSO, G1Desk, G1DeskConfig
-from dimos.sim2.description import joint_paths
+from dimos.robot.unitree.g1.sim2_policy import G1PolicyModule
+from dimos.robot.unitree.g1.sim2_scene import TORSO, G1Desk
 from dimos.sim2.module import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
@@ -38,10 +37,7 @@ from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.utils.data import LfsPath
 
 IMU = ImuConfig("imu", orientation="ideal")
-_MODEL = G1DeskConfig.model_fields["usd"].default
-_PATHS = joint_paths(_MODEL)
-JOINT_IDS = tuple(_PATHS[name] for name in JOINTS)
-ENCODERS = EncoderConfig(JOINT_IDS, hz=50)
+ENCODERS = EncoderConfig(joints=None, hz=50)
 CAMERA = CameraConfig("camera")
 LIDAR_MODEL = UsdModel.from_file(Path(__file__).parents[2] / "assets/mid360.usda")
 LIDAR = LidarConfig(
@@ -87,11 +83,10 @@ unitree_g1_sim2 = autoconnect(
     SimModule.blueprint(
         backend=MujocoBackend,
         observation_hz=200,
-        joint_ids=JOINT_IDS,
     ),
     SimJointEncoderModule.blueprint(sensor=ENCODERS),
     VoxelGridMapper.blueprint(
         device="CPU:0", carve_columns=False, block_count=100_000, emit_every=5
     ).remappings([(VoxelGridMapper, "lidar", "pointcloud")]),
-    G1PolicyModule.blueprint(scene=_MODEL),
+    G1PolicyModule.blueprint(),
 ).global_config(viewer="none", transport="zenoh", n_workers=8)

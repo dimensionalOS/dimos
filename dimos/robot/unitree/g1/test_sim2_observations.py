@@ -31,7 +31,6 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
-    JOINT_IDS,
     LIDAR,
     LIDAR_MODEL,
     unitree_g1_sim2,
@@ -141,7 +140,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     assert poses_by_id(after)[PELVIS].position.z > 0.68
     assert poses_by_id(after)[PELVIS].position.x - poses_by_id(before)[PELVIS].position.x > 0.2
     assert joints.position[
-        joints.name.index(next(n for n in JOINT_IDS if n.endswith("/left_elbow_joint")))
+        joints.name.index(next(n for n in joints.name if n.endswith("/left_elbow_joint")))
     ] == pytest.approx(1.1, abs=0.12)
     assert poses_by_id(sim.inspect())[PELVIS].position.z > 0.68
     assert (
@@ -181,7 +180,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
                 body_ids=list(backend.body_ids),
                 body_values_length=bodies.size,
                 body_values=bodies.ravel().tolist(),
-                joint_truth=backend.read_joints(JOINT_IDS),
+                joint_truth=backend.read_joints(backend.joint_ids),
             )
             scan = lidar.measure(state)
         assert scan is not None

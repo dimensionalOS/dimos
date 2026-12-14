@@ -12,6 +12,10 @@ mjrf: Any
 # --- model / data -----------------------------------------------------
 
 class MjModel:
+    light_ambient: NDArray[np.float32]
+    light_diffuse: NDArray[np.float32]
+    light_specular: NDArray[np.float32]
+    mat_emission: NDArray[np.float32]
     nq: int
     nv: int
     nu: int
@@ -23,6 +27,8 @@ class MjModel:
     # Listing every one is impractical; type rare accesses as `Any` so
     # mypy lets dimos use them without us tracking every API addition.
     def __getattr__(self, name: str) -> Any: ...
+    @classmethod
+    def from_binary_path(cls, path: str) -> MjModel: ...
     @classmethod
     def from_xml_path(cls, path: str) -> MjModel: ...
     @classmethod
@@ -52,6 +58,7 @@ class MjSpec:
     def compile(self) -> MjModel: ...
 
 class MjvOption:
+    flags: NDArray[np.uint8]
     geomgroup: NDArray[np.uint8]
     def __init__(self) -> None: ...
 
@@ -77,6 +84,8 @@ class MjvGLCamera:
     orthographic: int
 
 class MjvScene:
+    lights: Any
+    nlight: int
     flags: NDArray[np.uint8]
     geoms: Any
     ngeom: int
@@ -155,10 +164,22 @@ class mjtCamera:
     mjCAMERA_FREE: int
     mjCAMERA_TRACKING: int
 
+class mjtVisFlag:
+    mjVIS_TEXTURE: int
+
+class mjtColorSpace:
+    mjCOLORSPACE_SRGB: int
+    mjCOLORSPACE_LINEAR: int
+
 class mjtRndFlag:
+    mjRND_SHADOW: int
+    mjRND_SKYBOX: int
     mjRND_REFLECTION: int
 
 class mjtGeom:
+    name: str
+    def __init__(self, value: int) -> None: ...
+    mjGEOM_ELLIPSOID: int
     mjGEOM_PLANE: int
     mjGEOM_SPHERE: int
     mjGEOM_CAPSULE: int
@@ -171,6 +192,7 @@ class mjtTexture:
     mjTEXTURE_2D: int
 
 class mjtBuiltin:
+    mjBUILTIN_FLAT: int
     mjBUILTIN_GRADIENT: int
     mjBUILTIN_CHECKER: int
 
@@ -198,6 +220,7 @@ class mjtIntegrator:
     mjINT_IMPLICITFAST: int
 
 class mjtBias:
+    mjBIAS_NONE: int
     mjBIAS_AFFINE: int
 
 class mjtSensor:
@@ -205,6 +228,14 @@ class mjtSensor:
     mjSENS_GYRO: int
 
 def mj_resetData(model: MjModel, data: MjData) -> None: ...
+
+mjMINVAL: float
+
+def mj_copyData(dest: MjData, model: MjModel, src: MjData) -> None: ...
+def mj_contactForce(m: MjModel, d: MjData, id: int, result: NDArray[np.float64]) -> None: ...
+def mju_quat2Mat(res: NDArray[np.float64], quat: NDArray[np.float64]) -> None: ...
+def mju_mat2Quat(res: NDArray[np.float64], mat: NDArray[np.float64]) -> None: ...
+def mj_comVel(model: MjModel, data: MjData) -> None: ...
 def mj_kinematics(model: MjModel, data: MjData) -> None: ...
 def mj_comPos(model: MjModel, data: MjData) -> None: ...
 def mj_camlight(model: MjModel, data: MjData) -> None: ...

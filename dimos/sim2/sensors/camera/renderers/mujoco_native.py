@@ -34,7 +34,13 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.renderers.mujoco import _NO_COLOR, _NO_DEPTH, _shared_views
+from dimos.sim2.sensors.camera.renderers.mujoco import (
+    _NO_COLOR,
+    _NO_DEPTH,
+    _shared_views,
+    normalize_legacy_lights,
+)
+from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The sensor's pixel pitch, in metres. Only its ratio to the focal length matters.
@@ -71,6 +77,7 @@ class _NativeMujocoRenderer:
     def __init__(self) -> None:
         self._cameras: dict[str, CameraConfig] = {}
         self._camera_ids: dict[str, int] = {}
+        self._sites: dict[str, int] = {}
         self._context: Any = None
         self._scene: Any = None
         self._targets: dict[str, Any] = {}
@@ -78,7 +85,7 @@ class _NativeMujocoRenderer:
         self._resources: Any = None
         self._lights: Any = None
         self._renderables: Any = None
-        self._rects: dict[str, dict[str, tuple[int, int, int, int]]] = {}
+        self._rects: dict[str, tuple[int, int, int, int]] = {}
         self._atlases: dict[str, Any] = {}
 
     def _load_geometry(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
@@ -110,8 +117,16 @@ class _NativeMujocoRenderer:
             )
         self.geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         self.geometry.select_surfaces()
-        if not {c.frame_id for c in cameras} <= set(self.geometry.body_ids):
-            raise ValueError("camera frames must exist in the composed USD scene")
+        normalize_legacy_lights(self.geometry.model)
+        # A mounted camera can expose its optical frame below its rigid housing.
+        # The authored offset is a site, never another dynamics coordinate.
+        self._sites = {}
+        for camera in cameras:
+            if camera.frame_id not in self.geometry.body_ids:
+                try:
+                    self._sites[camera.frame_id] = self.geometry.model.site(camera.frame_id).id
+                except KeyError as exc:
+                    raise ValueError("camera frames must exist in the composed USD scene") from exc
         # MuJoCo scales clipping by the scene extent; keep a 1 cm near plane.
         self.geometry.model.vis.map.znear = 0.01 / self.geometry.model.stat.extent
         self._cameras = {c.frame_id: c for c in cameras}
@@ -123,11 +138,17 @@ class _NativeMujocoRenderer:
     def _set_cameras(self, sample: WorldState, camera_ids: tuple[str, ...]) -> None:
         self.geometry.set_poses(sample)
         for name in camera_ids:
-            body = self.geometry.model.body(name).id
+            model, data = self.geometry.model, self.geometry.data
             camera = self._camera_ids[name]
-            self.geometry.model.cam_pos[camera] = self.geometry.data.xpos[body]
-            self.geometry.model.cam_quat[camera] = Rotation.from_matrix(
-                self.geometry.data.xmat[body].reshape(3, 3) @ np.diag([1, -1, -1])
+            if name in self._sites:
+                site = self._sites[name]
+                position, axes = data.site_xpos[site], data.site_xmat[site]
+            else:
+                body = model.body(name).id
+                position, axes = data.xpos[body], data.xmat[body]
+            model.cam_pos[camera] = position
+            model.cam_quat[camera] = Rotation.from_matrix(
+                axes.reshape(3, 3) @ np.diag([1, -1, -1])
             ).as_quat(scalar_first=True)
         mujoco.mj_camlight(self.geometry.model, self.geometry.data)
 
@@ -144,24 +165,24 @@ class _NativeMujocoRenderer:
             self._lights = mjrf.ModelLights(native_scene, self._resources)
             self._renderables = mjrf.ModelRenderables(native_scene, self._resources)
             self._renderables.set_options(mujoco.MjvOption())
+            columns = math.ceil(math.sqrt(len(cameras)))
+            width = height = 0
+            for start in range(0, len(cameras), columns):
+                row = cameras[start : start + columns]
+                x = 0
+                for c in row:
+                    self._rects[c.frame_id] = (x, height, c.width, c.height)
+                    x += c.width
+                width = max(width, x)
+                height += max(c.height for c in row)
+            # MuJoCo 4 recreates its offscreen swapchain when the submitted
+            # viewport extents change. Share one atlas size across RGB and depth.
             for kind, dtype, pixel_format in (
                 ("color", np.uint8, mjrf.PixelFormat.PIXEL_FORMAT_RGB8),
                 ("depth", np.float32, mjrf.PixelFormat.PIXEL_FORMAT_R32F),
             ):
-                selected = tuple(c for c in cameras if getattr(c, kind))
-                if not selected:
+                if not any(getattr(c, kind) for c in cameras):
                     continue
-                rects = self._rects[kind] = {}
-                columns = math.ceil(math.sqrt(len(selected)))
-                width = height = 0
-                for start in range(0, len(selected), columns):
-                    row = selected[start : start + columns]
-                    x = 0
-                    for c in row:
-                        rects[c.frame_id] = (x, height, c.width, c.height)
-                        x += c.width
-                    width = max(width, x)
-                    height += max(c.height for c in row)
                 shape = (height, width, 3) if kind == "color" else (height, width)
                 atlas = self._atlases[kind] = np.zeros(shape, dtype=dtype)
                 config = mjrf.RenderTargetConfig(
@@ -187,17 +208,24 @@ class _NativeMujocoRenderer:
         self._renderables.update(data)
         result = {name: (_NO_COLOR, _NO_DEPTH) for name in camera_ids}
         for kind, atlas in self._atlases.items():
+            rects = {
+                name: self._rects[name] for name in camera_ids if getattr(self._cameras[name], kind)
+            }
+            if not rects:
+                continue
+            # Anchor each due subset at the atlas's upper-right corner. In
+            # OpenGL coordinates this keeps the maximum viewport X/Y constant,
+            # even when cameras with different rates or image types are absent.
+            dx = atlas.shape[1] - max(x + w for x, y, w, h in rects.values())
+            dy = -min(y for x, y, w, h in rects.values())
+            rects = {name: (x + dx, y + dy, w, h) for name, (x, y, w, h) in rects.items()}
             views = []
             cameras = {}
-            for name in camera_ids:
-                config = self._cameras[name]
-                if not getattr(config, kind):
-                    continue
+            for name, (x, y, w, h) in rects.items():
                 camera = mujoco.MjvCamera()
                 camera.type = mujoco.mjtCamera.mjCAMERA_FIXED
                 camera.fixedcamid = self._camera_ids[name]
                 cameras[name] = gl_camera = mujoco.mjv_camera2GLCamera(model, data, camera)
-                x, y, w, h = self._rects[kind][name]
                 request = mjrf.RenderRequest()
                 request.scene = self._scene
                 request.target = self._targets[kind]
@@ -213,14 +241,12 @@ class _NativeMujocoRenderer:
                 if kind == "depth":
                     request.draw_mode = mjrf.DrawMode.DRAW_MODE_DEPTH
                 views.append(request)
-            if not views:
-                continue
             # The MuJoCo 4.0 OpenGL backend permits one readback per submission.
             # Batch all views of a channel into one atlas; share geometry across both.
             frame = self._context.render(views, [self._reads[kind]])
             self._context.wait_for_frame(frame)
             for name, gl_camera in cameras.items():
-                x, y, w, h = self._rects[kind][name]
+                x, y, w, h = rects[name]
                 pixels = atlas[y : y + h, x : x + w]
                 rgb, depth = result[name]
                 if kind == "color":
@@ -247,7 +273,7 @@ class _NativeMujocoRenderer:
 
 
 def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
-    """Import USD point/directional lights omitted by MuJoCo 4.0's USD decoder.
+    """Import USD lighting omitted by MuJoCo 4.0's USD decoder.
 
     This adapter uses the classic renderer's RGB light strengths; it is not a
     photometric renderer. Light transforms remain attached to their rigid body.
@@ -259,11 +285,14 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
 
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
+    names = {path.lstrip("/"): frame for frame, path in world_frame_prims(stage).items()}
     transforms = UsdGeom.XformCache()
     for prim in stage.Traverse():
         if not prim.HasAPI(UsdLux.LightAPI):
             continue
-        if not (prim.IsA(UsdLux.DistantLight) or prim.IsA(UsdLux.SphereLight)):
+        dome = prim.IsA(UsdLux.DomeLight) or prim.GetTypeName() == "DomeLight_1"
+        panel = prim.IsA(UsdLux.RectLight) or prim.IsA(UsdLux.DiskLight)
+        if not (dome or panel or prim.IsA(UsdLux.DistantLight) or prim.IsA(UsdLux.SphereLight)):
             raise ValueError(
                 f"MuJoCo camera cannot render USD light {prim.GetPath()}: {prim.GetTypeName()}"
             )
@@ -276,16 +305,42 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
             parent = parent.GetParent()
         body = spec.worldbody
         if parent:
-            name = str(parent.GetDisplayName() or parent.GetName())
+            path = str(parent.GetPath()).lstrip("/")
+            name = names.get(path, path)
             body = spec.body(name)
             transform = transform * transforms.GetLocalToWorldTransform(parent).GetInverse()
         color = np.asarray(light.GetColorAttr().Get(), dtype=float)
         if light.GetEnableColorTemperatureAttr().Get():
             color *= UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get())
         strength = float(light.GetIntensityAttr().Get()) * 2 ** float(light.GetExposureAttr().Get())
+        if dome:
+            # Approximate the environment by its authored diffuse ambient light.
+            spec.worldbody.add_light(
+                name=str(prim.GetPath()),
+                type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+                dir=(0.0, 0.0, -1.0),
+                diffuse=np.zeros(3),
+                specular=np.zeros(3),
+                ambient=color * strength * float(light.GetDiffuseAttr().Get()),
+                castshadow=False,
+            )
+            continue
         directional = prim.IsA(UsdLux.DistantLight)
         shaping = UsdLux.ShapingAPI(prim)
         cone = shaping.GetShapingConeAngleAttr().Get() if shaping else None
+        if panel:
+            # MuJoCo has no area emitter. Preserve the panel's position, emitting
+            # hemisphere (-Z), and relative power with one spot at its centre.
+            cone = 90.0 if cone is None else min(90.0, float(cone))
+            if not light.GetNormalizeAttr().Get():
+                if prim.IsA(UsdLux.RectLight):
+                    rect = UsdLux.RectLight(prim)
+                    area = float(rect.GetWidthAttr().Get()) * float(rect.GetHeightAttr().Get())
+                else:
+                    area = math.pi * float(UsdLux.DiskLight(prim).GetRadiusAttr().Get()) ** 2
+                x = transform.TransformDir(Gf.Vec3d(1, 0, 0))
+                y = transform.TransformDir(Gf.Vec3d(0, 1, 0))
+                strength *= area * Gf.Cross(x, y).GetLength()
         shadow = UsdLux.ShadowAPI(prim)
         casts_shadow = shadow.GetShadowEnableAttr().Get() if shadow else True
         kind = (

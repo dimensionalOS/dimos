@@ -45,6 +45,7 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.unitree.g1.sim2_scene import desk_model
 from dimos.sim2.description import SceneConfig, joint_paths
 from dimos.sim2.module import SimModule
 from dimos.utils.data import LfsPath
@@ -100,7 +101,7 @@ class G1PolicyModule(Module):
         if self.config.period_ns <= 0 or self.config.command_ttl_ns < self.config.period_ns:
             raise ValueError("command TTL must cover a positive policy period")
         self._clock_id = self._simulation.simulation_config()["sim_clock_id"]
-        scene = self.config.scene
+        scene = self.config.scene if self.config.scene is not None else desk_model()
         if not isinstance(scene, UsdModel):
             raise ValueError("G1PolicyModule requires its robot USD for joint names and limits")
         paths = joint_paths(scene)
