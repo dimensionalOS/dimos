@@ -98,6 +98,8 @@ def _run(
     Manifest(suite, rules, sampling_seed, cases).save(run / "suite.json")
     base = {
         "split": "dev",
+        "commit": "same-build",
+        "dirty": False,
         "blueprint": "fake",
         "policy": None,
         "overrides": ["--set-x=1"],
@@ -134,7 +136,7 @@ def test_an_interrupted_run_keeps_the_stop_time_it_recorded(tmp_path: Path) -> N
 def test_a_run_carries_its_commit_and_one_recorded_before_that_has_none(tmp_path: Path) -> None:
     case = _case("mined-s1-a", "mined", 0.8)
     old, new = tmp_path / "old", tmp_path / "new"
-    _run(old, [case], [_result(case, "success")])
+    _run(old, [case], [_result(case, "success")], commit=None, dirty=None)
     _run(new, [case], [_result(case, "success")], commit="abc123", dirty=True)
     assert (load(old).run.commit, load(old).run.dirty) == (None, None)
     assert (load(new).run.commit, load(new).run.dirty) == ("abc123", True)
@@ -323,6 +325,10 @@ def test_report_leaves_out_cases_whose_control_never_met_the_feature(tmp_path: P
         ("missed", {}),
         ("invalid", {}),
         ("unknown", {}),
+        ("met", {"commit": "other-build"}),
+        ("met", {"commit": None}),
+        ("met", {"dirty": True}),
+        ("met", {"dirty": None}),
         ("met", {"policy": "other.bin"}),
         ("met", {"blueprint": "other"}),
         ("met", {"overrides": ["--set-x=2"]}),

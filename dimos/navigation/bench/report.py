@@ -422,7 +422,14 @@ def _control_evidence(
         if winner is None:
             continue
         source, control = winner
-        # A control measures the robot's own route. Never fall back to a superseded run.
+        # Only a known, clean revision can establish the same route across runs.
+        if source is not treatment and not (
+            source.run.commit
+            and source.run.commit == treatment.run.commit
+            and source.run.dirty is False
+            and treatment.run.dirty is False
+        ):
+            continue
         if (
             source.run.policy == treatment.run.policy
             and source.run.blueprint == treatment.run.blueprint

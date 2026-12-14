@@ -469,9 +469,9 @@ def recorded_scores(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Pa
     os.utime(results, (600.0, 600.0))
 
     # Use synthetic successful recordings for two caches, followed by a pruned episode.
-    x, y, z = cases[0].goal
+    goal_x, goal_y, goal_z = cases[0].goal
     times = T0 + np.arange(20)
-    xyz = np.tile([x, y, z + SHAPE.base_height], (len(times), 1))
+    xyz = np.tile([goal_x, goal_y, goal_z + SHAPE.base_height], (len(times), 1))
     recording = Recording(
         end=float(times[-1]),
         pose=Poses(times, xyz, np.zeros_like(xyz)),
