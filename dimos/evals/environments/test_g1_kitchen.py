@@ -164,6 +164,29 @@ def test_pad_force_diagnostic_spans_two_controller_frames(repick: list[KitchenSa
         _carry_contacts([samples[0], carry])
 
 
+@pytest.mark.parametrize("rate", [1000, 2000])
+def test_finer_steps_preserve_the_clock_and_expose_a_single_weak_pad(
+    repick: list[KitchenSample], rate: int
+) -> None:
+    config = KitchenConfig.model_validate(
+        {"scenario": "reverse", "physics_hz": rate, "delay_steps": 3, "hand_delay_steps": 1}
+    )
+    assert KitchenConfig.model_validate_json(config.model_dump_json()) == config
+    assert (config.delay_steps, config.hand_delay) == (3, 1)
+    count = config.solves_per_tick
+    assert count == rate // HZ
+    frames = _stationary(config)
+    assert kitchen_metrics(config, frames)["duration_s"] == (config.ticks + RELEASE) / HZ
+    old_rate = KitchenConfig(scenario="reverse")
+    assert kitchen_metrics(old_rate, frames)["issues"] == ["Incomplete observation window"]
+    row = replace(repick[2], carry_pad_min_n=(8.0,) * (count - 1) + (0.5,))
+    result = _carry_contacts([row], count)
+    assert result["first_below_one_s"] == (count - 1) / rate
+    assert result["longest_below_one_s"] == 1 / rate
+    with pytest.raises(ValueError, match="pad force"):
+        _carry_contacts([replace(row, carry_pad_min_n=(8.0,) * SOLVES)], count)
+
+
 def test_repick_needs_two_distinct_lifts(repick: list[KitchenSample]) -> None:
     assert _repick_checks(repick) == []
     assert _repick_checks(repick[:-1]) == ["Missing sustained second lift"]
@@ -346,7 +369,10 @@ def _stationary(config: KitchenConfig) -> list[KitchenSample]:
             (0.0, 0.0, 0.77),
             0.0,
             (0.0, 0.0, 0.81),
-            tuple(replace(still, time=(t * SOLVES + k) / (HZ * SOLVES)) for k in range(SOLVES)),
+            tuple(
+                replace(still, time=(t * config.solves_per_tick + k) / config.physics_hz)
+                for k in range(config.solves_per_tick)
+            ),
             {},
             None,
             None,

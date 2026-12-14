@@ -518,16 +518,17 @@ class KitchenSubject(EvalSubject):
             carrying = bool(receipt and receipt.action.verb == "carry")
             # Body delay can be identified from signed motor receipts. A
             # separately clocked gripper has its own transport delay.
+            substeps = settings.solves_per_tick // SOLVES
             events = sorted({settings.delay_steps, settings.hand_delay, SOLVES})
             if events[0]:
-                backend.advance(events[0], on_substep=observe)
+                backend.advance(events[0] * substeps, on_substep=observe)
             for start, end in pairwise(events):
                 if start == settings.hand_delay:
                     io.write_hands(
                         required=any(task.can_command_gripper(g.name) for g in task.grippers)
                     )
                 targets = [body_command(command)] if start == settings.delay_steps else []
-                backend.advance(end - start, targets, on_substep=observe)
+                backend.advance((end - start) * substeps, targets, on_substep=observe)
             sample = KitchenSample(
                 stamp,
                 pelvis,

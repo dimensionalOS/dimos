@@ -58,6 +58,25 @@ A successful action receipt alone is insufficient. Inspect each case's
 grader requires at least 1 N at each of the four pads on every 2 ms
 physics step, including the time between the 50 Hz observations.
 A failed gate stays in the results.
+
+To check discretization sensitivity, change only `physics_hz` in a copy
+of a delivery profile. The default 500 Hz run remains the reference.
+The evaluator also accepts 1000 and 2000 Hz. It keeps the policy at 50 Hz,
+the camera settings fixed, and `delay_steps` and `hand_delay_steps` in
+units of 2 ms. It samples foot and finger contact on every finer step.
+For example, the following repeats the same case at 1 ms.
+
+```bash
+jq '.physics_hz = 1000' workspace-run/identified/delivery.json > finer.json
+python -m dimos.evals.suites.g1_workspace ./finer-run --delivery finer.json
+```
+
+Compare duration below the pad threshold as well as the number of weak
+samples. Check `physics_hz`, `delay_ms` and `hand_delay_ms` in both manifests.
+An integrated run can issue different commands as soon as the measured
+state changes. A finer run by itself cannot tell you which model predicts
+hardware behavior.
+
 Read the optical errors under `perception` at exposure time and compare
 them with `perception.at_control`. The latter samples the positions available
 to the task at every command, including ticks without a new frame.

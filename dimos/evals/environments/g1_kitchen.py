@@ -53,6 +53,7 @@ from dimos.spec.actions import Action, ActionResult, Possession
 
 POLICY: Final = "holosoma_global_mocap"
 HZ = 50
+# Hardware delays stay in 2 ms increments even on a finer integration grid.
 SOLVES = 10
 SETTLE = 2 * HZ
 RELEASE = HZ
@@ -140,6 +141,7 @@ class KitchenConfig(EnvironmentConfig):
     record_actuators: bool = False
     dynamics: LoadDynamics | None = None
     calibration: WorkspaceCalibration | None = None
+    physics_hz: Literal[500, 1000, 2000] = Field(default=500, exclude_if=lambda value: value == 500)
     delay_steps: int = Field(default=0, ge=0, lt=SOLVES)
     hand_delay_steps: int | None = Field(default=None, ge=0, lt=SOLVES)
     output_root: Path = STATE_DIR / "evals" / "kitchen-artifacts"
@@ -180,6 +182,10 @@ class KitchenConfig(EnvironmentConfig):
             ):
                 raise ValueError("Surveyed transfer requires two reviewed surfaces")
         return self
+
+    @property
+    def solves_per_tick(self) -> int:
+        return self.physics_hz // HZ
 
     def exposure(self, tick: int) -> bool:
         """Sample on the first control tick at or after each camera deadline."""
@@ -296,7 +302,10 @@ class KitchenEnvironment(Environment):
             else "tin_approach",
         )
         if abs(plant.backend.model.opt.timestep * HZ * SOLVES - 1) > 1e-8:
-            raise ValueError("Kitchen evaluation requires 10 physics steps per 50 Hz tick")
+            raise ValueError("The reference plant requires a 500 Hz command delay grid")
+        # Refine only the offline integration step. Keep camera, command and
+        # policy clocks unchanged. The saved model must contain the new step.
+        plant.backend.model.opt.timestep = 1 / self.config.physics_hz
         artifacts = {
             "recording": directory / "recording.db",
             "model": directory / "plant.mjb",
@@ -356,7 +365,7 @@ class KitchenEnvironment(Environment):
             ),
             "config": self.config.model_dump(mode="json"),
             "control_hz": HZ,
-            "physics_hz": HZ * SOLVES,
+            "physics_hz": self.config.physics_hz,
             "delay_ms": self.config.delay_steps * 1000 / (HZ * SOLVES),
             "hand_delay_ms": self.config.hand_delay * 1000 / (HZ * SOLVES),
             "versions": {
@@ -491,7 +500,11 @@ def _landing_issue(
 
 
 def _repick_checks(
-    samples: Sequence[KitchenSample], layout: TableFixture | None = None, *, repick: bool = True
+    samples: Sequence[KitchenSample],
+    layout: TableFixture | None = None,
+    *,
+    repick: bool = True,
+    solves_per_tick: int = SOLVES,
 ) -> list[str]:
     """Grade physical delivery and, if requested, a separate second pickup."""
     roles = layout.roles if layout else None
@@ -527,7 +540,7 @@ def _repick_checks(
         # A camera or policy frame can completely miss a short unload.
         # Surveyed deliveries require all four pads on every solver tick.
         if not repick or layout is not None:
-            if len(row.carry_pad_min_n) != SOLVES:
+            if len(row.carry_pad_min_n) != solves_per_tick:
                 return ["Missing solver contact evidence during transport"]
             if not all(np.isfinite(n) and n >= 1 for n in row.carry_pad_min_n):
                 return ["A carrying pad fell below 1 N between policy frames"]
@@ -635,11 +648,11 @@ def _delivery_checks(samples: Sequence[KitchenSample]) -> list[str]:
     return []
 
 
-def _walk_metrics(motion: Sequence[KitchenSample]) -> dict[str, Any]:
+def _walk_metrics(motion: Sequence[KitchenSample], physics_hz: int) -> dict[str, Any]:
     """Keep long stationary reaches out of the reported walking cadence and jerk."""
     seconds = len(motion) / HZ
     feet = [f for sample in motion for f in sample.feet]
-    dt = 1 / (HZ * SOLVES)
+    dt = 1 / physics_hz
     path = measure_path(
         np.array([s.time for s in motion]), np.array([s.torso for s in motion]), cutoff_hz=8
     )
@@ -670,7 +683,7 @@ def _walk_metrics(motion: Sequence[KitchenSample]) -> dict[str, Any]:
     }
 
 
-def _crossings(motion: Sequence[KitchenSample]) -> list[dict[str, Any]]:
+def _crossings(motion: Sequence[KitchenSample], physics_hz: int) -> list[dict[str, Any]]:
     """Expose loaded turns separately from the empty return. A boundary step
     belongs to the whole walk even when it spans two phase recordings.
     """
@@ -689,24 +702,31 @@ def _crossings(motion: Sequence[KitchenSample]) -> list[dict[str, Any]]:
                     {
                         "phase": phase,
                         "start_s": segment[0].time - motion[0].time,
-                        **_walk_metrics(segment),
+                        **_walk_metrics(segment, physics_hz),
                     }
                 )
-        crossings.append({"action": action.model_dump(), **_walk_metrics(rows), "phases": phases})
+        crossings.append(
+            {"action": action.model_dump(), **_walk_metrics(rows, physics_hz), "phases": phases}
+        )
     return crossings
 
 
-def _carry_contacts(samples: Sequence[KitchenSample]) -> dict[str, Any]:
+def _carry_contacts(
+    samples: Sequence[KitchenSample], solves_per_tick: int = SOLVES
+) -> dict[str, Any]:
     """Report brief unloading even when it falls entirely between policy frames."""
     carry = [s for s in samples if s.receipt and s.receipt.action.verb == "carry"]
     values = np.array([n for s in carry for n in s.carry_pad_min_n])
     if not len(values):
         return {"solver_samples": 0}
-    if any(len(s.carry_pad_min_n) != SOLVES for s in carry) or not np.isfinite(values).all():
+    if (
+        any(len(s.carry_pad_min_n) != solves_per_tick for s in carry)
+        or not np.isfinite(values).all()
+    ):
         raise ValueError("Missing or invalid pad force samples during the carry")
     weak = values < 1.0
     edges = np.flatnonzero(np.diff(np.r_[False, weak, False])).reshape(-1, 2)
-    rate = SOLVES * HZ
+    rate = solves_per_tick * HZ
     return {
         "solver_samples": len(values),
         "minimum_n": float(values.min()),
@@ -832,7 +852,7 @@ def kitchen_metrics(
         metrics["perception"] = workspace_metrics(config, samples, readings)
         checks.extend(metrics["perception"]["issues"])
     motion = samples[SETTLE:]
-    if len(motion) < RELEASE or any(len(s.feet) != SOLVES for s in motion):
+    if len(motion) < RELEASE or any(len(s.feet) != config.solves_per_tick for s in motion):
         checks.append("Incomplete observation window")
         return metrics
     time_s = np.array([s.time for s in motion])
@@ -845,11 +865,11 @@ def kitchen_metrics(
     progress = float(delta @ [np.cos(yaw[0]), np.sin(yaw[0])])
     turn = float(yaw[-1] - yaw[0])
     feet = [f for sample in motion for f in sample.feet]
-    dt = 1 / (HZ * SOLVES)
+    dt = 1 / config.physics_hz
     if not np.allclose(np.diff([s.time for s in feet]), dt, atol=1e-8):
         checks.append("Non-contiguous physics recording")
         return metrics
-    metrics.update(_walk_metrics(motion), forward_m=progress, turn_rad=turn)
+    metrics.update(_walk_metrics(motion, config.physics_hz), forward_m=progress, turn_rad=turn)
     if (
         metrics["min_pelvis_m"] < 0.68
         or metrics["unsupported_s"] > 0
@@ -857,14 +877,19 @@ def kitchen_metrics(
     ):
         checks.append("Unstable support or hard impact")
     if config.scenario in ("repick", "delivery"):
-        metrics["carry_contacts"] = _carry_contacts(samples)
+        metrics["carry_contacts"] = _carry_contacts(samples, config.solves_per_tick)
         if config.scenario == "delivery":
             # A stopped attempt can be close in XY while still grasped. Conversely
             # a successful release can follow a failed carry. Keep both outcomes.
             metrics["resting_at_destination"] = (
                 _landing_issue(motion[-RELEASE:], motion[-1], config.tote_id, config.scene) is None
             )
-        issues = _repick_checks(motion, config.scene, repick=config.scenario == "repick")
+        issues = _repick_checks(
+            motion,
+            config.scene,
+            repick=config.scenario == "repick",
+            solves_per_tick=config.solves_per_tick,
+        )
         metrics["transfer_issues"] = issues
         checks.extend(issues)
         last = motion[-1].objects.get(config.tote_id)
@@ -885,7 +910,7 @@ def kitchen_metrics(
         if metrics["counter_tip_deg"] > 4:
             checks.append("Both heels tipped up while setting down a load")
         metrics["carrying"] = asdict(measure_gait(feet))
-        metrics["crossings"] = _crossings(motion)
+        metrics["crossings"] = _crossings(motion, config.physics_hz)
         metrics["objects"] = {name: asdict(o) for name, o in motion[-1].objects.items()}
         return metrics
 
