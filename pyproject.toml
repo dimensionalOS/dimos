@@ -326,8 +326,17 @@ control = [
 # In-process Holosoma tracker library; checkpoint installation is explicit.
 holosoma = [
     "dimos[control]",
-    # Temporary upstream packaging fix: portable native wheels and Linux-only evdev.
+    # Temporary fork for the portable native build and Global sparse-target API.
     "holosoma-inference @ git+https://github.com/Nabla7/holosoma@d23af9b89225f1d99ab758ba571a638b12dc6ae7#subdirectory=src/holosoma_inference",
+]
+
+# The G1 meta-blueprint imports both backends during discovery. HardwareModule
+# uses USD for body and hand frames even when no physics process is running.
+g1-holosoma = [
+    "dimos[holosoma,unitree,unitree-dds,cpu,sim]",
+    # The 4.13.0.92 Linux ARM wheel hit SIGILL (addvl) in detectMarkers
+    # without SVE. Qualify new wheels with the recorded RGB-D board first.
+    "opencv-contrib-python==4.12.0.88; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version >= '3.11' and python_version < '3.14'",
 ]
 
 # Motion planning and its interactive visualization, without perception or agents.
