@@ -15,9 +15,7 @@ from __future__ import annotations
 
 import base64
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import replace
-from functools import partial
 import html
 import json
 import os
@@ -995,14 +993,14 @@ def test_report_cannot_skip_a_later_control_on_stat_error(
     blocked = later if pattern else later / "results.jsonl"
     injected = False
 
-    def fail_once(
-        lookup: Callable[..., os.stat_result], path: Any, *args: Any, **kwargs: Any
-    ) -> os.stat_result:
+    real_stat = Path.stat
+
+    def fail_once(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
         nonlocal injected
-        if not injected and not isinstance(path, int) and Path(os.fsdecode(path)) == blocked:
+        if path == blocked and not injected:
             injected = True
             raise OSError("metadata unavailable")
-        return lookup(path, *args, **kwargs)
+        return real_stat(path, *args, **kwargs)
 
     page = tmp_path / "report.html"
     sidecar = tmp_path / "report.html.json"
@@ -1012,8 +1010,7 @@ def test_report_cannot_skip_a_later_control_on_stat_error(
     new, base = (selected, str(other)) if side == "new" else (str(other), selected)
     args = ["report", new, "--baseline", base, "--out", str(page)]
     with monkeypatch.context() as mp:
-        mp.setattr(os, "stat", partial(fail_once, os.stat))
-        mp.setattr(os, "lstat", partial(fail_once, os.lstat))
+        mp.setattr(Path, "stat", fail_once)
         refused = CliRunner().invoke(app, args)
     assert injected and refused.exit_code == 2 and "metadata unavailable" in refused.output
     assert page.read_bytes() == b"previous html"

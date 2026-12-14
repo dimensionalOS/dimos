@@ -655,10 +655,10 @@ def test_rescore_refuses_stat_error_and_retries(
         pruned = moved / SCORE_FILE
     blocked = {"pruned": second, "summary": results, "recording": recording}[source]
     original = _saved_files(first, second, pruned, results)
-    real_stat = os.stat
+    real_stat = Path.stat
     injected = False
 
-    def fail_once(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+    def fail_once(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
         nonlocal injected
         if path == blocked and not injected:
             injected = True
@@ -666,7 +666,7 @@ def test_rescore_refuses_stat_error_and_retries(
         return real_stat(path, *args, **kwargs)
 
     with monkeypatch.context() as mp:
-        mp.setattr(os, "stat", fail_once)
+        mp.setattr(Path, "stat", fail_once)
         refused = CliRunner().invoke(app, ["score", str(tmp_path)])
     assert injected and refused.exit_code == 1
     assert "metadata unavailable" in refused.output and str(blocked) in refused.output
