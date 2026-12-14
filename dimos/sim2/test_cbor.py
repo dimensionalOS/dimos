@@ -58,3 +58,16 @@ def test_invalid_cbor_entry_is_rejected(prop, field, value, error):
 def test_duplicate_property_is_ambiguous(prop):
     with pytest.raises(ValueError, match="duplicate"):
         validate_cbor_entries([prop, prop], {"box"})
+
+
+def test_repeated_observations_still_check_ownership_lengths_and_contents(prop):
+    validate_cbor_entries([prop], {"box"})
+    validate_cbor_entries([prop], {"box"})
+    with pytest.raises(ValueError, match="known entity"):
+        validate_cbor_entries([prop], {"other"})
+    prop.value_length += 1
+    with pytest.raises(ValueError, match="byte count"):
+        validate_cbor_entries([prop], {"box"})
+    prop.value = bytes(prop.value) + b"\x00"
+    with pytest.raises(ValueError, match="exactly one"):
+        validate_cbor_entries([prop], {"box"})
