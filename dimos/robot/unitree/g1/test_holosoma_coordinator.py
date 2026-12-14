@@ -420,6 +420,12 @@ def test_estimated_root_faults_stop_output_and_do_not_self_resume(coordinator, f
     assert status["reason"] == status["fault_reason"]
     assert status["root_source"] == "pointlio"
     assert status["root_alignment_source"] == "simulator_truth_once"
+    if fault == "future":
+        detail = status["fault_diagnostics"]
+        assert detail["root_minus_encoder_ms"] == pytest.approx(180)
+        assert detail["root_minus_encoder_receipt_ms"] == pytest.approx(0)
+        assert detail["root_buffered_ms"] == pytest.approx(0)
+        assert detail["rejected_capture_age_ms"] == pytest.approx(-180)
     if fault == "late":
         # Rejected input never replaces the last accepted sample.
         assert status["root_capture_time_s"] == 1
@@ -791,6 +797,7 @@ def test_common_estop_suppresses_fallback_motor_commands(coordinator, stop):
         for field in ("left_primary", "right_primary", "left_secondary", "right_secondary"):
             setattr(buttons, field, True)
         c.teleop_buttons.transport.publish(buttons)
+    assert c._estopped and c._tasks_estopped
     count = len(sent)
     clock.return_value += 0.02
     feedback(c, q, stamp=2.0)

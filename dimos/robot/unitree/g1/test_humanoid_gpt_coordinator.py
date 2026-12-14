@@ -296,6 +296,7 @@ def test_estop_latches_and_suppresses_every_motor_command(coordinator):
         buttons.right_secondary
     ) = True
     c.teleop_buttons.transport.publish(buttons)
+    assert c._estopped and c._tasks_estopped
     c._tick_loop._tick()
     assert len(sent) == before
     assert not c.task_invoke("humanoid_gpt", "activate")

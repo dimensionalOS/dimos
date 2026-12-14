@@ -831,14 +831,7 @@ class G1SonicWBCTask(BaseControlTask):
 
     def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
         # Suppress further targets; the connection deadman applies damping.
-        if all(
-            (
-                buttons.left_primary,
-                buttons.right_primary,
-                buttons.left_secondary,
-                buttons.right_secondary,
-            )
-        ):
+        if buttons.all_face_buttons:
             self.set_estop(True)
             return
         with self._control_lock:

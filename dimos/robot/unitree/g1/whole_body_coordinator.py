@@ -14,6 +14,7 @@
 
 """The G1 whole-body coordinator: standard task routing and latched-stop publication."""
 
+from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -58,6 +59,7 @@ from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionContext, ActionProvider, ActionResult
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
+from dimos.utils.generic import high_rate_worker_gc
 
 
 @runtime_checkable
@@ -145,6 +147,11 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         self._support_reason: str | None = (
             "No measured simulator support; enable contact_rate_hz on the body"
         )
+
+    async def main(self) -> AsyncIterator[None]:
+        # A full collection in this dedicated worker can span a 50 Hz tick.
+        with high_rate_worker_gc():
+            yield
 
     def _connect_robots(self) -> None:
         super()._connect_robots()
@@ -368,6 +375,24 @@ class G1WholeBodyCoordinator(ControlCoordinator):
             }
 
     def _dispatch(self, stream: str, msg: Any) -> None:
+        # Enter the same publication fence as Desktop before waiting on any
+        # operator or task lock. Inference may still be producing a command.
+        if stream == "teleop_buttons" and isinstance(msg, Buttons) and msg.all_face_buttons:
+            if not self._estopped:
+                self.set_estop(True)
+            return
+        # Measurements don't cancel a handover. Let the coordinator timestamp
+        # them before waiting on a busy control tick, independently of RPCs
+        # and operator inputs. The normal task lock still protects dispatch.
+        if stream in {
+            "g1_joint_state",
+            "g1_imu",
+            "g1_odom",
+            "workspace_estimate",
+            "object_contacts",
+        }:
+            super()._dispatch(stream, msg)
+            return
         with self._intent_lock:
             # Neutral heartbeats and unselected tracking observations must not
             # make the finite-choice RPC impossible to use from a connected XR
@@ -377,8 +402,6 @@ class G1WholeBodyCoordinator(ControlCoordinator):
                 or (isinstance(msg, Buttons) and msg.data == 0)
                 or stream
                 in {
-                    "object_contacts",
-                    "workspace_estimate",
                     "head_pose",
                     "left_cartesian_command",
                     "right_cartesian_command",

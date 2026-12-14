@@ -1095,8 +1095,9 @@ class G1HolosomaTask(BaseControlTask):
         except ValueError as error:
             self.localization.reason = str(error)
             if self.state_seen:
-                self.fault_diagnostics = diagnostics.rejected_root(self, msg)
+                self.fault_diagnostics = diagnostics.rejected_root(self, msg, received, t_now)
                 self.latch_fault(self.localization.reason)
+                logger.error("Holosoma rejected root", reason=str(error), **self.fault_diagnostics)
             return
 
     def on_joint_capture(self, msg: JointState, t_now: float) -> None:
@@ -1179,12 +1180,7 @@ class G1HolosomaTask(BaseControlTask):
     def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
         with self.lock:
             self.buttons_at = t_now
-            if (
-                buttons.left_primary
-                and buttons.right_primary
-                and buttons.left_secondary
-                and buttons.right_secondary
-            ):
+            if buttons.all_face_buttons:
                 self.latch_fault("Controller emergency stop; restart stack")
             elif buttons.left_primary and buttons.right_primary:
                 self.reason = "Five-point body control needs qualified torso and ankle tracking; use L3 for three-point"

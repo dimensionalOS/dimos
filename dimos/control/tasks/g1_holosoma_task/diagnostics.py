@@ -29,7 +29,12 @@ if TYPE_CHECKING:
     from dimos.msgs.nav_msgs.Odometry import Odometry
 
 
-def rejected_root(task: G1HolosomaTask, msg: Odometry) -> dict[str, Any]:
+def rejected_root(
+    task: G1HolosomaTask, msg: Odometry, received: float, checked: float
+) -> dict[str, Any]:
+    """Keep capture skew separate from time waiting on the other callbacks."""
+    clock = task.localization.clock
+    age = clock.age(msg.ts, checked)
     return {
         "kind": "root_input_rejected",
         "received_root_capture": msg.ts,
@@ -37,7 +42,15 @@ def rejected_root(task: G1HolosomaTask, msg: Odometry) -> dict[str, Any]:
         "received_root_position": list(msg.position),
         "received_root_orientation": list(msg.orientation),
         "root_innovation": task.localization.innovation,
-        "encoder_capture": task.localization.clock.capture,
+        "encoder_capture": clock.capture,
+        "root_minus_encoder_ms": (msg.ts - clock.capture) * 1000
+        if clock.capture is not None
+        else None,
+        "root_minus_encoder_receipt_ms": (received - clock.received) * 1000
+        if clock.capture is not None
+        else None,
+        "root_buffered_ms": (checked - received) * 1000,
+        "rejected_capture_age_ms": age * 1000 if age is not None else None,
         "gyro_capture": task.localization.gyro.latest_capture,
     }
 

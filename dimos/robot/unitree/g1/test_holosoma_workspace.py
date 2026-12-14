@@ -67,6 +67,24 @@ from dimos.simulation.scenes.kitchen_living.table import REHEARSAL
 @pytest.mark.parametrize(
     "coordinator", [{"root_source": "workspace", "root_alignment_source": "survey"}], indirect=True
 )
+def test_operator_intent_does_not_block_pelvis_feedback(coordinator: CoordinatorFixture) -> None:
+    c, _, clock, _, q = coordinator
+    task = c.get_task("holosoma")
+    assert isinstance(task, G1HolosomaTask)
+    clock.return_value += 0.012
+    with ThreadPoolExecutor(max_workers=1) as sensor, c._intent_lock:
+        sensor.submit(feedback, c, q, stamp=1.012, position=(2.012, 3.0, 0.8)).result(timeout=2)
+        assert task.localization.clock.capture == 1.012
+        assert task.localization.gyro.latest_capture == 1.012
+        assert task.localization.odom is not None
+        assert task.localization.odom.ts == 1.012
+    assert task.fault_reason is None
+
+
+@pytest.mark.parametrize("tracker", ["global_mocap"], indirect=True)
+@pytest.mark.parametrize(
+    "coordinator", [{"root_source": "workspace", "root_alignment_source": "survey"}], indirect=True
+)
 @pytest.mark.parametrize("imu_first", [False, True])
 def test_independent_sensor_callbacks_wait_for_both_pelvis_samples(
     coordinator: CoordinatorFixture, imu_first: bool

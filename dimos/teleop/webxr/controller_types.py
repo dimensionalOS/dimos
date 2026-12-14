@@ -138,6 +138,16 @@ class Buttons(UInt32):
     _ANALOG_MAX: int = 127
 
     @property
+    def all_face_buttons(self) -> bool:
+        """Both primary and secondary buttons are down on both controllers."""
+        return (
+            self.left_primary
+            and self.right_primary
+            and self.left_secondary
+            and self.right_secondary
+        )
+
+    @property
     def left_trigger_analog(self) -> float:
         """Left trigger analog value [0.0, 1.0], decoded from bits 16-22."""
         return ((self.data >> self._LEFT_TRIGGER_SHIFT) & self._ANALOG_MASK) / self._ANALOG_MAX

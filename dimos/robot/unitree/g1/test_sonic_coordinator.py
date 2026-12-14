@@ -357,6 +357,7 @@ def test_webxr_button_stream_stops_coordinator_publication(coordinator):
     buttons.left_primary = buttons.right_primary = True
     buttons.left_secondary = buttons.right_secondary = True
     c.teleop_buttons.transport.publish(buttons)
+    assert c._estopped and c._tasks_estopped
     before = len(sent)
     c._tick_loop._tick()
     assert len(sent) == before

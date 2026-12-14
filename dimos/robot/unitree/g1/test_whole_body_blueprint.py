@@ -162,6 +162,24 @@ def test_recorder_can_select_privileged_evidence_and_raw_lidar_independently(
         recorder.stop()
 
 
+@pytest.mark.parametrize("threshold", [700, 1800])
+def test_control_worker_scopes_gc_to_its_lifetime(threshold: int) -> None:
+    thresholds = gc.get_threshold()
+    control = G1MotorCoordinator(instance_name="ControlCoordinator")
+    assert control.dedicated_worker
+    try:
+        gc.set_threshold(threshold)
+        try:
+            control._start_main()
+            expected = 7000 if threshold == 700 else threshold
+            assert gc.get_threshold() == (expected, *thresholds[1:])
+        finally:
+            control.stop()
+        assert gc.get_threshold() == (threshold, *thresholds[1:])
+    finally:
+        gc.set_threshold(*thresholds)
+
+
 def test_recording_worker_restores_gc_on_stop(tmp_path: Path) -> None:
     thresholds = gc.get_threshold()
     recorder = G1SonicRecorder(db_path=tmp_path / "session.db", record_tf=False)

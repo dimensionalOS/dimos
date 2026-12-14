@@ -541,12 +541,7 @@ class G1HumanoidGPTTask(BaseControlTask):
     def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
         with self.lock:
             self.buttons_at = t_now
-            if (
-                buttons.left_primary
-                and buttons.right_primary
-                and buttons.left_secondary
-                and buttons.right_secondary
-            ):
+            if buttons.all_face_buttons:
                 self.latch_fault("Controller emergency stop; restart stack")
             elif buttons.left_primary and buttons.right_primary:
                 chord = (1 << Buttons.BITS["left_primary"]) | (1 << Buttons.BITS["right_primary"])
