@@ -57,9 +57,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && uv sync --frozen --no-install-workspace --python "${PYTHON_VERSION}" \
         --group tests-self-hosted
 
+# The reinstall runs core's build hook, which writes dimos/msgs/raw. uv's cache alone
+# would install core without running it.
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --python "${PYTHON_VERSION}" --group tests-self-hosted \
+        --reinstall-package dimos-core \
     && uv run python setup.py build_ext --inplace
 
 # DimSim's frontend and bridge dependencies, so nothing downloads at run time.
