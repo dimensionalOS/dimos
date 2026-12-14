@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import hashlib
@@ -513,14 +513,14 @@ def test_project_root_serializes_concurrent_clone(tmp_path, mocker):
     def clone(*args, **kwargs):
         with pytest.raises(Timeout), FileLock(data_dir / "repo.lock", timeout=0):
             pass
-        (data_dir / "repo" / ".git").mkdir(parents=True)
-        (data_dir / "repo" / ".git" / "index").touch()
+        (data_dir / "repo-main" / ".git").mkdir(parents=True)
+        (data_dir / "repo-main" / ".git" / "index").touch()
 
     mocker.patch.object(data, "_get_user_data_dir", side_effect=user_data_dir)
     run = mocker.patch.object(data.subprocess, "run", side_effect=clone)
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: data.get_project_root.__wrapped__(), range(4)))
-    assert results == [data_dir / "repo"] * 4
+    assert results == [data_dir / "repo-main"] * 4
     run.assert_called_once()
 
 
@@ -545,56 +545,109 @@ def test_project_root_says_an_install_needs_the_repository_when_it_cannot_clone(
         data.get_project_root.__wrapped__()
 
 
+def _install(tmp_path: Path, mocker: MockerFixture, release: str) -> None:
+    """Install a wheel of dimos at version ``release``, in place of the one before."""
+    site_packages = tmp_path / "site-packages"
+    for dist_info in site_packages.glob("dimos-*.dist-info"):
+        dist_info.rmdir()
+    (site_packages / f"dimos-{release}.dist-info").mkdir(parents=True)
+    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", site_packages)
+    mocker.patch.object(data, "version", return_value=release)
+    mocker.patch.object(data, "_get_user_data_dir", return_value=tmp_path / "data")
+
+
+def _git(tags: set[str]) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """Stand in for git, with a remote that has ``tags``. A clone only writes .git/index."""
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command[1] == "ls-remote":
+            found = command[-1].removeprefix("refs/tags/") in tags
+            return subprocess.CompletedProcess(command, 0 if found else 2)
+        (Path(command[-1]) / ".git").mkdir(parents=True)  # git only clones into an empty folder
+        (Path(command[-1]) / ".git" / "index").touch()
+        return subprocess.CompletedProcess(command, 0)
+
+    return run
+
+
+def test_installed_release_clones_its_tag_into_the_folder_of_its_version(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    repo_dir = tmp_path / "data" / "repo-1.2.3"
+    _install(tmp_path, mocker, "1.2.3")
+    run = mocker.patch.object(data.subprocess, "run", side_effect=_git({"v1.2.3"}))
+
+    assert data.get_project_root.__wrapped__() == repo_dir
+    assert [call.args[0] for call in run.call_args_list] == [
+        ["git", "ls-remote", "--exit-code", "--tags", data._REPO_URL, "refs/tags/v1.2.3"],
+        ["git", "clone", "--depth", "1", "--branch", "v1.2.3", data._REPO_URL, str(repo_dir)],
+    ]
+    assert run.call_args.kwargs["env"]["GIT_LFS_SKIP_SMUDGE"] == "1"
+
+
+def test_upgrade_clones_the_new_tag_and_leaves_older_clones_alone(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    data_dir = tmp_path / "data"
+    # The one folder that 0.0.16.post1 and older releases cloned into.
+    (data_dir / "repo" / ".git").mkdir(parents=True)
+    (data_dir / "repo" / ".git" / "index").touch()
+    run = mocker.patch.object(data.subprocess, "run", side_effect=_git({"v1.2.3", "v1.2.4"}))
+    _install(tmp_path, mocker, "1.2.3")
+    data.get_project_root.__wrapped__()
+    (data_dir / "repo-1.2.3" / "built").touch()
+    _install(tmp_path, mocker, "1.2.4")
+    run.reset_mock()
+
+    assert data.get_project_root.__wrapped__() == data_dir / "repo-1.2.4"
+    assert run.call_args.args[0][5:] == ["v1.2.4", data._REPO_URL, str(data_dir / "repo-1.2.4")]
+    assert sorted(path.name for path in (data_dir / "repo-1.2.3").iterdir()) == [".git", "built"]
+    assert [path.name for path in (data_dir / "repo").iterdir()] == [".git"]
+
+    run.reset_mock()
+    assert data.get_project_root.__wrapped__() == data_dir / "repo-1.2.4"
+    run.assert_not_called()  # an existing clone needs no network
+
+
+def test_version_without_a_tag_clones_main_and_says_so(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    _install(tmp_path, mocker, "1.2.3")
+    run = mocker.patch.object(data.subprocess, "run", side_effect=_git(set()))
+    logger = mocker.patch.object(data, "logger")
+
+    assert data.get_project_root.__wrapped__() == tmp_path / "data" / "repo-1.2.3"
+    assert run.call_args.args[0][5] == "main"
+    logger.warning.assert_called_once_with(mocker.ANY, tag="v1.2.3")
+
+
+def test_source_tree_without_git_clones_main_without_asking_for_a_tag(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    (tmp_path / "installed" / "dimos").mkdir(parents=True)
+    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path / "installed")
+    mocker.patch.object(data, "_get_user_data_dir", return_value=tmp_path / "data")
+    run = mocker.patch.object(data.subprocess, "run", side_effect=_git(set()))
+
+    assert data.get_project_root.__wrapped__() == tmp_path / "data" / "repo-main"
+    run.assert_called_once()
+    assert run.call_args.args[0][1:6] == ["clone", "--depth", "1", "--branch", "main"]
+
+
 def test_project_root_clones_again_after_unfinished_clone(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    repo_dir = tmp_path / "data" / "repo"
+    repo_dir = tmp_path / "data" / "repo-1.2.3"
     # What a clone stopped while writing files leaves, plus the data directory
     # that the failed run after it creates.
     (repo_dir / ".git").mkdir(parents=True)
     (repo_dir / "README.md").write_text("partial")
     (repo_dir / "data").mkdir()
-    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path / "installed")
-    mocker.patch.object(data, "_get_user_data_dir", return_value=tmp_path / "data")
-    mocker.patch.object(data, "_repo_ref", return_value="v1.2.3")
-
-    def clone(*args: Any, **kwargs: Any) -> None:
-        assert not repo_dir.exists()  # git only clones into an empty directory
-        (repo_dir / ".git").mkdir(parents=True)
-        (repo_dir / ".git" / "index").touch()
-
-    run = mocker.patch.object(data.subprocess, "run", side_effect=clone)
+    _install(tmp_path, mocker, "1.2.3")
+    mocker.patch.object(data.subprocess, "run", side_effect=_git({"v1.2.3"}))
 
     assert data.get_project_root.__wrapped__() == repo_dir
-    run.assert_called_once()
-    command = run.call_args.args[0]
-    assert command[command.index("--branch") + 1] == "v1.2.3"
-
-
-@pytest.mark.parametrize(("ls_remote_exit", "ref"), [(0, "v1.2.3"), (2, "main")])
-def test_repo_ref_is_the_release_tag_only_when_the_version_has_one(
-    tmp_path: Path, mocker: MockerFixture, ls_remote_exit: int, ref: str
-) -> None:
-    (tmp_path / "dimos-1.2.3.dist-info").mkdir()
-    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path)
-    mocker.patch.object(data, "version", return_value="1.2.3")
-    run = mocker.patch.object(
-        data.subprocess, "run", return_value=subprocess.CompletedProcess([], ls_remote_exit)
-    )
-
-    assert data._repo_ref() == ref
-    assert run.call_args.args[0][-1] == "refs/tags/v1.2.3"
-
-
-def test_repo_ref_is_main_for_a_source_tree_without_git(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    (tmp_path / "dimos").mkdir()
-    mocker.patch.object(data, "DIMOS_PROJECT_ROOT", tmp_path)
-    run = mocker.patch.object(data.subprocess, "run")
-
-    assert data._repo_ref() == "main"
-    run.assert_not_called()
+    assert [path.name for path in repo_dir.iterdir()] == [".git"]
 
 
 # A hash that no archive has. It is not written out, because bin/fetch-test-data and
@@ -629,11 +682,15 @@ def _datasets(store: Path) -> list[str]:
 
 
 @pytest.fixture
-def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An empty store for downloaded datasets, with the settings of get_data at their defaults."""
+def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture) -> Path:
+    """An empty store for downloaded datasets, with the settings of get_data at their defaults.
+
+    A clone of the repository fails the test. A reference needs none.
+    """
     for setting in ("DIMOS_DATA_DIR", "DIMOS_DATA_URL", "DIMOS_DATA_MAX_DOWNLOAD_BYTES"):
         monkeypatch.delenv(setting, raising=False)
     monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path / "store"))
+    mocker.patch.object(data, "get_project_root", side_effect=AssertionError("clone"))
     return tmp_path / "store"
 
 
