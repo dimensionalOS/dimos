@@ -16,7 +16,7 @@
 """Habitat-sim native: drives a scene from Twist, publishes dimos messages on zenoh.
 
 Runs under python 3.9 in its own env, so: no dimos imports, no 3.10+ syntax
-(``test_server.py`` enforces both). setup.py's generated dimos/msgs/raw provides the encoders.
+(``test_server.py`` enforces both). The generated dimos/msgs/raw provides the encoders.
 HabitatConnection passes the folders of ``dimos.msgs`` in ``DIMOS_MSGS_PATH``.
 
 Reads one JSON line on stdin: ``topics`` (port -> zenoh key), ``config``, ``session``.
@@ -40,7 +40,7 @@ import numpy as np
 import numpy.typing as npt
 import zenoh
 
-# setup.py's generated dimos/msgs/raw, without running dimos/__init__.py (it needs python 3.10+).
+# The generated dimos/msgs/raw, without running dimos/__init__.py (it needs python 3.10+).
 if "dimos" not in sys.modules:
     # Empty dimos and dimos.msgs packages; dimos.msgs.raw below them imports as a plain folder.
     sys.modules["dimos"] = types.ModuleType("dimos")

@@ -15,18 +15,21 @@
 
 from pathlib import Path
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.messages.generate_python import generate
+
+MESSAGES = DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "msgs"
 
 
 def test_regenerating_keeps_unchanged_modules_and_drops_stale_ones(tmp_path: Path) -> None:
     out = tmp_path / "raw"
-    generate(out)
+    generate(out, MESSAGES)
     time_module = out / "std_msgs" / "Time.py"
     before = time_module.stat().st_ino
     stale = out / "std_msgs" / "Removed.py"
     stale.write_text("")
 
-    generate(out)
+    generate(out, MESSAGES)
 
     # Same file, never deleted and rewritten, so a running process importing it during a reinstall finds it.
     assert time_module.stat().st_ino == before
