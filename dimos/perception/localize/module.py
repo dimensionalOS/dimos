@@ -14,13 +14,27 @@
 
 """Perception localize: live object memory over a camera rig's ports.
 
-The module consumes ``color_image``, ``camera_info``, ``tf`` and the geometry
-its ``geometry`` config names: ``depth_image`` aligned to the colour camera,
-or ``lidar``, a point cloud in the world frame or a frame tf reaches. It keeps
-bounded memory, embeds the colour feed, and answers ``localize`` from what it
-has embedded. It does not know whether the ports carry a robot or a replay.
-Given a saved recording, ``localize`` instead embeds the asked window of that
-file and answers from it with the same models.
+The module consumes each camera's colour and ``camera_info`` ports, ``tf`` and
+the geometry its ``geometry`` config names: each camera's ``depth_image``
+aligned to its colour, or ``lidar``, a point cloud in the world frame or a
+frame tf reaches. It keeps bounded memory, embeds the colour feeds, and answers
+``localize`` from what it has embedded. It does not know whether the ports
+carry a robot or a replay. Given a saved recording, ``localize`` instead embeds
+the asked window of that file and answers from it with the same models.
+
+``cameras`` lists each camera's port names; the default is one camera on
+``color_image``, ``camera_info`` and ``depth_image``. A module for a rig with
+more cameras subclasses this one to declare their ports.
+
+``geometry=RgbLocalizeConfig(...)`` is a rig without depth or lidar: nothing is
+embedded, and ``localize`` answers from the pictures every camera took at the
+window's newest common moment through ``rgb.RgbLocalizer``: one label's outlines
+matched across cameras and each object lifted from its silhouettes onto the
+support plane. With a ``self_mask`` the robot's own links, posed by tf at each
+picture's stamp, are blind.
+
+A detector or segmenter that runs on a segmentation module (``sam3``) runs on the
+blueprint's ``PromptedSegmentationSpec`` module (``Sam3Segmentation``).
 
 Memory layout: the raw colour and geometry feeds are kept for ``feed_frames``
 frames, only as long as the embed tail and the pairing need them. What
@@ -42,6 +56,7 @@ import threading
 import time
 from typing import Any, Literal
 
+from pydantic import BaseModel, Field
 from reactivex.disposable import CompositeDisposable, Disposable
 
 from dimos.agents.annotation import skill
@@ -52,6 +67,7 @@ from dimos.memory.blobstore.memory import MemoryBlobStore
 from dimos.memory.observationstore.memory import ListObservationStore
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.models.segmentation.prompted import PromptedSegmentationSpec
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.geometry_msgs.Pose import Pose
@@ -68,6 +84,7 @@ from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.perception.localize.dandetect import DanDetector
 from dimos.perception.localize.localize import index_recording
 from dimos.perception.localize.memento import Memento, Span
+from dimos.perception.localize.rgb import RgbLocalizeConfig, RgbLocalizer, Sighted
 from dimos.perception.localize.rig import (
     DEPTH_TOLERANCE,
     EMBED_HZ,
@@ -89,10 +106,27 @@ GEOMETRY_CODEC = "lz4+lcm"
 LIDAR_TOLERANCE = 0.2  # s - an embedded frame to its lidar scan
 
 
+class LocalizeCamera(BaseModel):
+    """One camera's input ports on the module, by name.
+
+    Attributes:
+        color: Its colour images, stamped in its optical frame.
+        info: Its ``CameraInfo``, in the same frame.
+        depth: Depth aligned to its colour (``geometry="depth"`` only).
+    """
+
+    color: str = "color_image"
+    info: str = "camera_info"
+    depth: str = "depth_image"
+
+
 class PerceptionLocalizeConfig(ModuleConfig):
     world_frame: str = "world"
-    # what lifts a detection: the aligned depth_image, or the lidar
-    geometry: Literal["depth", "lidar"] = "depth"
+    # what lifts a detection: the aligned depth_image, the lidar, or on an RGB-only rig
+    # several cameras' silhouettes at once (its support, tolerances and self-mask)
+    geometry: Literal["depth", "lidar"] | RgbLocalizeConfig = "depth"
+    # each camera's ports; a subclass declares any beyond the default one
+    cameras: list[LocalizeCamera] = Field(default_factory=lambda: [LocalizeCamera()])
     # the camera rides a walking base: the index runs at WALK_EMBED_HZ
     mobile: bool = False
     horizon_s: float = 600.0
@@ -107,14 +141,24 @@ class PerceptionLocalizeConfig(ModuleConfig):
 
 
 class PerceptionLocalize(Module):
-    """Embed the colour feed and answer ``localize`` from the paired depth or lidar.
+    """Embed the colour feeds and answer ``localize`` from the paired depth or lidar.
 
-    ``camera_info`` must be stamped in the colour frame, and ``tf`` must reach
-    that frame from ``world_frame`` at every colour timestamp; frames without a
-    pose are never embedded. Depth must be aligned to colour.
+    Each ``camera_info`` must be stamped in its colour frame, and ``tf`` must
+    reach that frame from ``world_frame`` at every colour timestamp; frames
+    without a pose are never embedded. Depth must be aligned to colour. On an
+    RGB-only rig the colour feeds are kept, not embedded, and ``rgb.RgbLocalizer``
+    answers.
+
+    Detector or segmenter ``sam3`` runs on the blueprint's segmentation module
+    (``Sam3Segmentation``, or ``FakeSam3Segmentation`` in tests).
     """
 
     config: PerceptionLocalizeConfig
+
+    # The stages registered on a segmentation module (sam3) run on this one.
+    _segmentation: PromptedSegmentationSpec | None = None
+    # An RGB-only rig's localize, once the cameras' calibrations are in.
+    _rgb: RgbLocalizer | None = None
 
     color_image: In[Image]
     depth_image: In[Image]
@@ -128,6 +172,15 @@ class PerceptionLocalize(Module):
     # the one recording open: its path, store and rig
     _recording: tuple[str, SqliteStore, Rig] | None = None
 
+    def _port(self, name: str) -> Any:
+        port = getattr(self, name, None)
+        if not isinstance(port, In):
+            raise ValueError(
+                f"{type(self).__name__} has no input port {name!r}: declare it on a subclass "
+                f"to use it in cameras; inputs: {sorted(self.inputs)}"
+            )
+        return port
+
     @rpc
     def start(self) -> None:
         super().start()
@@ -136,8 +189,13 @@ class PerceptionLocalize(Module):
         self._loaded = threading.Event()
         self._recording_lock = threading.Lock()
         self._camera_seen = threading.Event()
+        cameras = self.config.cameras
+        if not cameras:
+            raise ValueError("localize needs at least one camera")
+        self._infos: dict[int, CameraInfo] = {}
         self._camera: CameraInfo | None = None
         self._stage = "waiting for camera_info"
+        rgb = self._rgb_config is not None
         # Unsubscribe inputs before closing the stores they write to.
         subscriptions = self.register_disposable(CompositeDisposable())
         self._memento = Memento()
@@ -153,16 +211,31 @@ class PerceptionLocalize(Module):
         feed_frames = self.config.feed_frames
         geometry_type = Image if self.config.geometry == "depth" else PointCloud2
         self._memory = self.register_disposable(MemoryStore())
-        self._color_feed = self._memory.stream(
-            "color_feed",
-            Image,
-            observation_store=ListObservationStore(name="color_feed", max_size=feed_frames),
-        )
-        self._geometry_feed = self._memory.stream(
-            "geometry_feed",
-            geometry_type,
-            observation_store=ListObservationStore(name="geometry_feed", max_size=feed_frames),
-        )
+
+        def feed(name: str, kind: type, i: int) -> Any:
+            name = name if i == 0 else f"{name}/{i}"
+            return self._memory.stream(
+                name, kind, observation_store=ListObservationStore(name=name, max_size=feed_frames)
+            )
+
+        def memory(name: str, i: int) -> Any:
+            name = name if i == 0 else f"{name}/{i}"
+            return self._memory.stream(
+                name,
+                geometry_type,
+                codec=GEOMETRY_CODEC,
+                blob_store=MemoryBlobStore(max_items=memory_frames),
+                observation_store=ListObservationStore(name=name, max_size=memory_frames),
+            )
+
+        self._color_feeds = [feed("color_feed", Image, i) for i in range(len(cameras))]
+        self._color_feed = self._color_feeds[0]
+        # one geometry feed per depth camera, one for the lidar, none for rgb
+        geometry_count = 0 if rgb else len(cameras) if self.config.geometry == "depth" else 1
+        self._geometry_feeds = [
+            feed("geometry_feed", geometry_type, i) for i in range(geometry_count)
+        ]
+        self._geometry_feed = self._geometry_feeds[0] if self._geometry_feeds else None
         self.index = self._memory.stream(
             INDEX_STREAM,
             Image,
@@ -170,32 +243,39 @@ class PerceptionLocalize(Module):
             blob_store=MemoryBlobStore(max_items=memory_frames),
             observation_store=ListObservationStore(name=INDEX_STREAM, max_size=memory_frames),
         )
-        self._geometry_memory = self._memory.stream(
-            GEOMETRY_STREAM,
-            geometry_type,
-            codec=GEOMETRY_CODEC,
-            blob_store=MemoryBlobStore(max_items=memory_frames),
-            observation_store=ListObservationStore(name=GEOMETRY_STREAM, max_size=memory_frames),
-        )
+        self._geometry_memories = [memory(GEOMETRY_STREAM, i) for i in range(geometry_count)]
+        self._geometry_memory = self._geometry_memories[0] if self._geometry_memories else None
+        # optical frame -> camera index, once its camera_info is in
+        self._frame_index: dict[str, int] = {}
         self._tf_buffer = TF(self.tf, buffer_size=self.config.horizon_s)
         subscriptions.add(Disposable(self._tf_buffer.dispose))
 
-        def on_camera_info(info: CameraInfo) -> None:
-            if self._camera is None:
-                self._camera = info
-                self._camera_seen.set()
+        def on_camera_info(i: int) -> Any:
+            def on_info(info: CameraInfo) -> None:
+                if i not in self._infos:
+                    self._infos[i] = info
+                    if i == 0:
+                        self._camera = info
+                    if len(self._infos) == len(cameras):
+                        self._camera_seen.set()
 
-        def on_geometry(msg: Image | PointCloud2) -> None:
-            self._geometry_feed.append(msg, ts=msg.ts)
+            return on_info
 
-        geometry = self.depth_image if self.config.geometry == "depth" else self.lidar
-        subscriptions.add(
-            Disposable(
-                self.color_image.subscribe(lambda img: self._color_feed.append(img, ts=img.ts))
-            )
-        )
-        subscriptions.add(Disposable(geometry.subscribe(on_geometry)))
-        subscriptions.add(Disposable(self.camera_info.subscribe(on_camera_info)))
+        def on_geometry(i: int) -> Any:
+            return lambda msg: self._geometry_feeds[i].append(msg, ts=msg.ts)
+
+        def on_color(i: int) -> Any:
+            return lambda img: self._color_feeds[i].append(img, ts=img.ts)
+
+        for i, camera in enumerate(cameras):
+            subscriptions.add(Disposable(self._port(camera.color).subscribe(on_color(i))))
+        if self.config.geometry == "depth":
+            for i, camera in enumerate(cameras):
+                subscriptions.add(Disposable(self._port(camera.depth).subscribe(on_geometry(i))))
+        elif self.config.geometry == "lidar":
+            subscriptions.add(Disposable(self.lidar.subscribe(on_geometry(0))))
+        for i, camera in enumerate(cameras):
+            subscriptions.add(Disposable(self._port(camera.info).subscribe(on_camera_info(i))))
         self._thread = threading.Thread(target=self._warm, name="localize-warmup", daemon=True)
         self._thread.start()
 
@@ -220,19 +300,29 @@ class PerceptionLocalize(Module):
         """Move the depth frame or lidar scan of each embedded frame from the feed into memory."""
         tolerance = DEPTH_TOLERANCE if self.config.geometry == "depth" else LIDAR_TOLERANCE
         for obs in upstream:
+            i = self._frame_index.get(obs.tags.get("camera", ""), 0)
+            if self.config.geometry != "depth":
+                i = 0
             try:
-                paired = self._geometry_feed.at(obs.ts, tolerance).first()
+                paired = self._geometry_feeds[i].at(obs.ts, tolerance).first()
             except LookupError:
                 yield obs
                 continue
-            self._geometry_memory.append(paired.data, ts=paired.ts)
+            self._geometry_memories[i].append(paired.data, ts=paired.ts)
             yield obs
+
+    @property
+    def _rgb_config(self) -> RgbLocalizeConfig | None:
+        geometry = self.config.geometry
+        return geometry if isinstance(geometry, RgbLocalizeConfig) else None
 
     def _warm(self) -> None:
         stages = (self.config.embedder, self.config.detector, self.config.segmenter)
         self._stage = f"loading {', '.join(stages)} weights"
         logger.info(f"localize: {self._stage}")
-        self.detector = self.register_disposable(DanDetector(*stages))
+        self.detector = self.register_disposable(
+            DanDetector(*stages, segmentation=self._segmentation)
+        )
         self.detector.start()
         self._loaded.set()
 
@@ -241,25 +331,47 @@ class PerceptionLocalize(Module):
         while not self._camera_seen.wait(0.5):
             if self._stop.is_set():
                 return
-        camera = self._camera
-        assert camera is not None
-        depth = self._geometry_memory if self.config.geometry == "depth" else None
+        rgb = self._rgb_config
+        cameras: dict[str, RigCamera] = {}
+        for i in range(len(self.config.cameras)):
+            info = self._infos[i]
+            self._frame_index[info.frame_id] = i
+            depth = self._geometry_memories[i] if self.config.geometry == "depth" else None
+            cameras[info.frame_id] = RigCamera(
+                info=info,
+                # rgb answers from the raw feeds; otherwise the index holds the frames
+                color=self.index if rgb is None else self._color_feeds[i],
+                depth=depth,
+                hz=camera_hz(self._color_feeds[i]),
+            )
         self.rig = Rig(
-            cameras={
-                camera.frame_id: RigCamera(
-                    info=camera,
-                    color=self.index,
-                    depth=depth,
-                    hz=camera_hz(self._color_feed),
-                )
-            },
+            cameras=cameras,
             tf=self._tf_buffer,
             world_frame=self.config.world_frame,
-            lidar=None if depth is not None else self._geometry_memory,
+            lidar=self._geometry_memory if self.config.geometry == "lidar" else None,
             mobile=self.config.mobile,
             embed_hz=self._embed_hz,
         )
-        self.detector.embed_live(self.rig, self._color_feed, self.index, embed_hz=self.rig.embed_hz)
+        if rgb is not None:
+            self._rgb = RgbLocalizer(
+                rgb,
+                self.rig,
+                self.detector,
+                self.config.params,
+                None if rgb.self_mask is None else rgb.self_mask.hulls(),
+            )
+            self._stage = "waiting for a picture from every camera"
+            logger.info(f"localize: {self._stage}")
+            while not all(feed.count() for feed in self._color_feeds):
+                if self._stop.is_set():
+                    return
+                time.sleep(0.2)
+            self._stage = "ready"
+            self._ready.set()
+            logger.info(f"localize: ready on {len(cameras)} RGB cameras")
+            return
+        for feed in self._color_feeds:
+            self.detector.embed_live(self.rig, feed, self.index, embed_hz=self.rig.embed_hz)
         self.register_disposable(self.index.live().transform(self._pair_geometry).drain_thread())
 
         self._stage = "waiting for the first posed frame of the feed"
@@ -277,6 +389,8 @@ class PerceptionLocalize(Module):
     def state(self) -> str:
         """Whether localize can answer yet, and what it is doing if not."""
         if self._ready.is_set():
+            if self._rgb is not None:
+                return f"ready: {len(self.rig.cameras)} RGB cameras, localize will answer"
             return f"ready: {self.index.count()} frames embedded, localize will answer"
         return f"not ready: {self._stage}"
 
@@ -347,14 +461,16 @@ class PerceptionLocalize(Module):
         overrides: dict[str, Any] | None,
     ) -> tuple[list[list[Localization]], tuple[float, float, float, float, int]]:
         """One localize call: the instances per query, and the window it read."""
+        if self._rgb is not None:
+            return self._localize_rgb(self._rgb, queries, start, duration, overrides)
         first, head = self.index.get_time_range()
         lo, hi = resolve_window(first, head, start, duration)
         # frames older than the feed's memory can no longer be asked for
         self._memento.forget(first)
         index = self.index.time_range(lo, hi)
-        for cam in self.rig.cameras.values():
+        for frame, cam in self.rig.cameras.items():
             if cam.hz is None:
-                cam.hz = camera_hz(self._color_feed)
+                cam.hz = camera_hz(self._color_feeds[self._frame_index.get(frame, 0)])
         rig = self.rig
         if rig.lidar is not None:
             rig = replace(rig, lidar=rig.lidar.time_range(lo, hi))
@@ -370,6 +486,65 @@ class PerceptionLocalize(Module):
         )
         self.detections.publish(as_detection_array(queries, results, rig.world_frame))
         return results, (lo, hi, first, head, index.count())
+
+    def _head_time(self) -> float:
+        """The newest frame's stamp: embedded, or on an RGB rig, in any camera's feed."""
+        if self._rgb is not None:
+            return self._rgb.time_range()[1]
+        return self.index.get_time_range()[1]
+
+    def _rgb_localizer(self) -> RgbLocalizer:
+        if self._rgb is None:
+            raise RuntimeError(f"no RGB-only localize here: {self._stage}")
+        return self._rgb
+
+    def locate_views(
+        self,
+        queries: list[str],
+        ts: float | None = None,
+        *,
+        threshold: float | None = None,
+        support_z: float | None = None,
+        overrides: dict[str, Any] | None = None,
+    ) -> list[list[Sighted]]:
+        """RGB rig: each query's objects in the pictures every camera took at ``ts`` (the
+        newest common moment by default), measured from their silhouettes."""
+        return self._rgb_localizer().locate(
+            queries, ts, threshold=threshold, support_z=support_z, overrides=overrides
+        )
+
+    @rpc
+    def locate_things(
+        self,
+        queries: list[str],
+        ts: float | None = None,
+        threshold: float | None = None,
+        support_z: float | None = None,
+    ) -> list[list[dict[str, Any]]]:
+        """RGB rig: :meth:`locate_views` as plain data, each object's measurement
+        (``Sighted.as_dict``: centre, size, yaw, top and bottom z, shape, views, gap)."""
+        found = self.locate_views(queries, ts, threshold=threshold, support_z=support_z)
+        return [[sighted.as_dict() for sighted in objects] for objects in found]
+
+    def measured(self, instance_id: str) -> Sighted | None:
+        """RGB rig: the newest ``localize`` answer's object with this id, with its
+        silhouette measurement; None for any other id or rig."""
+        return None if self._rgb is None else self._rgb.measured(instance_id)
+
+    def _localize_rgb(
+        self,
+        rgb: RgbLocalizer,
+        queries: list[str],
+        start: float,
+        duration: float,
+        overrides: dict[str, Any] | None,
+    ) -> tuple[list[list[Localization]], tuple[float, float, float, float, int]]:
+        """``_localize`` on an RGB rig: the window's newest moment every camera saw."""
+        first, head = rgb.time_range()
+        lo, hi = resolve_window(first, head, start, duration)
+        results, cameras = rgb.localize(queries, lo, hi, overrides)
+        self.detections.publish(as_detection_array(queries, results, self.rig.world_frame))
+        return results, (lo, hi, first, head, cameras)
 
     def _localize_recording(
         self,

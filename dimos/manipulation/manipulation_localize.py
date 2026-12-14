@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+import threading
 from typing import Any
 
 import numpy as np
@@ -35,6 +36,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.localize.module import PerceptionLocalize, PerceptionLocalizeConfig
+from dimos.perception.localize.rgb import Sighted
 from dimos.perception.localize.rig import TF_TOLERANCE
 from dimos.perception.localize.support_plane import window_points
 from dimos.perception.localize.types import Localization
@@ -46,6 +48,10 @@ logger = setup_logger()
 LEVEL_BELOW_DEG = 0.5
 # add_surface's planner obstacles and voxel map cuts are named SURFACE/<n>.
 SURFACE = WORK_SURFACE_OBSTACLE
+# With object_obstacles, each object's planner box is <OBJECT>/<id>.
+OBJECT = "scene/object"
+# A measured object's planner box is at least this long, wide and high, metres.
+MIN_OBJECT_SIZE_M = 0.005
 # Without a line of sight, add_surface takes the widest surface with this many points on it.
 SURFACE_MIN_STANDING = 10
 # add_surface(height=...) takes the surface within this, metres.
@@ -68,6 +74,12 @@ class ManipulationLocalizeConfig(PerceptionLocalizeConfig):
     surface_thickness_m: float = 0.03
     surface_cut_above_m: float = 0.01
     surface_cut_below_m: float = 0.02
+    # Objects as planner obstacles, for a rig without a voxel map (RGB only): each object
+    # becomes a box of its measured size and yaw, unless longer than object_obstacle_max_m
+    # (a table or a wall found as an object). clear_object_at takes the grasp target out of
+    # the planner, and forget a held one; an object comes back when it is measured again.
+    object_obstacles: bool = False
+    object_obstacle_max_m: float = 0.4
 
 
 class ManipulationLocalize(PerceptionLocalize):
@@ -77,8 +89,13 @@ class ManipulationLocalize(PerceptionLocalize):
     asked for and keeps the others. Pick and place reads them by id, or by a
     label only one object has. A forgotten object's older sightings are left out
     of later answers. ``find_surface`` measures the surfaces in view and ``add_surface``
-    puts one, such as the table, into the planner as one flat box. ``ignore_object``,
-    ``hold_object`` and ``release_object`` keep the object being picked out of the voxel map.
+    puts one, such as the table, into the planner as one flat box. ``object_box`` gives an
+    object's box for ManipulationModule's ``ignore_object``, ``hold_object`` and
+    ``release_object``.
+
+    Objects measured elsewhere, such as by the robot API, join with ``remember_objects``.
+    With ``object_obstacles`` (a rig without a voxel map) every object is a planner box, and
+    ``clear_object_at`` takes the grasp target out.
     """
 
     config: ManipulationLocalizeConfig
@@ -95,14 +112,24 @@ class ManipulationLocalize(PerceptionLocalize):
         # add_surface's surfaces in the planner: name to the surface, as surfaces() has it.
         self._surfaces: dict[str, dict[str, Any]] = {}
         self._surface_count = 0
+        # Objects measured elsewhere (``remember_objects``), by id.
+        self._remembered: dict[str, Sighted] = {}
+        # object_obstacles: each object's planner obstacle, by object id, and the objects
+        # taken out of the planner as grasp targets. Guarded by _obstacles_lock: the RPCs
+        # that change the objects run on different threads.
+        self._obstacles_lock = threading.RLock()
+        self._object_obstacles: dict[str, str] = {}
+        self._cleared: set[str] = set()
 
     @rpc
     def scan(self, names: list[str], window_s: float = 10.0) -> list[dict[str, Any]]:
         """Find every instance of each name in the last ``window_s`` seconds of memory.
 
         Each entry has ``id``, ``label``, ``position`` and ``size`` (world frame,
-        metres), ``score``, ``views`` and ``seen_s_ago``. Raises RuntimeError
-        until ``state`` reads ready.
+        metres), ``score``, ``views`` and ``seen_s_ago``. On an RGB rig it also
+        has ``measured``: the object measured from its silhouettes at the newest
+        moment every camera saw (centre, size along its yaw, top and bottom,
+        shape, views, warnings). Raises RuntimeError until ``state`` reads ready.
         """
         if not self._ready.is_set():
             raise RuntimeError(f"localize cannot answer yet: {self._stage}")
@@ -112,17 +139,19 @@ class ManipulationLocalize(PerceptionLocalize):
             for hit in hits:
                 points = hit.point_cloud.points_f32()
                 size = (points.max(axis=0) - points.min(axis=0)) if len(points) else np.zeros(3)
-                found.append(
-                    {
-                        "id": hit.instance_id,
-                        "label": label,
-                        "position": [float(v) for v in hit.position_world_xyz],
-                        "size": [float(v) for v in size],
-                        "score": float(hit.semantic_score),
-                        "views": hit.n_views,
-                        "seen_s_ago": max(0.0, head - hit.last_seen_timestamp),
-                    }
-                )
+                entry = {
+                    "id": hit.instance_id,
+                    "label": label,
+                    "position": [float(v) for v in hit.position_world_xyz],
+                    "size": [float(v) for v in size],
+                    "score": float(hit.semantic_score),
+                    "views": hit.n_views,
+                    "seen_s_ago": max(0.0, head - hit.last_seen_timestamp),
+                }
+                sighted = self.measured(hit.instance_id)
+                if sighted is not None:
+                    entry["measured"] = sighted.as_dict()
+                found.append(entry)
         return found
 
     @rpc
@@ -155,11 +184,15 @@ class ManipulationLocalize(PerceptionLocalize):
         points = hit.point_cloud.points_f32()
         if not len(points):
             points = np.asarray([hit.position_world_xyz], dtype=np.float32)
-        _, head = self.index.get_time_range()
+        try:
+            head = self._head_time()
+        except (ValueError, LookupError, AttributeError):  # no frames: measured elsewhere
+            head = hit.last_seen_timestamp
         # Its box, grown 1 cm, so the same object seen a little off still counts as it.
         self._gone.append(
             (label, object_id, points.min(axis=0) - 0.01, points.max(axis=0) + 0.01, head)
         )
+        self._sync_object_obstacles()
 
     @rpc
     def scene_cloud(self, start: float = -5.0, duration: float = 5.0) -> PointCloud2 | None:
@@ -372,27 +405,146 @@ class ManipulationLocalize(PerceptionLocalize):
     @rpc
     def object_box(self, target: str) -> ObjectBox:
         """One object's box in the world frame: its points' bounds, down to the surface
-        under it, since from above the points are mostly its top face.
+        under it, since from above the points are mostly its top face. An object measured
+        from its silhouettes keeps its measured size and yaw, and stands on the support
+        it was measured on.
 
         ``target`` is an id from a localize answer, or a label only one object has.
         """
         hit = self._resolve(target)
+        center, size, yaw = self._object_shape(hit)
+        sighted = self._measurement(hit.instance_id)
+        bottom, top = center[2] - size[2] / 2.0, center[2] + size[2] / 2.0
+        surface_top = None if sighted is None else float(sighted.measurement.bottom_z)
         points = hit.point_cloud.points_f32()
         if not len(points):
             points = np.asarray([hit.position_world_xyz], dtype=np.float32)
         low = points.min(axis=0).astype(np.float64)
         high = points.max(axis=0).astype(np.float64)
-        surface_top = None
         # The surface it stands on: of those under it, the highest below its top.
         if under := self._surfaces_under(low, high):
-            low[2] = min(low[2], max(_height_under(s, low, high) for s in under))
+            bottom = min(bottom, max(_height_under(s, low, high) for s in under))
             surface_top = max(_height_under(s, low, high, max) for s in under)
-        center, size = (low + high) / 2.0, high - low
         return ObjectBox(
-            (float(center[0]), float(center[1]), float(center[2])),
-            (float(size[0]), float(size[1]), float(size[2])),
+            (float(center[0]), float(center[1]), float((bottom + top) / 2.0)),
+            (float(size[0]), float(size[1]), float(top - bottom)),
             surface_top,
+            yaw,
         )
+
+    def _measurement(self, object_id: str) -> Sighted | None:
+        """The silhouette measurement of an object: remembered, or from an RGB answer."""
+        return self._remembered.get(object_id) or self.measured(object_id)
+
+    def _object_shape(self, hit: Localization) -> tuple[NDArray[np.float64], list[float], float]:
+        """An object's box: centre, size (along its yaw, across, high) and yaw in degrees.
+
+        Measured from silhouettes when it was; else its points' bounds, upright."""
+        sighted = self._measurement(hit.instance_id)
+        if sighted is not None:
+            m = sighted.measurement
+            size = [max(float(v), MIN_OBJECT_SIZE_M) for v in m.size[:3]]
+            return np.asarray(m.center, dtype=np.float64), size, float(m.yaw_deg)
+        points = hit.point_cloud.points_f32()
+        if not len(points):
+            points = np.asarray([hit.position_world_xyz], dtype=np.float32)
+        low = points.min(axis=0).astype(np.float64)
+        high = points.max(axis=0).astype(np.float64)
+        return (low + high) / 2.0, [float(v) for v in high - low], 0.0
+
+    @rpc
+    def remember_objects(
+        self, things: list[Sighted], replace_labels: list[str] | None = None
+    ) -> list[str]:
+        """Keep objects measured elsewhere, such as by the robot API, as localized objects.
+
+        Each is a ``Sighted`` without its outlines. The objects of ``replace_labels`` start
+        over, as a localize answer for those labels does, and so does any object a new one
+        lands on (either's centre in the other's box). With ``object_obstacles`` each becomes
+        a planner box.
+
+        Returns:
+            Their ids, in order.
+        """
+        world = self.config.world_frame
+        new: dict[str, tuple[str, Localization]] = {}
+        with self._obstacles_lock:
+            for sighted in things:
+                hit = sighted.as_localization(world)
+                self._remembered[hit.instance_id] = sighted
+                new[hit.instance_id] = (sighted.label, hit)
+            replace = set(replace_labels or [])
+            self._objects = {
+                object_id: (label, hit)
+                for object_id, (label, hit) in self._objects.items()
+                if label not in replace
+                and not any(_overlap(hit, other) for _, other in new.values())
+            } | new
+            self._remembered = {i: s for i, s in self._remembered.items() if i in self._objects}
+            self._sync_object_obstacles()
+        return list(new)
+
+    @rpc
+    def clear_object_at(self, xyz: list[float], margin_m: float = 0.03) -> str:
+        """Take the object at a point, the one about to be grasped or touched, out of the
+        planner until it is measured again (``object_obstacles``).
+
+        That is the object whose footprint, ``margin_m`` wider, holds the point's x and y,
+        and whose bottom is below the point; of a stack, the highest. Returns its id, or ""
+        when no object is there; pass it to ``object_box`` for ManipulationModule's
+        ``ignore_object`` on a rig with a voxel map.
+        """
+        point = np.asarray(xyz, dtype=np.float64)
+        best: tuple[float, str] | None = None
+        with self._obstacles_lock:
+            for object_id, (_, hit) in self._objects.items():
+                center, size, yaw = self._object_shape(hit)
+                c, s = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+                dx, dy = point[:2] - center[:2]
+                along, across = c * dx + s * dy, -s * dx + c * dy
+                bottom, top = center[2] - size[2] / 2.0, center[2] + size[2] / 2.0
+                if (
+                    abs(along) <= size[0] / 2.0 + margin_m
+                    and abs(across) <= size[1] / 2.0 + margin_m
+                    and point[2] >= bottom - margin_m
+                    and (best is None or top > best[0])
+                ):
+                    best = (top, object_id)
+            if best is None:
+                return ""
+            self._cleared.add(best[1])
+            self._sync_object_obstacles()
+        return best[1]
+
+    def _sync_object_obstacles(self) -> None:
+        """With ``object_obstacles``: a planner box for every object but the cleared ones."""
+        if not self.config.object_obstacles or self._obstacles is None:
+            return
+        with self._obstacles_lock:
+            self._cleared &= set(self._objects)
+            wanted = {}
+            for object_id, (_, hit) in self._objects.items():
+                if object_id in self._cleared:
+                    continue
+                center, size, yaw = self._object_shape(hit)
+                if max(size) <= self.config.object_obstacle_max_m:
+                    wanted[object_id] = (center, size, yaw)
+            for object_id in [i for i in self._object_obstacles if i not in wanted]:
+                self._obstacles.remove_obstacle(self._object_obstacles.pop(object_id))
+            for object_id, (center, size, yaw) in wanted.items():
+                if object_id in self._object_obstacles:
+                    continue
+                x, y, z, w = Rotation.from_euler("z", yaw, degrees=True).as_quat()
+                pose = Pose(
+                    position=Vector3(*center),
+                    orientation=Quaternion(float(x), float(y), float(z), float(w)),
+                )
+                name = f"{OBJECT}/{object_id}"
+                obstacle = self._obstacles.add_obstacle(name, pose, "box", list(size))
+                if obstacle:
+                    self._object_obstacles[object_id] = obstacle
+                else:
+                    logger.warning("The planner refused an object's box", obstacle=name)
 
     def _surfaces_under(
         self, low: NDArray[np.float64], high: NDArray[np.float64]
@@ -433,6 +585,7 @@ class ManipulationLocalize(PerceptionLocalize):
             for query, hits in zip(queries, results, strict=True)
             for hit in hits
         }
+        self._sync_object_obstacles()
         return results, window
 
     def _was_taken(self, label: str, hit: Localization) -> bool:
@@ -530,6 +683,19 @@ def surface_boxes(
     box = (placed(-thickness / 2), [*side, thickness])
     cut = (placed((cut_above - cut_below) / 2), [*side, cut_above + cut_below])
     return box, cut
+
+
+def _overlap(a: Localization, b: Localization) -> bool:
+    """Whether either object's centre lies in the other's box (its points' bounds)."""
+
+    def inside(hit: Localization, box: Localization) -> bool:
+        points = box.point_cloud.points_f32()
+        if not len(points):
+            return False
+        position = np.asarray(hit.position_world_xyz, dtype=np.float32)
+        return bool(np.all((position >= points.min(axis=0)) & (position <= points.max(axis=0))))
+
+    return inside(a, b) or inside(b, a)
 
 
 def _height_under(

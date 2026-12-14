@@ -51,6 +51,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.transform import throttle
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.perception.camera_view import CameraView
 from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC, lattice_quantum
 from dimos.perception.localize.dandetect import DanDetector
 from dimos.perception.localize.localize import LocalizeTrace, index_recording
@@ -221,10 +222,8 @@ def render(
 
     def image_colors(det: Any) -> np.ndarray:
         """Sample the sighting's own image at each cloud point's reprojection."""
-        points = det.pointcloud.points_f32()
-        matrix = det.transform.to_matrix()
-        cam = points @ matrix[:3, :3].T + matrix[:3, 3]
-        pixels = Detection3DPC.project_pixels(cam, rig.cameras[det.image.frame_id].info)
+        camera = CameraView.from_transform(rig.cameras[det.image.frame_id].info, det.transform)
+        pixels, _ = camera.project(det.pointcloud.points_f32())
         cols = np.round(pixels[:, 0]).astype(int)
         rows = np.round(pixels[:, 1]).astype(int)
         rgb = det.image.to_rgb().data

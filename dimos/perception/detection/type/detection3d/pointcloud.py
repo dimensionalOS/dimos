@@ -24,6 +24,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.perception.camera_view import CameraView
 from dimos.perception.detection.type.detection3d.base import Detection3D
 from dimos.perception.detection.type.detection3d.pointcloud_filters import (
     PointCloudFilter,
@@ -246,75 +247,6 @@ class Detection3DPC(Detection3D):
         )
 
     @staticmethod
-    def project_pixels(points_camera: np.ndarray, camera_info: CameraInfo) -> np.ndarray:
-        """Pixel coordinates of camera-frame points under the camera's own model.
-
-        Applies the recorded distortion (equidistant fisheye or the radtan
-        family) so cloud pixels land where the image's pixels actually are;
-        an undistorted calibration falls through to the pinhole projection.
-        Points beyond the model's monotonic radius get out-of-image pixels.
-        """
-        fx, fy = camera_info.K[0], camera_info.K[4]
-        cx, cy = camera_info.K[2], camera_info.K[5]
-        coefficients = np.asarray(
-            camera_info.D if camera_info.D is not None else (), dtype=np.float64
-        )
-        xy = points_camera[:, :2] / points_camera[:, 2:3]
-        if coefficients.size == 0 or not np.any(coefficients):
-            return np.column_stack((xy[:, 0] * fx + cx, xy[:, 1] * fy + cy))
-
-        import cv2
-
-        fisheye = camera_info.distortion_model == "equidistant"
-        # The polynomial is calibrated only out to the image corner; beyond
-        # it the projection extrapolates or folds back into the image, so
-        # points past the corner's angle (or past the first fold) are
-        # unmappable.
-        corners = np.array(
-            [
-                [0, 0],
-                [camera_info.width, 0],
-                [0, camera_info.height],
-                [camera_info.width, camera_info.height],
-            ],
-            dtype=np.float64,
-        )
-        corner_limit = float(np.hypot((corners[:, 0] - cx) / fx, (corners[:, 1] - cy) / fy).max())
-        theta = np.linspace(0.0, np.pi / 2 * 0.99, 2048)
-        if fisheye:
-            k = np.zeros(4)
-            k[: min(4, coefficients.size)] = coefficients[:4]
-            distorted = theta * (
-                1 + k[0] * theta**2 + k[1] * theta**4 + k[2] * theta**6 + k[3] * theta**8
-            )
-            radius = np.tan(theta)
-        else:
-            k = np.zeros(3)
-            radial = coefficients[[0, 1]].tolist() + (
-                [coefficients[4]] if coefficients.size > 4 else []
-            )
-            k[: len(radial)] = radial
-            radius = np.tan(theta)
-            distorted = radius * (1 + k[0] * radius**2 + k[1] * radius**4 + k[2] * radius**6)
-        beyond = np.nonzero((np.diff(distorted) <= 0) | (distorted[1:] > corner_limit))[0]
-        r_max = radius[beyond[0]] if len(beyond) else radius[-1]
-
-        pixels = np.full((len(points_camera), 2), -1.0)
-        mappable = (xy**2).sum(axis=1) <= r_max**2
-        if mappable.any():
-            pts = np.ascontiguousarray(points_camera[mappable, :3], dtype=np.float64)
-            camera_matrix = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
-            zero = np.zeros(3)
-            if fisheye:
-                projected, _ = cv2.fisheye.projectPoints(
-                    pts.reshape(-1, 1, 3), zero, zero, camera_matrix, coefficients[:4]
-                )
-            else:
-                projected, _ = cv2.projectPoints(pts, zero, zero, camera_matrix, coefficients)
-            pixels[mappable] = projected.reshape(-1, 2)
-        return pixels
-
-    @staticmethod
     def project_cloud(
         world_pointcloud: PointCloud2,
         camera_info: CameraInfo,
@@ -327,30 +259,10 @@ class Detection3DPC(Detection3D):
         by every detection of one frame via ``from_projection``.
         """
         world_points, _ = world_pointcloud.as_numpy()
-
-        # Project points to camera frame
-        points_homogeneous = np.hstack([world_points, np.ones((world_points.shape[0], 1))])
-        extrinsics_matrix = world_to_optical_transform.to_matrix()
-        points_camera = (extrinsics_matrix @ points_homogeneous.T).T
-
-        # Filter out points behind the camera
-        valid_mask = points_camera[:, 2] > 0
-        points_camera = points_camera[valid_mask]
-        world_points = world_points[valid_mask]
-
-        if len(world_points) == 0:
-            return world_points, np.empty((0, 2))
-
-        points_2d = Detection3DPC.project_pixels(points_camera, camera_info)
-
-        # Filter points within image bounds
-        in_image_mask = (
-            (points_2d[:, 0] >= 0)
-            & (points_2d[:, 0] < camera_info.width)
-            & (points_2d[:, 1] >= 0)
-            & (points_2d[:, 1] < camera_info.height)
-        )
-        return world_points[in_image_mask], points_2d[in_image_mask]
+        camera = CameraView.from_transform(camera_info, world_to_optical_transform)
+        pixels, depth = camera.project(world_points)
+        seen = (depth > 0) & camera.in_image(pixels)
+        return world_points[seen], pixels[seen]
 
     @classmethod
     def from_projection(

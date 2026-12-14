@@ -20,6 +20,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.perception.camera_view import project_pixels
 from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
@@ -176,7 +177,7 @@ def test_project_pixels(D: list[float]) -> None:
         points, np.zeros(3), np.zeros(3), np.reshape(K, (3, 3)), np.array(D)
     )
 
-    np.testing.assert_allclose(Detection3DPC.project_pixels(points, info), expected.reshape(-1, 2))
+    np.testing.assert_allclose(project_pixels(points, info), expected.reshape(-1, 2))
 
 
 def test_project_cloud_empty() -> None:

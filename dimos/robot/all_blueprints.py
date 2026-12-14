@@ -402,6 +402,7 @@ all_modules = {
     "riding-box-filter": "dimos.mapping.pointclouds.riding_box_filter.RidingBoxFilter",
     "rockchip-h264-cameras": "dimos.hardware.sensors.camera.rockchip_h264.module.RockchipH264Cameras",
     "rust-recorder": "dimos.experimental.memory.rust_recorder.RustRecorder",
+    "sam3-segmentation": "dimos.models.segmentation.sam3.Sam3Segmentation",
     "security-module": "dimos.experimental.security_demo.security_module.SecurityModule",
     "seeed-b601-dm-coordinator": "dimos.robot.manipulators.seeed_b601_dm.coordinator.SeeedB601DMCoordinator",
     "semantic-search": "dimos.memory.semantic_search.SemanticSearch",

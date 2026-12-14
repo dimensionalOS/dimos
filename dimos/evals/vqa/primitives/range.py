@@ -23,6 +23,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from dimos.evals.vqa.contracts import InsufficientEvidenceError, NonEmptyString
+from dimos.perception.camera_view import CameraView
 from dimos.perception.detection.type.detection2d.bbox import Bbox
 
 if TYPE_CHECKING:
@@ -41,26 +42,21 @@ class _FrameProjection:
     def from_frame(cls, frame: PointCloudFrame) -> _FrameProjection:
         """Transform and project valid points into image coordinates."""
         camera_info = frame.camera_info
-        intrinsics = np.asarray(camera_info.K, dtype=np.float64).reshape(3, 3)
-
         raw_points, _ = frame.pointcloud.as_numpy()
         points = np.asarray(raw_points, dtype=np.float64)
         points = points[np.all(np.isfinite(points), axis=1)]
 
-        transform = np.asarray(frame.pointcloud_to_camera.to_matrix(), dtype=np.float64)
-        homogeneous = np.column_stack((points, np.ones(len(points), dtype=np.float64)))
-        camera_points = (transform @ homogeneous.T).T[:, :3]
-        in_front = np.all(np.isfinite(camera_points), axis=1) & (camera_points[:, 2] > 0)
-        camera_points = camera_points[in_front]
-
-        projected = (intrinsics @ camera_points.T).T
-        image_points = projected[:, :2] / projected[:, 2, np.newaxis]
+        # The cloud's frame stands in for the world: the camera sits at its inverse transform.
+        camera = CameraView(
+            camera_info, np.linalg.inv(frame.pointcloud_to_camera.to_matrix()), "camera"
+        )
+        camera_points = camera.to_optical(points)
+        image_points, depth = camera.project(points)
         in_image = (
-            np.all(np.isfinite(image_points), axis=1)
-            & (image_points[:, 0] >= 0)
-            & (image_points[:, 0] < camera_info.width)
-            & (image_points[:, 1] >= 0)
-            & (image_points[:, 1] < camera_info.height)
+            np.all(np.isfinite(camera_points), axis=1)
+            & (depth > 0)
+            & np.all(np.isfinite(image_points), axis=1)
+            & camera.in_image(image_points)
         )
         camera_points = camera_points[in_image]
         pixels = image_points[in_image].astype(np.intp)

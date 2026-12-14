@@ -1,7 +1,8 @@
 # Perception localize
 
 Text queries in, verified 3D object instances out, from calibrated cameras posed by tf,
-lifted through aligned depth or, for a camera without it, a lidar.
+lifted through aligned depth or, for a camera without it, a lidar. A rig with neither
+lifts by silhouettes ([RGB-only rigs](#rgb-only-rigs)).
 `PerceptionLocalize` (`module.py`) runs it live on a robot's ports;
 `tools/tool_localize.py` runs it offline on a recording. Agents calling `state` and
 `localize` over MCP: [`SKILL.md`](SKILL.md).
@@ -32,12 +33,19 @@ answer holds only what was seen inside the window.
 
 | stage | interface | registered |
 |---|---|---|
-| embedder | dimos `EmbeddingModel`: `embed(*images)`, `embed_text(*texts)` | `siglip`, `clip` |
-| detector | `Detector.query_score_rows(image, queries, threshold) -> (boxes, scores)` | `owlv2`, `omdet`, `gdino` |
-| segmenter | `Segmenter.segment(detections) -> detections` | `edgetam`, `yoloe`, `none` |
+| embedder | dimos `EmbeddingModel`: `embed(*images)`, `embed_text(*texts)` | `siglip`, `clip`, `none` |
+| detector | `Detector.query_score_rows(image, queries, threshold) -> (boxes, scores)` | `owlv2`, `omdet`, `gdino`, `sam3` |
+| segmenter | `Segmenter.segment(detections) -> detections` | `edgetam`, `yoloe`, `sam3`, `none` |
 
 `boxes` are pixel `(x1, y1, x2, y2)` of every box whose best query clears `threshold`;
-`scores` is `(n_boxes, n_queries)`. Every model also has `stop()`.
+`scores` is `(n_boxes, n_queries)`. Every model also has `stop()`. A `MaskDetector`
+(`query_masks(image, queries, threshold, boxes=None)`) segments as it detects; its masks
+are kept, so it needs segmenter `none`. Embedder `none` refuses to embed, for an RGB-only rig.
+
+Detector and segmenter `sam3` (`Option.on_segmentation`) run on a segmentation module the
+blueprint holds, a `PromptedSegmentationSpec` (`dimos/models/segmentation/prompted.py`):
+`Sam3Segmentation(model_path=...)`, or `FakeSam3Segmentation` in tests. `PerceptionLocalize`
+hands it to `DanDetector(..., segmentation=ref)`; without one these stages raise.
 
 The `yoloe` segmenter needs the `yolo` extra (`uv sync --extra yolo --inexact`). Ultralytics is
 AGPL-3.0, so no other extra installs it.
@@ -99,6 +107,7 @@ take precedence.
 | `owlv2` | none | the presets' own |
 | `omdet` | `candidate_floor` -0.10, `accept_score` -0.10 | its matches score 0.29 to 0.73, below OWLv2 on most objects |
 | `gdino` | `candidate_floor` +0.10, `accept_score` +0.15 | its matches score about 0.2 above OWLv2; 0.35 is its published box threshold on desk scale |
+| `sam3` | `candidate_floor` +0.15 | untuned: puts the floor at SAM 3's own instance threshold, 0.40 |
 | `siglip`, `clip` | none | CLIP peaks like SigLIP at the default prominence |
 | `edgetam`, `yoloe`, `none` | none | |
 
@@ -112,6 +121,36 @@ Every combination needs its own params, tuned on the target scene before deployi
    blueprint:
    `PerceptionLocalize.blueprint(detector="gdino", params=LocalizeParams(accept_score=0.6))`.
    The `localize` skill's `params` argument still overrides fields per call.
+
+## Cameras
+
+`PerceptionLocalize` listens to one camera on `color_image`, `camera_info` and
+`depth_image`. For more, a subclass declares each camera's `In` ports and `cameras` names
+them, one `LocalizeCamera(color=..., info=..., depth=...)` each; every camera's colour is
+embedded and paired with its own depth.
+
+## RGB-only rigs
+
+`geometry=RgbLocalizeConfig(support_z=...)` is a rig without depth or lidar (`rgb.py`).
+Nothing is embedded: `localize` answers from the pictures every camera took at the
+window's newest common moment, and `locate_views` / `locate_things` from any moment.
+Objects rest on the level support at `support_z`; with two or more views each is measured
+from its silhouettes (`hull.py`: centre, size along its yaw, top, box or round shape), with
+one the height is a flagged guess. `RgbLocalizeConfig` also sets the moment's tolerances,
+the overview camera matching starts from, and `self_mask`, the robot's own links
+(`self_mask.py`, from its URDF, posed by tf), whose pixels are blind.
+
+The steps are plain functions over posed pictures, for callers that pose cameras
+themselves (`camera_view.CameraView`):
+
+| step | function |
+|---|---|
+| blind pixels | `LinkHulls.mask(camera, link_poses)`, or `LinkHulls.tf_mask(camera, tf, ts, ...)` |
+| outlines | `detect_views(pictures, queries, *, detector, threshold, ...) -> list[Outline]`, best first; outlines more than `hull.MAX_BLIND_SHARE` blind are the robot |
+| objects | `lift_views(outlines, queries, *, support_z, first=overview) -> list[list[Sighted]]`, several views first, then by world x |
+| one object | `measure_outlines(outlines, support_z) -> Sighted` |
+
+`RgbLocalizer` runs them on a tf-posed `Rig`.
 
 ## Tools
 

@@ -1,0 +1,40 @@
+[project]
+name = "dimos-sam3-runtime"
+version = "0.1.0"
+description = "SAM 3 (promptable concept segmentation) for dimOS's Sam3Segmentation module"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.7",
+    "torchvision>=0.22",
+    "transformers>=5.0",
+    "accelerate>=1.0",
+    "pillow>=10",
+    "numpy>=2",
+]
+
+[dependency-groups]
+lint = ["mypy==1.19.0"]
+tests = ["pytest==8.3.5", "pytest-mock==3.15.0", "pytest-timeout==2.4.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["sam3_runtime"]
+addopts = "--confcutdir=. --import-mode=importlib --timeout=60 -ra"
+
+[tool.mypy]
+files = ["sam3_runtime"]
+python_version = "3.12"
+strict = true
+explicit_package_bases = true
+exclude = "test_.*[.]py$"
+# Check this project's code, while using imported dependencies for type information.
+follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+module = ["dimos", "dimos.*"]
+# dimOS ships annotated source without a py.typed marker.
+follow_untyped_imports = true
+
+[tool.uv]
+default-groups = []
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
