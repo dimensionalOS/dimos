@@ -61,7 +61,7 @@ async function main(): Promise<void> {
   const args = parseArgs(Deno.args, { string: ["output", "deno-pin"] });
   if (!args.output) throw new Error("--output must name the source artifact directory");
   const versionSource = await Deno.readTextFile(
-    args["deno-pin"] ?? new URL("../dimos/utils/deno.py", web),
+    args["deno-pin"] ?? new URL("../packages/dimos-core/python/dimos/utils/deno.py", web),
   );
   const pinned = versionSource.match(/^DENO_VERSION = "v([^"]+)"$/m)?.[1];
   if (!pinned || Deno.version.deno !== pinned) {

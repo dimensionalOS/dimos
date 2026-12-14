@@ -1,8 +1,9 @@
 # Python package boundaries
 
-Most of dimOS still sits in one Python tree, `dimos/`. The repository is a uv workspace, and
-`packages/dimos-core/` is its first member. The following rules and table describe the
-planned distributions. The boundary test applies the map to the current checkout.
+The repository is a uv workspace. `packages/dimos-core/` is its first member and holds the
+code of core. The other packages still sit in one Python tree, `dimos/`. The following rules
+and table describe the planned distributions. The boundary test applies the map to the
+current checkout.
 
 ## The rules
 
@@ -100,7 +101,7 @@ path. An older package keeps the root it has today, such as `dimos/robot/unitree
 | `dimos-robots` | the rest of `robot/` | any capability, arms | |
 | `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway | everything | |
 
-The [package map](/dimos/core/packages.py) lists the exact module prefixes,
+The [package map](/packages/dimos-core/python/dimos/core/packages.py) lists the exact module prefixes,
 including individual files owned by another distribution. The longest matching
 dotted prefix wins. For example, mapping owns `dimos.mapping` and core owns
 `dimos.mapping.models`. The top-level `dimos/__init__.py` belongs to core.
@@ -154,6 +155,9 @@ project, which holds everything that has not moved yet. It carries the classifie
 - Every member has the version of the root, and a member that requires another pins it
   exactly, as in `dimos-core==0.1.0`. A test checks both.
 - Only the root `pyproject.toml` configures pytest, mypy, ruff and coverage.
+- An optional backend of a package is an extra of it, such as `dimos-core[dds]`. A module
+  that does not import without one is listed in `optional_modules.txt` next to the
+  `pyproject.toml`, with the module it misses.
 - A member declares what its own files import. deptry checks each tree against the
   `pyproject.toml` of its own project. One run over all trees against the root's list would
   report what a member declares as missing:
@@ -174,14 +178,14 @@ fixture from the `conftest.py` of another package.
 - A test of core may read the recording of a robot by name with `get_data`. It turns the raw
   frames into core messages itself and does not import the types of the robot.
 - A test that checks a file of core together with another package stays next to that file.
-  The [package map](/dimos/core/packages.py) names the test file with the package that owns
+  The [package map](/packages/dimos-core/python/dimos/core/packages.py) names the test file with the package that owns
   it, such as `dimos.memory.cli.test_render_store`.
 - The map also names the test of a file that core owns inside the folder of another
   package, such as `dimos.agents.test_annotation`. Without that line the test belongs to the
   package of the folder.
 - A `conftest.py` serves the tests below its folder in the same package. A fixture for
   tests of several packages lives in the root `conftest.py`, or in a support module that
-  the root `conftest.py` loads, such as [`dimos/cli/run_test_support.py`](/dimos/cli/run_test_support.py).
+  the root `conftest.py` loads, such as [`dimos/cli/run_test_support.py`](/packages/dimos-core/python/dimos/cli/run_test_support.py).
 
 ## The registry
 
@@ -235,7 +239,7 @@ of the package's registry file. No other file changes.
   it is called.
 
 `dimos/cli/dimos.py` registers the commands of core and nothing else. A
-[test](/dimos/cli/test_plugins.py) holds the list.
+[test](/packages/dimos-core/python/dimos/cli/test_plugins.py) holds the list.
 
 ## Finding the code
 

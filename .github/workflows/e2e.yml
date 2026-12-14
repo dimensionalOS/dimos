@@ -185,7 +185,7 @@ jobs:
         uses: actions/checkout@v7.0.1
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
       # No setup-deno cache here: its post step fails when DENO_DIR does not exist,
       # and nothing creates it until the builds below first run deno.
       - name: Install Deno
