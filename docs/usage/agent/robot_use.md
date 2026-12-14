@@ -264,7 +264,7 @@ Each is one `@rpc` on [RobotUseModule](/dimos/agents/robot_use/robot_use_module.
 |---|---|
 | Task and state | `task()`, `state()` (per arm: grasp point, joints, gripper, holding; `state.arms` or `state.<arm>`), `wait(steps)` |
 | Pictures | `look(cams, marks=, masks=, grid=, crop=)`, `image(cam)`, `show(array, label)` |
-| Perception | `find(text, cams)` (SAM 3 outlines), `measure(masks)` (one object from outlines), `locate(text, cams)` (find, match, measure) |
+| Perception | `find(text, cams)` (SAM 3 outlines), `measure(masks, height=)` (one object from outlines), `locate(text, cams, height=)` (find, match, measure; a single view's height from the camera's depth, the agent's `height=` or a guess, by `height_policy`) |
 | Camera geometry | `camera(cam)`, `to_world(cam, uv, z=)`, `to_pixel(xyz, cam)`, `camera_models()` |
 | Motion | `check(arm, xyz, ...)` (plan without moving), `goto(arm, xyz, by=, jaw=, pitch=, heading=, path=, gentle=, contact=, push=, final=)`, `gripper(arm, opening)`, `home(arm="all")` |
 | For the launcher and `cell_setup` | `pictures()`, `status()`, `description()`, `event(kind, data)` |
@@ -285,7 +285,8 @@ delivers.
 Every API method is wrapped in this decorator. It:
 1. checks the arguments against the signature;
 2. waits for the current episode, or starts one in `standby` mode;
-3. logs `robot_call` and `robot_result` to the episode's `events.jsonl`;
+3. logs `robot_call` (its arguments, also by name) and `robot_result` (the `repr` and, as `value`, the result as
+   plain JSON), or `robot_error` when the call fails, to the episode's `events.jsonl`;
 4. refuses calls once the episode is over;
 5. turns any other failure into a `RobotError`.
 
@@ -366,7 +367,8 @@ In [dimos/msgs/agent_msgs/](/dimos/msgs/agent_msgs/), so a robot connection need
 - `TaskDone`: the agent side publishes it to end one.
 
 An episode logs to the task's `log_dir`, by default under `RobotUseConfig.log_dir` (`<log dir>/robot_use`).
-`keep_measurements=True` also saves each measurement's inputs there (`measure/*.npz`).
+`keep_measurements=True` also saves each measurement's inputs there (`measure/*.npz`). Each `find` logs a
+`segmentation` event with every mask's outline in pixels, and saves the pictures it segmented under `pictures/`.
 
 ### 5. Motion: `ManipulationModule` and planning
 
@@ -772,6 +774,30 @@ dimos mcp call move_to_pose --arg x=-0.2 --arg y=-0.1 --arg z=0.9 --arg planning
 ```
 
 With RoboDojo: see [experimental/robodojo/README.md](/experimental/robodojo/README.md) for the setup.
+
+## Watching a run: the live view
+
+`LiveViewModule` ([dimos/agents/robot_use/live_view/](/dimos/agents/robot_use/live_view/)) serves a page that shows
+a run as it happens; it only reads, and sends nothing to the robot or the agent. On one screen:
+
+- **Agent:** each conversation's turns as they stream: the model's thinking, its text, each tool call's code and the
+  result under it, and a running tool's output.
+- **Cameras:** every camera, with the latest `find`'s mask outlines, the grasp point projected through each camera's
+  lens, and the last `goto` or `check` targets and measured objects.
+- **Arm:** the arm in 3-D from its joint readings, the commanded arm as a ghost while it moves, the grasp point's
+  trail, the camera frustums, and measured objects as boxes.
+- **Measurements:** the grasp point in the world, the tracking error (commanded to measured grasp point), the last
+  move's error with a bar per recent move, each joint (measured, commanded, error, effort, the last 30 s), each
+  `find`'s pictures with their outlines, and every robot API call with its arguments, result and time.
+
+It follows three sources: its streams (`<camera>_image` and `<camera>_camera_info` for the cameras a subclass
+declares, `coordinator_joint_state`, `coordinator_joint_command`, `tf`), the newest episode's `events.jsonl` under
+`episodes_dir`, and the agent gateway. For the gateway it runs
+[frontends/watch/watch.ts](/dimos/agents/frontends/watch/watch.ts) with Node (24 or newer), which attaches to the
+newest and every running conversation as a viewer and prints what happens as JSON lines.
+
+A robot gets one by subclassing `LiveViewModule` with its camera inputs and setting `model`, `base_xyz` and
+`tip_frame`.
 
 ## Known issues and limits
 

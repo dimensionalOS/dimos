@@ -36,6 +36,7 @@ from dimos.manipulation.manipulation_spec import ObjectBox
 from dimos.models.segmentation.sam3_detector import Sam3Detector
 from dimos.msgs.agent_msgs.RobotTask import RobotTask
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.perception.camera_view import CameraView
 from dimos.perception.localize.rgb import Outline, Sighted
 from dimos.perception.localize.rig import WORLD_FRAME
@@ -61,14 +62,18 @@ class Snapshot:
     Attributes:
         index: Position in the module's snapshot store.
         step: Steps the robot had taken when this was read.
-        images: RGB images by camera name (only the latest and pinned snapshots keep them).
+        images: RGB images by camera name (only the newest ``LATEST_LOOKBACK`` snapshots and
+            the pinned ones keep them).
         pinned: Keep the images after newer snapshots arrive (the agent refers to them).
+        depths: Each depth camera's depth image aligned to its picture in ``images`` (as the
+            camera publishes it: ``DEPTH16`` mm or float m); kept like ``images``.
     """
 
     index: int
     step: int
     images: dict[str, NDArray[np.uint8]]
     pinned: bool = False
+    depths: dict[str, Image] = field(default_factory=dict)
 
 
 class SnapshotCameras(Protocol):
@@ -194,6 +199,11 @@ class SceneMemorySpec(Spec, Protocol):
     def forget(self, object_id: str) -> None: ...
 
 
+#: How many of the newest snapshots ``EpisodeContext.latest`` looks back over for one with
+#: every camera's picture.
+LATEST_LOOKBACK = 5
+
+
 @dataclass
 class EpisodeContext:
     """What one episode's robot API works on: the arms, the snapshots and the task.
@@ -208,6 +218,7 @@ class EpisodeContext:
         table_z: The table top's height.
         scene: The planner's object memory, when the stack has one.
         keep_measurements: Save each measurement's inputs under ``log_dir/measure``.
+        complete: Whether a snapshot has every camera's picture; None: every snapshot does.
     """
 
     arms: RobotArms
@@ -219,9 +230,21 @@ class EpisodeContext:
     table_z: float
     scene: SceneMemorySpec | None = None
     keep_measurements: bool = False
+    complete: Callable[[Snapshot], bool] | None = None
 
     def latest(self) -> Snapshot:
-        return self.snapshots()[-1]
+        """The newest snapshot with every camera's picture, among the last
+        ``LATEST_LOOKBACK``; the newest when none of them has (a robot on the wall clock
+        starts a step before its cameras' pictures of that step arrive, and a picture taken
+        at a step's edge can land in the step before)."""
+        snapshots = self.snapshots()
+        newest = snapshots[-1]
+        if self.complete is None:
+            return newest
+        for snapshot in reversed(snapshots[-LATEST_LOOKBACK:]):
+            if self.complete(snapshot):
+                return snapshot
+        return newest
 
 
 @dataclass

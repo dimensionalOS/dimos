@@ -24,7 +24,11 @@ import torch
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
-_DEPTH_MODEL_NAME = "depth-anything/Depth-Anything-V2-Small-hf"
+#: Depth Anything V2's relative model: depth up to an unknown scale, for pictures.
+RELATIVE_SMALL = "depth-anything/Depth-Anything-V2-Small-hf"
+#: Its indoor metric fine-tune: depth in metres, but its scale can be off by 2x (it reads a
+#: RealSense D455's colour pictures of a table at 0.9 m as 1.8 m); consistent locally.
+METRIC_INDOOR_SMALL = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
 _DEPTH_MAX_WIDTH = 640
 
 
@@ -32,10 +36,17 @@ class DepthEstimator:
     """
     Runs depth estimation in a background thread, always processing only the latest image.
 
-    Only intended for visualization (human consumption only).
+    Each depth image is the size of its picture and carries its frame and stamp. The default
+    ``RELATIVE_SMALL`` model is only for visualization (human consumption only);
+    ``METRIC_INDOOR_SMALL`` gives metres (``ImageFormat.DEPTH``).
     """
 
-    def __init__(self, publish: Callable[[Image], None], device: str | None = None) -> None:
+    def __init__(
+        self,
+        publish: Callable[[Image], None],
+        device: str | None = None,
+        model_name: str = RELATIVE_SMALL,
+    ) -> None:
         # ~2.5s: transformers' image utils also pull torchvision; deferred to keep
         # module import (test collection) light.
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
@@ -49,10 +60,8 @@ class DepthEstimator:
             else:
                 device = "cpu"
         self._device = torch.device(device)
-        self._processor = AutoImageProcessor.from_pretrained(_DEPTH_MODEL_NAME)
-        self._model = AutoModelForDepthEstimation.from_pretrained(_DEPTH_MODEL_NAME).to(
-            self._device
-        )
+        self._processor = AutoImageProcessor.from_pretrained(model_name)
+        self._model = AutoModelForDepthEstimation.from_pretrained(model_name).to(self._device)
         self._latest: Image | None = None
         self._event = threading.Event()
         self._stop = threading.Event()

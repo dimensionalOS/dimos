@@ -22,8 +22,16 @@ lowest height whose part of the hull still explains almost all outline pixels in
 and the object is the hull below that top.
 
 With a single view the depth along the camera rays is unknown: the object is assumed to rest
-on the support, its footprint is where the outline's rays meet the support plane, and the
-result says so.
+on the support, and its height comes from one of three places, in turn (``height_from``):
+
+- ``given``: the caller's (an agent that knows a puck is flat);
+- ``depth``: the camera's aligned depth (``rgb.depth_top`` lifts the outline through it);
+- ``guess``: about as tall as it is wide, with the footprint where the outline's rays meet the
+  support plane (stretched away from the camera).
+
+With a known height the footprint is where the rays meet half that height: a flat object's
+place to a few mm, a tall one's to about a centimetre (its near side is seen to the support,
+its far side only to the top), against several centimetres guessed.
 
 :func:`seen_view` makes an outline a :class:`HullView` (blind pixels taken out),
 :func:`match_views` groups several objects' outlines across cameras, and
@@ -80,9 +88,12 @@ class HullMeasurement:
         points: The carved hull below the top (one view: the outline's footprint on the
             support); larger than the object.
         views_used: The cameras whose outlines it was measured from.
-        single_view: Height and depth are assumptions (see ``warnings``).
+        single_view: Measured from one camera: its place along the camera's rays rests on its
+            height (see ``height_from`` and ``warnings``).
         gap_m: How far the views' outline-centre rays pass from one point.
         outline: Corners of the fitted shape (a box's 8, a round shape's two rings).
+        height_from: Where the height came from: ``views`` (carved from several),
+            ``depth``, ``given`` (by the caller) or ``guess``.
     """
 
     center: FloatArray
@@ -101,6 +112,7 @@ class HullMeasurement:
     #: Round shapes: (bottom, top) diameters.
     diameters: tuple[float, float] | None = None
     outline: FloatArray = field(default_factory=lambda: np.empty((0, 3)))
+    height_from: str = "views"
 
 
 UP = np.array([0.0, 0.0, 1.0])
@@ -234,6 +246,16 @@ class _SilhouetteFit:
 STEEP_VIEW_DEG = 35.0
 
 
+def _voxel_radius_px(view: HullView, seen: FloatArray, voxel: float) -> int:
+    """Half a voxel's width in ``view``'s pixels at the median depth of the points it sees
+    (``seen``): points behind the camera, or none at all, must not shrink that depth to nothing
+    and blow the radius up (a camera looking level sees most of the region behind it)."""
+    if len(seen) == 0:
+        return 1
+    depth = float(np.median(view.camera.project(seen)[1]))
+    return max(1, int(np.ceil(voxel * view.camera.K[0, 0] / max(depth, voxel) / 2)))
+
+
 def _slant_deg(camera: CameraView, point: FloatArray) -> float:
     """Angle (degrees) between vertical and the camera's line of sight to ``point``."""
     ray = np.asarray(point, dtype=float) - camera.position
@@ -241,9 +263,18 @@ def _slant_deg(camera: CameraView, point: FloatArray) -> float:
 
 
 def measure_hull(
-    views: Sequence[HullView], support_z: float, config: HullConfig | None = None
+    views: Sequence[HullView],
+    support_z: float,
+    config: HullConfig | None = None,
+    height: float | None = None,
+    height_from: str = "given",
 ) -> HullMeasurement:
-    """Measure one object from outlines in one or more views."""
+    """Measure one object from outlines in one or more views.
+
+    ``height``: the object's height above the support, when known (``height_from`` says how:
+    ``given`` or ``depth``); it settles a single view's measurement (several views carve their
+    own).
+    """
     import cv2
 
     cfg = config or HullConfig()
@@ -254,8 +285,7 @@ def measure_hull(
     masks = [cv2.dilate(view.mask.astype(np.uint8), kernel).astype(bool) for view in views]
 
     if len(views) == 1:
-        footprint = _on_level(*_outline_rays(views[0], FOOTPRINT_PIXELS), support_z)
-        return _single_view(views[0], footprint, support_z)
+        return _single_view(views[0], support_z, height, height_from)
 
     # Search region: where the outlines' rays cross the support and the highest plane.
     corners = []
@@ -300,18 +330,8 @@ def measure_hull(
     covered = [np.zeros_like(mask) for mask in masks]
     totals = [max(int(view.mask.sum()), 1) for view in views]
     radius = [
-        max(
-            1,
-            int(
-                np.ceil(
-                    voxel
-                    * view.camera.K[0, 0]
-                    / max(np.median(view.camera.project(grid[kept])[1]), 1e-3)
-                    / 2
-                )
-            ),
-        )
-        for view in views
+        _voxel_radius_px(view, grid[kept[judged[kept]]], voxel)
+        for view, (_u, _v, judged) in zip(views, projections, strict=True)
     ]
     level_of = np.round(grid[order, 2] / voxel).astype(np.int64)
     # Share of each outline explained by the hull up to each level, growing upward.
@@ -412,17 +432,43 @@ def measure_hull(
     )
 
 
-def _single_view(view: HullView, footprint: FloatArray, support_z: float) -> HullMeasurement:
-    if len(footprint) == 0:
-        raise ValueError("the outline's rays do not reach the support plane")
-    centre_xy, size_xy, yaw = _extent(footprint)
-    # The ray footprint of a solid object is stretched away from the camera; a common guess is
-    # an object about as tall as it is wide.
-    height = float(min(size_xy))
-    warnings = [
-        "measured from one view: the height is a guess and the footprint is stretched away from "
-        "the camera; measure from a second view before any contact move"
-    ]
+#: The least height a single view reports (m): a sheet on the table.
+MIN_HEIGHT_M = 0.002
+#: What a single view's warning says of its height, by where it came from.
+_HEIGHT_WARNINGS = {
+    "given": "measured from one view with the given height ({height:.3f} m); its place rests "
+    "on that height",
+    "depth": "measured from one view and its depth ({height:.3f} m high, a few mm off); "
+    "confirm close up before precise contact",
+}
+
+
+def _single_view(
+    view: HullView, support_z: float, height: float | None, height_from: str
+) -> HullMeasurement:
+    rays = _outline_rays(view, FOOTPRINT_PIXELS)
+    source = height_from
+    if height is not None:
+        height = max(float(height), MIN_HEIGHT_M)
+        warnings = [_HEIGHT_WARNINGS[source].format(height=height)]
+    if height is None:
+        footprint = _on_level(*rays, support_z)
+        if len(footprint) == 0:
+            raise ValueError("the outline's rays do not reach the support plane")
+        centre_xy, size_xy, yaw = _extent(footprint)
+        # The ray footprint of a solid object is stretched away from the camera; a common guess
+        # is an object about as tall as it is wide.
+        source = "guess"
+        height = float(min(size_xy))
+        warnings = [
+            "measured from one view: the height is a guess and the footprint is stretched away "
+            "from the camera; measure from a second view before any contact move"
+        ]
+    else:
+        footprint = _on_level(*rays, support_z + height / 2)
+        if len(footprint) == 0:
+            raise ValueError("the outline's rays do not reach the object's middle height")
+        centre_xy, size_xy, yaw = _extent(footprint)
     centre = np.array([centre_xy[0], centre_xy[1], support_z + height / 2])
     return HullMeasurement(
         center=centre,
@@ -440,6 +486,7 @@ def _single_view(view: HullView, footprint: FloatArray, support_z: float) -> Hul
             np.array([*centre_xy, *size_xy, np.radians(yaw), support_z + height]),
             support_z,
         ),
+        height_from=source,
     )
 
 

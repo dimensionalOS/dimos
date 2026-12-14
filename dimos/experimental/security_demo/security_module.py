@@ -26,7 +26,7 @@ from pydantic import Field
 from reactivex.disposable import Disposable
 
 from dimos.agents.annotation import skill
-from dimos.experimental.security_demo.depth_estimator import DepthEstimator
+from dimos.models.depth.depth_estimator import DepthEstimator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module, ModuleConfig

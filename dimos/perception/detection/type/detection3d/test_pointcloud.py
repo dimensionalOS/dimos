@@ -240,3 +240,40 @@ def test_range_cluster() -> None:
     assert kept is not None
     np.testing.assert_allclose(np.sort(kept.as_numpy()[0][:, 2]), near[:, 2], rtol=1e-6)
     assert keep(np.empty((0, 3))) is None
+
+
+@pytest.mark.parametrize(
+    "D",
+    [[0.0] * 8, [0.33, 0.3, 0.0, 0.0, 0.014, 0.67, 0.4, 0.085]],
+    ids=["pinhole", "wide-rational"],
+)
+def test_from_depth_lifts_along_undistorted_rays(D: list[float]) -> None:
+    # a flat wall 1.5 m away, seen in the picture's corner, where a wide lens bends rays most
+    info = CameraInfo(height=480, width=640, distortion_model="rational_polynomial", D=D, K=K)
+    depth = Image(
+        data=np.full((480, 640), 1.5, dtype=np.float32),
+        format=ImageFormat.DEPTH,
+        frame_id="camera_optical",
+        ts=1.0,
+    )
+    corner = Detection2DBBox(
+        bbox=(540.0, 400.0, 560.0, 420.0),
+        track_id=0,
+        class_id=0,
+        confidence=0.9,
+        name="wall",
+        ts=1.0,
+        image=_image(),
+    )
+
+    lifted = Detection3DPC.from_depth(corner, depth, info, Transform.identity(), filters=[])
+
+    assert lifted is not None
+    points = lifted.pointcloud.as_numpy()[0]
+    rows, cols = np.mgrid[400:421, 540:561]
+    pixels = np.column_stack([cols.ravel(), rows.ravel()]).astype(float).reshape(-1, 1, 2)
+    normal = cv2.undistortPoints(pixels, np.reshape(K, (3, 3)), np.array(D)).reshape(-1, 2)
+    expected = np.column_stack([normal * 1.5, np.full(len(normal), 1.5)])
+    np.testing.assert_allclose(
+        np.sort(points, axis=0), np.sort(expected, axis=0), rtol=1e-3, atol=1e-3
+    )

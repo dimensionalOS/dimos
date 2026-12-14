@@ -156,8 +156,9 @@ class Detection3DPC(Detection3D):
     ) -> Detection3DPC | None:
         """Create a Detection3D by unprojecting the detection's depth pixels.
 
-        ``depth`` must be aligned to the detection's image (same intrinsics and
-        size). uint16 depth is taken as millimeters, float as meters. Only the
+        ``depth`` must be aligned to the detection's image (same intrinsics, distortion
+        and size). uint16 depth is taken as millimeters, float as meters, along the
+        optical axis. Only the
         depth cluster containing the median survives (``depth_gap`` split) —
         mask/bbox edges bleed into the background across a depth jump. The
         segmentation mask is eroded to ``mask_scale`` of its size first, since
@@ -216,9 +217,11 @@ class Detection3DPC(Detection3D):
                 rows, cols, z = rows[keep], cols[keep], z[keep]
                 break
 
-        fx, fy = camera_info.K[0], camera_info.K[4]
-        cx, cy = camera_info.K[2], camera_info.K[5]
-        points_optical = np.column_stack(((cols - cx) * z / fx, (rows - cy) * z / fy, z))
+        # Each pixel's ray, undistorted when the lens has distortion: a wide lens's corners
+        # are far off a bare pinhole's.
+        _, rays = CameraView(camera_info, np.eye(4)).pixel_rays(np.column_stack([cols, rows]))
+        rays = np.atleast_2d(rays)
+        points_optical = rays * (z / rays[:, 2])[:, None]
 
         detection_pc = PointCloud2.from_numpy(points_optical, timestamp=det.ts).transform(
             -world_to_optical_transform

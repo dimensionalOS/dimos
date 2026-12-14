@@ -24,7 +24,7 @@ object memory (``SceneMemorySpec``).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import dataclasses
 from typing import Any
 
@@ -33,6 +33,7 @@ from numpy.typing import NDArray
 
 from dimos.agents.robot_use import geometry, types as api
 from dimos.agents.robot_use.episode import Episode, Found, Snapshot
+from dimos.agents.robot_use.robot import RobotUseArm
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.localize.rgb import (
     Outline,
@@ -60,11 +61,13 @@ def find(
     *,
     threshold: float,
     box: Sequence[float] | None = None,
+    depth: bool = True,
 ) -> list[api.Mask]:
     """Every ``text`` outline in ``cams``' pictures of ``snap``, best first, kept by mask id.
 
     Outlines that are mostly the robot's own arm are left out; the arm's pixels are blind to
-    ``measure``.
+    ``measure``. ``depth``: outlines keep their camera's depth (``snap.depths``), which then
+    settles a single view's height.
     """
     if ep.detector is None:
         raise api.RobotError("segmentation is not available in this run")
@@ -79,12 +82,16 @@ def find(
             frame_id=camera.info.frame_id,
             ts=ep.ctx.cameras.stamp(snap, cam),
         )
-        pictures.append(PosedPicture(image, camera, ep.robot_pixels(snap, cam)))
+        depth_image = snap.depths.get(cam) if depth else None
+        if depth_image is not None and depth_image.data.shape[:2] != snap.images[cam].shape[:2]:
+            depth_image = None  # not aligned to the colour picture
+        pictures.append(PosedPicture(image, camera, ep.robot_pixels(snap, cam), depth_image))
     boxes = [[float(v) for v in box]] if box is not None else None
     outlines = detect_views(
         pictures, [text], detector=ep.detector, threshold=threshold, boxes=boxes
     )
     found = []
+    shapes = []
     for outline in outlines:
         pixels = detection_mask(outline.detection)
         rows, cols = np.nonzero(pixels)
@@ -100,7 +107,60 @@ def find(
         )
         ep.masks[mask.id] = Found(mask, outline)
         found.append(mask)
+        shapes.append({**mask.to_dict(), "outline": contours(pixels)})
+    # For viewers (the live view): every mask's outline, in its picture's pixels, and the
+    # pictures themselves.
+    ep.ctx.events(
+        "segmentation",
+        {
+            "text": text,
+            "cams": list(cams),
+            "snapshot": snap.index,
+            "masks": shapes,
+            "pictures": save_pictures(ep, snap, [c for c in cams if c in snap.images]),
+        },
+    )
     return found
+
+
+#: The JPEG quality of the pictures ``find`` keeps in the episode's log folder.
+PICTURE_QUALITY = 85
+
+
+def save_pictures(ep: Episode, snap: Snapshot, cams: Sequence[str]) -> dict[str, str]:
+    """Write ``snap``'s pictures from ``cams`` to the episode's ``pictures`` folder (once
+    each); their paths relative to the log folder, by camera."""
+    import cv2  # heavy native extension: imported where it is used
+
+    folder = ep.ctx.log_dir / "pictures"
+    saved = {}
+    for cam in cams:
+        name = f"snapshot{snap.index}_{cam}.jpg"
+        path = folder / name
+        if not path.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            bgr = cv2.cvtColor(snap.images[cam], cv2.COLOR_RGB2BGR)
+            cv2.imwrite(str(path), bgr, [cv2.IMWRITE_JPEG_QUALITY, PICTURE_QUALITY])
+        saved[cam] = f"pictures/{name}"
+    return saved
+
+
+#: A mask outline's largest deviation from the mask's edge, pixels.
+OUTLINE_TOLERANCE_PX = 1.5
+
+
+def contours(mask: NDArray[np.bool_]) -> list[list[list[int]]]:
+    """``mask``'s outer edges as pixel polygons ``[[u, v], ...]``, simplified to within
+    ``OUTLINE_TOLERANCE_PX``; the biggest first."""
+    import cv2  # heavy native extension: imported where it is used
+
+    found, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    found = sorted(found, key=cv2.contourArea, reverse=True)
+    return [
+        cv2.approxPolyDP(c, OUTLINE_TOLERANCE_PX, True).reshape(-1, 2).astype(int).tolist()
+        for c in found
+        if len(c) >= 3
+    ]
 
 
 def mask_ids(ep: Episode, masks: Any) -> list[int]:
@@ -123,32 +183,67 @@ def thing(sighted: Sighted, ids: list[int]) -> api.Thing:
     return api.Thing(**measured, masks=ids)
 
 
-def measure(ep: Episode, ids: list[int], support_z: float) -> tuple[api.Thing, Sighted]:
-    """One object resting at ``support_z``, from the outlines with mask ``ids``."""
+def measure(
+    ep: Episode, ids: list[int], support_z: float, height: float | None = None
+) -> tuple[api.Thing, Sighted]:
+    """One object resting at ``support_z``, from the outlines with mask ``ids`` (``height``:
+    its height, when the caller knows it)."""
     outlines = [ep.masks[i].outline for i in ids]
     keep_inputs(ep, ids, outlines, support_z)
     try:
-        sighted = measure_outlines(outlines, support_z)
+        sighted = measure_outlines(outlines, support_z, height=height)
     except ValueError as error:
         raise api.NotFound(f"cannot measure masks {ids}: {error}") from error
     return thing(sighted, ids), sighted
 
 
 def locate(
-    ep: Episode, masks: list[api.Mask], overview: str | None
+    ep: Episode, masks: list[api.Mask], overview: str | None, height: float | None = None
 ) -> list[tuple[api.Thing, Sighted]]:
     """``find``'s outlines of one label, matched across cameras (``overview`` first) and
-    measured: objects seen from several cameras first, then from left to right."""
+    measured: objects seen from several cameras first, then from left to right (``height``:
+    theirs, when the caller knows it)."""
     support_z = ep.ctx.table_z
     ids = {id(ep.masks[m.id].outline): m.id for m in masks}
     outlines = [ep.masks[m.id].outline for m in masks]
-    (objects,) = lift_views(outlines, [masks[0].label], support_z=support_z, first=overview)
+    (objects,) = lift_views(
+        outlines, [masks[0].label], support_z=support_z, first=overview, height=height
+    )
     located = []
     for sighted in objects:
         found = [ids[id(outline)] for outline in sighted.outlines]
         keep_inputs(ep, found, sighted.outlines, support_z)
         located.append((thing(sighted, found), sighted))
     return located
+
+
+def within_reach(
+    ep: Episode,
+    snap: Snapshot,
+    located: list[tuple[api.Thing, Sighted]],
+    arms: Mapping[str, RobotUseArm],
+) -> tuple[list[tuple[api.Thing, Sighted]], list[api.Thing]]:
+    """``located`` split into what some arm can reach and what lies wholly beyond every
+    arm's reach (``RobotUseArm.reach_m``; arms without one reach everything): an object's
+    nearest side, from its centre less half its widest footprint, from the arm's base."""
+    limits = {name: arm.reach_m for name, arm in arms.items()}
+    if not located or any(limit is None for limit in limits.values()):
+        return located, []
+    bases = ep.frames(snap, [arms[name].base_frame for name in limits])
+    kept, beyond = [], []
+    for thing, sighted in located:
+        centre = np.asarray(thing.center, dtype=float)
+        half = max(thing.size[:2]) / 2
+        reachable = any(
+            np.linalg.norm(centre - bases[arms[name].base_frame][:3, 3]) - half <= limit
+            for name, limit in limits.items()
+            if arms[name].base_frame in bases and limit is not None
+        )
+        if reachable or not bases:
+            kept.append((thing, sighted))
+        else:
+            beyond.append(thing)
+    return kept, beyond
 
 
 def remember(ep: Episode, objects: list[Sighted], replace: str | None) -> None:
