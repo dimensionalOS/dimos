@@ -28,7 +28,6 @@ from typing_extensions import Self
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.perception.fiducial.marker_detect import detect_markers_in_image
 from dimos.perception.fiducial.marker_pose import camera_info_to_cv_matrices, create_aruco_detector
 from dimos.perception.fiducial.registration import CameraIntrinsics, Correspondence, Vec3
 
@@ -93,7 +92,7 @@ def rigid_pose(
 
 
 class DepthFiducials:
-    """Disambiguate the planar PnP solution using depth on the inside of a tag.
+    """Recover a metric pose directly from decoded corners and registered depth.
 
     Only aligned axial depth is supported. Never fill a missing tag from a
     previous frame or use the camera pose when the surveyed transform is absent.
@@ -119,21 +118,27 @@ class DepthFiducials:
         ):
             raise ValueError("Supply a calibrated camera and an optical-to-world transform")
         self.info = info
-        self.world = world_from_optical
         self.size_m = size_m
         self.depth_bias_m = depth_bias_m
-        self.dictionary = dictionary
         self.detector = create_aruco_detector(dictionary)
         params = self.detector.getDetectorParameters()
         params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
         self.detector.setDetectorParameters(params)
+        self._contours = create_aruco_detector(dictionary)
+        contour = self._contours.getDetectorParameters()
+        contour.adaptiveThreshWinSizeMin = 5
+        contour.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_CONTOUR
+        self._contours.setDetectorParameters(contour)
         self.matrix, self.distortion = matrix, distortion
         self.inverse = np.linalg.inv(matrix)
         self.world_matrix = world_from_optical.to_matrix()
         if not np.isfinite(self.world_matrix).all():
             raise ValueError("Nonfinite camera transform")
 
-    def measure(self, image: Image, depth: Image) -> dict[int, TagPose]:
+    def measure(
+        self, image: Image, depth: Image, *, groups: tuple[frozenset[int], ...] = ()
+    ) -> dict[int, TagPose]:
+        """Try to see at least one tag per rigid body, always in this exposure."""
         if (
             not np.isfinite([image.ts, depth.ts]).all()
             or abs(image.ts - depth.ts) > 0.005
@@ -145,28 +150,41 @@ class DepthFiducials:
         ):
             raise ValueError("RGB-D capture times, frame IDs or dimensions disagree")
         self._check_depth(depth)
-        observations = detect_markers_in_image(
-            image,
-            camera_info=self.info,
-            world_T_optical=self.world,
-            world_frame=self.world.frame_id,
-            marker_length_m=self.size_m,
-            aruco_dictionary=self.dictionary,
-            detector=self.detector,
-            camera_matrix=self.matrix,
-            dist_coeffs=self.distortion,
-        )
+        # A head-on planar tag can have a degenerate IPPE solution even
+        # with perfect aligned depth. Decode the ID without a monocular
+        # pose estimate. The metric checks below apply to every quad.
+        gray = image.to_grayscale().as_numpy()
         poses: dict[int, TagPose] = {}
-        seen: set[int] = set()
-        for tag in observations:
-            key = tag.marker_id
-            if key in seen:
-                poses.pop(key, None)
+        outlines: dict[int, NDArray[np.float64]] = {}
+        ambiguous: set[int] = set()
+        # A three-pixel threshold block can decode the ID on an inner
+        # edge of a small printed marker. Only when geometry fails or a
+        # body is missing, try fitting the outer ink contour on this image.
+        for detector in (self.detector, self._contours):
+            corners, ids, _ = detector.detectMarkers(gray)
+            if ids is None:
+                if not groups:
+                    break
                 continue
-            seen.add(key)
-            pose = self._lift(tag.corners_px.astype(np.float64), depth, image.ts)
-            if pose is not None:
-                poses[key] = pose
+            seen: set[int] = set()
+            for quad, marker_id in zip(corners, ids.flat, strict=True):
+                key = int(marker_id)
+                pixels = quad.reshape(4, 2).astype(np.float64)
+                original = outlines.setdefault(key, pixels)
+                width = np.linalg.norm(original[1] - original[0])
+                if key in seen or np.max(np.linalg.norm(original - pixels, axis=1)) > 0.2 * width:
+                    ambiguous.add(key)
+                    poses.pop(key, None)
+                seen.add(key)
+                if key not in ambiguous and key not in poses:
+                    pose = self._lift(pixels, depth, image.ts)
+                    if pose is not None:
+                        poses[key] = pose
+            if groups:
+                if all(not group.isdisjoint(poses) for group in groups):
+                    break
+            elif len(poses) == len(outlines):
+                break
         return poses
 
     def backdrop(self, depth: Image) -> NDArray[np.float64]:

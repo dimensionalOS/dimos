@@ -15,11 +15,39 @@
 
 """Metric camera registration must not consume the check landmarks."""
 
+import cv2
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.perception.fiducial.registration import Correspondence, register_camera
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.perception.fiducial.registration import CameraIntrinsics, Correspondence, register_camera
+from dimos.perception.fiducial.rgbd import DepthFiducials
+
+
+def test_blurred_small_tag_refits_ink_edges_without_accepting_bad_depth() -> None:
+    # A shallow angle and subpixel shift can give a correct code on a
+    # 25 px inner contour even though the outer black square spans 28 px.
+    camera = CameraIntrinsics(width=96, height=96, fx=700, fy=700, cx=47.5, cy=47.5)
+    world = Transform.from_matrix(np.eye(4), frame_id="world", child_frame_id="optical")
+    detector = DepthFiducials(camera.info("optical"), world, 0.08)
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    tag = cv2.aruco.generateImageMarker(dictionary, 8, 168)
+    printout = np.pad(tag, 22, constant_values=255)
+    affine = cv2.getRotationMatrix2D((105.5, 105.5), 1.3, 28 / 168)
+    affine[:, 2] = affine[:, 2] + np.array([47.7 - 105.5, 47.5 - 105.5])
+    pixels = cv2.warpAffine(printout, affine, (96, 96), borderValue=48)
+    color = Image.from_numpy(cv2.GaussianBlur(pixels, (5, 5), 1.2), ImageFormat.GRAY, "optical", 10)
+
+    def depth(z: float) -> Image:
+        return Image.from_numpy(np.full((96, 96), z, np.float32), ImageFormat.DEPTH, "optical", 10)
+
+    observed = detector.measure(color, depth(2.0))
+    assert set(observed) == {8}
+    assert observed[8].position_m == pytest.approx((0, 0, 2), abs=0.003)
+    for z in (0.0, 1.2, 3.0):
+        assert not detector.measure(color, depth(z))
 
 
 def _board(bias: float = 0.013) -> tuple[Correspondence, ...]:

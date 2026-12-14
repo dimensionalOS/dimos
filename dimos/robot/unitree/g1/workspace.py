@@ -423,6 +423,10 @@ class WorkspaceVision:
             raise ValueError("Camera intrinsics disagree with the workspace calibration")
         if not layout.delivery or layout.obstacles:
             raise ValueError("Review both worktops and isolate the load before tracking")
+        self._tag_groups = (
+            frozenset((calibration.torso.marker_id,)),
+            frozenset(tag.marker_id for tag in calibration.load),
+        )
         self._survey = layout
         self._checked_at: float | None = None
         self._moved = False
@@ -478,7 +482,7 @@ class WorkspaceVision:
         right: JointState | None,
     ) -> WorkspaceReading:
         rig = self.tracker.rig
-        tags = self.sensor.measure(color, depth)
+        tags = self.sensor.measure(color, depth, groups=self._tag_groups)
         errors: list[str] = []
         pelvis = None
         load = None
