@@ -132,7 +132,6 @@ modules:
   go2-command-module: {abilities: [remote-teleop]}
   go2-l1-lidar: {abilities: [lidar-odometry]}
   go2-memory: {abilities: [recording]}
-  go2-mid360-recorder: {abilities: [recording]}
   go2-teleop-module: {abilities: [vr-teleop]}
   google-maps-skill-container: {abilities: [outdoor-navigation]}
   gps-nav-skill-container: {abilities: [outdoor-navigation]}
@@ -157,7 +156,6 @@ modules:
   mcp-server: {abilities: [mcp-skills]}
   mesh-module: {abilities: [mapping]}
   mid360-pcap-recorder: {abilities: [recording]}
-  mid360-realsense-recorder: {abilities: [recording]}
   mls-planner-native: {abilities: [navigation]}
   mujoco-sim-module: {abilities: [simulation]}
   navigation-skill-container: {abilities: [navigation]}
@@ -175,7 +173,6 @@ modules:
   pick-and-place-module: {abilities: [grasping]}
   point-lio: {abilities: [lidar-odometry]}
   point-nav-skill-container: {abilities: [navigation]}
-  pointlio-recorder: {abilities: [recording]}
   premap-module: {abilities: [relocalization]}
   r1-pro-lio: {abilities: [lidar-odometry]}
   ray-tracing-voxel-map: {abilities: [mapping]}

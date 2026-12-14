@@ -69,11 +69,11 @@ At this point your computer has two links going at once: wifi to the dog, wired 
 
 ## 4. Record
 
-Tell the recorder where the lidar is and start it:
+Tell the driver where the lidar is and start the blueprint with `--record`:
 
 ```bash
-export LIDAR_IP=192.168.1.171   # whatever you found in step 2
-uv run python dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
+export MID360__LIDAR_IP=192.168.1.171   # whatever you found in step 2
+dimos run unitree-go2-mid360-record --record sqlite
 ```
 
 A keyboard-teleop window opens. Drive with WASD, turn with Q/E, `Z` to lie down, `X` to stand. Drive the dog through the whole space you want mapped. A few tips:
@@ -82,17 +82,16 @@ A keyboard-teleop window opens. Drive with WASD, turn with Q/E, `Z` to lie down,
 - Close the loop — end where you started, and re-cross your own path a couple times.
 - Drive smoothly; sharp jerks make Point-LIO's job harder.
 
-When you're done, `Ctrl+C` the recorder. It writes everything to a timestamped folder under `recordings/`, e.g. `recordings/2026-06-22_03-15pm-PST/mem2.db`.
+When you're done, `Ctrl+C` the run. Everything lands in `recordings/<run-id>/memory.db`.
 
-You don't fuss with poses while recording — the Point-LIO recorder stamps each lidar frame with the live odometry pose as it goes, so the trajectory is already baked into the recording. The rig's mount frames are published onto the tf stream continuously, so they're captured too.
+You don't fuss with poses while recording — Point-LIO publishes its pose onto tf, and the rig's mount frames are published onto tf continuously, so the tf stream in the recording carries the whole trajectory.
 
 ### Optional: capture the raw Livox packets
 
 By default the raw Mid-360 UDP stream is *not* saved. To also capture a `.pcap` of it alongside the db, set `RECORD_PCAP=1`:
 
 ```bash
-RECORD_PCAP=1 LIDAR_IP=192.168.1.171 \
-    uv run python dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
+RECORD_PCAP=1 MID360__LIDAR_IP=192.168.1.171 dimos run unitree-go2-mid360-record --record sqlite
 ```
 
 tcpdump needs capture capability. If it can't capture, the recorder prints the exact `setcap` command to grant it.

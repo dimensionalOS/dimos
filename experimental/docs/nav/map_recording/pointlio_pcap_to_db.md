@@ -8,8 +8,9 @@
 - **`Mid360`** — the Rust driver replaying the pcap through its own decode path.
   No network setup and no sudo.
 - **`PointLio`** — consumes the driver's cloud and IMU streams.
-- **`PointlioRecorder`** — appends the `pointlio_odometry` / `pointlio_lidar`
-  streams into the db.
+
+The `--record` transport recorder writes the `pointlio_odometry`, `pointlio_lidar`
+and `tf` streams into the db, replacing those three and keeping the rest.
 
 ### Pcap to DB
 
