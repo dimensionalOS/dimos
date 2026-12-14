@@ -239,6 +239,9 @@ class OnlineChunkRuntime:
         self.amp_dtype = self.train_amp_dtype
 
         self.model.prepare_device(self.train_device)
+        set_norm = getattr(self.model, "set_norm", None)
+        if callable(set_norm):
+            set_norm(norm)
         self.optimizers = self.model.make_optimizers()
         use_scaler = self.train_device.type == "cuda" and self.train_amp_dtype == torch.float16
         self.scaler = GradScaler("cuda", enabled=use_scaler)
@@ -577,6 +580,9 @@ class OnlineChunkRuntime:
         model_state = ckpt["model"] if "model" in ckpt else ckpt
         with self.gpu_lock:
             self.model.load_trainable_state_dict(model_state)
+            set_norm = getattr(self.model, "set_norm", None)
+            if callable(set_norm):
+                set_norm(self.norm)
             if not weights_only_init:
                 saved_opts = ckpt.get("optimizers", {})
                 for name, opt in self.optimizers.items():
@@ -608,6 +614,9 @@ class OnlineChunkRuntime:
         state = deserialize_trainable_state(raw, map_location=self.infer_device)
         with self.infer_lock:
             self.infer_model.load_trainable_state_dict(state)
+            set_norm = getattr(self.infer_model, "set_norm", None)
+            if callable(set_norm):
+                set_norm(self.norm)
             self.infer_model.eval()
             if self.infer_device.type == "cuda":
                 torch.cuda.synchronize(self.infer_device)

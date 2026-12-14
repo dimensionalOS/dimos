@@ -179,7 +179,7 @@ def test_frozen_base_residual_model_starts_at_base_and_checkpoints_only_residual
     assert torch.allclose(pred0, expected, atol=1e-6)
 
     state = model.trainable_state_dict()
-    assert set(state.keys()) == {"residual_stem", "residual_head"}
+    assert set(state.keys()) == {"residual_stem", "residual_head", "qpos_to_act"}
 
     cfg = OnlineRuntimeConfig(batch=5, micro=3, updates=2, device="cpu", precision="fp32")
     runtime = OnlineChunkRuntime(model, _tiny_spec(), _tiny_norm(), cfg)
@@ -189,7 +189,7 @@ def test_frozen_base_residual_model_starts_at_base_and_checkpoints_only_residual
         assert stats is not None and stats["updates"] == 2
         ckpt = runtime.save_checkpoint(tmp_path)
         payload = torch.load(ckpt, map_location="cpu", weights_only=False)
-        assert set(payload["model"].keys()) == {"residual_stem", "residual_head"}
+        assert set(payload["model"].keys()) == {"residual_stem", "residual_head", "qpos_to_act"}
         # Snapshot helper and CPU half=False wire pack must not alias live tensors.
         from dimos.training.online.runtime import _pack_state_for_wire, _snapshot_cpu
 
@@ -402,6 +402,123 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path
             srv_restarted.stop()
         if srv_restarted_thread is not None:
             srv_restarted_thread.join(timeout=5.0)
+
+
+def test_frozen_base_residual_zero_head_holds_qpos_across_mismatched_norm_stats() -> None:
+    mismatched_spec: dict[str, Any] = {
+        "rate": 20.0,
+        "chunk": 5,
+        "execute": 4,
+        "dim": 2,
+        "image_shape": [16, 16, 3],
+        "bounds": [[-10.0, 10.0], [-10.0, 10.0]],
+        "step": [1.0, 1.0],
+        "accel_limits": [300.0, 300.0],
+    }
+    mismatched_norm: dict[str, Any] = {
+        "qpos": {"mean": [1.0, -2.0], "std": [0.5, 0.25]},
+        "action": {"mean": [-0.5, 3.0], "std": [2.0, 0.8]},
+    }
+    current_qpos = np.array([1.35, -1.65], dtype=np.float32)
+    infer_arrays: dict[str, NDArray[Any]] = {
+        "images": np.full((16, 16, 3), 90, dtype=np.uint8),
+        "qpos": current_qpos,
+        "anchor": current_qpos,
+        "start": current_qpos,
+        "velocity": np.zeros(2, dtype=np.float32),
+    }
+
+    for split_replica in (False, True):
+        model = FrozenBaseResidualModel((16, 16, 3), dim=2, horizon=5)
+        cfg = OnlineRuntimeConfig(
+            batch=4,
+            micro=4,
+            updates=1,
+            device="cpu",
+            precision="fp32",
+            split_inference_replica=split_replica,
+        )
+        runtime = OnlineChunkRuntime(model, mismatched_spec, mismatched_norm, cfg)
+        try:
+            actions, _info = runtime.infer({"delay": 0, "smoothing": "poly2"}, infer_arrays)
+            expected = np.broadcast_to(current_qpos, actions.shape)
+            assert np.allclose(actions, expected, atol=1e-5)
+
+            # Standalone checkpoint without passing norm to constructor must preserve hold-qpos map.
+            saved_state = model.trainable_state_dict()
+            restored = FrozenBaseResidualModel((16, 16, 3), dim=2, horizon=5)
+            restored.load_trainable_state_dict(saved_state)
+            q_mean = torch.tensor(mismatched_norm["qpos"]["mean"], dtype=torch.float32)
+            q_std = torch.tensor(mismatched_norm["qpos"]["std"], dtype=torch.float32)
+            act_mean = torch.tensor(mismatched_norm["action"]["mean"], dtype=torch.float32)
+            act_std = torch.tensor(mismatched_norm["action"]["std"], dtype=torch.float32)
+            qpos_t = torch.from_numpy(current_qpos)
+            qpos_norm = ((qpos_t - q_mean) / q_std).unsqueeze(0)
+            imgs = torch.zeros((1, 3, 16, 16), dtype=torch.float32)
+            with torch.inference_mode():
+                chunks_norm = restored.predict_chunks(imgs, qpos_norm, candidates=2)
+                chunks_phys = (chunks_norm * act_std + act_mean).numpy()
+            assert np.allclose(
+                chunks_phys, np.broadcast_to(current_qpos, chunks_phys.shape), atol=1e-5
+            )
+
+            # Legacy state dict without qpos_to_act loads cleanly and defaults to identity.
+            legacy_state = {
+                "residual_stem": saved_state["residual_stem"],
+                "residual_head": saved_state["residual_head"],
+            }
+            legacy_model = FrozenBaseResidualModel((16, 16, 3), dim=2, horizon=5)
+            legacy_model.load_trainable_state_dict(legacy_state)
+            with torch.inference_mode():
+                legacy_chunks = legacy_model.predict_chunks(imgs, qpos_norm, candidates=1)
+            assert torch.allclose(
+                legacy_chunks, qpos_norm.unsqueeze(1).expand(-1, 5, -1), atol=1e-6
+            )
+        finally:
+            runtime.close()
+
+
+def test_frozen_base_residual_clone_for_inference_isolates_module_base_fn() -> None:
+    class _ModuleBasePolicy(torch.nn.Module):
+        def __init__(self, dim: int, horizon: int) -> None:
+            super().__init__()
+            self.horizon = horizon
+            self.proj = torch.nn.Linear(dim, dim)
+            torch.nn.init.eye_(self.proj.weight)
+            torch.nn.init.constant_(self.proj.bias, 0.25)
+
+        def forward(self, _images: torch.Tensor, qpos_norm: torch.Tensor) -> torch.Tensor:
+            step_act = self.proj(qpos_norm)
+            return step_act.unsqueeze(1).expand(-1, self.horizon, -1)
+
+    base_module = _ModuleBasePolicy(dim=3, horizon=5)
+    train_model = FrozenBaseResidualModel((16, 16, 3), dim=3, horizon=5, base_fn=base_module)
+    train_model.prepare_device(torch.device("cpu"))
+
+    replica = train_model.clone_for_inference(torch.device("cpu"))
+    assert replica._base_fn is not train_model._base_fn
+    assert isinstance(train_model._base_fn, _ModuleBasePolicy)
+    assert isinstance(replica._base_fn, _ModuleBasePolicy)
+
+    orig_weight = train_model._base_fn.proj.weight.detach().clone()
+    orig_bias = train_model._base_fn.proj.bias.detach().clone()
+
+    with torch.no_grad():
+        replica._base_fn.proj.weight.fill_(7.0)
+        replica._base_fn.proj.bias.fill_(-3.0)
+    replica.to(torch.device("meta"))
+
+    assert train_model._base_fn.proj.weight.device.type == "cpu"
+    assert replica._base_fn.proj.weight.device.type == "meta"
+    assert torch.equal(train_model._base_fn.proj.weight, orig_weight)
+    assert torch.equal(train_model._base_fn.proj.bias, orig_bias)
+
+    if torch.cuda.is_available():
+        cuda_replica = train_model.clone_for_inference(torch.device("cuda:0"))
+        assert cuda_replica._base_fn is not train_model._base_fn
+        assert isinstance(cuda_replica._base_fn, _ModuleBasePolicy)
+        assert cuda_replica._base_fn.proj.weight.device.type == "cuda"
+        assert train_model._base_fn.proj.weight.device.type == "cpu"
 
 
 def test_wire_recv_frame_calls_recv_into_without_flags() -> None:

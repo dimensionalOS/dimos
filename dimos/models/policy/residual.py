@@ -16,7 +16,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+import copy
 from typing import Any, cast
 
 import torch
@@ -56,6 +57,9 @@ class FrozenBaseResidualModel(_TorchModule):
     preventing catastrophic forgetting and keeping GPU-to-GPU weight syncs to a few MB.
     """
 
+    _qpos_to_act_scale: torch.Tensor
+    _qpos_to_act_shift: torch.Tensor
+
     def __init__(
         self,
         image_shape: tuple[int, int, int],
@@ -67,6 +71,7 @@ class FrozenBaseResidualModel(_TorchModule):
         embed_dim: int = 128,
         residual_scale: float = 1.0,
         lr: float = 3e-4,
+        norm: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__()
         self.image_shape = image_shape
@@ -77,6 +82,10 @@ class FrozenBaseResidualModel(_TorchModule):
         self.residual_scale = residual_scale
         self.lr = lr
         self._base_fn = base_fn
+        self.register_buffer("_qpos_to_act_scale", torch.ones(dim, dtype=torch.float32))
+        self.register_buffer("_qpos_to_act_shift", torch.zeros(dim, dtype=torch.float32))
+        if norm is not None:
+            self.set_norm(norm)
 
         _, _, channels = image_shape
         self.residual_stem = _ResidualImageStem(channels, embed_dim=embed_dim)
@@ -93,9 +102,47 @@ class FrozenBaseResidualModel(_TorchModule):
         nn.init.zeros_(out_layer.weight)
         nn.init.zeros_(out_layer.bias)
 
+    def _set_qpos_to_act(
+        self,
+        scale: torch.Tensor | Sequence[float],
+        shift: torch.Tensor | Sequence[float],
+    ) -> None:
+        scale_t = torch.as_tensor(
+            scale,
+            device=self._qpos_to_act_scale.device,
+            dtype=self._qpos_to_act_scale.dtype,
+        )
+        shift_t = torch.as_tensor(
+            shift,
+            device=self._qpos_to_act_shift.device,
+            dtype=self._qpos_to_act_shift.dtype,
+        )
+        if scale_t.shape != (self.dim,) or shift_t.shape != (self.dim,):
+            raise ValueError(
+                f"expected qpos_to_act buffers of shape ({self.dim},), "
+                f"got {tuple(scale_t.shape)} and {tuple(shift_t.shape)}"
+            )
+        self._qpos_to_act_scale.copy_(scale_t)
+        self._qpos_to_act_shift.copy_(shift_t)
+
+    def set_norm(self, norm: Mapping[str, Any]) -> None:
+        """Align the hold-``qpos`` fallback with dataset ``qpos`` and ``action`` stats."""
+        qpos_stats = norm.get("qpos")
+        action_stats = norm.get("action")
+        if not isinstance(qpos_stats, Mapping) or not isinstance(action_stats, Mapping):
+            return
+        q_mean = torch.as_tensor(qpos_stats["mean"], dtype=torch.float64)
+        q_std = torch.as_tensor(qpos_stats["std"], dtype=torch.float64)
+        act_mean = torch.as_tensor(action_stats["mean"], dtype=torch.float64)
+        act_std = torch.as_tensor(action_stats["std"], dtype=torch.float64)
+        self._set_qpos_to_act(q_std / act_std, (q_mean - act_mean) / act_std)
+
     def _base_actions(self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor) -> torch.Tensor:
         if self._base_fn is None:
-            return qpos_norm.unsqueeze(1).expand(-1, self.horizon, -1)
+            scale = self._qpos_to_act_scale.to(device=qpos_norm.device, dtype=qpos_norm.dtype)
+            shift = self._qpos_to_act_shift.to(device=qpos_norm.device, dtype=qpos_norm.dtype)
+            base_qpos = qpos_norm * scale + shift
+            return base_qpos.unsqueeze(1).expand(-1, self.horizon, -1)
         with torch.no_grad():
             return self._base_fn(images_nchw_01, qpos_norm).detach()
 
@@ -115,11 +162,14 @@ class FrozenBaseResidualModel(_TorchModule):
         return {"opt_residual": torch.optim.AdamW(params, lr=self.lr, weight_decay=1e-4)}
 
     def clone_for_inference(self, device: torch.device) -> FrozenBaseResidualModel:
+        base_fn: BasePolicyFn | None = (
+            copy.deepcopy(self._base_fn) if isinstance(self._base_fn, nn.Module) else self._base_fn
+        )
         replica = FrozenBaseResidualModel(
             self.image_shape,
             self.dim,
             self.horizon,
-            base_fn=self._base_fn,
+            base_fn=base_fn,
             hidden=self.hidden,
             embed_dim=self.embed_dim,
             residual_scale=self.residual_scale,
@@ -158,8 +208,18 @@ class FrozenBaseResidualModel(_TorchModule):
         return {
             "residual_stem": self.residual_stem.state_dict(),
             "residual_head": self.residual_head.state_dict(),
+            "qpos_to_act": {
+                "scale": self._qpos_to_act_scale.detach().cpu().tolist(),
+                "shift": self._qpos_to_act_shift.detach().cpu().tolist(),
+            },
         }
 
     def load_trainable_state_dict(self, state: Mapping[str, Any]) -> None:
         self.residual_stem.load_state_dict(state["residual_stem"])
         self.residual_head.load_state_dict(state["residual_head"])
+        qpos_to_act = state.get("qpos_to_act")
+        if isinstance(qpos_to_act, Mapping):
+            scale = qpos_to_act.get("scale")
+            shift = qpos_to_act.get("shift")
+            if scale is not None and shift is not None:
+                self._set_qpos_to_act(scale, shift)

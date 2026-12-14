@@ -49,7 +49,7 @@ def _build_live_diffusion(
 
 def _build_residual(
     spec: dict[str, Any],
-    _norm: dict[str, Any],
+    norm: dict[str, Any],
     _config: OnlineRuntimeConfig,
     kwargs: Mapping[str, Any],
 ) -> OnlineModelSpec:
@@ -65,6 +65,7 @@ def _build_residual(
         embed_dim=int(kwargs.get("embed_dim", 128)),
         residual_scale=float(kwargs.get("residual_scale", 1.0)),
         lr=float(kwargs.get("lr", 3e-4)),
+        norm=norm,
     )
 
 
