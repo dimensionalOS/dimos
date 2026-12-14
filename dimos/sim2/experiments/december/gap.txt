@@ -1,0 +1,4 @@
+all frame 3 tin_x 0.6 g1_x 0.02 total_snapshots 1
+drop_2 frame 3 tin_x 0.0 g1_x 0.02 total_snapshots 1
+merged_2_3 frame 3 tin_x 0.6 g1_x 0.02 total_snapshots 1
+drop_2_then_full frame 4 tin_x 0.6 g1_x 0.03 total_snapshots 1

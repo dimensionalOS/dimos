@@ -1,0 +1,236 @@
+<mujoco model="MuJoCo Model">
+  <compiler angle="radian" />
+
+  <option integrator="implicitfast" />
+
+  <visual>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.45 0.45 0.45" />
+  </visual>
+
+  <default>
+    </default>
+
+  <asset>
+    <texture type="skybox" colorspace="auto" name="sky" builtin="gradient" rgb1="0.65 0.73 0.8" rgb2="0.85 0.88 0.9" width="256" height="1536" />
+  </asset>
+
+  <worldbody>
+    <geom name="floor" size="4 4 0.05" type="plane" rgba="0.25 0.3 0.35 1" />
+    <light pos="0 -3 5" dir="0 0 -1" type="directional" diffuse="0.8 0.8 0.8" />
+    <body name="robot0/base" pos="0 0 0.2">
+      <inertial pos="0 0 0" mass="1" diaginertia="0.00106667 0.00106667 0.00106667" />
+      <geom name="robot0/robot0/base/visual/0" size="0.04 0.04 0.04" type="box" contype="0" conaffinity="0" group="1" density="0" />
+      <geom name="robot0/robot0/base/collision/0" size="0.04 0.04 0.04" type="box" />
+      <body name="robot0/link0" pos="0.045 0 0">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+        <joint name="robot0/joint0" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+        <geom name="robot0/robot0/link0/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+        <geom name="robot0/robot0/link0/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+        <body name="robot0/link1" pos="0.045 0 0">
+          <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+          <joint name="robot0/joint1" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+          <geom name="robot0/robot0/link1/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+          <geom name="robot0/robot0/link1/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+          <body name="robot0/link2" pos="0.045 0 0">
+            <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+            <joint name="robot0/joint2" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+            <geom name="robot0/robot0/link2/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+            <geom name="robot0/robot0/link2/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+            <body name="robot0/link3" pos="0.045 0 0">
+              <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+              <joint name="robot0/joint3" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+              <geom name="robot0/robot0/link3/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+              <geom name="robot0/robot0/link3/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+              <body name="robot0/link4" pos="0.045 0 0">
+                <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                <joint name="robot0/joint4" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                <geom name="robot0/robot0/link4/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                <geom name="robot0/robot0/link4/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                <body name="robot0/link5" pos="0.045 0 0">
+                  <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                  <joint name="robot0/joint5" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                  <geom name="robot0/robot0/link5/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                  <geom name="robot0/robot0/link5/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                  <body name="robot0/link6" pos="0.045 0 0">
+                    <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                    <joint name="robot0/joint6" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                    <geom name="robot0/robot0/link6/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                    <geom name="robot0/robot0/link6/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                    <body name="robot0/link7" pos="0.045 0 0">
+                      <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                      <joint name="robot0/joint7" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                      <geom name="robot0/robot0/link7/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                      <geom name="robot0/robot0/link7/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                      <body name="robot0/link8" pos="0.045 0 0">
+                        <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                        <joint name="robot0/joint8" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                        <geom name="robot0/robot0/link8/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                        <geom name="robot0/robot0/link8/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                        <body name="robot0/link9" pos="0.045 0 0">
+                          <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                          <joint name="robot0/joint9" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                          <geom name="robot0/robot0/link9/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                          <geom name="robot0/robot0/link9/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                          <body name="robot0/link10" pos="0.045 0 0">
+                            <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                            <joint name="robot0/joint10" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                            <geom name="robot0/robot0/link10/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                            <geom name="robot0/robot0/link10/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                            <body name="robot0/link11" pos="0.045 0 0">
+                              <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                              <joint name="robot0/joint11" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                              <geom name="robot0/robot0/link11/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                              <geom name="robot0/robot0/link11/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                              <body name="robot0/link12" pos="0.045 0 0">
+                                <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                <joint name="robot0/joint12" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                <geom name="robot0/robot0/link12/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                <geom name="robot0/robot0/link12/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                <body name="robot0/link13" pos="0.045 0 0">
+                                  <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                  <joint name="robot0/joint13" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                  <geom name="robot0/robot0/link13/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                  <geom name="robot0/robot0/link13/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                  <body name="robot0/link14" pos="0.045 0 0">
+                                    <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                    <joint name="robot0/joint14" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                    <geom name="robot0/robot0/link14/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                    <geom name="robot0/robot0/link14/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                    <body name="robot0/link15" pos="0.045 0 0">
+                                      <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                      <joint name="robot0/joint15" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                      <geom name="robot0/robot0/link15/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                      <geom name="robot0/robot0/link15/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                      <body name="robot0/link16" pos="0.045 0 0">
+                                        <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                        <joint name="robot0/joint16" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                        <geom name="robot0/robot0/link16/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                        <geom name="robot0/robot0/link16/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                        <body name="robot0/link17" pos="0.045 0 0">
+                                          <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                          <joint name="robot0/joint17" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                          <geom name="robot0/robot0/link17/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                          <geom name="robot0/robot0/link17/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                          <body name="robot0/link18" pos="0.045 0 0">
+                                            <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                            <joint name="robot0/joint18" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                            <geom name="robot0/robot0/link18/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                            <geom name="robot0/robot0/link18/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                            <body name="robot0/link19" pos="0.045 0 0">
+                                              <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                              <joint name="robot0/joint19" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                              <geom name="robot0/robot0/link19/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                              <geom name="robot0/robot0/link19/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                              <body name="robot0/link20" pos="0.045 0 0">
+                                                <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                <joint name="robot0/joint20" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                <geom name="robot0/robot0/link20/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                <geom name="robot0/robot0/link20/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                <body name="robot0/link21" pos="0.045 0 0">
+                                                  <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                  <joint name="robot0/joint21" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                  <geom name="robot0/robot0/link21/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                  <geom name="robot0/robot0/link21/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                  <body name="robot0/link22" pos="0.045 0 0">
+                                                    <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                    <joint name="robot0/joint22" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                    <geom name="robot0/robot0/link22/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                    <geom name="robot0/robot0/link22/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                    <body name="robot0/link23" pos="0.045 0 0">
+                                                      <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                      <joint name="robot0/joint23" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                      <geom name="robot0/robot0/link23/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                      <geom name="robot0/robot0/link23/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                      <body name="robot0/link24" pos="0.045 0 0">
+                                                        <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                        <joint name="robot0/joint24" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                        <geom name="robot0/robot0/link24/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                        <geom name="robot0/robot0/link24/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                        <body name="robot0/link25" pos="0.045 0 0">
+                                                          <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                          <joint name="robot0/joint25" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                          <geom name="robot0/robot0/link25/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                          <geom name="robot0/robot0/link25/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                          <body name="robot0/link26" pos="0.045 0 0">
+                                                            <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                            <joint name="robot0/joint26" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                            <geom name="robot0/robot0/link26/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                            <geom name="robot0/robot0/link26/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                            <body name="robot0/link27" pos="0.045 0 0">
+                                                              <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                              <joint name="robot0/joint27" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                              <geom name="robot0/robot0/link27/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                              <geom name="robot0/robot0/link27/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                              <body name="robot0/link28" pos="0.045 0 0">
+                                                                <inertial pos="0 0 0" mass="0.05" diaginertia="5.20833e-06 5.20833e-06 5.20833e-06" />
+                                                                <joint name="robot0/joint28" pos="0 0 0" axis="0 0 1" range="-1 1" actuatorfrcrange="-5 5" damping="0.01" />
+                                                                <geom name="robot0/robot0/link28/visual/0" size="0.0125 0.0125 0.0125" type="box" contype="0" conaffinity="0" group="1" density="0" />
+                                                                <geom name="robot0/robot0/link28/collision/0" size="0.0125 0.0125 0.0125" type="box" />
+                                                                <body name="robot0/sensor0" />
+                                                                <body name="robot0/sensor1" pos="0 0 0.02" />
+                                                                <body name="robot0/sensor2" pos="0 0 0.04" />
+                                                                <body name="robot0/sensor3" pos="0 0 0.06" />
+                                                              </body>
+                                                            </body>
+                                                          </body>
+                                                        </body>
+                                                      </body>
+                                                    </body>
+                                                  </body>
+                                                </body>
+                                              </body>
+                                            </body>
+                                          </body>
+                                        </body>
+                                      </body>
+                                    </body>
+                                  </body>
+                                </body>
+                              </body>
+                            </body>
+                          </body>
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <general name="robot0/joint0" joint="robot0/joint0" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint1" joint="robot0/joint1" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint2" joint="robot0/joint2" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint3" joint="robot0/joint3" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint4" joint="robot0/joint4" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint5" joint="robot0/joint5" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint6" joint="robot0/joint6" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint7" joint="robot0/joint7" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint8" joint="robot0/joint8" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint9" joint="robot0/joint9" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint10" joint="robot0/joint10" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint11" joint="robot0/joint11" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint12" joint="robot0/joint12" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint13" joint="robot0/joint13" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint14" joint="robot0/joint14" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint15" joint="robot0/joint15" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint16" joint="robot0/joint16" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint17" joint="robot0/joint17" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint18" joint="robot0/joint18" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint19" joint="robot0/joint19" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint20" joint="robot0/joint20" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint21" joint="robot0/joint21" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint22" joint="robot0/joint22" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint23" joint="robot0/joint23" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint24" joint="robot0/joint24" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint25" joint="robot0/joint25" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint26" joint="robot0/joint26" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint27" joint="robot0/joint27" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+    <general name="robot0/joint28" joint="robot0/joint28" forcelimited="true" forcerange="-5 5" biastype="affine" biasprm="0 -1 -0.1" />
+  </actuator>
+</mujoco>

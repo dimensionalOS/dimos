@@ -1,5 +1,7 @@
 # World-state scaling experiment
 
+See the [December follow-up](december/README.md) for updated PRs, a G1 replay, the packed-array control and raw timing data. The original November experiment follows.
+
 Authorized by Pim on 2026-11-02. This is a measurement branch, not a change to
 the production simulation interface. No conclusion is an acceptance test for
 G1 locomotion, rendered sensors, a remote WAN, GPU simulation, or a second engine.

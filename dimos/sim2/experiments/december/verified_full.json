@@ -1,0 +1,9 @@
+{
+  "frames": 5200,
+  "bodies": 54,
+  "joints": 33,
+  "replayed_doubles": 5850000,
+  "max_abs_difference": 0.0,
+  "values_sha256": "5ee0c21efb189aae5dfe648d53f55dd77e4adc492b39ef814474ea04c90b4090",
+  "scene": "7c7f6c3b4b96aae64ba522935d4440c845fb1b53b22520addf997cacbb4913b1"
+}

@@ -1,0 +1,12 @@
+package sim_msgs;
+// Benchmark-only control. Layout is fixed and distributed once per model_revision.
+struct ArrayProbe {
+    common_msgs.SampleHeader header;
+    string model_revision;
+    int32_t body_values_length;
+    double body_values[body_values_length];
+    int32_t joint_values_length;
+    double joint_values[joint_values_length];
+    int32_t cbor_observations_length;
+    CborObservation cbor_observations[cbor_observations_length];
+}
