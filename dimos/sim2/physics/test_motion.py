@@ -49,3 +49,23 @@ def test_offset_frame_acceleration_includes_rotation(backend):
         [-4 * 0.225, angular_acceleration * 0.225, 0], abs=1e-8
     )
     assert motion[ANGULAR_ACCELERATION] == pytest.approx([0, 0, angular_acceleration], abs=1e-8)
+
+
+def test_complete_rows_match_native_queries_for_world_and_robot_welds(backend):
+    model, data = backend.model, backend.data
+    model.opt.gravity[:] = [1.0, -0.5, -9.0]
+    data.qvel[:] = np.linspace(-0.06, 0.06, model.nv)
+    mujoco.mj_forward(model, data)
+    result = backend.read_bodies()
+    assert len(result) == model.nbody - 1
+    assert (model.body_weldid[1:] == 0).any()
+    assert ((model.body_weldid[1:] != 0) & (model.body_jntnum[1:] == 0)).any()
+    for body, row in enumerate(result, start=1):
+        velocity, acceleration = np.empty(6), np.empty(6)
+        mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, velocity, 0)
+        mujoco.mj_objectAcceleration(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, acceleration, 0)
+        np.testing.assert_array_equal(row[:3], data.xpos[body])
+        np.testing.assert_array_equal(row[7:13], np.r_[velocity[3:], velocity[:3]])
+        np.testing.assert_array_equal(
+            row[13:], np.r_[acceleration[3:] + model.opt.gravity, acceleration[:3]]
+        )

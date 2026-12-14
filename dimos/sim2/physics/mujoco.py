@@ -288,11 +288,17 @@ class MujocoBackend:
         """One detached dense buffer, including fixed sensor frames, at this same step."""
         model, data = self.model, self.data
         mujoco.mj_rnePostConstraint(model, data)
-        values = np.empty((len(self.body_ids), BODY_WIDTH))
+        # World-welded bodies have zero physical twist and acceleration, even
+        # under gravity. Keep their poses and rows, skip two native calls per
+        # fixed body. An offset sensor welded to a moving link still moves.
+        values = np.zeros((len(self.body_ids), BODY_WIDTH))
         values[:, POSITION] = data.xpos[1:]
         values[:, ORIENTATION] = data.xquat[1:, (1, 2, 3, 0)]
+        moving = np.flatnonzero(model.body_weldid[1:])
         velocity, acceleration = np.empty(6), np.empty(6)
-        for body, row in enumerate(values, start=1):
+        for index in moving.tolist():
+            body = index + 1
+            row = values[index]
             mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, velocity, 0)
             mujoco.mj_objectAcceleration(
                 model, data, mujoco.mjtObj.mjOBJ_XBODY, body, acceleration, 0
@@ -300,7 +306,7 @@ class MujocoBackend:
             row[LINEAR_VELOCITY], row[ANGULAR_VELOCITY] = velocity[3:], velocity[:3]
             row[LINEAR_ACCELERATION], row[ANGULAR_ACCELERATION] = acceleration[3:], acceleration[:3]
         # MuJoCo reports gravity-subtracted acceleration. Export physical acceleration.
-        values[:, LINEAR_ACCELERATION] += model.opt.gravity
+        values[moving, LINEAR_ACCELERATION] += model.opt.gravity
         return values
 
     def read_joints(self, joint_ids: tuple[str, ...]) -> JointState:

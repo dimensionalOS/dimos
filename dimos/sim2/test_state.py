@@ -87,12 +87,8 @@ def test_gap_can_recover_the_precise_base_then_apply_the_delta() -> None:
     assert result is not None and result.lcm_encode() == c.lcm_encode()
 
 
-def test_acceleration_effort_and_removal_of_optional_properties() -> None:
+def test_acceleration_and_effort_only_changes_are_delivered() -> None:
     a, b, c = frame(0), frame(2, acceleration=2), frame(5, acceleration=2, effort=1)
-    b.cbor_observations_length = 1
-    b.cbor_observations = [
-        CborObservation(entity_id="cart", key="contact", value_length=1, value=b"\xf5")
-    ]
     mirror = WorldMirror()
     old = mirror.apply(wire(a))
     for before, after in [(a, b), (b, c)]:
@@ -159,3 +155,50 @@ def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
     assert mirror.apply(wire(frame(100))) is None
     assert mirror.current is None
     assert mirror.apply(wire(newer)) is not None
+
+
+def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe() -> None:
+    a, b, c, d, e = (frame(i) for i in range(5))
+    for sample, value in ((b, b"\xf5"), (c, b"\xf5"), (d, b"\xf4")):
+        sample.cbor_observations_length = 2
+        sample.cbor_observations = [
+            CborObservation(entity_id="cart", key="contact", value_length=1, value=value),
+            CborObservation(entity_id="tin", key="contact", value_length=1, value=b"\xf4"),
+        ]
+    mirror = WorldMirror()
+    mirror.apply(wire(a))
+    for before, after, incremental, count in [
+        (a, b, False, 2),
+        (b, c, True, 0),
+        (c, d, True, 1),
+        (d, e, False, 0),
+    ]:
+        packet = wire(changes_from(before, after))
+        assert packet.incremental == incremental
+        assert packet.cbor_observations_length == count
+        view = mirror.apply(packet)
+        assert view is not None and view.lcm_encode() == after.lcm_encode()
+
+    # Missing an update invalidates even a later packet with no changed rows.
+    stopped = wire(d)
+    stopped.header.sequence += 1
+    late = WorldMirror(lambda: wire(stopped))
+    late.apply(wire(c))
+    view = late.apply(wire(changes_from(d, stopped)))
+    assert view is not None and view.lcm_encode() == stopped.lcm_encode()
+    assert late.recoveries == 1
+
+
+@pytest.mark.parametrize("count,reason", [(1, "unknown property"), (2, "duplicate property")])
+def test_bad_sparse_properties_leave_no_usable_partial_frame(count: int, reason: str) -> None:
+    a, b = frame(1), frame(2)
+    mirror = WorldMirror()
+    mirror.apply(wire(a))
+    change = changes_from(a, b)
+    change.cbor_observations_length = count
+    change.cbor_observations = [
+        CborObservation(entity_id="tin", key="new", value_length=1, value=b"\x00")
+    ] * count
+    with pytest.raises(ValueError, match=reason):
+        mirror.apply(wire(change))
+    assert mirror.current is None
