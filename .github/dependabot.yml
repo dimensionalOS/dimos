@@ -26,6 +26,10 @@ updates:
     # Can't use "all" because it exceeds the 55 min timeout and fails to open any PRs.
     allow:
       - dependency-type: "direct"
+    # It reads what the workspace members declare, but it also looks the members
+    # themselves up on PyPI (dependabot-core#14004). They are not there.
+    ignore:
+      - dependency-name: "dimos-core"
     schedule:
       interval: "daily"
     # https://blog.yossarian.net/2025/11/21/We-should-all-be-using-dependency-cooldowns
