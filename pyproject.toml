@@ -911,10 +911,11 @@ branch = true
 core = "ctrace"
 source = ["dimos", "packages"]
 concurrency = ["multiprocessing", "thread"]
-# Outside the repo root "dimos" in source is a package name, not a directory.
-# A forked child never runs dimos/__init__.py again, so coverage would report
-# the package as unmeasured on the child's stderr.
-disable_warnings = ["module-not-measured"]
+# Outside the repo root "dimos" and "packages" in source are package names, not
+# directories. A forked child never runs dimos/__init__.py again, so coverage would
+# report dimos as unmeasured on the child's stderr. There is no package named packages,
+# and dimos already covers the members there.
+disable_warnings = ["module-not-measured", "module-not-imported"]
 
 [tool.coverage.report]
 exclude_also = [
