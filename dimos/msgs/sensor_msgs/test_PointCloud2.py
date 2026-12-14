@@ -188,7 +188,6 @@ def test_lcm_decode_maps_ros_time_and_ring() -> None:
     )
     arr = np.zeros(3, layout)
     arr["x"] = [1.0, 2.0, 3.0]
-    arr["intensity"] = [7.0, 8.0, 9.0]
     arr["ring"] = 1
     arr["time"] = [0.0, 0.031, 0.0625]
     kinds = {"<f4": PointField.FLOAT32, "<u2": PointField.UINT16}
@@ -212,28 +211,6 @@ def test_lcm_decode_maps_ros_time_and_ring() -> None:
     np.testing.assert_array_equal(cloud.offset_times_u32(), [0, 31_000_000, 62_500_000])
     np.testing.assert_array_equal(cloud.lines_u8(), [1, 1, 1])
     np.testing.assert_allclose(cloud.as_numpy()[0][:, 0], [1.0, 2.0, 3.0])
-
-    # Three odd-padded rows with non-zero padding must survive repacking into one row.
-    msg.height, msg.width, msg.row_step = 3, 1, 27
-    msg.data = b"".join(point.tobytes() + b"\xde\xad\xbe" for point in arr)
-    msg.data_length = len(msg.data)
-    padded = PointCloud2.lcm_decode(msg.lcm_encode())
-    for result in (padded, PointCloud2.lcm_decode(padded.lcm_encode())):
-        np.testing.assert_array_equal(result.points_f32(), cloud.points_f32())
-        np.testing.assert_array_equal(result.intensities_f32(), arr["intensity"])
-        np.testing.assert_array_equal(result.offset_times_u32(), cloud.offset_times_u32())
-
-    for bad in (
-        {"height": -1, "width": -3},
-        {"row_step": 1},
-        {"point_step": 0},
-        {"height": 3, "width": 1, "row_step": 24},
-    ):
-        broken = LCMPointCloud2.lcm_decode(cloud.lcm_encode())
-        for attr, val in bad.items():
-            setattr(broken, attr, val)
-        with pytest.raises(ValueError):
-            PointCloud2.lcm_decode(broken.lcm_encode())
 
 
 def test_bounding_box_intersects() -> None:

@@ -496,7 +496,14 @@ class Image(Timestamped):
 
     # LCM encode/decode
     def lcm_encode(self, frame_id: str | None = None) -> bytes:
-        """Convert to LCM Image message."""
+        """Convert to a tightly packed little-endian LCM Image message."""
+        encoding = _get_lcm_encoding(self.format, self.dtype)
+        _, _, channels = _parse_lcm_encoding(encoding)
+        if self.channels != channels:
+            raise ValueError(
+                f"Image format {self.format.value} ({encoding}) requires "
+                f"{channels} channel(s), got {self.channels} (shape={self.shape})"
+            )
         msg = LCMImage()
 
         # Header
@@ -516,16 +523,13 @@ class Image(Timestamped):
         # Image properties
         msg.height = self.height
         msg.width = self.width
-        msg.encoding = _get_lcm_encoding(self.format, self.dtype)
+        msg.encoding = encoding
         msg.is_bigendian = False
-
-        # Calculate step (bytes per row)
-        channels = 1 if self.data.ndim == 2 else self.data.shape[2]
         msg.step = self.width * self.dtype.itemsize * channels
 
-        view = memoryview(np.ascontiguousarray(self.data)).cast("B")  # type: ignore[arg-type]
-        msg.data_length = len(view)
-        msg.data = view
+        pixels = np.ascontiguousarray(self.data, dtype=self.dtype.newbyteorder("<"))
+        msg.data_length = pixels.nbytes
+        msg.data = memoryview(pixels).cast("B") if pixels.size else b""  # type: ignore[arg-type]
 
         return msg.lcm_encode()  # type: ignore[no-any-return]
 
@@ -538,23 +542,25 @@ class Image(Timestamped):
             return cls.lcm_jpeg_decode(data, **kwargs)
 
         fmt, dtype, channels = _parse_lcm_encoding(msg.encoding)
-        row_bytes = msg.width * channels * np.dtype(dtype).itemsize
+        wire_dtype = np.dtype(dtype).newbyteorder(">" if msg.is_bigendian else "<")
+        row_bytes = msg.width * channels * wire_dtype.itemsize
         if (
             msg.height < 0
             or msg.width < 0
             or msg.step < row_bytes
-            or len(msg.data) != msg.height * msg.step
+            or msg.data_length != msg.height * msg.step
+            or len(msg.data) != msg.data_length
         ):
             raise ValueError(
                 f"Invalid image layout: {msg.width}x{msg.height}, "
-                f"step={msg.step}, bytes={len(msg.data)}"
+                f"step={msg.step}, data_length={msg.data_length}, bytes={len(msg.data)}"
             )
+
+        # Strip padding in bytes before interpreting samples. A row can start on an odd byte.
+        rows = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
+        pixels = rows[:, :row_bytes].view(wire_dtype)
         shape = (msg.height, msg.width) if channels == 1 else (msg.height, msg.width, channels)
-        if msg.step > row_bytes:
-            rows = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
-            arr: np.ndarray[Any, Any] = rows[:, :row_bytes].copy().view(dtype).reshape(shape)
-        else:
-            arr = np.frombuffer(msg.data, dtype=dtype).reshape(shape)
+        arr = np.ascontiguousarray(pixels, dtype=dtype).reshape(shape)
         return cls(
             data=arr,
             format=fmt,
@@ -695,25 +701,25 @@ def sharpness_barrier(
     return quality_barrier(lambda image: image.sharpness, target_frequency, scheduler)
 
 
-def _get_lcm_encoding(fmt: ImageFormat, dtype: np.dtype) -> str:
+def _get_lcm_encoding(fmt: ImageFormat, dtype: np.dtype[Any]) -> str:
+    dtype = dtype.newbyteorder("=")
     if fmt == ImageFormat.GRAY:
         if dtype == np.uint8:
             return "mono8"
         if dtype == np.uint16:
             return "mono16"
-    if fmt == ImageFormat.GRAY16:
+    if fmt == ImageFormat.GRAY16 and dtype == np.uint16:
         return "mono16"
     if fmt == ImageFormat.RGB and dtype == np.float32:
         return "32FC3"
-    if dtype == np.uint8:
-        if fmt == ImageFormat.RGB:
-            return "rgb8"
-        if fmt == ImageFormat.RGBA:
-            return "rgba8"
-        if fmt == ImageFormat.BGR:
-            return "bgr8"
-        if fmt == ImageFormat.BGRA:
-            return "bgra8"
+    if fmt == ImageFormat.RGB and dtype == np.uint8:
+        return "rgb8"
+    if fmt == ImageFormat.RGBA and dtype == np.uint8:
+        return "rgba8"
+    if fmt == ImageFormat.BGR and dtype == np.uint8:
+        return "bgr8"
+    if fmt == ImageFormat.BGRA and dtype == np.uint8:
+        return "bgra8"
     if fmt == ImageFormat.DEPTH:
         if dtype == np.float32:
             return "32FC1"
