@@ -50,8 +50,8 @@ from dimos.imitation.live.episode import EpisodeRecorder, load_episode
 from dimos.imitation.live.learner import LearnerConfig, LiveLearnerServer, train_offline
 import dimos.imitation.live.module as live_module
 from dimos.imitation.live.module import LiveImitationConfig, LiveImitationModule
-import dimos.imitation.live.wire as live_wire
-from dimos.imitation.live.wire import recv_frame, send_frame
+import dimos.inference.wire as live_wire
+from dimos.inference.wire import recv_frame, send_frame
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -492,6 +492,7 @@ def test_actor_pending_upload_undo_prefetch_zero_and_fallback_safety(tmp_path: P
         _feed_obs(actor, joint_names, [0.0, 0.0])
         actor.start_episode("human")
         actor._phase = "POLICY"
+        actor._prefetch = 0
         actor._committed.append(np.array([0.05, 0.0], dtype=np.float32))
         requested_delays: list[int] = []
         actor._request_chunk = lambda snap, delay: requested_delays.append(delay)  # type: ignore[method-assign]

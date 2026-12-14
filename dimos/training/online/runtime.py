@@ -130,7 +130,7 @@ def _copy_state_to_device(state: dict[str, Any], device: torch.device) -> dict[s
     out: dict[str, Any] = {}
     for key, val in state.items():
         if isinstance(val, torch.Tensor):
-            out[key] = val.detach().to(device, non_blocking=True)
+            out[key] = val.detach().to(device=device, copy=True)
         elif isinstance(val, dict):
             out[key] = _copy_state_to_device(val, device)
         else:
@@ -138,14 +138,27 @@ def _copy_state_to_device(state: dict[str, Any], device: torch.device) -> dict[s
     return out
 
 
+def _snapshot_cpu(obj: Any) -> Any:
+    """Recursively copy all tensors in a state dict to CPU so serialization never races."""
+    if isinstance(obj, torch.Tensor):
+        return obj.detach().to(device="cpu", copy=True)
+    if isinstance(obj, dict):
+        return {key: _snapshot_cpu(val) for key, val in obj.items()}
+    if isinstance(obj, list):
+        return [_snapshot_cpu(item) for item in obj]
+    if isinstance(obj, tuple):
+        return tuple(_snapshot_cpu(item) for item in obj)
+    return obj
+
+
 def _pack_state_for_wire(state: dict[str, Any], *, half: bool) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, val in state.items():
         if isinstance(val, torch.Tensor):
-            t = val.detach().cpu()
-            if half and t.is_floating_point():
-                t = t.to(torch.bfloat16)
-            out[key] = t
+            tensor = val.detach().to(device="cpu", copy=True)
+            if half and tensor.is_floating_point():
+                tensor = tensor.to(torch.bfloat16)
+            out[key] = tensor
         elif isinstance(val, dict):
             out[key] = _pack_state_for_wire(val, half=half)
         else:
@@ -287,8 +300,9 @@ class OnlineChunkRuntime:
         if not self.split_devices:
             return
         with self.gpu_lock:
-            state = self.model.trainable_state_dict()
-        copied = _copy_state_to_device(state, self.infer_device)
+            if self.train_device.type == "cuda":
+                torch.cuda.synchronize(self.train_device)
+            copied = _copy_state_to_device(self.model.trainable_state_dict(), self.infer_device)
         with self.infer_lock:
             self.infer_model.load_trainable_state_dict(copied)
             self.infer_model.eval()
@@ -298,15 +312,15 @@ class OnlineChunkRuntime:
 
     def _warmup(self) -> None:
         height, width, channels = self.image_shape
-        q = np.zeros(self.dim, dtype=np.float32)
+        zeros_qpos = np.zeros(self.dim, dtype=np.float32)
         self.infer(
             {"delay": 0, "smoothing": "poly2"},
             {
                 "images": np.zeros((height, width, channels), dtype=np.uint8),
-                "qpos": q,
-                "anchor": q,
-                "start": q,
-                "velocity": q,
+                "qpos": zeros_qpos,
+                "anchor": zeros_qpos,
+                "start": zeros_qpos,
+                "velocity": zeros_qpos,
             },
         )
         micro = min(self.config.micro, 4) if self.train_device.type == "cpu" else self.config.micro
@@ -482,25 +496,27 @@ class OnlineChunkRuntime:
         }
 
     def step(self, batch: dict[str, NDArray[Any]]) -> float:
-        micro = min(self.config.micro, self.config.batch)
-        n_shards = max(1, self.config.batch // micro)
+        total_samples = len(next(iter(batch.values())))
+        micro = min(self.config.micro, total_samples)
         with self.gpu_lock:
             for opt in self.optimizers.values():
                 opt.zero_grad(set_to_none=True)
 
-        total_loss = 0.0
-        for i in range(n_shards):
+        weighted_loss = 0.0
+        for offset in range(0, total_samples, micro):
             if not self.split_devices:
                 self.gate.wait()
-            shard = {k: v[i * micro : (i + 1) * micro] for k, v in batch.items()}
+            shard_end = min(offset + micro, total_samples)
+            shard = {key: arr[offset:shard_end] for key, arr in batch.items()}
+            weight = float(shard_end - offset) / float(total_samples)
             t0 = time.perf_counter()
             with self.gpu_lock:
                 self.model.train()
                 loss = self._micro_loss(shard)
-                self.scaler.scale(loss / float(n_shards)).backward()  # type: ignore[no-untyped-call]
+                self.scaler.scale(loss * weight).backward()  # type: ignore[no-untyped-call]
                 if self.train_device.type == "cuda":
                     torch.cuda.synchronize(self.train_device)
-                total_loss += float(loss.detach().item())
+                weighted_loss += float(loss.detach().item()) * weight
             if not self.split_devices:
                 self.gate.timed(time.perf_counter() - t0)
 
@@ -516,28 +532,35 @@ class OnlineChunkRuntime:
 
         if self.split_devices and self.updates % max(1, self.config.sync_every) == 0:
             self._sync_infer_replica()
-        return total_loss / float(n_shards)
+        return weighted_loss
 
     def save_checkpoint(self, run_dir: Path) -> Path:
         """Atomically save only trainable weights, optimizer states, and update counter."""
         with self._save_lock:
-            with self.gpu_lock:
-                trainable = self.model.trainable_state_dict()
-                payload: dict[str, Any] = {
-                    "model_type": type(self.model).__name__,
-                    "model": trainable,
-                    "optimizers": {k: v.state_dict() for k, v in self.optimizers.items()},
-                    "updates": self.updates,
-                    "norm": self.norm,
-                    "spec": self.spec,
-                }
-                # Preserve top-level v1 keys when saving LiveDiffusionModel.
-                if "encoder" in trainable and "denoiser" in trainable:
-                    payload["encoder"] = trainable["encoder"]
-                    payload["denoiser"] = trainable["denoiser"]
-                if "opt_enc" in self.optimizers and "opt_den" in self.optimizers:
-                    payload["opt_enc"] = self.optimizers["opt_enc"].state_dict()
-                    payload["opt_den"] = self.optimizers["opt_den"].state_dict()
+            with self.gate.inference():
+                with self.gpu_lock:
+                    if self.train_device.type == "cuda":
+                        torch.cuda.synchronize(self.train_device)
+                    trainable = _snapshot_cpu(self.model.trainable_state_dict())
+                    optimizers = {
+                        opt_name: _snapshot_cpu(opt.state_dict())
+                        for opt_name, opt in self.optimizers.items()
+                    }
+                    payload: dict[str, Any] = {
+                        "model_type": type(self.model).__name__,
+                        "model": trainable,
+                        "optimizers": optimizers,
+                        "updates": self.updates,
+                        "norm": self.norm,
+                        "spec": self.spec,
+                    }
+                    # Preserve top-level v1 keys when saving LiveDiffusionModel.
+                    if "encoder" in trainable and "denoiser" in trainable:
+                        payload["encoder"] = trainable["encoder"]
+                        payload["denoiser"] = trainable["denoiser"]
+                    if "opt_enc" in optimizers and "opt_den" in optimizers:
+                        payload["opt_enc"] = optimizers["opt_enc"]
+                        payload["opt_den"] = optimizers["opt_den"]
             dst = run_dir / "checkpoint.pt"
             tmp = dst.with_suffix(".pt.tmp")
             torch.save(payload, tmp)
@@ -570,6 +593,8 @@ class OnlineChunkRuntime:
         """Export only trainable weights (no optimizer/frozen base) as compact bytes for remote sync."""
         with self.gate.inference():
             with self.gpu_lock:
+                if self.train_device.type == "cuda":
+                    torch.cuda.synchronize(self.train_device)
                 packed = _pack_state_for_wire(self.model.trainable_state_dict(), half=half)
                 upd = self.updates
         buf = io.BytesIO()
@@ -619,6 +644,7 @@ class RemoteWeightSyncClient:
         self._timeout_s = timeout_s
         self._sock: socket.socket | None = None
         self._last_updates = -1
+        self._server_generation: str | None = None
         self.last_sync_bytes = 0
         self.last_sync_ms = 0.0
         self._stop = threading.Event()
@@ -630,12 +656,20 @@ class RemoteWeightSyncClient:
         sock = socket.create_connection((self._host, self._port), timeout=self._timeout_s)
         sock.settimeout(self._timeout_s)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
-        reply, _ = recv_frame(sock)
-        if "error" in reply:
+        try:
+            send_frame(sock, {"op": "hello", "token": self._token, **self._hello})
+            reply, _ = recv_frame(sock)
+            if "error" in reply:
+                raise RuntimeError(str(reply["error"]))
+        except Exception:
             sock.close()
-            raise RuntimeError(str(reply["error"]))
+            raise
         self._sock = sock
+        # Reset version tracking on every fresh connection so a learner restart from an
+        # older or frozen checkpoint never stalls weight pulls.
+        self._last_updates = -1
+        gen = reply.get("generation")
+        self._server_generation = str(gen) if gen is not None else None
         return sock
 
     def pull_once(self) -> bool:
@@ -643,14 +677,21 @@ class RemoteWeightSyncClient:
         t0 = time.perf_counter()
         try:
             sock = self._ensure_connected()
-            send_frame(
-                sock,
-                {"op": "pull_weights", "since_updates": self._last_updates, "half": self._half},
-            )
+            req_header: dict[str, Any] = {
+                "op": "pull_weights",
+                "since_updates": self._last_updates,
+                "half": self._half,
+            }
+            if self._server_generation is not None:
+                req_header["generation"] = self._server_generation
+            send_frame(sock, req_header)
             reply, arrays = recv_frame(sock)
         except (ConnectionError, OSError):
             self.close_socket()
             raise
+        gen = reply.get("generation")
+        if gen is not None:
+            self._server_generation = str(gen)
         if not reply.get("changed"):
             return False
         raw = bytes(arrays["weights"].tobytes())
@@ -685,6 +726,8 @@ class RemoteWeightSyncClient:
             except OSError:
                 pass
             self._sock = None
+        self._last_updates = -1
+        self._server_generation = None
 
     def stop(self) -> None:
         self._stop.set()

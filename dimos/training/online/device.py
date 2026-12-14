@@ -202,16 +202,16 @@ def _benchmark_torch_device(
         for _ in range(2):
             if dev.type == "cuda" and amp_dtype is not None:
                 with autocast("cuda", dtype=amp_dtype):
-                    model.predict_chunks(img_inf, q_inf, k=8)
+                    model.predict_chunks(img_inf, q_inf, candidates=8)
             else:
-                model.predict_chunks(img_inf, q_inf, k=8)
+                model.predict_chunks(img_inf, q_inf, candidates=8)
         _sync()
         t0 = time.perf_counter()
         if dev.type == "cuda" and amp_dtype is not None:
             with autocast("cuda", dtype=amp_dtype):
-                model.predict_chunks(img_inf, q_inf, k=8)
+                model.predict_chunks(img_inf, q_inf, candidates=8)
         else:
-            model.predict_chunks(img_inf, q_inf, k=8)
+            model.predict_chunks(img_inf, q_inf, candidates=8)
         _sync()
         infer_ms = (time.perf_counter() - t0) * 1000.0
 

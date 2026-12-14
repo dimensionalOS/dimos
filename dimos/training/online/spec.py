@@ -52,7 +52,7 @@ class OnlineModelSpec(Protocol):
     def clone_for_inference(self, device: torch.device) -> OnlineModelSpec: ...
 
     def predict_chunks(
-        self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor, k: int
+        self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor, candidates: int
     ) -> torch.Tensor: ...
 
     def loss(

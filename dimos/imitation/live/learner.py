@@ -176,6 +176,7 @@ class LiveLearnerServer:
         self._stopped_once = False
         self._starting = False
         self._start_error: str | None = None
+        self._generation = uuid.uuid4().hex
         self._last_infer = 0.0
         self._start_thread: threading.Thread | None = None
         self._train_thread: threading.Thread | None = None
@@ -389,6 +390,7 @@ class LiveLearnerServer:
             "ready": self.algo is not None,
             "frozen": self.config.frozen,
             "backend": self.config.backend,
+            "generation": self._generation,
             "episodes": len(self.ledger),
             "autonorm": self.config.autonorm,
             "status": self.status,
@@ -791,7 +793,7 @@ class LiveLearnerServer:
         with self._staging_lock:
             for uid in list(self._staged_episodes):
                 self._cleanup_staged_unlocked(uid)
-        algo_to_close: LiveDiffusionAlgorithm | None = None
+        algo_to_close: OnlineLearnerSpec | None = None
         should_save = False
         with self._lock:
             if self.algo is not None:
@@ -814,6 +816,10 @@ class LiveLearnerServer:
         conn: socket.socket = sock
         conn_staged: dict[str, _StagedEpisode] = {}
         try:
+            with self._clients_lock:
+                if self._stop.is_set():
+                    return
+                self._client_socks.add(conn)
             hello_timeout_s = self.config.hello_timeout_s
             hello_deadline = (time.monotonic() + hello_timeout_s) if hello_timeout_s > 0 else None
             conn.settimeout(hello_timeout_s if hello_timeout_s > 0 else None)
@@ -893,13 +899,28 @@ class LiveLearnerServer:
                     send_frame(conn, {"ok": True, "ts": header.get("ts", 0.0)})
                 elif op == "pull_weights":
                     if self.algo is None or not isinstance(self.algo, WeightSyncSpec):
-                        send_frame(conn, {"ready": False, "updates": 0, "changed": False})
-                        continue
-                    since = int(header.get("since_updates", -1))
-                    if self.algo.updates <= since:
                         send_frame(
                             conn,
-                            {"ready": True, "updates": self.algo.updates, "changed": False},
+                            {
+                                "ready": False,
+                                "updates": 0,
+                                "changed": False,
+                                "generation": self._generation,
+                            },
+                        )
+                        continue
+                    since = int(header.get("since_updates", -1))
+                    client_gen = header.get("generation")
+                    same_gen = client_gen is None or client_gen == self._generation
+                    if same_gen and self.algo.updates <= since:
+                        send_frame(
+                            conn,
+                            {
+                                "ready": True,
+                                "updates": self.algo.updates,
+                                "changed": False,
+                                "generation": self._generation,
+                            },
                         )
                         continue
                     raw, upd = self.algo.export_trainable_bytes(half=bool(header.get("half", True)))
@@ -909,6 +930,7 @@ class LiveLearnerServer:
                             "ready": True,
                             "updates": upd,
                             "changed": True,
+                            "generation": self._generation,
                             "bytes": len(raw),
                             "status": self.status,
                         },

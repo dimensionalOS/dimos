@@ -34,10 +34,10 @@ JITTER_STRENGTH = (0.2, 0.2, 0.2, 0.02)
 
 def vp_betas(steps: int = DIFFUSION_STEPS) -> NDArray[np.float32]:
     """Variance-preserving continuous-time beta schedule."""
-    t = np.arange(1, steps + 1, dtype=np.float64)
-    return (1.0 - np.exp(-0.1 / steps - 0.5 * (10.0 - 0.1) * (2.0 * t - 1.0) / (steps**2))).astype(
-        np.float32
-    )
+    step_idx = np.arange(1, steps + 1, dtype=np.float64)
+    return (
+        1.0 - np.exp(-0.1 / steps - 0.5 * (10.0 - 0.1) * (2.0 * step_idx - 1.0) / (steps**2))
+    ).astype(np.float32)
 
 
 BETAS = vp_betas()
@@ -66,11 +66,11 @@ class ResNetBlock(_TorchModule):
             else None
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        y = self.conv1(fn.relu(self.gn1(x)))
-        y = self.conv2(fn.relu(self.gn2(y)))
-        residual = self.skip(x) if self.skip is not None else x
-        return cast("torch.Tensor", residual + y)
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        out = self.conv1(fn.relu(self.gn1(features)))
+        out = self.conv2(fn.relu(self.gn2(out)))
+        residual = self.skip(features) if self.skip is not None else features
+        return cast("torch.Tensor", residual + out)
 
 
 class VisionEncoder(_TorchModule):
@@ -116,11 +116,11 @@ class VisionEncoder(_TorchModule):
         self.head_ln = nn.LayerNorm(latent)
 
     def forward(self, x_nchw_01: torch.Tensor) -> torch.Tensor:
-        x = (x_nchw_01 - self.img_mean) / self.img_std
-        x = self.pool(self.stem(x))
-        x = self.blocks(x)
-        x = fn.relu(self.out_gn(x)).flatten(1)
-        return torch.tanh(self.head_ln(self.head(x)))
+        feat = (x_nchw_01 - self.img_mean) / self.img_std
+        feat = self.pool(self.stem(feat))
+        feat = self.blocks(feat)
+        feat = fn.relu(self.out_gn(feat)).flatten(1)
+        return torch.tanh(self.head_ln(self.head(feat)))
 
 
 class DenoiserBlock(_TorchModule):
@@ -132,12 +132,14 @@ class DenoiserBlock(_TorchModule):
         self.fc1 = nn.Linear(hidden, hidden * 4)
         self.fc2 = nn.Linear(hidden * 4, hidden)
 
-    def forward(self, h: torch.Tensor) -> torch.Tensor:
-        return cast("torch.Tensor", h + self.fc2(fn.silu(self.fc1(self.ln(h)))))
+    def forward(self, hidden_state: torch.Tensor) -> torch.Tensor:
+        return cast(
+            "torch.Tensor", hidden_state + self.fc2(fn.silu(self.fc1(self.ln(hidden_state))))
+        )
 
 
 class Denoiser(_TorchModule):
-    """Noise predictor ``eps(obs, noisy_chunk, t)`` with learnable Fourier time features."""
+    """Noise predictor ``eps(obs, noisy_chunk, timestep)`` with learnable Fourier time features."""
 
     def __init__(self, obs_dim: int, out_dim: int, hidden: int = 512, blocks: int = 3) -> None:
         super().__init__()
@@ -148,22 +150,24 @@ class Denoiser(_TorchModule):
         self.blocks = nn.Sequential(*[DenoiserBlock(hidden) for _ in range(blocks)])
         self.out_proj = _xavier_linear(hidden, out_dim)
 
-    def forward(self, obs: torch.Tensor, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
-        freq = (2.0 * math.pi) * (t @ self.fourier.T)
+    def forward(
+        self, obs: torch.Tensor, noisy_chunk: torch.Tensor, timestep: torch.Tensor
+    ) -> torch.Tensor:
+        freq = (2.0 * math.pi) * (timestep @ self.fourier.T)
         cond = self.cond2(
             fn.silu(self.cond1(torch.cat([torch.cos(freq), torch.sin(freq)], dim=-1)))
         )
-        h = self.in_proj(torch.cat([x, obs, cond], dim=-1))
-        h = self.blocks(h)
-        return cast("torch.Tensor", self.out_proj(fn.silu(h)))
+        hidden_state = self.in_proj(torch.cat([noisy_chunk, obs, cond], dim=-1))
+        hidden_state = self.blocks(hidden_state)
+        return cast("torch.Tensor", self.out_proj(fn.silu(hidden_state)))
 
 
-def random_shift_nchw(x: torch.Tensor, pad: int = 4) -> torch.Tensor:
+def random_shift_nchw(images: torch.Tensor, pad: int = 4) -> torch.Tensor:
     """DrQ augmentation: edge-pad ``(B, C, H, W)`` and crop at a random per-sample offset."""
     if pad <= 0:
-        return x
-    batch_size, _, height, width = x.shape
-    padded = fn.pad(x, (pad, pad, pad, pad), mode="replicate")
+        return images
+    batch_size, _, height, width = images.shape
+    padded = fn.pad(images, (pad, pad, pad, pad), mode="replicate")
     dev = padded.device
     oy = torch.randint(0, 2 * pad + 1, (batch_size, 1, 1), device=dev)
     ox = torch.randint(0, 2 * pad + 1, (batch_size, 1, 1), device=dev)
@@ -196,30 +200,31 @@ class ColorJitter(_TorchModule):
         b_s, c_s, s_s, h_s = self.strength
         batch_size, height, width, channels = x_nhwc_01.shape
         n_cams = channels // 3
-        x = x_nhwc_01.view(batch_size, height, width, n_cams, 3)
-        dev, dt = x.device, x.dtype
+        pixels = x_nhwc_01.view(batch_size, height, width, n_cams, 3)
+        dev, dt = pixels.device, pixels.dtype
 
         def _uniform(amp: float) -> torch.Tensor:
             return torch.empty((batch_size, 1, 1, n_cams, 1), device=dev, dtype=dt).uniform_(
                 1.0 - amp, 1.0 + amp
             )
 
-        x = (x * _uniform(b_s)).clamp_(0.0, 1.0)
-        mean = (x @ self.gray).mean(dim=(1, 2), keepdim=True).unsqueeze(-1)
-        x = ((x - mean) * _uniform(c_s) + mean).clamp_(0.0, 1.0)
-        g = (x @ self.gray).unsqueeze(-1)
-        x = ((x - g) * _uniform(s_s) + g).clamp_(0.0, 1.0)
+        pixels = (pixels * _uniform(b_s)).clamp_(0.0, 1.0)
+        mean = (pixels @ self.gray).mean(dim=(1, 2), keepdim=True).unsqueeze(-1)
+        pixels = ((pixels - mean) * _uniform(c_s) + mean).clamp_(0.0, 1.0)
+        luma = (pixels @ self.gray).unsqueeze(-1)
+        pixels = ((pixels - luma) * _uniform(s_s) + luma).clamp_(0.0, 1.0)
 
         theta = torch.empty((batch_size, 1, 1, n_cams), device=dev, dtype=dt).uniform_(
             -2.0 * math.pi * h_s, 2.0 * math.pi * h_s
         )
         ct, st = torch.cos(theta), torch.sin(theta)
-        y = x @ self.yiq_t
-        y_rot = torch.stack(
-            [y[..., 0], y[..., 1] * ct - y[..., 2] * st, y[..., 1] * st + y[..., 2] * ct], dim=-1
+        yiq = pixels @ self.yiq_t
+        yiq_rot = torch.stack(
+            [yiq[..., 0], yiq[..., 1] * ct - yiq[..., 2] * st, yiq[..., 1] * st + yiq[..., 2] * ct],
+            dim=-1,
         )
-        x = (y_rot @ self.yiq_inv_t).clamp_(0.0, 1.0)
-        return x.view(batch_size, height, width, channels)
+        pixels = (yiq_rot @ self.yiq_inv_t).clamp_(0.0, 1.0)
+        return pixels.view(batch_size, height, width, channels)
 
 
 class LiveDiffusionModel(_TorchModule):
@@ -282,31 +287,35 @@ class LiveDiffusionModel(_TorchModule):
         return replica
 
     def predict_chunks(
-        self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor, k: int
+        self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor, candidates: int
     ) -> torch.Tensor:
-        """Sample ``(k, horizon, dim)`` normalized action chunks via 10-step DDIM."""
+        """Sample ``(candidates, horizon, dim)`` normalized action chunks via 10-step DDIM."""
         dev = images_nchw_01.device
-        z = self.encoder_fn(images_nchw_01)
-        obs = torch.cat([z, qpos_norm], dim=-1).repeat(k, 1)
-        x = torch.randn((k, self.horizon, self.dim), device=dev, dtype=torch.float32)
+        latent = self.encoder_fn(images_nchw_01)
+        obs = torch.cat([latent, qpos_norm], dim=-1).repeat(candidates, 1)
+        sample = torch.randn((candidates, self.horizon, self.dim), device=dev, dtype=torch.float32)
         for ti in range(DIFFUSION_STEPS - 1, -1, -1):
-            t_vec = torch.full((k, 1), float(ti), device=dev, dtype=torch.float32)
+            t_vec = torch.full((candidates, 1), float(ti), device=dev, dtype=torch.float32)
             eps = (
-                self.denoiser_fn(obs, x.reshape(k, self.horizon * self.dim), t_vec)
+                self.denoiser_fn(obs, sample.reshape(candidates, self.horizon * self.dim), t_vec)
                 .float()
-                .reshape(k, self.horizon, self.dim)
+                .reshape(candidates, self.horizon, self.dim)
             )
             ah_t = self.alpha_hats[ti]
-            x0 = ((x - torch.sqrt(1.0 - ah_t) * eps) / torch.sqrt(ah_t)).clamp(-X0_CLIP, X0_CLIP)
-            eps_adj = (x - torch.sqrt(ah_t) * x0) / torch.sqrt(1.0 - ah_t)
+            x0 = ((sample - torch.sqrt(1.0 - ah_t) * eps) / torch.sqrt(ah_t)).clamp(
+                -X0_CLIP, X0_CLIP
+            )
+            eps_adj = (sample - torch.sqrt(ah_t) * x0) / torch.sqrt(1.0 - ah_t)
             if ti > 0:
                 prev = self.alpha_hats[ti - 1]
                 sigma = torch.sqrt((1.0 - prev) / (1.0 - ah_t)) * torch.sqrt(1.0 - ah_t / prev)
                 dir_coeff = torch.sqrt((1.0 - prev - sigma**2).clamp_min(0.0))
-                x = torch.sqrt(prev) * x0 + dir_coeff * eps_adj + sigma * torch.randn_like(x)
+                sample = (
+                    torch.sqrt(prev) * x0 + dir_coeff * eps_adj + sigma * torch.randn_like(sample)
+                )
             else:
-                x = x0
-        return x
+                sample = x0
+        return sample
 
     def loss(
         self,
@@ -326,8 +335,8 @@ class LiveDiffusionModel(_TorchModule):
         imgs_nchw = random_shift_nchw(
             self.jitter(images_nhwc_01).permute(0, 3, 1, 2), pad=self.drq_pad
         )
-        z = self.encoder_fn(imgs_nchw)
-        obs = torch.cat([z, qpos_norm], dim=-1)
+        latent = self.encoder_fn(imgs_nchw)
+        obs = torch.cat([latent, qpos_norm], dim=-1)
         pred = self.denoiser_fn(
             obs, noisy.reshape(batch_size, self.horizon * self.dim), t_idx.unsqueeze(-1).float()
         ).reshape(batch_size, self.horizon, self.dim)

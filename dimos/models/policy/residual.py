@@ -43,8 +43,8 @@ class _ResidualImageStem(_TorchModule):
             nn.Flatten(1),
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return cast("torch.Tensor", self.net(x))
+    def forward(self, images: torch.Tensor) -> torch.Tensor:
+        return cast("torch.Tensor", self.net(images))
 
 
 class FrozenBaseResidualModel(_TorchModule):
@@ -100,8 +100,8 @@ class FrozenBaseResidualModel(_TorchModule):
             return self._base_fn(images_nchw_01, qpos_norm).detach()
 
     def _delta(self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor) -> torch.Tensor:
-        z = self.residual_stem(images_nchw_01)
-        raw = self.residual_head(torch.cat([z, qpos_norm], dim=-1))
+        embed = self.residual_stem(images_nchw_01)
+        raw = self.residual_head(torch.cat([embed, qpos_norm], dim=-1))
         return cast(
             "torch.Tensor",
             self.residual_scale * raw.reshape(-1, self.horizon, self.dim),
@@ -131,12 +131,12 @@ class FrozenBaseResidualModel(_TorchModule):
         return replica
 
     def predict_chunks(
-        self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor, k: int
+        self, images_nchw_01: torch.Tensor, qpos_norm: torch.Tensor, candidates: int
     ) -> torch.Tensor:
-        """Predict ``(k, horizon, dim)`` corrected chunks ``a_base + delta_a``."""
+        """Predict ``(candidates, horizon, dim)`` corrected chunks ``a_base + delta_a``."""
         base = self._base_actions(images_nchw_01, qpos_norm)
         pred = base + self._delta(images_nchw_01, qpos_norm)
-        return pred.repeat(k, 1, 1)
+        return pred.repeat(candidates, 1, 1)
 
     def loss(
         self,

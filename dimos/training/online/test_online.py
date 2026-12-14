@@ -61,14 +61,14 @@ def _tiny_norm() -> dict[str, Any]:
 
 
 def _tiny_episode(rows: int = 12) -> dict[str, Any]:
-    t = np.arange(rows, dtype=np.float64) * 0.05
-    q = np.stack([0.02 * np.arange(rows), -0.01 * np.arange(rows), np.full(rows, 0.05)], axis=1)
-    act = np.roll(q, -1, axis=0)
-    act[-1] = q[-1]
+    timestamps = np.arange(rows, dtype=np.float64) * 0.05
+    qpos = np.stack([0.02 * np.arange(rows), -0.01 * np.arange(rows), np.full(rows, 0.05)], axis=1)
+    act = np.roll(qpos, -1, axis=0)
+    act[-1] = qpos[-1]
     return {
         "attrs": {"outcome": "success", "replay_of": -1},
-        "time": t,
-        "qpos": q.astype(np.float32),
+        "time": timestamps,
+        "qpos": qpos.astype(np.float32),
         "action": act.astype(np.float32),
         "image": np.full((rows, 16, 16, 3), 120, dtype=np.uint8),
         "human": np.ones(rows, dtype=bool),
@@ -80,12 +80,12 @@ def _tiny_episode(rows: int = 12) -> dict[str, Any]:
 
 
 def _dummy_infer_arrays() -> dict[str, NDArray[Any]]:
-    q = np.array([0.0, 0.0, 0.05], dtype=np.float32)
+    qpos = np.array([0.0, 0.0, 0.05], dtype=np.float32)
     return {
         "images": np.full((16, 16, 3), 120, dtype=np.uint8),
-        "qpos": q,
-        "anchor": q,
-        "start": q,
+        "qpos": qpos,
+        "anchor": qpos,
+        "start": qpos,
         "velocity": np.zeros(3, dtype=np.float32),
     }
 
@@ -172,16 +172,16 @@ def test_frozen_base_residual_model_starts_at_base_and_checkpoints_only_residual
     assert isinstance(model, OnlineModelSpec)
 
     imgs = torch.zeros((1, 3, 16, 16), dtype=torch.float32)
-    q = torch.tensor([[0.1, -0.2, 0.3]], dtype=torch.float32)
+    qpos = torch.tensor([[0.1, -0.2, 0.3]], dtype=torch.float32)
     with torch.inference_mode():
-        pred0 = model.predict_chunks(imgs, q, k=2)
-        expected = _base_fn(imgs, q).repeat(2, 1, 1)
+        pred0 = model.predict_chunks(imgs, qpos, candidates=2)
+        expected = _base_fn(imgs, qpos).repeat(2, 1, 1)
     assert torch.allclose(pred0, expected, atol=1e-6)
 
     state = model.trainable_state_dict()
     assert set(state.keys()) == {"residual_stem", "residual_head"}
 
-    cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=2, device="cpu", precision="fp32")
+    cfg = OnlineRuntimeConfig(batch=5, micro=3, updates=2, device="cpu", precision="fp32")
     runtime = OnlineChunkRuntime(model, _tiny_spec(), _tiny_norm(), cfg)
     try:
         runtime.add_episode(_tiny_episode())
@@ -190,6 +190,14 @@ def test_frozen_base_residual_model_starts_at_base_and_checkpoints_only_residual
         ckpt = runtime.save_checkpoint(tmp_path)
         payload = torch.load(ckpt, map_location="cpu", weights_only=False)
         assert set(payload["model"].keys()) == {"residual_stem", "residual_head"}
+        # Snapshot helper and CPU half=False wire pack must not alias live tensors.
+        from dimos.training.online.runtime import _pack_state_for_wire, _snapshot_cpu
+
+        live_weight = model.residual_head[0].weight  # type: ignore[union-attr]
+        snap = _snapshot_cpu(model.trainable_state_dict())
+        wire_fp32 = _pack_state_for_wire(model.trainable_state_dict(), half=False)
+        assert snap["residual_head"]["0.weight"].data_ptr() != live_weight.data_ptr()
+        assert wire_fp32["residual_head"]["0.weight"].data_ptr() != live_weight.data_ptr()
     finally:
         runtime.close()
 
@@ -293,19 +301,25 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path
             save_every_s=9999.0,
         )
     )
-    port = srv.bind()
-    srv_thread = threading.Thread(target=srv.serve, daemon=True)
-    srv_thread.start()
-
-    local_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
-    local_runtime = build_learner("residual", spec, norm, local_cfg)
-    assert isinstance(local_runtime, OnlineChunkRuntime)
-    assert isinstance(local_runtime, WeightSyncSpec)
-
-    sync_client = RemoteWeightSyncClient(
-        f"127.0.0.1:{port}", "sync-tok", spec, local_runtime, half=True
-    )
+    srv_thread: threading.Thread | None = None
+    local_runtime: OnlineChunkRuntime | None = None
+    sync_client: RemoteWeightSyncClient | None = None
+    srv_restarted: LiveLearnerServer | None = None
+    srv_restarted_thread: threading.Thread | None = None
     try:
+        port = srv.bind()
+        srv_thread = threading.Thread(target=srv.serve, daemon=True)
+        srv_thread.start()
+
+        local_cfg = OnlineRuntimeConfig(batch=4, micro=4, updates=1, device="cpu", precision="fp32")
+        built = build_learner("residual", spec, norm, local_cfg)
+        assert isinstance(built, OnlineChunkRuntime)
+        assert isinstance(built, WeightSyncSpec)
+        local_runtime = built
+
+        sync_client = RemoteWeightSyncClient(
+            f"127.0.0.1:{port}", "sync-tok", spec, local_runtime, half=True
+        )
         # First call connects and launches the server's algorithm from norm.json; wait until ready.
         deadline = time.monotonic() + 15.0
         while srv.algo is None and time.monotonic() < deadline:
@@ -334,8 +348,57 @@ def test_remote_weight_sync_transfers_compact_residual_weights_over_tcp(tmp_path
         )
         assert actions.shape == (4, 3)
         assert info["updates"] == upd
-    finally:
-        sync_client.stop()
-        local_runtime.close()
+
+        # Simulate learner restart with an older/frozen checkpoint (updates=0 < previous upd=2):
+        # client must reset version tracking on reconnect and still pull the restarted weights.
         srv.stop()
         srv_thread.join(timeout=5.0)
+        srv_thread = None
+
+        run_dir_2 = tmp_path / "remote_trainer_restarted"
+        run_dir_2.mkdir()
+        (run_dir_2 / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+        (run_dir_2 / "norm.json").write_text(json.dumps(norm), encoding="utf-8")
+        srv_restarted = LiveLearnerServer(
+            LearnerConfig(
+                run_dir=run_dir_2,
+                host="127.0.0.1",
+                port=port,
+                token="sync-tok",
+                backend="residual",
+                frozen=True,
+                batch=4,
+                micro=4,
+                updates=1,
+                device="cpu",
+                precision="fp32",
+                save_every_s=9999.0,
+            )
+        )
+        srv_restarted.bind()
+        srv_restarted_thread = threading.Thread(target=srv_restarted.serve, daemon=True)
+        srv_restarted_thread.start()
+
+        deadline = time.monotonic() + 15.0
+        while srv_restarted.algo is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert srv_restarted.algo is not None
+        assert srv_restarted.algo.updates == 0
+
+        # Next pull sees closed old socket -> reconnects cleanly -> resets _last_updates -> pulls 0!
+        with pytest.raises((ConnectionError, OSError)):
+            sync_client.pull_once()
+        assert sync_client.pull_once() is True
+        assert local_runtime.updates == 0
+    finally:
+        if sync_client is not None:
+            sync_client.stop()
+        if local_runtime is not None:
+            local_runtime.close()
+        srv.stop()
+        if srv_thread is not None:
+            srv_thread.join(timeout=5.0)
+        if srv_restarted is not None:
+            srv_restarted.stop()
+        if srv_restarted_thread is not None:
+            srv_restarted_thread.join(timeout=5.0)

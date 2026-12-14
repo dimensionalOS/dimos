@@ -32,8 +32,8 @@ def test_poly2_smoothing_anchors_to_current_target_and_preserves_quadratic() -> 
     rate = 20.0
     anchor = np.array([0.2, -0.3], dtype=np.float64)
     velocity = np.array([0.1, 0.0], dtype=np.float64)
-    n = np.arange(1, 5, dtype=np.float64)[:, None]
-    quad = anchor + 0.01 * n + 0.002 * (n**2)
+    steps = np.arange(1, 5, dtype=np.float64)[:, None]
+    quad = anchor + 0.01 * steps + 0.002 * (steps**2)
     smoothed = smooth_chunks(quad[None, :, :], anchor, velocity, "poly2", rate)
     assert np.allclose(smoothed[0], quad, atol=1e-12)
 
