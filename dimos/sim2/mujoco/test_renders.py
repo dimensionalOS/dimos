@@ -155,7 +155,7 @@ def _slab(name: str, x: float, bound: str) -> str:
 
 
 def test_a_textured_material_shows_its_own_color_whatever_the_display_color(
-    renders: None, tmp_path: Path
+    mujoco_usd: None, renders: None, tmp_path: Path
 ):
     pytest.importorskip("pxr")
     # OpenCV writes BGR, so this is the sRGB color (51, 153, 102).

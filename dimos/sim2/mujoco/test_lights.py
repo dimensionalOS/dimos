@@ -23,6 +23,7 @@ import pytest
 
 # linux-aarch64 has no usd-core wheel, and every scene here is a USD layer.
 pytest.importorskip("pxr")
+pytestmark = pytest.mark.usefixtures("mujoco_usd")
 
 from dimos.sim2.mujoco.lights import apply_lights
 from dimos.sim2.mujoco.renders import Renders

@@ -89,9 +89,15 @@ A missing base invalidates the mirror even if every entity is known. The RPC
 returns a complete published frame. A newer snapshot supersedes queued packets.
 Without an RPC, the mirror waits for a complete keyframe. A receiver must
 process a subscription in order. Never feed an incremental packet directly to
-a sensor. The [measurement branch](https://github.com/dimensionalOS/dimos/tree/a2da2b03dddc341e9a96ddcd44b947a5d2e2321e/dimos/sim2/experiments/december)
-documents the earlier prototype and coverage differences. Its compact probe
-pre-shared a layout. Those timings do not describe the shipped named layout.
+a sensor.
+
+The [integrated benchmark](https://github.com/dimensionalOS/dimos/tree/705799af8d312ab17c7d9cebe0046b428bd78d24/dimos/sim2/experiments/december)
+replays 5,200 kitchen frames and checks the recovered state after dropped
+updates. Both streams sent a median 12,349 bytes per kitchen frame. With
+2,048 props and 1% moving, a subscriber to the changes stream received a
+median 10,561 bytes instead of 352,234. The publisher still captures the full
+state. Use complete observations for the G1 control loop and measure both
+streams on the target scene before adding incremental delivery.
 
 ## Commands and recovery
 

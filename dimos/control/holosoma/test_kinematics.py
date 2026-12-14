@@ -20,14 +20,15 @@ from scipy.spatial.transform import Rotation
 
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 pytest.importorskip("holosoma_inference")
 
 from dimos.control.holosoma.kinematics import KeypointKinematics
 from dimos.control.holosoma.policy import JOINT_NAMES, KEYPOINT_NAMES
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySimConfig
-from dimos.sim2.mujoco.backend import MujocoBackend
-from dimos.sim2.sim import SimulatedRobot
+from dimos.sim2.devices import SimulatedRobot
+from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 pytestmark = pytest.mark.self_hosted
@@ -41,7 +42,7 @@ def test_encoder_keypoints_match_compiled_dex_plant_in_world_frame():
     backend = MujocoBackend(world, [SimulatedRobot("robot", robot, free=True)])
     try:
         model, data = backend.model, backend.data
-        root = backend._roots["robot"]
+        root = model.body("robot/pelvis").id
         adr = model.jnt_qposadr[model.body_jntadr[root]]
         joint_ids = [model.joint(f"robot/{name}").id for name in JOINT_NAMES]
         body_ids = [model.body(f"robot/{name}").id for name in KEYPOINT_NAMES]

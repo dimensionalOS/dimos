@@ -49,7 +49,7 @@ class SensorScene(SimHardwareModule):
 
 
 @pytest.fixture
-def deployed_world(world, tmp_path, monkeypatch):
+def deployed_world(mujoco_usd, world, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     imu = SimImuModule.attach(SensorScene.mounts.imu, sensor=ImuConfig("imu")).remappings(

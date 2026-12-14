@@ -22,7 +22,7 @@ import pytest
 
 pytest.importorskip("pxr")
 pytest.importorskip("mujoco")
-# Its USD names its Git LFS meshes, over the hosted runner's pull cap.
+# Uses the full published G1 USD and meshes.
 pytestmark = pytest.mark.self_hosted
 
 from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS, SONIC_KD, SONIC_KP
@@ -96,6 +96,7 @@ def test_its_usd_drives_every_joint_and_its_mounts_and_pelvis_imu_are_isaac_sim_
 def test_its_mount_holds_its_odom_and_the_odom_tf_its_body_with_the_pelvis_above_the_mount(
     g1: G1BodySim,
 ) -> None:
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     static = {(t.frame_id, t.child_frame_id) for t in g1.static_transforms()}
     assert (MOUNT, g1.attach_frame) in static
     assert not any(child == g1.body_frame for _, child in static), sorted(static)

@@ -19,6 +19,7 @@ import pytest
 
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1BodySimConfig

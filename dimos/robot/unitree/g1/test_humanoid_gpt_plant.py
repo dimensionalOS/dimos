@@ -17,6 +17,7 @@ import pytest
 
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 from dimos.control.humanoid_gpt.constants import TORQUE_LIMIT
 from dimos.robot.assets.model import UsdModel

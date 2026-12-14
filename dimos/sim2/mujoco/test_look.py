@@ -118,7 +118,9 @@ def _scene(sky: str = "", settings: str | None = None) -> Path:
     return layer_file(SCENE.read_text() + f"\n{sky}\n{render_settings}", called="look")
 
 
-def test_the_render_settings_tone_map_makes_a_view_render_linear_light_and_a_dome_sky_as_blender_would():
+def test_the_render_settings_tone_map_makes_a_view_render_linear_light_and_a_dome_sky_as_blender_would(
+    mujoco_usd: None,
+):
     neutral = 'uniform token dimos:look:toneMap = "neutral"'
     for settings, tone_map in [
         (neutral, "neutral"),

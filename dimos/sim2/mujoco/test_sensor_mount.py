@@ -20,6 +20,7 @@ import pytest
 
 # linux-aarch64 has no usd-core wheel, and every scene here is a USD layer.
 pytest.importorskip("pxr")
+pytestmark = pytest.mark.usefixtures("mujoco_usd")
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds

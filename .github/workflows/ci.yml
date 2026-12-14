@@ -1184,6 +1184,16 @@ jobs:
           pkill -f "$GITHUB_WORKSPACE/" || true
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
+      # The ROS jobs need the default Python. MuJoCo's USD extension has 3.11–3.13 wheels.
+      - name: Run Sim2 native USD tests
+        if: matrix.os == 'macOS'
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/sim2-venv
+        run: >-
+          uv run --frozen --python 3.12 --extra sim pytest --no-cov --error-for-skips
+          -m self_hosted dimos/sim2 dimos/robot/unitree/g1/test_sim2_observations.py
+          dimos/robot/unitree/g1/test_body_sim.py dimos/robot/unitree/go2/test_webrtc_sim.py
+          dimos/robot/unitree/go2/test_body_sim.py
       - name: Run tests
         run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m '${{ matrix.markers }}'
       - name: Re-run the failing tests with maximum verbosity

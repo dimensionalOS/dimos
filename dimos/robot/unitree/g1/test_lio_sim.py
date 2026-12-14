@@ -22,6 +22,7 @@ from scipy.spatial.transform import Rotation
 
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
