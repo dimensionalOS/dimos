@@ -409,7 +409,7 @@
           export UV_PYTHON_DOWNLOADS=never
           # nix's glibc can't find the system's zoneinfo, so a named TZ would fall back to UTC
           export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
-        '' + pkgs.lib.optionalString (env != py.python) ''
+        '' + pkgs.lib.optionalString isCheckout ''
           # the editable env imports dimos from this checkout
           export DIMOS_REPO_ROOT="$PROJECT_ROOT"
           # uv may edit uv.lock, but never builds or syncs an env of its own
@@ -442,7 +442,7 @@
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
         # a dimos source checkout, not a library project that only downloaded this flake
-        isCheckout = builtins.pathExists ./uv.lock && builtins.pathExists ./pyproject.toml
+        isCheckout = builtins.pathExists ./pyproject.toml
           && ((builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.name or null) == "dimos";
         devShell = env: pkgs.mkShell {
           # first, so its python wins over any a tool brings along
