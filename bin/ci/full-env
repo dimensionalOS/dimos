@@ -19,10 +19,8 @@ if [[ -n "${GH_TOKEN:-}" ]]; then
 fi
 unset GH_TOKEN
 
-# Every LFS file outside data/.lfs (.lfsconfig excludes it), then the data
-# archives the code uses.
+# Pull the assets that still live in Git LFS (e.g. robot meshes and scenes).
 env "${lfs_auth[@]}" git lfs pull
-env "${lfs_auth[@]}" bin/fetch-test-data
 unset lfs_auth
 
 # Every group and extra, except:
@@ -35,6 +33,9 @@ unset lfs_auth
 uv sync --frozen --all-groups --all-extras --no-extra dds --no-extra unitree-dds \
   --no-install-package onnxruntime
 export UV_NO_SYNC=1
+
+# Dataset prefetch uses .venv/bin/python, so wait until dependency sync.
+bin/fetch-test-data
 
 # rustup's default home, for the PyO3 extensions.
 if [[ -d "$HOME/.cargo/bin" ]]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
