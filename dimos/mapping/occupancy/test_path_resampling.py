@@ -28,14 +28,23 @@ from dimos.utils.data import get_data
 
 @pytest.fixture
 def costmap() -> OccupancyGrid:
-    return gradient(OccupancyGrid(np.load(get_data("occupancy_simple.npy"))), max_distance=1.5)
+    return gradient(
+        OccupancyGrid(np.load(get_data("e1cf83464442fb284b6f7ba2752546fc/occupancy_simple.npy"))),
+        max_distance=1.5,
+    )
 
 
-@pytest.mark.parametrize("method", ["simple", "smooth"])
-def test_resample_path(costmap, method) -> None:
+@pytest.mark.parametrize(
+    ("method", "expected_image"),
+    [
+        ("simple", "0b5c454ed6cc66cf4446ce4a246464ae/resample_path_simple.png"),
+        ("smooth", "6cc0dfd80bada94f2ab1bb577e2ec173/resample_path_smooth.png"),
+    ],
+)
+def test_resample_path(costmap, method, expected_image) -> None:
     start = Vector3(4.0, 2.0, 0)
     goal_pose = Pose(6.15, 10.0, 0, 0, 0, 0, 1)
-    expected = Image.from_file(get_data(f"resample_path_{method}.png"))
+    expected = Image.from_file(get_data(expected_image))
     path = min_cost_astar(costmap, goal_pose.position, start, use_cpp=False)
 
     match method:

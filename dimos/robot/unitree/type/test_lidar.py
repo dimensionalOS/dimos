@@ -31,7 +31,7 @@ from dimos.utils.testing.replay import SensorReplay
 
 @pytest.mark.self_hosted
 def test_init() -> None:
-    lidar = SensorReplay("office_lidar")
+    lidar = SensorReplay("f4958965334660c4765553afa38081f0/office_lidar")
 
     for raw_frame in itertools.islice(lidar.iterate(), 5):
         assert isinstance(raw_frame, dict)
