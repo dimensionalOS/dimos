@@ -278,6 +278,7 @@ def test_commissioning_preview_cannot_move_the_g1(
                 body.prepare_supported_stand.assert_not_called()
         assert step.call_count >= 50
         status = c.task_invoke("holosoma", "status")
+        assert status["simulation"] is False
         assert status["preview"]["samples"] >= 50
         assert status["dry_run"] and not status["motor_output_enabled"]
         assert not hands and not sent

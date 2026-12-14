@@ -105,6 +105,7 @@ def status(task: G1HolosomaTask, now: float) -> dict[str, Any]:
     preview = task.preview
     return {
         "control_state": task.phase,
+        "simulation": task.config.simulation,
         "commissioning": preview.mode if preview else None,
         "motor_output_enabled": task.can_command(),
         "preview": {

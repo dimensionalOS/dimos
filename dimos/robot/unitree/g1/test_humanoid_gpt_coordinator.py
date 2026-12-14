@@ -216,6 +216,7 @@ def test_candidate_preparation_uses_published_history_without_command_or_activat
 
     assert len(sent) == count
     assert task.status()["control_state"] == "unarmed"
+    assert task.status()["simulation"] is True
     assert task.status()["dry_run"] is True
     expected = np.stack([np.asarray(frame.q) - DEFAULT_QPOS[7:] for frame in frames[1:]])
     np.testing.assert_allclose(task.tracker.history[:, 6:35], expected, atol=1e-7)

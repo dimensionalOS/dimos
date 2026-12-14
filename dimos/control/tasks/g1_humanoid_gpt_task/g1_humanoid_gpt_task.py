@@ -768,6 +768,7 @@ class G1HumanoidGPTTask(BaseControlTask):
                 "arming": self.phase == "initializing",
                 "reference_mode": self.mode,
                 "dry_run": self.dry_run,
+                "simulation": self.config.simulation,
                 "fault_reason": self.fault_reason,
                 "reason": self.reason
                 or (
