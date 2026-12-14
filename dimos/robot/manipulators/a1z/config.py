@@ -82,6 +82,9 @@ def a1z_model(gripper: bool = True, *, robot: str | None = None) -> RobotModel:
                 effort=0.0,
             )
         )
+    # Galaxea's A1Z URDF caps arm_joint4 at ±1.309 rad (75 deg), whereas the
+    # vendor SDK (_JOINT_LIMITS in a1z.robots.get_robot) allows ±1.484 rad (85 deg).
+    model = model.with_joint_position_limits("arm_joint4", lower=-1.484, upper=1.484)
     if not robot:
         return model
     moving = [*joint_names(A1Z_DOF, prefix="arm_joint"), *(["gripper"] if gripper else [])]
@@ -114,10 +117,14 @@ def make_a1z_model_config(
             "arm/arm_joint1", as a coordinator driving ``A1ZConnection`` names them.
     """
     model_joint_names = joint_names(A1Z_DOF, prefix="arm_joint")
-    model = RobotModel.from_file(
-        A1Z_G1Z_MODEL_PATH if has_gripper else A1Z_FLANGE_MODEL_PATH,
-        package_paths=A1Z_PACKAGE_PATHS,
-    ).with_default_joint_acceleration_limit(2.0)
+    model = (
+        RobotModel.from_file(
+            A1Z_G1Z_MODEL_PATH if has_gripper else A1Z_FLANGE_MODEL_PATH,
+            package_paths=A1Z_PACKAGE_PATHS,
+        )
+        .with_joint_position_limits("arm_joint4", lower=-1.484, upper=1.484)
+        .with_default_joint_acceleration_limit(2.0)
+    )
     if has_gripper:
         model = model.with_fixed_frame(
             "gripper_eef_link",
