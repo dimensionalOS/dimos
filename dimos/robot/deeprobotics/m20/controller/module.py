@@ -49,7 +49,6 @@ from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
-from dimos.core.resource import CompositeResource
 from dimos.core.stream import In, Out
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -258,16 +257,10 @@ class M20ControllerConfig(NativeModuleConfig):
         return {k: v for k, v in super().to_config_dict().items() if k not in _PYTHON_ONLY}
 
 
-class M20ControllerApi(CompositeResource):
-    """The ports and RPCs of the controller, over `_send` / `_watch` (the native process's topics, or a test's fake)."""
+class M20Controller(NativeModule):
+    """Joint state (1 kHz, URDF names), joint commands, both battery packs and, with the policy on, walking on cmd_vel."""
 
-    config: Any
-
-    def _send(self, port: str, msg: Any) -> None:
-        raise NotImplementedError
-
-    def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
-        raise NotImplementedError
+    config: M20ControllerConfig
 
     cmd_vel: In[Twist]
     imu: In[Imu]
@@ -768,12 +761,6 @@ class M20ControllerApi(CompositeResource):
         packs_charge_mos_on, retries, fine_point ({} before the controller has published one)."""
         with self._state_lock:
             return dict(self._dock_state)
-
-
-class M20Controller(M20ControllerApi, NativeModule):
-    """Joint state (1 kHz, URDF names), joint commands, both battery packs and, with the policy on, walking on cmd_vel."""
-
-    config: M20ControllerConfig
 
     def _send(self, port: str, msg: Any) -> None:
         getattr(self, port).transport.publish(msg)
