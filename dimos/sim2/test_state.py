@@ -1,0 +1,144 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Loss and layout changes on the real generated wire representation."""
+
+import pytest
+
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.state import BODY_WIDTH, WorldMirror, changes_from
+
+
+def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float = 0) -> WorldState:
+    values = [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, *([0.0] * 6), acceleration, *([0.0] * 5)]
+    return WorldState(
+        header=SampleHeader(
+            clock_id="test", source_id="sim", sequence=sequence, time_ns=sequence * 2_000_000
+        ),
+        model_revision="kitchen",
+        body_ids_length=2,
+        body_ids=["tin", "cart"],
+        body_values_length=2 * BODY_WIDTH,
+        body_values=values + [0.0] * 6 + [1.0] + [0.0] * 12,
+        joint_truth=JointState(
+            name_length=1,
+            position_length=1,
+            velocity_length=1,
+            effort_length=1,
+            name=["joint"],
+            position=[1.0],
+            velocity=[0.0],
+            effort=[effort],
+        ),
+    )
+
+
+def wire(sample: WorldState) -> WorldState:
+    return WorldState.lcm_decode(sample.lcm_encode())
+
+
+def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> None:
+    initial, moved, stopped = frame(2), frame(5, 0.6), frame(7, 0.6)
+    latest = frame(10, 0.6)
+    mirror = WorldMirror(lambda: wire(latest))
+    mirror.apply(wire(initial))
+    # The update that moved the tin is missing. The next one has no body rows.
+    empty = wire(changes_from(moved, stopped))
+    assert empty.incremental and empty.base_sequence == 5 and not empty.body_ids
+    result = mirror.apply(empty)
+    assert result is not None
+    assert result.body_values[0] == 0.6 and result.header.sequence == 10
+    assert mirror.recoveries == 1
+    assert mirror.apply(wire(moved)) is None
+    assert mirror.apply(empty) is None
+    assert mirror.current is result
+
+
+def test_late_join_and_recovery_without_an_rpc() -> None:
+    a, b, c = frame(7), frame(11, 0.3), frame(14, 0.3)
+    mirror = WorldMirror()
+    assert mirror.apply(wire(changes_from(a, b))) is None
+    assert mirror.current is None
+    mirror.apply(wire(a))
+    assert mirror.apply(wire(changes_from(b, c))) is None
+    assert mirror.current is None
+    assert mirror.apply(wire(c)) is not None
+    assert mirror.current is not None and mirror.current.body_values[0] == 0.3
+
+
+def test_gap_can_recover_the_precise_base_then_apply_the_delta() -> None:
+    b, c = frame(3, 0.1), frame(5, 0.2)
+    mirror = WorldMirror(lambda: wire(b))
+    result = mirror.apply(wire(changes_from(b, c)))
+    assert result is not None and result.lcm_encode() == c.lcm_encode()
+
+
+def test_acceleration_effort_and_removal_of_optional_properties() -> None:
+    a, b, c = frame(0), frame(2, acceleration=2), frame(5, acceleration=2, effort=1)
+    b.cbor_observations_length = 1
+    b.cbor_observations = [
+        CborObservation(entity_id="cart", key="contact", value_length=1, value=b"\xf5")
+    ]
+    mirror = WorldMirror()
+    old = mirror.apply(wire(a))
+    for before, after in [(a, b), (b, c)]:
+        delta = wire(changes_from(before, after))
+        result = mirror.apply(delta)
+        assert delta.incremental
+        assert result is not None and result.lcm_encode() == after.lcm_encode()
+    assert old is not None and old.lcm_encode() == a.lcm_encode()
+
+
+def test_incompatible_epoch_or_layout_forces_a_complete_frame() -> None:
+    first, second = frame(5), frame(7)
+    second.body_ids.reverse()
+    assert not changes_from(first, second).incremental
+    second = frame(7)
+    second.header.epoch = 1
+    assert not changes_from(first, second).incremental
+    second = frame(7)
+    second.model_revision = "table"
+    assert not changes_from(first, second).incremental
+
+
+def test_unknown_row_never_updates_a_known_baseline() -> None:
+    first, second = frame(5), frame(7, 1)
+    m = WorldMirror()
+    m.apply(first)
+    delta = changes_from(first, second)
+    delta.body_ids = ["unknown"]
+    with pytest.raises(ValueError, match="unknown row"):
+        m.apply(wire(delta))
+    assert m.current is None
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "count", "nonfinite", "quaternion", "base"])
+def test_malformed_state_is_rejected(damage: str) -> None:
+    x = frame(8)
+    if damage == "duplicate":
+        x.body_ids[0] = x.body_ids[1]
+    if damage == "count":
+        x.joint_truth.velocity_length += 1
+    if damage == "nonfinite":
+        x.body_values[0] = float("nan")
+    if damage == "quaternion":
+        x.body_values[6] = 0
+    if damage == "base":
+        x.incremental = True
+        x.base_sequence = x.header.sequence
+    with pytest.raises(ValueError):
+        WorldMirror().apply(x)

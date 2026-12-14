@@ -14,10 +14,14 @@
 
 """Validation and lookup for complete named rigid-body pose samples."""
 
-from dimos_lcm.geometry_msgs import Pose
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from numpy.typing import NDArray
+
+from dimos.msgs.raw.geometry_msgs.Point import Point
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
 
 def pose_array(pose: Pose) -> NDArray[np.float64]:
@@ -26,13 +30,14 @@ def pose_array(pose: Pose) -> NDArray[np.float64]:
 
 
 def poses_by_id(sample: WorldState) -> dict[str, Pose]:
-    result = {p.body_id: p.pose for p in sample.bodies}
-    if len(result) != len(sample.bodies) or sample.bodies_length != len(result):
+    if sample.incremental or len(set(sample.body_ids)) != len(sample.body_ids):
         raise ValueError("complete body poses require unique IDs and matching count")
-    for pose in result.values():
-        values = pose_array(pose)
-        if not np.isfinite(values).all() or not np.isclose(
-            np.linalg.norm(values[3:]), 1, atol=1e-6
-        ):
-            raise ValueError("invalid body pose")
-    return result
+    rows = body_rows(sample)
+    if not np.isfinite(rows).all() or not np.allclose(
+        np.linalg.norm(rows[:, ORIENTATION], axis=1), 1, atol=1e-6
+    ):
+        raise ValueError("invalid body pose")
+    return {
+        name: Pose(position=Point(*row[POSITION]), orientation=Quaternion(*row[ORIENTATION]))
+        for name, row in zip(sample.body_ids, rows, strict=True)
+    }

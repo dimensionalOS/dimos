@@ -18,6 +18,7 @@ import pytest
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.module import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.state import BODY_WIDTH
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -58,12 +59,10 @@ def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):
 def test_raw_scan_retains_motion_while_world_hits_use_each_firing_pose(poses, lidar):
     for tick in range(51):
         sample = poses(tick * 2_000_000)
-        for body in sample.bodies:
-            if (
-                body.body_id
-                == "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
-            ):
-                body.pose.position.x += tick * 0.002
+        index = sample.body_ids.index(
+            "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
+        )
+        sample.body_values[index * BODY_WIDTH] += tick * 0.002
         scan = lidar.measure(sample)
     assert scan is not None
     raw, world = scan

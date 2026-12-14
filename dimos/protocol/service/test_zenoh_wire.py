@@ -40,6 +40,7 @@ def test_wire_matches_the_client_golden(zenoh_defaults: None) -> None:
         scout_addr="",
         gossip=False,
         connect_timeout=2.0,
+        shm=True,
     )
     assert config.to_wire() == _golden("session_wire_client.json")
 
@@ -55,6 +56,7 @@ def test_wire_matches_the_router_golden(zenoh_defaults: None) -> None:
         scout_addr="",
         gossip=True,
         connect_timeout=0.0,
+        shm=False,
     )
     assert config.to_wire() == _golden("session_wire_router.json")
 
@@ -74,6 +76,7 @@ def test_lcm_sends_no_session_settings() -> None:
 def test_the_cpp_suite_reads_the_same_fixtures() -> None:
     """native/cpp keeps a copy: a nix build of that directory sees nothing outside it."""
     cpp = Path(__file__).parents[3] / "native" / "cpp" / "tests" / "fixtures"
-    assert sorted(p.name for p in _GOLDENS.iterdir()) == sorted(p.name for p in cpp.iterdir())
-    for golden in _GOLDENS.iterdir():
+    goldens = sorted(_GOLDENS.glob("session_wire_*.json"))
+    assert [p.name for p in goldens] == sorted(p.name for p in cpp.iterdir())
+    for golden in goldens:
         assert (cpp / golden.name).read_bytes() == golden.read_bytes(), golden.name

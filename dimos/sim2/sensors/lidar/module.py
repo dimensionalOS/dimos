@@ -20,14 +20,15 @@ from dataclasses import replace
 import math
 from typing import Any
 
-from dimos_lcm.sim_msgs import WorldState
 import numpy as np
 from pydantic import model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.core.stream import Out
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import sensor_model
 from dimos.sim2.geometry.poses import pose_array, poses_by_id
 from dimos.sim2.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate
@@ -47,7 +48,7 @@ class LidarModuleConfig(PoseSensorConfig, SimHardwareConfig):
             sensor = data["sensor"]
             if isinstance(sensor, dict):
                 sensor = LidarConfig(**sensor)
-            model = RobotModel.from_root_link(sensor.frame_id, name="lidar").to_usd()
+            model = sensor_model("lidar", sensor.frame_id)
             return {**data, "usd": model, "sensor": replace(sensor, frame_id=model.root_link)}
         return data
 

@@ -14,14 +14,15 @@
 
 """The example world's USD and the frames that accept attached hardware."""
 
-from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.core.hardware_module import Mounts
+from pathlib import Path
+
+from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.hardware import SimHardwareConfig, SimHardwareModule
 
 
 class BasicSceneConfig(SimHardwareConfig):
-    usd: UsdModel = UsdModel.from_file(DIMOS_PROJECT_ROOT / "assets/sim2_basic/scene.usda")
+    usd: UsdModel = UsdModel.from_file(Path(__file__).with_name("scene.usda"))
 
 
 class BasicScene(SimHardwareModule):

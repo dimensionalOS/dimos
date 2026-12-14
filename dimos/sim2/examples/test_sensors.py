@@ -20,7 +20,7 @@ import pytest
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.core.hardware_module import Mounts
+from dimos.hardware.hardware_module import Mounts
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.hardware import SimHardwareModule
