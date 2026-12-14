@@ -160,7 +160,7 @@ class PolicySubject(EvalSubject):
         status = policy.set_task(task)
         if status["last_error"]:
             return status
-        check = policy.preflight_rollout
+        check = preflight = policy.preflight_rollout
         while True:
             try:
                 status = check()
@@ -169,7 +169,9 @@ class PolicySubject(EvalSubject):
                 check = policy.rollout_status
             if status["policy_ready"] and status["observations_ready"]:
                 return status
-            if time.monotonic() + self.config.poll_s >= ready_by:
+            # With observations in, an error is the checkpoint's: waiting will not fix it.
+            failed = status["observations_ready"] and status["last_error"] and check == preflight
+            if failed or time.monotonic() + self.config.poll_s >= ready_by:
                 return status
             time.sleep(self.config.poll_s)
 

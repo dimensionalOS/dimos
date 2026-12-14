@@ -57,6 +57,7 @@ class FakePolicy:
         slow_load: bool = False,
         start_fails: bool = False,
         slow_stop: bool = False,
+        load_error: str | None = None,
     ) -> None:
         self.calls: list[str] = []
         self.task = LAUNCH_TASK
@@ -65,6 +66,7 @@ class FakePolicy:
         self.slow_load = slow_load
         self.start_fails = start_fails
         self.slow_stop = slow_stop
+        self.load_error = load_error
         self.active = False
         self.polls = 0
 
@@ -80,8 +82,11 @@ class FakePolicy:
         self.calls.append("preflight_rollout")
         if self.slow_load:
             raise TimeoutError("RPC call timed out")
-        ready = self.calls.count("preflight_rollout") > self.ready_after
-        return self._now(policy_ready=ready, last_error=None if ready else "loading")
+        if self.load_error:
+            return self._now(policy_ready=False, last_error=self.load_error)
+        if self.calls.count("preflight_rollout") > self.ready_after:
+            return self._now()
+        return self._now(policy_ready=False, observations_ready=False, last_error="no image")
 
     def start_rollout(self) -> RolloutStatus:
         self.calls.append("start_rollout")
@@ -184,7 +189,7 @@ def test_a_policy_that_never_gets_ready_is_an_error(tmp_path: Path) -> None:
 
     trajectory = subject.run("pick", ENV, tmp_path, timeout_s=5.0)
 
-    assert (trajectory.extra.ended_by, trajectory.extra.error) == ("error", "loading")
+    assert (trajectory.extra.ended_by, trajectory.extra.error) == ("error", "no image")
     assert "start_rollout" not in policy.calls
     assert app.stopped
 
@@ -241,3 +246,12 @@ def test_the_task_step_is_stamped_before_the_status_steps(tmp_path: Path) -> Non
     steps = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0).steps
 
     assert [step.timestamp for step in steps] == sorted(step.timestamp for step in steps)
+
+
+def test_a_checkpoint_that_cannot_load_fails_at_once(tmp_path: Path) -> None:
+    policy, app = FakePolicy(load_error="Policy image shape does not match"), FakeApp()
+
+    trajectory = _subject(policy, app).run("pick", ENV, tmp_path, timeout_s=5.0)
+
+    assert trajectory.extra.error == "Policy image shape does not match"
+    assert policy.calls == ["set_task", "preflight_rollout"]
