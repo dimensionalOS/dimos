@@ -53,8 +53,9 @@ Composes on top of `drone-basic`, adding autonomous capabilities:
 ## Installation
 
 ### Python (included with DimOS)
+From the repository root:
 ```bash
-pip install -e ".[drone]"
+uv sync --locked --extra drone --inexact
 ```
 
 ### System Dependencies
